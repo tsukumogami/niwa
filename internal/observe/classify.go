@@ -1,6 +1,8 @@
 package observe
 
 import (
+	"time"
+
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
@@ -21,8 +23,12 @@ type Snapshot struct {
 	// row with no live process.
 	Tree TreeReading
 	// TurnEnd is how the transcript's last turn ended, read for a row with
-	// no live process and a quiet tree.
+	// no live process and a quiet tree, and for a live row. For a live row
+	// only an error line counts: any other value, an unreadable transcript
+	// included, leaves the row to the listing and the job state.
 	TurnEnd sources.TurnEnd
+	// TurnError is what the error line says, when TurnEnd is one.
+	TurnError sources.TurnError
 	// Daemon is the daemon log's last word on the row's job, read for a row
 	// with no live process and a quiet tree.
 	Daemon sources.DaemonEvent
@@ -59,6 +65,14 @@ type Snapshot struct {
 	// someone made has none, so a row with no process is read as a death
 	// only once the session is known to have run since its last settle.
 	SeenLive bool
+	// Rebooted is set when a reboot explains a row with no live process: the
+	// daemon log last claimed the row's job before the machine started, and
+	// the record's last line on the session from before that start, a
+	// listing-unreadable one passed over, shows it with a live process. It is
+	// read for a row with no live process, a quiet tree and a job the daemon
+	// log still counts as running, and is false when any part of it couldn't
+	// be read.
+	Rebooted bool
 }
 
 // Growth is how a session's transcript size compares with the size the
@@ -177,9 +191,19 @@ type Sources struct {
 	Tree       Tree                `json:"tree,omitempty"`
 	Process    Process             `json:"process,omitempty"`
 	Daemon     sources.DaemonEvent `json:"daemon,omitempty"`
-	TurnEnd    sources.TurnEnd     `json:"turnEnd,omitempty"`
-	Ask        sources.Ask         `json:"ask,omitempty"`
-	JobBlock   sources.JobBlock    `json:"job_block,omitempty"`
+	// TurnEnd is Snapshot.TurnEnd. A live row keeps it only for an error
+	// line, so an ordinary turn on a live session adds no line to the record.
+	TurnEnd sources.TurnEnd `json:"turnEnd,omitempty"`
+	// ErrorKind, ErrorAt, LimitType and LimitResets are Snapshot.TurnError:
+	// the runner's word for the error the turn ended on and the error line's
+	// own time, and for a usage limit which limit it was and when it resets,
+	// each left out when the transcript doesn't give it.
+	ErrorKind   string           `json:"errorKind,omitempty"`
+	ErrorAt     time.Time        `json:"errorAt,omitzero"`
+	LimitType   string           `json:"limitType,omitempty"`
+	LimitResets time.Time        `json:"limitResets,omitzero"`
+	Ask         sources.Ask      `json:"ask,omitempty"`
+	JobBlock    sources.JobBlock `json:"job_block,omitempty"`
 	// Record is Snapshot.Record, kept for a live row waiting on a
 	// permission prompt.
 	Record sources.StatusRecord `json:"record,omitempty"`
@@ -192,6 +216,8 @@ type Sources struct {
 	Relaunched bool `json:"relaunched,omitempty"`
 	// SeenLive is Snapshot.SeenLive, kept for a row with no live process.
 	SeenLive bool `json:"seenLive,omitempty"`
+	// Rebooted is Snapshot.Rebooted, set on a reading it decided.
+	Rebooted bool `json:"rebooted,omitempty"`
 	// InstanceGone is set when the tree was unreadable but the instance
 	// directory doesn't exist and the session has no live row, so the tree
 	// was read as quiet (readsQuiet).
@@ -306,6 +332,39 @@ func promptVerdict(s Snapshot) (Class, string) {
 // pass over a session) enters the decision table.
 func DecidesFromRecordAlone(r Reading) bool {
 	return r.Reason == ReasonRecordPermission && r.Sources.Transcript != ReasonNoEarlierSize
+}
+
+// DecidedClass is the class everything past the record treats r as: the
+// decision path, the orphan path and the alerts. It is r's own class except
+// for the readings that name a stop those paths don't act on. A live idle
+// session whose last turn ended on an error is still, to them, a turn that
+// ended, asked or idle by its job state; and one a reboot stopped is still
+// can't tell, which leaves its kept state and any open alert as they are. So
+// the record can say what stopped a session without anything being woken,
+// moved, alerted or cleared because of it.
+func DecidedClass(r Reading) Class {
+	switch r.Reason {
+	case ReasonIdleRateLimitLine, ReasonIdleRequestErrorLine:
+		class, _ := idleVerdict(r.Sources.Ask)
+		return class
+	case ReasonStoppedByReboot:
+		return ClassCantTell
+	}
+	return r.Class
+}
+
+// idleVerdict reads a live idle row from its job state alone.
+func idleVerdict(ask sources.Ask) (Class, string) {
+	switch ask {
+	case sources.AskAsked:
+		return ClassTurnEndedAsked, ReasonIdleAsked
+	case sources.AskNone:
+		return ClassTurnEndedIdle, ReasonIdleNotAsked
+	case sources.AskNoEntry:
+		return ClassCantTell, ReasonNoJobEntry
+	default:
+		return ClassCantTell, ReasonJobStateUnreadable
+	}
 }
 
 // transcriptVerdict is promptVerdict's reading of the transcript alone. A
@@ -431,8 +490,9 @@ func NeedsPending(rows []runner.Row) bool {
 // An unreadable listing, more than one row, or a row the decoder dropped a
 // field from decide alone. A session with no row is gone only on removal's
 // gone verdict and a quiet tree. A row with a live process is read from its
-// status and waitingFor, an idle one from the job state's needsAsk, and a
-// permission prompt is checked against the transcript (promptVerdict). A
+// status and waitingFor, an idle one from the error its transcript ends on
+// or else the job state's needsAsk, and a permission prompt is checked
+// against the transcript (promptVerdict). A
 // row with no live process needs a quiet tree and is read from the daemon
 // log, the transcript's last turn and the row's state, in the order
 // stopped gives. A tree is quiet when the process listing found no process
@@ -466,6 +526,10 @@ func Classify(s Snapshot) Reading {
 		return cantTell(ReasonUnusableField, src)
 	case live(row):
 		src.JobBlock, src.Ask = s.Job, s.Ask
+		switch s.TurnEnd {
+		case sources.TurnEndRateLimit, sources.TurnEndRequestError, sources.TurnEndUnknownError:
+			src.keepTurn(s)
+		}
 		var r Reading
 		if s.Relaunched {
 			// The process this row names is the one the runner started
@@ -483,10 +547,18 @@ func Classify(s Snapshot) Reading {
 		src.Tree, src.Process, src.SeenLive = s.Tree.Tree, s.Tree.Process, s.SeenLive
 		src.InstanceGone = src.Tree == TreeUnreadable && readsQuiet(s.Rows, s.Tree)
 		if treeQuiet(src) {
-			src.Daemon, src.TurnEnd = s.Daemon, s.TurnEnd
+			src.Daemon = s.Daemon
+			src.keepTurn(s)
 		}
-		return stopped(row, src)
+		return stopped(row, s, src)
 	}
+}
+
+// keepTurn records how s's last turn ended and what its error line says.
+func (src *Sources) keepTurn(s Snapshot) {
+	src.TurnEnd = s.TurnEnd
+	src.ErrorKind, src.ErrorAt = s.TurnError.Kind, s.TurnError.At
+	src.LimitType, src.LimitResets = s.TurnError.LimitType, s.TurnError.LimitResets
 }
 
 // noRow classifies a session the listing holds no row for, from removal's
@@ -535,16 +607,18 @@ func running(row runner.Row, s Snapshot, src Sources) Reading {
 		if row.WaitingFor != "" {
 			return cantTell(ReasonIdleWaitingFor, src)
 		}
-		switch s.Ask {
-		case sources.AskAsked:
-			return reading(ClassTurnEndedAsked, ReasonIdleAsked, src)
-		case sources.AskNone:
-			return reading(ClassTurnEndedIdle, ReasonIdleNotAsked, src)
-		case sources.AskNoEntry:
-			return cantTell(ReasonNoJobEntry, src)
-		default:
-			return cantTell(ReasonJobStateUnreadable, src)
+		// A turn that ended on an error the runner wrote didn't end waiting
+		// on someone: the error is what stopped it, whatever the job state
+		// holds from before. An error of a kind the reader doesn't know
+		// decides nothing here.
+		switch src.TurnEnd {
+		case sources.TurnEndRateLimit:
+			return reading(ClassUsageLimit, ReasonIdleRateLimitLine, src)
+		case sources.TurnEndRequestError:
+			return reading(ClassFailedRequest, ReasonIdleRequestErrorLine, src)
 		}
+		class, reason := idleVerdict(s.Ask)
+		return reading(class, reason, src)
 	default:
 		return cantTell(ReasonUnknownStatus, src)
 	}
@@ -564,7 +638,12 @@ func running(row runner.Row, s Snapshot, src Sources) Reading {
 // stopped, not only to one stopped on purpose. So a kill decides only for a
 // stopped row with no error line, after the transcript and the row's state
 // have had their say.
-func stopped(row runner.Row, src Sources) Reading {
+//
+// A job the daemon log still counts as running is a death when a reboot
+// explains it (Snapshot.Rebooted) and this watcher never saw the session live,
+// whatever the row's state says: the runner and the daemon went down with the
+// machine, so neither settled it.
+func stopped(row runner.Row, s Snapshot, src Sources) Reading {
 	switch {
 	case src.Tree == TreeBusy:
 		return cantTell(ReasonTreeBusy, src)
@@ -594,6 +673,12 @@ func stopped(row runner.Row, src Sources) Reading {
 			// it relaunches the session or not. Without the live
 			// sighting the same row is a launch that has no process yet.
 			return reading(ClassProcessDied, ReasonWorkingNoProcess, src)
+		}
+		if s.Rebooted && !src.SeenLive {
+			// A session this watcher saw live ran after the machine
+			// started, so an earlier claim says nothing of its end.
+			src.Rebooted = true
+			return reading(ClassProcessDied, ReasonStoppedByReboot, src)
 		}
 		return cantTell(ReasonDaemonRunning, src)
 	case sources.DaemonRetiring:

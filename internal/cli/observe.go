@@ -477,6 +477,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
 		DaemonLog:   runner.DaemonLog(home, os.Getenv),
+		BootTime:    removal.BootTime,
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
 		// Whether a PermissionRequest hook among the session's recorded
