@@ -53,8 +53,7 @@
               "type": "string",
               "enum": [
                 "person",
-                "agent",
-                "unknown"
+                "agent"
               ],
               "description": "What niwa placed the caller as. In this file it matches set_by."
             },

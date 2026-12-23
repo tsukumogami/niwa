@@ -937,9 +937,9 @@ deliberate act that test asks of every new removal path. It prints
 `failed` and `not-attempted`) and `losses` (present when `--discard-unpushed` let
 unpushed work go).
 
-**Root probe and the workspace group (`internal/cli/workspace_probe.go` and
-`internal/cli/workspace_cmd.go`, new).** `probeWorkspaceRoot(root) string` in
-`workspace_probe.go`, and in `workspace_cmd.go` the `workspace` command with
+**Root probe and the workspace group (`internal/sessionlist/workspace.go` and
+`internal/cli/workspace_cmd.go`, new).** `ProbeWorkspaceRoot(root) string` in
+`workspace.go`, and in `workspace_cmd.go` the `workspace` command with
 its `list` and `check` subcommands, as Decision 5 describes. It prints
 `niwa.workspace.list/v1` (`workspaces`: `name`, `root`, `state`,
 `instances`, `repos`, `unreadable_instances`) and `niwa.workspace.check/v1`

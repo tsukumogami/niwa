@@ -44,6 +44,7 @@ var teardownMessageSources = []string{
 	"retire.go",
 	"stop.go",
 	"../removal/claude.go",
+	"../sessionlist/state.go",
 	"../clidoc/reasons.go",
 }
 

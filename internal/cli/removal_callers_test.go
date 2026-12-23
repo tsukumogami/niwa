@@ -5,9 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 )
 
@@ -75,23 +73,18 @@ var removalCallers = map[string]removalCaller{
 }
 
 // TestRemovalCallers_EveryCallerIsAccountedFor fails when a non-test function
-// in this package calls a removal isRemovalCall matches and isn't named in
+// in this package, or in the session listing's, which only reads, calls a
+// removal isRemovalCall matches and isn't named in
 // removalCallers, when a named one no longer does, or when one marked gated
 // no longer reaches the gate.
 func TestRemovalCallers_EveryCallerIsAccountedFor(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	files := append(sourceFiles(t, "."), sourceFiles(t, "../sessionlist")...)
 	fset := token.NewFileSet()
 	// The first removal and the first gate ask in each function, by position,
 	// so a gated entry is held to asking before it removes.
 	found := map[string]token.Pos{}
 	asks := map[string]token.Pos{}
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
 		src, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

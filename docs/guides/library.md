@@ -45,6 +45,8 @@ the registry itself, from `$XDG_CONFIG_HOME/niwa/config.toml` or
 Set `SessionsOptions.Workspace` to list one workspace, by the absolute path of
 its root. A root that isn't registered is refused, and so is a relative path.
 
+Several goroutines may call `ListSessions` at once.
+
 `WriteJSON` writes the listing as the document `niwa sessions --json` prints:
 
 - For a listing of every workspace, the document equals the command's, run by
@@ -129,6 +131,8 @@ yet. With `CI` set that is a
 failure, unless `compat/did-not-run.txt` declares the check with that reason.
 Until a release holds `compat/consumer`, the compatibility check prints
 `compat-last-release: did not run: no-earlier-release`, which is declared.
+The file also declares `formats-frozen`, the name kept for a check that doesn't
+exist yet: that a definition is unchanged since the last release.
 
 ### What the checks don't cover yet
 

@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -146,6 +147,91 @@ func defined(f *ast.File) []string {
 		}
 	}
 	return names
+}
+
+// surfaceBreaks lists what f exports that would keep a later release from
+// adding a field freely: an alias, an interface, a variable that isn't an
+// error value, and a field or signature that names an internal package's type.
+func surfaceBreaks(f *ast.File) []string {
+	internal := map[string]bool{}
+	for _, i := range f.Imports {
+		p, err := strconv.Unquote(i.Path.Value)
+		if err != nil || !strings.Contains(p, "/internal/") {
+			continue
+		}
+		name := path.Base(p)
+		if i.Name != nil {
+			name = i.Name.Name
+		}
+		internal[name] = true
+	}
+	var found []string
+	check := func(of string, n ast.Node) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok && internal[x.Name] {
+					found = append(found, of+" names "+x.Name+"."+sel.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Name.IsExported() {
+				check(d.Name.Name, d.Type)
+			}
+		case *ast.GenDecl:
+			for _, s := range d.Specs {
+				switch s := s.(type) {
+				case *ast.TypeSpec:
+					if !s.Name.IsExported() {
+						continue
+					}
+					if s.Assign.IsValid() {
+						found = append(found, s.Name.Name+" is an alias")
+					}
+					switch typ := s.Type.(type) {
+					case *ast.InterfaceType:
+						found = append(found, s.Name.Name+" is an interface")
+					case *ast.StructType:
+						for _, field := range typ.Fields.List {
+							if len(field.Names) == 0 || slices.ContainsFunc(field.Names, (*ast.Ident).IsExported) {
+								check(s.Name.Name, field.Type)
+							}
+						}
+					default:
+						check(s.Name.Name, typ)
+					}
+				case *ast.ValueSpec:
+					for _, id := range s.Names {
+						if d.Tok == token.VAR && id.IsExported() && !strings.HasPrefix(id.Name, "Err") {
+							found = append(found, id.Name+" is a variable")
+						}
+					}
+				}
+			}
+		}
+	}
+	return found
+}
+
+// Every exported struct is this package's own, and a caller only reads it, so
+// a later release can add a field to one.
+func TestTheExportedSurfaceCanGrow(t *testing.T) {
+	for path, f := range parseDir(t, ".", false) {
+		for _, b := range surfaceBreaks(f) {
+			t.Errorf("%s: %s", path, b)
+		}
+	}
+	const planted = "package p\n\nimport \"example.com/m/internal/x\"\n\ntype A = x.T\n\ntype I interface{}\n\ntype S struct {\n\tF x.T\n\tkept x.T\n}\n\nvar V int\n\nvar ErrV error\n\nfunc F(x.T) {}\n"
+	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, parser.SkipObjectResolution)
+	must(t, err)
+	want := []string{"A is an alias", "A names x.T", "I is an interface", "S names x.T", "V is a variable", "F names x.T"}
+	if got := surfaceBreaks(f); !slices.Equal(got, want) {
+		t.Errorf("in a file with one of each, the test finds %q, want %q", got, want)
+	}
 }
 
 // A test of these packages that can't make its check says so through

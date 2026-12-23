@@ -105,6 +105,7 @@ func NewCandidate(canonRoot string, m *workspace.SessionMapping, rec *workspace.
 	return c
 }
 
+// FirstNonEmpty is a, or b when a is empty.
 func FirstNonEmpty(a, b string) string {
 	if a != "" {
 		return a

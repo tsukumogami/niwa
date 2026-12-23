@@ -504,7 +504,7 @@ var excusedAgentNamingFiles = map[string]string{
 	// the hook guard is row 17's, but the reaper reads this file about a
 	// session niwa launched, which is row 22's. Naming both is what keeps the
 	// excusal a claim a reader can check.
-	"job_state.go": "reads one agent's harness job-state file for five callers: the session-start hook's background-worker guard (EphemeralSessions, row 17, AgentCannotReceive for the other agent), the reaper's liveness rule and its deleted-session reading for a session that agent launched (DispatchLaunch, row 22, where the other agent's records are read agent-neutrally through session_records.go and its sessions are never read as deleted), the session watcher's reading of that same rule for the sessions dispatch hands it (only that agent's launches, by watchDispatchedSession), niwa watch's review continuation, and niwa sessions' current name, which only that agent's job entry records (the other agent keeps no such name, so its rows leave current_name out)",
+	"job_state.go": "reads one agent's harness job-state file for four callers: the session-start hook's background-worker guard (EphemeralSessions, row 17, AgentCannotReceive for the other agent), the reaper's liveness rule and its deleted-session reading for a session that agent launched (DispatchLaunch, row 22, where the other agent's records are read agent-neutrally through session_records.go and its sessions are never read as deleted), the session watcher's reading of that same rule for the sessions dispatch hands it (only that agent's launches, by watchDispatchedSession), and niwa watch's review continuation",
 
 	// The three below were red on this guard's first run, which is the guard
 	// doing its job: each is agent-specific code in this package that no
@@ -677,19 +677,15 @@ func reentryFieldViolations(pf parsedDispatchFile) []dispatchViolation {
 // The rule ranges over every non-test .go file in the package rather than over
 // a list. A list is the same failure one level up: a file nobody remembered to
 // add is a file the rule never reads, which is the silent omission this exists
-// to close.
+// to close. The packages the session listing was moved to are read too, since
+// the listing holds an agent's launch description.
 func TestOnlyTheReentryFileReadsTheReentryFields(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("reading the package directory: %v", err)
-	}
+	files := sourceFiles(t, ".")
+	files = append(files, sourceFiles(t, "../sessionlist")...)
+	files = append(files, sourceFiles(t, "../enginebase")...)
 	var violations []dispatchViolation
 	scanned := 0
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, name := range files {
 		if name == reentryFieldsOwner {
 			continue
 		}
@@ -708,7 +704,7 @@ func TestOnlyTheReentryFileReadsTheReentryFields(t *testing.T) {
 		t.Fatalf("%s is missing, so the rule excuses a file that is not there: %v", reentryFieldsOwner, err)
 	}
 	if len(violations) > 0 {
-		t.Errorf("%d file(s) in this package read a re-entry field outside %s.\n"+
+		t.Errorf("%d site(s) read a re-entry field outside %s.\n"+
 			"Build the command through that file instead; a surface that assembles its own\n"+
 			"is how a resumed session silently loses the posture niwa granted it.\n%s",
 			len(violations), reentryFieldsOwner, renderDispatchViolations(violations))

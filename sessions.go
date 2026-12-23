@@ -110,6 +110,8 @@ type Session struct {
 // registered, or that isn't an absolute path, gives workspace-unknown: it is
 // never resolved against the working directory. A workspace that is
 // registered and can't be read is no error; its State says what is wrong.
+//
+// Several goroutines may call it at once.
 func ListSessions(ctx context.Context, opts SessionsOptions) (*SessionList, error) {
 	var warnings bytes.Buffer
 	doc, err := sessionlist.List(ctx, sessionlist.Options{Workspace: opts.Workspace, Warnings: &warnings})

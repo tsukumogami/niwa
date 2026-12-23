@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -564,18 +562,13 @@ func TestWakeRetaskKind(t *testing.T) {
 	}
 }
 
-// cliSources are the non-test Go files of this package, by name.
+// cliSources are the non-test Go files of this package and of the session
+// listing's, by path. The listing reads wake records, so the rules on who
+// writes them hold there too.
 func cliSources(t *testing.T) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	out := map[string]string{}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	for _, f := range append(sourceFiles(t, "."), sourceFiles(t, "../sessionlist")...) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
