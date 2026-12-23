@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A person can stop a niwa session and open the same conversation in another
   program that hosts Claude Code, or resume it in a plain terminal. niwa keeps
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-niwa-held-sessions](docs/briefs/BRIEF-niwa-held-sessions.md); carried in Absorbed Brief.
 
@@ -225,7 +225,8 @@ grows as other programs start listing niwa's sessions through its library.
 - **R20. Cost.** One command or pass reads the source once for all its sessions,
   and once more before each change it makes. With 50 live sessions and 500 records
   of ended processes, the median read takes under 50 ms on niwa's CI machines.
-  `niwa sessions` starts no process for the read.
+  `niwa sessions` never runs `claude` for the read, and runs no program at all
+  unless a live process's record is damaged and names no session.
 - **R21. macOS and Linux.** Both give the three answers by the same rules.
   Elsewhere the answer is can't tell when Claude Code has run background
   sessions there.
@@ -351,8 +352,8 @@ decided.
 ### Quality
 
 - [ ] **AC31.** A benchmark of one read with 50 live and 500 ended records has a
-  median under 50 ms, and a test shows the read behind `niwa sessions` starts no
-  process. (R20)
+  median under 50 ms, and a test shows the read behind `niwa sessions` runs no
+  program when every live record can be used. (R20)
 - [ ] **AC32.** One `niwa reap` over 50 finished sessions makes one read, plus one
   for each removal. (R20)
 - [ ] **AC33.** AC1 to AC7 pass on macOS and on Linux in CI, with no API key set. A
