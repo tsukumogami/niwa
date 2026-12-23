@@ -279,3 +279,16 @@ func TestApply_RecordsAnAdditionWithItsPassOnSource(t *testing.T) {
 		t.Errorf("grant = %+v, want %+v", rec.Grant, want)
 	}
 }
+
+// A share may hold an authority it may also pass on. A refusal names it once,
+// as held.
+func TestHoldsTextNamesAnAuthorityHeldAndPassedOnOnce(t *testing.T) {
+	s := ShareBound{Held: []Authority{MergePR}, PassOn: []Authority{MergePR}}
+	if got, want := s.holdsText(), "holds (merge-pr)"; got != want {
+		t.Errorf("holdsText() = %q, want %q", got, want)
+	}
+	s.PassOn = append(s.PassOn, CloseIssue)
+	if got, want := s.holdsText(), "holds (merge-pr) or may pass on (close-issue)"; got != want {
+		t.Errorf("holdsText() = %q, want %q", got, want)
+	}
+}

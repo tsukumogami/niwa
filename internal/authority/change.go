@@ -375,12 +375,18 @@ func (s ShareBound) allows(a Authority) bool {
 }
 
 // holdsText is how a refusal names what s allows: what it holds, and what it
-// may pass on when it may pass anything on.
+// may pass on beyond that, if anything.
 func (s ShareBound) holdsText() string {
-	if len(s.PassOn) == 0 {
+	var beyond []Authority
+	for _, a := range s.PassOn {
+		if !containsAuthority(s.Held, a) {
+			beyond = append(beyond, a)
+		}
+	}
+	if len(beyond) == 0 {
 		return fmt.Sprintf("holds (%s)", authorityListOrNone(s.Held))
 	}
-	return fmt.Sprintf("holds (%s) or may pass on (%s)", authorityListOrNone(s.Held), joinAuthorities(s.PassOn))
+	return fmt.Sprintf("holds (%s) or may pass on (%s)", authorityListOrNone(s.Held), joinAuthorities(beyond))
 }
 
 // AdditionSources is the source each authority in added is recorded with

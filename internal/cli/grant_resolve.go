@@ -87,8 +87,9 @@ func (r grantResolver) dispatchersCap(id string, rec *authority.Record, seen map
 			return nil, false
 		}
 		// What a dispatcher may pass on counts only for a child whose
-		// root-copy parent link and lineage entry both name it: the instance copy is the session's to edit, so it can't attach a
-		// session to a carrier.
+		// root-copy parent link and lineage entry both name it: the instance
+		// copy is the session's to edit, so it can't attach a session to a
+		// carrier.
 		if share != nil && len(share.PassOn) > 0 && !r.parentLinkNames(id, entry, d) {
 			share.PassOn = nil
 		}
@@ -115,8 +116,10 @@ func (r grantResolver) parentLinkNames(id string, entry lineage.Entry, d string)
 // pass-on sources), and what it may pass on (PassOn, its live passable set).
 // PassOn keeps an authority id also holds: a child's pass-on:dispatcher
 // entry rests on the right alone, so id coming to hold the authority too
-// must not take the entry away. Callers that bound what a session itself
-// holds read held; callers that cap a child read childShare.
+// must not take the entry away. (recordShare leaves such an authority out of
+// PassOn: it caps only a new dispatch, whose grant is marked from Held first.)
+// Callers that bound what a session itself holds read held; callers that cap
+// a child read childShare.
 func (r grantResolver) childShare(id string, seen map[string]bool) (*authority.DispatcherCap, bool) {
 	cap, ok := r.held(id, seen)
 	if !ok || cap == nil {
