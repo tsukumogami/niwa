@@ -78,15 +78,18 @@ The command it gives moves a branch to the default branch's last fetched
 commit and leaves your files alone. When the clone has no readable copy of the
 default branch, as when its last fetched commit was lost too, the command names
 the id of the commit that branch is at on the remote, or the remote's `HEAD`
-when it has no such branch, which niwa has fetched into the clone. If niwa can't get that either, the command says `COMMIT` where
-you put one the clone can read. A branch with unpushed commits of its own
+when it has no such branch, which niwa has fetched into the clone. If niwa
+can't get that either, the command says `COMMIT` where you put one the clone
+can read. For a worktree that is gone, the command makes git forget it instead,
+unlocking it first when it's locked. A branch with unpushed commits of its own
 on top of the lost one doesn't block the fetch, and niwa doesn't mention it
 here. An `origin` ref is listed the same way when niwa can't prove its commit
 gone, with the reason: a store can't be read, or the remote can be reached but
 said something other than `not our ref`, which the message quotes. A remote
 that can't be reached, or that is lost while niwa asks it about a ref, is a
 different case: the ref stays, and it's a warning with exit 0, since the next
-`niwa apply` can ask again by itself. niwa tells the two apart by asking the
+`niwa apply` can ask again by itself. The same goes for refs niwa hasn't asked
+about after five minutes on one clone. niwa tells the two apart by asking the
 remote for its `HEAD` after an answer it doesn't know: only a remote that
 fails that too counts as unreachable.
 

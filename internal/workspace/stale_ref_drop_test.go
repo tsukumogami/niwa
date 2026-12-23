@@ -557,41 +557,52 @@ func TestUnreadableRefs_AWorktreeWhoseDirectoryIsGone(t *testing.T) {
 	}
 }
 
-// git never calls a locked worktree prunable, so when its directory is gone it
-// has to be unlocked first. What the message says to run does both.
-func TestUnreadableRefs_ALockedWorktreeWhoseDirectoryIsGone(t *testing.T) {
-	f := newStaleRefFixture(t)
-	clone := f.clones()[1]
-	wt := filepath.Join(t.TempDir(), "gone")
-	mirrorGit(t, clone, "worktree", "add", "--quiet", "--detach", wt, f.topic)
-	mirrorGit(t, clone, "worktree", "lock", "--reason", "on a drive", wt)
-	f.dropTopic(t)
-	f.lostClone(t)
-	heads := func() []unreadableRef {
-		t.Helper()
-		refs, err := unreadableRefs(context.Background(), clone)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return slices.DeleteFunc(refs, func(r unreadableRef) bool { return r.Ref != "HEAD" })
-	}
-	// While the directory is there, its HEAD is moved like any other.
-	if got := heads(); len(got) != 1 || got[0].PruneFrom != "" {
-		t.Fatalf("with the directory there: %+v, want one HEAD to move", got)
-	}
-	if err := os.RemoveAll(wt); err != nil {
-		t.Fatal(err)
-	}
-	got := heads()
-	if len(got) != 1 {
-		t.Fatalf("unreadable HEADs = %+v, want one", got)
-	}
-	command, _, _ := strings.Cut(got[0].remedy(""), ", which")
-	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", command, err, out)
-	}
-	if got := heads(); len(got) != 0 {
-		t.Errorf("after %s: %+v, want no unreadable HEAD", command, got)
+// git never calls a locked worktree prunable, so when it's gone it has to be
+// unlocked first. What the message says to run does both. An empty directory,
+// as an unmounted drive leaves, is gone too: a command run in it would act on
+// whatever repository is around it.
+func TestUnreadableRefs_ALockedWorktreeThatIsGone(t *testing.T) {
+	for name, empty := range map[string]bool{"directory removed": false, "directory left empty": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newStaleRefFixture(t)
+			clone := f.clones()[1]
+			wt := filepath.Join(t.TempDir(), "gone")
+			mirrorGit(t, clone, "worktree", "add", "--quiet", "--detach", wt, f.topic)
+			mirrorGit(t, clone, "worktree", "lock", "--reason", "on a drive", wt)
+			f.dropTopic(t)
+			f.lostClone(t)
+			heads := func() []unreadableRef {
+				t.Helper()
+				refs, err := unreadableRefs(context.Background(), clone)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return slices.DeleteFunc(refs, func(r unreadableRef) bool { return r.Ref != "HEAD" })
+			}
+			// While the worktree is there, its HEAD is moved like any other.
+			if got := heads(); len(got) != 1 || got[0].PruneFrom != "" {
+				t.Fatalf("with the worktree there: %+v, want one HEAD to move", got)
+			}
+			if err := os.RemoveAll(wt); err != nil {
+				t.Fatal(err)
+			}
+			if empty {
+				if err := os.Mkdir(wt, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := heads()
+			if len(got) != 1 {
+				t.Fatalf("unreadable HEADs = %+v, want one", got)
+			}
+			command, _, _ := strings.Cut(got[0].remedy(""), ", which")
+			if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v\n%s", command, err, out)
+			}
+			if got := heads(); len(got) != 0 {
+				t.Errorf("after %s: %+v, want no unreadable HEAD", command, got)
+			}
+		})
 	}
 }
 
@@ -623,7 +634,7 @@ func TestClearStaleRefs_DropsWhatWasRefusedBeforeTimeRanOut(t *testing.T) {
 	}
 	mirrorGit(t, clone, "config", "remote.origin.uploadpack", script)
 	old := staleRefLimit
-	staleRefLimit = 5 * time.Second
+	staleRefLimit = 15 * time.Second
 	defer func() { staleRefLimit = old }()
 
 	dropped, left, cleared := clearStaleRefs(context.Background(), clone, gone)

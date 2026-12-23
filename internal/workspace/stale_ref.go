@@ -16,13 +16,14 @@ import (
 // branch the remote still has.
 const originRefs = "refs/remotes/origin/"
 
-// remoteAnswerLimit bounds one question to the remote about a stale ref.
+// remoteAnswerLimit bounds one git command run about a stale ref, most of them
+// questions to the remote.
 const remoteAnswerLimit = time.Minute
 
 // staleRefLimit bounds all the questions about one clone's refs, and then,
-// afresh, dropping the ones that were refused. A ref not asked about in time is
-// kept. Those that were are dropped by then, so the next apply goes on with
-// the rest. It's a variable for the tests.
+// afresh, dropping the ones proven gone. A ref not asked about in time is kept,
+// and the next apply asks again, with fewer refs to ask about. It's a variable
+// for the tests.
 var staleRefLimit = 5 * time.Minute
 
 // unreadableRef is a ref, or the detached HEAD of a worktree, whose commit the
@@ -35,7 +36,7 @@ type unreadableRef struct {
 	// PruneFrom is set for the HEAD of a worktree git calls prunable, most
 	// often because its directory is gone: the clone to prune it from. Git
 	// never says that of a locked one, so Locked is set too for a locked
-	// worktree whose directory is gone.
+	// worktree that is gone by git's own test, a .git file that isn't there.
 	PruneFrom string
 	Locked    bool
 	// Why says why niwa left the ref in place. Empty for one it dropped.
@@ -109,6 +110,9 @@ func clearStaleRefs(ctx context.Context, repoDir string, gone goneFromMirror) (d
 		switch {
 		case reply.answer == remoteUnreachable:
 			r.Why, r.Retry = "the remote couldn't be reached to ask whether it still has the commit", true
+			if limited.Err() != nil {
+				r.Why = "time ran out before the remote said whether it still has the commit"
+			}
 		case !strings.HasPrefix(r.Ref, originRefs):
 			r.Why = "it isn't a remote-tracking ref of origin, so niwa leaves it to you"
 		case reply.answer != remoteRefuses:
@@ -241,7 +245,7 @@ func unreadableRefs(ctx context.Context, repoDir string) ([]unreadableRef, error
 		} else if strings.HasPrefix(line, "prunable") {
 			all[n].PruneFrom = repoDir
 		} else if strings.HasPrefix(line, "locked") {
-			if _, err := os.Stat(dir); os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 				all[n].PruneFrom, all[n].Locked = repoDir, true
 			}
 		}
@@ -398,10 +402,11 @@ func (r unreadableRef) remedy(moveTo string) string {
 	switch {
 	case r.PruneFrom != "":
 		clone := "git -C " + shellQuotePath(r.PruneFrom)
-		prune := clone + " worktree prune, which forgets the worktree at " + shellQuotePath(r.Dir)
+		prune := clone + " worktree prune, which forgets the worktree at " + shellQuotePath(r.Dir) +
+			" and any other whose directory is gone"
 		if r.Locked {
 			return clone + " worktree unlock " + shellQuotePath(r.Dir) + " && " + prune +
-				"; it's locked, so if its directory is only unmounted, bring it back and run niwa apply again instead"
+				"; it's locked, so if it's only on a drive that isn't mounted, mount that and run niwa apply again instead"
 		}
 		return prune
 	case r.Ref == "HEAD":

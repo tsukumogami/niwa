@@ -4083,7 +4083,7 @@ func ReportMirrorResult(r *Reporter, res mirror.Result) {
 		if !l.RemoteTracking {
 			continue
 		}
-		next := "niwa apply drops the ref if it stops that clone's fetch; if the remote deleted the branch, git fetch --prune there drops it too"
+		next := "if it stops that clone's fetch, niwa apply drops the ref once the commit is proven gone; if the remote deleted the branch, git fetch --prune there drops it too"
 		if !strings.HasPrefix(l.Ref, originRefs) {
 			next = "it isn't origin's, so niwa leaves the ref to you"
 		}
