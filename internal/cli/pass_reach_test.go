@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,12 +191,13 @@ func TestPassVerdictOnlyKeepsAUnitWhoseScanWasCutThoughItsRuleFinished(t *testin
 	var rule atomic.Value
 	prevEval, prevScan, prevUnit := evaluateFunc, extraScanOptions, verdictUnitDeadline
 	ruled := make(chan struct{})
+	var once sync.Once
 	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		v := prevEval(ctx, u, p)
 		if ctx.Err() == nil {
 			rule.Store(v.Kind)
 		}
-		close(ruled)
+		once.Do(func() { close(ruled) })
 		return v
 	}
 	extraScanOptions = []workspace.ScanOption{
@@ -227,7 +229,7 @@ func TestPassVerdictOnlyKeepsAUnitWhoseScanWasCutThoughItsRuleFinished(t *testin
 
 // With the scan beside the rule, one pass still keeps an instance whose
 // clone holds an unpushed commit, on an item from each of the two, and
-// answers one like it that holds nothing removable.
+// answers removable for one like it that holds nothing.
 func TestPassVerdictOnlyKeepsOnWhatTheScanAndTheRuleEachFind(t *testing.T) {
 	f := newPassFixture(t)
 	f.addKeptUnit(t, "test-ws-kept", "unpushed-work")

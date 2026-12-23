@@ -166,7 +166,8 @@ func readInstanceLock(instancePath string) (held bool, holder string, err error)
 // added to its checks. A verdict that keeps for any item is a keep. The scan
 // and the rule run at once: neither uses what the other finds, both only read
 // the instance, and one after the other they don't fit in the time of a large
-// instance on a busy host. The deadline of the pass's context ends a stage the
+// instance on a busy host. What they share, a.env and its caches, has to be
+// safe for both at once. The deadline of the pass's context ends a stage the
 // way it ends the rule: the caller reads ctx's error after, and a unit it cut
 // short is never answered removed.
 func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {

@@ -137,8 +137,8 @@ type scanConfig struct {
 	// --write-tree, made once through git.
 	mergeTree *mergeTreeProbe
 	// slots, when set, is the instance's bound on concurrent work: a
-	// repository's scan holds one, and its branch judgments take the ones
-	// no other repository holds (judgeEach).
+	// repository's scan holds one, and its branch judgments and merge
+	// processes take the ones no other repository holds (judgeEach).
 	slots chan struct{}
 	// content is this scan's answers to whether a tip landed on a default
 	// branch by content, shared by every repository the scan reads.
@@ -879,11 +879,11 @@ func landedByContent(cfg scanConfig, dir, tip, def string) (bool, error) {
 
 // landedByContentOnce is landedByContent without the memo. With a git that
 // has `merge-tree --stdin` (git 2.40 and later) it reads every candidate's
-// tree with one rev-parse and merges tip into many of them with each
-// merge-tree, rather than starting two processes per candidate; a batch that
-// can't run, or whose output doesn't parse, is answered one candidate at a
-// time, as an older git is. Either way the answer is the same: whether some
-// candidate merges cleanly to its own tree.
+// tree with one rev-parse and merges tip into them mergeChunk at a time,
+// rather than starting two processes per candidate; a batch that can't run,
+// or whose output doesn't parse, is answered one candidate at a time, as an
+// older git is. Either way the answer is the same: whether some candidate
+// merges cleanly to its own tree.
 func landedByContentOnce(cfg scanConfig, dir, tip, def string) (bool, error) {
 	cands, done := contentCandidates(cfg, dir, tip, def)
 	if done != nil {
@@ -941,8 +941,9 @@ func contentCandidates(cfg scanConfig, dir, tip, def string) (cands []string, do
 // rev-parse of every candidate's tree and `merge-tree --stdin` merging tip into
 // each, in order. ok is false when the batch couldn't answer (a tree that can't
 // be read, a merge git gave up on, output that doesn't parse): the caller then
-// asks one candidate at a time, which skips such a candidate and goes on. A merge-tree the builder refused to start ends the check with
-// that refusal, as it does one candidate at a time.
+// asks one candidate at a time, which skips such a candidate and goes on. A
+// merge-tree the builder refused to start ends the check with that refusal,
+// as it does one candidate at a time.
 func landedByContentBatch(cfg scanConfig, dir, tip string, cands []string) (landed, ok bool, err error) {
 	res, ok, err := landedByContentMany(cfg, dir, []contentAsk{{tip: tip, cands: cands}})
 	if err != nil || !ok {
@@ -1252,9 +1253,9 @@ const walkChunk = 8
 // leading commits it answered before the merges left in budget ran out, all
 // of them when it didn't. refused is set when the builder refused a
 // merge-tree. Each commit's answer is landedByContent's: the same candidates,
-// remembered in the same memo, merged in one `merge-tree --stdin` for the
-// whole chunk where git has it, and one commit at a time otherwise or when
-// the batch can't answer.
+// remembered in the same memo, merged by one runMerges for the whole chunk
+// where git has `merge-tree --stdin`, and one commit at a time otherwise or
+// when the batch can't answer.
 func firstLanded(cfg scanConfig, dir string, chunk []string, defaults []*remoteInfo, budget *int) (first, answered int, refused bool) {
 	type ask struct {
 		key   contentKey
