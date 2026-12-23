@@ -99,7 +99,7 @@ func TestBypass_ResetsCheckPassesOnAnInstanceItsSessionsKeep(t *testing.T) {
 	holdEveryFact(t, root, inst)
 
 	err, stderr := runResetCheck(t)
-	assertResetChecked(t, err, stderr)
+	assertResetChecked(t, root, err, stderr)
 }
 
 // A person's turn beyond the read keeps nothing: the transcript is longer

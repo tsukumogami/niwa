@@ -2,7 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -165,5 +169,44 @@ func TestHandRefusalUnlistedCheckFailedOnlyIsCouldNotCheck(t *testing.T) {
 	}
 	if steps := r.nextSteps(); len(steps) != 1 || steps[0] != retryStep {
 		t.Errorf("next steps = %q, want the retry alone", steps)
+	}
+}
+
+// The --force line names the instance directory, as it always has, not the
+// name the state file inside the instance records. The two differ only when
+// someone renamed the directory.
+func TestDestroyInstance_TheForceLineNamesTheDirectory(t *testing.T) {
+	root := resetPair(t)
+	held := filepath.Join(root, "held")
+	commitUnpushed(t, filepath.Join(held, "app"))
+	state, err := workspace.LoadState(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.InstanceName = "elsewhere"
+	if err := workspace.SaveState(held, state); err != nil {
+		t.Fatal(err)
+	}
+	worktrees := newDestroyWorktrees(context.Background(), root, held, false)
+	defer worktrees.close()
+	_, err = judgeInstanceWork(context.Background(), io.Discard, verbDestroy, root, held, worktrees, nil, false)
+	var refused *handRefusalError
+	if !errors.As(err, &refused) {
+		t.Fatalf("judgeInstanceWork = %v, want a refusal", err)
+	}
+	if got := refused.refusal.waiver; !strings.Contains(got, "niwa destroy --force held") || strings.Contains(got, "elsewhere") {
+		t.Errorf("the force line = %q, want it to name held", got)
+	}
+}
+
+// Every next step names the command the refusal is worded for.
+func TestHandRefusal_NextStepsNameTheCommand(t *testing.T) {
+	v := removal.Verdict{Checks: []removal.Check{{Name: removal.CheckRecords, Paths: []string{".niwa"}, Evidence: "unreadable"}}}
+	for _, verb := range []instanceVerb{verbDestroy, verbReset} {
+		r := newHandRefusal("alpha", workspace.InstanceScan{InstanceName: "alpha"}, v).forVerb(verb, "alpha")
+		steps := strings.Join(r.nextSteps(), "\n")
+		if !strings.Contains(steps, "run "+verb.cmd+" again") || strings.Contains(steps, stepVerb) {
+			t.Errorf("%s: next steps = %q", verb.cmd, steps)
+		}
 	}
 }

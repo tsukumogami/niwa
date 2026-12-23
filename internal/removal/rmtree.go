@@ -25,9 +25,10 @@ import (
 //
 // The walk reads the whole tree before it removes anything, and stops
 // without removing anything on a directory on another device ("another
-// filesystem at <path>"), on any .git entry or git directory (a HEAD beside
-// objects/ and refs/) other than a worktree's own top-level .git file, and
-// on any open or read that fails ("changed during the pass: <path>"). The
+// filesystem at <path>"), on a git directory (a HEAD beside objects/ and
+// refs/), on any .git entry in any letter case (the one let through is a
+// worktree's own top-level .git file, spelled exactly), and on any open or
+// read that fails ("changed during the pass: <path>"). The
 // removal then walks the tree again with the same checks and stops the same
 // way, keeping whatever it hasn't reached.
 
@@ -196,12 +197,19 @@ func (w *treeWalk) walkDir(fd int, rel string, gitFile bool) error {
 		if err := unix.Fstatat(fd, name, &stats[i], unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			return changed(child)
 		}
-		if name == ".git" && !(gitFile && uint32(stats[i].Mode)&unix.S_IFMT == unix.S_IFREG) {
+		// Only a worktree's own .git file spelled exactly is let through: a
+		// .git in another letter case stops the walk wherever it is.
+		switch gitEntryOf(name) {
+		case gitEntryVariant:
 			return repositoryAt(child)
+		case gitEntryExact:
+			if !(gitFile && uint32(stats[i].Mode)&unix.S_IFMT == unix.S_IFREG) {
+				return repositoryAt(child)
+			}
 		}
 	}
 	for i, name := range names {
-		if name == ".git" {
+		if gitEntryOf(name) == gitEntryExact {
 			continue // the worktree's own .git file, removed last
 		}
 		child := path.Join(rel, name)

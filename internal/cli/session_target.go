@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -51,7 +52,7 @@ func workspaceUnknown(value, format string, args ...any) error {
 
 // resolveSessionTarget finds the one session arg names in the workspace at
 // root, for verb. Its candidates are the session records
-// (workspace.ListSessionMappings) joined to the launch records
+// (workspace.ReadSessionStore) joined to the launch records
 // (workspace.ListLaunchRecords) by session id, then by dispatch id, so a
 // session with only one of the two records is a candidate too.
 //
@@ -62,7 +63,9 @@ func workspaceUnknown(value, format string, args ...any) error {
 // class that matches: when the argument names different sessions in two
 // classes (one session's name is another's short id, say) it refuses with
 // ambiguous-target, because the verbs that use it act without a person
-// confirming the target. No match refuses with unknown-target.
+// confirming the target. No match refuses with unknown-target. For cleanup and
+// retire it refuses with state-unknown instead while a session record can't be
+// read, since that one may be the target's.
 //
 // An empty argument, or one that starts with '-', is a usage error, refused
 // before either store is read. A launch store that fails its checks, or a
@@ -104,7 +107,7 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 	default:
 		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "%v", err)
 	}
-	mappings, err := workspace.ListSessionMappings(root)
+	mappings, unread, err := workspace.ReadSessionStore(root)
 	if err != nil {
 		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "reading the session store: %v", err)
 	}
@@ -129,6 +132,9 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 	case 0:
 		if err := uncheckedRecordsRefusal(verb, arg, unchecked); err != nil {
 			return sessionlist.Candidate{}, err
+		}
+		if len(unread) > 0 && (verb == verbCleanup || verb == verbRetire) {
+			return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskStateUnknown, "no session record or launch record niwa can read names it, and one it can't read may; %s", removal.ScrubEvidence(repairRecordStep(unread), unitEvidenceMax))
 		}
 		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskUnknownTarget, "no session record or launch record names it")
 	case 1:

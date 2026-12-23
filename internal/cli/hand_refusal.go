@@ -57,6 +57,10 @@ type handRefusal struct {
 	// reads "nothing was destroyed".
 	undone string
 
+	// verb is the command that refuses, for the lines that name it. Empty
+	// reads "destroy".
+	verb string
+
 	// unlisted marks the refusal of a directory under the workspace root
 	// that has no instance record (judged by a whole-workspace destroy). Its
 	// header says so, and its one next step is a person's own: read or copy
@@ -120,6 +124,29 @@ func (r *handRefusal) withWaiver(line string) *handRefusal {
 func (r *handRefusal) withWayOut(undone, line string) *handRefusal {
 	r.undone, r.wayOut = undone, line
 	return r
+}
+
+// forVerb words the refusal for v and the instance directory named dirName,
+// the name destroy's --force line has always used. The commands look an
+// instance up by the name its state file records, which is the directory's
+// unless someone renamed the directory. Destroy's names --force on a last line
+// of its own, at a terminal only; reset adds its line to what its check
+// returns (resetForceLine), so its text carries none here.
+func (r *handRefusal) forVerb(v instanceVerb, dirName string) *handRefusal {
+	r.verb, r.undone = v.cmd, "nothing was "+v.past
+	if v == verbDestroy {
+		return r.withWaiver(forceDestroyWaiver(dirName))
+	}
+	r.deletedBy = "a forced " + v.cmd
+	return r
+}
+
+// verbOr is the command the refusal's lines name.
+func (r *handRefusal) verbOr() string {
+	if r.verb != "" {
+		return r.verb
+	}
+	return "destroy"
 }
 
 // headline is the refusal's first sentence, without a final period.
@@ -324,7 +351,7 @@ func (r *handRefusal) nextSteps() []string {
 			return
 		}
 		seen[step] = true
-		out = append(out, step)
+		out = append(out, strings.ReplaceAll(step, stepVerb, r.verbOr()))
 	}
 	for _, c := range r.heldChecks() {
 		if jobPaths(c.Paths) {
@@ -354,8 +381,10 @@ func (r *handRefusal) nextSteps() []string {
 	return out
 }
 
-// Shared wording of the next steps below.
+// Shared wording of the next steps below. stepVerb stands for the command the
+// refusal is worded for.
 const (
+	stepVerb          = "{verb}"
 	stepPushOrRelease = "push the branch, or if a merged pull request holds its commits, run `niwa release add` for it"
 	stepCopyOut       = "copy the files out of the instance, or commit and push them from their repository"
 )
@@ -369,7 +398,7 @@ var handNextSteps = map[string]string{
 	"job:" + string(removal.CheckNamedFiles): "files the keep record names in a session's job directory: copy them somewhere else first, since this removal deletes them and saves no copy",
 
 	"check:" + string(removal.CheckHold):       "a hold marker: remove .niwa/dispatch-retain once the instance is no longer needed",
-	"check:" + string(removal.CheckRecords):    "unreadable records: make the instance's .niwa directory readable, then run destroy again",
+	"check:" + string(removal.CheckRecords):    "unreadable records: make the instance's .niwa directory readable, then run " + stepVerb + " again",
 	"check:" + string(removal.CheckRepository): "work in a repository (a tag, a branch, an ignored file, an index flag): push it, or for a branch a merged pull request holds, run `niwa release add`; copy out a file and delete it",
 	"check:" + string(removal.CheckOutside):    "files outside every repository: copy them out of the instance, then delete them",
 
@@ -380,7 +409,7 @@ var handNextSteps = map[string]string{
 	"loss:" + string(workspace.LossUnlanded):         "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossDetachedOrphan):   "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossStash):            "stash: apply it and push the work, or save it with git stash show -p and drop it",
-	"worktree:held":                                  "a worktree niwa won't remove on its own: unlock it or remove it with git worktree remove, then run destroy again",
+	"worktree:held":                                  "a worktree niwa won't remove on its own: unlock it or remove it with git worktree remove, then run " + stepVerb + " again",
 	"loss:" + string(workspace.LossExternalWorktree): "external worktree: remove it with git worktree remove, or move it inside the instance",
 }
 
@@ -421,7 +450,7 @@ func (r *handRefusal) Text(tty bool) string {
 		fmt.Fprintf(&b, "\n... and %d more checks that couldn't run, not listed here", failedOmitted)
 	}
 	if lines := r.scanLines(); len(lines) > 0 {
-		b.WriteString("\ndestroy counted:")
+		b.WriteString("\n" + r.verbOr() + " counted:")
 		for _, line := range lines {
 			if shown >= maxRefusalItems {
 				omitted++

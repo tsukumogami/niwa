@@ -23,9 +23,12 @@ import (
 // session id and an instance path that, canonicalized, is the unit's. A
 // mapping whose session id or handle a niwa watch review record names is
 // skipped: niwa records no facts for a review session. A session store that
-// can't be read gives no sessions, as a unit with no mapping has none. The
-// bool is false when ctx ended before every session was read; the caller then
-// leaves the unit unjudged rather than judge it on part of its facts.
+// can't be read gives no sessions, as a unit with no mapping has none, and a
+// damaged record gives none either: what keeps the instance then is not this
+// but unownedWhy, asked by the preflight, the liveness re-read or the
+// backstop's check under the lock. The bool is false when ctx ended before
+// every session was read; the caller then leaves the unit unjudged rather than
+// judge it on part of its facts.
 //
 // jobsDir is Claude Code's jobs root, which tells a deleted Claude session
 // (sessionDeleted), and now is the clock the activity is read at, the same

@@ -190,7 +190,7 @@ type Reason struct {
 // is a change to both.
 var reasons = []Reason{
 	// Shared by the commands that take a session target.
-	{"unknown-target", "No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
+	{"unknown-target", "No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. For cleanup and retire, every session record in the workspace could be read too. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
 	{"ambiguous-target", "More than one session matches the target."},
 	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For niwa destroy and niwa reset, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it. The retask core gives it when the observer or niwa authority change names a niwa watch review, which only a follow-up or the wake pass may wake."},
 	{ReasonNoTranscript, "niwa sessions <target> --last-message found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read."},
@@ -205,7 +205,7 @@ var reasons = []Reason{
 	{"hooks-missing", "The session can only be continued in a directory, such as a worktree, where the PreToolUse hooks the workspace configuration declares aren't all in force, or where its settings can't be read to tell; detail names the directory, what is missing and what installs it."},
 	{"dir-not-trusted", "The session can only be continued in a directory, such as a worktree, that Claude Code won't start in, since its user configuration trusts neither that directory nor the repository it belongs to; detail names the directory and what gets it trusted."},
 	{"job-entry-gone", "Claude Code no longer lists the session."},
-	{"state-unknown", "niwa can't tell what state the session is in."},
+	{"state-unknown", "niwa can't tell what state the session is in. For cleanup and retire, this includes a target no readable record names while a session record in the workspace can't be read or parsed: the damaged record may name it."},
 	{"held-for-person", "The session set a hold with niwa wait set; retask leaves it alone until the hold is lifted."},
 	{"hold-unreadable", "The session has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken."},
 	{"busy", "The worker is in the middle of a turn."},

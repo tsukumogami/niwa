@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // slowFirstEvaluation makes the first unit the pass evaluates take until its
@@ -178,5 +180,73 @@ func TestPassVerdictOnlyWithoutAPassDeadlineJudgesEveryUnit(t *testing.T) {
 		if !v.Reached {
 			t.Errorf("unit %s not reached; a pass with no shared deadline judges every unit", v.Name)
 		}
+	}
+}
+
+// A unit whose scan never finishes is kept and names the scan, though the
+// rule beside it finished and found nothing to keep.
+func TestPassVerdictOnlyKeepsAUnitWhoseScanWasCutThoughItsRuleFinished(t *testing.T) {
+	f := newPassFixture(t)
+	var rule atomic.Value
+	prevEval, prevScan, prevUnit := evaluateFunc, extraScanOptions, verdictUnitDeadline
+	// The unit's time ends as soon as the rule has answered.
+	ctx, endUnit := context.WithCancel(context.Background())
+	t.Cleanup(endUnit)
+	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+		v := prevEval(ctx, u, p)
+		if ctx.Err() == nil {
+			rule.Store(v.Kind)
+		}
+		endUnit()
+		return v
+	}
+	extraScanOptions = []workspace.ScanOption{
+		workspace.WithGitCommand(func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+			<-ctx.Done()
+			return plainScanGit(ctx, dir, env, args...)
+		}),
+	}
+	// Only a scan that keeps the rule from starting waits this long.
+	verdictUnitDeadline = 20 * time.Second
+	t.Cleanup(func() { evaluateFunc, extraScanOptions, verdictUnitDeadline = prevEval, prevScan, prevUnit })
+
+	res, err := runPass(ctx, f.root, passVerdictOnly,
+		passScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind, _ := rule.Load().(removal.Kind); kind != removal.Reap {
+		t.Fatalf("the rule answered %v before the unit's time ended; the test needs it to find nothing to keep", rule.Load())
+	}
+	u := verdictByName(t, res.Verdicts, "test-ws-pass")
+	if u.Reached || u.OutOfTime != string(removal.CheckScan) {
+		t.Errorf("reached %t, out of time in %q; want not reached, naming the scan", u.Reached, u.OutOfTime)
+	}
+	if u.Verdict.Kind != removal.Keep {
+		t.Errorf("a unit whose scan didn't finish was answered %v; want a keep", u.Verdict.Kind)
+	}
+}
+
+// With the scan beside the rule, one pass still keeps an instance whose
+// clone holds an unpushed commit, on an item from each of the two, and
+// answers removable for one like it that holds nothing.
+func TestPassVerdictOnlyKeepsOnWhatTheScanAndTheRuleEachFind(t *testing.T) {
+	f := newPassFixture(t)
+	f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
+	scanWaitsForTheRule(t)
+
+	vs := runVerdictPass(t, f, "").Verdicts
+	kept := verdictByName(t, vs, "test-ws-kept")
+	if !kept.Reached || kept.Verdict.Kind != removal.Keep {
+		t.Fatalf("the instance with an unpushed commit: reached %t, %v (%s); want a keep", kept.Reached, kept.Verdict.Kind, describeItems(kept.Verdict.Checks))
+	}
+	for _, name := range []removal.CheckName{removal.CheckScan, removal.CheckRepository} {
+		if items := checksNamed(kept.Verdict, name); len(items) == 0 || !items[0].Held() {
+			t.Errorf("no held %s item in %s", name, describeItems(kept.Verdict.Checks))
+		}
+	}
+	clean := verdictByName(t, vs, "test-ws-pass")
+	if !clean.Reached || clean.Verdict.Kind != removal.Reap {
+		t.Errorf("the instance holding nothing: reached %t, %v (%s); want removable", clean.Reached, clean.Verdict.Kind, describeItems(clean.Verdict.Checks))
 	}
 }

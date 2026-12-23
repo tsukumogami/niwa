@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -83,6 +84,21 @@ func sessionsRootedAtInstance(rows []claudeSessionRow, instancePath, mappedSessi
 type runningSession struct {
 	Row     claudeSessionRow
 	Mapping workspace.SessionMapping
+}
+
+// candidate is r as the stop niwa stop runs takes it. The agent is the one
+// whose listing the row came from: a session running under a new id has no
+// mapping of its own to name it.
+func (r runningSession) candidate(workspaceRoot, instanceDir string) sessionlist.Candidate {
+	return sessionlist.Candidate{
+		SessionID:     r.Row.SessionID,
+		ShortID:       r.Row.ID,
+		SessionName:   r.Mapping.SessionName,
+		InstanceName:  filepath.Base(instanceDir),
+		InstancePath:  instanceDir,
+		WorkspaceRoot: workspaceRoot,
+		Agent:         string(agent.AgentClaude),
+	}
 }
 
 // runningSessionsIn returns the sessions in rows that are running in the

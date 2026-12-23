@@ -26,11 +26,17 @@ const noCommandNote = "no command is printed, because its name doesn't show as i
 // starting with a dash, which destroy would read as one of its flags, gets
 // -- before it. flags are niwa's own fixed words.
 func destroyPasteCommand(name string, flags ...string) (string, bool) {
+	return instancePasteCommand("niwa destroy", name, flags...)
+}
+
+// instancePasteCommand is destroyPasteCommand for command, any niwa command
+// that takes an instance's directory name.
+func instancePasteCommand(command, name string, flags ...string) (string, bool) {
 	q, ok := paste.Word(name)
 	if !ok {
 		return "", false
 	}
-	words := append([]string{"niwa destroy"}, flags...)
+	words := append([]string{command}, flags...)
 	if strings.HasPrefix(name, "-") {
 		words = append(words, "--")
 	}

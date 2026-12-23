@@ -101,6 +101,10 @@ func aSessionRecordNiwaCantParse(ctx context.Context) error {
 	if s == nil {
 		return errors.New("no test state")
 	}
+	// A workspace that never dispatched has no session records yet.
+	if err := os.MkdirAll(filepath.Dir(damagedSessionRecord(s)), 0o700); err != nil {
+		return err
+	}
 	return os.WriteFile(damagedSessionRecord(s), []byte(`{"session_id":`), 0o600)
 }
 

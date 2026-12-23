@@ -410,9 +410,8 @@ Docs and compatibility:
   for Codex**, which uses separate keys and a separate trust mechanism.
 - **A real-Claude merge gate for the clobbering behavior.** It's Claude Code
   behavior and can only be observed with the real binary. An
-  `@claude-integration` check can serve as a drift canary, but it depends on a
-  secret that forked pull requests don't get, so it isn't an acceptance
-  criterion.
+  `@claude-integration` check can serve as a drift canary, but it is run by
+  hand and never in CI, so it isn't an acceptance criterion.
 
 ## Known Limitations
 

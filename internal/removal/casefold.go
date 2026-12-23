@@ -19,10 +19,9 @@ import (
 // compares it as usual.
 //
 // The reads that carry the override (the rule's status, the re-read, the
-// linked-worktree status, the workspace scan and reset's check) each drop such
-// an untracked path through DropCaseTwins. A path is dropped
-// only when it names the same file on disk as a tracked entry: same name once
-// folded, and os.SameFile on the two lstats. On a case-sensitive disk the two
+// linked-worktree status, and the workspace scan destroy and reset share) each
+// drop such an untracked path through DropCaseTwins. A path is dropped only
+// when it names the same file on disk as a tracked entry: same name once folded, and os.SameFile on the two lstats. On a case-sensitive disk the two
 // names are two files, so nothing is dropped. A directory is dropped only when
 // every entry under it is such a file; anything else under it (a file with no
 // tracked twin, a .Git directory, an entry that can't be read) keeps it.
@@ -53,17 +52,6 @@ func DropCaseTwins(workTree string, tracked, untracked []string) []string {
 		out = append(out, u)
 	}
 	return out
-}
-
-// ParseTrackedPaths splits git ls-files -z output into its paths.
-func ParseTrackedPaths(out string) []string {
-	var paths []string
-	for _, p := range strings.Split(out, "\x00") {
-		if p != "" {
-			paths = append(paths, p)
-		}
-	}
-	return paths
 }
 
 // dropCaseTwinEntries is DropCaseTwins over status entries: only untracked

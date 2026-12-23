@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -562,5 +563,33 @@ func TestPass_ReapRemovesTheInstancesLedger(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(ledger.Dir, filepath.Base(f.inst)+".json")); !os.IsNotExist(err) {
 		t.Errorf("ledger file survived: %v", err)
+	}
+}
+
+// An over answer for an instance holding a .git entry in another letter case
+// writes no mark: the clone there isn't read, so the mark's basis can't be
+// told. The note is the entry's own reason, with nothing about retire.
+func TestPassOver_AGitEntryInAnotherCaseGetsNoMark(t *testing.T) {
+	f := newOverPass(t, "done", "idle")
+	f.setStatus(t, 0)
+	clone := filepath.Join(f.inst, "tools", "app")
+	passGit(t, f.root, "init", "-q", "-b", "main", clone)
+	removaltest.RespellGit(t, clone)
+
+	res := f.run(t)
+	if f.asked() != 1 || len(res.Over) != 1 {
+		t.Fatalf("asked %d times, results %+v", f.asked(), res.Over)
+	}
+	o := res.Over[0]
+	want := "the branches could not be read: git entry not spelled .git: tools/app/.GIT (rename it to .git, or remove it if it isn't a repository)"
+	if !o.Asked || o.Answer != "over" || o.Mark != removal.MarkNone || o.Note != want {
+		t.Errorf("result = %+v; want it over with no mark and the note %q", o, want)
+	}
+	f.noMark(t)
+	// niwa list's line for the unit names the entry too.
+	rec := buildUnitRecord(unitOutcome{Kind: outcomeKept, Over: &o}, nil, time.Time{}, nil, time.Now())
+	lines := unitStateLines(removal.UnitRead{Kind: removal.UnitValid, Record: &rec}, time.Now())
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], "over, but not marked: "+want) {
+		t.Errorf("list lines = %q; want one ending in the note", lines)
 	}
 }

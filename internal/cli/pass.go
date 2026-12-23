@@ -689,18 +689,18 @@ func reapTargetName(t reapTarget) string {
 // Every other mapping that names the instance now, read from the store
 // again, has to be gone too, as selection required: a mapping written since
 // selection counts. A store that can't be read leaves the liveness
-// unreadable.
+// unreadable, and so does a record that can't be when none names the instance.
 func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
 	r := removal.ReadLiveness(context.Background(), sessionlist.LivenessEnv(jobsDir, at, idleGraceWarning),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
 	if r.Liveness != removal.LivenessGone {
 		return r.Liveness, r.Reason
 	}
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
 		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
 	}
-	if why := unplacedMapping(mappings, t.InstancePath); why != "" {
+	if why := unownedWhy(mappings, unread, t.InstancePath); why != "" {
 		return removal.LivenessUnreadable, why
 	}
 	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]

@@ -315,8 +315,29 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 // which reads the transcript's unanswered calls, so a later retask can tell
 // the calls this stop cut from a prompt a person was asked.
 func stopSession(ctx context.Context, c sessionlist.Candidate, target string) (stopOutcome, error) {
-	refuse := func(state, format string, args ...any) (stopOutcome, error) {
-		return stopOutcome{}, workerRefuse(verbStop, target, state, format, args...)
+	spec, err := stoppableSession(c, target)
+	if err != nil {
+		return stopOutcome{}, err
+	}
+
+	// The lock is keyed by the derived instance path, under the home
+	// directory, so it can be taken for an instance whose directory is gone.
+	release, err := tryInstanceLockFunc(c.InstancePath, instanceLockHolder(verbStop))
+	if err != nil {
+		return stopOutcome{}, workerRefuse(verbStop, target, retaskConcurrency, "%s", instanceLockReason(err))
+	}
+	if release != nil {
+		defer release()
+	}
+
+	return stopSessionLocked(ctx, c, spec, target)
+}
+
+// stoppableSession checks what stopSession needs of c before it takes the
+// lock or reads anything, and returns its agent's launch declaration.
+func stoppableSession(c sessionlist.Candidate, target string) (agentplan.LaunchSpec, error) {
+	refuse := func(state, format string, args ...any) (agentplan.LaunchSpec, error) {
+		return agentplan.LaunchSpec{}, workerRefuse(verbStop, target, state, format, args...)
 	}
 
 	// Which agents stop acts on is the declaration table's answer, not a
@@ -345,14 +366,16 @@ func stopSession(ctx context.Context, c sessionlist.Candidate, target string) (s
 		return refuse(retaskInvalidRecord, "the session's instance name isn't one niwa derives an instance path from")
 	}
 
-	// The lock is keyed by the derived instance path, under the home
-	// directory, so it can be taken for an instance whose directory is gone.
-	release, err := tryInstanceLockFunc(c.InstancePath, instanceLockHolder(verbStop))
-	if err != nil {
-		return refuse(retaskConcurrency, "%s", instanceLockReason(err))
-	}
-	if release != nil {
-		defer release()
+	return spec, nil
+}
+
+// stopSessionLocked is stopSession past its checks and its lock, for a caller
+// that already holds the instance's lock: niwa stop once it took it, and a
+// forced niwa reset, which holds it from its start. c has passed
+// stoppableSession, which returned spec.
+func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentplan.LaunchSpec, target string) (stopOutcome, error) {
+	refuse := func(state, format string, args ...any) (stopOutcome, error) {
+		return stopOutcome{}, workerRefuse(verbStop, target, state, format, args...)
 	}
 
 	// The session listing goes through claudeCalls, so that claude runs from

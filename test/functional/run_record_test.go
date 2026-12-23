@@ -27,9 +27,10 @@ import (
 // exemption is a scenario allowed not to run on a host that lacks what it
 // needs. Feature is the path as godog reports it in Scenario.Uri; Reason says
 // what the scenario needs, then "runs in:" and the CI job that runs it, or
-// "none". RequiredEnv, when set, names a variable the CI job that runs the
-// scenario sets to say it must run there: with the variable set, anything
-// but "ran" fails the run.
+// "none". RequiredEnv, when set, names a variable that a command meant to run
+// the scenario sets to say it must run: with the variable set, anything but
+// "ran" fails the run. make test-functional-claude-integration, a hand-run
+// target, sets the one in use.
 type exemption struct {
 	Feature     string
 	Scenario    string
@@ -66,7 +67,7 @@ var exemptions = []exemption{
 	{
 		Feature:     "features/workspace-imports.feature",
 		Scenario:    "claude sees workspace context from workspace root but not from sub-repo",
-		Reason:      "needs the claude CLI, and ANTHROPIC_API_KEY in CI; runs in: Claude integration tests",
+		Reason:      "needs the claude CLI and a Claude login or API key; runs in: none",
 		RequiredEnv: "NIWA_TEST_REQUIRE_CLAUDE",
 	},
 }

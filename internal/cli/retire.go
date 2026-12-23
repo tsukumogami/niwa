@@ -260,7 +260,7 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 	name := c.InstanceName
 	root := c.WorkspaceRoot
 
-	mappings, err := workspace.ListSessionMappings(root)
+	mappings, unread, err := workspace.ReadSessionStore(root)
 	if err != nil {
 		return refuse(retaskStateUnknown, "the workspace's session records can't be read: %v", err)
 	}
@@ -271,6 +271,9 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		return refuse(clidoc.ReasonNotDispatched, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(keep.Reason, unitEvidenceMax))
 	}
 	onInstance := mappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
+	if why := unreadMayName(mappings, unread, c.InstancePath); why != "" {
+		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(why, unitEvidenceMax))
+	}
 	m, ok := firstEphemeral(onInstance)
 	if !ok {
 		return refuse(clidoc.ReasonNotDispatched, "no dispatched session is mapped to instance %s; retire removes only an instance niwa made for a session", name)
@@ -355,6 +358,12 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 
 	env := newRemovalEnv(root, home, os.Getenv("PATH"))
 	branches, err := env.ReadBranches(ctx, c.InstancePath)
+	var variant *removal.GitVariantError
+	if errors.As(err, &variant) {
+		// Said here in full, not in the shared reason: a reap pass prints
+		// that one too, and its reader has no retire to run again.
+		return refuse(clidoc.ReasonFailed, "it holds a git entry not spelled .git: %s; no mark was written. Rename it to .git, or remove it if it isn't a repository, then run niwa retire again: renaming alone doesn't retire the instance, and once renamed the clone is checked like any other", removal.ScrubEvidence(variant.Path, unitEvidenceMax))
+	}
 	if err != nil {
 		return refuse(clidoc.ReasonFailed, "the instance's branches can't be read, so no mark was written: %v", err)
 	}

@@ -698,9 +698,10 @@ only while the level above does. The one-hop limit is on the right, not on
 the authority. A worker given the authority
 in place by its carrier holds it the same way.
 
-The carrier holds nothing it passes on. Its own `niwa authority check`
-answers a point covered by a passed authority with decider `person`, as for
-any authority a session doesn't hold, so a carrier of `merge-pr` can't merge.
+The right alone gives the carrier nothing to use. Its own `niwa authority
+check` answers a point covered by an authority it only passes on with decider
+`person`, as for any authority a session doesn't hold, so a carrier of
+`merge-pr` that doesn't hold it too can't merge.
 
 The right is read only from the workspace-root copy of the carrier's record,
 under `.niwa-lineage-authority/`, the copy the change command reads and the
@@ -714,7 +715,10 @@ Each passed authority is re-read live, as every grant is (see [When a role
 or the ceiling changes](#when-a-role-or-the-ceiling-changes)): a worker
 holds a `pass-on:dispatcher` entry only while its carrier still may pass the
 authority on, and a grandchild holds a `pass-on:lineage` entry only while
-the worker above it holds it. Taking the right away is a change too:
+the worker above it holds it. The entry follows the right alone: when the
+carrier later comes to hold the authority itself, the worker keeps its
+grant, and when the right is taken away the worker loses it, even while the
+carrier still holds the authority. Taking the right away is a change too:
 
 ```sh
 niwa authority change --session <carrier> --remove-pass-on merge-pr
@@ -1153,7 +1157,7 @@ What each placement may do:
   is recorded in the account home's `.niwa/unattended.log` with the command
   and the target, the instance or the workspace root. `niwa reset` removes
   the instance before it makes it again, so it takes the same rule before
-  its lock and its uncommitted check, and `--force` doesn't reach it: an
+  its lock and its removal check, and `--force` doesn't reach it: an
   agent resets only an instance whose every session is in its subtree, and
   a scheduled job resets only when the key lists `reset`.
 
@@ -1277,6 +1281,41 @@ and the record stays until a reap's sweep of the launch store removes it,
 once Claude Code has deleted the worker's transcript. From then on those
 sessions are in no subtree and a person removes them. It doesn't change the lineage
 entry, the worker's authority or the cap on what it may be granted.
+
+When an agent session dispatches a worker those commands would refuse it,
+dispatch says so. Once the worker's records are written, it places its
+caller and reads the links the way stop, cleanup and retire do, and warns
+unless the worker is in that session's dispatch subtree. A worker
+dispatched from inside an instance is linked to that instance's dispatch
+whoever ran the command, so the link alone doesn't silence the warning.
+
+A caller niwa can't place is one of the managers above (after `/clear`, or
+with the configuration outside `~/.claude`), or a Claude Code session a
+person started, which niwa never dispatched. Dispatch prints, naming the
+worker's instance:
+
+```text
+niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. A session niwa dispatch starts carries a caller key that links its workers to it: dispatching the calling session again in this workspace (a person or the session that dispatched it can), or starting it with niwa dispatch for a session a person started, lets it stop and clean up the workers it dispatches after that
+```
+
+`--parent-from` doesn't help here: the parent dispatch it hands is recorded
+beside a stripped parent session, and the subtree doesn't follow that link.
+
+A session niwa can place gets the warning too when it dispatches from
+inside an instance that isn't its own or below it, or when `--parent-from`
+recorded a parent the subtree doesn't follow. Dispatching that session
+again would change nothing, so the advice differs:
+
+```text
+niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. The calling session can stop and clean up the workers it dispatches from the workspace root or from its own instance, without --parent-from, when niwa can write their launch records
+```
+
+A keyless manager niwa can place gets it as well when its worker's launch
+record couldn't be written, since that record held the only link. A person
+at a terminal gets no warning, since a person can stop the worker. Neither
+does a caller whose only mark is that it has no terminal, since niwa can't
+tell a scheduled job or an app from an agent's detached process. If the
+links can't be read, it says nothing to a session it can place.
 
 A worker such a manager dispatched from the root before `niwa dispatch`
 kept that link has no record of who dispatched it, so no session's subtree

@@ -422,7 +422,9 @@ func childOnDisk(root, name string) string {
 // never blocks reaping the entries that are intact. The result is sorted by
 // session id for deterministic iteration.
 //
-// A caller for which a skipped record matters reads ReadSessionStore instead.
+// Taking an instance because a returned mapping names it is safe. Taking one
+// because no mapping does needs ReadSessionStore instead: a skipped record may
+// name that instance.
 func ListSessionMappings(workspaceRoot string) ([]SessionMapping, error) {
 	mappings, _, err := ReadSessionStore(workspaceRoot)
 	return mappings, err

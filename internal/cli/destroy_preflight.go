@@ -58,7 +58,8 @@ type preflightItem struct {
 // each instance that has a mapped session, since niwa can't then tell whether
 // that session is running. So is a mapping, or a running session's directory,
 // whose path can't be resolved and might be the instance's: an unplaced path
-// never reads as no session.
+// never reads as no session. And so is a session record that can't be read or
+// parsed, for an instance no readable record names (unreadMayName).
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
@@ -101,50 +102,12 @@ func preflightKept(r preflightRun) []destroyKept {
 		unreadRecords []error
 	)
 	if r.list != nil {
-		var err error
-		mappings, unreadRecords, err = workspace.ReadSessionStore(workspaceRoot)
+		var storeErr error
+		mappings, unreadRecords, storeErr = workspace.ReadSessionStore(workspaceRoot)
+		rows := sync.OnceValues(func() ([]claudeSessionRow, error) { return r.list(context.Background()) })
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			why := unplacedMapping(mappings, dir)
-			if err != nil {
-				why = fmt.Sprintf("could not read the session store to check whether a session runs in it (%v)", err)
-			}
-			if why != "" {
-				items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
-			}
-		}
-		owners := claudeOwners(mappings, instanceDirs)
-		if len(owners) > 0 {
-			rows, err := r.list(context.Background())
-			if err != nil {
-				seen := map[string]bool{}
-				for _, m := range owners {
-					dir := filepath.Clean(m.InstancePath)
-					if seen[dir] {
-						continue
-					}
-					seen[dir] = true
-					items[dir] = append(items[dir], preflightItem{
-						Check:  removal.CheckSession,
-						Reason: fmt.Sprintf("could not list Claude Code's sessions to check whether its session is running (%v)", err),
-						Answer: clidoc.AnswerCouldNotCheck,
-					})
-				}
-			} else {
-				byDir := map[string][]workspace.SessionMapping{}
-				for _, m := range owners {
-					dir := filepath.Clean(m.InstancePath)
-					byDir[dir] = append(byDir[dir], m)
-				}
-				for dir, mapped := range byDir {
-					for _, r := range runningSessionsIn(rows, dir, mapped) {
-						items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(r.Row, r.Mapping), Answer: clidoc.AnswerHeld, Sessions: validSessions(r.Mapping.SessionID)})
-					}
-					if why := unplacedRunningSession(rows, dir); why != "" {
-						items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
-					}
-				}
-			}
+			_, items[dir] = instanceSessions(mappings, unreadRecords, storeErr, dir, rows)
 		}
 	}
 
@@ -194,6 +157,43 @@ func preflightKept(r preflightRun) []destroyKept {
 		kept = append(kept, k)
 	}
 	return kept
+}
+
+// instanceSessions reads which sessions run in the instance directory dir:
+// the running ones, and an item for each of them and for each reading that
+// couldn't say. mappings, unreadRecords and storeErr are the session store's
+// reading. rows lists Claude Code's sessions, and is called only when a Claude
+// session is mapped to the instance. The preflight, an unforced reset's read
+// right before it deletes, and a forced reset's list of sessions to end all come
+// from here.
+func instanceSessions(mappings []workspace.SessionMapping, unreadRecords []error, storeErr error, dir string, rows func() ([]claudeSessionRow, error)) (running []runningSession, items []preflightItem) {
+	unread := func(why string) {
+		items = append(items, preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
+	}
+	why := unownedWhy(mappings, unreadRecords, dir)
+	if storeErr != nil {
+		why = fmt.Sprintf("could not read the session store to check whether a session runs in it (%v)", storeErr)
+	}
+	if why != "" {
+		unread(why)
+	}
+	owners := claudeOwners(mappings, []string{dir})
+	if len(owners) == 0 {
+		return nil, items
+	}
+	listed, err := rows()
+	if err != nil {
+		unread(fmt.Sprintf("could not list Claude Code's sessions to check whether its session is running (%v)", err))
+		return nil, items
+	}
+	running = runningSessionsIn(listed, dir, owners)
+	for _, r := range running {
+		items = append(items, preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(r.Row, r.Mapping), Answer: clidoc.AnswerHeld, Sessions: validSessions(r.Mapping.SessionID)})
+	}
+	if why := unplacedRunningSession(listed, dir); why != "" {
+		unread(why)
+	}
+	return running, items
 }
 
 // validSessions is the ids that are valid session ids, the filter cleanup

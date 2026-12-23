@@ -494,6 +494,40 @@ Feature: niwa dispatch: provision, rollback, and reaper reclamation
     And the dispatch session "ffffffff-ffff-4fff-8fff-ffffffffffff" is still listed
     And the error output contains "kept Claude session ffffffff: it is still running; stop it with niwa stop ffffffff, then remove it with niwa cleanup ffffffff"
 
+  # niwa reset runs destroy's check. Where destroy --force leaves a running
+  # session in place, reset --force ends it first, since the instance comes
+  # back under it. The second reset, of the same instance with nothing left
+  # running, is the control: the refusal came from the session.
+  @critical
+  Scenario: niwa reset refuses while the owning Claude session runs, and --force ends the session
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    When I run "niwa dispatch still-going --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When I reset the dispatch instance from the workspace root with ""
+    Then the exit code is not 0
+    And the error output contains "Claude session ffffffff"
+    And the error output contains "is still running"
+    And the error output contains "nothing was reset"
+    And the error output contains "niwa reset --force"
+    And a dispatch instance was created with a well-formed instance file
+    When I reset the dispatch instance from the workspace root with "--force"
+    Then the exit code is 0
+    And the error output contains "--force ended session ffffffff-ffff-4fff-8fff-ffffffffffff"
+    And a dispatch instance was created with a well-formed instance file
+    When I reset the dispatch instance from the workspace root with ""
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+
   # Claude Code can bring a stopped session back under a new id. The mapping
   # still names the old one, so destroy finds it by where it is working.
   @critical
