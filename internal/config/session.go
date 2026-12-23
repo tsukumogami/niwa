@@ -555,8 +555,8 @@ const DefaultBeforeRemoveTimeout = 10 * time.Second
 // NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, each name in Env that is set
 // in niwa's environment, and each name in Secrets that resolves, as for
 // [session.on_reap]. NIWA_REMOVE_SESSIONS_ENDED is "1" only when a reap
-// found every session mapped to the path gone, or a retire, cleanup or destroy
-// found each one stopped or gone with no process left there, and empty
+// found every session mapped to the path gone, or a retire, cleanup, destroy
+// or reset found each one stopped or gone with no process left there, and empty
 // otherwise; Env can't list it. Timeout bounds one run, "10s" when empty. The command has
 // the trust level of a hook the workspace configuration installs.
 type SessionBeforeRemoveConfig struct {

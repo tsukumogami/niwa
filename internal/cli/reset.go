@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 
 func init() {
 	rootCmd.AddCommand(resetCmd)
-	resetCmd.Flags().BoolVar(&resetForce, "force", false, "skip uncommitted changes check")
+	resetCmd.Flags().BoolVar(&resetForce, "force", false, "skip the check, end any session running in the instance and reset it anyway")
 	resetCmd.ValidArgsFunction = completeInstanceNames
 }
 
@@ -37,10 +38,18 @@ enclosing instance. The workspace configuration must come from a remote source
 (cloned config repo). Local-only workspaces cannot be reset because the
 configuration would be lost; use destroy + init instead.
 
-By default, reset refuses to proceed if any repository in the instance has
-uncommitted changes, or if any can't be checked: a recorded repository name
-that leads outside the instance, a configuration key that names a program,
-or a repository git can't safely read. Use --force to skip this check.
+By default, reset runs the check niwa destroy runs and refuses whatever
+destroy would refuse, with the instance left as it was: a session running in
+the instance, the workspace's [session.before_remove] command exiting
+non-zero for it, uncommitted changes, commits no remote has, stashes and the
+other items the removal rule keeps an instance for, and any check that
+couldn't run. The refusal names each one and the command that forces.
+
+--force skips that check and deletes what the instance holds. It ends each
+session running in the instance first, as niwa stop does, and deletes nothing
+until they have exited: when one can't be ended, or Claude Code's sessions
+can't be listed, it refuses. It also refuses in a session running in the
+instance, which it would end along with itself.
 
 Before anything else, reset places its caller as niwa destroy does, and
 --force doesn't reach that check. A person at a terminal outside any agent
@@ -84,7 +93,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// Determine the workspace root (parent of instance directories).
 	workspaceRoot := filepath.Dir(instanceDir)
 
-	// Who runs this is settled first, before the lock and the uncommitted
+	// Who runs this is settled first, before the lock and the removal
 	// check, and --force doesn't reach it: reset removes the instance, so it
 	// takes destroy's rule, an agent session resetting only an instance
 	// whose every session is in its own dispatch subtree.
@@ -103,18 +112,30 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	defer releaseInstance()
 
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Every claude call reset makes runs from an empty directory under
+	// ~/.niwa/w-<key>/scratch/, as destroy's do.
+	cc := newClaudeCalls(workspaceRoot)
+	defer cc.close()
+	ctx = withClaudeCalls(ctx, cc)
+
+	var (
+		worktrees *destroyWorktrees
+		work      instanceWork
+	)
 	if !resetForce {
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		dirty, unchecked, err := checkResetUncommitted(ctx, workspaceRoot, instanceDir)
-		if err != nil {
-			return fmt.Errorf("checking for uncommitted changes: %w", err)
-		}
-		if err := reportResetCheck(cmd.ErrOrStderr(), dirty, unchecked); err != nil {
+		// An unreadable marker names its own way out, which is by hand.
+		if err := markerUnreadableError(instanceDir); err != nil {
 			return err
 		}
+		worktrees, work, err = checkReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, cc)
+		if err != nil {
+			return resetRefused(instanceDir, err)
+		}
+		defer worktrees.close()
 	}
 
 	// Load state before destroying to capture the instance name.
@@ -170,9 +191,43 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// copy once the instance is recreated.
 	authorityDispatchID := instanceDispatchID(workspaceRoot, instanceDir)
 
+	// The last step before the first removal, once nothing else can refuse.
+	// Forced, the sessions running in the instance are ended. Unforced, the
+	// reconcile above may have taken a while, so what can change under the
+	// lock is read again, then the removal record of what a release let go is
+	// written, as destroy writes it.
+	var record string
+	if resetForce {
+		if err := endResetSessions(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, place); err != nil {
+			return err
+		}
+	} else {
+		restoreMarker, err := beginRemoval(instanceDir, func() error {
+			return recheckReset(ctx, workspaceRoot, instanceDir, worktrees)
+		})
+		if err != nil {
+			return resetRefused(instanceDir, err)
+		}
+		if len(work.releasedRels) > 0 {
+			record, err = writeInstanceRemovalRecord(workspaceRoot, instanceDir, work.created, work.releasedRels, nil)
+			if err != nil {
+				restoreMarker()
+				return &releaseRefusal{
+					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
+					Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
+				}
+			}
+		}
+		work.printReleased(cmd.ErrOrStderr())
+	}
+
 	// Destroy the instance.
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
 		workspace.WithDestroyReporter(workspace.NewReporter(cmd.ErrOrStderr()))); err != nil {
+		var started *workspace.RemovalStartedError
+		if !errors.As(err, &started) {
+			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+		}
 		return err
 	}
 

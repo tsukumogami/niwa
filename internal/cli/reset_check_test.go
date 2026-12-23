@@ -12,13 +12,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// An unforced niwa reset checks every cloned repository for uncommitted
-// changes before it destroys anything. Each repository name in the state
-// file is resolved inside the instance before anything is read or run at it,
-// the removal walk and the configuration check run over the instance before
-// any other git call, and every status goes through the removal pass's
-// command builder. A repository the check can't read refuses the reset just
-// as a dirty one does.
+// An unforced niwa reset runs the check an unforced niwa destroy runs before
+// it deletes anything: the removal walk and the configuration check run over
+// the instance before any other git call, and every call goes through the
+// removal pass's command builder. A repository the check can't read refuses
+// the reset just as a dirty one does.
 //
 // The workspaces here have a local-only config, so a reset whose check
 // passes stops at the local-only refusal and never destroys the instance.
@@ -90,8 +88,8 @@ func runResetCheck(t *testing.T) (error, string) {
 	return err, stderr.String()
 }
 
-// assertResetRefused checks that the reset stopped at its uncommitted-changes
-// check, before the local-only refusal, and that its output names each of
+// assertResetRefused checks that the reset stopped at its removal check,
+// before the local-only refusal, and that its output names each of
 // want.
 func assertResetRefused(t *testing.T, root string, err error, stderr string, want ...string) {
 	t.Helper()
@@ -99,7 +97,7 @@ func assertResetRefused(t *testing.T, root string, err error, stderr string, wan
 		t.Fatalf("an unforced reset went ahead; want it refused\nstderr:\n%s", stderr)
 	}
 	if strings.Contains(err.Error(), "local-only") {
-		t.Fatalf("the reset passed its uncommitted-changes check: %v\nstderr:\n%s", err, stderr)
+		t.Fatalf("the reset passed its removal check: %v\nstderr:\n%s", err, stderr)
 	}
 	if !strings.Contains(err.Error(), "--force") {
 		t.Errorf("the refusal does not point at --force: %v", err)
@@ -113,8 +111,8 @@ func assertResetRefused(t *testing.T, root string, err error, stderr string, wan
 	assertInstancesExist(t, root, "alpha")
 }
 
-// assertResetChecked checks that the reset passed its uncommitted-changes
-// check and stopped at the local-only refusal.
+// assertResetChecked checks that the reset passed its removal check and
+// stopped at the local-only refusal.
 func assertResetChecked(t *testing.T, err error, stderr string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), "local-only") {
@@ -150,7 +148,10 @@ func outsideFsmonitorRepo(t *testing.T, root, marker string) string {
 	return outside
 }
 
-func TestResetCheck_AStateNameLeavingTheInstanceIsRefusedAndNeverRead(t *testing.T) {
+// The check walks the instance's own tree, as destroy's does, so a recorded
+// name that leads out of it is nothing the reset would delete: it is never
+// read, and it doesn't keep the instance.
+func TestResetCheck_AStateNameLeavingTheInstanceIsNeverRead(t *testing.T) {
 	root, inst, _ := resetCheckInstance(t, nil)
 	marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
 	outsideFsmonitorRepo(t, root, marker)
@@ -160,7 +161,10 @@ func TestResetCheck_AStateNameLeavingTheInstanceIsRefusedAndNeverRead(t *testing
 	err, stderr := runResetCheck(t)
 	assertNoMarker(t, marker)
 	assertNoGitCallNaming(t, log, "/outside")
-	assertResetRefused(t, root, err, stderr, "../outside")
+	assertResetChecked(t, err, stderr)
+	if _, err := os.Stat(filepath.Join(root, "outside", "README")); err != nil {
+		t.Errorf("the repository outside the instance was touched: %v", err)
+	}
 }
 
 func TestResetCheck_ARepoDirThatIsALinkOutOfTheInstanceIsRefused(t *testing.T) {
@@ -202,7 +206,7 @@ func TestResetCheck_AnUntrackedFileIsListedAsUncommitted(t *testing.T) {
 	writeTestFile(t, filepath.Join(clone, "new.txt"), "never committed\n")
 
 	err, stderr := runResetCheck(t)
-	assertResetRefused(t, root, err, stderr, "uncommitted changes", "\n  app\n")
+	assertResetRefused(t, root, err, stderr, "app: untracked files: new.txt")
 }
 
 func TestResetCheck_AModifiedFileInASubmoduleIsListed(t *testing.T) {
@@ -211,7 +215,7 @@ func TestResetCheck_AModifiedFileInASubmoduleIsListed(t *testing.T) {
 	writeTestFile(t, filepath.Join(sub, "README"), "changed, never committed\n")
 
 	err, stderr := runResetCheck(t)
-	assertResetRefused(t, root, err, stderr, "uncommitted changes", "\n  app")
+	assertResetRefused(t, root, err, stderr, "app/sub: modified tracked files: README")
 }
 
 func TestResetCheck_ASubmoduleMovedToAnotherCommitIsListed(t *testing.T) {
@@ -225,7 +229,7 @@ func TestResetCheck_ASubmoduleMovedToAnotherCommitIsListed(t *testing.T) {
 	}
 
 	err, stderr := runResetCheck(t)
-	assertResetRefused(t, root, err, stderr, "uncommitted changes", "\n  app\n")
+	assertResetRefused(t, root, err, stderr, "app/sub: branch main", "1 commit not on origin/main")
 }
 
 func TestResetCheck_ANotClonedOrMissingRepoIsSkipped(t *testing.T) {
@@ -267,7 +271,7 @@ func TestResetCheck_AFileBesideACaseTwinIsStillAChange(t *testing.T) {
 	writeTestFile(t, filepath.Join(clone, "new.txt"), "never committed\n")
 
 	err, stderr := runResetCheck(t)
-	assertResetRefused(t, root, err, stderr, "uncommitted changes", "\n  app\n")
+	assertResetRefused(t, root, err, stderr, "app: untracked files: new.txt")
 }
 
 func TestResetCheck_ContentChangedUnderACaseTwinNameIsAChange(t *testing.T) {
@@ -281,5 +285,65 @@ func TestResetCheck_ContentChangedUnderACaseTwinNameIsAChange(t *testing.T) {
 	writeTestFile(t, filepath.Join(clone, "README.md"), "changed\n")
 
 	err, stderr := runResetCheck(t)
-	assertResetRefused(t, root, err, stderr, "uncommitted changes", "\n  app\n")
+	assertResetRefused(t, root, err, stderr, "app: modified tracked files: Readme.md")
+}
+
+// Several repositories: the refusal names the one that holds work and not
+// the clean one.
+func TestResetCheck_OnlyTheDirtyRepositoryIsListed(t *testing.T) {
+	root, inst, clone := resetCheckInstance(t, nil)
+	remote := passGitOut(t, clone, "remote", "get-url", "origin")
+	other := filepath.Join(inst, "other")
+	passGit(t, root, "clone", "-q", strings.TrimSpace(remote), other)
+	declareRepoURL(t, root, "other", strings.TrimSpace(remote))
+	setResetRepos(t, inst, map[string]bool{"app": true, "other": true})
+	writeTestFile(t, filepath.Join(other, "new.txt"), "x\n")
+
+	err, stderr := runResetCheck(t)
+	assertResetRefused(t, root, err, stderr, "other: untracked files: new.txt")
+	if strings.Contains(err.Error(), "app:") {
+		t.Errorf("the refusal lists the clean repository too: %v", err)
+	}
+}
+
+func TestResetCheck_AStagedSubmoduleCommitIsListed(t *testing.T) {
+	root, _, clone := resetCheckInstance(t, nil)
+	sub := addResetSubmodule(t, clone)
+	writeTestFile(t, filepath.Join(sub, "more.txt"), "committed in the submodule only\n")
+	passGit(t, sub, "add", "more.txt")
+	passGit(t, sub, "commit", "-q", "-m", "more")
+	passGit(t, clone, "add", "sub")
+
+	err, stderr := runResetCheck(t)
+	assertResetRefused(t, root, err, stderr, "app/sub: branch main", "1 commit not on origin/main")
+}
+
+func TestResetCheck_ARemovedSubmoduleWorkTreeIsListed(t *testing.T) {
+	root, _, clone := resetCheckInstance(t, nil)
+	sub := addResetSubmodule(t, clone)
+	if err := os.RemoveAll(sub); err != nil {
+		t.Fatal(err)
+	}
+
+	err, stderr := runResetCheck(t)
+	assertResetRefused(t, root, err, stderr, "app/.git/modules/sub")
+}
+
+// An uninitialized submodule is an empty directory at the gitlink's path,
+// with no store under the superproject's .git/modules: nothing to lose.
+func TestResetCheck_AnUninitializedSubmodulePasses(t *testing.T) {
+	_, _, clone := resetCheckInstance(t, nil)
+	sub := addResetSubmodule(t, clone)
+	passGit(t, clone, "push", "-q", "origin", "main")
+	for _, p := range []string{sub, filepath.Join(clone, ".git", "modules", "sub")} {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err, stderr := runResetCheck(t)
+	assertResetChecked(t, err, stderr)
 }

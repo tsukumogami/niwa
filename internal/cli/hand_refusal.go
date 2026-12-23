@@ -56,6 +56,10 @@ type handRefusal struct {
 	// reads "nothing was destroyed".
 	undone string
 
+	// verb is the command that refuses, for the lines that name it. Empty
+	// reads "destroy".
+	verb string
+
 	// unlisted marks the refusal of a directory under the workspace root
 	// that has no instance record (judged by a whole-workspace destroy). Its
 	// header says so, and its one next step is a person's own: read or copy
@@ -119,6 +123,26 @@ func (r *handRefusal) withWaiver(line string) *handRefusal {
 func (r *handRefusal) withWayOut(undone, line string) *handRefusal {
 	r.undone, r.wayOut = undone, line
 	return r
+}
+
+// forVerb words the refusal for v. Destroy's names --force on a last line of
+// its own, at a terminal only; reset names it on every refusal it returns
+// (resetForceLine), so its text carries none here.
+func (r *handRefusal) forVerb(v instanceVerb) *handRefusal {
+	r.verb, r.undone = v.cmd, "nothing was "+v.past
+	if v == verbDestroy {
+		return r.withWaiver(forceDestroyWaiver(r.name))
+	}
+	r.deletedBy = "a forced " + v.cmd
+	return r
+}
+
+// verbOr is the command the refusal's lines name.
+func (r *handRefusal) verbOr() string {
+	if r.verb != "" {
+		return r.verb
+	}
+	return "destroy"
 }
 
 // headline is the refusal's first sentence, without a final period.
@@ -323,7 +347,7 @@ func (r *handRefusal) nextSteps() []string {
 			return
 		}
 		seen[step] = true
-		out = append(out, step)
+		out = append(out, strings.ReplaceAll(step, "run destroy again", "run "+r.verbOr()+" again"))
 	}
 	for _, c := range r.heldChecks() {
 		if jobPaths(c.Paths) {
@@ -420,7 +444,7 @@ func (r *handRefusal) Text(tty bool) string {
 		fmt.Fprintf(&b, "\n... and %d more checks that couldn't run, not listed here", failedOmitted)
 	}
 	if lines := r.scanLines(); len(lines) > 0 {
-		b.WriteString("\ndestroy counted:")
+		b.WriteString("\n" + r.verbOr() + " counted:")
 		for _, line := range lines {
 			if shown >= maxRefusalItems {
 				omitted++
