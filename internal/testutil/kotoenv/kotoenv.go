@@ -55,8 +55,10 @@ exec %[1]s "$@"
 // With no koto on PATH it adds nothing, so a test that skips without koto
 // still skips.
 //
-// A test that replaces PATH, or starts koto by a path of its own, isn't
-// guarded.
+// A test that replaces PATH, puts a koto of its own ahead on it or starts one
+// by its path isn't guarded. Nor is anything where no koto is installed, as in
+// CI: there the TestKotoSeesNoCallerSessionBackend tests, which bring a
+// stand-in, are what fails when a caller's setting gets through.
 func Guard(dir string) (leaks func() string, err error) {
 	koto, err := exec.LookPath("koto")
 	if err != nil {
