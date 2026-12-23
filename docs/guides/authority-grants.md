@@ -1291,7 +1291,7 @@ person started, which niwa never dispatched. Dispatch prints, naming the
 worker's instance:
 
 ```text
-niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. A session niwa dispatch starts carries a caller key that links its workers to it: dispatching the calling session again (a person or the session that dispatched it can), or starting it with niwa dispatch for a session a person started, lets it stop and clean up the workers it dispatches after that
+niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. A session niwa dispatch starts carries a caller key that links its workers to it: dispatching the calling session again in this workspace (a person or the session that dispatched it can), or starting it with niwa dispatch for a session a person started, lets it stop and clean up the workers it dispatches after that
 ```
 
 `--parent-from` doesn't help here: the parent dispatch it hands is recorded
@@ -1303,7 +1303,7 @@ recorded a parent the subtree doesn't follow. Dispatching that session
 again would change nothing, so the advice differs:
 
 ```text
-niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. The calling session can stop and clean up the workers it dispatches from the workspace root or from its own instance, without --parent-from
+niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. The calling session can stop and clean up the workers it dispatches from the workspace root or from its own instance, without --parent-from, when niwa can write their launch records
 ```
 
 A keyless manager niwa can place gets it as well when its worker's launch

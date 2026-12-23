@@ -181,7 +181,7 @@ func printUnlinkedWorkerWarning(stderr io.Writer, instance string) {
 		"so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); "+
 		"a person can, from a terminal outside any agent session. "+
 		"A session niwa dispatch starts carries a caller key that links its workers to it: "+
-		"dispatching the calling session again (a person or the session that dispatched it can), "+
+		"dispatching the calling session again in this workspace (a person or the session that dispatched it can), "+
 		"or starting it with niwa dispatch for a session a person started, "+
 		"lets it stop and clean up the workers it dispatches after that\n",
 		removal.ScrubEvidence(instance, verdictNameMax))
@@ -190,13 +190,14 @@ func printUnlinkedWorkerWarning(stderr io.Writer, instance string) {
 // printPlacedUnlinkedWorkerWarning is printUnlinkedWorkerWarning for a
 // calling session niwa can place. Dispatching that session again would change
 // nothing, so it says which dispatches do link a worker to it: this one named
-// another parent with --parent-from, or ran inside an instance that isn't the
-// session's own.
+// another parent with --parent-from, ran inside an instance that isn't the
+// session's own, or couldn't write the launch record that holds a keyless
+// manager's only link.
 func printPlacedUnlinkedWorkerWarning(stderr io.Writer, instance string) {
 	fmt.Fprintf(stderr, "niwa dispatch: warning: the worker in %s is launched, but no link niwa trusts ties it to the calling session, "+
 		"so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); "+
 		"a person can, from a terminal outside any agent session. "+
-		"The calling session can stop and clean up the workers it dispatches from the workspace root or from its own instance, without --parent-from\n",
+		"The calling session can stop and clean up the workers it dispatches from the workspace root or from its own instance, without --parent-from, when niwa can write their launch records\n",
 		removal.ScrubEvidence(instance, verdictNameMax))
 }
 
