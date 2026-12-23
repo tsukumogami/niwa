@@ -88,6 +88,8 @@ launch admission.
 - The *calling program* is, for niwa's library, the process that loaded it,
   and for niwa's command, the process that started niwa directly. niwa doesn't
   look past a shell or a wrapper to find an app.
+- *An agent above* means an agent's process above the caller, or an agent's
+  marks in the caller's environment. Either one counts.
 - *Recognised* means that niwa finds the calling program to be an admitted one
   and uses the admission.
 
@@ -96,8 +98,8 @@ launch admission.
 - **R1. Only a person admits.** niwa records an admission only when the person
   whose account it is gives it: at a terminal with no agent above the command,
   or by answering yes in a window niwa itself opens. Any request with an agent
-  above it, or with an agent's marks in its environment, is refused with its
-  own reason, and no window opens.
+  above it is refused with its own reason, and no window opens. So is the
+  terminal command when it runs without a terminal.
 - **R2. An app can be admitted without a terminal.** An app may ask niwa to
   open the window for the app itself, never for another file, and can't answer
   it. This works on macOS, and on Linux in a graphical session, without niwa on
@@ -116,20 +118,26 @@ launch admission.
 - **R4. A no is a no.** A no, a closed window and two minutes without an answer
   all leave the program as it was, and then no window opens for the same
   program for 24 hours. An error in the window leaves it as it was too, without
-  the 24 hours. An account has at most one of these windows open at a time.
-  None of this limits the terminal.
+  the 24 hours. "The same program" here is the same path, or a version R9
+  counts with it. Admitting and withdrawing are held back separately. An
+  account has at most one of these windows open at a time. None of this limits
+  the terminal.
 - **R5. Withdrawing.** A person can withdraw any program at a terminal, and an
   app may ask for the window to withdraw itself, under the same rules. The
   program's next launch or authority change isn't the person's. A session it
   already started keeps what it was given, including after it's stopped and
   resumed.
-- **R6. Listing.** niwa lists the admitted programs with each one's name,
-  path, kind, time of admission, whether the file is there, whether it's
-  unchanged where R10 or R11 asks for that, and for an app under R9 the versions
-  that count now. Anyone may read the list. Reading it changes no file.
+- **R6. Listing.** niwa lists the admitted programs with each one's name, path,
+  kind, time of admission, whether the file is there, whether it's unchanged
+  where R10 or R11 asks for that, and for an app under R9 the versions that
+  count now. Anyone may read the list. Reading it changes no file.
 - **R7. Names.** Each admission has a name, unique for the account, of
   lowercase letters, digits and hyphens. niwa takes it from the file's name
-  unless the person gives one, and refuses one already in use.
+  unless the person gives one. A name another admission holds is refused at a
+  terminal. In the window, niwa adds a number to it and shows the result.
+  Admitting the same path again, or another version of an app tsuku
+  installed, shows what changed, and a yes replaces that admission and keeps
+  its name. A no leaves the old one as it was.
 
 ### Which program it is
 
@@ -138,22 +146,32 @@ launch admission.
   admitted path, or meets R9. A copy anywhere else isn't, under any name.
   Nothing the caller says about itself, in arguments, environment or the
   request, makes it admitted. An app updated at the same path stays admitted.
-  One that was open during the update is recognised where the system can still
-  tell where it was started from. Where it can't, the answer says to restart
-  the app.
+  One that was open during the update stays recognised on Linux, and on macOS
+  when the new file was moved over the old one. On macOS, when the old file was
+  deleted first, the system can't say where the app was started from, and the
+  answer says to restart it.
 - **R9. Every version tsuku installed.** tsuku gives each version of an app its
   own folder. When a person admits an app that tsuku's records say it
-  installed, another version counts as the same app if tsuku's records hold
-  that version, the calling program runs from the same place inside the
-  version's own folder, and the recorded source and install steps are those of
-  the admitted version, apart from the version, its download's name and its
-  checksum. If they differ, the version isn't recognised until a person admits
-  it. If the records can't be read or understood, only the version admitted
-  counts, and the answer says why. An app from another installer that makes a
-  folder for each version is admitted again after an update.
+  installed, niwa keeps with the admission what tsuku recorded about that
+  version. Another version counts as the same app if tsuku's records hold it,
+  the calling program runs from the same place inside that version's own
+  folder, and its record matches what niwa kept. These must match: the tool's
+  name, every install step in order with all its settings, the check tsuku runs
+  after installing, the dependencies with their steps, and each download's
+  address. Before comparing, niwa puts a fixed word for the version's own
+  number wherever it stands in those, and leaves out checksums and sizes. Times
+  and tsuku's own name for the recipe's source aren't compared. A version still
+  counts after tsuku removes the admitted one. If anything differs, the version
+  isn't recognised until a person admits it. If the records can't be read or
+  understood, only the version admitted counts, and the answer says why. An app
+  from another installer that makes a folder for each version is admitted again
+  after an update.
 - **R10. An app agents work on must be unchanged.** When the app's file is
   inside a niwa workspace or a git working tree at the time of the launch, its
-  contents must also be exactly the admitted ones.
+  contents must also be exactly the admitted ones. This holds for a version
+  under R9 too, so there each version is admitted on its own. When niwa can't
+  tell that the file at the path is the one running, the app isn't recognised,
+  and the answer says to restart it.
 - **R11. A script is recognised only when niwa starts it.** A person's job
   starts an admitted script through niwa by its name. niwa checks that the
   file's contents are exactly the admitted ones, and runs those contents and
@@ -162,18 +180,20 @@ launch admission.
   a person admits it again.
 - **R12. What a script starts with.** The arguments are fixed when it's
   admitted, and the start accepts none. The interpreter is the file resolved
-  when it's admitted. The script starts in the account's home with empty
+  when it's admitted, whatever PATH or a link says later. If that file is gone,
+  the start is refused. The script starts in the account's home with empty
   input, and with an environment niwa builds from a short documented list.
   Nothing else from the caller's environment reaches it.
 - **R13. What counts as the script's.** A call counts as the script's while
-  the niwa process that started it is alive above the caller, that process is
-  the start of that script and no other niwa command, and the admission still
-  stands. niwa refuses to start a script when it can't account for how it was
-  itself started.
+  the niwa process that started it is alive above the caller, no other niwa
+  process stands between the two, and the admission still stands. niwa refuses
+  to start a script when its own process already has children it didn't
+  start.
 - **R14. Scripts need a niwa that can be relied on.** niwa admits and starts
   scripts only on a platform where it can tell that its own running program is
   the one that was released, with nothing loaded into it. Elsewhere both are
-  refused, with a reason that says so. Apps aren't affected.
+  refused, with a reason that says so. The documentation lists the platforms.
+  Apps aren't affected.
 - **R15. Some files can't be admitted.** niwa refuses an interpreter or shell
   it knows, niwa itself, a script whose interpreter it doesn't know how to
   start safely, and a path the system makes anew for each start, and says
@@ -187,14 +207,15 @@ launch admission.
 
 ### What an admitted program's requests count as
 
-- **R17. The same as the person's.** A launch by a recognised program counts
-  as made by the person who admitted it. It may name authorities, a level and
-  the right to pass them on. When it names none, the session gets what the
-  person's own launch would without naming any. The session has no parent
-  session. The program may change the authority of any session the person could.
-- **R18. The same limits.** The machine's and the workspace's ceilings, and
-  the share a session with no parent starts from, bind it as they bind the
-  person. A request past one is refused, and nothing is launched.
+- **R17. The same as the person's.** A launch by a recognised program counts as
+  made by the person who admitted it. It may name authorities, a level and the
+  right to pass them on. When it names none, the session gets what the person's
+  own launch would without naming any. The session has no parent session. The
+  program may change the authority of any session the person could.
+- **R18. The same limits.** For a launch and for an authority change, the
+  machine's and the workspace's ceilings, and the share a session with no
+  parent starts from, bind it as they bind the person. A request past one is
+  refused, and nothing is launched or changed.
 - **R19. Launches and authority changes only.** Every other command treats an
   admitted program as it treats any caller without a terminal today.
 - **R20. A program that isn't admitted** is treated as it is today: a launch
@@ -228,11 +249,17 @@ launch admission.
   a script, an admission and a withdrawal. A line holds the time, the program's
   name and path, the person, what was asked, and allowed or the reason it
   wasn't. A launch's line also holds the launch's id, and is written before
-  anything is created. If it can't be written, the launch is refused. A launch
-  that fails later adds a second line with the same id. The log keeps its
-  newest lines within 8 MiB.
+  anything is created. A launch that fails later adds a second line with the
+  same id. If the line can't be written, a launch, an authority change, a
+  script's start and an admission are refused. A withdrawal goes ahead, and
+  says that it wasn't logged. The log keeps at least its newest 4 MiB of lines,
+  within 8 MiB. Its path is documented, and niwa's gate refuses an agent
+  session's write to it.
 - **R26. One rule.** niwa's command and its library give the same answer and
-  the same reason for the same caller and the same request.
+  the same reason for the same caller and the same request. What's built here
+  is the one decision both use, the library's read of R23, and the command's
+  launches and changes. The library's launch call uses the decision when it's
+  built.
 
 ### Keeping it safe
 
@@ -249,8 +276,9 @@ launch admission.
   holds a field this niwa doesn't know, that one isn't used. The answer says
   which it was.
 - **R29. A changed home isn't followed.** When the caller's `HOME` or
-  `XDG_CONFIG_HOME` puts niwa's configuration anywhere but the account's own
-  home, no admission is used, so a caller can't pick its own ceilings. The
+  `XDG_CONFIG_HOME` puts niwa's configuration anywhere other than where it
+  would be with `HOME` set to the account's home and `XDG_CONFIG_HOME` unset,
+  no admission is used, so a caller can't pick its own ceilings. The
   place of tsuku's records is fixed when the app is admitted, and the caller's
   environment doesn't change it.
 - **R30. Older and newer together.** An older niwa on the same machine ignores
@@ -258,22 +286,25 @@ launch admission.
   recognised program started with the same authority or less. The records of
   every other launch are what they are today, byte for byte apart from times
   and ids.
-- **R31. The machine-wide switch.** In the release that brings admission, a
-  launch that relies on the switch's launch entry still works, is recorded as
-  it is today, and prints how to admit the program instead. From the second
-  minor release after it, the entry has no effect. Its name stays recognised,
-  so the list's other entries keep working as they do now. A recognised
-  program's launch uses its admission, whether or not the entry is set.
+- **R31. The machine-wide switch.** In the release that brings admission and
+  the first minor release after it, a launch that relies on the switch's launch
+  entry still works, is recorded as it is today, and prints how to admit the
+  program instead. From the second minor release after, the entry has no
+  effect. Its name stays recognised, so the list's other entries keep working
+  as they do now. A recognised program's launch uses its admission, whether or
+  not the entry is set.
 - **R32. It's quick.** With 100 admissions on file, an app's launch is at most
   50 ms slower than with none.
 
 ## Acceptance Criteria
 
 Every automated test runs with a temporary account home and stand-ins for the
-account lookup, the dialog program, the clock, the release number, the agent,
-tsuku's records and the record of hosted sessions. The stand-ins exist only in
-test builds: a test checks that a released build has no setting or variable
-that puts one in.
+account lookup, the dialog program, the graphical session, the clock, the
+release number, the agent, tsuku's records, the record of hosted sessions, a
+process that can't be read, whether niwa can rely on its own running program,
+and a pause between niwa's check of a script and the interpreter's start. The
+stand-ins exist only in test builds: a test checks that the released program
+contains none of their code.
 
 ### Admitting and withdrawing
 
@@ -281,15 +312,20 @@ that puts one in.
       list shows its name, path, kind, time and that its file is there.
 - [ ] Below a stand-in agent, admitting and withdrawing are each refused with
       their own reason, the admissions file is unchanged, and the dialog wasn't
-      started. The same holds below a process that can't be read.
+      started. The same holds below a process that can't be read, and with only
+      an agent's marks in the environment.
+- [ ] Without a terminal, the command that admits is refused and records
+      nothing. A script that asks for the window is refused, and no dialog
+      opens. A no at the terminal records nothing.
 - [ ] An app without a terminal and without niwa on PATH asks for the window. A
       yes admits it. A no, a closed dialog and two minutes without an answer
       each leave it unadmitted, and so does an error.
-- [ ] An app that asks for the window for another file is refused, and no
-      dialog opens.
-- [ ] After a no, a request 23 hours later opens no dialog and says why, one
-      after 24 hours opens it, and another app's request opens it at any time.
-      After an error, the next request opens it. The terminal works throughout.
+- [ ] An app that asks for the window to admit another file, or to withdraw
+      another app, is refused, and no dialog opens.
+- [ ] After a no, a closed dialog and a two-minute wait alike, a request 23
+      hours later opens no dialog and says why, one after 24 hours opens it,
+      and another app's request opens it at any time. After an error, the next
+      request opens it. The terminal works throughout.
 - [ ] While a dialog is open, a second request from any app is refused.
 - [ ] With no dialog program, with one that another user could write, and with
       no graphical session, the request is refused with the terminal command
@@ -308,7 +344,13 @@ that puts one in.
 - [ ] An agent session can read the list, and no file changes. The list shows
       an app whose file is gone and a script whose file has changed as such,
       and the versions that count for an app tsuku installed.
-- [ ] Admitting under a name in use is refused.
+- [ ] An admission takes its name from the file, or the one the person gives. A
+      name with other characters is refused. Another program's name in use is
+      refused at a terminal, and gets a number in the window.
+- [ ] Admitting a changed script again, and another version of an app tsuku
+      installed, shows what changed, keeps the name and leaves one entry. A job
+      that starts the script by its name then works as before. After a no, the
+      old entry is unchanged.
 - [ ] Each of these is refused with text that names which it is: a known
       interpreter, a shell, niwa itself, a script with an unknown interpreter,
       a file that is neither kind, and an app under each per-start path the
@@ -326,15 +368,21 @@ that puts one in.
       process name, environment and request isn't recognised.
 - [ ] An app outside every workspace and working tree, replaced at the same
       path, is recognised when it's started again. One that was running during
-      the replacement is recognised, or is refused with an answer that says to
-      restart it. One in a git working tree, and one in a niwa workspace
-      without git, aren't recognised after their file changes.
+      the replacement is recognised on Linux, whether the old file was deleted
+      or moved over, and on macOS when it was moved over. On macOS, when it was
+      deleted, it's refused with an answer that says to restart it.
+- [ ] An app in a git working tree, and one in a niwa workspace without git,
+      are recognised while unchanged, and aren't after their file changes. The
+      list shows the change.
 - [ ] With an app admitted from one of tsuku's version folders, a newer version
       and an older one that tsuku's records hold from the same source by the
-      same steps are both recognised.
+      same steps are both recognised, with their own download names, checksums
+      and sizes. They still are after tsuku removes the admitted version.
 - [ ] A folder with the right name that tsuku's records don't hold isn't
-      recognised. Neither is a recorded version with another source, one with
-      an added step, nor a program elsewhere in a recorded version's folder.
+      recognised. Neither is a recorded version with a download from another
+      host or repository, one with a step added, removed or changed, one with
+      another check or dependency, nor a program elsewhere in a recorded
+      version's folder.
 - [ ] With tsuku's records missing, cut short, or of a form niwa doesn't know,
       the admitted version is recognised, another isn't, and the answer says
       why. A caller that points tsuku's home elsewhere changes none of this.
@@ -347,6 +395,11 @@ that puts one in.
       in it runs. After it's admitted again, it starts.
 - [ ] A script file changed between niwa's check and the interpreter's start
       runs the checked contents.
+- [ ] After PATH and a link to the interpreter change, the script still runs
+      under the interpreter it was admitted with. With that file gone, the
+      start is refused.
+- [ ] Starting a script is refused, and nothing in it runs, when the niwa
+      process already has a child it didn't start.
 - [ ] Starting a script with an argument is refused. A script sees its admitted
       arguments, the account's home as its folder, empty input, and only the
       documented variables, when the caller sets others, among them ones that
@@ -360,7 +413,8 @@ that puts one in.
 - [ ] An admitted app and an admitted script below a stand-in agent get nothing
       from the admission. With the session's caller key they get that session's
       standing. Below a process that can't be read, they get nothing, and the
-      answer says why.
+      answer says why. With only an agent's marks in the environment, they get
+      nothing. The system's own processes above the caller change nothing.
 
 ### What it gets
 
@@ -371,7 +425,8 @@ that puts one in.
       same launch by a person at a terminal holds.
 - [ ] A launch past the machine's ceiling, one past the workspace's, and one
       past the share for a session with no parent are each refused, and no
-      instance is made.
+      instance is made. An authority change past each is refused, and the
+      session holds what it held.
 - [ ] Stop, destroy, reset, cleanup, retire, resume and retask give an admitted
       program the same answer as an unadmitted one.
 - [ ] A program that isn't admitted launches a session with no authority when
@@ -391,8 +446,8 @@ that puts one in.
 ### Reading and recording
 
 - [ ] The read of its own state, run without a terminal, answers in both forms
-      for an admitted, an unadmitted, a withdrawn and a changed program, for one
-      below an agent, and for a doubtful admissions file. Each has its own
+      for an admitted, an unadmitted, a withdrawn and a changed program, for
+      one below an agent, and for a doubtful admissions file. Each has its own
       reason and the person's step. No file changes and no dialog starts.
 - [ ] The launch record and the authority record of a recognised program's
       session, and the entry for an authority change it made, name the program
@@ -403,17 +458,22 @@ that puts one in.
       leave exactly one line with the fields R25 names. A launch that fails
       after its line adds one more with the same id. A launch that asked for no
       authority without an admission leaves none.
-- [ ] With the log unwritable, a launch that rests on an admission is refused,
-      and no instance is made.
-- [ ] After 100,000 lines the log takes at most 8 MiB, and the newest line is
-      in it.
-- [ ] For each case under "Recognising a program", "What it gets" and "On
-      behalf of a session", and for each doubtful admissions file, niwa's
-      command and its library give the same outcome and reason.
+- [ ] With the log unwritable, a launch that rests on an admission is refused
+      and no instance is made, an authority change, a script's start and an
+      admission are refused, and a withdrawal goes ahead and says that it
+      wasn't logged.
+- [ ] After 100,000 lines the log takes at most 8 MiB, and holds the newest 4
+      MiB of lines.
+- [ ] For each case under "Recognising a program" and for each doubtful
+      admissions file, the library's read of a program's own state and niwa's
+      command give the same answer and reason. Every launch and authority
+      change by the command goes through the one decision the library's read
+      uses.
 
 ### Keeping it safe
 
-- [ ] The gate denies a stand-in session's write to the admissions file, to an
+- [ ] The gate denies a stand-in session's write to the admissions file, to the
+      log, to an
       admitted program's file, to a new or existing version folder of an app
       tsuku installed, and to tsuku's records, by the file tools and by a shell
       redirect. It allows the tsuku commands that install and upgrade a tool.
@@ -423,7 +483,8 @@ that puts one in.
       group-writable, a symbolic link, given a second hard link, cut short, or
       of a newer version, no program is admitted, and the text says which.
 - [ ] An admission with an unknown field isn't used, and the others are.
-- [ ] With `HOME` or `XDG_CONFIG_HOME` pointing elsewhere, no admission is used.
+- [ ] With `HOME` or `XDG_CONFIG_HOME` pointing elsewhere, no admission is
+      used.
 - [ ] The last release before this one gives a session a recognised program
       started the same authority or less, and leaves the admissions file as it
       was. With times and ids fixed, the records of a launch at a terminal, of
@@ -431,10 +492,12 @@ that puts one in.
       what that release writes.
 - [ ] With the switch's launch entry set, an unadmitted program's launch works
       and prints how to admit it, and an admitted one's is recorded under its
-      name. With the release number set to the second minor release after, the
-      entry has no effect, and the list's other entries still work.
-- [ ] With 100 admissions on file and tsuku's records at 5 MB, the median of 20
-      checks of an app is at most 50 ms above the median with none, on the
+      name. With the release number set to the first minor release after, both
+      still hold. Set to the second, the entry has no effect, and the list's
+      other entries still work.
+- [ ] With 100 admissions on file, the app's own the last of them, and tsuku's
+      records at 5 MB, the median time niwa takes to decide who is asking, over
+      20 launches, is at most 50 ms above the median with none, on the
       continuous integration machine.
 
 ## Out of Scope
@@ -486,6 +549,9 @@ that puts one in.
 - A script's contents are checked, and the modules and files it loads aren't.
 - A program that can control the desktop could answer the window. Opening it
   only for callers with no agent above narrows that, and doesn't end it.
+- An app that runs on a shared interpreter, such as Python's, can't be
+  admitted as an app, because every other program on that interpreter would
+  look the same.
 - On Linux, an account that isn't in the local user file can't use admission.
 
 ## Decisions and Trade-offs
@@ -494,9 +560,11 @@ that puts one in.
   recognised where its installer put it, with unchanged contents asked only
   where agents work. The person who owns niwa's direction is choosing between
   that, asking for unchanged contents everywhere, and also asking the person
-  at each start. If they choose the second, R10 covers every app and R9 goes.
-  If they choose the third, R17 gains a yes at each start. This document
-  changes first in either case.
+  at each start. If they choose the second, R10 covers every app, an update at
+  the same path ends R8's recognition, and R9 goes with every mention of it. If
+  they choose the third, R17 gains a yes in niwa's window each time the
+  program's process starts, for apps and scripts alike, and without a window
+  the program gets nothing. This document changes first in either case.
 - **Versions by tsuku's records, not by folder name.** Admitting one path
   would refuse an app at its first tsuku update, since each version has its
   own folder. Trusting the name alone would admit any folder that has it. The
