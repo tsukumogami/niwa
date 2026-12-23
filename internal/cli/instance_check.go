@@ -136,7 +136,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 			withWorktrees(findings, judging.listed).
-			forVerb(v)
+			forVerb(v, filepath.Base(instanceDir))
 		if !refusal.empty() {
 			if force {
 				j.waived = refusal.waived()

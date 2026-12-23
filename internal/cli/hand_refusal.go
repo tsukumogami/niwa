@@ -125,13 +125,15 @@ func (r *handRefusal) withWayOut(undone, line string) *handRefusal {
 	return r
 }
 
-// forVerb words the refusal for v. Destroy's names --force on a last line of
+// forVerb words the refusal for v and the instance directory named dirName,
+// which is what a command takes; the refusal's own name is the one the state
+// file inside the instance records. Destroy's names --force on a last line of
 // its own, at a terminal only; reset names it on every refusal it returns
 // (resetForceLine), so its text carries none here.
-func (r *handRefusal) forVerb(v instanceVerb) *handRefusal {
+func (r *handRefusal) forVerb(v instanceVerb, dirName string) *handRefusal {
 	r.verb, r.undone = v.cmd, "nothing was "+v.past
 	if v == verbDestroy {
-		return r.withWaiver(forceDestroyWaiver(r.name))
+		return r.withWaiver(forceDestroyWaiver(dirName))
 	}
 	r.deletedBy = "a forced " + v.cmd
 	return r

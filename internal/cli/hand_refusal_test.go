@@ -2,7 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -165,5 +169,31 @@ func TestHandRefusalUnlistedCheckFailedOnlyIsCouldNotCheck(t *testing.T) {
 	}
 	if steps := r.nextSteps(); len(steps) != 1 || steps[0] != retryStep {
 		t.Errorf("next steps = %q, want the retry alone", steps)
+	}
+}
+
+// The --force line names the instance directory, which is what the command
+// takes, not the name the state file inside the instance records.
+func TestDestroyInstance_TheForceLineNamesTheDirectory(t *testing.T) {
+	root := resetPair(t)
+	held := filepath.Join(root, "held")
+	commitUnpushed(t, filepath.Join(held, "app"))
+	state, err := workspace.LoadState(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.InstanceName = "elsewhere"
+	if err := workspace.SaveState(held, state); err != nil {
+		t.Fatal(err)
+	}
+	worktrees := newDestroyWorktrees(context.Background(), root, held, false)
+	defer worktrees.close()
+	_, err = judgeInstanceWork(context.Background(), io.Discard, verbDestroy, root, held, worktrees, nil, false)
+	var refused *handRefusalError
+	if !errors.As(err, &refused) {
+		t.Fatalf("judgeInstanceWork = %v, want a refusal", err)
+	}
+	if got := refused.refusal.waiver; !strings.Contains(got, "niwa destroy --force held") || strings.Contains(got, "elsewhere") {
+		t.Errorf("the force line = %q, want it to name held", got)
 	}
 }

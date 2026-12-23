@@ -1712,7 +1712,12 @@ Bash gets past it.
   looked for uncommitted changes only, so an instance with unpushed commits
   and a clean work tree, or one with a session at work in it, was deleted.
   Released work (`niwa release add`) is let go as destroy lets it go, with a
-  removal record written before anything is deleted.
+  removal record written before anything is deleted. Two things differ from
+  destroy or from the old check. Reset keeps the session records, so work in a
+  session's job directory, which only destroy deletes, doesn't refuse it. And
+  a repository whose only change is the commit it records for a submodule that
+  isn't checked out no longer refuses: the check doesn't read that pointer, for
+  destroy either. A checked-out submodule is judged as a repository of its own.
   A file that only your global excludes ignore counts as untracked work. A
   `.DS_Store` matched by `~/.config/git/ignore` or by a global
   `core.excludesFile` is the usual case: the check's git doesn't read global
@@ -1721,10 +1726,10 @@ Bash gets past it.
   or delete the file.
   `niwa reset --force` skips the check and deletes what the instance holds.
   Unlike `niwa destroy --force`, which leaves a running session in place, it
-  first ends each Claude Code session running in the instance, as `niwa stop`
-  does, and deletes nothing until that session's process has exited. It
-  refuses, with the instance untouched, when a session can't be ended or
-  Claude Code's sessions can't be listed, and when it's run from the
+  first ends each Claude Code session niwa has recorded for the instance and
+  finds running in it, as `niwa stop` does, and deletes nothing until that
+  session's process has exited. It refuses, with the instance untouched, when a
+  session can't be ended or Claude Code's sessions can't be listed, and when it's run from the
   instance's own session, which it would end along with itself. A Codex
   session isn't seen by either form, as with destroy.
   `niwa worktree from-hook` (its `WorktreeRemove` and `SubagentStop`

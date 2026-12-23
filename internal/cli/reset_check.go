@@ -21,6 +21,10 @@ import (
 // passes nothing to claude rm, as destroy --keep-session does, so no
 // session's job directory is at stake.
 //
+// The check doesn't read which commit a repository records for a submodule. A
+// changed submodule pointer with nothing else to lose is let go, as destroy
+// lets it go; the submodule's own repository is judged like any other.
+//
 // It runs under the instance's lock, which the caller holds. The worktrees it
 // returns are the ones it judged, for the caller to read again right before
 // it deletes; the caller closes them.
@@ -52,7 +56,7 @@ func resetRefused(instanceDir string, err error) error {
 // the command, or, when the name can't be pasted as it is, the subcommand and
 // a note that no command is printed.
 func resetForceLine(name string) string {
-	const lead = "--force resets the instance anyway: it ends the sessions running in it, then deletes what it holds; from the workspace root: "
+	const lead = "--force resets the instance anyway: it ends the sessions running in it, refusing if it can't, then deletes what it holds; from the workspace root: "
 	if cmd, ok := instancePasteCommand("niwa reset", name, "--force"); ok {
 		return lead + cmd
 	}
@@ -90,8 +94,8 @@ func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) (
 // a session has started in the instance since.
 func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *destroyWorktrees) error {
 	if err := worktrees.recheck(ctx); err != nil {
-		// The re-read words its error for destroy.
-		return errors.New(strings.Replace(err.Error(), "nothing was destroyed", "nothing was reset", 1))
+		// The re-read words its error for destroy (destroyWorktreeStop).
+		return fmt.Errorf("nothing was reset: %s", strings.Replace(err.Error(), "destroy stopped before", "reset stopped before", 1))
 	}
 	running, err := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
 	if err != nil {
@@ -115,11 +119,7 @@ func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktr
 func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, place attribution.Attribution) error {
 	name := filepath.Base(instanceDir)
 	refuse := func(err error) error {
-		msg := fmt.Sprintf("nothing was reset: --force ends the sessions running in an instance before it deletes anything, and that couldn't be done: %v; run it again once that is dealt with", err)
-		if cmd, ok := destroyPasteCommand(name, "--force"); ok {
-			msg += ", or remove the instance without ending its sessions and create it again: " + cmd
-		}
-		return errors.New(msg)
+		return fmt.Errorf("nothing was reset: --force ends the sessions running in an instance before it deletes anything, and that couldn't be done: %w; run it again once that is dealt with", err)
 	}
 
 	running, err := sessionsRunningIn(ctx, workspaceRoot, instanceDir)

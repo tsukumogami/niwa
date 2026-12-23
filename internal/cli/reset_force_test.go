@@ -244,6 +244,37 @@ func TestReset_ASessionThatStartsAfterTheCheckKeepsTheInstance(t *testing.T) {
 	assertResetDeletes(t, root, "held")
 }
 
+// A linked worktree that changes after the check is found by the read right
+// before the deletion.
+func TestReset_AWorktreeThatChangesAfterTheCheckKeepsTheInstance(t *testing.T) {
+	root := resetPair(t)
+	held := filepath.Join(root, "held")
+	wt := filepath.Join(held, ".niwa", "worktrees", "wt")
+	passGit(t, filepath.Join(held, "app"), "worktree", "add", "-q", "--detach", wt)
+	prev := atFlipFunc
+	t.Cleanup(func() { atFlipFunc = prev })
+	atFlipFunc = func(dir string) {
+		if dir == held {
+			writeTestFile(t, filepath.Join(wt, "late.txt"), "written after the check\n")
+		}
+	}
+
+	err, stderr := runResetCheckNamed(t, "held")
+	if err == nil || errors.Is(err, errResetSeam) || !strings.Contains(err.Error(), "nothing was reset: reset stopped before worktree") {
+		t.Fatalf("err = %v, want the reset refused\nstderr:\n%s", err, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "late.txt")); err != nil {
+		t.Errorf("the refused reset removed the worktree's new file: %v", err)
+	}
+	atFlipFunc = prev
+	assertResetDeletes(t, root, "free")
+	// The new file is all that kept it.
+	if err := os.Remove(filepath.Join(wt, "late.txt")); err != nil {
+		t.Fatal(err)
+	}
+	assertResetDeletes(t, root, "held")
+}
+
 // Released work an unforced reset lets go is recorded, as destroy records it,
 // and a record that can't be written keeps the instance.
 func TestReset_ReleasedWorkIsRecordedBeforeItIsDeleted(t *testing.T) {
@@ -263,6 +294,9 @@ func TestReset_ReleasedWorkIsRecordedBeforeItIsDeleted(t *testing.T) {
 	var rr refusalReasoner
 	if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten {
 		t.Fatalf("reset = %v; want %s", err, removalRecordUnwritten)
+	}
+	if !strings.Contains(err.Error(), "niwa reset --force alpha") {
+		t.Errorf("the refusal doesn't name the way to force: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "alpha", "app", "work.txt")); err != nil {
 		t.Fatalf("the instance wasn't kept whole: %v", err)

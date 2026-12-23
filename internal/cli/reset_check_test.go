@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,10 +95,15 @@ func runResetCheck(t *testing.T) (error, string) {
 // want.
 func assertResetRefused(t *testing.T, root string, err error, stderr string, want ...string) {
 	t.Helper()
+	assertResetRefusedNamed(t, root, "alpha", err, stderr, want...)
+}
+
+func assertResetRefusedNamed(t *testing.T, root, name string, err error, stderr string, want ...string) {
+	t.Helper()
 	if err == nil {
 		t.Fatalf("an unforced reset went ahead; want it refused\nstderr:\n%s", stderr)
 	}
-	if strings.Contains(err.Error(), "local-only") {
+	if strings.Contains(err.Error(), "local-only") || errors.Is(err, errResetSeam) {
 		t.Fatalf("the reset passed its removal check: %v\nstderr:\n%s", err, stderr)
 	}
 	if !strings.Contains(err.Error(), "--force") {
@@ -108,7 +115,7 @@ func assertResetRefused(t *testing.T, root string, err error, stderr string, wan
 			t.Errorf("reset output does not name %q:\n%s", w, out)
 		}
 	}
-	assertInstancesExist(t, root, "alpha")
+	assertInstancesExist(t, root, name)
 }
 
 // assertResetChecked checks that the reset passed its removal check and
@@ -346,4 +353,57 @@ func TestResetCheck_AnUninitializedSubmodulePasses(t *testing.T) {
 
 	err, stderr := runResetCheck(t)
 	assertResetChecked(t, err, stderr)
+}
+
+// What a changed submodule pointer alone does: reset answers as destroy does.
+// A checked-out submodule keeps the instance even with everything pushed, and
+// a pointer staged for a submodule that isn't checked out doesn't.
+func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		checkedOut bool
+	}{
+		{"checked out", true},
+		{"not checked out", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := resetPair(t)
+			held := filepath.Join(root, "held")
+			app := filepath.Join(held, "app")
+			sub := addResetSubmodule(t, app)
+			passGit(t, app, "push", "-q", "origin", "main")
+			writeTestFile(t, filepath.Join(sub, "more.txt"), "more\n")
+			passGit(t, sub, "add", "more.txt")
+			passGit(t, sub, "commit", "-q", "-m", "more")
+			passGit(t, sub, "push", "-q", "origin", "HEAD:refs/heads/more")
+			passGit(t, app, "add", "sub")
+			if !tc.checkedOut {
+				for _, p := range []string{sub, filepath.Join(app, ".git", "modules")} {
+					if err := os.RemoveAll(p); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Mkdir(sub, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if out := passGitOut(t, app, "status", "--porcelain"); out != "M  sub\n" {
+				t.Fatalf("status = %q, want only the staged pointer", out)
+			}
+
+			worktrees := newDestroyWorktrees(context.Background(), root, held, false)
+			_, destroyErr := judgeInstanceWork(context.Background(), io.Discard, verbDestroy, root, held, worktrees, nil, false)
+			worktrees.close()
+			if kept := destroyErr != nil; kept != tc.checkedOut {
+				t.Errorf("destroy keeps the instance = %v, want %v: %v", kept, tc.checkedOut, destroyErr)
+			}
+			if tc.checkedOut {
+				err, stderr := runResetCheckNamed(t, "held")
+				assertResetRefusedNamed(t, root, "held", err, stderr, "app/sub")
+			} else {
+				assertResetDeletes(t, root, "held")
+			}
+			assertResetDeletes(t, root, "free")
+		})
+	}
 }
