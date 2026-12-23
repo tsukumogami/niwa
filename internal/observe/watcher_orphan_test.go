@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -130,8 +131,8 @@ func TestOrphanRemovedCoordinatorRecordsAWouldSend(t *testing.T) {
 }
 
 // TestOrphanRunningCoordinatorWritesNothing is the second evidence case: a
-// worker whose coordinator is still running gets no line, no kept state and
-// no command run.
+// worker whose coordinator is still running gets no line, no kept state but
+// what it was last seen doing, and no command run.
 func TestOrphanRunningCoordinatorWritesNothing(t *testing.T) {
 	home := testHome(t, sessA)
 	f := &orphanFacts{
@@ -146,8 +147,16 @@ func TestOrphanRunningCoordinatorWritesNothing(t *testing.T) {
 	if f.asked != 0 || f.walked != 0 {
 		t.Fatalf("asked %d, walked %d", f.asked, f.walked)
 	}
-	if _, err := os.Lstat(filepath.Join(UnstickDir(home), sessA+".json")); !os.IsNotExist(err) {
-		t.Fatalf("a state file was written: %v", err)
+	st, err := ReadUnstickState(home, sessA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := st.BringBack
+	if live == nil || live.LastLive == nil || !reflect.DeepEqual(*live, BringBackState{LastLive: live.LastLive}) {
+		t.Fatalf("bring-back state = %+v, want the last live class alone", live)
+	}
+	if want := (UnstickState{Schema: UnstickSchema, Updated: st.Updated, BringBack: live}); !reflect.DeepEqual(st, want) {
+		t.Fatalf("state = %+v, want nothing but the last live class", st)
 	}
 }
 

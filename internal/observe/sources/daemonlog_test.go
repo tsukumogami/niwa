@@ -85,13 +85,50 @@ func TestReadDaemonJobsKeepsTheLastClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settled := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	want := map[string]DaemonJob{
-		"a1a1a1a1": {Event: DaemonKilled, Claimed: time.Date(2026, 11, 30, 11, 0, 0, 500e6, time.UTC)},
+		"a1a1a1a1": {Event: DaemonKilled, Claimed: time.Date(2026, 11, 30, 11, 0, 0, 500e6, time.UTC), SettledAt: settled, KilledSinceClaim: true},
 		"a2a2a2a2": {Event: DaemonRunning},
-		"a3a3a3a3": {Event: DaemonDone},
+		"a3a3a3a3": {Event: DaemonDone, SettledAt: settled},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ReadDaemonJobs = %+v, want %+v", got, want)
+	}
+}
+
+// TestReadDaemonJobsKeepsAKill keeps a kill a later settle or retire line
+// overwrites, until the job is claimed or spawned again.
+func TestReadDaemonJobsKeepsAKill(t *testing.T) {
+	const (
+		claim   = `[2026-11-30T10:00:00.000Z] [bg] bg claimed-spare a1a1a1a1 (shell)`
+		kill    = `[2026-11-30T10:01:00.000Z] [bg] bg settled a1a1a1a1 (killed)`
+		done    = `[2026-11-30T10:02:00.000Z] [bg] bg settled a1a1a1a1 (done)`
+		crash   = `[2026-11-30T10:02:00.000Z] [bg] bg settled a1a1a1a1 (crashed): SIGKILL (137)`
+		retire  = `[2026-11-30T10:02:00.000Z] [bg] bg retire a1a1a1a1: idle-prompt, idle 61m`
+		last    = `[2026-11-30T10:03:00.000Z] [bg] bg settled a1a1a1a1 (done)`
+		again   = `[2026-11-30T10:04:00.000Z] [bg] bg spawned a1a1a1a1 (respawn)`
+		noClock = `[not a time] [bg] bg settled a1a1a1a1 (done)`
+	)
+	at := func(minute int) time.Time { return time.Date(2026, 11, 30, 10, minute, 0, 0, time.UTC) }
+	for name, tc := range map[string]struct {
+		lines []string
+		want  DaemonJob
+	}{
+		"killed then done":            {[]string{claim, kill, done}, DaemonJob{DaemonDone, at(0), at(2), true}},
+		"killed then crashed":         {[]string{claim, kill, crash}, DaemonJob{DaemonCrashed, at(0), at(2), true}},
+		"killed, retired, then done":  {[]string{claim, kill, retire, last}, DaemonJob{DaemonRetired, at(0), at(3), true}},
+		"killed with no claim read":   {[]string{kill, done}, DaemonJob{DaemonDone, time.Time{}, at(2), true}},
+		"killed, then started again":  {[]string{claim, kill, again}, DaemonJob{DaemonRunning, at(4), at(1), false}},
+		"never killed":                {[]string{claim, crash}, DaemonJob{DaemonCrashed, at(0), at(2), false}},
+		"a settle whose time is junk": {[]string{claim, done, noClock}, DaemonJob{DaemonDone, at(0), time.Time{}, false}},
+	} {
+		got, err := ReadDaemonJobs(writeDaemonLog(t, tc.lines...), jobSet("a1a1a1a1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got["a1a1a1a1"] != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got["a1a1a1a1"], tc.want)
+		}
 	}
 }
 

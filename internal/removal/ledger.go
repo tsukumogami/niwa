@@ -161,42 +161,57 @@ func (s LedgerStore) Remove(name string) error {
 // longer exists: it is removed and an empty ledger returned. A ledger that
 // can't be read or doesn't parse is an error, and vouches for nothing.
 func (s LedgerStore) Load(instancePath string) (Ledger, error) {
+	l, stale, err := s.read(instancePath)
+	if stale {
+		_ = s.Remove(filepath.Base(instancePath))
+	}
+	return l, err
+}
+
+// peek is Load for a reader that must change nothing: a ledger that belongs
+// to an instance that no longer exists reads as empty and stays on disk.
+func (s LedgerStore) peek(instancePath string) (Ledger, error) {
+	l, _, err := s.read(instancePath)
+	return l, err
+}
+
+// read reads the ledger of the instance at instancePath and changes nothing.
+// stale says the ledger on disk belongs to an instance that no longer exists;
+// the ledger returned is then empty.
+func (s LedgerStore) read(instancePath string) (l Ledger, stale bool, err error) {
 	name := filepath.Base(instancePath)
 	p, err := s.path(name)
 	if err != nil {
-		return Ledger{}, err
+		return Ledger{}, false, err
 	}
 	created, err := InstanceCreated(instancePath)
 	if err != nil {
 		if _, serr := os.Lstat(instancePath); errors.Is(serr, fs.ErrNotExist) {
-			_ = s.Remove(name)
-			return emptyLedger(name, time.Time{}), nil
+			return emptyLedger(name, time.Time{}), true, nil
 		}
 		// An instance whose creation time can't be read can't be matched
 		// with its ledger, so nothing is vouched for.
-		return Ledger{}, err
+		return Ledger{}, false, err
 	}
 	b, err := readCapped(p, maxLedgerBytes)
 	if errors.Is(err, fs.ErrNotExist) {
-		return emptyLedger(name, created), nil
+		return emptyLedger(name, created), false, nil
 	}
 	if err != nil {
-		return Ledger{}, fmt.Errorf("the ledger could not be read: %v", errText(err))
+		return Ledger{}, false, fmt.Errorf("the ledger could not be read: %v", errText(err))
 	}
-	var l Ledger
 	if err := decodeRecord(b, LedgerSchema, &l); err != nil {
-		return Ledger{}, fmt.Errorf("the ledger: %v", err)
+		return Ledger{}, false, fmt.Errorf("the ledger: %v", err)
 	}
 	if l.Instance != name || !l.InstanceCreated.Equal(created) {
 		// Another instance's ledger: one removed and made again under the
 		// same name.
-		_ = s.Remove(name)
-		return emptyLedger(name, created), nil
+		return emptyLedger(name, created), true, nil
 	}
 	if l.Records == nil {
 		l.Records = map[string]LedgerEntry{}
 	}
-	return l, nil
+	return l, false, nil
 }
 
 func emptyLedger(name string, created time.Time) Ledger {
