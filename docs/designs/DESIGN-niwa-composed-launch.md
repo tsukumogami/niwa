@@ -1,12 +1,27 @@
 ---
 schema: design/v1
-status: Draft
+status: Accepted
 problem: |
   niwa works out a session's launch and makes it inside one command function.
   The dispatch id, the authority record, the environment, the settings and the
   prompt are settled between writes to disk, in an order that assumes niwa
   starts the session. A program that has to start the session itself can't reach
   any of it, and nothing in niwa keeps an instance for a session it didn't start.
+decision: |
+  Five library calls: prepare an instance, register a session, compose its first
+  launch, compose any later one, and confirm that niwa's hooks ran. The instance is
+  held by the marker every niwa already honors, with a holder record outside it whose
+  last write is the commit point. Settings go in a file only the owner can read, and
+  the caller's variables are asked for at each start and never stored. The code moves
+  out of the command into three internal packages that both the command and the
+  library call.
+rationale: |
+  Each call has one job, so a program that dies between two of them leaves something
+  niwa can name and clean up. Using the existing hold and the existing records keeps
+  older niwa versions in the same workspace safe. Asking for the variables again costs
+  the program one argument and means no token is ever on disk. Moving the code, rather
+  than copying it, costs conflicts with work in the same files and buys one set of
+  rules.
 upstream: docs/prds/PRD-niwa-composed-launch.md
 ---
 
@@ -14,7 +29,7 @@ upstream: docs/prds/PRD-niwa-composed-launch.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Context and Problem Statement
 
@@ -323,6 +338,7 @@ type AuthorityRequest struct {
 type PreparedInstance struct {
     Path, Name string
     Warnings   []string
+    StepFailures []*StepError // steps that failed and didn't fail the call, such as a setup script
     // unexported: the request, the dispatch id, the caller's variables
 }
 
@@ -392,7 +408,9 @@ safe to overlap.
 4. Creates the instance under the instance lock, with a name of the shape a dispatch
    gives, which the removal rules and the launch record both require. The pending
    marker and the hook order (Decision 6) are written inside the create, before any
-   hook is. A failure rolls back through the removal rule, as a dispatch does.
+   hook is. When the create fails, it removes the folder it made. A setup script
+   that fails doesn't fail the call, as in a dispatch: the instance is kept, with a
+   warning.
 
 Until it's registered, the program sees an ordinary folder that no listing names.
 
@@ -403,10 +421,16 @@ puts no mode in `Args`, as in a dispatch. A held session gets that mode, as a
 dispatched one does, unless the request names one. A request can name a mode as
 strict or stricter, in the order `plan`, `default`, `acceptEdits`,
 `bypassPermissions`; a looser one is refused with `permission-mode-too-loose`. A
-machine setting of `auto` or `dontAsk` has no place in that order, so a request can
-then name only `plan` or `default`, which are no looser than either. All of this is one function in
-`internal/launchplan`, which `niwa dispatch` doesn't call for the comparison: a
-person can still name any mode there.
+machine setting of `auto` or `dontAsk` has no place in that order. On an `auto` machine
+a request can name `plan` or `default`, which let less through. On a `dontAsk` machine
+it can name nothing: that mode denies what the others would ask about, and the program
+could be the one to answer. Such a person changes the machine's setting to use a
+program that holds sessions.
+
+With no mode set anywhere, Claude Code's own default for the person applies, as it does
+for a dispatch, and niwa doesn't read it. All of this is one function in
+`internal/launchplan`, which `niwa dispatch` doesn't call for the comparison: a person
+can still name any mode there.
 
 **RegisterSession** takes the instance lock, so no pass can remove the folder in the
 middle. Under it:
@@ -486,6 +510,7 @@ session id, the launch's `StartID` and the place the hook was loaded from.
 - *In a worktree.* A session whose conversation moved to a worktree resumes there, and
   Claude Code reads that folder's settings. In a prepared instance the first hook is
   therefore written into each clone and worktree too, where today it's only at the
+  root. What it prints there says that the folder is part of an instance and not its
   root. `ComposeResume` checks that it's there and refuses with `hooks-missing` if it
   isn't.
 - *When.* Each writes its mark when `NIWA_START_ID` is set and Claude Code names the
@@ -584,9 +609,12 @@ unfinished, with the same dispatch id. Before it removes anything else, it check
 the record names a real folder directly under this workspace's root and not a link,
 that the folder's pending marker has that id, and that no other holder record names
 the folder. If one of these fails, it removes the holder record alone. If they hold,
-it removes the records that carry the id, then the hold. When the folder is already gone, it still removes
-the mapping, the launch record and the lineage entry that carry the id, so the session
-id can be used again. It can be interrupted and run again.
+it removes the records that carry the id, then the hold. It can be
+interrupted and run again.
+
+When the folder is already gone, it still removes the mapping, the launch record and
+the lineage entry, so the session id can be used again, but only those whose dispatch
+id and session id both match the holder record's.
 
 `launch-settings.json` joins the list of niwa's own files under `.niwa`. Without that
 the removal rule would count it as somebody's work. An older niwa doesn't have the
@@ -695,7 +723,7 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 `ConfirmHooks` has two: **`hooks-not-confirmed`** and `failed`.
 
 A step of prepare that fails because of a child process gives a `*StepError`, whose
-reason is `failed`. It names the step, the program and its exit status. A method,
+reason is `failed`. One that doesn't fail the call is in `StepFailures`. It names the step, the program and its exit status. A method,
 `Output()`, returns the last 64 KiB of what the child printed, after niwa's own
 redaction, so the program can show a person why. For the secret store's command it
 returns standard error alone, since standard output is the secrets.
@@ -706,16 +734,18 @@ callers to have a default case.
 
 `permission-mode-unsupported` is judged on the mode the launch would use: the
 request's, else the machine's setting, else the workspace's. Its message names
-where the mode came from and which modes the request may name in this workspace,
-the strictest up to the workspace's own. `niwa dispatch` passes both modes on today and starts the
-session, and `niwa resume` refuses that session later. That stays.
+where the mode came from and which modes the request may name in this workspace, if
+any. `niwa dispatch` passes both modes on today and starts the session, and `niwa
+resume` refuses that session later. That stays.
 
 ### Hooks in a prepared instance
 
 `PrepareInstance` writes `NiwaPath` to `<root>/.niwa-launch/hook-niwa/<instance name>`,
 with the time the instance was created. The code that writes hook commands reads it,
 in an apply and a worktree creation too. It counts only while that time is the
-instance's, so a later instance of the same name doesn't take it up, and only if the
+instance's, so a later instance of the same name doesn't take it up. The file is also
+how an apply, a clone or a new worktree knows that its instance is a prepared one and
+gets the start hook. The path is used only if the
 path still passes `PrepareInstance`'s checks, one of which refuses a path inside the
 instance. Then each command tests that the path
 is a runnable file and runs it, else runs `niwa` from the PATH. In every other case
@@ -755,7 +785,7 @@ after the start.
 - *Calls.* `RegisterSession` loses `SessionID` and runs before the start as now. A
   sixth call, made when the id is known, records it. `PrepareInstance` and
   `ComposeResume` don't change, and `ComposeLaunch` leaves `--session-id` out.
-- *Records.* The holder record is named by the dispatch id. The authority record,
+- *Records.* The holder record and the start marks are named by the dispatch id. The authority record,
   the hold and the lineage entry are written before the start as now. The session
   mapping, and the session id in the launch record and the lineage entry, move to
   the sixth call, which is where `niwa dispatch` writes them today.
@@ -880,8 +910,9 @@ Errors and warnings name variables and never quote values. What a child process
 prints (git, a setup script, the secret store's command) can hold a value, so it
 isn't in any error text, warning, progress line or log: those name the step, the
 program and its exit status. The one way to it is `(*StepError).Output()`. The field
-behind it isn't exported, so a logger or encoder that walks the error, or one that
-wraps it, doesn't find it. A test tries each format verb, JSON and structured logging.
+behind it is an unexported function value and not the bytes, so the standard library's
+formatting, encoding and logging don't show it, for the error or one that wraps it. A
+test tries each format verb, JSON and structured logging.
 The planted marker is also in PATH, in the telemetry attributes and in a
 passed-through variable, and the stand-ins for git and the setup script print it and
 fail. A test plants a marker, runs every call to success and to each

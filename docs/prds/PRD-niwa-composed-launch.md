@@ -154,7 +154,9 @@ stop the call; it comes back as a warning.
 here,** with the reason, the room there is and the room needed. The check runs
 before the instance is created.
 
-**R7. A refused or failed prepare leaves no instance behind.** When the program
+**R7. A refused or failed prepare leaves no instance behind.** A setup script that
+fails doesn't fail prepare, as it doesn't fail `niwa dispatch`; it's reported on the
+prepared instance. When the program
 dies during the call, what's left is taken by the ordinary removal pass after the
 wait.
 
@@ -281,10 +283,9 @@ niwa can't place in that order (`auto` and `dontAsk`), prepare refuses with a
 reason of its own, so a session that starts can also come back. A program may name
 a mode as strict as the one the machine and the workspace settle on, or stricter,
 and that mode is used. A looser one is refused by prepare with a reason of its
-own, before anything is created. Where the machine's setting is `auto` or `dontAsk`,
-only `plan` and `default` may be named. Each refusal says which modes the request may
-name. When the
-machine's setting becomes one of those two later, a resume uses the recorded mode
+own, before anything is created. Where the machine's setting is `auto`, only `plan` and `default` may be named, and
+where it's `dontAsk`, none may. Each refusal says which modes the request may name, if
+any. When the machine's setting becomes one of those two later, a resume uses the recorded mode
 and says so in a warning.
 
 **R29. A resume is never refused for lack of disk,** and doesn't run the removal
@@ -316,8 +317,9 @@ outside this.
 
 **R32. None of the caller's variables reach niwa's files, a log line, a warning
 or an error.** What is recorded is only what niwa set. A message may name a
-variable and never quotes its value. What a failed child process printed can hold one,
-so it's in no message; the program can ask the error for it, to show to the person. The task isn't recorded either.
+variable and never quotes its value. What a failed child process printed can hold
+one, so it's in no message; the program can ask the error for it, to show to the
+person. The task isn't recorded either.
 
 ### Functional: refusals
 
@@ -409,7 +411,7 @@ Preparing
 - [ ] With the room reported below the floor, prepare is refused with the
   low-disk reason, carries both amounts, and the workspace has no new folder.
   (R6)
-- [ ] With cloning, the setup script and the settings write each made to fail, no
+- [ ] With cloning, the plugin install and the settings write each made to fail, no
   new folder is left in the workspace. (R7)
 - [ ] A prepared, unregistered instance survives a removal pass just inside the
   wait and is taken by one just past it. The same holds for a prepare killed
@@ -493,9 +495,10 @@ Later starts
 - [ ] For each of the sixteen pairs of recorded and current modes, the resumed mode
   is the stricter in R28's order. (R28)
 - [ ] With the machine's setting at `auto` or `dontAsk`, prepare is refused with
-  the mode's reason when the request names no mode, and succeeds when it names
-  `plan` or `default`, and refuses the two looser ones. A session registered before the setting changed resumes in
-  its recorded mode with a warning. (R28)
+  the mode's reason when the request names no mode. At `auto` it succeeds when the
+  request names `plan` or `default` and refuses the two looser ones. At `dontAsk` it
+  refuses all four. A session registered before the setting changed resumes in its
+  recorded mode with a warning. (R28)
 - [ ] For each of the four modes the machine and workspace can settle on, prepare
   accepts a request naming it or a stricter one, and refuses each looser one with
   the too-loose reason before anything is created. (R28)
@@ -530,6 +533,8 @@ Secrets and refusals
   workspace, niwa's own folders or the temporary folder holds the marker or the
   task, and neither does any error, warning or captured log line. Files the
   workspace's own setup writes from its variables are outside this check. (R32)
+- [ ] A setup script that fails leaves a prepared instance, a warning, and its failure
+  among the instance's failed steps, as `niwa dispatch` keeps such an instance. (R7)
 - [ ] With git and the setup script printing the marker and failing, the error's text,
   its every formatted, encoded and logged form, and those of an error wrapping it, hold
   the step, program and exit status and not the marker. Asking the error for the
