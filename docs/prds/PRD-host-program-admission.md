@@ -310,14 +310,20 @@ launch admission.
   knows whether a request is its own or a session's. So an app's admission is
   used only when the request says who asks: the app itself, or a session by its
   caller key. When it doesn't say, today's answer stands. Without a terminal, a
-  launch that names no authority goes ahead with none and the strictest level,
+  launch that names no authority goes ahead with none and the level `strict`,
   as before the app was admitted. One that names an authority, a level or a
   pass-on right is refused with its own reason, and so is an authority change.
-  This is the same for niwa's command and its library. With no agent above, a
-  request that carries a session's key and also says it's the program's own is
-  refused with its own reason. Saying so gives nothing by itself: a program
-  that isn't admitted, one below an agent, and a person at a terminal get what
-  they get without it. A script needn't say, because niwa started it.
+  By niwa's command, a launch from a terminal still counts as the person's, and
+  so does one on a machine whose switch lists launches, for as long as R31
+  keeps that entry. Through the library neither counts: a launch that names
+  nobody always gets no authority and `strict`, and one that asks for authority
+  is refused. A session launched with nobody named never starts in a wider
+  permission mode than `default`, unless the person's terminal or that switch
+  counts for it. With no agent above, a request that carries a session's key
+  and also says it's the program's own is refused with its own reason. Saying
+  so gives nothing by itself: a program that isn't admitted, one below an
+  agent, and a person at a terminal get what they get without it. A script
+  needn't say, because niwa started it.
 
 ### Reading and recording
 
@@ -572,17 +578,20 @@ builds: a test checks that the released program contains none of their code.
 ### What it gets
 
 - [ ] An admitted app's launch that says nobody is asking and names no
-      authority starts a session with no authority and the strictest level, by
+      authority starts a session with no authority and the level `strict`, by
       the command and by the decision the library uses. The same launch that
       names an authority or a level is refused with its own reason, and so is
       its authority change. After the app says the request is its own, all of
-      them go ahead. A script run by any interpreter on the list, admitted or
-      not, never gets that reason.
+      them go ahead. The decision the library uses gives the same answers for a
+      caller with a terminal, and with the switch's launch entry set. With a
+      workspace that skips permission prompts, the session that names nobody
+      starts in `default`, and the app's own skips them. A script run by any
+      interpreter on the list, admitted or not, never gets that reason.
 - [ ] A program that isn't admitted, and one below a stand-in agent, get the
       same with and without saying that the request is their own. A person at a
-      terminal does too. A request that says so and carries a session's key is
-      refused with its own reason, and below an agent it gets what it gets
-      without saying so.
+      terminal does too, by the command. A request that says so and carries a
+      session's key is refused with its own reason, and below an agent it gets
+      what it gets without saying so.
 - [ ] An app whose version was removed while it runs, and one running from the
       trash, aren't recognised, and the answer says to restart. The window
       doesn't offer to admit the copy in the trash.
@@ -713,7 +722,8 @@ builds: a test checks that the released program contains none of their code.
   user. That takes a sandbox around the agent.
 - **Capping a session's permission mode** by who launched it. An admitted
   program's launch follows the machine's and the workspace's settings, as a
-  person's does.
+  person's does. That limit is a separate feature, and R22 says how a launch
+  that names nobody fits it.
 - **Other tools asking for the same admission** before they act for a person.
 
 ## Known Limitations

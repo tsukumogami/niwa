@@ -415,6 +415,7 @@ type Request struct {
     Placed        attribution.Attribution // today's placement of this caller
     Caller        Caller                  // Parent for the command, Self for the library
     Own           bool                    // the caller says the request is its own
+    MustName      bool                    // the library: nobody named means no authority
     AsksAuthority bool                    // it names an authority, a level or a pass-on right
 }
 
@@ -449,14 +450,18 @@ func Decide(ctx context.Context, r Request) Decision
 2. **An agent**, by a variable in the environment or a process above. The
    request has no standing, as today.
 3. **A process above that can't be read.** No admission is used.
-4. **An admission.** A recognised script gives kind `person` with the program
+4. **Nobody named, in the library.** With `MustName` set and neither a key nor
+   `Own`, the request has no standing, whatever the terminal or the
+   machine-wide switch says. One that asks for authority is refused with
+   `asker-not-named`, admitted or not.
+5. **An admission.** A recognised script gives kind `person` with the program
    set. A recognised app does too when `Own` is set. When it isn't, the
    admission isn't used. A request that asks for authority is then refused with
    `asker-not-named`, unless the caller has a terminal or the machine-wide
    switch still lets it through.
-5. **Today's answer:** a person at a terminal, or unknown without one.
+6. **Today's answer:** a person at a terminal, or unknown without one.
 
-Step 4 also runs for a caller that has a terminal, so that an app a person
+Step 5 also runs for a caller that has a terminal, so that an app a person
 opened from one is still named in the records when it says who asks. There, a
 damaged store changes nothing: the caller is a person either way.
 
@@ -503,10 +508,29 @@ other, so with no agent above the caller, a request with both is refused with
 `asker-conflict`, before the key is looked up. Below an agent the flag is
 ignored, and the key decides as it does today.
 
-An app that says nobody is asking keeps today's answer. Launches that apps make
-now go on working after the app is admitted, with no authority, and an app
-never gets the person's default share by accident. No record of which programs
-host sessions is needed for this.
+An app that names nobody keeps today's answer. Launches that apps make now go
+on working after the app is admitted, and an app never gets the person's
+default share by accident. No record of which programs host sessions is needed
+for this. By the command, that answer is:
+
+- *Without a terminal,* no authority and the level `strict`, which is what such
+  a launch gets today.
+- *On a machine that lists `dispatch` in `unattended_person_commands`,* the
+  person's, until that entry ends.
+- *From a terminal,* the person's, as for anything run there.
+
+The library has neither exception. An app opened from a terminal may not know
+that it has one, so there a launch that names nobody always gets no authority
+and `strict`. One that says it's the app's own goes on through the steps above.
+
+**The permission mode of a launch that names nobody.** The limit on permission
+modes holds a caller without a terminal to `default`, because niwa can't tell
+it from a process an agent left behind. A launch that names nobody is such a
+caller, so its session starts in `default`, or in `plan` when the settings say
+`plan`. Asking for a wider mode is refused, and a wider setting is narrowed. In
+the library that holds from a terminal too. A launch that rests on an admission
+isn't held this way and follows the settings, as a person's does. One that
+carries a session's key is held to that session's mode.
 
 **Reasons.** One word for each, the same in the command and the library:
 
@@ -517,7 +541,7 @@ host sessions is needed for this.
 | `program-unrecorded` | tsuku's record for the calling version is missing or can't be read | install it again, or update niwa |
 | `program-restart` | niwa can't tell which file is running, or the app runs from a removed version or from the trash | restart the app |
 | `programs-unusable` | the admissions file, one admission in it, or the home isn't what it should be | the message says what to repair, and names `HOME` or `XDG_CONFIG_HOME` when that's the cause |
-| `asker-not-named` | an admitted app asks for authority, or changes one, and doesn't say who asks | add `--own-request`, or pass the session's key; the message names both |
+| `asker-not-named` | an admitted app, or any program through the library, asks for authority, or changes one, and doesn't say who asks | add `--own-request`, or pass the session's key; the message names both |
 | `asker-conflict` | no agent is above, and the request carries a session's key and says it's the program's own | the program has to say one |
 | `agent-above` | an agent's process or marks are above the caller, and it isn't identified as a session | start the program outside the agent's session |
 | `caller-key-unknown` | a key that matches no session in this workspace | a person opens a new terminal; a program asks in the session's own workspace, or corrects the key |
@@ -634,9 +658,9 @@ func AskToWithdraw(ctx context.Context, opts ProgramOptions) (*ProgramState, err
 The library's launch call will build a `Request` and call `Decide` once, before
 it creates anything. Its authority request gets a member that says who asks,
 with three values. *Not said* is the zero value, and gives a session with no
-grants and the strict level, admitted or not. *The program itself* sets `Own`.
-*A session* carries its key. The command follows the same rule through its
-flag. The guide says that a withdrawal after that decision doesn't stop the
+grants and the level `strict`, admitted or not and with or without a terminal.
+*The program itself* sets `Own`. *A session* carries its key. The library always
+sets `MustName`. The guide says that a withdrawal after that decision doesn't stop the
 session being made, and that the log can show an allowed launch whose session
 never ran.
 
@@ -1025,6 +1049,10 @@ Deliverables:
 - `Decide` used by dispatch and `niwa authority change`; `--own-request` on both
 - tests that the flag gives an unadmitted program nothing, and that an app
   naming nobody still launches, with no authority
+- tests of the mode a launch naming nobody starts in, under a wider setting and
+  under `plan`
+- tests of `Decide` as the library calls it, naming nobody, with a terminal
+  beside without one, and with the switch set
 - a test that a script under each interpreter on the list never gets
   `asker-not-named`
 - the optional members in the lineage entry, the authority record and its
