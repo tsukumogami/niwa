@@ -848,6 +848,15 @@ the app is in control of what it asks for. A process outside an agent's session
 can run an admitted app and act through it, and only a sandbox around the agent
 stops that. A script's admission promises more, because niwa starts the script.
 
+**What a script's admission leaves open.** The contents niwa checked are the
+contents that run. The interpreter, the modules it loads and the programs the
+script calls aren't checked, and everything the script runs has its standing.
+niwa narrows that with a short environment, `-I` for Python, and no settings
+from the caller. A script that runs files others can write lends them the
+person's standing, and the question at admission says that everything the
+script runs acts as the person. A process of the same user that can control
+niwa's own process is outside what this design stops.
+
 **An agent asks for itself.** Agent evidence is read before any admission, in
 the environment and in every process above. An agent that runs an admitted app
 gets what it had. A process above that can't be read ends in no admission.
