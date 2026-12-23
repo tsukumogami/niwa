@@ -22,6 +22,8 @@ const (
 	ReasonUnknownWaitingFor         = "unknown-waiting-for"
 	ReasonIdleAsked                 = "idle-asked"
 	ReasonIdleNotAsked              = "idle-not-asked"
+	ReasonIdleRateLimitLine         = "idle-rate-limit-line"
+	ReasonIdleRequestErrorLine      = "idle-request-error-line"
 	ReasonIdleWaitingFor            = "idle-waiting-for"
 	ReasonNoJobEntry                = "no-job-entry"
 	ReasonJobStateUnreadable        = "job-state-unreadable"
@@ -36,6 +38,7 @@ const (
 	ReasonDaemonRetiring            = "daemon-retiring"
 	ReasonUnknownSettle             = "unknown-settle"
 	ReasonSettledCrashed            = "settled-crashed"
+	ReasonStoppedByReboot           = "stopped-by-reboot"
 	ReasonWorkingNoProcess          = "working-no-process"
 	ReasonRunnerRelaunched          = "runner-relaunched"
 	ReasonPIDGone                   = "pid-gone"
@@ -77,6 +80,8 @@ var reasonTable = []reasonRow{
 	{ReasonListingTranscriptDisagree, ClassCantTell, "a live process at a permission prompt whose transcript grew since the last recorded pass but holds no tool call waiting on a result, so the listing and the transcript disagree, and a status record that doesn't read waiting on a permission prompt"},
 	{ReasonWaitingQuestion, ClassQuestionDialog, "a live process waiting on input, an open dialog or a goal proposal"},
 	{ReasonUnknownWaitingFor, ClassCantTell, "a waiting row whose waitingFor is missing or a value the watcher doesn't know"},
+	{ReasonIdleRateLimitLine, ClassUsageLimit, "a live idle process whose transcript's last turn is the runner's usage-limit error line: the session is still there, stalled on the limit"},
+	{ReasonIdleRequestErrorLine, ClassFailedRequest, "a live idle process whose transcript's last turn is the runner's error line for a failed request: the session is still there, stalled on the error"},
 	{ReasonIdleAsked, ClassTurnEndedAsked, "a live idle process whose job state holds a question open (needsAsk)"},
 	{ReasonIdleNotAsked, ClassTurnEndedIdle, "a live idle process whose job state holds no question"},
 	{ReasonIdleWaitingFor, ClassCantTell, "an idle row that also says what it waits for: the sources disagree"},
@@ -90,13 +95,14 @@ var reasonTable = []reasonRow{
 	{ReasonProcessUnreadable, ClassCantTell, "a row with a pid but no status, and whether the pid lives couldn't be read"},
 	{ReasonDaemonLogUnreadable, ClassCantTell, "the daemon log exists but couldn't be read"},
 	{ReasonWorkingNoProcess, ClassProcessDied, "the row is working with no pid and no status, the tree is quiet, the daemon log last claimed the job with no settle after, and the watcher saw the session live since its last settle: its process died mid-run, which the runner never settles"},
+	{ReasonStoppedByReboot, ClassProcessDied, "no live process and a quiet tree, the daemon log last claimed the job before the machine last started with no settle after, and the record's last line on the session from before that start shows it live: the reboot stopped it"},
 	{ReasonDaemonRunning, ClassCantTell, "the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree"},
 	{ReasonDaemonRetiring, ClassCantTell, "the daemon log retired the job and hasn't settled it since"},
 	{ReasonUnknownSettle, ClassCantTell, "the daemon log settled the job with a reason the watcher doesn't know"},
 	{ReasonSettledCrashed, ClassProcessDied, "the daemon log settled the job crashed"},
 	{ReasonPIDGone, ClassProcessDied, "the row's pid is in no process of the pass's listing"},
-	{ReasonRateLimitLine, ClassUsageLimit, "the transcript's last turn is the runner's usage-limit error line"},
-	{ReasonRequestErrorLine, ClassFailedRequest, "the transcript's last turn is the runner's error line for a failed request"},
+	{ReasonRateLimitLine, ClassUsageLimit, "no live process, and the transcript's last turn is the runner's usage-limit error line"},
+	{ReasonRequestErrorLine, ClassFailedRequest, "no live process, and the transcript's last turn is the runner's error line for a failed request"},
 	{ReasonUnknownErrorLine, ClassCantTell, "the transcript's last turn is a runner error of a kind the watcher doesn't know"},
 	{ReasonTranscriptUnreadable, ClassCantTell, "the transcript couldn't be read: for a session with no live process, whether it ends on an error line is unknown; for one at a permission prompt whose status record doesn't read waiting on a permission prompt, whether it grew or holds a pending tool call is"},
 	{ReasonRetiredThenDone, ClassRetired, "the daemon log retired the job, then settled it done"},
