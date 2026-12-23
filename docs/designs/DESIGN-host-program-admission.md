@@ -141,9 +141,10 @@ of it. The file is about 3 MB on a busy machine and takes about 30 ms to read
 workspace when it was admitted, or is in one now, the running file must also be
 the one at the path, and its contents must match. The admission keeps the first
 of those as a mark. Without it, an app could be edited while its folder counts
-as such a place and be recognised once it no longer does. On Linux niwa hashes the open descriptor. On macOS it
-can't open the running file, so a file whose change time is later than the
-app's start counts as "can't tell", and the answer is to restart the app.
+as such a place and be recognised once it no longer does. On Linux niwa hashes
+the open descriptor. On macOS it can't open the running file, so a file whose
+change time is later than the app's start counts as "can't tell", and the
+answer is to restart the app.
 
 #### Alternatives Considered
 
@@ -444,6 +445,7 @@ could limit the launch's. `niwa dispatch` gains `--own-request`, which sets
 |---|---|---|
 | `program-not-admitted` | no admission has this path | admit it |
 | `program-changed` | contents, or tsuku's record, differ from what was admitted | admit it again |
+| `program-unrecorded` | tsuku's record for the calling version is missing or can't be read | install it again, or update niwa |
 | `program-restart` | niwa can't tell which file is running | restart the app |
 | `program-start-needed` | an admitted script was run directly | start it with `niwa program start` |
 | `programs-unusable` | the admissions file, one admission in it, or the home isn't what it should be | the message says what to repair |
