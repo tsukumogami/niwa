@@ -32,12 +32,9 @@ func registerObserveClassesSteps(ctx *godog.ScenarioContext) {
 
 // listedRowWrapper answers `claude agents` from each job's listed-row file
 // when it has one, and otherwise as the dispatch fake does; it hands every
-// other invocation to the fake, kept beside it as claude-dispatch, and logs
-// it in $HOME/claude-runner-calls, so a scenario can tell that nothing was
-// stopped, woken or resumed.
+// other invocation to the fake, kept beside it as claude-dispatch.
 const listedRowWrapper = `#!/bin/sh
 if [ "$1" != agents ]; then
-  printf '%s\n' "$*" >> "$HOME/claude-runner-calls"
   exec "$(dirname "$0")/claude-dispatch" "$@"
 fi
 printf '%s (cwd %s)\n' "$*" "$(pwd)" >> "$HOME/claude-agents-calls"

@@ -13,10 +13,8 @@ import (
 )
 
 // The unstick store keeps, per watched session, what the observer has to
-// remember across its own restarts to decide about a dialog, which dialog the
-// session stands on and since when, and its attempt count, and to decide
-// about a stop: its cause and first-seen time, what the session was last seen
-// doing, and the last decision recorded for it. One private file
+// remember across its own restarts to decide about a dialog: which dialog the
+// session stands on and since when, and its attempt count. One private file
 // per session lives at ~/.niwa/observer/unstick/<session id>.json, beside the
 // record. The pass is its only writer.
 
@@ -73,10 +71,6 @@ type UnstickState struct {
 	// The dialog wait counts from the later of it and FirstSeen, and an act
 	// refuses with mode-changed when its re-check reads a later one.
 	AutoSince time.Time `json:"auto_since,omitzero"`
-	// BringBack is what the bring-back decision keeps about a stopped or
-	// stalled session (bringback.go). No dialog field moves with it, and
-	// nothing that clears those touches it.
-	BringBack *BringBackState `json:"bring_back,omitempty"`
 }
 
 // PendingWake is the wake still owed to a session an act stopped without
@@ -165,10 +159,6 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 		n := *st.Orphan
 		n.GoneSince = n.GoneSince.UTC()
 		st.Orphan = &n
-	}
-	if st.BringBack != nil {
-		b := st.BringBack.utc()
-		st.BringBack = &b
 	}
 	st.Updated = st.Updated.UTC()
 	st.Wakes = keepWithin(st.Wakes, st.Updated, DailyWindow)

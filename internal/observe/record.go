@@ -101,10 +101,8 @@ type SessionLine struct {
 }
 
 // DecisionLine is the observer's decision about one session standing on a
-// dialog (decide.go), written by every pass that decides for it, or about one
-// that stopped or stalled (bringback.go), written when that changes, before
-// the pass line. Class is the dialog's or the stop's class, Attempts the
-// session's attempt
+// dialog (decide.go), written by every pass that decides for it, before the
+// pass line. Class is the dialog's class, Attempts the session's attempt
 // count after the decision, and Outcome, for an act, retask's state word. A
 // disarmed line is about the host rather than a session: it has no Session
 // or Class, and Condition names the condition that turned acting off. A
@@ -163,15 +161,6 @@ type DecisionLine struct {
 	Identities []string `json:"identities,omitempty"`
 	Owners     []string `json:"owners,omitempty"`
 	Ancestor   string   `json:"ancestor,omitempty"`
-	// Cause, Settle, Resets and LimitType belong to a stopped or stalled
-	// session's line (bringback.go), which is written only when its decision,
-	// reason or reset time changed: what stopped it, the runner's word for
-	// how its job ended where that leaves somebody's own stop possible, and
-	// a usage limit's reset time and type. All are additive.
-	Cause     Cause     `json:"cause,omitempty"`
-	Settle    string    `json:"settle,omitempty"`
-	Resets    time.Time `json:"resets,omitzero"`
-	LimitType string    `json:"limit_type,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.

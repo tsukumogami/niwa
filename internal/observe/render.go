@@ -62,18 +62,6 @@ func RenderDecisionMarkdown() string {
 	return b.String()
 }
 
-// RenderCauseMarkdown is the causes of a stop or stall as a markdown table,
-// for the guide.
-func RenderCauseMarkdown() string {
-	var b strings.Builder
-	b.WriteString("| Cause | Brought back | Meaning |\n")
-	b.WriteString("|-------|--------------|---------|\n")
-	for _, r := range causeTable {
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", r.cause, r.back, r.meaning)
-	}
-	return b.String()
-}
-
 // RenderDecisionReasonMarkdown is the decision lines' reason words as a
 // markdown table, for the guide: the decision table's rows in the order it
 // checks them, then the words written outside it.

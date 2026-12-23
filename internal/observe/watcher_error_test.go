@@ -262,8 +262,7 @@ func TestErrorsAndRebootsAreDecidedAsBefore(t *testing.T) {
 
 // TestAnIdleWorkerOnALimitIsAnOrphanAsBefore writes the orphan path's lines
 // for an idle worker whose turn ended on a usage limit as it does for one
-// that ended cleanly. The decision about its stall, which carries a cause, is
-// a line of its own.
+// that ended cleanly.
 func TestAnIdleWorkerOnALimitIsAnOrphanAsBefore(t *testing.T) {
 	words := func(last string) string {
 		path := filepath.Join(t.TempDir(), "t.jsonl")
@@ -279,8 +278,7 @@ func TestAnIdleWorkerOnALimitIsAnOrphanAsBefore(t *testing.T) {
 			c.Transcript = func(Marker) string { return path }
 		})
 		passes(t, w, 15)
-		orphan, _ := splitStopLines(decisionLines(t, home, sessA))
-		return strings.Join(lineWords(orphan), ",")
+		return strings.Join(lineWords(decisionLines(t, home, sessA)), ",")
 	}
 	clean, limit := words(errCleanReply), words(errLimitBoth)
 	if clean == "" || limit != clean {
@@ -288,9 +286,8 @@ func TestAnIdleWorkerOnALimitIsAnOrphanAsBefore(t *testing.T) {
 	}
 }
 
-// TestAPendingWakeIsLeftAloneOverAReboot leaves the dialog's kept state of a
-// session a reboot stopped exactly as it was, as a can't tell pass does, and
-// writes no line about it. What the stop's own decision keeps is apart.
+// TestAPendingWakeIsLeftAloneOverAReboot leaves the kept state of a session a
+// reboot stopped byte for byte as it was, as a can't tell pass does.
 func TestAPendingWakeIsLeftAloneOverAReboot(t *testing.T) {
 	r := newRebootRig(t, rebootSeen.Add(-time.Hour))
 	r.pass(rebootSeen, rebootLive)
@@ -305,11 +302,12 @@ func TestAPendingWakeIsLeftAloneOverAReboot(t *testing.T) {
 	if got := r.pass(rebootAt.Add(2*time.Minute), rebootDead); got.Reason != ReasonStoppedByReboot {
 		t.Fatalf("reading = %+v", got)
 	}
-	if after := dialogState(t, r.home, sessA); !reflect.DeepEqual(after, before) {
-		t.Fatalf("state = %+v, want %+v", after, before)
+	after, err := ReadUnstickState(r.home, sessA)
+	if err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("state = %+v, %v, want %+v", after, err, before)
 	}
-	if dialog, _ := splitStopLines(decisionLines(t, r.home, sessA)); len(dialog) != 0 {
-		t.Fatalf("decision lines = %v", dialog)
+	if lines := decisionLines(t, r.home, sessA); len(lines) != 0 {
+		t.Fatalf("decision lines = %v", lines)
 	}
 }
 

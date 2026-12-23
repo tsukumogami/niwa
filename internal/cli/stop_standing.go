@@ -110,5 +110,9 @@ func stopStanding(v workerView, now time.Time) standingStop {
 // observerStopStanding is stopStanding for the observer's pass: the decision
 // reason a standing stop of m's session gives, "" for none.
 func observerStopStanding(m observe.Marker, now time.Time) observe.DecisionReason {
-	return observe.DecisionReason(stopStanding(observerView(m), now).Word)
+	v := workerView{Root: m.WorkspaceRoot, SessionID: m.SessionID, InstancePath: m.Instance}
+	if id := resumedRunningID(m.SessionID, m.Instance, m.WorkspaceRoot); id != m.SessionID {
+		v.RunningID = id
+	}
+	return observe.DecisionReason(stopStanding(v, now).Word)
 }

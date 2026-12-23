@@ -160,17 +160,6 @@ type Config struct {
 	// check the acting function makes again under the session's lock. Nil
 	// reads no stop, which leaves that check to the acting function alone.
 	StopStanding func(m Marker, now time.Time) DecisionReason
-	// StopFacts reads what the bring-back decision needs to know about a
-	// stopped or stalled session that isn't the watcher's to read: its stop
-	// note, its unit's over mark and the wake pass's record, as of now. It
-	// changes none of them. Package cli supplies it. Nil reads every one as
-	// unreadable, so every such session is left alone.
-	StopFacts func(m Marker, now time.Time) StopFacts
-	// Holder reads whether another program has m's session open or is
-	// driving it. The pass asks it last, only about a session every other row
-	// of the bring-back table lets through. Nothing supplies it yet; nil
-	// reads as unreadable.
-	Holder func(m Marker) Holder
 	// Unstick is the acting function: it gets m's session moving through
 	// retask, as the observer, and reports what came of it. It is the
 	// watcher's only route to retask. A decision can be act only when it is
@@ -316,10 +305,6 @@ type Watcher struct {
 	// orphanUnreadable holds the idle workers whose kept state the orphan
 	// path couldn't read and has said so, once per run.
 	orphanUnreadable map[string]bool
-	// stopUnkept holds the last bring-back decision for each stopped or
-	// stalled session whose kept state can't be read, so its line is written
-	// once per run rather than on every pass (keepStop).
-	stopUnkept map[string]BringBackState
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
 	faults    map[string]bool
@@ -572,18 +557,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 	}
 	daemonJobs, daemonErr := w.readDaemonJobs(jobs)
-	stopped := make([]sources.DaemonJob, len(entries))
 	for i := range entries {
 		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			continue
 		}
 		if daemonErr != nil {
 			snaps[i].Daemon = sources.DaemonUnreadable
-			stopped[i].Event = sources.DaemonUnreadable
 			continue
 		}
 		job := daemonJobs[snaps[i].Rows[0].ID]
-		stopped[i] = job
 		snaps[i].Daemon = job.Event
 		if job.Event == sources.DaemonRunning {
 			snaps[i].Rebooted = w.rebooted(entries[i].m.SessionID, job.Claimed)
@@ -707,24 +689,6 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			values = append(values, *l)
 		}
 	}
-	// Stops and stalls are decided from the reading as Classify gave it, once
-	// the dialogs' own state is written. A session that already has a line
-	// this pass, such as one whose owed wake was just decided, has had its
-	// one decision.
-	decided := map[string]bool{}
-	for _, v := range values {
-		if l, ok := v.(DecisionLine); ok && l.Session != "" {
-			decided[l.Session] = true
-		}
-	}
-	stops := make([]stopDecision, 0, len(markers))
-	for i, m := range markers {
-		d := w.decideStop(m, readings[i], stopped[i], decided[m.SessionID], &host, now)
-		if d.line != nil {
-			values = append(values, *d.line)
-		}
-		stops = append(stops, d)
-	}
 	values = append(values, pass)
 
 	data, err := encodeLines(values...)
@@ -746,9 +710,6 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	w.sizes = nextSizes
 	w.seenLive = nextSeen
-	for _, d := range stops {
-		w.keepStop(d, now)
-	}
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
@@ -762,7 +723,6 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		delete(w.sizes, id)
 		delete(w.seenLive, id)
 		delete(w.orphanUnreadable, id)
-		delete(w.stopUnkept, id)
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}

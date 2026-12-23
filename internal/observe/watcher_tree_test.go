@@ -57,7 +57,7 @@ func TestPassAsksForTreesOnceAndOnlyForStoppedSessions(t *testing.T) {
 		t.Fatalf("Trees calls = %+v, want %+v", calls, want)
 	}
 	got := map[any]map[string]any{}
-	for _, l := range sessionLines(recordLines(t, home), 0) {
+	for _, l := range recordLines(t, home) {
 		got[l["session"]] = l
 	}
 	if got[sessB]["class"] != string(ClassFinished) || got[sessC]["reason"] != ReasonDuplicateRows || got[sessA]["class"] != string(ClassWorking) {
@@ -131,7 +131,8 @@ func TestPassReadsTheTranscriptOnlyForADoneQuietSession(t *testing.T) {
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	last := lastReading(t, home, sessA)
+	lines := recordLines(t, home)
+	last := lines[len(lines)-2]
 	if reads != 1 || last["reason"] != ReasonTranscriptUnreadable {
 		t.Fatalf("reads = %d, last reading = %v", reads, last)
 	}

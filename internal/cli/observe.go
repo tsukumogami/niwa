@@ -485,12 +485,6 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		PromptOwner: observerPromptOwner,
 		// Whether a niwa stop of the session still stands (stop_standing.go).
 		StopStanding: observerStopStanding,
-		// What the decision about a stopped or stalled session needs of its
-		// stop note, its unit's over mark and the wake pass's record
-		// (observe_bringback.go). Holder stays unset: niwa has no way yet to
-		// tell whether another program holds a session, so none is ever
-		// recorded as one niwa would bring back.
-		StopFacts: observerStopFacts(home),
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed
 		// host.
