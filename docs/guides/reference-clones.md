@@ -32,6 +32,46 @@ reading. Only new clones borrow: a clone that already exists is never turned
 into a borrower, or back into a full clone, by `niwa apply` or any other
 command except `niwa dissociate`.
 
+## When a lost mirror held the only copy of a commit
+
+A mirror keeps commits the remote has dropped, and borrowing clones read them
+from there. If such a mirror is lost, the restore can't bring those commits
+back, and any ref that names one is unreadable from then on. That matters
+beyond the ref itself: `git fetch` fetches nothing at all in a clone while one
+of its refs names a commit it can't read.
+
+When a fetch fails for that reason, `niwa apply` drops a stale remote-tracking
+ref under `refs/remotes/origin/`, prints a line naming the clone, the ref and
+the commit, and fetches again:
+
+```
+app: dropped the stale refs/remotes/origin/topic in /work/myws/tools/app: its commit <id> is gone from the remote and from the host mirror
+```
+
+It drops a ref only on proof: `origin` was asked for the commit by id and
+refused it as `not our ref`, and the clone borrows from a healthy mirror none
+of whose stores, retired ones included, holds the commit. Any other answer
+keeps the ref. A commit the remote still serves is fetched back into the clone
+instead. Local branches, tags, the stash, a checked-out commit and other
+remotes' refs are never changed.
+
+A ref niwa keeps can leave the clone blocked, most often a local branch that
+sits on the lost commit itself. `niwa apply` then finishes everything else,
+the other instances of `--cascade` included, and exits non-zero:
+
+```
+everything else was applied, but these clones get no updates until you fix them, then run niwa apply again
+  app in /work/myws/tools/app was not fetched:
+    refs/heads/old names commit <id>, which can't be read; it isn't a remote-tracking ref of origin, so niwa leaves it to you
+      to clear it: git -C /work/myws/tools/app update-ref refs/heads/old refs/remotes/origin/main
+```
+
+The command it gives moves a branch to the default branch's last fetched
+commit and leaves your files alone. A branch with unpushed commits of its own
+on top of the lost one doesn't block the fetch, and niwa doesn't mention it
+here. A remote that can't be reached is a different case: that stays a
+warning with exit 0, since the next `niwa apply` can fetch again by itself.
+
 ## Turning borrowing off
 
 `share_git_history` turns borrowing off for the whole workspace or for one
