@@ -1985,12 +1985,15 @@ func isDispatchInstanceName(name string) bool {
 }
 
 // permissionSource says which rung of derivePermissionMode chose the mode a
-// worker launches with. The caller prints its stderr line from it, so the line
-// can never name a source the derivation did not use.
+// worker launches with, once modeCap.narrow has held it to the dispatcher's.
+// The caller prints its stderr line from it, so the line can never name a
+// source the mode didn't come from.
 type permissionSource int
 
 const (
-	// permissionSourceNone: nothing is forwarded.
+	// permissionSourceNone: no source line to print. Either no mode is
+	// forwarded, or narrow chose the one that is. Read the mode, never this,
+	// to tell whether one is forwarded.
 	permissionSourceNone permissionSource = iota
 	// permissionSourceFlag: the operator's explicit --permission-mode.
 	permissionSourceFlag
@@ -2000,8 +2003,9 @@ const (
 	permissionSourceWorkspace
 )
 
-// derivePermissionMode decides the permission mode a dispatched worker is
-// launched with, and which source it came from. explicit is the operator's
+// derivePermissionMode decides the permission mode the flag and the settings
+// give a dispatched worker, and which source it came from. dispatch then holds
+// it to the dispatcher's own mode (modeCap.narrow). explicit is the operator's
 // --permission-mode value, host is the machine's validated [global]
 // dispatch_permission_mode ("" when unset), recorded is the instance's
 // recorded posture (InstanceState.ClaudePermissions), and flags is the
@@ -2015,8 +2019,8 @@ const (
 // is the same string match for both rungs, so an agent with a different
 // permission flag (Codex's --sandbox) never receives a Claude mode from either.
 // Every other case -- "ask", an empty or unrecognized posture, or a non-Claude
-// agent with no explicit flag -- yields ("", permissionSourceNone), so nothing
-// is forwarded.
+// agent with no explicit flag -- yields ("", permissionSourceNone): no source
+// gives a mode.
 func derivePermissionMode(explicit, host, recorded string, flags agentplan.LaunchFlags) (mode string, source permissionSource) {
 	if explicit != "" {
 		return explicit, permissionSourceFlag
@@ -2060,7 +2064,7 @@ func globalConfigPathForError() string {
 // permissionMode is the mode to forward as the agent's permission flag, or ""
 // to forward none. It is a parameter rather than a read of the --permission-mode
 // flag variable so every caller states what it passes: dispatch passes what
-// derivePermissionMode returned, and `niwa watch` passes "" at both of its
+// modeCap.narrow returned, and `niwa watch` passes "" at both of its
 // launch sites, so no shared variable can leak a permission mode into a
 // launch that never asked for one. The subagent type is still read from its
 // flag variable, which only `niwa dispatch` sets.
