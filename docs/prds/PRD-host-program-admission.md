@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A person who starts sessions through a desktop app or a scheduled job can't
   make those sessions count as theirs. niwa can't tell such a program from an
@@ -24,7 +24,7 @@ motivating_context: |
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-host-program-admission](docs/briefs/BRIEF-host-program-admission.md); carried in Absorbed Brief.
 
