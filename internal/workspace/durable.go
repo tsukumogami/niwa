@@ -34,6 +34,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -878,7 +879,7 @@ func landedByContent(cfg scanConfig, dir, tip, def string) (bool, error) {
 
 // landedByContentOnce is landedByContent without the memo. With a git that
 // has `merge-tree --stdin` (git 2.40 and later) it reads every candidate's
-// tree with one rev-parse and merges tip into all of them with one
+// tree with one rev-parse and merges tip into many of them with each
 // merge-tree, rather than starting two processes per candidate; a batch that
 // can't run, or whose output doesn't parse, is answered one candidate at a
 // time, as an older git is. Either way the answer is the same: whether some
@@ -936,12 +937,11 @@ func contentCandidates(cfg scanConfig, dir, tip, def string) (cands []string, do
 	return cands, nil
 }
 
-// landedByContentBatch is the candidates' check in two git calls: one
-// rev-parse of every candidate's tree and one `merge-tree --stdin` merging tip
-// into each, in order. ok is false when the batch couldn't answer (a tree
-// that can't be read, a merge git gave up on, output that doesn't parse):
-// the caller then asks one candidate at a time, which skips such a candidate
-// and goes on. A merge-tree the builder refused to start ends the check with
+// landedByContentBatch is the candidates' check in few git calls: one
+// rev-parse of every candidate's tree and `merge-tree --stdin` merging tip into
+// each, in order. ok is false when the batch couldn't answer (a tree that can't
+// be read, a merge git gave up on, output that doesn't parse): the caller then
+// asks one candidate at a time, which skips such a candidate and goes on. A merge-tree the builder refused to start ends the check with
 // that refusal, as it does one candidate at a time.
 func landedByContentBatch(cfg scanConfig, dir, tip string, cands []string) (landed, ok bool, err error) {
 	res, ok, err := landedByContentMany(cfg, dir, []contentAsk{{tip: tip, cands: cands}})
@@ -958,12 +958,12 @@ type contentAsk struct {
 	cands []string
 }
 
-// landedByContentMany answers every ask with the same two git calls
+// landedByContentMany answers every ask with the same git calls
 // landedByContentBatch makes for one: a rev-parse of every candidate's tree,
-// each named once, and one `merge-tree --stdin` holding every ask's merges in
-// turn. Each answer is the one landedByContentBatch gives its ask alone: a
-// merge's result depends only on its two commits. ok is false when the batch
-// couldn't answer, for the same reasons; the caller then asks each one
+// each named once, and `merge-tree --stdin` over every ask's merges in turn
+// (runMerges). Each answer is the one landedByContentBatch gives its ask
+// alone: a merge's result depends only on its two commits. ok is false when the
+// batch couldn't answer, for the same reasons; the caller then asks each one
 // candidate at a time.
 func landedByContentMany(cfg scanConfig, dir string, asks []contentAsk) (landed []bool, ok bool, err error) {
 	var order []string
@@ -993,25 +993,15 @@ func landedByContentMany(cfg scanConfig, dir string, asks []contentAsk) (landed 
 	for i, c := range order {
 		trees[c] = treeList[i]
 	}
-	var in strings.Builder
-	total := 0
+	merges := make([]string, 0, len(order))
 	for _, a := range asks {
 		for _, c := range a.cands {
-			in.WriteString(c + " " + a.tip + "\n")
-			total++
+			merges = append(merges, c+" "+a.tip+"\n")
 		}
 	}
-	out, err := gitOutputInput(cfg, dir, in.String(), "merge-tree", "--stdin", "--no-messages")
-	var refused *notStarted
-	if errors.As(err, &refused) {
-		return nil, true, err
-	}
-	if err != nil {
-		return nil, false, nil
-	}
-	results, parsed := parseMergeTreeStdin(out)
-	if !parsed || len(results) != total {
-		return nil, false, nil
+	results, ok, err := runMerges(cfg, dir, merges)
+	if err != nil || !ok {
+		return nil, ok, err
 	}
 	landed = make([]bool, len(asks))
 	k := 0
@@ -1026,6 +1016,55 @@ func landedByContentMany(cfg scanConfig, dir string, asks []contentAsk) (landed 
 	}
 	return landed, true, nil
 }
+
+// mergeChunk is how many merges runMerges gives one `merge-tree --stdin`. A
+// merge writes the objects of the tree it makes, each its own file, and on a
+// busy host the process spends several times its CPU time waiting for that, so
+// a branch with eighty candidates in one process can hold its repository's
+// scan for twenty seconds. Starting a process costs little beside eight
+// merges.
+const mergeChunk = 8
+
+// runMerges makes the merge each line of merges asks for ("<commit>
+// <commit>\n") and returns their results in the same order. The lines go to
+// `merge-tree --stdin` mergeChunk at a time, and the chunks are spread over
+// the instance's idle slots the way a repository's branches are (judgeEach),
+// so the scan never runs more at once than its slots allow. A merge's result
+// depends only on its two commits, so which process made it changes nothing.
+// ok is false when any chunk couldn't answer, and no result is used then. A
+// merge-tree the builder refused to start is the error.
+func runMerges(cfg scanConfig, dir string, merges []string) (results []mergeTreeResult, ok bool, err error) {
+	chunks := slices.Collect(slices.Chunk(merges, mergeChunk))
+	parts := make([][]mergeTreeResult, len(chunks))
+	errs := make([]error, len(chunks))
+	judgeEach(cfg, len(chunks), func(i int) {
+		out, err := gitOutputInput(cfg, dir, strings.Join(chunks[i], ""), "merge-tree", "--stdin", "--no-messages")
+		if err != nil {
+			errs[i] = err
+			return
+		}
+		res, parsed := parseMergeTreeStdin(out)
+		if !parsed || len(res) != len(chunks[i]) {
+			errs[i] = errMergeOutput
+			return
+		}
+		parts[i] = res
+	})
+	for _, e := range errs {
+		var refused *notStarted
+		if errors.As(e, &refused) {
+			return nil, true, e
+		}
+	}
+	if errors.Join(errs...) != nil {
+		return nil, false, nil
+	}
+	return slices.Concat(parts...), true, nil
+}
+
+// errMergeOutput is a merge-tree run whose output doesn't hold one result
+// for each merge it was given.
+var errMergeOutput = errors.New("merge-tree's output doesn't match its input")
 
 // mergeTreeResult is one merge of a `merge-tree --stdin` run: whether it was
 // clean and the tree it wrote.
@@ -1205,7 +1244,7 @@ func (u unlandedCount) text() string {
 var maxWalkMerges = 64
 
 // walkChunk is how many commits of the walk are asked together: one
-// rev-parse and one merge-tree for all of them, rather than two per commit.
+// rev-parse and one runMerges for all of them, rather than two per commit.
 const walkChunk = 8
 
 // firstLanded is the index in chunk of the first commit whose content has

@@ -2,11 +2,13 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -118,9 +120,10 @@ func TestDurable_ContentBatchAgreesWithEach(t *testing.T) {
 
 // The slow case: an unmerged branch whose file main changed forty times
 // since. One candidate at a time, its check starts a rev-parse and a
-// merge-tree for each of the forty-one candidates; the batch starts one of
-// each for the whole check, and a second name for a tip already asked about
-// starts none.
+// merge-tree for each of the forty-one candidates; the batch starts one
+// rev-parse for the whole check and a merge-tree for each mergeChunk of them,
+// and a second name for a tip already asked about starts none, unless both
+// names are asked at once.
 func TestDurable_ContentCheckStartsFewProcesses(t *testing.T) {
 	f := newDurableFixture(t)
 	gitRun(t, f.repo, "checkout", "-q", "-b", "unmerged")
@@ -136,8 +139,9 @@ func TestDurable_ContentCheckStartsFewProcesses(t *testing.T) {
 	s := f.scan(g.option())
 	requireBranchLoss(t, s, "unmerged", LossLocalOnlyBranch)
 	requireBranchLoss(t, s, "unmerged-copy", LossLocalOnlyBranch)
-	if g.mergeTree > 2 || g.treeReads > 2 {
-		t.Fatalf("the content check started %d merge-tree and %d tree reads; want at most 2 of each", g.mergeTree, g.treeReads)
+	chunks := (41 + mergeChunk - 1) / mergeChunk
+	if g.mergeTree > 2*chunks || g.treeReads > 2 {
+		t.Fatalf("the content check started %d merge-tree and %d tree reads; want at most %d and 2", g.mergeTree, g.treeReads, 2*chunks)
 	}
 }
 
@@ -154,6 +158,105 @@ func TestDurable_ContentBatchFailureFallsBackToEach(t *testing.T) {
 	}
 	if g.mergeTree < 41 {
 		t.Fatalf("a failed batch should be answered one candidate at a time; saw %d merge-tree calls", g.mergeTree)
+	}
+}
+
+// mergesOf is the merges the unmerged branch of contentFixture's check makes,
+// in order, and the results one process gives them all.
+func mergesOf(t *testing.T, f *durableFixture) (merges []string, want []mergeTreeResult) {
+	t.Helper()
+	cfg := scanConfig{git: plainGitCommand}
+	tip := gitRevParse(t, f.repo, "unmerged")
+	cands, done := contentCandidates(cfg, f.repo, tip, "refs/remotes/origin/main")
+	if done != nil || len(cands) != 41 {
+		t.Fatalf("%d candidates (answered %v); the test needs the forty-one", len(cands), done)
+	}
+	// The branch squash-merged first is among main's commits, so the runs
+	// hold clean and conflicting merges.
+	for _, c := range cands {
+		merges = append(merges, c+" "+tip+"\n")
+	}
+	merges = append(merges, "refs/remotes/origin/main merged\n")
+	out, err := gitOutputInput(cfg, f.repo, strings.Join(merges, ""), "merge-tree", "--stdin", "--no-messages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, ok := parseMergeTreeStdin(out)
+	if !ok || len(want) != len(merges) {
+		t.Fatalf("one process gave %d results for %d merges", len(want), len(merges))
+	}
+	return merges, want
+}
+
+// Merges spread over the instance's idle slots come back as one process
+// gives them, in the same order, from more than one process at a time and
+// never more than the slots allow.
+func TestRunMergesAgreesWithOneProcess(t *testing.T) {
+	f := contentFixture(t)
+	merges, want := mergesOf(t, f)
+	for _, held := range []int{0, 2, repoScanWorkers - 1} {
+		var g gitCounter
+		var cfg scanConfig
+		g.option()(&cfg)
+		var peak atomic.Int32
+		built := cfg.git
+		cfg.slots = make(chan struct{}, repoScanWorkers)
+		cfg.git = func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+			// Each chunk's goroutine holds its slot while it builds its call.
+			for n := int32(len(cfg.slots)); ; {
+				if p := peak.Load(); n <= p || peak.CompareAndSwap(p, n) {
+					break
+				}
+			}
+			return built(ctx, dir, env, args...)
+		}
+		for i := 0; i <= held; i++ {
+			cfg.slots <- struct{}{} // the caller's own slot, and held others
+		}
+		got, ok, err := runMerges(cfg, f.repo, merges)
+		if err != nil || !ok {
+			t.Fatalf("held %d: ok %t, err %v", held, ok, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("held %d: the results differ from one process's:\ngot:  %+v\nwant: %+v", held, got, want)
+		}
+		if chunks := (len(merges) + mergeChunk - 1) / mergeChunk; g.mergeTree != chunks {
+			t.Errorf("held %d: %d merge-tree processes for %d chunks", held, g.mergeTree, chunks)
+		}
+		if free := repoScanWorkers - 1 - held; free > 0 && int(peak.Load()) <= 1+held {
+			t.Errorf("held %d: no merge ran in the %d idle slots", held, free)
+		}
+		if len(cfg.slots) != 1+held {
+			t.Errorf("held %d: %d slots taken after; want %d", held, len(cfg.slots), 1+held)
+		}
+	}
+}
+
+// One chunk that can't answer leaves the whole run without an answer, so the
+// caller asks one candidate at a time, and one the builder refused to start
+// is the run's error.
+func TestRunMergesUsesNoResultWhenAChunkFails(t *testing.T) {
+	f := contentFixture(t)
+	merges, _ := mergesOf(t, f)
+
+	bad := append([]string(nil), merges...)
+	bad[mergeChunk+1] = strings.Repeat("0", 40) + " " + strings.Repeat("0", 40) + "\n"
+	if got, ok, err := runMerges(scanConfig{git: plainGitCommand}, f.repo, bad); ok || err != nil || got != nil {
+		t.Errorf("a chunk naming no commit: ok %t, err %v, %d results; want no answer", ok, err, len(got))
+	}
+
+	refusal := errors.New("a key names a program")
+	n := 0
+	refuse := func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+		if n++; n == 2 {
+			return nil, refusal
+		}
+		return plainGitCommand(ctx, dir, env, args...)
+	}
+	got, ok, err := runMerges(scanConfig{git: refuse}, f.repo, merges)
+	var refused *notStarted
+	if !ok || !errors.As(err, &refused) || got != nil {
+		t.Errorf("a refused chunk: ok %t, err %v, %d results; want the refusal", ok, err, len(got))
 	}
 }
 

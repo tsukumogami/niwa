@@ -301,8 +301,9 @@ func findPrimaryRepos(instanceDir string) ([]string, error) {
 }
 
 // repoScanWorkers bounds how many repos of one instance are scanned at once,
-// and with them how many branch judgments run at once: a repository's
-// branches are judged on the slots other repositories aren't using.
+// and with them how many branch judgments and merge processes run at once: a
+// repository's branches are judged, and a branch's merges made, on the slots
+// other repositories aren't using.
 const repoScanWorkers = 4
 
 // worktreeEntry is one working tree from `git worktree list --porcelain`.
