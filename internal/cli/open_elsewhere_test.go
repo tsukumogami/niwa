@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
@@ -311,6 +312,44 @@ func TestDiscardKeepsARunningReviewOpenElsewhere(t *testing.T) {
 		}
 		if !slices.Contains(*d.destroyed, rec.InstancePath) || !slices.Contains(d.claude.rms, rec.ShortID) {
 			t.Errorf("destroyed %v, removed %v; want the review's instance and session", *d.destroyed, d.claude.rms)
+		}
+	})
+}
+
+// A program that opens a stopped review after discard's first look at the
+// listing is seen by the look right before the removal: no claude rm runs, and
+// the job directory and the instance stay.
+func TestDiscardKeepsAReviewOpenedElsewhereBetweenItsChecks(t *testing.T) {
+	bothRowOrders(t, func(t *testing.T, otherFirst bool) {
+		d, rec, jobDir := judgeFirstReview(t)
+		d.destroyForReal()
+		d.claude.setState(t, rec.ShortID, "done")
+		closed := listClaudeSessionsFunc
+		openElsewhere(t, rec.SessionID, rec.InstancePath, otherFirst)
+		open, listings := listClaudeSessionsFunc, 0
+		listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+			if listings++; listings == 1 {
+				return closed(ctx)
+			}
+			return open(ctx)
+		}
+
+		out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{jsonOut: true})
+		if discardExit(err) != 1 {
+			t.Errorf("exit %d (%v), want 1\n%s", discardExit(err), err, errOut)
+		}
+		// The first look keeps a review at an earlier step, so the step shows
+		// it was the second that kept this one.
+		doc := decodeDiscard(t, out)
+		if len(doc.Reviews) != 1 || doc.Reviews[0].Outcome != "kept" || doc.Reviews[0].Step != clidoc.DiscardStepSession || !strings.HasPrefix(doc.Reviews[0].Reason, "open-elsewhere: ") {
+			t.Errorf("reviews = %+v, want one kept at the session step, open-elsewhere", doc.Reviews)
+		}
+		if len(d.claude.stops) != 0 {
+			t.Errorf("claude stop ran for %v", d.claude.stops)
+		}
+		assertReviewWhole(t, d, rec, jobDir, errOut)
+		if _, err := os.Stat(rec.InstancePath); err != nil {
+			t.Errorf("the instance is gone: %v", err)
 		}
 	})
 }
