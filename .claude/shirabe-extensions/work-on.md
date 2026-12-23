@@ -26,7 +26,12 @@ default, since halting every map edit would make the map painful to maintain. Th
   - `B=$(git merge-base origin/main HEAD) && git diff --name-only --diff-filter=ACMR "$B" -- :/docs/ | grep -vE "(^|/)(evals|tests)/fixtures/" | xargs -r shirabe validate --visibility=public` (fails when `origin/main` is missing; see below)
   - `shirabe validate --visibility=public --lifecycle . --mode=draft` (not `ready`: an in-flight `/execute` chain keeps its PLAN, which the ready posture rejects)
 - `.tsuku-recipes/**` -> `tsuku validate .tsuku-recipes/niwa.toml` (not in PR CI: CI's recipe step installs niwa from main over the network, so it never reads the changed recipe; this checks structure only, so a download or checksum change passes it)
-- `.github/**`, `install.sh`, `scripts/**`, `.goreleaser.yaml`, `test/live/**` -> no local check
+- `install.sh` -> `go test -count=1 ./internal/installscript/` (runs the script with a stand-in
+  curl in each shell it finds here: a full install from this repository's release URLs, by name
+  and piped, and a wrong checksum refused. `-count=1` because Go's test cache doesn't see the script
+  a shell opens. Not checked: a real download, the options, `INSTALL_DIR`, `GITHUB_TOKEN`, the zsh
+  setup, the env file's shell-init lines, and any OS or architecture but this machine's)
+- `.github/**`, `scripts/**`, `.goreleaser.yaml`, `test/live/**` -> no local check
   exists, so the run stops for a person to check them: no command here checks what these files
   do (`test/live/**` is behind the `live` build tag and needs a real `claude` session) and most
   are not read by PR CI either. The JSON file says this with a command marked
@@ -98,7 +103,7 @@ They run here too when:
 - the pull request still shows no checks ten minutes after the run first looked, so nothing ran
   there.
 
-A change that touches `.github/**`, `install.sh`, `scripts/**`, `.goreleaser.yaml` or `test/live/**`
+A change that touches `.github/**`, `scripts/**`, `.goreleaser.yaml` or `test/live/**`
 stops for a person, and the run starts nothing here. That person runs the selected checks no hosted
 job covers, `koto-tests` among them. The three can rest on the hosted job, unless the change touches
 `.github/**` or the pull request's base isn't main; then they run here too.
