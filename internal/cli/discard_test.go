@@ -550,6 +550,13 @@ func TestDiscard_ShowsAndRecordsWhatGoesWithACommit(t *testing.T) {
 	passGit(t, f.clone, "checkout", "-q", "main")
 	newest := ids[len(ids)-1]
 
+	// One of the older ones isn't taken alone: the refusal names the newest.
+	withTerminal("abcd2345\n")
+	if _, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", ids[3]); err == nil || !strings.Contains(err.Error(), "discard "+newest) {
+		t.Errorf("an older commit of the line: %v; want a refusal naming %s", err, newest)
+	}
+	f.nothingWritten(t)
+
 	tty := withTerminal("abcd2345\n")
 	out, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", newest)
 	if err != nil {

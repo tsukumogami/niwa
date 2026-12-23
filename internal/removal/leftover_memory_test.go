@@ -82,9 +82,6 @@ const somebodyElses = `git checkout -q --detach; put a.txt one; git commit -qm m
 (others; git checkout -q -b theirs; put z.txt z; git commit -qm z; put a.txt one; git commit -qm copy; git push -q origin theirs)
 git fetch -q origin`
 
-// A remembered judgment never outlives the branch or the commit it rests on.
-// The change also makes this clone's own copies leftovers, which would keep
-// the unit whatever was remembered, so nothing let go before may still be.
 // A comparison cut short keeps the unit and leaves nothing behind for the
 // next pass, which compares in full.
 func TestRunningOutOfTimeIsNotRemembered(t *testing.T) {
@@ -103,6 +100,9 @@ func TestRunningOutOfTimeIsNotRemembered(t *testing.T) {
 	}
 }
 
+// A remembered judgment never outlives the branch or the commit it rests on.
+// The change also makes this clone's own copies leftovers, which would keep
+// the unit whatever was remembered, so nothing let go before may still be.
 func TestARememberedJudgmentGoesWithWhatItRestsOn(t *testing.T) {
 	for name, tc := range map[string]struct{ script, change string }{
 		"somebody else's branch goes": {somebodyElses,

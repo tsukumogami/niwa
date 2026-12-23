@@ -676,7 +676,9 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		// A clone's logs, its worktrees' among them, are read once, with
 		// the clone. The verdict on one worktree doesn't read them.
 		if nw == nil && !t.repo.Linked && headErr == nil {
-			left := e.checkLeftovers(ctx, t, opts, judged, ps)
+			// A ref that is let go itself holds nothing for them.
+			staying := slices.DeleteFunc(slices.Clone(judged), func(rf ref) bool { return held.letGo[rf.Name] })
+			left := e.checkLeftovers(ctx, t, opts, staying, ps)
 			// No path in the instance: the evidence names the repository
 			// and the commits, and niwa list prints a keep's paths in the
 			// evidence's place. A job directory's keep is told by its path.

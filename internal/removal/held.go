@@ -31,6 +31,9 @@ const maxConfirmTips = 64
 // every ref is held. released are the refs no check held but that a
 // release made for their current commit lets go; they keep nothing.
 type heldOutcome struct {
+	// letGo names the remote-tracking refs nothing holds that are let go as
+	// somebody else's branch.
+	letGo       map[string]bool
 	errs, keeps []string
 	released    []release.Release
 }
@@ -156,7 +159,14 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	if len(out.errs) == 0 {
 		tracking = e.trackingKeeps(ctx, t, o, answers, ps, listed, pending)
 		pending = slices.DeleteFunc(pending, func(rf ref) bool {
-			return strings.HasPrefix(rf.Name, trackingRefRoot) && tracking[rf.Name] == ""
+			goes := strings.HasPrefix(rf.Name, trackingRefRoot) && tracking[rf.Name] == ""
+			if goes {
+				if out.letGo == nil {
+					out.letGo = map[string]bool{}
+				}
+				out.letGo[rf.Name] = true
+			}
+			return goes
 		})
 		if len(pending) == 0 && len(unheldTags) == 0 {
 			return out

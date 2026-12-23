@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -338,35 +339,54 @@ func discardCommit(ctx context.Context, out io.Writer, root, target, repo, commi
 	defer env.Close()
 	releases := release.Load(userHomeDir(), root, t.name, t.created)
 	verdict := handVerdict(ctx, env, root, t.base.Instance, t.created, releases, nil, nil)
+	named := func(c removal.LostCommit) bool {
+		return c.Repo == repo && len(commit) >= 4 && strings.HasPrefix(c.Commit, strings.ToLower(commit))
+	}
 	var found []removal.LostCommit
+	under := ""
 	for _, c := range verdict.Lost {
-		if c.Repo == repo && len(commit) >= 4 && strings.HasPrefix(c.Commit, strings.ToLower(commit)) {
+		if named(c) {
 			found = append(found, c)
+		} else if slices.ContainsFunc(c.With, named) {
+			under = c.Commit
 		}
 	}
 	switch {
+	case len(found) == 0 && under != "":
+		return t.refuse("commit %s goes only with a newer one; discard %s to let both go", keptScrub(commit), under)
 	case len(found) == 0:
-		return t.refuse("%s holds no commit %s that keeps the instance; niwa list names each one that does", keptScrub(repo), keptScrub(commit))
+		for _, c := range verdict.Checks {
+			if c.Class == removal.KeepCouldNotCheck {
+				return t.refuse("%s has no commit %s known to keep the instance, and something couldn't be checked: %s", keptScrub(repo), keptScrub(commit), keptScrub(c.Evidence))
+			}
+		}
+		return t.refuse("%s holds no commit %s that only its logs hold and that keeps the instance", keptScrub(repo), keptScrub(commit))
 	case len(found) > 1:
 		return t.refuse("more than one lost commit starts with %s; give more of its id", keptScrub(commit))
 	}
 	c := found[0]
+	ledger := removal.NewLedgerStore(userHomeDir(), root)
+	next := func(now time.Time) removal.DiscardRecord {
+		var r removal.DiscardRecord
+		if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
+			r = *have.Record
+		}
+		for _, one := range append([]removal.LostCommit{c}, c.With...) {
+			r.Commits = removal.AddDiscardCommit(r.Commits, one.Repo, one.Commit, discardOwner(), now)
+		}
+		return r
+	}
+	if err := removal.CheckDiscard(t.base.Instance, next(time.Now())); err != nil {
+		return t.refuse("%w", err)
+	}
 	unlock, err := confirmDiscard(t, discardCommitNotice(t, c))
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	ledger := removal.NewLedgerStore(userHomeDir(), root)
 	now := time.Now()
-	var next removal.DiscardRecord
-	if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
-		next = *have.Record
-	}
-	for _, one := range append([]removal.LostCommit{c}, c.With...) {
-		next.Commits = removal.AddDiscardCommit(next.Commits, one.Repo, one.Commit, discardOwner(), now)
-	}
-	if err := removal.WriteDiscard(ledger, t.base.Instance, next, now); err != nil {
+	if err := removal.WriteDiscard(ledger, t.base.Instance, next(now), now); err != nil {
 		return t.refuse("%w", err)
 	}
 	and, goes := "", "it goes"
@@ -388,7 +408,7 @@ func discardCommitNotice(t discardTarget, c removal.LostCommit) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "niwa: discard from %s (%s):\n  commit %s %q in %s\n", t.name, t.base.Instance, c.Commit, keptScrub(c.Subject), keptScrub(c.Repo))
 	if n := len(c.With); n > 0 {
-		fmt.Fprintf(&b, "and %d more lost %s, in its history or replaced by an amend:\n", n, plural(n, "commit", "commits"))
+		fmt.Fprintf(&b, "and %d more lost %s, in its history or replaced by an amend or a rebase:\n", n, plural(n, "commit", "commits"))
 		for _, w := range c.With[:min(n, discardShows)] {
 			fmt.Fprintf(&b, "  commit %s %q\n", w.Commit[:min(len(w.Commit), 12)], keptScrub(w.Subject))
 		}

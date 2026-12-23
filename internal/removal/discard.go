@@ -546,20 +546,39 @@ func NewDiscardPaths(have []DiscardPath, paths []string, sessionID, owner string
 // own reader wouldn't take is refused before anything is written. The caller
 // holds the instance's lock.
 func WriteDiscard(ledger LedgerStore, instancePath string, r DiscardRecord, at time.Time) error {
-	r.Schema, r.Instance = DiscardSchema, filepath.Base(instancePath)
-	if err := r.check(r.Instance); err != nil {
-		return fmt.Errorf("the discard record: %w", err)
-	}
-	b, err := json.MarshalIndent(r, "", "  ")
+	b, err := r.encode(instancePath)
 	if err != nil {
 		return err
 	}
+	return ledger.WriteRecord(instancePath, DiscardName, b, WriterDiscard, at)
+}
+
+// CheckDiscard is the error WriteDiscard would refuse r with, for a caller
+// that asks a person first.
+func CheckDiscard(instancePath string, r DiscardRecord) error {
+	_, err := r.encode(instancePath)
+	return err
+}
+
+func (r DiscardRecord) encode(instancePath string) ([]byte, error) {
+	r.Schema, r.Instance = DiscardSchema, filepath.Base(instancePath)
+	if err := r.check(r.Instance); err != nil {
+		return nil, fmt.Errorf("the discard record: %w", err)
+	}
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return nil, err
+	}
 	b = append(b, '\n')
 	if int64(len(b)) > maxRecordBytes {
-		return fmt.Errorf("the discard record would be %s, over the %s niwa reads back; name a directory instead of its files",
-			FormatBytes(int64(len(b))), FormatBytes(maxRecordBytes))
+		instead := "name a directory instead of its files"
+		if len(r.Commits) > len(r.Paths) {
+			instead = "push the commits to a remote instead"
+		}
+		return nil, fmt.Errorf("the discard record would be %s, over the %s niwa reads back; %s",
+			FormatBytes(int64(len(b))), FormatBytes(maxRecordBytes), instead)
 	}
-	return ledger.WriteRecord(instancePath, DiscardName, b, WriterDiscard, at)
+	return b, nil
 }
 
 // AddDiscardCommit adds commit, in the repository at repo, to have. One

@@ -561,8 +561,12 @@ for such commits in every clone of the instance, and one that is work found
 nowhere else keeps the instance:
 
 ```text
-repository check: tools/app: commit 1a2b3c4d5e6f "parse the header" is on no branch, tag, stash or remote; to save it: git -C <clone> branch <name> 1a2b3c4d5e6f, or git -C <clone> push origin 1a2b3c4d5e6f:refs/heads/<name>
+repository check: tools/app: commit 1a2b3c4d5e6f "parse the header" is on no branch, tag, stash or remote; to save it: git -C <clone> push origin 1a2b3c4d5e6f:refs/heads/<name>
 ```
+
+It names the newest commit of a line and says how many more are under it. When
+the remote couldn't be asked, the line says the commit `couldn't be checked
+against the clone URL` instead.
 
 The same check runs for `niwa reap`, `niwa retire`, `niwa destroy`, `niwa
 cleanup` and an unforced `niwa reset`.
@@ -578,9 +582,15 @@ and `HEAD`s hold, and lets it go when one of these is true:
   after a squash merge, or in one held branch.
 - The log says it was amended, squashed, fixed up or reworded, and what
   replaced it is held or was itself let go.
-- It was in a rebase, and a held commit has its author, time and subject.
+- A rebase made a commit with its author, time and subject, and that commit is
+  held or was itself let go. A rebase that was aborted doesn't count, and
+  neither does a commit it skipped, or one of two it moved that have the same
+  author, time and subject.
 - A remote niwa checks pushes against holds it, or its content.
-- A person discarded it with [`niwa discard`](#niwa-discard).
+- A person discarded it with [`niwa discard`](#niwa-discard). Only `niwa reap`
+  and `niwa retire` go by that.
+
+When the logs leave it in doubt, the commit keeps the instance.
 
 A rewritten copy of a commit counts once the clone has it. One pushed from
 another clone lets the commit go after a `git fetch`, unless the remote's
@@ -614,6 +624,9 @@ Some lost work gets past this check:
 
 - An amend that drops a file or a change. niwa trusts an amend, so what the
   new commit left out goes with the old one.
+- Something written in one commit and taken out in a later one of the same
+  line, when the line's end result is held. The whole line goes with it.
+- A stash that was dropped. Only the stashes still listed are looked at.
 - A change dropped or altered while resolving a conflict in a rebase. The
   rebased commit keeps the author, time and subject of the first one.
 - A commit made in a worktree that `git worktree remove` has since taken away.

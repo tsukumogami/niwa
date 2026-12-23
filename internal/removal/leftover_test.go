@@ -60,6 +60,16 @@ func lostSubjects(v Verdict) []string {
 
 func TestALostCommitKeepsAndARewrittenOneDoesNot(t *testing.T) {
 	const dropLine = `GIT_SEQUENCE_EDITOR='f() { grep -v dropped "$1" >"$1.n"; mv "$1.n" "$1"; }; f' `
+	// conflict makes topic's commit clash with main.
+	const conflict = `put README mine; git commit -qm one
+git checkout -q main; put README theirs; git commit -qm edit; git push -q origin main; git checkout -q topic
+`
+	// amendedApart pushes a commit, amends more work into it and starts a
+	// rebase onto the pushed one that stops at a conflict. The held commit
+	// has the author, time and subject of the amended one and not its work.
+	const amendedApart = `put README mine; git commit -qm one; save; put README better; put b.txt more; git commit -q --amend --no-edit
+git rebase -q origin/topic >/dev/null 2>&1 || true
+`
 	cases := []struct {
 		name, script string
 		lost         []string
@@ -87,8 +97,29 @@ cd "$CLONE"; put c.txt c; git commit -qm c; git pull -q --rebase; save`},
 git fetch -q; git checkout -q --detach origin/theirs; git checkout -q topic; git push -q origin :theirs; git fetch -q --prune`},
 		{name: "a commit the remote's branch holds", script: `put a.txt one; git commit -qm one; git push -q origin topic; git checkout -q main; git branch -q -D topic
 git update-ref -d refs/remotes/origin/topic`},
+		{name: "a rebase with a conflict, amended after", script: conflict + `git rebase -q main >/dev/null 2>&1 || true; put README both; git rebase --continue >/dev/null 2>&1
+put README again; git commit -q --amend --no-edit; save`},
+		{name: "a rebase of a branch named from another", script: conflict + `git checkout -q main; git rebase -q main topic >/dev/null 2>&1 || true
+put README both; git rebase --continue >/dev/null 2>&1; save`},
+		{name: "a rebase on a detached HEAD", script: conflict + `git checkout -q --detach; git branch -q -D topic; git rebase -q main >/dev/null 2>&1 || true
+put README both; git rebase --continue >/dev/null 2>&1; git push -q origin HEAD:refs/heads/topic; git checkout -q main`},
 
 		// Work nothing carries on.
+		{name: "with a subject that reads like a move", script: `git checkout -q --detach; put a.txt one; git commit -qm "refuse a push that is no fast-forward"; git checkout -q topic`, lost: []string{"refuse a push that is no fast-forward"}},
+		{name: "a pick with a subject that reads like a move", script: `(others; git checkout -q -b theirs; put t.txt t; git commit -qm "pull: Fast-forward"; git push -q origin theirs)
+git fetch -q; git checkout -q --detach; put z.txt z; git commit -qm z; git cherry-pick origin/theirs >/dev/null; git checkout -q topic; git push -q origin :theirs`, lost: []string{"pull: Fast-forward"}},
+		{name: "amended, then a rebase aborted", script: amendedApart + `git rebase --abort; git reset -q --hard origin/topic`, lost: []string{"one"}},
+		{name: "amended, then skipped in a rebase", script: amendedApart + `git rebase --skip >/dev/null 2>&1`, lost: []string{"one"}},
+		{name: "amended, then a rebase given up", script: amendedApart + `git rebase --quit; git checkout -q -f topic; git reset -q --hard origin/topic`, lost: []string{"one"}},
+		{name: "amended, then a rebase aborted and another done", script: amendedApart + `git rebase --abort; git reset -q --hard origin/topic; advance m.txt; git rebase -q main; save`, lost: []string{"one"}},
+		{name: "split under one message, then half skipped in a rebase", script: `put README mine; git commit -qm one; git tag -f half; put a.txt a; git commit -q -C half; git tag -d half >/dev/null
+git checkout -q main; put README theirs; git commit -qm edit; git push -q origin main; git checkout -q topic
+git rebase -q main >/dev/null 2>&1 || true; git rebase --skip >/dev/null 2>&1; save`, lost: []string{"one"}},
+		{name: "split under one message, half pushed, then half skipped", script: `put a.txt a; git commit -qm one; save; put README mine; git commit -q -C HEAD
+git checkout -q main; put README theirs; git commit -qm edit; git push -q origin main; git checkout -q topic
+git rebase -q main >/dev/null 2>&1 || true; git rebase --skip >/dev/null 2>&1; git push -q -f origin topic`, lost: []string{"one"}},
+		{name: "amended, then another branch rebased from there", script: `put README mine; git commit -qm one; save; git checkout -q -b mine; put README better; put b.txt more; git commit -q --amend --no-edit
+git checkout -q main; put m.txt m; git commit -qm m; git push -q origin main; git checkout -q mine; git rebase -q main topic; save; git branch -q -D mine; git push -q origin topic:refs/heads/kept; git checkout -q main; git branch -q -D topic`, lost: []string{"one"}},
 		{name: "left on a detached HEAD", script: `git checkout -q --detach; put a.txt one; git commit -qm mine; git checkout -q topic`, lost: []string{"mine"}},
 		{name: "reset away", script: `put a.txt one; git commit -qm mine; git reset -q --hard main`, lost: []string{"mine"}},
 		{name: "on a deleted branch", script: `two; git checkout -q main; git branch -q -D topic`, lost: []string{"two"}},
@@ -117,7 +148,7 @@ printf 'if x:\ny\n' >a.py; git add a.py; git commit -qm other; save`, lost: []st
 				return
 			}
 			c := keepWith(t, v, "tools/app: commit "+v.Lost[0].Commit[:12], "is on no branch, tag, stash or remote",
-				"git -C "+h.clone+" branch <name> ", ":refs/heads/<name>")
+				"git -C "+h.clone+" push origin ", ":refs/heads/<name>")
 			if c.Name != CheckRepository || c.Class != KeepHeld {
 				t.Errorf("kept by %s as %v; want an item held by the repository check", c.Name, c.Class)
 			}
@@ -264,6 +295,54 @@ func TestADiscardedCommitLetsTheUnitGo(t *testing.T) {
 	// Without the ledger's word the record is anybody's.
 	if v := Evaluate(context.Background(), h.unit(), h.policy(t)); len(v.Lost) != 1 {
 		t.Errorf("a record nothing vouches for let the commit go: %+v", v)
+	}
+}
+
+// An amend that restores the message within one second gives the first commit
+// again, so the log says each of the two replaced the other.
+func TestCommitsThatReplacedEachOtherKeep(t *testing.T) {
+	h := newHeldFixture(t)
+	h.history(t, `git checkout -q --detach; put a.txt one; export GIT_COMMITTER_DATE="1700000000 +0000"
+git commit -qm one; git commit -q --amend -m two; git commit -q --amend -m one; git checkout -q topic`)
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	if v.Kind != Keep || len(v.Lost) != 1 || len(v.Lost[0].With) != 1 {
+		t.Errorf("verdict %s, lost %+v, let go %+v; want one named and the other with it", v.Kind, v.Lost, v.LetGo)
+	}
+}
+
+// A commit isn't let go for the copy on a fetched branch the remote has since
+// deleted: that branch is let go itself.
+func TestAFetchedBranchThatGoesHoldsNothing(t *testing.T) {
+	h := trackingFixture(t)
+	h.history(t, somebodyElses)
+	if v := Evaluate(context.Background(), h.unit(), h.policy(t)); v.Kind != Reap || len(v.LetGo) != 1 {
+		t.Fatalf("while the remote has the branch: %s %+v, let go %+v", v.Kind, v.Checks, v.LetGo)
+	}
+	gitRun(t, h.other+"-2", "push", "-q", "origin", ":theirs")
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	if got := lostSubjects(v); v.Kind != Keep || !slices.Equal(got, []string{"mine"}) {
+		t.Errorf("once the remote dropped it: %s, lost %q, let go %+v; want the commit kept", v.Kind, got, v.LetGo)
+	}
+}
+
+// A person discards the amended version while a branch still holds the first
+// one, so the first one was never shown to them. When the branch goes, it
+// keeps.
+func TestADiscardDoesNotReachWhatAnAmendReplaced(t *testing.T) {
+	h := newHeldFixture(t)
+	id := h.history(t, `put a.txt one; put b.txt b; git commit -qm first; git checkout -q --detach
+git rm -q -f b.txt; git commit -q --amend -m second; git rev-parse HEAD; git checkout -q main`)
+	writeFile(t, filepath.Join(h.instance, ".niwa", "instance.json"), `{"created":"2026-01-02T03:04:05Z"}`)
+	ledger := NewLedgerStore(h.home, h.root)
+	if err := WriteDiscard(ledger, h.instance, DiscardRecord{Commits: AddDiscardCommit(nil, "tools/app", id, "t", time.Now())}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, h.clone, "branch", "-q", "-D", "topic")
+	p := h.policy(t)
+	p.Discards = &DiscardPolicy{Ledger: ledger}
+	v := Evaluate(context.Background(), h.unit(), p)
+	if got := lostSubjects(v); !slices.Equal(got, []string{"first"}) {
+		t.Errorf("lost %q, let go %+v; want the first version kept", got, v.LetGo)
 	}
 }
 
