@@ -106,7 +106,8 @@ func (c *Child) read(out io.Writer) {
 
 // Send passes the child one user message and waits for the turn's result. It
 // takes the next result line as the reply: the protocol's result doesn't name
-// the message it answers.
+// the message it answers. Once ctx has ended, the message may be half written
+// and the child can only be ended.
 func (c *Child) Send(ctx context.Context, text string) error {
 	line, err := json.Marshal(map[string]any{
 		"type":               "user",

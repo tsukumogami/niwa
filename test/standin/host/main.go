@@ -60,7 +60,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	// Without this, a write to a closed standard output kills the host before
-	// it has ended the child. Being notified turns that into a write error.
+	// it has ended the child. Being notified turns that into a write error;
+	// ignoring the signal would too, but the child would inherit that.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 
 	child, err := Start(flags.Args(), stdout)

@@ -154,6 +154,18 @@ func TestEndLadder(t *testing.T) {
 	}
 }
 
+// TestKillReachesTheWholeGroup leaves a process that ignores SIGTERM in the
+// group of a child that has already exited: a SIGKILL to the child alone would
+// miss it.
+func TestKillReachesTheWholeGroup(t *testing.T) {
+	t.Parallel()
+	o := host(t, "--wait", "300ms", "--message", "hi", "--", "/bin/sh", "-c",
+		`trap '' TERM; sleep 60 </dev/null >/dev/null 2>&1 & read line; echo '{"type":"result","subtype":"success"}'`)
+	if o.code != 0 || o.report.EndedBy != "kill" || o.report.Exit != "exit status 0" {
+		t.Errorf("exit %d, report %+v", o.code, o.report)
+	}
+}
+
 func TestChildThatExitsBeforeReplying(t *testing.T) {
 	t.Parallel()
 	o := host(t, "--message", "hi", "--", "/bin/sh", "-c", `read line; printf '{"type":"cut off"}'; exit 3`)

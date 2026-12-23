@@ -23,14 +23,19 @@ through the same code:
 ```bash
 go build -o /tmp/host ./test/standin/host && go build -o /tmp/child ./test/standin/child
 /tmp/host --message "hello" -- /tmp/child
-/tmp/host --message "hello" -- claude -p --input-format stream-json --output-format stream-json --verbose
+env -u CLAUDECODE /tmp/host --wait 20s --message "hello" -- claude -p --input-format stream-json --output-format stream-json --verbose
 ```
+
+The last line is one billed call on the machine's own login. It gives the session
+longer to exit, and drops the variable Claude Code sets in the shells it starts,
+as the real-mode test does.
 
 Each `--message` is one turn: the host sends it and waits up to `--timeout` for
 the turn's `result` line before it sends the next. A result doesn't name the
-message it answers, so the host takes the next one it reads as the reply. The child gets the host's
-working directory, environment and standard error. Its output lines are passed
-through as they are, and the host adds one line at the end:
+message it answers, so the host takes the next one it reads as the reply. The
+child gets the host's working directory, environment and standard error. Its
+output lines are passed through as they are, and the host adds one line at the
+end:
 
 ```json
 {"type":"standin_report","pid":4242,"replies":1,"ended_by":"close","exit":"exit status 0"}
@@ -41,8 +46,11 @@ through as they are, and the host adds one line at the end:
 - `ended_by`: the last step taken to empty the process group (below).
 - `exit`: how the child itself ended, such as `exit status 0` or `signal: killed`.
 - `error`: present when a message got no reply, the turn ended in an error, or a
-  process was left. The host then exits 1. It exits 2 when its own arguments are
-  wrong.
+  process was left. The host then exits 1.
+
+There is no report when the child's command can't be started, which exits 1, or
+when the host's own arguments are wrong, which exits 2. Both say why on standard
+error.
 
 ### How the host ends the child
 
@@ -57,8 +65,8 @@ that empties the group:
 
 A Ctrl-C, SIGTERM or SIGHUP to the host ends the child the same way. Two things
 are out of its reach: a process that moved itself to another group, and a host
-killed by any other signal, such as SIGKILL, which leaves the child with only its
-input closed.
+killed by any other signal, such as SIGKILL, which leaves the child running with
+its input closed and nobody reading its output.
 
 ## The scripted child
 
@@ -74,7 +82,8 @@ ignored:
 It answers each one with these lines. The reply is `echo: ` and the message's
 content, in both the `assistant` and the `result` line. The `system` line comes
 before the first answer only, `num_turns` counts the messages so far, and
-`session_id` never changes:
+`session_id` never changes. Each line has to be written out at once, not held in
+a buffer, since the host waits for it with the child's input still open:
 
 ```json
 {"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000000","claude_code_version":"scripted"}
