@@ -6321,7 +6321,7 @@ func (c *classifier) unplacedProbe(words, may []arg, sc *scope, depth int, via s
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix, NameRel: w.NameRel}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix, NameRel: w.NameRel, Handed: true}
 			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}

@@ -75,7 +75,11 @@ const (
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files, which no role lifts"
-	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
+	// reasonGateWriteHanded is for a protected path that is a word a loop, a
+	// function or -c text is handed, where the gate can't tell which path a
+	// command writes with it.
+	reasonGateWriteHanded = reasonGateWrite + ": a loop, function or -c text on this line is handed a word naming them and may write it; run each write as a command of its own, with the full path it writes typed out in place of the variable"
+	reasonWakeWrite       = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
 	// reasonSessionEnvWrite and reasonSessionRecordWrite are for a target in
 	// Claude Code's session-env or sessions directory, under home's .claude,
 	// the account home's or CLAUDE_CONFIG_DIR. Neither is the gate's own,

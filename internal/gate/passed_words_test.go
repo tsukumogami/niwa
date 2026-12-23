@@ -73,6 +73,52 @@ func TestPassedWordsReachTheFunctionCalled(t *testing.T) {
 	}
 }
 
+// A loop that shifts hands on each word of the call, whatever the body does
+// with the word before it calls the function that writes it.
+func TestPassedWordsFromALoopThatShifts(t *testing.T) {
+	env, _ := protectFixture(t)
+	const g, write = `g() { rm -f "$1"; }; `, `rm -f .claude/settings.json`
+	const h, held = `h() { g "$1"; }; `, `h() { local q=$1; g "$q"; }; `
+	loop := func(body string) string {
+		return `f() { while [ $# -gt 0 ]; do ` + body + `; shift; done; }; `
+	}
+	const call = `f x .claude/settings.json`
+	positionalTwins(t, env, false, []struct{ line, like string }{
+		{g + loop(`p=$1; g "$p"`) + call, write},
+		{g + loop(`local p="$1"; "g" "$p"`) + `f .claude/settings.json`, write},
+		{g + loop(`local p=$1; local d=$p; g "$d"`) + call, write},
+		{g + loop(`local p=$1; (g "$p")`) + call, write},
+		{g + loop(`local p=$1; x=$(g "$p")`) + call, write},
+		{g + loop(`local p=$1; for i in "$p"; do g "$i"; done`) + call, write},
+		{g + loop(`local p=$1; case $p in *) g "$p";; esac`) + call, write},
+		{g + loop(`case $1 in -v) ;; *) local p=$1; g "$p";; esac`) + `f -v .claude/settings.json`, write},
+		{g + `f() { while (($#)); do local p="$1"; g "$p"; shift; done; }; ` + call, write},
+		{g + `f() { while [ $# -gt 0 ]; do p=$1; shift; g "$p"; done; }; ` + call, write},
+		{g + `f() { shift; local p=$1; g "$p"; }; ` + call, write},
+		{g + loop(`local p=$1; g "$p/settings.json"`) + `f x .claude`, write},
+		// The functions defined in either order, one or two of them on the way.
+		{loop(`local p=$1; g "$p"`) + g + call, write},
+		{g + h + loop(`local p=$1; h "$p"`) + call, write},
+		{g + held + loop(`local p=$1; h "$p"`) + call, write},
+		{held + loop(`local p=$1; h "$p"`) + g + call, write},
+		// Words a set binds, in a function or not.
+		{g + `set -- x .claude/settings.json; while [ $# -gt 0 ]; do g "$1"; shift; done`, write},
+		{g + `set -- x .claude/settings.json; while [ $# -gt 0 ]; do p=$1; g "$p"; shift; done`, write},
+		{g + `true && set -- .claude/settings.json; p=$1; g "$p"`, write},
+		{g + `f() { true && set -- .claude/settings.json; local p=$1; g "$p"; }; f`, write},
+		// A shell's -c text may call a function the line defines, which may
+		// be exported, with a word that has no known place.
+		{g + `bash -c 'g "$2"' x $X y .claude/settings.json`, write},
+		{g + `sh -c 'p=$2; g "$p"' x $X y .claude/settings.json`, write},
+	})
+	positionalTwins(t, env, true, []struct{ line, like string }{
+		{g + `f() { local p=$2; g "$p"; }; f $X y notes.txt`, `rm -f notes.txt`},
+		{g + loop(`local p=$1; g notes.txt; echo "$p"`) + call, `rm -f notes.txt`},
+		// command runs a program, never a function.
+		{g + `f() { local p=$2; command g "$p"; }; f $X y .claude/settings.json`, `g .claude/settings.json`},
+	})
+}
+
 // A harmless word passed on the same way is refused nowhere.
 func TestPassedWordsRefuseNothingHarmless(t *testing.T) {
 	env, _ := protectFixture(t)
@@ -105,6 +151,74 @@ func TestQuotedNameKeepsWhatItLeavesUnresolved(t *testing.T) {
 				if d := decideHookLine(line, shell, env.Instance, env, s.b); d.Verdict == VerdictNone {
 					t.Errorf("%s, %s: %q gets none, want it unresolved", shell, s.name, line)
 				}
+			}
+		}
+	}
+}
+
+// A word a loop or function is handed counts as written where the gate can't
+// tell which path is, and the refusal says what to write instead. The line it
+// asks for is decided on the path it names.
+func TestHandedWordSaysWhatToWrite(t *testing.T) {
+	env, _ := protectFixture(t)
+	for _, sh := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range []string{
+				`g() { rm -f "$1/settings.json"; }; for p in .claude/settings.json; do g "$p"; done`,
+				`g() { rm -f "$1"; }; f() { g "$1"; }; f $X .claude/settings.json`,
+			} {
+				d := decideHookLine(line, sh, env.Instance, env, s.b)
+				if d.Verdict != VerdictDeny || d.Reason != reasonGateWriteHanded {
+					t.Errorf("%s, %s: %s: got %s: %s", sh, s.name, line, d.Verdict, d.Reason)
+				}
+			}
+			if d := decideHookLine("rm -f .claude/settings.json/settings.json.bak out.txt", sh, env.Instance, env, s.b); d.Reason == reasonGateWriteHanded {
+				t.Errorf("a command naming its own path got the handed-word reason")
+			}
+		}
+	}
+	if len(reasonGateWriteHanded) > MaxReason {
+		t.Errorf("the reason is %d bytes, want at most %d", len(reasonGateWriteHanded), MaxReason)
+	}
+}
+
+// A role's glob_writes entry lifts a removal only on a line with no function,
+// so a glob passed on through two is refused as one handed to a single
+// function is, and the removal alone is lifted.
+func TestPassedWordsAndRoleGlobWrites(t *testing.T) {
+	env, inst := globWritesFixture(t)
+	b := holdingGlob("deps", []string{"public/*/node_modules"})
+	const glob = `public/niwa/node_modules/**`
+	for _, sh := range sedWriteShells {
+		for _, tc := range []struct{ line, want string }{
+			{`rm -rf ` + glob, VerdictNone},
+			{`f() { rm -rf "$1"; }; f ` + glob, VerdictDeny},
+			{`g() { rm -rf "$1"; }; f() { local p=$1; g "$p"; }; f ` + glob, VerdictDeny},
+			{`g() { rm -rf "$1"; }; f() { "g" "$1"; }; f ` + glob, VerdictDeny},
+		} {
+			if d := decideHookLine(tc.line, sh, inst, env, b); d.Verdict != tc.want {
+				t.Errorf("%s: %s: got %s: %s, want %s", sh, tc.line, d.Verdict, d.Reason, tc.want)
+			}
+		}
+	}
+}
+
+// A role's writes entry lifts a write only as a call of its own, so a write
+// through a passed word is refused as the same write in one function is, and
+// the call the refusal asks for is lifted.
+func TestPassedWordsAndRoleWrites(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	const file = "public/dot-niwa/.niwa/hooks/pre.sh"
+	for _, sh := range sedWriteShells {
+		for _, tc := range []struct{ line, want string }{
+			{`rm -f ` + file, VerdictNone},
+			{`f() { rm -f "$1"; }; f ` + file, VerdictDeny},
+			{`g() { rm -f "$1"; }; f() { local p=$1; g "$p"; }; f ` + file, VerdictDeny},
+			{`g() { rm -f "$1"; }; f() { local p=$1; "g" "$p"; }; f ` + file, VerdictDeny},
+		} {
+			if d := decideHookLine(tc.line, sh, inst, env, b); d.Verdict != tc.want {
+				t.Errorf("%s: %s: got %s: %s, want %s", sh, tc.line, d.Verdict, d.Reason, tc.want)
 			}
 		}
 	}

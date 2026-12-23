@@ -229,6 +229,8 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// Handed, for Kind GateWrite, is the target's (WriteTarget).
+	Handed bool
 	// FindWord, FindQuote and FindChar, for Kind GateWrite, are the target's
 	// (WriteTarget): the find's word that made it count as a write, so the
 	// reason can say which word to change.
@@ -394,6 +396,10 @@ type WriteTarget struct {
 	FindWord  int
 	FindQuote bool
 	FindChar  byte
+	// Handed says the target is a word a loop, a function or -c text is
+	// handed and may write, not a path a command names. It words the refusal
+	// and never decides it.
+	Handed bool
 	// elsewhere, set only in a probe, says a relative Path may not be one in
 	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
 	// destination of a cp that copies the match under its own name.
@@ -606,7 +612,7 @@ func Classify(cmd string, opts Options) (res Result) {
 		}
 	})
 	if c.tripped {
-		return wholeCatalog(ReasonLimit, opts)
+		return pastLimit(c, opts)
 	}
 	res = c.result()
 	if res.RemovalByName = removalByName(res.Commands, facts, len(c.funcBodies)); !res.RemovalByName {
@@ -651,11 +657,9 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 			continue
 		}
 		next := runWalks(opts, nil, c, as, walk)
-		if !next.tripped {
-			next.addWalk(c)
-			next.bgChanged = next.bgChanged || c.bgChanged
-			next.nameTaken = next.nameTaken || c.nameTaken
-		}
+		next.addWalk(c)
+		next.bgChanged = next.bgChanged || c.bgChanged
+		next.nameTaken = next.nameTaken || c.nameTaken
 		c = next
 	}
 	return c
@@ -790,6 +794,23 @@ func (c *classifier) absorb(sub *classifier) {
 	if sub.tripped {
 		c.tripped = true
 	}
+}
+
+// pastLimit is the result for a line that ran a limit out: it could be
+// anything, and what the walks found before that still counts, so the limit
+// never takes a refusal back. Nothing in it narrows a refusal: no removal by
+// name, no lookup target and no pattern word to read the line again with.
+func pastLimit(c *classifier, opts Options) Result {
+	res := c.result()
+	res.PatternWords = nil
+	for i := range res.Writes {
+		res.Writes[i].Removes = false
+	}
+	for i := range res.Operations {
+		res.Operations[i].Run = nil
+	}
+	res.Operations = append(res.Operations, wholeCatalog(ReasonLimit, opts).Operations...)
+	return res
 }
 
 // wholeCatalog is the result for a line that could be anything.

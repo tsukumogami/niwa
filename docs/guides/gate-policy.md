@@ -2252,9 +2252,10 @@ what the function does with it, so `for p in .claude/*.json; do g "$p";
 done` is a `gate-write` when `g` removes its `"$1"`, as the loop with `rm` in
 its body is. A numbered parameter past the words such a loop hands on is
 empty. As with a loop that writes its own variable, an item counts as written
-when the function writes a path built from it (`"$1/x"`); when the items are
-protected paths and the path built isn't one, write that path on the line
-instead. zsh's
+when the function writes a path built from it (`"$1/x"`). The reason for a
+word that is refused this way says so, and asks for each write as a command
+of its own with its full path typed out, which is then decided on that path.
+zsh's
 `noglob`, `nocorrect` and `-` in front of such a call run the function
 (`noglob f .claude/settings.json` is denied as `f .claude/settings.json`
 is), and under `noglob` a `*` in its words stays literal. A gap,
@@ -2691,7 +2692,9 @@ workflow by number or display name, a workflow or re-run niwa couldn't look up
 (see [Re-runs](#re-runs)), a wrapper no table lists, a line bash and zsh
 can't both parse. Each is an unresolved operation carrying `could_be`, the
 catalog operations it might be. A line that can't be parsed, or that trips
-the classifier's work limits, could be anything.
+the classifier's work limits, could be anything. What was found on a line before
+it tripped a limit still counts beside that, so a line refused for a write
+stays refused when the rest of it is too long to read.
 
 An unresolved operation never takes the exemption. A dispatched session is
 denied it, and the reason names what it could be and what to write instead,

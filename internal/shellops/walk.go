@@ -2423,6 +2423,7 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	if lost && (writes.any() || slices.ContainsFunc(sub.cmds, globsMatch)) {
 		c.readLost(sc)
 	}
+	n := len(c.writes)
 	c.addInputs(writes, func() {
 		for _, it := range items {
 			if fills(it) {
@@ -2430,6 +2431,9 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 			}
 		}
 	})
+	for i := n; i < len(c.writes); i++ {
+		c.writes[i].Handed = true
+	}
 }
 
 // unmodelled marks a syntax node or word part the walker has no case for:

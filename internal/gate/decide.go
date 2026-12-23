@@ -574,6 +574,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonSessionEnvWrite
 		case op.Reason == ReasonSessionRecords:
 			it.why = reasonSessionRecordWrite
+		case op.Handed:
+			it.why = reasonGateWriteHanded
 		}
 		if op.FindWord > 0 && it.decide == nil {
 			// The find may only read: the word to change says more than
