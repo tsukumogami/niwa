@@ -1639,9 +1639,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 
 	// (11a) Record what the worker was launched with, outside the instance,
 	// so a later resume can bring it back in the same posture after the
-	// instance is gone. Nothing reads the record during this dispatch, so a
-	// failed write costs only that later resume: it warns and the dispatch
-	// goes on.
+	// instance is gone. It also holds a keyless manager's only link to the
+	// worker (RecordParentDispatch), which niwa stop, cleanup and retire
+	// follow and the warning at (11b) reads, so it's written before that. A
+	// failed write costs the later resume and that link: it warns and the
+	// dispatch goes on.
 	launchRecord := workspace.LaunchRecord{
 		DispatchID:      dispatchID,
 		SessionID:       sessionID,
@@ -1678,6 +1680,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			"niwa: warning: could not write the launch record %s: %v\n",
 			filepath.Join(workspace.LaunchDir(workspaceRoot), dispatchID+".json"), err)
 	}
+	// (11b) Every record niwa stop, cleanup and retire read their links from
+	// has been written, or failed to be, so the links can be read as they
+	// will be.
+	warnUnlinkedWorker(cmd.ErrOrStderr(), workspaceRoot, dispatchID, res.Name, auth.callerAgent, launchRecord.Attribution)
 
 	// (12) The mapping is durable. Close the capture window (the mapping binds
 	// the session from now on, and an attach below can hold this process open
