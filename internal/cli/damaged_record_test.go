@@ -1,0 +1,425 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// A session record niwa can't read or parse may name any instance no other
+// record names, so every command that removes an instance keeps such an
+// instance, names the file and says what to do about it, while it judges an
+// instance a readable record names as it always did. Each test below holds one
+// of each: the instance of the damaged record, and one of a readable record
+// that nothing keeps, which the same command lets go beside the damage.
+
+// damagedStep is the part of every reason that says what a person does next.
+const damagedStep = "repair the file, or remove it"
+
+// recordDamage is the two ways a session record is damaged.
+var recordDamage = []struct {
+	name string
+	do   func(t *testing.T, path string)
+}{
+	{"unreadable", func(t *testing.T, path string) {
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+		if _, err := os.ReadFile(path); err == nil {
+			t.Skip("NOT RUN: this user reads a file of mode 000 (root does), so no record is unreadable here")
+		}
+	}},
+	{"unparseable", func(t *testing.T, path string) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data[:len(data)/2], 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}},
+}
+
+// forEachDamage runs test once per kind of damage, with a function that
+// damages the record of a session in the workspace at root.
+func forEachDamage(t *testing.T, test func(t *testing.T, damage func(root, sessionID string))) {
+	t.Helper()
+	for _, d := range recordDamage {
+		t.Run(d.name, func(t *testing.T) {
+			test(t, func(root, sessionID string) {
+				t.Helper()
+				d.do(t, filepath.Join(workspace.SessionsDir(root), sessionID+".json"))
+			})
+		})
+	}
+}
+
+// assertNamesDamage checks that text names the damaged record of sessionID and
+// the next step.
+func assertNamesDamage(t *testing.T, what, text, sessionID string) {
+	t.Helper()
+	for _, want := range []string{sessionID + ".json", damagedStep} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s doesn't say %q:\n%s", what, want, text)
+		}
+	}
+}
+
+// assertLetGo checks that the instance directory dir was removed.
+func assertLetGo(t *testing.T, what, dir string) {
+	t.Helper()
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s is still there, though a readable record names it and nothing keeps it: %v", what, err)
+	}
+}
+
+// addFreeInstance makes an instance called name whose session, otherMappedID,
+// has a readable record and is gone.
+func addFreeInstance(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := makeReapInstance(t, root, name)
+	mapEphemeral(t, root, otherMappedID, dir, true)
+	return dir
+}
+
+// The reproduction of the report: the instance's session runs somewhere else,
+// so only its record ties it to the instance. The answer is held while the
+// record is intact and could-not-check once it is damaged.
+func TestDamagedRecord_TheQuestionCouldNotCheck(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newMarkedPass(t, 0, true)
+		addFreeInstance(t, f.root, "test-ws-free")
+		f.fake.rows = []claudeSessionRow{{ID: passSessionID[:8], SessionID: passSessionID, Cwd: "/", PID: 4242, Status: "busy"}}
+		ask := func() (answers, checks map[string]string) {
+			t.Helper()
+			out, errOut, err := runReapCommand(t, f.root, "--verdict-only", "--json")
+			if err != nil {
+				t.Fatalf("the question failed: %v\n%s", err, errOut)
+			}
+			answers, checks = map[string]string{}, map[string]string{}
+			for _, u := range decodeVerdictsStrictly(t, strings.NewReader(out)).Units {
+				answers[u.Instance] = u.Answer
+				for _, c := range u.Checks {
+					checks[u.Instance] += c.Check + ": " + c.Evidence + "\n"
+				}
+			}
+			return answers, checks
+		}
+
+		if answers, checks := ask(); answers["test-ws-pass"] != clidoc.AnswerHeld || answers["test-ws-free"] != clidoc.AnswerRemoved {
+			t.Fatalf("with the record intact the answers are %v, want held and removed\n%v", answers, checks)
+		}
+		damage(f.root, passSessionID)
+		answers, checks := ask()
+		if answers["test-ws-pass"] != clidoc.AnswerCouldNotCheck {
+			t.Errorf("with the record damaged the answer is %s, want could-not-check", answers["test-ws-pass"])
+		}
+		assertNamesDamage(t, "the answer", checks["test-ws-pass"], passSessionID)
+		if answers["test-ws-free"] != clidoc.AnswerRemoved {
+			t.Errorf("the instance a readable record names answers %s, want removed\n%s", answers["test-ws-free"], checks["test-ws-free"])
+		}
+	})
+}
+
+// A reap's sweep of old dispatch instances no record names spares one a
+// damaged record may name, and the same reap removes the instance of a
+// readable record.
+func TestDamagedRecord_ReapKeeps(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newMarkedPass(t, 0, true)
+		inst := addFreeInstance(t, f.root, dispInstOld)
+		writeDispatchMarkerAt(t, inst, time.Now().Add(-2*dispatchBackstopTTL))
+		damage(f.root, otherMappedID)
+
+		targets, spared, err := selectBackstopTargets(f.root, f.jobsDir, time.Now())
+		if err != nil || len(targets) != 0 {
+			t.Errorf("the sweep would remove %v (%v), want could-not-check", targets, err)
+		}
+		if len(spared) != 1 || spared[0].Answer != clidoc.AnswerCouldNotCheck {
+			t.Errorf("spared = %+v, want the instance as could-not-check", spared)
+		} else {
+			assertNamesDamage(t, "the spared instance's reason", spared[0].Reason, otherMappedID)
+		}
+
+		f.run(t)
+		assertInstancesExist(t, f.root, dispInstOld)
+		assertLetGo(t, "the marked instance", f.inst)
+	})
+}
+
+// A record damaged after a pass chose the instance stops the reads made under
+// the instance's lock.
+func TestDamagedRecord_StopsTheLastReads(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newMarkedPass(t, 0, true)
+		free := addFreeInstance(t, f.root, "test-ws-free")
+		damage(f.root, passSessionID)
+		// The session's own record would keep the instance before its mappings
+		// are read.
+		if err := os.RemoveAll(filepath.Join(f.home, ".claude", "jobs")); err != nil {
+			t.Fatal(err)
+		}
+
+		read := func(sessionID, inst string) (removal.Liveness, string) {
+			return rereadLiveness(f.root, reapTarget{SessionID: sessionID, InstancePath: inst, Agent: "claude"}, t.TempDir(), time.Now())
+		}
+		l, why := read(passSessionID, f.inst)
+		if l != removal.LivenessUnreadable {
+			t.Errorf("rereadLiveness = %v (%s), want unreadable (could-not-check)", l, why)
+		}
+		assertNamesDamage(t, "the re-read", why, passSessionID)
+		if !backstopMapped(f.root, f.inst) {
+			t.Error("an instance a damaged record may name reads as unmapped")
+		}
+		if l, why := read(otherMappedID, free); l != removal.LivenessGone {
+			t.Errorf("the instance a readable record names: %v (%s), want gone", l, why)
+		}
+	})
+}
+
+func TestDamagedRecord_DestroyRefuses(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newMarkedPass(t, 0, true)
+		free := addFreeInstance(t, f.root, "test-ws-free")
+		damage(f.root, passSessionID)
+
+		stderr, err := destroyFrom(t, f.root)
+		if _, serr := os.Stat(f.inst); serr != nil {
+			t.Fatalf("an unforced destroy removed an instance a damaged record may name: %v\n%s", serr, stderr)
+		}
+		if err == nil || refusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
+			t.Errorf("destroy: %v (answer %q), want could-not-check", err, refusalAnswerOf(err))
+		}
+		assertNamesDamage(t, "destroy's refusal", stderr, passSessionID)
+
+		stderrBuf := quietDestroyCmd()
+		if err := runDestroy(destroyCmd, []string{"test-ws-free"}); err != nil {
+			t.Fatalf("destroy of the instance a readable record names: %v\n%s", err, stderrBuf)
+		}
+		assertLetGo(t, "test-ws-free", free)
+	})
+}
+
+// A forced destroy still removes the instance, and says which file it
+// couldn't check.
+func TestDamagedRecord_ForcedDestroyWarns(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newMarkedPass(t, 0, true)
+		free := addFreeInstance(t, f.root, "test-ws-free")
+		damage(f.root, passSessionID)
+		chdirTo(t, f.root)
+		t.Setenv("PWD", f.root)
+		setDestroyFlags(t, true, false, "")
+
+		stderr := quietDestroyCmd()
+		if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err != nil {
+			t.Fatalf("destroy --force: %v\n%s", err, stderr)
+		}
+		assertLetGo(t, "test-ws-pass", f.inst)
+		assertNamesDamage(t, "destroy --force", stderr.String(), passSessionID)
+
+		stderr = quietDestroyCmd()
+		if err := runDestroy(destroyCmd, []string{"test-ws-free"}); err != nil {
+			t.Fatalf("destroy --force of the instance a readable record names: %v\n%s", err, stderr)
+		}
+		assertLetGo(t, "test-ws-free", free)
+		if strings.Contains(stderr.String(), damagedStep) {
+			t.Errorf("destroy --force warns about a record that can't be this instance's:\n%s", stderr)
+		}
+	})
+}
+
+// A workspace destroy removes every instance or none, so one instance a
+// damaged record may name keeps them all, and the refusal names that one
+// alone. With a readable record for each instance the damage keeps nothing.
+func TestDamagedRecord_WorkspaceDestroyRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// remapped gives the damaged record's instance a readable record too.
+		remapped bool
+	}{{"an instance only the damaged record names", false}, {"every instance named by a readable record", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+				vetHome(t, ownerSID[:8])
+				root := destroyTestSetup(t, []string{"alpha", "beta"})
+				mapNamedSession(t, root, ownerSID, filepath.Join(root, "alpha"), "one")
+				mapNamedSession(t, root, otherMappedID, filepath.Join(root, "beta"), "two")
+				installListingFake(t, &listingFake{})
+				damage(root, ownerSID)
+				if tc.remapped {
+					mapNamedSession(t, root, resumedRunID, filepath.Join(root, "alpha"), "three")
+				}
+				chdirTo(t, root)
+				stderr := quietDestroyCmd()
+				setDestroyFlags(t, false, true, "testws")
+
+				err := runDestroy(destroyCmd, nil)
+				if tc.remapped {
+					if err != nil {
+						t.Fatalf("destroy --workspace: %v\n%s", err, stderr)
+					}
+					assertLetGo(t, "alpha", filepath.Join(root, "alpha"))
+					assertLetGo(t, "beta", filepath.Join(root, "beta"))
+					return
+				}
+				if err == nil || refusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
+					t.Errorf("destroy --workspace: %v (answer %q), want could-not-check", err, refusalAnswerOf(err))
+				}
+				assertInstancesExist(t, root, "alpha", "beta")
+				said := stderr.String()
+				if err != nil {
+					said += err.Error()
+				}
+				assertNamesDamage(t, "the refusal", said, ownerSID)
+				if !strings.Contains(said, "alpha") || strings.Contains(said, "beta") {
+					t.Errorf("the refusal should name alpha alone:\n%s", said)
+				}
+			})
+		})
+	}
+}
+
+// cleanup finds the session by its launch record when its session record is
+// damaged, and refuses for want of a readable one.
+func TestDamagedRecord_CleanupRefuses(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		f.seed(t, tgtBeta)
+		damage(f.root, tgtAlpha.sessionID)
+
+		_, errOut, err := f.run(t, tgtAlpha.sessionID)
+		if _, serr := os.Stat(f.inst); serr != nil {
+			t.Fatalf("cleanup removed an instance a damaged record may name: %v\n%s", serr, errOut)
+		}
+		if err == nil || refusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
+			t.Fatalf("cleanup: %v (answer %q), want could-not-check", err, refusalAnswerOf(err))
+		}
+		assertNamesDamage(t, "cleanup's refusal", err.Error(), tgtAlpha.sessionID)
+
+		if _, errOut, err := f.run(t, tgtBeta.sessionID); err != nil {
+			t.Fatalf("cleanup of the session with a readable record: %v\n%s", err, errOut)
+		}
+		assertLetGo(t, tgtBeta.instanceName, filepath.Join(f.root, tgtBeta.instanceName))
+	})
+}
+
+// With no launch record either, nothing names the session: cleanup and retire
+// say that a damaged record might.
+func TestDamagedRecord_AnUnknownTargetNamesTheFile(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		root := probeWorkspace(t)
+		tgtSeed(t, root, tgtDelta)
+		damage(root, tgtDelta.sessionID)
+		for _, verb := range []string{verbCleanup, verbRetire} {
+			_, err := resolveSessionTarget(root, verb, tgtDelta.sessionID)
+			if err == nil {
+				t.Fatalf("%s resolved a session whose only record is damaged", verb)
+			}
+			assertNamesDamage(t, verb+"'s refusal", err.Error(), tgtDelta.sessionID)
+		}
+	})
+}
+
+func TestDamagedRecord_RetireRefuses(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newRetireFixture(t, true)
+		makeReapInstance(t, f.root, tgtBeta.instanceName)
+		tgtSeed(t, f.root, tgtBeta)
+		damage(f.root, tgtBeta.sessionID)
+
+		_, _, err := f.run(t, tgtBeta.sessionID)
+		assertInstancesExist(t, f.root, tgtBeta.instanceName)
+		if err == nil {
+			t.Fatal("retire took an instance only a damaged record names")
+		}
+		assertNamesDamage(t, "retire's refusal", err.Error(), tgtBeta.sessionID)
+
+		if _, errOut, err := f.run(t, passSessionID); err != nil {
+			t.Fatalf("retire of the instance a readable record names: %v\n%s", err, errOut)
+		}
+		assertLetGo(t, "test-ws-pass", f.inst)
+	})
+}
+
+func TestDamagedRecord_ResetRefuses(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		root := resetPair(t)
+		mapNamedSession(t, root, ownerSID, filepath.Join(root, "held"), "one")
+		mapNamedSession(t, root, otherMappedID, filepath.Join(root, "free"), "two")
+		installListingFake(t, &listingFake{})
+		damage(root, ownerSID)
+
+		err, stderr := runResetCheckNamed(t, "held")
+		if err == nil || errors.Is(err, errResetSeam) {
+			t.Fatalf("reset deleted an instance a damaged record may name (%v), want could-not-check\n%s", err, stderr)
+		}
+		assertInstancesExist(t, root, "held")
+		assertNamesDamage(t, "reset's refusal", err.Error()+stderr, ownerSID)
+		assertResetDeletes(t, root, "free")
+	})
+}
+
+// A forced reset ends the sessions it knows of before it deletes. The session
+// of a damaged record is one it doesn't, and its process is running here, so
+// the reset stops nothing and deletes nothing.
+func TestDamagedRecord_ForcedResetDeletesNothing(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		f := newResetStop(t)
+		mapNamedSession(t, f.root, otherMappedID, filepath.Join(f.root, "free"), "two")
+		damage(f.root, ownerSID)
+		// The session works outside the instance, so its record is all that
+		// ties it there.
+		list := listClaudeSessionsFunc
+		listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+			rows, err := list(ctx)
+			for i := range rows {
+				rows[i].Cwd = "/"
+			}
+			return rows, err
+		}
+		f.assertForcedKeeps(t, ownerSID+".json", damagedStep)
+		for _, l := range f.log {
+			if strings.HasPrefix(l, "stop ") {
+				t.Errorf("the refused reset ran %q", l)
+			}
+		}
+	})
+}
+
+// niwa watch discard removes a review's instance too. The review's own record
+// is the one that names it, so a damaged one keeps the review, and another
+// session's damaged record doesn't.
+func TestDamagedRecord_DiscardKeepsTheReview(t *testing.T) {
+	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
+		t.Run("the review's own record", func(t *testing.T) {
+			d, rec, jobDir := judgeFirstReview(t)
+			damage(d.root, rec.SessionID)
+			out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{jsonOut: true})
+			got := decodeDiscard(t, out).Reviews[0]
+			if discardExit(err) != 1 || got.Answer != clidoc.AnswerCouldNotCheck {
+				t.Errorf("exit %d, answer %q, want could-not-check: %s", discardExit(err), got.Answer, got.Reason)
+			}
+			assertNamesDamage(t, "discard's reason", got.Reason, rec.SessionID)
+			assertReviewWhole(t, d, rec, jobDir, errOut)
+		})
+		t.Run("another session's record", func(t *testing.T) {
+			d, rec, _ := judgeFirstReview(t)
+			mapOtherSession(t, d.root, filepath.Join(d.root, "another-instance"))
+			damage(d.root, secondID)
+			out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{jsonOut: true})
+			if got := decodeDiscard(t, out).Reviews[0]; err != nil || got.Outcome != clidoc.WatchDiscarded {
+				t.Errorf("%v: %+v\n%s", err, got, errOut)
+			}
+		})
+	})
+}
