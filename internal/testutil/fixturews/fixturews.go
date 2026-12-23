@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,6 +125,42 @@ const lsofScript = `#!/bin/sh
 printf 'p%d\000R%d\000\nfcwd\000n/\000\n' $$ $PPID
 `
 
+// launchScript is claudeScript that also takes a resume's launch and stays
+// running, for at most a minute, until a file named released is beside it.
+const launchScript = `#!/bin/sh
+here=$(dirname "$0")
+case "$*" in
+"agents --json --all") exec cat "$here/agents.json" ;;
+*--resume*) ;;
+*) exit 1 ;;
+esac
+: > "$here/launched"
+n=0
+while [ ! -e "$here/released" ] && [ $n -lt 600 ]; do
+	sleep 0.1
+	n=$((n + 1))
+done
+`
+
+// StayOnLaunch makes the fixture's claude take a resume's launch and stay
+// running. launched waits for that launch, and release ends it.
+func (w *Workspace) StayOnLaunch(t testing.TB) (launched, release func()) {
+	t.Helper()
+	write(t, filepath.Join(w.bin(), "claude"), launchScript, 0o755)
+	release = func() { write(t, filepath.Join(w.bin(), "released"), "", 0o600) }
+	t.Cleanup(release)
+	return func() {
+		t.Helper()
+		for range 600 {
+			if _, err := os.Stat(filepath.Join(w.bin(), "launched")); err == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("niwa resume launched no agent")
+	}, release
+}
+
 // writePrograms puts the fixture's claude and lsof in its bin directory.
 func (w *Workspace) writePrograms(t testing.TB) {
 	t.Helper()
@@ -231,7 +268,7 @@ func (w *Workspace) dispatch(t testing.TB, root, instance string, n int) Session
 		Agent:        "claude",
 		Handle:       s.ID[:8],
 		Origin:       workspace.MappingOriginDispatch,
-		SessionName:  instance + "-name",
+		SessionName:  strings.ReplaceAll(instance, "+", "-") + "-name",
 		DispatchID:   s.DispatchID,
 		DispatchMode: "auto",
 	}))
@@ -241,7 +278,7 @@ func (w *Workspace) dispatch(t testing.TB, root, instance string, n int) Session
 		Agent:          "claude",
 		InstanceName:   instance,
 		PermissionMode: "default",
-		SessionName:    instance + "-name",
+		SessionName:    strings.ReplaceAll(instance, "+", "-") + "-name",
 		DispatchMode:   "auto",
 		WrittenAt:      Created,
 	}))
@@ -265,6 +302,29 @@ func (w *Workspace) dispatch(t testing.TB, root, instance string, n int) Session
 			at.Format(time.RFC3339Nano), text, text)
 	}
 	write(t, w.TranscriptPath(s), turn(Created, "do the work")+turn(Created.Add(3*time.Hour), "carry on"), 0o600)
+	return s
+}
+
+// AddWorker adds a session niwa resume takes to Root's workspace: its instance
+// has a name niwa dispatch gives, and Claude Code no longer lists its job.
+func (w *Workspace) AddWorker(t testing.TB) Session {
+	t.Helper()
+	s := w.dispatch(t, w.Root, Name+"+worker-0a1b2c3d", 4)
+	env := map[string]string{config.ReapKeyEnv: s.DispatchID, config.DispatchModeEnv: "auto"}
+	settings, err := json.Marshal(map[string]any{"env": env})
+	must(t, err)
+	must(t, workspace.WriteLaunchRecord(s.Root, workspace.LaunchRecord{
+		DispatchID:     s.DispatchID,
+		SessionID:      s.ID,
+		Agent:          "claude",
+		InstanceName:   s.Instance,
+		PermissionMode: "default",
+		SessionName:    "worker",
+		DispatchMode:   "auto",
+		Settings:       string(settings),
+		Env:            env,
+		WrittenAt:      Created,
+	}))
 	return s
 }
 
@@ -312,6 +372,42 @@ func authorityRecord(dispatchID string) authority.Record {
 		MCPServers:           []string{},
 		MCPServersSource:     authority.LayerRootShare,
 	}
+}
+
+// SetOver makes command, a line of sh, Root's over command.
+func (w *Workspace) SetOver(t testing.TB, command string) {
+	t.Helper()
+	body := workspaceConfig[:strings.Index(workspaceConfig, "command = ")] + fmt.Sprintf("command = %q\n", command)
+	write(t, filepath.Join(w.Root, config.ConfigDir, config.ConfigFile), body, 0o644)
+}
+
+// Configure adds toml to the end of Root's configuration.
+func (w *Workspace) Configure(t testing.TB, toml string) {
+	t.Helper()
+	path := filepath.Join(w.Root, config.ConfigDir, config.ConfigFile)
+	body, err := os.ReadFile(path)
+	must(t, err)
+	write(t, path, string(body)+"\n"+toml, 0o644)
+}
+
+// AddRepository makes a git repository with one commit and no remote in s's
+// instance, and returns its directory.
+func (w *Workspace) AddRepository(t testing.TB, s Session) string {
+	t.Helper()
+	dir := filepath.Join(s.Dir, "group", "repo")
+	must(t, os.MkdirAll(dir, 0o755))
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "first"},
+	} {
+		cmd := exec.Command("git", args...)
+		// Fixed dates give the commit the same hash in every fixture.
+		cmd.Dir, cmd.Env = dir, append(w.Env(), "GIT_AUTHOR_DATE=2026-03-04T05:06:07Z", "GIT_COMMITTER_DATE=2026-03-04T05:06:07Z")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	return dir
 }
 
 // claudeDir is Claude Code's directory under the fixture's home.

@@ -90,14 +90,23 @@ func (p pair) equal(t *testing.T) string {
 	return want.stdout
 }
 
+// outside is the outside program, built once.
+var outside = sync.OnceValues(func() (string, error) {
+	c, err := consumer()
+	if err != nil {
+		return "", err
+	}
+	bin := filepath.Join(shared, "outside")
+	_, err = c.Go(context.Background(), nil, "build", "-o", bin, ".")
+	return bin, err
+})
+
 // TestOutsideProgramSessions builds the outside program against this
 // checkout and compares what it prints with what niwa sessions --json prints
 // on the same unchanged workspaces.
 func TestOutsideProgramSessions(t *testing.T) {
-	outside := filepath.Join(t.TempDir(), "consumer")
-	if _, err := prepared(t).Go(t.Context(), nil, "build", "-o", outside, "."); err != nil {
-		t.Fatal(err)
-	}
+	outside, err := outside()
+	must(t, err)
 	niwa := buildNiwa(t)
 	fixture := func(t *testing.T) pair { return pair{niwa, outside, fixturews.New(t)} }
 
@@ -380,8 +389,10 @@ func TestOutsideProgramModules(t *testing.T) {
 	for _, d := range moduleDifferences(t, modules) {
 		t.Error(d)
 	}
-	if !packages["internal/sessionlist"] {
-		t.Errorf("the outside program doesn't compile the sessions listing; it compiles %v", slices.Sorted(maps.Keys(packages)))
+	for _, engine := range []string{"internal/sessionlist", "internal/removalpass", "internal/instancelock"} {
+		if !packages[engine] {
+			t.Errorf("the outside program doesn't compile %s; it compiles %v", engine, slices.Sorted(maps.Keys(packages)))
+		}
 	}
 	if packages["internal/cli"] {
 		t.Error("the outside program compiles niwa's command package")
