@@ -2,8 +2,8 @@
 // repository that people pipe into a shell to install niwa.
 //
 // Every test runs the real script with a stand-in curl first on PATH, a
-// made-up token and a throwaway home, so nothing here reaches the network or
-// the niwa installed on this machine.
+// throwaway home and, where it sets one, a made-up token, so nothing here
+// reaches the network or the niwa installed on this machine.
 package installscript
 
 import (
@@ -16,18 +16,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 const (
+	releaseTag  = "v9.9.9"
+	latestURL   = "https://api.github.com/repos/tsukumogami/niwa/releases/latest"
+	downloadURL = "https://github.com/tsukumogami/niwa/releases/download/" + releaseTag + "/"
+	niwaPayload = "a stand-in for the niwa binary\n"
+
 	// fakeToken has the shape of a GitHub token and is not one.
 	fakeToken = "ghp_madeUpForThisTest0000000000000000000"
-
-	releaseTag  = "v9.9.9"
-	apiURL      = "https://api.github.com/repos/tsukumogami/niwa/releases/latest"
-	niwaPayload = "a stand-in for the niwa binary\n"
 
 	// curlFailure is what the stand-in prints when told to fail, in curl's
 	// own words for an HTTP error under -f.
@@ -39,8 +42,9 @@ const (
 
 // curlStandIn records each call in its own directory under $CURL_RECORD: the
 // arguments, one per line, and the config when --config - names standard
-// input. Like curl, it leaves standard input alone otherwise. It answers the
-// three requests the script makes, or fails the lookup when $CURL_FAIL is set.
+// input. Like curl, it leaves standard input alone otherwise. It answers
+// anything shaped like the three requests the script makes, or fails the
+// lookup when $CURL_FAIL is set; checkInstalled compares the exact URLs.
 const curlStandIn = `#!/bin/sh
 n=1
 while ! mkdir "$CURL_RECORD/$n" 2>/dev/null; do n=$((n + 1)); done
@@ -64,8 +68,8 @@ case "$url" in
         fi
         printf '{\n  "tag_name": "` + releaseTag + `",\n  "draft": false\n}\n'
         ;;
-    */checksums.txt) cat "$CURL_FIXTURES/checksums.txt" > "$out" ;;
-    */niwa-*) cat "$CURL_FIXTURES/niwa" > "$out" ;;
+    */` + releaseTag + `/checksums.txt) cat "$CURL_FIXTURES/checksums.txt" > "$out" ;;
+    */` + releaseTag + `/niwa-*) cat "$CURL_FIXTURES/niwa" > "$out" ;;
     *) echo "stand-in curl: unexpected request $url" >&2; exit 99 ;;
 esac
 `
@@ -77,11 +81,39 @@ echo "printf ran as a program" >&2
 exit 97
 `
 
+// standIns is the directory that comes first on the script's PATH.
+var standIns string
+
+// TestMain writes the stand-ins once, before any test starts a shell. Written
+// by each parallel test, one could be busy when a shell ran it: a process
+// another test was starting would still hold it open for writing.
+func TestMain(m *testing.M) {
+	os.Exit(func() int {
+		dir, err := os.MkdirTemp("", "installscript")
+		if err == nil {
+			defer os.RemoveAll(dir)
+			err = errors.Join(
+				os.WriteFile(filepath.Join(dir, "curl"), []byte(curlStandIn), 0o755),
+				os.WriteFile(filepath.Join(dir, "printf"), []byte(printfStandIn), 0o755),
+			)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		standIns = dir
+		return m.Run()
+	}())
+}
+
 // curlCall is one recorded call of the stand-in.
 type curlCall struct {
 	args   []string
 	config string
 }
+
+// url returns the call's last argument, where the script puts the URL.
+func (c curlCall) url() string { return c.args[len(c.args)-1] }
 
 // headers returns the request headers the call asks curl to send, whether
 // they came as arguments or in the config read from standard input.
@@ -122,6 +154,13 @@ type options struct {
 	piped bool
 	// suffix is added to the end of a piped script.
 	suffix string
+	// checksummed is the content the release's checksums are for; the
+	// downloaded file itself when empty.
+	checksummed string
+	// noSHELL leaves $SHELL out of the environment, as in a container or CI;
+	// bash then sets it itself, dash and busybox sh don't. It is /bin/bash
+	// otherwise, whichever shell runs the script.
+	noSHELL bool
 }
 
 // shells returns the command line of every shell on this machine that the
@@ -158,9 +197,14 @@ func eachShell(t *testing.T, test func(t *testing.T, shell []string)) {
 	}
 }
 
-func write(t *testing.T, path, content string, mode os.FileMode) {
+func forms(t *testing.T, test func(t *testing.T, piped bool)) {
+	t.Run("run by name", func(t *testing.T) { test(t, false) })
+	t.Run("piped into the shell", func(t *testing.T) { test(t, true) })
+}
+
+func write(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -180,16 +224,18 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 		}
 		return path
 	}
-	home, bin, record, fixtures, tmp := dir("home"), dir("bin"), dir("record"), dir("fixtures"), dir("tmp")
+	home, record, fixtures, tmp := dir("home"), dir("record"), dir("fixtures"), dir("tmp")
 
-	write(t, filepath.Join(bin, "curl"), curlStandIn, 0o755)
-	write(t, filepath.Join(bin, "printf"), printfStandIn, 0o755)
-	write(t, filepath.Join(fixtures, "niwa"), niwaPayload, 0o644)
+	write(t, filepath.Join(fixtures, "niwa"), niwaPayload)
+	checksummed := opts.checksummed
+	if checksummed == "" {
+		checksummed = niwaPayload
+	}
 	var sums strings.Builder
 	for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
-		fmt.Fprintf(&sums, "%x  niwa-%s\n", sha256.Sum256([]byte(niwaPayload)), platform)
+		fmt.Fprintf(&sums, "%x  niwa-%s\n", sha256.Sum256([]byte(checksummed)), platform)
 	}
-	write(t, filepath.Join(fixtures, "checksums.txt"), sums.String(), 0o644)
+	write(t, filepath.Join(fixtures, "checksums.txt"), sums.String())
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -211,17 +257,21 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 		cmd.Stdin = stdin
 	}
 	cmd.Dir = home
-	// The whole environment, so a real token here can't reach the script.
-	cmd.Env = append([]string{
+	// The whole environment, so nothing set here (INSTALL_DIR, GITHUB_TOKEN)
+	// can reach the script.
+	cmd.Env = []string{
 		"HOME=" + home,
-		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"SHELL=/bin/bash",
+		"PATH=" + standIns + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"TMPDIR=" + tmp,
 		"CURL_RECORD=" + record,
 		"CURL_FIXTURES=" + fixtures,
 		// Were the stand-in ever missed, a real curl would reach nothing.
 		"https_proxy=http://127.0.0.1:1",
-	}, opts.env...)
+	}
+	if !opts.noSHELL {
+		cmd.Env = append(cmd.Env, "SHELL=/bin/bash")
+	}
+	cmd.Env = append(cmd.Env, opts.env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
@@ -256,30 +306,90 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 	return res
 }
 
-// checkInstalled checks the script ran to its end.
+// checkInstalled checks the script succeeded, what it installed, and where it
+// downloaded it from.
 func checkInstalled(t *testing.T, res result) {
 	t.Helper()
 	if res.exit != 0 {
 		t.Fatalf("exit %d, want 0\nstdout: %s\nstderr: %s", res.exit, res.stdout, res.stderr)
 	}
-	got, err := os.ReadFile(filepath.Join(res.home, ".niwa", "bin", "niwa"))
+	installed := filepath.Join(res.home, ".niwa", "bin", "niwa")
+	got, err := os.ReadFile(installed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(got) != niwaPayload {
 		t.Errorf("installed %q, want the downloaded file", got)
 	}
-	// The last thing the script does with SHELL=bash and no rc files.
-	profile, err := os.ReadFile(filepath.Join(res.home, ".bash_profile"))
+	info, err := os.Stat(installed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(profile), ".niwa/env") {
-		t.Errorf(".bash_profile doesn't source the env file: %q", profile)
+	if info.Mode()&0o100 == 0 {
+		t.Errorf("the installed file isn't executable: %v", info.Mode())
 	}
-	if len(res.calls) != 3 {
-		t.Fatalf("curl ran %d times, want 3 (lookup, binary, checksums): %+v", len(res.calls), res.calls)
+	env, err := os.ReadFile(filepath.Join(res.home, ".niwa", "env"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if want := `export PATH="` + filepath.Dir(installed) + `:$PATH"`; !strings.Contains(string(env), want) {
+		t.Errorf("the env file is %q, want a line %s", env, want)
+	}
+	// Everything downloaded comes from this repository's own releases, and
+	// the binary is the one for this machine.
+	want := []string{latestURL, downloadURL + "niwa-" + runtime.GOOS + "-" + runtime.GOARCH, downloadURL + "checksums.txt"}
+	var urls []string
+	for _, call := range res.calls {
+		urls = append(urls, call.url())
+	}
+	if !slices.Equal(urls, want) {
+		t.Fatalf("curl fetched %q, want %q", urls, want)
+	}
+}
+
+func TestInstall(t *testing.T) {
+	eachShell(t, func(t *testing.T, shell []string) {
+		forms(t, func(t *testing.T, piped bool) {
+			res := runInstaller(t, shell, options{piped: piped})
+			checkInstalled(t, res)
+			// The last file the script writes, with $SHELL bash and no rc files.
+			profile, err := os.ReadFile(filepath.Join(res.home, ".bash_profile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := `. "` + filepath.Join(res.home, ".niwa", "env") + `"` + "\n"; !strings.HasSuffix(string(profile), want) {
+				t.Errorf(".bash_profile is %q, want it to end with %q", profile, want)
+			}
+		})
+	})
+}
+
+func TestInstallWithoutSHELL(t *testing.T) {
+	eachShell(t, func(t *testing.T, shell []string) {
+		forms(t, func(t *testing.T, piped bool) {
+			checkInstalled(t, runInstaller(t, shell, options{piped: piped, noSHELL: true}))
+		})
+	})
+}
+
+func TestWrongChecksumIsRefused(t *testing.T) {
+	eachShell(t, func(t *testing.T, shell []string) {
+		forms(t, func(t *testing.T, piped bool) {
+			res := runInstaller(t, shell, options{piped: piped, checksummed: "some other file\n"})
+			if res.exit == 0 {
+				t.Errorf("exit 0, want a failure\nstdout: %s\nstderr: %s", res.stdout, res.stderr)
+			}
+			// The refusal is the checksum's, not an earlier step failing.
+			if !strings.HasSuffix(res.stdout, "Verifying checksum...\n") {
+				t.Errorf("the script didn't stop at the checksum\nstdout: %s\nstderr: %s", res.stdout, res.stderr)
+			}
+			for _, name := range []string{".niwa", ".bash_profile"} {
+				if _, err := os.Stat(filepath.Join(res.home, name)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the script left ~/%s behind: %v", name, err)
+				}
+			}
+		})
+	})
 }
 
 func checkTokenHidden(t *testing.T, res result) {
@@ -296,11 +406,6 @@ func checkTokenHidden(t *testing.T, res result) {
 	}
 }
 
-func forms(t *testing.T, test func(t *testing.T, piped bool)) {
-	t.Run("run by name", func(t *testing.T) { test(t, false) })
-	t.Run("piped into the shell", func(t *testing.T) { test(t, true) })
-}
-
 func TestTokenStaysOutOfArguments(t *testing.T) {
 	eachShell(t, func(t *testing.T, shell []string) {
 		forms(t, func(t *testing.T, piped bool) {
@@ -311,9 +416,6 @@ func TestTokenStaysOutOfArguments(t *testing.T) {
 			want := []string{"Authorization: token " + fakeToken}
 			if got := res.calls[0].headers(t); !reflect.DeepEqual(got, want) {
 				t.Errorf("the lookup's headers are %q, want %q", got, want)
-			}
-			if url := res.calls[0].args[len(res.calls[0].args)-1]; url != apiURL {
-				t.Errorf("the first request is for %s, want %s", url, apiURL)
 			}
 			for _, call := range res.calls[1:] {
 				if got := call.headers(t); got != nil {
@@ -334,7 +436,7 @@ func TestNoTokenLeavesRequestUnchanged(t *testing.T) {
 				forms(t, func(t *testing.T, piped bool) {
 					res := runInstaller(t, shell, options{piped: piped, env: env})
 					checkInstalled(t, res)
-					want := curlCall{args: []string{"-fsSL", apiURL}}
+					want := curlCall{args: []string{"-fsSL", latestURL}}
 					if got := res.calls[0]; !reflect.DeepEqual(got, want) {
 						t.Errorf("the lookup is %+v, want %+v", got, want)
 					}
