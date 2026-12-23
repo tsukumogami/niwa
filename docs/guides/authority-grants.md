@@ -714,7 +714,10 @@ Each passed authority is re-read live, as every grant is (see [When a role
 or the ceiling changes](#when-a-role-or-the-ceiling-changes)): a worker
 holds a `pass-on:dispatcher` entry only while its carrier still may pass the
 authority on, and a grandchild holds a `pass-on:lineage` entry only while
-the worker above it holds it. Taking the right away is a change too:
+the worker above it holds it. The entry follows the right alone: when the
+carrier later comes to hold the authority itself, the worker keeps its
+grant, and when the right is taken away the worker loses it, even while the
+carrier still holds the authority. Taking the right away is a change too:
 
 ```sh
 niwa authority change --session <carrier> --remove-pass-on merge-pr

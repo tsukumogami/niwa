@@ -353,8 +353,8 @@ const (
 // holds and its level. Who names it in a refusal, such as "the dispatching
 // session <id> (dispatch <id>)" or "the root share (default)".
 //
-// PassOn is what the share may pass on to the target without holding it
-// (the dispatcher's live pass-on right, none of it in Held), and Derived the
+// PassOn is what the share may pass on to the target (the dispatcher's live
+// pass-on right, which may name an authority in Held too), and Derived the
 // part of Held it holds only through pass-on sources. A grant addition may
 // name an authority in Held or PassOn; the source it is recorded with comes
 // from the same two lists (AdditionSources), the way a dispatch would mark

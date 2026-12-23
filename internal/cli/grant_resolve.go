@@ -29,8 +29,8 @@ import (
 // roles, minus what a change withheld), so a failed lookup can narrow the
 // answer but never widen it.
 //
-// A dispatcher's share for its child also carries what it may pass on
-// without holding (childShare), which CurrentGrant counts only for grant
+// A dispatcher's share for its child also carries what it may pass on,
+// held or not (childShare), which CurrentGrant counts only for grant
 // entries marked with a pass-on source; what the dispatcher itself holds
 // (held) never includes it.
 //
@@ -86,9 +86,8 @@ func (r grantResolver) dispatchersCap(id string, rec *authority.Record, seen map
 		if !ok {
 			return nil, false
 		}
-		// What a dispatcher passes on without holding counts only for a
-		// child whose root-copy parent link and lineage entry both name it:
-		// the instance copy is the session's to edit, so it can't attach a
+		// What a dispatcher may pass on counts only for a child whose
+		// root-copy parent link and lineage entry both name it: the instance copy is the session's to edit, so it can't attach a
 		// session to a carrier.
 		if share != nil && len(share.PassOn) > 0 && !r.parentLinkNames(id, entry, d) {
 			share.PassOn = nil
@@ -113,8 +112,10 @@ func (r grantResolver) parentLinkNames(id string, entry lineage.Entry, d string)
 
 // childShare is the most a child of dispatch id may hold now: what id holds
 // (Held, as held reads it, with Derived the part it holds only through
-// pass-on sources), and what it may pass on without holding (PassOn, its
-// live passable set minus Held). Callers that bound what a session itself
+// pass-on sources), and what it may pass on (PassOn, its live passable set).
+// PassOn keeps an authority id also holds: a child's pass-on:dispatcher
+// entry rests on the right alone, so id coming to hold the authority too
+// must not take the entry away. Callers that bound what a session itself
 // holds read held; callers that cap a child read childShare.
 func (r grantResolver) childShare(id string, seen map[string]bool) (*authority.DispatcherCap, bool) {
 	cap, ok := r.held(id, seen)
@@ -122,21 +123,12 @@ func (r grantResolver) childShare(id string, seen map[string]bool) (*authority.D
 		return cap, ok
 	}
 	share := *cap
-	inHeld := map[authority.Authority]bool{}
-	for _, a := range share.Held {
-		inHeld[a] = true
-	}
-	share.PassOn = []authority.Authority{}
-	for _, a := range r.passable(id, seen) {
-		if !inHeld[a] {
-			share.PassOn = append(share.PassOn, a)
-		}
-	}
+	share.PassOn = r.passable(id, seen)
 	return &share, true
 }
 
-// passable is what dispatch id may pass on now without holding it: the
-// pass_on member of its workspace-root copy, never the instance copy, which
+// passable is what dispatch id may pass on now, whether or not it holds it:
+// the pass_on member of its workspace-root copy, never the instance copy, which
 // the session can edit; kept inside the current grant ceiling and inside
 // what id's own dispatchers hold now, or the root share when it has none.
 // It is empty when the copy can't be read, names another dispatch or is of
@@ -324,10 +316,9 @@ func (r grantResolver) levelOf(id string) authority.Level {
 
 // changerShare is what the dispatcher session making a change to target
 // allows it: its live grant, read the way the never-wider check reads a
-// dispatcher's, what it may pass on to target without holding it, and its
-// recorded level. What it passes on counts only when target's root-copy
-// parent link and lineage entry both name it (parentLinkNames), as on the
-// lineage walk. A dispatch whose grant can't be read holds none, at strict.
+// dispatcher's, what it may pass on to target, and its recorded level. What
+// it passes on counts only when target's root-copy parent link and lineage
+// entry both name it (parentLinkNames), as on the lineage walk. A dispatch whose grant can't be read holds none, at strict.
 func (r grantResolver) changerShare(sessionID, dispatchID string, target authority.Record) authority.ShareBound {
 	who := fmt.Sprintf("the changing session %s (dispatch %s)", sessionID, dispatchID)
 	cap, ok := r.childShare(dispatchID, map[string]bool{})
