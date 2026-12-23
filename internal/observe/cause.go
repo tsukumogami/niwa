@@ -12,10 +12,11 @@ import (
 // the daemon log and the facts package cli reads (StopFacts). It is pure and
 // changes nothing.
 //
-// The rows are checked in order and the first that applies is the cause.
+// causeOf's checks run in order and the first that applies is the cause.
 // Everything that could be somebody's own stop comes before every cause that
 // is brought back, so a usage limit at the end of a transcript never hides
-// one.
+// one. The guide lists the checks in the same order; causeTable is only the
+// words and what they mean.
 
 // Cause is the word for what stopped or stalled a session.
 type Cause string
@@ -46,9 +47,11 @@ type causeRow struct {
 	meaning string
 }
 
-// causeTable is every cause a decision line can carry. The guide prints it
-// (RenderCauseMarkdown), and TestCauseTableNamesEveryConstant fails when a
-// Cause constant is missing here.
+// causeTable is every cause a decision line can carry. It isn't the order
+// causeOf checks them in: cause-unknown is the last row here, and most of its
+// checks come before usage-limit's. The guide prints it (RenderCauseMarkdown),
+// and TestCauseTableNamesEveryConstant fails when a Cause constant is missing
+// here.
 var causeTable = []causeRow{
 	{CauseStoppedOnPurpose, "no", "somebody stopped the session with `niwa stop`, and nobody is known to have taken it up again since"},
 	{CauseRetaskStopped, "no", "a niwa retask stopped the session in order to wake it, and no turn is known to have come since; the command that did it has already said the wake didn't go through"},
@@ -142,8 +145,8 @@ type WakeFact struct {
 type StopFacts struct {
 	StopNote NoteFact
 	Over     OverFact
-	// WakeRecord is read and kept beside the others for the rows that leave
-	// a session to the wake pass, which aren't in the table yet.
+	// WakeRecord is for the rows that leave a session to the wake pass, which
+	// aren't in the table yet. It is read, and no decision uses it so far.
 	WakeRecord WakeFact
 }
 
@@ -255,7 +258,8 @@ func nobodyStopped(state string, job sources.DaemonJob) bool {
 // confirmed: the note is the observer's own, no turn came after it, it was
 // written after the job last started, the store holds that note's time as a
 // confirmed stop's, and the daemon settled the job no earlier than the note.
-// Any part that can't be read says no.
+// Any part that can't be read says no. Nothing writes ConfirmedStop until a
+// bring-back is wired in, so outside the tests it always says no.
 func ownStop(note NoteFact, job sources.DaemonJob, kept BringBackState) bool {
 	return note.Kind == NoteRetask && note.ByObserver && !note.TurnUnknown &&
 		!job.Claimed.IsZero() && note.WrittenAt.After(job.Claimed) &&

@@ -195,7 +195,8 @@ func ReadMark(ledger LedgerStore, instancePath string, now time.Time, void *Void
 
 // PeekMark is ReadMark for a reader that must change nothing on disk: it
 // leaves in place a ledger that belongs to an instance that no longer exists,
-// which ReadMark removes. It gives the same answer, and checks no later work.
+// which ReadMark removes. It gives the answer ReadMark gives with void nil, so
+// a mark that later work would void still counts, as it does for the wake pass.
 func PeekMark(ledger LedgerStore, instancePath string, now time.Time) MarkState {
 	return readMark(ledger.peek, instancePath, now, nil)
 }

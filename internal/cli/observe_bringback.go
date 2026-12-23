@@ -47,8 +47,10 @@ func observerView(m observe.Marker) workerView {
 // session has run since, so the note says nothing about how it ended. A note
 // that names nobody, as an older niwa wrote, says nothing either.
 //
-// stopStanding reads last, so a niwa stop that lands during this is never
-// missed.
+// stopStanding reads after the retask check, so a niwa stop that lands during
+// that check isn't missed when the note turns out not to count. When it does
+// count, the answer is NoteRetask without a second read, which leaves the
+// session alone too.
 func observerStopNote(v workerView, now time.Time) observe.NoteFact {
 	note, err := workspace.ReadStopNote(v.Root, v.SessionID)
 	if err == nil && note.By != "" && !note.StoppedOnPurpose() {

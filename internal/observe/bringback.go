@@ -60,7 +60,9 @@ type ConfirmedStop struct {
 // decision line written for it carried. They go when the session is seen
 // running again. StartedAt is when the last bring-back began and
 // ConfirmedStop the stop it made; no bring-back is wired in yet, so nothing
-// writes them.
+// writes them. LastLive and the time in FirstSeen are recorded for the causes
+// that depend on them, which aren't told apart yet, so no decision reads
+// either.
 type BringBackState struct {
 	Cause         Cause          `json:"cause,omitempty"`
 	FirstSeen     time.Time      `json:"first_seen,omitzero"`

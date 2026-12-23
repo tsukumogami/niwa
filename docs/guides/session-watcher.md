@@ -859,8 +859,8 @@ own state word instead of a word listed here.
 | `no-work` | `leave` | the session stopped while idle, and nothing is queued for it; no line carries it yet |
 | `queue-unreadable` | `cant-tell` | the session stopped while idle, and whether anything is queued for it couldn't be read; no line carries it yet |
 | `holder-unreadable` | `cant-tell` | nothing above applies, and whether another program has the session open or is driving it couldn't be read; niwa has no way to read that yet, so every session that gets this far ends here |
-| `held-elsewhere` | `leave` | nothing above applies, and another program has the session open or is driving it |
-| `usage-limit` | `would-act` | a session stopped or stalled on a usage limit whose reset time has passed would be brought back |
+| `held-elsewhere` | `leave` | nothing above applies, and another program has the session open or is driving it; no line carries it yet |
+| `usage-limit` | `would-act` | a session stopped or stalled on a usage limit whose reset time has passed would be brought back; no line carries it as a reason yet |
 | `request-failed` | `would-act` | a session stopped or stalled on a server error would be brought back; no line carries it yet |
 | `host-restarted` | `would-act` | a session that was working when its host restarted would be brought back; no line carries it yet |
 | `idle-retired` | `would-act` | a session that stopped while idle and has work queued for it would be brought back; no line carries it yet |
@@ -906,9 +906,25 @@ Passes that find the same as before write nothing, across a restart of the
 observer too. A session that finished, or that the runner no longer lists,
 gets none.
 
-These are the causes. The first that applies is the session's, and every one
-that could be somebody's own stop comes before every one that is brought
-back, so a usage limit at the end of a transcript never hides a stop:
+The cause is the first of these that applies. Everything that could be
+somebody's own stop comes before anything that is brought back, so a usage
+limit at the end of a transcript never hides a stop:
+
+1. A `niwa stop` stands, or niwa can't tell whether it was released
+   (`stopped-on-purpose`).
+2. The stop note can't be read (`cause-unknown`).
+3. The session is listed more than once (`cause-unknown`).
+4. A niwa retask stopped it (`retask-stopped`).
+5. It has no process, and a stop by somebody can't be ruled out
+   (`cause-unknown`).
+6. The observer couldn't tell the session's class (`cause-unknown`).
+7. Its last turn is the usage-limit error (`usage-limit`, or `reset-unknown`
+   with no reset time niwa can use).
+8. Anything else (`cause-unknown`).
+
+This table says what each cause word means. Its rows aren't in the order
+they're checked: `cause-unknown` is last here and covers five of the checks
+above.
 
 <!-- cause-table:begin -->
 | Cause | Brought back | Meaning |
