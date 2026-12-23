@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,6 +29,9 @@ type SyncResult struct {
 	// refs left in the clone that stop every later fetch too. One that a later
 	// apply may settle by itself is named in Reason instead.
 	Dropped, Blocked []unreadableRef
+	// MoveTo is what the Blocked branches and detached HEADs can be moved to
+	// (moveTarget). Empty when there are none, or nothing was found.
+	MoveTo string
 }
 
 // InspectRepo gathers the sync-relevant state of a git repository.
@@ -138,6 +142,11 @@ func SyncRepo(ctx context.Context, repoDir, defaultBranch string, gone goneFromM
 		} else {
 			res.Blocked = append(res.Blocked, ref)
 		}
+	}
+	if slices.ContainsFunc(res.Blocked, func(r unreadableRef) bool {
+		return r.Ref == "HEAD" || strings.HasPrefix(r.Ref, "refs/heads/")
+	}) {
+		res.MoveTo = moveTarget(ctx, repoDir, defaultBranch)
 	}
 	return res, nil
 }

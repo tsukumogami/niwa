@@ -155,17 +155,16 @@ func TestApply_DropsAStaleRefUnderProtocolVersion0(t *testing.T) {
 	}
 }
 
-// The error says everything else was applied only when it was: not beside
-// another step's failure, which it reports too, and not when a repo's setup
-// script failed.
+// The error speaks for the blocked clones alone. Beside another failure, one
+// it's joined with or one that is only a warning, it never says the rest was
+// applied.
 func TestApply_ABlockedCloneBesideAnotherFailure(t *testing.T) {
-	const claim = "everything else was applied"
 	for name, tc := range map[string]struct {
-		fail  func(t *testing.T, f *staleRefFixture)
-		wants string // what the error says besides the blocked clone
-		claim bool
+		fail   func(t *testing.T, f *staleRefFixture)
+		wants  string // what the error says besides the blocked clone
+		warned string // what the output says
 	}{
-		"nothing else failed": {func(*testing.T, *staleRefFixture) {}, claim, true},
+		"nothing else failed": {func(*testing.T, *staleRefFixture) {}, "", ""},
 		// A directory where the trust step keeps its lock file fails that step.
 		"a setup step failed": {func(t *testing.T, f *staleRefFixture) {
 			locks, err := filepath.Glob(filepath.Join(f.c.home, ".niwa", "locks", "codex-trust-*.lock"))
@@ -178,7 +177,7 @@ func TestApply_ABlockedCloneBesideAnotherFailure(t *testing.T) {
 			if err := os.Mkdir(locks[0], 0o755); err != nil {
 				t.Fatal(err)
 			}
-		}, "delivering ", false},
+		}, "delivering ", ""},
 		"a setup script failed": {func(t *testing.T, f *staleRefFixture) {
 			dir := filepath.Join(f.used(), "scripts", "setup")
 			if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -187,7 +186,12 @@ func TestApply_ABlockedCloneBesideAnotherFailure(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "01-fail.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-		}, "", false},
+		}, "", ""},
+		"another repo's remote is unreachable": {func(t *testing.T, f *staleRefFixture) {
+			if err := os.Rename(f.sb.remotes["lib"], f.sb.remotes["lib"]+".away"); err != nil {
+				t.Fatal(err)
+			}
+		}, "", "could not fetch lib"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", "")
@@ -196,7 +200,10 @@ func TestApply_ABlockedCloneBesideAnotherFailure(t *testing.T) {
 			f.dropTopic(t)
 			f.loseMirror(t)
 			tc.fail(t, f)
-			err := f.sb.applier(f.c.home).Apply(context.Background(), f.c.cfg, f.configDir(), f.c.instanceRoot)
+			var out bytes.Buffer
+			a := f.sb.applier(f.c.home)
+			a.Reporter = NewReporterWithTTY(&out, false)
+			err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.c.instanceRoot)
 			var blocked *FetchBlockedError
 			if !errors.As(err, &blocked) {
 				t.Fatalf("Apply = %v, want a FetchBlockedError", err)
@@ -206,8 +213,83 @@ func TestApply_ABlockedCloneBesideAnotherFailure(t *testing.T) {
 					t.Errorf("the error lacks %q:\n%v", want, err)
 				}
 			}
-			if got := strings.Contains(err.Error(), claim); got != tc.claim {
-				t.Errorf("the error says %q: %v, want %v:\n%v", claim, got, tc.claim, err)
+			if !strings.Contains(out.String(), tc.warned) {
+				t.Errorf("the output lacks %q:\n%s", tc.warned, out.String())
+			}
+			if strings.Contains(err.Error(), "everything else") {
+				t.Errorf("the error speaks for the rest of the apply:\n%v", err)
+			}
+		})
+	}
+}
+
+// When the lost commit was the tip of the default branch too, niwa drops
+// origin's copy of it, and the local branch, or a detached HEAD, still blocks
+// the fetch that would make it again. What the message says to run works
+// without that ref, leaves the files alone and frees the clone.
+func TestApply_TheRemedyWorksWhenTheDefaultBranchWasLostToo(t *testing.T) {
+	for name, detach := range map[string]bool{"on the branch": false, "on a detached HEAD": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newStaleRefFixture(t)
+			used := f.used()
+			lost := f.advanceMain(t)
+			if out, err := f.apply(t); err != nil {
+				t.Fatalf("the apply that brings the commit in: %v\n%s", err, out)
+			}
+			if got := gitLine(t, used, "rev-parse", "refs/heads/main"); got != lost {
+				t.Fatalf("main = %s, want it pulled to %s", got, lost)
+			}
+			if detach {
+				mirrorGit(t, used, "checkout", "--quiet", "--detach")
+			}
+			for _, clone := range f.clones() {
+				mirrorGit(t, clone, "repack", "-a", "-d", "-l", "-q")
+			}
+			// main is force-pushed off the commit, and the remote prunes it.
+			mirrorGit(t, f.src, "reset", "--quiet", "--hard", "HEAD^")
+			mirrorGit(t, f.src, "commit", "--quiet", "--allow-empty", "-m", "instead")
+			mirrorGit(t, f.src, "push", "--quiet", "--force", "origin", "main")
+			main := gitLine(t, f.src, "rev-parse", "HEAD")
+			mirrorGit(t, f.remote, "reflog", "expire", "--expire=now", "--all")
+			mirrorGit(t, f.remote, "gc", "--quiet", "--prune=now")
+			f.loseMirror(t)
+			file := filepath.Join(used, "main.txt")
+			before, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			a := f.sb.applier(f.c.home)
+			err = a.Apply(context.Background(), f.c.cfg, f.configDir(), f.c.instanceRoot)
+			var blocked *FetchBlockedError
+			if !errors.As(err, &blocked) {
+				t.Fatalf("Apply = %v, want a FetchBlockedError", err)
+			}
+			if hasRef(used, "refs/remotes/origin/main") {
+				t.Fatal("origin/main wasn't dropped, so this shows nothing")
+			}
+			ran := 0
+			for _, line := range strings.Split(err.Error(), "\n") {
+				command, ok := strings.CutPrefix(strings.TrimSpace(line), "to clear it: ")
+				if !ok {
+					continue
+				}
+				ran++
+				if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+					t.Errorf("%s: %v\n%s", command, err, out)
+				}
+			}
+			if want := map[bool]int{false: 1, true: 2}[detach]; ran != want {
+				t.Errorf("the message has %d commands, want %d:\n%v", ran, want, err)
+			}
+			if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, before) {
+				t.Errorf("main.txt = %q (%v), want it left as it was", got, err)
+			}
+			if err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.c.instanceRoot); err != nil {
+				t.Errorf("Apply after the commands: %v", err)
+			}
+			if got := gitLine(t, used, "rev-parse", "refs/remotes/origin/main"); got != main {
+				t.Errorf("origin/main = %s, want %s", got, main)
 			}
 		})
 	}
@@ -245,9 +327,47 @@ func TestUnreadableRef_Remedy(t *testing.T) {
 		{unreadableRef{Ref: "HEAD", Dir: "/w/my app"}, "git -C '/w/my app' update-ref --no-deref HEAD refs/remotes/origin/main"},
 		{unreadableRef{Ref: "refs/heads/$(x)", Dir: "/w/app"}, "git -C /w/app update-ref 'refs/heads/$(x)' refs/remotes/origin/main"},
 	} {
-		if got := tc.ref.remedy(""); got != tc.want {
+		if got := tc.ref.remedy("refs/remotes/origin/main"); got != tc.want {
 			t.Errorf("remedy for %s = %q, want %q", tc.ref.Ref, got, tc.want)
 		}
+	}
+}
+
+// With nothing to move a branch to, the message says what to put there.
+func TestUnreadableRef_RemedyWithNothingToMoveTo(t *testing.T) {
+	got := unreadableRef{Ref: "refs/heads/x", Dir: "/w/app"}.remedy("")
+	if want := "git -C /w/app update-ref refs/heads/x COMMIT, where COMMIT is one this clone can read"; got != want {
+		t.Errorf("remedy = %q, want %q", got, want)
+	}
+}
+
+// A blocked branch is moved to origin's copy of the default branch, else to
+// what the remote has for it, else to the remote's HEAD.
+func TestMoveTarget(t *testing.T) {
+	f := newStaleRefFixture(t)
+	clone := f.used()
+	ctx := context.Background()
+	if got, want := moveTarget(ctx, clone, "main"), "refs/remotes/origin/main"; got != want {
+		t.Errorf("with a readable origin/main: %q, want %q", got, want)
+	}
+	main := f.advanceMain(t)
+	mirrorGit(t, clone, "update-ref", "--no-deref", "-d", "refs/remotes/origin/main")
+	// A branch whose name ends the same way isn't the default branch.
+	mirrorGit(t, f.src, "push", "--quiet", "origin", "topic:refs/heads/a/refs/heads/main")
+	for _, branch := range []string{"main", "no-such-branch"} {
+		if got := moveTarget(ctx, clone, branch); got != main {
+			t.Errorf("without origin's copy of %s: %q, want the remote's commit %s", branch, got, main)
+		}
+	}
+	if got := gitLine(t, clone, "cat-file", "-t", main); got != "commit" {
+		t.Errorf("the commit reads as %q in the clone, want a commit", got)
+	}
+	if hasRef(clone, "refs/remotes/origin/main") {
+		t.Error("looking for a target made origin/main again")
+	}
+	mirrorGit(t, clone, "remote", "set-url", "origin", "file://"+f.remote+".nowhere")
+	if got := moveTarget(ctx, clone, "main"); got != "" {
+		t.Errorf("with the remote unreachable: %q, want none", got)
 	}
 }
 

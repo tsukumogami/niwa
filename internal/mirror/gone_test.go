@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// goneFrom asks GoneFrom about topic's commit for the clone in a.
+// goneFrom asks GoneFrom about topic's commit for clone.
 func (f lostFixture) goneFrom(clone string) (map[string]bool, error) {
 	return GoneFrom(context.Background(), f.home, f.root, "app", clone, []string{f.topic})
 }
@@ -57,6 +57,26 @@ func TestGoneFrom_RetiredStores(t *testing.T) {
 	}
 	if gone, err := f.goneFrom(f.a); err != nil || gone[f.topic] {
 		t.Fatalf("a retired store holds the commit: gone %v, err %v; want it held", gone, err)
+	}
+
+	// Git would follow a link in a store, so the files it leads to are no
+	// evidence of what this one holds.
+	objects := filepath.Join(retired, "objects")
+	elsewhere := filepath.Join(t.TempDir(), "objects")
+	if err := os.Rename(objects, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, objects); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := f.goneFrom(f.a); err == nil {
+		t.Fatalf("a retired store whose objects are a link: gone %v, want an error", gone)
+	}
+	if err := os.Remove(objects); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(elsewhere, objects); err != nil {
+		t.Fatal(err)
 	}
 
 	idx, err := filepath.Glob(filepath.Join(retired, "objects", "pack", "*.idx"))

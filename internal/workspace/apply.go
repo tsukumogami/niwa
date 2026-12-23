@@ -1180,10 +1180,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// failure reaches the user (R20).
 	if len(result.blocked) > 0 {
 		slices.SortFunc(result.blocked, func(x, y blockedClone) int { return strings.Compare(x.Dir, y.Dir) })
-		return errors.Join(result.procedureErr, &FetchBlockedError{
-			clones:       result.blocked,
-			othersFailed: result.procedureErr != nil || len(result.setupIncomplete) > 0,
-		})
+		return errors.Join(result.procedureErr, &FetchBlockedError{clones: result.blocked})
 	}
 	return result.procedureErr
 }
@@ -4157,7 +4154,7 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 			if len(result.Blocked) > 0 {
 				blocked = &blockedClone{
 					Repo: job.cr.Repo.Name, Dir: job.targetDir,
-					DefaultBranch: job.defaultBranch, Refs: result.Blocked,
+					MoveTo: result.MoveTo, Refs: result.Blocked,
 				}
 			}
 			if result.Action == "fetch-failed" {

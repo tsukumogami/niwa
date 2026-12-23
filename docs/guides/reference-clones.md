@@ -53,28 +53,33 @@ refused it as `not our ref`, and the clone borrows from a healthy mirror none
 of whose stores, retired ones included, holds the commit. Any other answer
 keeps the ref. So does an object or pack file niwa can't read, in a store or
 in the clone: that means it can't tell, not that the commit is gone. A commit the
-remote still serves is fetched back into the clone instead. Local branches, tags, the stash, a checked-out commit and other
-remotes' refs are never changed.
+remote still serves is fetched back into the clone instead. Local branches,
+tags, the stash, a checked-out commit and other remotes' refs are never changed.
 
 A ref niwa keeps can leave the clone blocked, most often a local branch that
-sits on the lost commit itself. `niwa apply` then finishes everything else,
-the other instances of `--cascade` included, and exits non-zero:
+sits on the lost commit itself. `niwa apply` still goes on with everything
+else, the other instances of `--cascade` included, and exits non-zero:
 
 ```
-everything else was applied, but these clones get no updates until you fix them, then run niwa apply again
+these clones get no updates until you fix them, then run niwa apply again
   app in /work/myws/tools/app was not fetched:
     refs/heads/old names commit <id>, which can't be read; it isn't a remote-tracking ref of origin, so niwa leaves it to you
       to clear it: git -C /work/myws/tools/app update-ref refs/heads/old refs/remotes/origin/main
 ```
 
-When a setup step or a repo's setup script failed in the same run, the first
-line leaves out "everything else was applied, but".
+The message is about these clones only. Anything else that went wrong in the
+same run, such as another repo that couldn't be fetched, has its own warning or
+error.
 
 This holds for any clone a kept ref blocks, whether or not a lost mirror is
 the cause: a damaged clone that doesn't borrow is listed the same way.
 
 The command it gives moves a branch to the default branch's last fetched
-commit and leaves your files alone. A branch with unpushed commits of its own
+commit and leaves your files alone. When the clone has no readable copy of the
+default branch, as when its last fetched commit was lost too, the command names
+the id of the commit that branch is at on the remote, which niwa has fetched
+into the clone. If niwa can't get that either, the command says `COMMIT` where
+you put one the clone can read. A branch with unpushed commits of its own
 on top of the lost one doesn't block the fetch, and niwa doesn't mention it
 here. An `origin` ref is listed the same way when niwa can't prove its commit
 gone, with the reason: a store can't be read, or the remote can be reached but

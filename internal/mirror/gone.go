@@ -73,8 +73,12 @@ func GoneFrom(ctx context.Context, home, workspaceRoot, repoID, clone string, id
 	return gone, nil
 }
 
-// storeHolds returns which of ids store holds.
+// storeHolds returns which of ids store holds. Git would follow a link in the
+// store to files that aren't its own, so a store with one gives no answer.
 func storeHolds(ctx context.Context, store string, ids []string) ([]string, error) {
+	if !storeSafeForGit(store) {
+		return nil, errors.New("its HEAD, config, packed-refs or objects isn't a plain file or directory")
+	}
 	if err := headCommitReadable(ctx, store); err != nil {
 		return nil, err
 	}

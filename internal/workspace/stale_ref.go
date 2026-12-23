@@ -297,11 +297,44 @@ func undecidedRefNote(r unreadableRef) string {
 		r.Ref, r.Commit, r.Why)
 }
 
+// moveTarget returns what a local branch or a detached HEAD of repoDir can be
+// moved to so it stops blocking the fetch: origin's copy of the default branch
+// where the clone can read it. That copy may be stale itself, and just dropped,
+// and nothing makes it again while the fetch is blocked. Then it's the id of
+// the remote's own tip of that branch, or of its HEAD when it has no such
+// branch, fetched into the clone. It returns "" when neither can be had. No ref
+// is changed.
+func moveTarget(ctx context.Context, repoDir, defaultBranch string) string {
+	tracking := originRefs + defaultBranch
+	if gitCommand(ctx, "-C", repoDir, "cat-file", "-e", tracking+"^{commit}").Run() == nil {
+		return tracking
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteAnswerLimit)
+	defer cancel()
+	for _, name := range []string{"refs/heads/" + defaultBranch, "HEAD"} {
+		out, err := gitCommand(ctx, "-C", repoDir, "ls-remote", "--quiet", "origin", name).Output()
+		if err != nil {
+			return ""
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			// ls-remote matches the end of a name too, so the name is checked.
+			if f := strings.Fields(line); len(f) == 2 && f[1] == name {
+				if answer, _ := askRemote(ctx, repoDir, f[0]); answer == remoteServes {
+					return f[0]
+				}
+				return ""
+			}
+		}
+	}
+	return ""
+}
+
 // blockedClone is a clone that gets no updates until a person deals with the
-// refs in it.
+// refs in it. MoveTo is what its branches and detached HEADs can be moved to
+// (moveTarget).
 type blockedClone struct {
-	Repo, Dir, DefaultBranch string
-	Refs                     []unreadableRef
+	Repo, Dir, MoveTo string
+	Refs              []unreadableRef
 }
 
 // FetchBlockedError is what Apply returns, joined with a setup step's error if
@@ -309,18 +342,15 @@ type blockedClone struct {
 // apply, because a ref niwa won't drop names a commit that can't be read. A
 // remote that can't be reached, or is lost part way through the questions,
 // isn't one: that is a warning, and the next apply tries again.
+//
+// The message speaks for these clones alone. Much of what can go wrong beside
+// them is only a warning, so it can't say the rest of the apply went well.
 type FetchBlockedError struct {
 	clones []blockedClone
-	// othersFailed says a setup step or a repo's setup script failed in the
-	// same apply, so the message can't say everything else was applied.
-	othersFailed bool
 }
 
 func (e *FetchBlockedError) Error() string {
 	var b strings.Builder
-	if !e.othersFailed {
-		b.WriteString("everything else was applied, but ")
-	}
 	b.WriteString("these clones get no updates until you fix them, then run niwa apply again")
 	for _, c := range e.clones {
 		fmt.Fprintf(&b, "\n  %s in %s was not fetched:", c.Repo, c.Dir)
@@ -331,28 +361,30 @@ func (e *FetchBlockedError) Error() string {
 				clear = "to clear it, if you don't need that commit"
 			}
 			fmt.Fprintf(&b, "\n    %s names commit %s, which can't be read; %s\n      %s: %s",
-				r.Ref, r.Commit, r.Why, clear, r.remedy(c.DefaultBranch))
+				r.Ref, r.Commit, r.Why, clear, r.remedy(c.MoveTo))
 		}
 	}
 	return b.String()
 }
 
 // remedy is the command that gets r out of the way of a fetch. A branch and a
-// detached HEAD are moved rather than deleted, which leaves the files in the
-// working tree alone. Deleting refs/stash would take every stash entry with
+// detached HEAD are moved to moveTo rather than deleted, which leaves the files
+// in the working tree alone. With no moveTo, the person has to pick the commit.
+// Deleting refs/stash would take every stash entry with
 // it, so only the newest, the one the ref names, is removed.
-func (r unreadableRef) remedy(defaultBranch string) string {
-	if defaultBranch == "" {
-		defaultBranch = "main"
-	}
+func (r unreadableRef) remedy(moveTo string) string {
 	git := "git -C " + shellQuotePath(r.Dir)
+	target := shellQuotePath(moveTo)
+	if moveTo == "" {
+		target = "COMMIT, where COMMIT is one this clone can read"
+	}
 	switch {
 	case r.PruneFrom != "":
 		return "git -C " + shellQuotePath(r.PruneFrom) + " worktree prune, which forgets the worktree at " + shellQuotePath(r.Dir)
 	case r.Ref == "HEAD":
-		return git + " update-ref --no-deref HEAD " + originRefs + defaultBranch
+		return git + " update-ref --no-deref HEAD " + target
 	case strings.HasPrefix(r.Ref, "refs/heads/"):
-		return git + " update-ref " + shellQuotePath(r.Ref) + " " + originRefs + defaultBranch
+		return git + " update-ref " + shellQuotePath(r.Ref) + " " + target
 	case r.Ref == "refs/stash":
 		return git + " reflog delete --updateref --rewrite 'refs/stash@{0}', which removes the newest stash entry alone; if " +
 			git + " stash list then prints nothing, also " + git + " update-ref -d refs/stash"
