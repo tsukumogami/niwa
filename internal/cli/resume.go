@@ -78,11 +78,12 @@ a person lifts it with niwa wait clear --session.
 
 Resume refuses, before it restores or launches anything, when no record or
 more than one matches, when the session's transcript is gone or the session is
-still running, when something other than the instance occupies its path, and
-when the record fails a check: it is read as input, not trusted because niwa
-wrote it. It also refuses, without waiting, while another niwa command (a
-destroy, a reap or another resume) is acting on the instance, and names that
-command.
+still running, when another program has the session open (open-elsewhere:
+close it there, then resume again), when something other than the instance
+occupies its path, and when the record fails a check: it is read as input,
+not trusted because niwa wrote it. It also refuses, without waiting, while
+another niwa command (a destroy, a reap or another resume) is acting on the
+instance, and names that command.
 
 --json prints one niwa.resume/v1 document on a resume and one
 niwa.refusal/v1 document on a refusal. The lines about a restored instance
@@ -544,6 +545,15 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// A session its agent resumed under a new id is listed under that id, and
 	// a row under either is this session's.
 	running := resumedRunningID(rec.SessionID, instancePath, root)
+	jobID := ""
+	if m, err := workspace.ReadSessionMapping(root, rec.SessionID); err == nil {
+		jobID = m.Handle
+	}
+	for _, id := range []string{rec.SessionID, running} {
+		if sessionOpenElsewhere(rows, id, jobID) {
+			return refuse(workerRefuse(verbResume, arg, retaskOpenElsewhere, "%s", openElsewhereReason(id)))
+		}
+	}
 	for _, r := range rows {
 		if r.SessionID != rec.SessionID && r.SessionID != running {
 			continue
