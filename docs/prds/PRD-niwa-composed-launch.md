@@ -127,7 +127,8 @@ caller's variables, the shell that runs the session's commands, the program's ow
 plugin folders, and the launch request (R2). It returns a value that stands for
 the prepared instance and carries its folder and name. That value holds the
 request, the task included, in memory only, and register hands it on to compose.
-No session and no other agent process is started.
+No session is started, and no other agent process apart from asking Claude Code its
+version.
 
 **R2. The launch request takes what a person can say to `niwa dispatch` about a
 launch.** That's the task, name, purpose, skill, brief, model, permission mode,
@@ -375,7 +376,8 @@ prepare, register, compose, compose for a resume and confirm, with no authority.
 stays a trial. It lives on a branch, is tried only on throwaway sessions, never
 goes into a niwa release, and is never pointed at real work, because
 `niwa retask` and `niwa resume` could start a second copy of a session it
-registered. `niwa wake run` is a third way. The plan says so in those words, and
+registered. `niwa wake run` is a third way, and an armed session watcher and an
+authority change are two more. The plan says so in those words, and
 names what has to exist before that limit can go.
 
 **R43. Until R9 is built, the trial checks the caller's variables.** Each one must
@@ -415,10 +417,10 @@ Preparing
   (R6)
 - [ ] With cloning, the settings write, saving the instance's state and a plugin
   delivery that fails the create each made to fail, no new folder is left in the
-  workspace, and no trust entry for it. (R7)
+  workspace, and no Claude Code trust entry for it. (R7)
 - [ ] A prepared, unregistered instance survives a removal pass just inside the
   wait and is taken by one just past it. The same holds for a prepare killed
-  part of the way. (R7, R8)
+  part of the way, during cloning and after niwa's files are written. (R7, R8)
 - [ ] The setup script, git and the secret store's command record the marker's
   variable and not the program's marker. (R9)
 - [ ] A caller's home folder that differs from the process's is refused, and the

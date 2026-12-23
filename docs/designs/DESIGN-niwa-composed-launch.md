@@ -410,8 +410,13 @@ safe to overlap.
    marker and the hook order (Decision 6) are written inside the create, before any
    hook is. When the create fails, the call leaves no folder. Today's create removes
    its own folder on most failures, but keeps it when saving its state fails or when a
-   delivery outside the folder does, such as a plugin's. `PrepareInstance` then removes
-   the folder by the removal rule and withdraws the trust entry niwa wrote for it. A
+   delivery outside the folder does, such as a plugin's. An option that only
+   `PrepareInstance` sets makes the create remove the folder there too, while it still
+   holds the instance's lock: after a failed save it withdraws the Claude Code trust it
+   granted, as today, and deletes; after a failed delivery it calls
+   `workspace.DestroyInstance`, which withdraws the trust first. Nobody has been given
+   the folder, so there's nothing in it for the removal rule to protect. If the delete
+   itself fails, the error names the folder. A
    setup script that fails, or niwa's own plugin failing to install, doesn't fail the
    call, as in a dispatch: the instance is kept, with a warning.
 
@@ -622,6 +627,14 @@ id and session id both match the holder record's.
 `launch-settings.json` joins the list of niwa's own files under `.niwa`. Without that
 the removal rule would count it as somebody's work. An older niwa doesn't have the
 name and keeps such a folder once its hold is gone.
+
+A create writes the list of files it made when it ends. A prepare killed late in the
+create has none, so the rule would count niwa's own files as somebody's work and keep
+the folder for good. The pending marker therefore says that prepare wrote it, and the
+rule takes the generated files of an instance as niwa's own when its lifecycle is still
+`provisioning`, it carries that marker, the wait is over and its lock is free. The
+rule's other checks still apply, a live process and unpushed commits among them. A
+dispatch's leftovers are judged as today, and an older niwa keeps such a folder.
 
 ### Every value a dispatch works out
 
@@ -969,8 +982,9 @@ can't change the hook's command.
 unread, which is the same trust.
 
 **A second copy.** `niwa resume`, and `niwa retask` and `niwa wake run` when Claude
-Code lists the session as idle, could start a second copy of a held session. That
-limits the trial and is another design's to fix.
+Code lists the session as idle, could start a second copy of a held session. So could a
+session watcher that's armed to act and a change to the session's authority, which stop
+a session and wake it through the same function. That limits the trial and is another design's to fix.
 
 ## Consequences
 
