@@ -154,8 +154,9 @@ new launches only, and a bring-back isn't one.
 
 ## Decision Drivers
 
-- **A stop somebody made stays.** It beats every other driver here. Where
-  niwa can't tell, the session is left alone.
+- **A stop niwa can see somebody made stays.** It beats every other driver
+  here. Where niwa can't rule one out, the session is left alone. Decision 11
+  names the three stops that leave nothing to read.
 - **One owner for each thing.** Retask's core owns waking a listed session,
   the instance lock owns serialising, the scheduler owns OS timers, the
   classing owns classes. A second copy of any of these drifts.
@@ -472,9 +473,10 @@ arming would cover bring-backs, it says, before it asks for the code, what
 the two acts are, and this in plain words: a session that was cut off in the
 middle of a step may push, release, comment or call a service a second time
 when it comes back; niwa tells it to check first and can't make it. It then
-names the two stops that may not hold (Decision 11): a session that is
-already down and is then stopped from Claude's own controls may come back,
-and so may one whose process was killed. It ends with the way to keep a
+names the three stops that may not hold (Decision 11): a session that is
+already down and is then stopped from Claude's own controls may come back, so
+may one whose process was killed, and a session stopped from Claude's own
+controls at the moment niwa is acting on it may be woken again. It ends with the way to keep a
 session down, `niwa stop`, and with what that does: niwa won't bring the
 session back until somebody wakes it, though Claude or a person can still
 start it. It promises no more, because niwa controls neither. The guide's
@@ -598,7 +600,8 @@ runner's real field shapes.
 
 Resolved inline. The rule is the owner's: a session a person or a manager
 stopped is never brought back, and when niwa can't tell, it is left alone
-with the reason recorded. The watcher's class can't carry that rule. For a
+with the reason recorded. niwa can keep it for every stop that leaves
+something to read; Decision 11 names the three that don't. The watcher's class can't carry that rule. For a
 session with no process it looks at the last line of the transcript before
 it looks at how the job settled, so a session that stalled on a usage limit
 and was then stopped with the runner's own stop is classed stopped by a
@@ -1249,8 +1252,9 @@ lines already hold.
 - No new lock, counter store, launcher or installer.
 - The observer and the wake pass read the stop note and the over mark
   with the same functions, and can't both wake one session.
-- A session somebody stopped stays stopped, whichever stop they used and
-  whatever had stalled it.
+- A stop niwa can see somebody made, or can't rule out as somebody's, is never
+  undone, whatever had stalled the session. Decision 11 names the three stops
+  that leave nothing to read.
 - One `niwa stop` keeps a session down on every path niwa wakes sessions by,
   the dialog work, the wake pass and `niwa watch` included.
 - A hand-resumed session stays watched.
@@ -1260,7 +1264,9 @@ lines already hold.
 - A session `niwa stop` stopped and a coordinator then starts with a message,
   not through niwa, stays held: niwa won't bring it back or wake it until
   somebody types in it or uses `niwa retask` or `niwa resume`.
-
+- Three stops may not hold: a process killed with a signal, the runner's own
+  stop on a session already down, and the runner's own stop while the observer
+  is stopping the same session (Decision 11).
 - No host brings a session back until the holder read exists.
 - A session the runner killed by itself after a limit stays down, because
   nothing tells that kill from somebody's stop.
@@ -1282,8 +1288,8 @@ lines already hold.
 - Recording works without the holder read, so a host's record builds
   toward the accuracy check meanwhile, and shows how many sessions the
   settle rule leaves down.
-- `niwa observe arm` says, before the code, what it arms, what can repeat, which
-  stops may not hold, and that `niwa stop` is the way to keep a session down.
+- `niwa observe arm` says, before the code, what it arms, what can repeat, the
+  three stops that may not hold, and that `niwa stop` is the way to keep a session down.
 - Every fact, the over mark included, is read again under the lock before a
   stop and before a wake.
 - The `concurrency` refusal names the lock, and the command can be run

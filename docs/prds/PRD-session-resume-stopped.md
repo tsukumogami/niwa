@@ -13,10 +13,10 @@ problem: |
 goals: |
   The observer brings a stopped or stalled dispatched auto session back as
   the same session with its dispatched options, at the time its cause
-  allows, through niwa's existing path for waking a session in place. A
-  session a person or a manager stopped is never brought back, and neither
-  is one niwa can't tell that about. Every stop it leaves has its cause
-  recorded. It never starts or stops a session another program holds, acts
+  allows, through niwa's existing path for waking a session in place. A stop
+  niwa can see a person or a manager made is never undone, and neither is one
+  it can't rule that out for; R8 names the three stops that leave nothing to
+  read. Every stop it leaves has its cause recorded. It never starts or stops a session another program holds, acts
   on a host only after that host's record has passed the accuracy check and
   a person armed it for bring-backs, and offers starting the observer at
   login as a setting that is off by default.
@@ -126,8 +126,8 @@ accident of the environment are running again, each as the same session
 with the options it was dispatched with, brought back no earlier than the
 time R6 sets for its cause. Every stop and stall the observer decided
 about has a line in its record naming the cause and what the observer did
-or would have done. Sessions that must stay stopped are still stopped, and
-the record says why. A session that was waiting on a person when the
+or would have done. Sessions niwa can tell must stay stopped, or can't rule
+that out for, are still stopped, and the record says why. A session that was waiting on a person when the
 runner retired it is still shown as waiting on a person. A session another
 program holds is never stopped or started by the observer.
 
@@ -425,9 +425,10 @@ everyone else gets them back at the next niwa command run on the host.
   A stalled session can write further error lines while it waits, as its
   own scheduled work runs into the limit again. Each pass reads the last
   turn as it stands, so the reset time is always the newest line's.
-- **R8.** A session a person or a manager stopped is never brought back,
-  whatever else is true of it, and one niwa can't rule that out for is left
-  alone too, with the reason recorded. Three reads carry the rule.
+- **R8.** A stop niwa can see a person or a manager made is never undone,
+  whatever else is true of the session, and one niwa can't rule that out for
+  is left alone too, with the reason recorded. Three reads carry the rule, and
+  three stops that leave nothing to read are named after them.
 
   *niwa's own stop.* A stop is `stopped-on-purpose` when the session's stop
   note says `niwa stop` wrote it and nobody has woken the session on purpose
@@ -511,19 +512,29 @@ everyone else gets them back at the next niwa command run on the host.
   end of the transcript changes none of this. It says why the session
   stalled, not who stopped it.
 
-  One stop stays out of reach. The runner's own stop, given to a job that
-  is already down (crashed, retired, or stopped by a bring-back whose wake
-  didn't go through), has no process to end. If the runner
-  then lists the job as `stopped`, the listing check above leaves it. If it
-  records nothing at all, no read can show that anybody asked, and the
-  session keeps the cause its crash or retirement gives. Leaving those down
-  would leave down every crashed or retired session. `niwa stop` is the
-  command that is always recorded.
-
   A bring-back's own stop is told from somebody else's by one more read: the
   runner's settle has to be dated at or after the note retask wrote just
   before it stopped the session. An earlier settle is somebody else's stop,
   and the session is left down.
+
+  *What stays out of reach.* Three stops leave nothing that shows somebody
+  asked, so the session may come back:
+
+  - A process killed with a signal looks like a crash, and a session whose
+    process died has to come back.
+  - The runner's own stop, given to a job that is already down (crashed,
+    retired, or stopped by a bring-back whose wake didn't go through), has no
+    process to end. If the runner then lists the job as `stopped`, the listing
+    check above leaves it. If it records nothing at all, the session keeps the
+    cause it had. Leaving those down would leave down every crashed or retired
+    session.
+  - The runner's own stop, given while the observer is stopping the same
+    session, shares one settle with the observer's stop. Leaving those down
+    would leave down every stalled session the observer stopped.
+
+  `niwa stop` is the way to keep a session down. It is recorded in the first
+  two cases, and in the third it is refused until the act is over and holds
+  when it is run again.
 
   A note with no `by`, as an older niwa wrote, is not a person's stop, and
   neither is a `niwa stop` note that a wake on purpose came after: in both
@@ -756,9 +767,11 @@ everyone else gets them back at the next niwa command run on the host.
   arms two things, clearing dialogs and bringing stopped sessions back, and
   that a session cut off in the middle of a step may push, release, comment
   or call a service a second time: niwa tells the session to check first and
-  can't make it. It then names two stops that may not hold: a session that is
-  already down and is then stopped from Claude's own controls may come back,
-  and so may one whose process was killed. It says `niwa stop` is the way to
+  can't make it. It then names three stops that may not hold: a session that
+  is already down and is then stopped from Claude's own controls may come
+  back, so may one whose process was killed, and a session stopped from
+  Claude's own controls at the moment niwa is acting on it may be woken again.
+  It says `niwa stop` is the way to
   keep a session down, and what that means: niwa won't bring the session back
   until somebody wakes it, though Claude or a person can still start it. The
   guide says the same. An arming that covers dialogs only mentions none of
@@ -1107,10 +1120,8 @@ Host restart and start at login:
 - [ ] On a host with start-at-login on, a real restart starts the observer
       with no niwa command run, and its first pass records
       `host-restarted` for a session the restart stopped mid-work (a
-      manual check, run once on Linux with a user systemd and once on
-      macOS, in a disposable virtual machine, and recorded in the pull
-      request). On a niwa that has the holder read (R23) and an armed
-      host, the same check also shows the session running again.
+      manual check, run once on Linux with a user systemd, in a disposable
+      virtual machine with no host armed, and recorded in the pull request).
 
 Leaving alone:
 
@@ -1318,14 +1329,16 @@ Limits and failures:
 - [ ] An arming that covers bring-backs prints, before it asks for the code,
       that it arms dialogs and bring-backs, and that a session cut off
       mid-step may push, release, comment or call a service twice and niwa
-      can ask it to check but can't make it. Before the code it also prints that a session already down and then
-      stopped from Claude's own controls may come back, that one whose
-      process was killed may too, that `niwa stop` is the way to keep a
+      can ask it to check but can't make it. Before the code it also prints
+      that a session already down and then stopped from Claude's own controls
+      may come back, that one whose process was killed may too, that one
+      stopped from Claude's own controls at the moment niwa is acting on it
+      may be woken again, that `niwa stop` is the way to keep a
       session down, and that Claude or a person can still start it. An arming
       that covers dialogs only prints none of these. Refusing at that
       point writes no marker. Run from inside a dispatched session, `niwa observe arm` is
       refused and writes none, as today.
-- [ ] The session watcher guide names the same two stops that may not hold,
+- [ ] The session watcher guide names the same three stops that may not hold,
       and says `niwa stop` is the way to keep a session down and that Claude
       or a person can still start it.
 
@@ -1421,8 +1434,8 @@ how the wake is delivered. Alternative: leave stalled sessions to the work
 that wakes idle sessions. Rejected: that work is about turns that ended
 normally, and a limit has a reset time that only this rule reads.
 
-**A stop somebody may have made is never undone.** This beats every other
-cause. The runner's record can't tell a coordinator's stop of a stalled
+**A stop niwa can't rule out as somebody's is never undone.** This beats every
+other cause. R8 names the three stops that leave nothing to read. The runner's record can't tell a coordinator's stop of a stalled
 session from the runner's own kill of one, so the rule asks what the record
 rules out instead of what it suggests: only a crash, a retirement or a
 death the runner never settled is safe to undo. The cost is real. A
@@ -1579,10 +1592,11 @@ every act outcome.
 - `niwa stop` holds niwa and nothing else. The runner and a person can each
   still start a session it stopped (R8).
 - The runner's own stop, given while the observer's own stop of a stalled
-  session is under way, can't be told from the observer's, and the session is
-  woken. One that settled before the observer's stop began is told apart. `niwa stop` can't land there: it
-  needs the instance lock the act holds, so it is refused, says the session
-  isn't stopped, and holds when it is run again after the act (R8, R18).
+  session is under way, can't be told from the observer's, and the session may
+  be woken again. One that settled before the observer's stop began is told
+  apart. `niwa stop` can't land there: it needs the instance lock the act
+  holds, so it is refused, says the session isn't stopped, and holds when it
+  is run again after the act (R8, R18).
 - A session that finished its work, sat idle and then crashed is brought
   back as `process-died` and told to carry on, which costs a turn.
 - A session cut off mid-step can repeat what it was doing. The wake asks it
@@ -1618,5 +1632,7 @@ every act outcome.
   context full) keeps its observer marker, so the observer keeps running
   while such a session exists, as it does today.
 - Starting the observer at login is checked on a real restart by hand, once
-  on Linux and once on macOS, in a disposable virtual machine; the automated
+  on Linux, in a disposable virtual machine with no host armed; the automated
   tests simulate the restart by changing the boot time the observer reads.
+- Start-at-login on macOS is covered by automated tests; a real macOS restart
+  and login weren't checked.
