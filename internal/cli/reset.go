@@ -70,6 +70,10 @@ destroy --help.`,
 // else can take the lock in the gap; production does nothing.
 var resetBetweenDestroyAndCreate = func(instanceDir string) error { return nil }
 
+// reconcileConfigFunc is the config refresh reset runs before it deletes. A
+// seam so a test can change the instance while the refresh runs.
+var reconcileConfigFunc = workspace.ReconcileAndReloadConfig
+
 func runReset(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -176,7 +180,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// unreachable source, a refetch that cannot complete -- returns here with
 	// the instance still intact, rather than leaving the user with nothing
 	// where their instance was.
-	result, err = workspace.ReconcileAndReloadConfig(cmd.Context(), configPath, gh, applier.Reporter, result)
+	result, err = reconcileConfigFunc(cmd.Context(), configPath, gh, applier.Reporter, result)
 	if err != nil {
 		return err
 	}
