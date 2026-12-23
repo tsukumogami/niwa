@@ -2244,7 +2244,17 @@ A call to a function the line defines binds the call's words to the body's
 positional parameters the same way, so `f() { rm -f "$1"; }; f
 .claude/settings.json` is denied as `rm -f .claude/settings.json` is, and
 so are `"$2"`, `"$@"`, a loop with no `in` list, a `shift` and a parameter
-passed on to another function the line defines (`f() { g "$1"; }`). zsh's
+passed on to another function the line defines (`f() { g "$1"; }`). It is
+passed on the same way when that function's name is quoted or escaped, when a
+variable held the word first (`f() { local p=$1; g "$p"; }`), and through
+several functions in turn. A loop that hands each item to a function writes
+what the function does with it, so `for p in .claude/*.json; do g "$p";
+done` is a `gate-write` when `g` removes its `"$1"`, as the loop with `rm` in
+its body is. A numbered parameter past the words such a loop hands on is
+empty. As with a loop that writes its own variable, an item counts as written
+when the function writes a path built from it (`"$1/x"`); when the items are
+protected paths and the path built isn't one, write that path on the line
+instead. zsh's
 `noglob`, `nocorrect` and `-` in front of such a call run the function
 (`noglob f .claude/settings.json` is denied as `f .claude/settings.json`
 is), and under `noglob` a `*` in its words stays literal. A gap,
@@ -2263,7 +2273,11 @@ defines when neither its body nor a function it calls can assign. One the
 line defines more than once counts as assigning when any of its bodies so
 far can, as a later definition may not have run. So
 `E=.claude/settings.json; ls; rm -f "$E"` is denied, and so is `f() { local
-D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A command name is taken
+D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A body that quotes or
+escapes a command name counts as one that may do anything, so the variables
+are unknown after a call to it; a later call to a function is read both that
+way and with the name taken as written, and is refused when either reading
+is. A command name is taken
 as the program, so a function of that name inherited from the environment
 isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
 `wait` with an option or a word known only at run time (bash's `wait -p`

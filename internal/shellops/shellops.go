@@ -678,6 +678,9 @@ func (c *classifier) addWalk(first *classifier) {
 	c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
 	c.patternWords = append(first.patternWords, c.patternWords...)
 	c.refs = append(first.refs, c.refs...)
+	for name := range first.passed {
+		c.addPassed(name)
+	}
 }
 
 // runWalks is run's walks for one reading of the line. For a later reading

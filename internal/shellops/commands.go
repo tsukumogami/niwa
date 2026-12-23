@@ -2,6 +2,7 @@ package shellops
 
 import (
 	"cmp"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -320,6 +321,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		// A call in a body being walked is one that body makes, read at
 		// its own calls once the line has defined what it reaches.
 		c.addFuncCall(fn[0].val)
+		c.notePassed(fn, call.Args[1:])
 		if c.funcNames[fn[0].val] {
 			c.feedFunc(fn[0].val, sc, depth, via, in, fn[1:])
 			sc.dirKnown = false
@@ -349,8 +351,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		} else {
 			sc.breakOthers()
 		}
-		if c.sealsVars(argv, sc) {
+		if hard, quoted := c.sealsVars(argv, sc); hard {
 			sc.seal()
+		} else if quoted {
+			sc.sealQuoted()
 		}
 	} else if own := builtinTarget(argv); !allowed && len(call.Assigns) > 0 && len(own) > 0 && !c.runsProgram(own[0].val, sc) {
 		// A prefix on a function call may outlast it (POSIX leaves that
@@ -578,6 +582,9 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	if in == nil && len(args) == 0 || c.tripped {
 		return
 	}
+	if c.lent && !holdsMatch(args) {
+		return
+	}
 	body := c.funcBodies[f]
 	c.consultFunc(f, body)
 	if body == nil || c.funcFed[body] {
@@ -594,6 +601,14 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 			return
 		}
 		args = nil
+	}
+	if sc.quotedSeal && len(args) > 0 {
+		// The variables in the body hold what it assigns them when the
+		// quoted name is the function it reads as: what they lead it to
+		// write counts beside what the sealed walk finds.
+		open := c.copy(sc)
+		open.sealed, open.quotedSeal = false, false
+		c.feedFunc(f, open, depth, via, in, args)
 	}
 	key := fedMemo{body: body, key: c.fedKey(sc, in, body, args) + argsKey(args)}
 	if w := c.funcFedWith[key]; w != nil && c.stillBound(w) {
@@ -683,15 +698,8 @@ func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, v
 	// A body passing its words on to a function the line defines that
 	// writes through its own (f() { g "$1"; }) writes what g does with them.
 	unbound := false
-	for _, g := range c.passesPositional(body) {
-		if v || c.tripped {
-			break
-		}
-		if gb := c.funcBodies[g]; gb != nil {
-			v = c.positionalWrites(gb, sc, depth, via)
-		} else {
-			unbound = true
-		}
+	if !v {
+		v, unbound = c.passedWrites(sub, sc, depth, via)
 	}
 	if unbound && c.probing && !v {
 		// The walk this one probes for may hold g's body.
@@ -702,36 +710,63 @@ func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, v
 	return v
 }
 
-// passesPositional lists the functions the line defines that body calls
-// with a word naming a positional parameter, read from its text as
-// mentionsPositional reads it.
-func (c *classifier) passesPositional(body *syntax.Stmt) []string {
-	var out []string
-	syntax.Walk(body, func(n syntax.Node) bool {
-		x, ok := n.(*syntax.CallExpr)
-		if !ok {
-			return true
+// passedWrites reports whether a function of the line's that the probe sub
+// saw handed a word it stands for (notePassed) writes through its words, and
+// whether one of them has no body bound yet.
+func (c *classifier) passedWrites(sub *classifier, sc *scope, depth int, via string) (writes, unbound bool) {
+	for _, g := range slices.Sorted(maps.Keys(sub.passed)) {
+		if !c.step() {
+			return false, unbound
 		}
-		// zsh's noglob f "$1" calls f (zshPrecommandCall).
-		args := x.Args
-		for len(args) > 1 && (args[0].Lit() == "noglob" || args[0].Lit() == "nocorrect" || args[0].Lit() == "-") {
-			args = args[1:]
-		}
-		if len(args) < 2 || args[0].Lit() == "" || !slices.ContainsFunc(args[1:], wordMentionsPositional) {
-			return true
-		}
-		g := args[0].Lit()
 		// One not defined yet may be by the next call.
 		if c.passedTo == nil {
 			c.passedTo = map[string]bool{}
 		}
 		c.passedTo[g] = true
-		if c.funcNames[g] || c.lineFuncs[g] {
-			out = append(out, g)
+		if !c.funcNames[g] && !c.lineFuncs[g] {
+			continue
 		}
-		return true
-	})
-	return out
+		body := c.funcBodies[g]
+		if body == nil {
+			unbound = true
+		} else if c.positionalWrites(body, sc, depth, via) {
+			return true, unbound
+		}
+	}
+	return false, unbound
+}
+
+// passesToWriter is passedWrites for a function the line has bound by now.
+func (c *classifier) passesToWriter(sub *classifier, sc *scope, depth int, via string) bool {
+	writes, _ := c.passedWrites(sub, sc, depth, via)
+	return writes && !c.tripped
+}
+
+// lendFuncs gives the probe c the functions of the walk it probes for, as
+// they stand now, so a call in the probed text that passes on the word the
+// probe stands for runs its function's body; a call with other words finds
+// nothing the probe is after (feedFunc). A body being walked for a call
+// already isn't walked again in the probe either. What positionalWrites
+// answered is shared both ways.
+func (c *classifier) lendFuncs(from *classifier) {
+	c.lent = true
+	c.funcNames = maps.Clone(from.funcNames)
+	c.funcBodies = maps.Clone(from.funcBodies)
+	c.funcReach = maps.Clone(from.funcReach)
+	c.funcFed, c.funcFedWith = map[*syntax.Stmt]bool{}, map[fedMemo]*fedWalk{}
+	maps.Copy(c.funcFed, from.funcFed)
+	c.posWrites, c.passedTo, c.posMentions = from.posWrites, from.passedTo, from.posMentions
+}
+
+// notePassed records, in a probe, a call that passes on the word the probe
+// stands for (positionalWrites). It goes by what the walk read: the name may
+// be quoted or escaped or held in a variable, and the word may come by way
+// of one. A word whose text names a positional parameter counts too, since
+// the walk can't read every form of one ("${!#}").
+func (c *classifier) notePassed(argv []arg, words []*syntax.Word) {
+	if c.probing && (holdsMatch(argv[1:]) || slices.ContainsFunc(words, wordMentionsPositional)) {
+		c.addPassed(argv[0].val)
+	}
 }
 
 // wordMentionsPositional reports a word holding an expansion that names a
@@ -745,6 +780,18 @@ func wordMentionsPositional(w *syntax.Word) bool {
 		return !found
 	})
 	return found
+}
+
+// holdsMatch reports whether one of args holds the word a probe stands for.
+func holdsMatch(args []arg) bool {
+	return slices.ContainsFunc(args, func(a arg) bool { return strings.Contains(a.val, findMatch) })
+}
+
+func (c *classifier) addPassed(name string) {
+	if c.passed == nil {
+		c.passed = map[string]bool{}
+	}
+	c.passed[name] = true
 }
 
 // positionalExp reports an expansion that names a positional parameter or
@@ -1973,16 +2020,22 @@ var sealNames = opts(".", "source", "eval", "trap", "declare", "typeset", "local
 // sealsVars reports a command after which no variable resolves, whatever
 // the line assigns it (scope.seal): one whose name is known only at run
 // time, one of sealNames, or a call to a function the line defines whose
-// body runs one (bodySeals).
-func (c *classifier) sealsVars(argv []arg, sc *scope) bool {
+// body runs one (bodySeals). quoted reports one that would not with the
+// quoted and escaped command names in those bodies read as what they are.
+func (c *classifier) sealsVars(argv []arg, sc *scope) (hard, quoted bool) {
 	own := builtinTarget(argv)
 	if len(own) == 0 {
-		return false
+		return false, false
 	}
-	if !own[0].literal || sealNames[own[0].val] || sealNames[foldName(own[0].val)] {
-		return true
+	f := own[0].val
+	if !own[0].literal || sealNames[f] || sealNames[foldName(f)] {
+		return true, false
 	}
-	return c.funcNames[own[0].val] && c.bodySeals(own[0].val)
+	if !c.funcNames[f] || !c.bodySeals(f) {
+		return false, false
+	}
+	hard = c.funcBodies[f] == nil || c.hardSeals.names[f]
+	return hard, !hard
 }
 
 // bodySeals reports a function the line defines one of whose bodies, or a
@@ -2080,21 +2133,46 @@ func (c *classifier) noteBody(f string, body *syntax.Stmt, sc *scope) {
 	c.reach = nil
 	if first {
 		c.newBodies = append(c.newBodies, body)
-		seals, calls := c.textSeals(body)
-		for _, g := range calls {
-			c.seals.addCall(body, g)
-			seals = seals || c.seals.names[g]
-		}
-		if seals {
-			c.markBody(&c.seals, body)
-		}
+		c.noteSeals(&c.seals, body, bareName)
+		c.noteSeals(&c.hardSeals, body, quotedName)
 	}
-	if c.seals.bodies[body] {
-		c.markName(&c.seals, f)
+	for _, m := range []*bodyMarks{&c.seals, &c.hardSeals} {
+		if m.bodies[body] {
+			c.markName(m, f)
+		}
 	}
 	if len(c.drops.callers[f]) > 0 && !c.oneBodyKeeps(body, sc) {
 		c.markName(&c.drops, f)
 	}
+}
+
+// noteSeals marks body in m when its text, its command words read by name,
+// or a function it calls seals (textSeals).
+func (c *classifier) noteSeals(m *bodyMarks, body *syntax.Stmt, name func(*syntax.Word) (string, bool)) {
+	seals, calls := c.textSeals(body, name)
+	for _, g := range calls {
+		m.addCall(body, g)
+		seals = seals || m.names[g]
+	}
+	if seals {
+		c.markBody(m, body)
+	}
+}
+
+// bareName is a command word that is one plain literal, and quotedName one
+// that is literal once its quotes and escapes are read as the shell reads
+// them.
+func bareName(w *syntax.Word) (string, bool) {
+	v := w.Lit()
+	return v, v != "" && !strings.Contains(v, `\`)
+}
+
+func quotedName(w *syntax.Word) (string, bool) {
+	if v, ok := bareName(w); ok {
+		return v, true
+	}
+	r := readWord(w)
+	return r.text, r.fixed && !r.home && r.text != ""
 }
 
 // runsByItself drops the variables for a definition whose body runs with no
@@ -2135,10 +2213,10 @@ func isTrapFunc(name string) bool { return strings.HasPrefix(name, "TRAP") }
 
 // textSeals reports a body whose own text runs a command sealsVars names,
 // makes a nameref or defines a trap's function (isTrapFunc), and, when it
-// doesn't, the names it calls or defines (noted). A command word that isn't
-// one plain literal (quoted, escaped, expanded) may be any command, so it
-// seals. A command in the background does none of this to the caller.
-func (c *classifier) textSeals(body *syntax.Stmt) (seals bool, calls []string) {
+// doesn't, the names it calls or defines (noted). A command word that name
+// doesn't read as literal may be any command, so it seals. A command in the
+// background does none of this to the caller.
+func (c *classifier) textSeals(body *syntax.Stmt, name func(*syntax.Word) (string, bool)) (seals bool, calls []string) {
 	called := map[string]bool{}
 	syntax.Walk(body, func(n syntax.Node) bool {
 		if seals {
@@ -2152,8 +2230,8 @@ func (c *classifier) textSeals(body *syntax.Stmt) (seals bool, calls []string) {
 		case *syntax.CallExpr:
 			var argv []arg
 			for _, w := range x.Args {
-				v := w.Lit()
-				argv = append(argv, arg{val: v, literal: v != "" && !strings.Contains(v, `\`)})
+				v, ok := name(w)
+				argv = append(argv, arg{val: v, literal: ok})
 			}
 			own := builtinTarget(argv)
 			if len(own) == 0 {

@@ -283,22 +283,29 @@ type classifier struct {
 	// holds oneBodyKeeps' answers and keptOf how many of a name's bodies
 	// bodyKeeps has read. namedIn holds the bodies whose text holds each
 	// name, newBodies those not in it yet, and reach reachOf's answers.
-	lineFuncs    map[string]bool
-	bound        map[execEdge]bool
-	bodiesOf     map[string][]*syntax.Stmt
-	namesOf      map[*syntax.Stmt][]string
-	seals, drops bodyMarks
-	keepBodies   map[*syntax.Stmt]bool
-	keptOf       map[string]int
-	namedIn      map[string][]*syntax.Stmt
-	newBodies    []*syntax.Stmt
-	reach        map[string]*bodyMarks
+	lineFuncs map[string]bool
+	bound     map[execEdge]bool
+	bodiesOf  map[string][]*syntax.Stmt
+	namesOf   map[*syntax.Stmt][]string
+	// hardSeals is seals with a quoted or escaped command name read as the
+	// name it is.
+	seals, hardSeals, drops bodyMarks
+	keepBodies              map[*syntax.Stmt]bool
+	keptOf                  map[string]int
+	namedIn                 map[string][]*syntax.Stmt
+	newBodies               []*syntax.Stmt
+	reach                   map[string]*bodyMarks
 
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]*fedWalk
 	fedStack    []*fedWalk
 	posWrites   map[fedMemo]bool
 	passedTo    map[string]bool
+	// passed holds the names a probe saw called with the word it stands for
+	// (notePassed), and lent marks a probe that runs the line's functions on
+	// it (lendFuncs).
+	passed map[string]bool
+	lent   bool
 	// swept holds, for each statement swept in a function body or a loop
 	// (repeats above 0), the nodes in its own words the sweep acts on,
 	// shared with every probe. Other statements are seldom walked twice, so
@@ -747,6 +754,10 @@ type scope struct {
 	// assignment lands (sealsVars): eval, source, a trap, a nameref. No
 	// $NAME but a positional parameter resolves any more.
 	sealed bool
+	// quotedSeal: every command that sealed the scope is a call to a
+	// function that only names a command in quotes or with an escape
+	// (textSeals), so feedFunc also reads a call after it unsealed.
+	quotedSeal bool
 	// drops counts the times the variables were dropped (breakVars,
 	// breakOthers), so a loop knows whether its body dropped them when the
 	// scope was already broken before it (forgetChanges).
@@ -1141,6 +1152,7 @@ func (s *scope) remoteScope() *scope {
 		vars:          map[string]string{},
 		broken:        s.broken,
 		sealed:        s.sealed,
+		quotedSeal:    s.quotedSeal,
 		aliases:       map[string]*alias{},
 		dir:           s.dir,
 		tags:          s.tags,
@@ -1193,13 +1205,14 @@ func (s *scope) clone() *scope {
 		varsShared: true,
 		meter:      s.meter,
 
-		broken:   s.broken,
-		sealed:   s.sealed,
-		drops:    s.drops,
-		aliases:  make(map[string]*alias, len(s.aliases)),
-		dir:      s.dir,
-		dirKnown: s.dirKnown,
-		homeAt:   s.homeAt,
+		broken:     s.broken,
+		sealed:     s.sealed,
+		quotedSeal: s.quotedSeal,
+		drops:      s.drops,
+		aliases:    make(map[string]*alias, len(s.aliases)),
+		dir:        s.dir,
+		dirKnown:   s.dirKnown,
+		homeAt:     s.homeAt,
 		// Tags are shared, not copied: a tag a subshell or a prefixed
 		// command creates still names a tag for a later push, and a
 		// wider tag set only reads more pushes as tag pushes.
@@ -1310,7 +1323,24 @@ func (s *scope) addPositional(after *scope) {
 // another (sealsVars). From then on no $NAME but a positional parameter
 // resolves, whatever the line assigns it.
 func (s *scope) seal() {
+	s.broken, s.sealed, s.quotedSeal = true, true, false
+}
+
+// sealQuoted is seal for a call that only a quoted or escaped command name
+// makes one (quotedSeal).
+func (s *scope) sealQuoted() {
+	s.quotedSeal = s.quotedSeal || !s.sealed
 	s.broken, s.sealed = true, true
+}
+
+// sealAs seals s as after is sealed.
+func (s *scope) sealAs(after *scope) {
+	switch {
+	case after.quotedSeal:
+		s.sealQuoted()
+	case after.sealed:
+		s.seal()
+	}
 }
 
 // readLost notes a read of a positional parameter the walker can't place in
@@ -2346,25 +2376,55 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		return
 	}
 	name := wi.Name.Value
-	sub := c.probeMatch(func(sub *classifier) {
+	body := func(sub *classifier) {
 		bsc := sub.copy(sc)
 		bsc.setVar(name, findMatch)
 		// Held as a name read fills is, so it stands for the match in a
 		// scope an earlier call broke too.
 		sub.probeRead[name] = bsc
 		sub.walkStmts(cmd.Do, bsc, depth, via)
-	})
+	}
+	held := func(it arg) bool { return strings.Contains(it.val, findMatch) }
+	if c.lent && slices.ContainsFunc(items, held) && !slices.ContainsFunc(items, func(it arg) bool { return held(it) && it.val != findMatch }) {
+		// The variable stands for the word this probe follows, and no other
+		// item does: the body is walked here, where a function already
+		// followed isn't walked again. A probe for each loop would double
+		// the walks at every function on the way.
+		outer := c.probeRead[name]
+		body(c)
+		c.probeRead[name] = outer
+		return
+	}
+	sub := c.probeMatch(body)
+	fills := func(it arg) bool { return it.literal || it.glob }
+	if (lost || slices.ContainsFunc(items, fills)) && c.passesToWriter(sub, sc, depth, via) && c.charge(len(c.funcNames)) {
+		// for p in ...; do g "$p"; done writes what g does with each item:
+		// a second probe follows the line's functions, as the first runs
+		// none of them.
+		called := c.probeMatch(func(sub *classifier) {
+			sub.lendFuncs(c)
+			body(sub)
+		})
+		sub.writes = append(sub.writes, called.writes...)
+		sub.cmds = append(sub.cmds, called.cmds...)
+	}
 	if c.probing {
 		// A probe around this one fills in the words an item holding the
 		// match may be (unplacedWrites), so it gets the body's globs of the
 		// variable with that item in its place: rm "$f"/*.
-		var held []arg
+		var with []arg
 		for _, it := range items {
-			if strings.Contains(it.val, findMatch) {
-				held = append(held, it)
+			if held(it) {
+				with = append(with, it)
 			}
 		}
-		c.fillGlobs(sub.cmds, held)
+		c.fillGlobs(sub.cmds, with)
+		if len(with) > 0 {
+			// for p; do g "$p"; done passes the probe's word on to g.
+			for g := range sub.passed {
+				c.addPassed(g)
+			}
+		}
 	}
 	writes := sub.matchInputs()
 	if lost && (writes.any() || slices.ContainsFunc(sub.cmds, globsMatch)) {
@@ -2372,7 +2432,7 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	}
 	c.addInputs(writes, func() {
 		for _, it := range items {
-			if it.literal || it.glob {
+			if fills(it) {
 				c.addWrite(it.val, sc, via)
 			}
 		}
@@ -2481,9 +2541,7 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.broken {
 		dst.broken = true
 	}
-	if after.sealed {
-		dst.seal()
-	}
+	dst.sealAs(after)
 	lose := after.posFrom != entry.posFrom || !slices.Equal(after.posMay, entry.posMay)
 	for name := range after.written {
 		lose = lose || isPositionalVar(name)
@@ -2583,7 +2641,7 @@ func (c *classifier) itemsText(wi *syntax.WordIter, sc *scope) string {
 func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.resetVars(map[string]string{})
-	n.broken, n.sealed = false, false
+	n.broken, n.sealed, n.quotedSeal = false, false, false
 	n.apart = true
 	// A call binds the body's own positional parameters, so the words a
 	// set before the definition may have bound aren't what the body reads.
@@ -2657,9 +2715,7 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 				sc.breakOthers()
 			}
 		}
-		if last.sealed {
-			sc.seal()
-		}
+		sc.sealAs(last)
 		// What the last stage assigns holds after it in zsh and not in bash.
 		sc.unsettle(names)
 		c.pipeOutOf, c.pipeOut = b, mine
@@ -4829,6 +4885,9 @@ func isParamName(v string) bool {
 func (c *classifier) probeName(name string, sc *scope) (string, bool) {
 	v, ok := sc.lookup(name)
 	switch {
+	case c.lent && !ok && pastCount(name, sc):
+		// A word the call didn't pass is empty.
+		return "", false
 	case c.probeRead[name] != nil, !ok && positionalName(name):
 		return findMatch, true
 	case ok && strings.Contains(v, findMatch):
@@ -4851,6 +4910,15 @@ func lostPositional(sc *scope, name string) bool {
 		return err != nil || n >= sc.posFrom
 	}
 	return false
+}
+
+// pastCount reports a numbered positional parameter past the last one sc
+// holds, where it knows how many that is.
+func pastCount(name string, sc *scope) bool {
+	v, known := sc.lookup("#")
+	count, err := strconv.Atoi(v)
+	n, nerr := strconv.Atoi(name)
+	return known && err == nil && nerr == nil && n > count
 }
 
 // positionalName reports $1, $2, ..., $@ and $*.
