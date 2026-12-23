@@ -221,6 +221,13 @@ and test stubs under the promise; the launch record type exposes the caller
 key; and the move out of the command package is still needed for the command
 and the library to share code.
 
+**Exported structs as the documents themselves**, so each field is written
+once: rejected because the documents are the commands' contract, with their
+own member names, omitted-when-empty rules and nested internal types. If the
+exported struct were what gets encoded, every field niwa adds for a caller
+would change a command's output, and every member a command gains would
+become an exported name on the day it lands.
+
 **One package only, format readers included**: the same design with the
 three readers in the root package. Rejected narrowly: the readers have a
 different audience (a program that reads one file) and a much smaller import
@@ -265,7 +272,12 @@ The outside program lives at `compat/consumer/`, a nested module with its
 own `go.mod`. A nested module is left out of the root module's builds and of
 the module zip a caller downloads.
 
-`compat/check` is a Go test package that does both comparisons.
+`compat/check` is a small command (`go run ./compat/check <name>`), not a Go
+test, so the existing test jobs, which check out one commit with no tags and
+run `go test ./...`, never start it. Only the new workflow runs it, with
+full history. Its pieces are ordinary packages with unit tests that build
+throwaway git repositories. Its `compatibility` subcommand does both
+comparisons.
 
 *Build.* It extracts `compat/consumer` from the last release tag with
 `git archive` into a temporary directory. It serves the checkout to that copy
@@ -273,7 +285,8 @@ as a module version from a throwaway file-system module proxy: a zip of the
 root module's tracked files, built with the standard library. So no
 `replace` directive is involved, and what the consumer sees is what a release
 would publish. It then runs `go build ./...` and `go vet ./...` for each
-release platform with `CGO_ENABLED=0`. The working tree's consumer is built
+release platform with `CGO_ENABLED=0` and a module cache of its own, so the
+unverified copy of niwa it serves never lands in a shared cache. The working tree's consumer is built
 the same way as a separate assertion that the current program compiles; it
 plays no part in the comparison.
 
@@ -290,8 +303,9 @@ new type and a new field in a struct all pass with nothing declared. A
 changed signature or field type removes the old line, a method added to an
 interface changes that interface's line, and a name dropped from one
 platform is missing from that platform's listing. The covered packages are
-the two lines of `compat/covered.txt`, and the check refuses an entry under
-`test/`.
+the two lines of `compat/covered.txt`. The check refuses an entry under
+`test/`, and it reads the list at the last release tag too: a package
+listed there and missing now counts as a break of every name it had.
 
 A failure prints `<import path>.<Name>` for each break (with `.Field` or
 `.Method` where that is what broke) and says the change breaks niwa's
@@ -377,7 +391,8 @@ The session mapping gains a `schema` member with the value
 defined, marked `read`, and read as before. For a version marked `read`,
 `formats/<format>/samples/v<N>/` holds committed sample files.
 
-`internal/formatcheck` is the check, a Go test package. It runs the writers
+`internal/formatcheck` holds the part of the check that needs no history,
+as Go tests the existing jobs run. It runs the writers
 niwa's commands call against a temporary workspace through a table of
 scenarios and collects every file in a published format. It fails, naming
 the format and version, on a file stating a version the index doesn't list.
@@ -386,11 +401,12 @@ incompatible change to a published version, naming the member, on an
 unlisted member, a missing required member, a wrong type or a value outside
 an enumeration. It fails when a member or enumeration value of a written
 definition appears in no produced file, when a written version was never
-produced, and when a produced file states a version marked `read`. It
-compares every definition with the bytes at the same path in the last
-release tag and fails on a difference or a deletion. Last, it passes every
+produced, and when a produced file states a version marked `read`. It passes every
 produced file and every sample through the `formats` reader, requires the
-contents outcome, and compares each member's value with the file's.
+contents outcome, and compares each member's value with the file's. The one
+part that needs history is `compat/check formats-frozen`: it compares every
+definition, and every index entry apart from its status, with the bytes at
+the last release tag and fails on a difference or a deletion.
 
 Where a niwa command meets a later version of the mapping or the lineage
 entry, it follows the rule the session-state file has today: leave the file
@@ -438,16 +454,22 @@ Key assumptions:
 - None of the four answers reaches code that uses the niwa binary's path.
   The consumer's dependency test would catch a change that pulls one in.
 
-#### Chosen: explicit arguments, process state read only by the lock and the standing, and test hooks the command binary switches on
+#### Chosen: explicit arguments, no parameter for the lock's file or the standing's sources, and test hooks the command binary switches on
 
 Every call takes the workspace root or an instance path as an argument;
-nothing comes from the current directory. Warnings the command prints to
+nothing comes from the current directory. The reads take a
+`context.Context` and stop when it ends; the command keeps its own
+two-second limit on the authority check by passing a context with that
+deadline. Warnings the command prints to
 standard error are returned as a `Warnings` field of the result. A source
 test holds that the two exported packages and the engines reference no
 `os.Stdout`, `os.Stderr` or `os.Exit`.
 
 The lock and the standing read the environment and the home directory
-through the functions the commands use and take no parameter for either. The
+through the functions the commands use and take no parameter for either. So
+the lock file is the one a niwa command run in the same environment would
+use, `$HOME` included: a host started with another `HOME` gets the lock a
+niwa command started that way would get. The
 verdict read keeps reading what the command's read reads, the forge token
 variables included, and the documentation lists them. No call needs the niwa
 binary's path, so no parameter for it exists.
@@ -510,21 +532,22 @@ Key assumptions:
 
 #### Chosen: one helper, a committed list, and a first-release condition read from the tag's tree
 
-`internal/checkrun` has `DidNotRun(t, check, condition)`, where the
+`internal/checkrun` has `DidNotRun(t, check, condition)` for tests and
+`Report(check, condition)` for the `compat/check` command, where the
 condition is one of five constants: `no-earlier-release`,
 `release-unfetchable`, `tool-missing`, `no-pty`, `no-instance-lock`. It
 prints `<check>: did not run: <condition>`. With `CI` set and the pair
-absent from `compat/did-not-run.txt`, it fails the test; otherwise it marks
-the test skipped. The tests this feature adds never call `t.Skip`
+absent from `compat/did-not-run.txt`, it fails the test (or exits non-zero); otherwise it marks
+the test skipped (or exits zero). The tests this feature adds never call `t.Skip`
 themselves, and a source test over their packages fails on one. No workflow
 step for these checks has an `if:`.
 
-`no-earlier-release` is raised only when the last release tag exists and its
-tree lacks `compat/consumer/go.mod` (for the compatibility check) or
-`formats/index.json` (for the format check's comparison with the last
-release). The list declares exactly those two pairs. Once a release's tree
-holds the files the condition can't arise, so the declaration is inert with
-no edit. A checkout with no tags raises `release-unfetchable`, which nothing
+`no-earlier-release` is raised only when no release tag among the commit's
+ancestors has `compat/consumer/go.mod` (for the compatibility check) or
+`formats/index.json` (for the frozen-definition comparison) in its tree. The
+list declares exactly those two pairs. Once one release's tree holds the
+file the condition can't arise again, so the declaration is inert with no
+edit; a later release tag that lacks the file is a plain failure. A checkout with no tags raises `release-unfetchable`, which nothing
 declares, so the CI job has to fetch tags.
 
 #### Alternatives Considered
@@ -545,9 +568,9 @@ other on a guess.
 
 ### Summary
 
-niwa gains two importable packages. The root package `niwa` answers the
-sessions listing, launch records, the removal verdict and a session's
-authority, takes the instance lock, and places its caller. The `formats`
+niwa gains two importable packages. The root package `niwa` has six calls: the
+sessions listing, launch records, the removal verdict, a session's
+authority, the instance lock, and the caller's standing. The `formats`
 package reads the three published file formats and holds their definitions.
 The compatibility promise covers those two import paths by name while the
 module stays at version 0; everything under `internal/` and `test/` is
@@ -570,7 +593,8 @@ break unless `compat/breaking.txt` names it in a line added since that
 release. The format check has niwa's own writers produce the three files,
 validates them against JSON Schema definitions in `formats/`, compares the
 definitions with the last release's bytes, and puts every version through
-the reader. Both report "did not run" through one helper that fails in CI
+the reader. The history-dependent halves run from one command in the new workflow;
+the rest are ordinary tests. All report "did not run" through one helper that fails in CI
 unless the case is declared, and both join the checks a release commit needs
 green. A job ahead of the tag refuses a release whose draft notes omit a
 declared break or a rise in the Go version.
@@ -635,12 +659,14 @@ same engines. Neither imports the other.
 - `internal/removalpass`: the whole removal pass, unsplit, with the verdict
   document's types and its encoder. Its scope gains an optional held lock.
   The pass's warnings go to a writer: the command's standard error for the
-  command, a buffer for the library. The niwa version the pass stamps is
-  read from niwa's own module entry in the build information when niwa isn't
-  the main module.
+  command, a buffer for the library. The niwa version the pass stamps comes
+  from one function in `internal/enginebase`: the command's build version
+  when niwa is the main module, and niwa's own module entry in the build
+  information otherwise, written in the same form, so a host built against
+  a release stamps what that release's binary stamps.
 - `internal/formatparse`: the strict parsers for session-state and mapping
   bytes, lifted from `internal/workspace`, which calls them from its own
-  readers.
+  readers. The lineage entry already has its parser in `internal/lineage`.
 
 `internal/cli` keeps every cobra command, flag handling, the registry read,
 refusal documents, exit statuses and the watchdog wrapper.
@@ -657,8 +683,9 @@ refusal documents, exit statuses and the watchdog wrapper.
 - `internal/checkrun`: the did-not-run helper.
 - `internal/apisurface`: the feature listing.
 - `internal/formatdef`: the reader and validator for the JSON Schema subset.
-- `internal/formatcheck`: the format check.
-- `compat/check`: the compatibility check, with `compat/covered.txt`,
+- `internal/formatcheck`: the format check's tests that need no history.
+- `compat/check`: the command with the `compatibility` and
+  `formats-frozen` subcommands, with `compat/covered.txt`,
   `compat/breaking.txt` and `compat/did-not-run.txt`.
 - `compat/consumer`: the outside program, with `modules.txt`, the list of
   modules its build may compile packages from.
@@ -672,7 +699,7 @@ refusal documents, exit statuses and the watchdog wrapper.
 The root package:
 
 ```go
-func ListSessions(workspaceRoot string) (*SessionList, error)
+func ListSessions(ctx context.Context, workspaceRoot string) (*SessionList, error)
 func (l *SessionList) WriteJSON(w io.Writer) error
 type SessionList struct {
     Workspaces []ListedWorkspace
@@ -681,7 +708,7 @@ type SessionList struct {
     // unexported: the document `niwa sessions --json` prints
 }
 
-func ReadLaunchRecords(workspaceRoot string) (*LaunchRecords, error)
+func ReadLaunchRecords(ctx context.Context, workspaceRoot string) (*LaunchRecords, error)
 type LaunchRecords struct {
     Records []LaunchRecord
     Unread  []UnreadRecord
@@ -704,9 +731,16 @@ type Verdict struct {
 }
 type Reason struct{ Check, Answer, Evidence string } // fields may be added
 
-func SessionAuthority(workspaceRoot, sessionID string,
+func SessionAuthority(ctx context.Context, instanceDir, sessionID string,
     opts AuthorityOptions) (*Authority, error)
 func (a *Authority) WriteJSON(w io.Writer) error
+type AuthorityOptions struct{ Points []string } // the command's --point values
+type Authority struct {
+    State, Reason, DispatchID, Level string
+    Grant  []Grant
+    Points []PointAnswer
+    // unexported: the document `niwa authority check --json` prints
+}
 
 func LockInstance(instancePath, holderName string) (*InstanceLock, error)
 func (l *InstanceLock) Release()
@@ -726,10 +760,21 @@ type Error struct {
 }
 ```
 
+`SessionAuthority` takes what the command takes: a directory in the instance
+to check the session against (the command's `-C`), the session id, and the
+decision points to answer. A session id that isn't a lowercase UUID, or an
+instance name the existing validator refuses, is refused before either is
+used in a path. The types not spelled out above (`ListedWorkspace`,
+`Session`, `Grant`, `PointAnswer`, `StandingKind`, and the three format
+structs) are plain structs of strings, numbers, booleans, times and slices
+of the same, one field per member of the document or definition they
+project.
+
 `LaunchRecord` has no field for the launch environment or settings, so the
-caller key can't be returned. `LockInstance` has four outcomes: a lock; a
-`*LockHeldError` with the holder line; `ErrLockUnsupported`; any other
-error. It sits on `filelock.TryFileLock` directly, because the command's own
+caller key can't be returned. An `UnreadRecord`'s reason is one of a fixed
+set of words, never text from the file. `LockInstance` has four outcomes: a lock; a
+`*LockHeldError` with the holder line, cut to 256 bytes with control
+characters replaced; `ErrLockUnsupported`; any other error. It sits on `filelock.TryFileLock` directly, because the command's own
 helper turns an unsupported platform into a silent success. `RemovalVerdict`
 checks a passed lock for the same canonical instance path and for not being
 released before any read runs, returns an error otherwise, and holds the
@@ -748,7 +793,8 @@ type UnreadableError struct{ Format, Reason string }
 Each reader has three outcomes: the contents, with every member the version's
 definition lists as a field; a `*LaterVersionError`; an `*UnreadableError`.
 A member the definition doesn't list is ignored. A missing required member,
-a wrong type or a value outside a closed set is unreadable.
+a wrong type or a value outside a closed set is unreadable, and so is a
+path that isn't a regular file or a file larger than one mebibyte.
 
 The index, `formats/index.json`:
 
@@ -791,9 +837,10 @@ file at a time; a file that doesn't parse, or whose schema is later than the
 reader knows, goes to `Unread` with its reason and doesn't fail the call.
 
 *The compatibility check on a pull request.* The workflow checks out with
-full history and tags. `compat/check` resolves the last release tag. If the
-tag's tree has no consumer, it reports `no-earlier-release` through the
-helper and builds only the working tree's consumer. Otherwise it builds the
+full history and tags. `compat/check compatibility` resolves the last release tag. If no
+release among the commit's ancestors holds a consumer, it reports
+`no-earlier-release` through the helper and builds only the working tree's
+consumer. Otherwise it builds the
 tagged consumer against the checkout, produces both feature listings per
 platform, subtracts the ledger's live lines, and fails naming what is left.
 
@@ -806,17 +853,20 @@ and the two library checks green on the release commit, dispatching
 
 ## Implementation Approach
 
-### Phase 1: Did-not-run helper and the fixture workspace
+### Phase 1: Did-not-run helper, the new workflow and the fixture workspace
 
-`internal/checkrun` with its tests, `compat/did-not-run.txt`, and a test
-fixture that builds the workspace the equality tests share: a running and a
-stopped dispatched session in separate instances, one niwa keeps and one it
-would remove, with a command configured for the verdict read. Record the
-three commands' output on that fixture as the before-state the later phases
-are compared with.
+`internal/checkrun` with its tests, `compat/did-not-run.txt`, and the
+`compat/check` command with last-release resolution and no subcommand that
+does work yet. `library-checks.yml`, checking out full history and tags and
+running the command, lands here so every later phase has a place to run.
+A test fixture builds the workspace the equality tests share: a running and
+a stopped dispatched session in separate instances, one niwa keeps and one
+it would remove, with a command configured for the verdict read. The three
+commands' output on that fixture is recorded as the before-state the later
+phases are compared with.
 
 Deliverables:
-- `internal/checkrun/`
+- `internal/checkrun/`, `compat/check/`, `.github/workflows/library-checks.yml`
 - the fixture builder and the recorded command outputs
 
 ### Phase 2: Move the engines out of the command package
@@ -843,28 +893,31 @@ dispatched session, and under the functional build tag.
 Deliverables:
 - root package files and tests
 
-### Phase 4: Published formats
+### Phase 4: The compatibility check and the release gate
 
-`internal/formatparse`, the `formats` readers, the mapping's `schema` member
-and its frozen-reader test, the later-version rule for the mapping and the
-lineage entry in the commands, `internal/formatdef`, the definitions, the
-index, the samples, and `internal/formatcheck` with its scenario table.
-
-Deliverables:
-- `formats/` (readers, definitions, index, samples)
-- `internal/formatparse/`, `internal/formatdef/`, `internal/formatcheck/`
-
-### Phase 5: The compatibility check and the pipeline
-
-`compat/consumer`, `internal/apisurface`, `compat/check`, the ledger and the
-covered list. `library-checks.yml` with its two jobs, their lines in the
-required-checks list, `scripts/check-release-notes.sh`, its test, and the
-notes job in `prepare-release.yml`. Tests that inject each kind of break,
-each compatible change, a declared break, and each did-not-run condition.
+`compat/consumer`, `internal/apisurface`, the `compatibility` subcommand,
+the ledger and the covered list (the root package only, at this point). The
+workflow's job lines join the required-checks list.
+`scripts/check-release-notes.sh`, its test, and the notes job in
+`prepare-release.yml`. Tests that inject each kind of break, each compatible
+change (an added struct field among them), a declared break, and each
+did-not-run condition.
 
 Deliverables:
 - `compat/`, `internal/apisurface/`
 - workflow and script changes
+
+### Phase 5: Published formats
+
+`internal/formatparse`, the `formats` readers, the mapping's `schema` member
+and its frozen-reader test, the later-version rule for the mapping and the
+lineage entry in the commands, `internal/formatdef`, the definitions, the
+index, the samples, `internal/formatcheck` with its scenario table, and the
+`formats-frozen` subcommand. `formats` joins the covered list.
+
+Deliverables:
+- `formats/` (readers, definitions, index, samples)
+- `internal/formatparse/`, `internal/formatdef/`, `internal/formatcheck/`
 
 ### Phase 6: Documentation
 
@@ -892,7 +945,9 @@ no interface a caller could implement to feed the placement. The functional
 test hooks, which can stop the ancestor walk or fake a terminal, are inert
 unless switched on by a file in the command package that a host can't link;
 a test builds the consumer with the `niwa_functional` tag and the hook
-variables set and requires the same answers. Residual: the standing is as
+variables set and requires the same answers. The standing is advisory in the
+way the commands' own placement is: a host must not treat `person` as proof
+that a person is present, and the documentation says so. Residual: the standing is as
 strong as the commands' own. A process that an agent starts through
 something that detaches it from the agent's process tree and strips its
 environment reads the way it does when it runs a niwa command. This design
@@ -906,8 +961,14 @@ directly, so the library grants nothing new. What it must not do is mislead:
 the holder name is refused when it begins with `niwa`, is empty, is longer
 than 64 bytes or holds a control character, so a refusal message can't be
 made to look like a niwa command or carry terminal escapes, and the process
-id in the holder line is written by the library. The lock file's path comes
-from the account's home and the canonical instance path only. The lock is
+id in the holder line is written by the library. The holder line read back from another holder's file is cut to 256 bytes
+and has control characters replaced before it is returned. The lock file's
+path comes from the home directory, resolved as the commands resolve it
+(from `$HOME`), and the canonical instance path. A host started with a
+different `HOME` therefore takes a lock no niwa command in the normal
+environment contends for, exactly as a niwa command started that way
+would; exclusion holds between processes that agree on `HOME`, and the
+documentation states it. The lock is
 released by the kernel when the process ends.
 
 **The verdict runs things.** Asking the verdict runs git and the other
@@ -917,7 +978,8 @@ variables included. A host that asks the verdict for a workspace it doesn't
 trust is running that workspace's configured commands, exactly as a person
 running `niwa reap --verdict-only` there would be. The library adds no path
 that skips a check the command makes before running them, because it calls
-the same pass. The documentation states what the call runs and reads, so a
+the same pass, and the pass's git calls keep the hardening they have today
+(repository hooks and the file-system monitor disabled). The documentation states what the call runs and reads, so a
 host's author can decide where to call it. The pass may make a scratch
 directory under the home directory and remove a mark, as the command does.
 The other reads write nothing, and a test holds that by comparing the
@@ -935,8 +997,12 @@ and the guide for home paths, the running account's name, and ids outside
 the fixtures' fixed list.
 
 **Untrusted files.** The readers parse files a workspace holds, which
-another program may have written. Each reader returns the unreadable outcome
-on anything that doesn't parse or doesn't match, and never panics; fuzz
+another program may have written. Each reader refuses a path that isn't a regular file or is larger than one
+mebibyte, returns the unreadable outcome on anything that doesn't parse or
+doesn't match, and never panics. Session ids and instance names are
+validated before they are used in a path. Reasons for unread records are
+fixed words, so a parser's error text can't carry a file's contents, the
+caller key included, out to a caller. Beyond that, fuzz
 tests over the three readers and over the schema-subset validator hold that.
 A later-version file is reported and left alone, so a file crafted with a
 high version can make niwa refuse a write but not overwrite or move
@@ -948,7 +1014,8 @@ compile and analyze; with cgo off and no generate step they don't run the
 code. The check's own test code does run, as every test in a pull request
 does, in a workflow with a read-only token, no secrets, and actions pinned
 by commit. The local module proxy serves only niwa's own module, from
-tracked files in a temporary directory; the checksum database is bypassed
+tracked files in a temporary directory, into a module cache made for the
+run and removed with it; the checksum database is bypassed
 for that one module path and stays in force for every dependency. The
 release-notes job is the one place a write-capable token is used: it runs
 only on a maintainer's dispatch of `prepare-release.yml`, validates the tag
@@ -960,7 +1027,12 @@ did-not-run pair, or an entry in the covered list or the index. Each is a
 one-line change in a file whose only purpose is that exemption, so it is
 plain in review; a ledger line is also forced into the release notes, and a
 live line that matches no break fails. A test holds `compat/did-not-run.txt`
-to pairs made of a known check name and one of the five conditions.
+to pairs made of a known check name and one of the five conditions. Removing
+a line from the covered list or the index isn't a quiet way out: both are
+compared with their copies at the last release tag, and a package or
+definition that was there and is gone fails. The first-release case can't
+be brought back by deleting the consumer in a later release, because the
+condition is raised only when no earlier release ever held it.
 Resolving the last release from tags means someone who can push a tag can
 change what the checks compare against; pushing tags already requires write
 access to the repository.
@@ -980,6 +1052,8 @@ data.
 - The promise is two packages of structs and functions. Additions never need
   a declaration, and the check that enforces the rest is a set difference a
   reader can follow.
+- The reads take a context, so a host can bound them; the commands' own
+  time limits stay where they are.
 - No pull request can edit what it is compared against: the consumer, the
   old feature listing, the ledger and the definitions are all read from the
   release tag.
