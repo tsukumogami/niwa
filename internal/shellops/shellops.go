@@ -229,6 +229,12 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// FindWord, FindQuote and FindChar, for Kind GateWrite, are the target's
+	// (WriteTarget): the find's word that made it count as a write, so the
+	// reason can say which word to change.
+	FindWord  int
+	FindQuote bool
+	FindChar  byte
 	// LiftStop, for Kind GateWrite, is set when a role could lift the write
 	// but for how its line is written: a few words naming what stopped it
 	// (LiftLine). The gate's write resolver sets it, and then leaves
@@ -378,6 +384,16 @@ type WriteTarget struct {
 	// matches where the shell is (Command.NamesIn). With no match the
 	// pattern itself is the name.
 	NameRel bool
+	// FindWord, when not 0, says the target is a path find searches, and
+	// that find counts as writing it only because of a word the walker
+	// can't read, which may be -delete: that word's place after find,
+	// counted from 1. FindQuote says the word is a glob with no run-time
+	// part, so that quoting it makes it a literal, and FindChar is the
+	// first character that makes it a glob, or 0 when that isn't clear. They
+	// word the refusal and never decide it.
+	FindWord  int
+	FindQuote bool
+	FindChar  byte
 	// elsewhere, set only in a probe, says a relative Path may not be one in
 	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
 	// destination of a cp that copies the match under its own name.
