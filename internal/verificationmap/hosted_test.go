@@ -14,7 +14,14 @@
 // the command would be left to a job that never runs. So checkFilter proves,
 // from the globs on both sides, that every path that selects such a command
 // starts it. The proof is stricter than the filter: it refuses some filters
-// that would work, and passes none that wouldn't.
+// that would work, and passes none that wouldn't. A filter it accepts:
+//   - starts with '**';
+//   - names each exclusion in the words of a map entry that selects nothing
+//     left to the hosted job;
+//   - puts a file back only below the exclusions, in the map's words, since
+//     the last pattern that matches a file decides;
+//   - quotes every pattern with ' and has no '**/' and no wildcard but * and
+//     **, which are all that GitHub and the map read alike.
 package verificationmap
 
 import (
@@ -174,8 +181,10 @@ func TestHostedEntriesMatchTheWorkflow(t *testing.T) {
 }
 
 // alwaysStart are the files whose edits this package checks, and the action
-// the workflow's downloads go through. A change to one of them alone has to
-// start the workflow, whatever the map selects for it.
+// the workflow's downloads go through. The recipes are here because they
+// always started it: the map's own check of one runs only on a developer's
+// machine. A change to one of these alone has to start the workflow, whatever
+// the map selects for it.
 var alwaysStart = []string{mapPath, prosePath, testsYML, "internal/verificationmap/**", ".github/actions/ci-download/**", ".tsuku-recipes/**"}
 
 // checkFilter says which path can select a command the map leaves to the
@@ -245,7 +254,7 @@ func pathsFilter(workflow string) ([]string, error) {
 		// GitHub reads these characters as wildcards, and lets `**/` match no
 		// directory at all; the map does neither.
 		if glob := strings.TrimPrefix(p, "!"); strings.ContainsAny(glob, "?+[]!\\'") || strings.Contains(glob, "**/") {
-			return nil, fmt.Errorf("%s: pull_request's paths have %q, which GitHub and the map read differently", testsYML, p)
+			return nil, fmt.Errorf("%s: pull_request's paths have %q, which GitHub and the map read differently: use only * and **, as in '**.go' for every Go file", testsYML, p)
 		}
 		filter = append(filter, p)
 	}
@@ -266,7 +275,7 @@ func starts(filter []string, glob string) error {
 		out, excluded := strings.CutPrefix(p, "!")
 		switch {
 		case excluded && !apart(out, glob):
-			err = fmt.Errorf("%s's pull_request paths leave out %s with no later pattern that is %q itself", testsYML, out, glob)
+			err = fmt.Errorf("%s's pull_request paths leave out %s with no later pattern that is %q itself: drop that exclusion, or put %[3]q back below it", testsYML, out, glob)
 		case !excluded && (p == "**" || p == glob):
 			err = nil
 		}
@@ -282,11 +291,12 @@ func apart(a, b string) bool {
 	return !strings.HasPrefix(a, b) && !strings.HasPrefix(b, a)
 }
 
-// kotoTests skip on the runners, which have no koto.
-var kotoTests = []string{
-	"TestReviewNeedAgainstKoto", "TestReviewFollowup_ClearAgainstKoto",
-	"TestNeedClientAgainstKoto", "TestSharedWaitItemAgainstKoto",
-}
+// The koto tests of each package skip on the runners, which have no koto.
+var (
+	kotoTestsCLI   = []string{"TestReviewNeedAgainstKoto", "TestReviewFollowup_ClearAgainstKoto"}
+	kotoTestsWatch = []string{"TestNeedClientAgainstKoto", "TestSharedWaitItemAgainstKoto"}
+	kotoTests      = slices.Concat(kotoTestsCLI, kotoTestsWatch)
+)
 
 // checkKotoTests says why a change that leaves their packages to the hosted
 // job may not run the koto tests here, or nil when it does.
@@ -396,7 +406,7 @@ func block(lines []string, first string) string {
 }
 
 // TestHostedCheckCatchesDrift edits a copy of the workflow or of the row the
-// ways that would leave a timed-out check to a job that doesn't run it.
+// ways that would leave a check to a job that doesn't run it, or keep it here.
 func TestHostedCheckCatchesDrift(t *testing.T) {
 	workflow := readRepo(t, testsYML)
 	for _, tc := range []struct{ name, id, old, new, want string }{
@@ -561,8 +571,8 @@ func wantError(t *testing.T, err error, want string) {
 // skippedThere are the tests and scenarios the prose names as skipping on the
 // Linux runner. Nothing here notices a new one.
 var skippedThere = map[string][]string{
-	"internal/cli/*_test.go":   {kotoTests[0], kotoTests[1], "TestListAgentMCPServers_RealCodexWritesNoConfig"},
-	"internal/watch/*_test.go": {kotoTests[2], kotoTests[3], "TestKotoStore_SessionViewLetsInstalledKotoStatusRun"},
+	"internal/cli/*_test.go":   append([]string{"TestListAgentMCPServers_RealCodexWritesNoConfig"}, kotoTestsCLI...),
+	"internal/watch/*_test.go": append([]string{"TestKotoStore_SessionViewLetsInstalledKotoStatusRun"}, kotoTestsWatch...),
 	"test/functional/features/*.feature": {
 		"a dispatched Codex worker keeps its granted posture across a resume",
 		"a reap moves a named file into a kept set on another volume",
@@ -572,8 +582,8 @@ var skippedThere = map[string][]string{
 	},
 }
 
-// TestSkippedTestsAreNamed keeps the prose naming tests that exist: its
-// command to run a renamed one would match nothing.
+// TestSkippedTestsAreNamed keeps the prose's list of what skips on the runner
+// naming tests that exist.
 func TestSkippedTestsAreNamed(t *testing.T) {
 	prose := strings.Join(strings.Fields(readRepo(t, prosePath)), " ")
 	for glob, names := range skippedThere {
