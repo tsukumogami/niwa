@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
@@ -73,9 +74,48 @@ func (s standingStop) stands() bool { return s.Word != "" }
 // One they wrote before the stop is older than the note and counts for
 // nothing, and neither does its turn, whenever that lands.
 func stopStanding(v workerView, now time.Time) standingStop {
+	s, _ := readStanding(v, now)
+	return s
+}
+
+// stopNoteRead is one read of a session's stop note: the note, or why there is
+// none.
+type stopNoteRead struct {
+	note workspace.StopNote
+	err  error
+}
+
+// readStopNote reads v's stop note, under the id niwa's records hold.
+func readStopNote(v workerView) stopNoteRead {
 	note, err := workspace.ReadStopNote(v.Root, v.SessionID)
+	return stopNoteRead{note, err}
+}
+
+// missing reports whether there was no note. unreadable reports whether one
+// was there, or may have been, and couldn't be read.
+func (r stopNoteRead) missing() bool    { return errors.Is(r.err, fs.ErrNotExist) }
+func (r stopNoteRead) unreadable() bool { return r.err != nil && !r.missing() }
+
+// same reports whether both reads found no note, or the same one. A read that
+// failed is the same as nothing.
+func (r stopNoteRead) same(o stopNoteRead) bool {
+	if r.err != nil || o.err != nil {
+		return r.missing() && o.missing()
+	}
+	return reflect.DeepEqual(r.note, o.note)
+}
+
+// readStanding is stopStanding with the note it was read from.
+func readStanding(v workerView, now time.Time) (standingStop, stopNoteRead) {
+	read := readStopNote(v)
+	return standingFrom(read, v, now), read
+}
+
+// standingFrom is stopStanding given its read of the note.
+func standingFrom(read stopNoteRead, v workerView, now time.Time) standingStop {
+	note, err := read.note, read.err
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case read.missing():
 		return standingStop{}
 	case err != nil:
 		return standingStop{retaskStopNoteUnreadable, fmt.Sprintf("the stop note of session %s can't be read (%v), so niwa can't tell whether niwa stop stopped it", v.SessionID, err)}

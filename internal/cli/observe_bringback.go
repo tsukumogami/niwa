@@ -47,20 +47,33 @@ func observerView(m observe.Marker) workerView {
 // session has run since, so the note says nothing about how it ended. A note
 // that names nobody, as an older niwa wrote, says nothing either.
 //
-// stopStanding reads last, whatever the retask check found, and what it finds
-// wins: a niwa stop that lands during that check replaces the retask's note.
+// The note is read twice, and the check for a standing stop reads last. What
+// that check finds wins, since a niwa stop that lands during the retask check
+// replaces the retask's note. Otherwise the two reads have to agree: see
+// firstNote.settle.
 func observerStopNote(v workerView, now time.Time) observe.NoteFact {
-	retask := retaskNote(v) // before stopStanding, never after it
-	return noteFact(retask, stopStanding(v, now).Word)
+	return retaskNote(v).settle(v, now)
 }
 
-// retaskNote is v's stop note as a NoteRetask, when a retask wrote it and no
-// turn is known to have come since, and a NoteNone otherwise.
-func retaskNote(v workerView) observe.NoteFact {
-	note, err := workspace.ReadStopNote(v.Root, v.SessionID)
-	if err == nil && note.By != "" && !note.StoppedOnPurpose() {
+// firstNote is the first of the two reads of a stop note, with what it says
+// when no stop stands: a NoteRetask when a retask wrote it and no turn is known
+// to have come since, a NoteUnreadable when it is there and can't be read, and
+// a NoteNone otherwise.
+type firstNote struct {
+	read stopNoteRead
+	fact observe.NoteFact
+}
+
+// retaskNote reads v's stop note for the first time.
+func retaskNote(v workerView) firstNote {
+	first := firstNote{read: readStopNote(v), fact: observe.NoteFact{Kind: observe.NoteNone}}
+	note := first.read.note
+	switch {
+	case first.read.unreadable():
+		first.fact = observe.NoteFact{Kind: observe.NoteUnreadable}
+	case note.By != "" && !note.StoppedOnPurpose():
 		if ran, known := ranSince(v, note.WrittenAt); !ran {
-			return observe.NoteFact{
+			first.fact = observe.NoteFact{
 				Kind: observe.NoteRetask, WrittenAt: note.WrittenAt, TurnUnknown: !known,
 				// The observer's caller kind and its ledger kind are one
 				// word (retaskLedgerKind).
@@ -68,21 +81,25 @@ func retaskNote(v workerView) observe.NoteFact {
 			}
 		}
 	}
-	return observe.NoteFact{Kind: observe.NoteNone}
+	return first
 }
 
-// noteFact is what a stop note says, given what retaskNote made of it and
-// stopStanding's word, read after it. retask counts only when no stop stands.
-func noteFact(retask observe.NoteFact, standing string) observe.NoteFact {
-	switch standing {
-	case "":
-		return retask
-	case retaskStoppedOnPurpose:
+// settle reads v's stop note again, for a stop that stands, and says what the
+// note says. A standing stop wins over whatever the first read found. With
+// none, a note first written, changed or removed since the first read is
+// unreadable for this pass, as is one the first read couldn't read: what
+// either read said is no longer known to hold.
+func (first firstNote) settle(v workerView, now time.Time) observe.NoteFact {
+	standing, second := readStanding(v, now)
+	switch {
+	case standing.Word == retaskStoppedOnPurpose:
 		return observe.NoteFact{Kind: observe.NoteStanding}
-	case retaskReleaseUnknown:
+	case standing.Word == retaskReleaseUnknown:
 		return observe.NoteFact{Kind: observe.NoteReleaseUnknown}
+	case standing.stands() || !second.same(first.read):
+		return observe.NoteFact{Kind: observe.NoteUnreadable}
 	}
-	return observe.NoteFact{Kind: observe.NoteUnreadable}
+	return first.fact
 }
 
 // ranSince reports whether v's transcript holds a turn, or a person's answer

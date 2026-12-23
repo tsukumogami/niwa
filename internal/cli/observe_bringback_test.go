@@ -106,11 +106,75 @@ func TestAStopDuringTheRetaskCheckIsNotMissed(t *testing.T) {
 			s.note(t, retaskCallerCLI, at)
 			v := s.snapshot().View
 			retask := retaskNote(v)
-			if retask.Kind != observe.NoteRetask {
+			if retask.fact.Kind != observe.NoteRetask {
 				t.Fatalf("retaskNote = %+v, want a retask's note", retask)
 			}
 			tc.land(t, s)
-			if got := noteFact(retask, stopStanding(v, now).Word).Kind; got != tc.want {
+			if got := retask.settle(v, now).Kind; got != tc.want {
+				t.Errorf("the note reads %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestANoteThatChangesBetweenItsTwoReadsIsUnreadable starts from each thing the
+// first read can find and lands each change before the second. Unless the
+// second finds a niwa stop that stands, or finds just what the first did, the
+// note is unreadable: never no stop, and never the first read's retask.
+func TestANoteThatChangesBetweenItsTwoReadsIsUnreadable(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	at := now.Add(-time.Hour)
+	type state func(t *testing.T, s stopNoteSession)
+	wrote := func(by string, at time.Time) state {
+		return func(t *testing.T, s stopNoteSession) { s.note(t, by, at) }
+	}
+	var (
+		nothing state = func(*testing.T, stopNoteSession) {}
+		gone    state = func(t *testing.T, s stopNoteSession) {
+			if err := workspace.RemoveStopNote(s.root, stopNoteSID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		broken state = func(t *testing.T, s stopNoteSession) {
+			s.note(t, retaskCallerCLI, at)
+			writeTestFile(t, filepath.Join(workspace.StopNoteDir(s.root), stopNoteSID+".json"), "{")
+		}
+		aRetask  = wrote(retaskCallerCLI, at)
+		aRelease = func(t *testing.T, s stopNoteSession) {
+			s.note(t, workspace.StopNoteByNiwaStop, at)
+			appendFile(t, s.transcript, labelledTurn(at.Add(time.Minute), "human"))
+		}
+		aStop = wrote(workspace.StopNoteByNiwaStop, now)
+	)
+	for _, tc := range []struct {
+		name          string
+		before, after state
+		want          observe.NoteKind
+	}{
+		{"no note, and still none", nothing, nothing, observe.NoteNone},
+		{"no note, then a retask's", nothing, aRetask, observe.NoteUnreadable},
+		{"no note, then one that names nobody", nothing, wrote("", at), observe.NoteUnreadable},
+		{"no note, then a niwa stop", nothing, aStop, observe.NoteStanding},
+		{"a retask's, then a later retask's", aRetask, wrote(retaskCallerCLI, now), observe.NoteUnreadable},
+		{"a retask's, then another caller's", aRetask, wrote(retaskCallerWake, at), observe.NoteUnreadable},
+		{"a retask's, then none", aRetask, gone, observe.NoteUnreadable},
+		{"a retask's, then a niwa stop", aRetask, aStop, observe.NoteStanding},
+		{"a released niwa stop, unchanged", aRelease, nothing, observe.NoteNone},
+		{"a released niwa stop, then none", aRelease, gone, observe.NoteUnreadable},
+		{"a released niwa stop, then a new one", aRelease, aStop, observe.NoteStanding},
+		{"unreadable, and still so", broken, nothing, observe.NoteUnreadable},
+		{"unreadable, then none", broken, gone, observe.NoteUnreadable},
+		{"unreadable, then a retask's", broken, aRetask, observe.NoteUnreadable},
+		{"unreadable, then a niwa stop", broken, aStop, observe.NoteStanding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStopNoteSession(t)
+			s.turns(t, at.Add(-time.Minute))
+			tc.before(t, s)
+			v := s.snapshot().View
+			first := retaskNote(v)
+			tc.after(t, s)
+			if got := first.settle(v, now).Kind; got != tc.want {
 				t.Errorf("the note reads %v, want %v", got, tc.want)
 			}
 		})

@@ -657,6 +657,14 @@ func TestResumeAndTheStopNote(t *testing.T) {
 		}
 		return err == nil
 	}
+	noteBytes := func(t *testing.T, f *resumeFixture) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(workspace.StopNoteDir(f.root), resumeTestSessionID+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
 	for name, args := range map[string][]string{"no prompt": {resumeTestInstance}, "a prompt": {resumeTestInstance, "go on"}} {
 		t.Run(name, func(t *testing.T) {
 			t.Run("works", func(t *testing.T) {
@@ -671,11 +679,15 @@ func TestResumeAndTheStopNote(t *testing.T) {
 			t.Run("refused", func(t *testing.T) {
 				f := newStoppedResumeFixture(t)
 				f.sessions = []claudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+				before := noteBytes(t, f)
 				if _, _, err := runResumeCmd(t, args...); err == nil {
 					t.Fatal("resume succeeded with the job entry still listed")
 				}
 				if !noteThere(t, f) {
-					t.Error("a refused resume removed the stop note")
+					t.Fatal("a refused resume removed the stop note")
+				}
+				if after := noteBytes(t, f); after != before {
+					t.Errorf("a refused resume changed the stop note:\n%s\nwas\n%s", after, before)
 				}
 			})
 			t.Run("launch failed", func(t *testing.T) {
@@ -683,11 +695,15 @@ func TestResumeAndTheStopNote(t *testing.T) {
 				prev := resumeLaunchFunc
 				resumeLaunchFunc = func(context.Context, string, []string, string, []string) error { return errors.New("exit status 1") }
 				t.Cleanup(func() { resumeLaunchFunc = prev })
+				before := noteBytes(t, f)
 				if _, _, err := runResumeCmd(t, args...); err == nil {
 					t.Fatal("resume succeeded though the launch failed")
 				}
 				if !noteThere(t, f) {
-					t.Error("a resume whose launch failed removed the stop note")
+					t.Fatal("a resume whose launch failed removed the stop note")
+				}
+				if after := noteBytes(t, f); after != before {
+					t.Errorf("a resume whose launch failed changed the stop note:\n%s\nwas\n%s", after, before)
 				}
 				v := workerView{Root: f.root, SessionID: resumeTestSessionID, InstancePath: f.instancePath()}
 				if got := stopStanding(v, time.Now()); !got.stands() {
