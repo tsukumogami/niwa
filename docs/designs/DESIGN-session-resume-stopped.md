@@ -47,10 +47,10 @@ Planned
 
 ## Context and Problem Statement
 
-The observer (`niwa observe run`, `internal/observe`) makes a pass every
-120 seconds over the dispatched sessions it holds markers for. It classes
-each one and writes a session line when the class changes. The PRD asks for the next
-step: decide per session, by cause, whether and when to bring it back,
+The observer (`niwa observe run`, `internal/observe`) makes a pass every 120
+seconds over the dispatched sessions it holds markers for. It classes each
+one and writes a session line when the class changes. The PRD asks for the
+next step: decide per session, by cause, whether and when to bring it back,
 and on an armed host do it.
 
 Since this design was first written, most of what it planned to build or
@@ -67,7 +67,7 @@ written against these, and repeats none of them:
   a 30-minute person window.
 - **The arm marker.** `niwa observe arm` writes `~/.niwa/observer/armed`
   after the accuracy check passes; the daily re-check removes it.
-- **The stop note.** `niwa.stop-note/v1` under the instance root's
+- **The stop note.** `niwa.stop-note/v1` under the workspace root's
   `.niwa-launch/stop-notes/`. Its `by` is `niwa stop` or the retask
   caller kind (`cli`, `watch`, `observe`, `authority-change`, `wake`,
   `review-followup`). `StoppedOnPurpose()` is true only for `niwa stop`.
@@ -156,9 +156,9 @@ new launches only, and a bring-back isn't one.
 
 - **A stop somebody made stays.** It beats every other driver here. Where
   niwa can't tell, the session is left alone.
-- **One owner for each thing.** Retask's core owns waking a listed
-  session, the instance lock owns serialising, the scheduler owns OS timers, the classing owns classes.
-  A second copy of any of these drifts.
+- **One owner for each thing.** Retask's core owns waking a listed session,
+  the instance lock owns serialising, the scheduler owns OS timers, the
+  classing owns classes. A second copy of any of these drifts.
 - **Structured fields only.** No message text, error text or model text
   is read or recorded. An unreadable value leaves the session alone.
 - **Agreement with the wake pass.** Two programs that can both wake a
@@ -179,9 +179,9 @@ new launches only, and a bring-back isn't one.
 
 ### Decision 1: Where each cause's evidence comes from
 
-Resolved inline. The cause of a stop or stall has to come from somewhere the observer can
-read without parsing text. The question is how much of that this design
-builds and how much it takes from the record.
+Resolved inline. The cause of a stop or stall has to come from somewhere the
+observer can read without parsing text. The question is how much of that
+this design builds and how much it takes from the record.
 
 **Chosen: the raw reading, plus one structured field.** The class, reason
 and sources are the observer's own reading of the session, the `Reading`
@@ -194,17 +194,17 @@ from the raw reading, and keeps `DecidedClass` for everything that uses it
 today: the dialog work, the alerts, the idle workers' path and the relaunch
 check see no change. The pass uses:
 
-- For a usage-limit class: `limitResets` and `limitType` from the
-  session's sources. `limitResets` is already the later of the two fields
-  the runner writes when both are there, and either one alone otherwise. It
-  is readable only when it is later than `errorAt`, no more than 8 days
-  after it, and no more than 8 days after the clock of the pass that reads
-  it. The last bound is against the observer's own clock, so a line with a
-  made-up timestamp can't push a wait past 8 days.
-  `rateLimitType`, carried as `limitType`, changes nothing about whether
-  or when the session comes back. It is mapped to a closed word (`five_hour`, `seven_day`, `other`)
-  and carried on the decision line. A missing or unknown value maps to
-  `other` and doesn't affect the reset time.
+- For a usage-limit class: `limitResets` and `limitType` from the session's
+  sources. `limitResets` is already the later of the two fields the runner
+  writes when both are there, and either one alone otherwise. It is readable
+  only when it is later than `errorAt`, no more than 8 days after it, and no
+  more than 8 days after the clock of the pass that reads it. The last bound
+  is against the observer's own clock, so a line with a made-up timestamp
+  can't push a wait past 8 days. `rateLimitType`, carried as `limitType`,
+  changes nothing about whether or when the session comes back. It is mapped
+  to a closed word (`five_hour`, `seven_day`, `other`) and carried on the
+  decision line. A missing or unknown value maps to `other` and doesn't
+  affect the reset time.
 - For a failed-request class: `errorKind` from the session's sources.
   `server_error` is retryable. `authentication_failed` and
   `invalid_request` need a person; a refused request is recorded by the
@@ -237,14 +237,14 @@ of the three can bring it back before its limit lifts.
 **A stall that waits on a person.** The runner writes a stated need into the
 job record of a session a usage limit stalls, and the reading's
 `WaitingOnPerson` flag counts a stated need. So the flag can't be the test:
-it would leave every such stall down. The cause function uses the parts that do mean a
-question was put to somebody: an open question (`AskAsked`), a block record
-(`JobBlockRecord`), or a last live class before the stall that was a dialog
-or a turn that ended with somebody asked. Any of these gives
+it would leave every such stall down. The cause function uses the parts that
+do mean a question was put to somebody: an open question (`AskAsked`), a
+block record (`JobBlockRecord`), or a last live class before the stall that
+was a dialog or a turn that ended with somebody asked. Any of these gives
 `stalled-on-person`, or `waiting-on-person` for a session that died or was
 retired with no error line. A stated need with no last live class kept, or
-an unreadable `Ask` or `JobBlock`, gives `cause-unknown`, in a row that comes
-before every cause that is brought back.
+an unreadable `Ask` or `JobBlock`, gives `cause-unknown`, in a row that
+comes before every cause that is brought back.
 
 *Alternative: decide from the mapped class, as the rest of the pass does.*
 Rejected: it hides exactly the sessions this design is about.
@@ -262,23 +262,22 @@ one under the quota limits.
 
 ### Decision 2: How a bring-back is delivered
 
-Resolved inline. **Chosen: `Config.BringBack` beside `Config.Unstick`, through retask's
-core only.** The pass calls one function with the session and its cause.
-The CLI wires it to retask's core with the caller kind `observe`. For a
-stalled session (retask's live idle or live waiting worker) the core stops
-it, lets it settle and wakes it. For a stopped one it wakes it as it is. The
-core already refuses on drifted options, a tightened policy, a moved or
-missing transcript folder and a held lock, already removes a copy, and
-already writes its stop note with `by: observe`.
+Resolved inline. **Chosen: `Config.BringBack` beside `Config.Unstick`,
+through retask's core only.** The pass calls one function with the session
+and its cause. The CLI wires it to retask's core with the caller kind
+`observe`. For a stalled session (retask's live idle or live waiting worker)
+the core stops it, lets it settle and wakes it. For a stopped one it wakes
+it as it is. The core already refuses on drifted options, a tightened
+policy, a moved or missing transcript folder and a held lock, already
+removes a copy, and already writes its stop note with `by: observe`.
 
-**A session the runner no longer lists is not brought back.** An earlier
-version of this design extracted a core from `niwa resume` for a session
-whose job entry was gone. The watcher classes such a session as gone, or as
-can't tell when it can't rule out that it still runs, and never as stopped,
-so the cause function would never have had a row for it, and retask's core
-refuses it with `job-entry-gone`. That half is dropped: no resume core, no
-change to `niwa resume`. The pass makes no decision for an unlisted session,
-and a person can still run `niwa resume`.
+**A session the runner no longer lists is not brought back.** The watcher
+classes such a session as gone, or as can't tell when it can't rule out that
+it still runs, and never as stopped, so the cause function would never have
+had a row for it, and retask's core refuses it with `job-entry-gone`. So
+nothing here changes `niwa resume` or takes a core from it. The pass makes
+no decision for an unlisted session, and a person can still run `niwa
+resume`.
 
 **A session that died in the middle of a turn.** Its job record still reads
 working, and retask's classification refuses it as `busy` because it can't
@@ -330,44 +329,39 @@ outcome.
 *Alternative: give the bring-back `Interrupt`.* Rejected: it admits a worker
 that is really mid-turn, and stops it.
 
-*Alternative: build the resume half on the can't-tell class.* Rejected: it
-would act on "can't tell".
+*Alternative: resume an unlisted session through a core taken from `niwa
+resume`.* Rejected: it would have to act on "can't tell".
 
 ### Decision 3: What serialises an act, and where state lives
 
-Resolved inline. The earlier version of this design added a lock file per session and one
-for the host file, on the expectation that a second program would write
-the observer's store. That expectation rested on a change that isn't on
-main. The decision is made again against what main has.
+Resolved inline.
 
-**Chosen: the instance lock and nothing new; the pass stays the store's
-only writer.** Retask's core takes the instance lock with one
-non-blocking try, before it reads anything. That is the same lock `niwa resume`, `niwa retask`,
-`niwa stop`, `niwa retire`, reap and the wake pass take, so an observer
-act and any of those on one instance can't overlap. A held lock gives
-`concurrency`: nothing was stopped or woken, no attempt is counted, the
-30-minute wait doesn't start, and the session is decided again after a short
-wait. The wait is needed because the host's act is written before the act
-starts, so a pass that retried every 120 seconds would spend the host's 12
-acts an hour on one locked instance. It is at least 10 minutes and less than
-30, and its exact length is the build's; the session reads `retry-wait`
-meanwhile. A person's
-command that meets the observer's act is refused the same way and can be
-run again.
+**Chosen: the instance lock and nothing new; the pass stays the store's only
+writer.** Retask's core takes the instance lock with one non-blocking try,
+before it reads anything. That is the same lock `niwa resume`, `niwa
+retask`, `niwa stop`, `niwa retire`, reap and the wake pass take, so an
+observer act and any of those on one instance can't overlap. A held lock
+gives `concurrency`: nothing was stopped or woken, no attempt is counted,
+the 30-minute wait doesn't start, and the session is decided again after a
+short wait. The wait is needed because the host's act is written before the
+act starts, so a pass that retried every 120 seconds would spend the host's
+12 acts an hour on one locked instance. It is at least 10 minutes and less
+than 30, and its exact length is the build's; the session reads `retry-wait`
+meanwhile. A person's command that meets the observer's act is refused the
+same way and can be run again.
 
-Bring-back state goes in the store the dialog work has:
-`UnstickState` gains the cause, the per-cause attempt counts, the times of
-undelivered tries, the reset time read, and the last decision and reason.
-`Wakes` and `InFlight` are used as they are, which is what makes the
-daily limit and the one-act-per-session rule shared with the dialog work.
-`Attempts` stays the dialog work's: it is one count, reset by rules of its
-own. The dialog fields are cleared on every pass that finds no dialog, so
-the first-seen time and the last live class of a stop are fields of their
-own that this clearing leaves alone.
-`host.json` is used as it is. Acts run off the pass loop as the dialog
-work's do; the act reports its outcome to the pass, and the pass writes
-it. When an id changes (Decision 7) the store entry and the session's
-alert entry are renamed with the marker. 
+Bring-back state goes in the store the dialog work has: `UnstickState` gains
+the cause, the per-cause attempt counts, the times of undelivered tries, the
+reset time read, and the last decision and reason. `Wakes` and `InFlight`
+are used as they are, which is what makes the daily limit and the
+one-act-per-session rule shared with the dialog work. `Attempts` stays the
+dialog work's: it is one count, reset by rules of its own. The dialog fields
+are cleared on every pass that finds no dialog, so the first-seen time and
+the last live class of a stop are fields of their own that this clearing
+leaves alone. `host.json` is used as it is. Acts run off the pass loop as
+the dialog work's do; the act reports its outcome to the pass, and the pass
+writes it. When an id changes (Decision 7) the store entry and the session's
+alert entry are renamed with the marker.
 
 **An interrupted bring-back starts over.** `InFlight` is a bare time today,
 and what the observer does with one it finds at start assumes a dialog: it
@@ -377,11 +371,16 @@ the store records the kind of the act beside `InFlight`, written with it
 before the act starts, and no kind reads as a dialog. For a bring-back, the
 read at start and the settle of an undelivered act never create a pending
 wake. The lost outcome is recorded as `outcome-lost`, counts one attempt and
-one undelivered act, and the next pass decides the session from the start
+one undelivered act, and goes into `Wakes` at the time the act began, since the
+wake may have been sent. The next pass decides the session from the start
 with the bring-back table.
 
 When retask confirms that it stopped a stalled session, the pass stores that
-with the act: the time of the stop and of the note. That record is what lets
+with the act: the time of the stop and of the note. Confirmed means the stop
+settled (`StoppedAt` is set); `Stopped` alone is also true for a stop that
+failed or never settled. A run refused between the settle and that time, by a
+second hold check or a transcript folder that moved, leaves the stop
+unconfirmed and the session down. That record is what lets
 a later pass treat the stop as the observer's own (Decision 10). An observer
 killed between the stop and that write leaves no such record, and the
 session is `cause-unknown` from then on. That is on purpose: the stop could
@@ -400,18 +399,17 @@ uses one try, and a pass that waits stops recording.
 
 ### Decision 4: Which counter a bring-back uses, and who owns a shared session
 
-Resolved inline. **Chosen: the observer's counters only; the wake pass owns a session it
-is going to wake.** A bring-back counts toward the observer's 3
-attempts for the cause, its 6 wakes a session in 24 hours and its 12 acts
-a host in an hour. A wake that was sent and not confirmed counts as an
-attempt too: retask's `copy-started`, `copy-left`, `wake-unconfirmed` and
+Resolved inline. **Chosen: the observer's counters only; the wake pass owns
+a session it is going to wake.** A bring-back counts toward the observer's 3
+attempts for the cause, its 6 wakes a session in 24 hours and its 12 acts a
+host in an hour. A wake that was sent and not confirmed counts as an attempt
+too: retask's `copy-started`, `copy-left`, `wake-unconfirmed` and
 `woke-with-drift` all mean the session may have taken the turn. The dialog
 work counts such a wake toward the day's 6 and not toward its attempts, and
 keeps doing so; for a bring-back it would let a session that never confirms
 be woken without end. The wake pass's own wakes are counted in the wake
 pass's record against its limit of 10. They do not count against the
-observer's limits, and a bring-back doesn't count against the wake
-pass's.
+observer's limits, and a bring-back doesn't count against the wake pass's.
 
 For ownership, the pass reads the wake pass's record for the session. The
 wake pass keeps a wake in the held state for its own limit and for its
@@ -493,20 +491,19 @@ table gives `act` or `would-act` and can only turn that into a leave
 
 ### Decision 6: Sessions another program holds
 
-Resolved inline. The rule is the PRD's: nothing niwa does on its own starts or stops a
-session another program holds.
+Resolved inline. The rule is the PRD's: nothing niwa does on its own starts
+or stops a session another program holds.
 
-**Chosen: a `Config.Holder` function the pass calls last, which a
-separate design supplies.** It returns one of three answers for a
-session: not held, held, or unreadable. With no function wired, the
-answer is unreadable. The pass calls it only for a session every earlier
-row of the table has passed, and hands the answer to the decision
-function, which checks it after every other
-row, so the record shows the cause and the wait for every session, and
-shows `holder-unreadable` only where the holder read is all that stands
-in the way. `BringBack` asks again as part of the whole table it runs under
-the lock, before a stall's stop and before every wake. Arming asks whether
-the function is wired at all (Decision 5).
+**Chosen: a `Config.Holder` function the pass calls last, which a separate
+design supplies.** It returns one of three answers for a session: not held,
+held, or unreadable. With no function wired, the answer is unreadable. The
+pass calls it only for a session every earlier row of the table has passed,
+and hands the answer to the decision function, which checks it after every
+other row, so the record shows the cause and the wait for every session, and
+shows `holder-unreadable` only where the holder read is all that stands in
+the way. `BringBack` asks again as part of the whole table it runs under the
+lock, before a stall's stop and before every wake. Arming asks whether the
+function is wired at all (Decision 5).
 
 How the answer is produced is not designed here. It is a dependency, and
 until it lands no host brings a session back.
@@ -517,10 +514,10 @@ way fitted to the wake pass.
 
 ### Decision 7: Watching a session whose id changed
 
-Resolved inline. Markers are keyed by the id at dispatch. After a person's `niwa resume` niwa can re-key
-its records to a new id, and the runner can continue a session under a
-new id while niwa's records keep the first. The acting path already
-follows both. The watching path doesn't.
+Resolved inline. Markers are keyed by the id at dispatch. After a person's
+`niwa resume` niwa can re-key its records to a new id, and the runner can
+continue a session under a new id while niwa's records keep the first. The
+acting path already follows both. The watching path doesn't.
 
 **Chosen: a `Config.CurrentID` function the pass calls for each marker.**
 The CLI wires it to the launch record for the marker's dispatch id (which
@@ -531,29 +528,36 @@ keeping its dispatch id and dispatch time, renames the store entry, and
 writes the next line under the new id with the old one in a
 `previous_session` field. A lookup that fails leaves the marker as it is.
 
+The stop note, the wake record and the over mark stay under the id niwa's
+own records hold, which isn't always the one the session runs under now. So
+the marker keeps the id niwa's records name beside the running one, and the
+hooks read all three through the session's mapping, as `niwa stop` and the
+wake pass do. A stop note looked up under the running id alone would be
+missed after a change, and the session woken over it.
+
 *Alternative: key everything by dispatch id.* Rejected: every existing
 line, alert and store entry is keyed by session id.
 
 ### Decision 8: How start-at-login is installed
 
-Resolved inline. **Chosen: a second job kind in `internal/watch/scheduler`.** `Spec`
-gains a job field with two values. The watch job is what exists. The
-observer job is a oneshot with no interval: a systemd user service
-enabled for the default target, a launch agent with `RunAtLoad`, or an
-`@reboot` line in the scheduler's marked crontab block. Its command is
-`niwa observe ensure`, a new subcommand that runs the restart check every
-niwa command already runs and exits. The observer job is keyed by host,
-with no workspace key, and its install record is
-`~/.niwa/observer/at-login.json`. The scheduler's drivers, its unit
-naming, its proof step and its removal are reused; `niwa watch schedule
-status` lists watch jobs only.
+Resolved inline. **Chosen: a second job kind in
+`internal/watch/scheduler`.** `Spec` gains a job field with two values. The
+watch job is what exists. The observer job is a oneshot with no interval: a
+systemd user service enabled for the default target, a launch agent with
+`RunAtLoad`, or an `@reboot` line in the scheduler's marked crontab block.
+Its command is `niwa observe ensure`, a new subcommand that runs the restart
+check every niwa command already runs and exits. The observer job is keyed
+by host, with no workspace key, and its install record is
+`~/.niwa/observer/at-login.json`. The scheduler's drivers, its unit naming,
+its proof step and its removal are reused; `niwa watch schedule status`
+lists watch jobs only.
 
 The CLI is `niwa observe at-login on|off|status`. `on` and `off` make the
-person check `niwa observe arm` makes and refuse a caller niwa places
-inside an agent session. `on` installs through
-the scheduler and writes the record; `off` removes both; a host that
-never ran `on` has neither. A host the scheduler's probe refuses for the watch job
-is refused for the observer job with the same message.
+person check `niwa observe arm` makes and refuse a caller niwa places inside
+an agent session. `on` installs through the scheduler and writes the record;
+`off` removes both; a host that never ran `on` has neither. A host the
+scheduler's probe refuses for the watch job is refused for the observer job
+with the same message.
 
 A host with a watch schedule installed already gets the observer back
 after a restart, at its first scheduled pass, because that pass is a niwa
@@ -568,17 +572,17 @@ a oneshot that runs that check keeps one way of starting it.
 
 ### Decision 9: What a recorded stop is
 
-Resolved inline. **Chosen: unchanged from the earlier version.** `niwa observe capture
-<session>` writes the structured inputs the pass read for a session (the
-listing row, the job state fields, the transcript's decoded error fields,
-daemon log events, the clock) with ids replaced and no text fields, as a
-fixture. The fixture is built from a fixed list of fields, each a
-number, a time, a boolean or a word from a closed set; a value outside
-its set is written as `other`. It holds no path, instance name,
-workspace name or log line. A replay test feeds fixtures through the production cause and
-decision functions at named clock times. Replayed stops never enter a
-host's record. The fixture carries the five error and restart fields in
-`sources`, the settle word and the queued count.
+Resolved inline. **Chosen: a capture command and a replay test.** `niwa
+observe capture <session>` writes the structured inputs the pass read for a
+session (the listing row, the job state fields, the transcript's decoded
+error fields, daemon log events, the clock) with ids replaced and no text
+fields, as a fixture. The fixture is built from a fixed list of fields, each
+a number, a time, a boolean or a word from a closed set; a value outside its
+set is written as `other`. It holds no path, instance name, workspace name
+or log line. A replay test feeds fixtures through the production cause and
+decision functions at named clock times. Replayed stops never enter a host's
+record. The fixture carries the five error and restart fields in `sources`,
+the settle word and the queued count.
 
 *Alternative: hand-written fixtures.* Rejected: the point is the
 runner's real field shapes.
@@ -595,14 +599,20 @@ usage limit. It also classes a job whose recorded process is gone as process
 died, whatever the settle said.
 
 **Chosen: rule somebody out from the settle, before any cause that is
-brought back.** After the stop note's rows the cause function asks whether the runner's record rules out a stop. It does in three
-cases, taken from the last thing the log says about the job, and only when
-the listing doesn't show the job as `stopped`:
+brought back.** After the stop note's rows the cause function asks whether
+the runner's record rules out a stop. It does in three cases, taken from the
+last thing the log says about the job, and only when the listing doesn't
+show the job as `stopped`:
 
 - the settle is `crashed` (`DaemonCrashed`);
-- the daemon retired the job itself (`DaemonRetired`);
+- the daemon retired the job itself (`DaemonRetired`), with no kill in the
+  log since the job's last claim;
 - the daemon claimed the job and never settled it (`DaemonRunning`), and its
   process is gone.
+
+The log reader folds a job's lines to the last event, and a retirement after
+a kill would read as a retirement, so it also keeps whether a kill came since
+the last claim.
 
 Everything else gives `cause-unknown` with reason `stop-not-ruled-out`:
 `killed`, `done`, an unknown settle, a retirement not yet settled, no line in
@@ -615,22 +625,32 @@ Two things pass the row. The first is a session whose process is alive: a
 stall hasn't been stopped by anyone. The second is the observer's own stop.
 A bring-back's stop settles `killed` like any other, so without an exception
 a refused wake would strand the session. The exception needs all of: a note
-with `by: observe`, no turn since it, written after the job's last claim,
-and a stop retask confirmed for a bring-back that the store records. A
+with `by: observe`, no turn since it, written after the job's last claim (no
+claim time known fails the test), and a stop retask confirmed for a
+bring-back that the store records with that same note's time. The record is
+cleared when the session's next act starts and when a wake is delivered, so an
+old confirmation never vouches for a later note. A
 confirmation the store never got (Decision 3) fails the test: the store shows
 the bring-back, so row 3 passes it by, and row 5 leaves it. With no
 bring-back in the store the note is some other retask's and row 3 gives
 `retask-stopped`. That is what a note from a dialog wake gets here, while the
 dialog work finishes its own wake as it does today.
 
+The runner's own stop, given to a session a bring-back had already stopped,
+has no process to end and may record nothing; the exception can't see it. The
+PRD lists it with the same gap for a crashed or retired session.
+
 **`niwa stop` on a session that is already down.** It writes no note today,
 so a person who runs it on a session waiting for a limit to lift, or between
 two tries, would be overridden at the next pass. It gains one write: for a
 listed session with no process it writes its stop note, naming no cut calls,
-before it reports success, and fails when it can't write it. The wake pass
-reads the same note and holds the
-session `stopped-on-purpose`, which is what a person who ran the command
-meant.
+before it reports success, and fails when it can't write it. That covers
+both ways the command returns early today: the job already recorded as
+stopped, which is what a bring-back's stop with a refused wake leaves, and
+no live process. The new note replaces the one that was there, so the
+observer's own note no longer stands and the session stays down. The wake
+pass reads the same note and holds the session `stopped-on-purpose`, which
+is what a person who ran the command meant.
 
 What the rule costs: the daemon also kills jobs by itself, some of them
 after a usage limit, and those stay down. No record on the machine tells
@@ -705,7 +725,7 @@ them.
 | 7 | Full context (no detector in this build) | `context-full` | never |
 | 8 | A stall, its process gone since or not, with a person's answer owed (Decision 1) | `stalled-on-person` | never |
 | 9 | No live process and no error line, with a person's answer owed | `waiting-on-person` | never |
-| 10 | Whether an answer is owed can't be told | `cause-unknown` | never (`cant-tell`) |
+| 10 | Whether an answer is owed can't be told, or the transcript's last turn can't be read | `cause-unknown` | never (`cant-tell`) |
 | 11 | Usage limit (`rate-limit-line`, `idle-rate-limit-line`, or any death or retirement whose last turn is that error), `limitResets` readable | `usage-limit` | at reset time plus 2 minutes |
 | 12 | The same, `limitResets` not readable | `reset-unknown` | never (`cant-tell`) |
 | 13 | Failed request, by the same three routes, `errorKind` `server_error` | `request-failed` | 5, 15, then 45 minutes after first seen |
@@ -734,7 +754,10 @@ stops are left alone.
 
 The table above gives the cause. The decision made from it, with every
 hold and limit, is the PRD's ordered decision table, which
-`decideBringBack` implements row for row.
+`decideBringBack` implements row for row. The holder is read only for a
+session every earlier row has passed: the pass runs the table with the holder
+unreadable, and when that is the row it stops on, reads the holder and runs
+the table again.
 
 ### Components
 
@@ -754,6 +777,15 @@ hold and limit, is the PRD's ordered decision table, which
   `session` is the existing `SessionFacts` (mode, wait record, last
   person activity). It is the PRD's ordered table and the wait
   arithmetic. Pure. `Recheck`, exported, wraps it for the act (below).
+- **`internal/observe/actor.go`.** The act queue takes a bring-back as well
+  as a dialog act, on the one goroutine it has, so acts stay one at a time on
+  a host. Settling an undelivered act and reading a lost one at start check
+  the act's kind, and make no pending wake for a bring-back. A delivered
+  bring-back is looked up in the delivery ledger as a dialog act is, and a
+  missing entry disarms the host the same way.
+- **`internal/observe/sources/daemonlog.go`.** Whether a kill came since the
+  job's last claim. That and the claim time, which the reader has already,
+  go into `Sources`.
 - **`internal/observe/sources/jobstate.go`.** The job record reader
   gains the queued count, which `Sources` carries to `StopFacts.Queued`, and
   the pass reads the open question and block record for a session with no
@@ -763,9 +795,10 @@ hold and limit, is the PRD's ordered decision table, which
   its time, the per-cause attempts, the undelivered tries, the reset time,
   the last decision, a bring-back's confirmed stop, and when it first saw
   the wake pass's record as it stands. Beside `InFlight` it gains the act's
-  kind. Schema word unchanged; missing fields read as zero. An older niwa
-  ignores the part and drops it on its next write, which loses the confirmed
-  stop and leaves that session down.
+  kind, and a confirmed stop is kept with its note's time. Schema word
+  unchanged; missing fields read as zero. An older niwa ignores the part and
+  drops it on its next write, which loses the confirmed stop and leaves that
+  session down.
 - **`internal/observe/armed.go`.** `Armed` gains the list of armed acts
   and a `Covers(act)` method; `Arm` takes whether the holder read is wired.
 - **`internal/removal`.** `ReadMark`'s answer tells a mark or ledger that
@@ -779,9 +812,9 @@ hold and limit, is the PRD's ordered decision table, which
 - **`internal/observe/capture.go` (new).** Capture and the fixture
   format.
 - **`internal/cli/observe_bringback.go` (new).** Wires the four Config
-  functions: retask's core and the work-in-flight read for `BringBack`, the launch
-  record and `resumedRunningID` for `CurrentID`, the stop note, over mark
-  and wake record readers for `StopFacts`. `Holder` is left nil.
+  functions: retask's core and the work-in-flight read for `BringBack`, the
+  launch record and `resumedRunningID` for `CurrentID`, the stop note, over
+  mark and wake record readers for `StopFacts`. `Holder` is left nil.
 - **`internal/watch/scheduler`.** The job field on `Spec`, the oneshot
   unit shapes, the host-keyed record.
 - **`internal/cli/observe.go`.** `at-login`, `ensure`, `capture`, and
@@ -804,8 +837,15 @@ type BringBackRequest struct {
     Marker  Marker
     Cause   Cause
     Message string
-    // Recheck reads every fact again and runs the whole table again. The
-    // pass supplies it as a closure over its own readers and store. It
+    Armed   func() bool // the marker read again, with Covers
+    Actor   Actor       // who the ledger entry names
+    // Recheck lists the session, reads its settle, transcript end, job
+    // record and stop facts again, classes it again and runs the whole
+    // table. The act runs beside the pass, so the closure holds a copy,
+    // taken when the act starts, of what classing needs from the pass (the
+    // last reading, the transcript size, the store entry and the host's
+    // acts) and touches nothing the pass owns. A session no longer stopped
+    // or stalled, or due for another cause, is leave cause-changed. It
     // leaves this act out of the counts, so a session's sixth wake and a
     // host's twelfth act aren't refused by themselves. afterStop says retask has just
     // stopped the session for this act, so the cause is the stall's; every
@@ -818,11 +858,13 @@ type BringBackResult struct {
     Refused *Decision // what a check under the lock gave instead of act
     Sent    bool      // the wake was sent, confirmed or not: an attempt
     Stopped time.Time // when retask confirmed the observer's stop, if it did
+    NoteAt  time.Time // the time of the note written for that stop
     NewID   string    // set when the session now runs under another id
+    Answers []string  // the workspace's answers, for the decision line
 }
 
 // On observe.Config:
-StopFacts func(Marker) (StopFacts, error)
+StopFacts func(Marker) StopFacts              // a fact it can't read is that fact's unreadable
 Holder    func(Marker) Holder                 // nil means unreadable
 CurrentID func(Marker) (string, bool)
 BringBack func(context.Context, BringBackRequest) BringBackResult
@@ -844,14 +886,14 @@ instance lock:
   and the wake.
 
 At each it runs the dialog work's two checks (still armed, now also
-`Covers`; authority), the workspace's mode command, the request's `Recheck`, and for a session admitted by
-`DiedMidTurn` the process and tree reads again. At `PreStop` for a live
-session it also makes the work-in-flight read. Any answer but `act` for the
-same cause stops there. Nothing is decided from what the pass read before
-the lock was taken. `Recheck` is the pass's own closure, so the store stays
-with the pass and the CLI layer never calls the unexported table. When the
-result names a new id, the pass moves the marker and the store entry as
-Decision 7 describes.
+`Covers`; authority), the workspace's mode command, the request's `Recheck`,
+and for a session admitted by `DiedMidTurn` the process and tree reads
+again. At `PreStop` for a live session it also makes the work-in-flight
+read. Any answer but `act` for the same cause stops there. Nothing is
+decided from what the pass read before the lock was taken. `Recheck` is the
+pass's own closure, so the store stays with the pass and the CLI layer never
+calls the unexported table. When the result names a new id, the pass moves
+the marker and the store entry as Decision 7 describes.
 
 The result's outcome words are retask's own, from the
 closed list `internal/clidoc` holds. A decision line with a non-delivered
@@ -885,13 +927,13 @@ a holder read wired:
 6. The pass receives `delivered`, appends to `Wakes`, counts one
    attempt, clears `InFlight`, and writes the `act` line.
 
-If the wake is refused at step 5, the session is left stopped with a
-note whose `by` is `observe`, and the pass stores the confirmed stop. The
-next pass classes the session as stopped by a usage limit with a `killed`
-settle. The stop note rows and the settle row all pass, because the note is
-the bring-back's own and the store confirms it, and the cause is
-`usage-limit` again, now waiting out `retry-wait`. The dialog work's pending
-wake is never made for it.
+If the wake is refused at step 5 after the stop was confirmed, the session
+is left stopped with a note whose `by` is `observe`, and the pass stores the
+confirmed stop. The next pass classes the session as stopped by a usage
+limit with a `killed` settle. The stop note rows and the settle row all
+pass, because the note is the bring-back's own and the store confirms it,
+and the cause is `usage-limit` again, now waiting out `retry-wait`. The
+dialog work's pending wake is never made for it.
 
 If a coordinator had stopped the session with the runner's own stop at any
 time before step 5, there is no note, the settle is `killed`, and the cause
@@ -919,7 +961,8 @@ over mark and wake record readers; the typed unreadable answer from
 `causeOf`, `decideBringBack`, the store fields, the pass step, and the
 `Config.Holder` seam with a test stand-in. With no `BringBack` wired, every
 `act` is written as `would-act`; with no holder wired, a session that passes
-every other row is written `cant-tell` `holder-unreadable`. After this phase
+every other row is written `cant-tell` `holder-unreadable`. The benchmark for
+the PRD's 50 millisecond bound on deciding is written here. After this phase
 a host's record names the cause of every stop.
 
 ### Phase 2: Recorded stops
@@ -960,26 +1003,38 @@ shapes, `niwa observe ensure`, `niwa observe at-login`, the guide section.
 session that was dispatched in auto mode and wakes it in place with the
 options in its launch record. It can't widen anything: drifted options and a
 tightened policy both refuse, and no instance is restored. The message
-carries a cause word from a closed set and nothing read from the session.
+carries a cause word from a closed set. Retask's notice before it is the one
+part that comes from the session: it names the calls that were cut and shows
+their inputs, as the transcript has them. Something that rewrote the
+transcript could put text there. Retask already escapes it, fences it, caps
+its length and labels it as the session's own record, and that is unchanged.
 
-**Untrusted input.** The transcript, the job record, the stop note, the
-over mark and the wake record are all files a session's own process, or
-anything running as the user, can write. They are read as structured
-fields with bounded sizes, and none of their text reaches a line or the
-message. A session that writes its own usage-limit line can make itself
-due at once or delay itself by up to 8 days on the observer's clock, and
-no more; the attempt limits bound how often. A session that forges an
-error line as its last turn while idle can get itself stopped and woken
-once per attempt, which it could do to itself anyway. A forged stop
-note saying `niwa stop` can keep a session stopped. Removing a person's
+**Untrusted input.** The transcript, the job record, the stop note, the over
+mark and the wake record are all files a session's own process, or anything
+running as the user, can write. They are read as structured fields with
+bounded sizes. None of their text reaches a line, and none reaches the turn
+except the cut calls above. A session that writes its own usage-limit line
+can make itself due at once or delay itself by up to 8 days on the
+observer's clock, and no more; the attempt limits bound how often. A session
+that forges an error line as its last turn while idle can get itself stopped
+and woken once per attempt, which it could do to itself anyway. A forged
+stop note saying `niwa stop` can keep a session stopped. Removing a person's
 stop note doesn't bring the session back when there was a process to stop:
 `niwa stop` goes through the runner's own stop, so the settle is `killed`
 and the cause is `cause-unknown`. An error line written into the transcript
-of a stopped session changes nothing either, since the settle is asked
-before the line. The daemon log is a file of the user's too: something that
-can rewrite it could make a kill read as a crash. A forged over mark doesn't count, because the ledger doesn't
-vouch for it. The limit type is mapped to three words before it is
-written.
+of a session settled `killed` changes nothing either, since the settle is
+asked before the line. Two cases rest on less. For a session that was
+already down when `niwa stop` ran, the note is the only record: removing it,
+or adding a later turn to the transcript, releases the session. And for a
+crashed or retired session an error line does change the cause and the wait,
+within the same 8 days and attempt limits. The daemon log is a file of the
+user's too: something that can rewrite it could make a kill read as a crash.
+What holds against these is denying an agent the writes. The guide on
+ephemeral session instances already lists the runner's jobs root and
+transcripts among the places to deny. It doesn't list the workspace root's
+`.niwa-launch/stop-notes/`, and gains that entry with this build. A forged
+over mark doesn't count, because the ledger doesn't vouch for it. The limit
+type is mapped to three words before it is written.
 
 **Who can turn acting on.** `niwa observe arm`, run by a person, after
 the accuracy check. An older marker doesn't cover bring-backs, no upgrade
@@ -994,19 +1049,17 @@ rule is what makes arming and the limits hold against a session.
 **The holder rule fails closed.** With no holder read, nothing acts.
 
 **Loops.** Three attempts per cause until a turn ends normally, unconfirmed
-wakes included, six wakes
-a session a day, twelve acts a host an hour, a 30-minute wait after an
-undelivered try other than a `concurrency` refusal, and give-up after
-three. A bring-back's turn is ledgered
-as niwa's, so it never reads as a person's activity and can't reset the
-wake pass's limit.
+wakes included, six wakes a session a day, twelve acts a host an hour, a
+30-minute wait after an undelivered try other than a `concurrency` refusal,
+and give-up after three. A bring-back's turn is ledgered as niwa's, so it
+never reads as a person's activity and can't reset the wake pass's limit.
 
 **Start at login.** The login item runs the user's own niwa as the user,
 with a fixed argument list and the captured environment the scheduler
-already validates. It is installed only by `niwa observe at-login on`,
-which makes the arm command's person check.
-The command it runs starts the observer and nothing else; an observer
-that starts at login acts only if the host is armed.
+already validates. It is installed only by `niwa observe at-login on`, which
+makes the arm command's person check. The command it runs starts the
+observer and nothing else; an observer that starts at login acts only if the
+host is armed.
 
 **Recorded stops.** Capture writes a fixed list of fields, each a number,
 a time, a boolean or a word from a closed set, and replaces ids, so a
@@ -1027,8 +1080,8 @@ is why the person who arms the host reads it before they type the code. The
 holder read that the main safety rule rests on is another design's and needs
 its own security review. Two stops can still be missed, and both are listed
 under the PRD's Known Limitations: a process killed with a signal looks like
-a crash, and the runner's own stop on a session already down may record
-nothing.
+a crash, and the runner's own stop on a session already down, a bring-back's
+own stop included, may record nothing. `niwa stop` is recorded in both.
 
 **Data exposure.** Decision lines carry ids, class, cause, reason,
 counts and times. They add no content to the record beyond what session
