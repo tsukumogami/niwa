@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -260,8 +261,8 @@ func TestUserSettingsAttributesLocatesTheFile(t *testing.T) {
 	writeSettings(t, override, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=override"}}`)
 
 	noEnv := func(string) string { return "" }
-	if v, ok, err := userSettingsAttributes(settingsSpec, home, noEnv); err != nil || !ok || v != "from=home" {
-		t.Fatalf("home default: %q %v %v", v, ok, err)
+	if v, err := userSettingsAttributes(settingsSpec, home, noEnv); err != nil || v != "from=home" {
+		t.Fatalf("home default: %q %v", v, err)
 	}
 	withEnv := func(k string) string {
 		if k == "TEST_CONFIG_DIR" {
@@ -269,53 +270,148 @@ func TestUserSettingsAttributesLocatesTheFile(t *testing.T) {
 		}
 		return ""
 	}
-	if v, ok, err := userSettingsAttributes(settingsSpec, home, withEnv); err != nil || !ok || v != "from=override" {
-		t.Fatalf("the override directory must be read instead of home: %q %v %v", v, ok, err)
+	if v, err := userSettingsAttributes(settingsSpec, home, withEnv); err != nil || v != "from=override" {
+		t.Fatalf("the override directory must be read instead of home: %q %v", v, err)
+	}
+}
+
+// TestUserSettingsAttributesReadsARelativeOverrideAsUnset (niwa#983): Claude
+// Code's CLAUDE_CONFIG_DIR set to a value that isn't an absolute path is read
+// as unset, the shared helper's rule, so the home file is read. A settings
+// file sitting at that relative path under niwa's own working directory is
+// never read.
+func TestUserSettingsAttributesReadsARelativeOverrideAsUnset(t *testing.T) {
+	spec := claudeLaunchSpec()
+	if spec.Lineage.SettingsHomeEnv != "CLAUDE_CONFIG_DIR" {
+		t.Fatalf("claude's settings home variable = %q, want CLAUDE_CONFIG_DIR", spec.Lineage.SettingsHomeEnv)
+	}
+	home := t.TempDir()
+	writeSettings(t, filepath.Join(append([]string{home}, spec.Lineage.SettingsHomePath...)...), `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=home"}}`)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	writeSettings(t, filepath.Join(cwd, "rel-config"), `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=cwd"}}`)
+	absolute := t.TempDir()
+	writeSettings(t, absolute, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=override"}}`)
+
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{"unset", "", "from=home"},
+		{"blank", "   ", "from=home"},
+		{"absolute", absolute, "from=override"},
+		{"absolute with a trailing slash", absolute + "/", "from=override"},
+		{"relative", "rel-config", "from=home"},
+		{"dot relative", "./rel-config", "from=home"},
+		{"leading tilde", "~/rel-config", "from=home"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := func(k string) string {
+				if k == "CLAUDE_CONFIG_DIR" {
+					return tc.value
+				}
+				return ""
+			}
+			if v, err := userSettingsAttributes(spec, home, getenv); err != nil || v != tc.want {
+				t.Fatalf("CLAUDE_CONFIG_DIR=%q: got %q %v, want %q", tc.value, v, err, tc.want)
+			}
+		})
 	}
 }
 
 func TestUserSettingsAttributesAbsentCases(t *testing.T) {
 	noEnv := func(string) string { return "" }
 	home := t.TempDir()
-	if _, ok, err := userSettingsAttributes(settingsSpec, home, noEnv); ok || err != nil {
-		t.Fatalf("a missing file contributes nothing: %v %v", ok, err)
+	if v, err := userSettingsAttributes(settingsSpec, home, noEnv); v != "" || err != nil {
+		t.Fatalf("a missing file contributes nothing: %q %v", v, err)
 	}
 	writeSettings(t, filepath.Join(home, ".agent"), `{"env":{"OTHER":"x"}}`)
-	if _, ok, err := userSettingsAttributes(settingsSpec, home, noEnv); ok || err != nil {
-		t.Fatalf("a file without the key contributes nothing: %v %v", ok, err)
+	if v, err := userSettingsAttributes(settingsSpec, home, noEnv); v != "" || err != nil {
+		t.Fatalf("a file without the key contributes nothing: %q %v", v, err)
 	}
-	if _, ok, err := userSettingsAttributes(agentplan.LaunchSpec{}, home, noEnv); ok || err != nil {
-		t.Fatalf("an agent with no settings file contributes nothing: %v %v", ok, err)
+	if v, err := userSettingsAttributes(agentplan.LaunchSpec{}, home, noEnv); v != "" || err != nil {
+		t.Fatalf("an agent with no settings file contributes nothing: %q %v", v, err)
 	}
 }
 
-func TestUserSettingsAttributesMalformed(t *testing.T) {
+// TestInheritedAttributesWarningNamesItsCause: the warning says which of the
+// ways an inherited value can't be carried it hit, so a stray comma in the
+// settings file isn't reported as a bad attribute list, and it points to the
+// guide's section on what to do. It still quotes nothing.
+func TestInheritedAttributesWarningNamesItsCause(t *testing.T) {
 	noEnv := func(string) string { return "" }
-	for name, body := range map[string]string{
-		"invalid JSON":     `{"env":`,
-		"non-string value": `{"env":{"OTEL_RESOURCE_ATTRIBUTES":42}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			home := t.TempDir()
-			writeSettings(t, filepath.Join(home, ".agent"), body)
-			_, _, err := userSettingsAttributes(settingsSpec, home, noEnv)
-			var target errInheritedAttributes
-			if !errors.As(err, &target) {
-				t.Fatalf("want errInheritedAttributes, got %v", err)
+	secret := "tok3n-value"
+	settingsCases := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		cause string
+	}{
+		{"invalid JSON", func(t *testing.T, dir string) {
+			writeSettings(t, dir, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"a=`+secret+`",}}`)
+		}, "isn't valid JSON"},
+		{"non-string value", func(t *testing.T, dir string) {
+			writeSettings(t, dir, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":42}}`)
+		}, "isn't a string"},
+		{"not a regular file", func(t *testing.T, dir string) {
+			if err := os.MkdirAll(filepath.Join(dir, "settings.json"), 0o755); err != nil {
+				t.Fatal(err)
 			}
+		}, "isn't a regular file"},
+		{"over the size cap", func(t *testing.T, dir string) {
+			writeSettings(t, dir, `{"env":{}}`+strings.Repeat(" ", maxLineageFileBytes))
+		}, "larger than 1 MiB"},
+	}
+	for _, c := range settingsCases {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			c.setup(t, filepath.Join(home, ".agent"))
+			_, err := userSettingsAttributes(settingsSpec, home, noEnv)
+			checkInheritedWarning(t, err, "the user settings file", c.cause, secret)
 		})
 	}
-	t.Run("not a regular file", func(t *testing.T) {
-		home := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(home, ".agent", "settings.json"), 0o755); err != nil {
-			t.Fatal(err)
+	for _, where := range []string{"the user settings file", "the dispatching environment"} {
+		t.Run("rejected entry in "+where, func(t *testing.T) {
+			settings, env := "a="+secret+";", ""
+			if where == "the dispatching environment" {
+				settings, env = "", settings
+			}
+			_, err := composeResourceAttributes(settings, env, nil)
+			checkInheritedWarning(t, err, where, "an entry the attribute parser rejects", secret)
+		})
+	}
+}
+
+func checkInheritedWarning(t *testing.T, err error, source, cause, secret string) {
+	t.Helper()
+	var target errInheritedAttributes
+	if !errors.As(err, &target) {
+		t.Fatalf("want errInheritedAttributes, got %v", err)
+	}
+	msg := err.Error()
+	for _, want := range []string{source, cause, "docs/guides/dispatch-lineage.md"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("warning %q doesn't say %q", msg, want)
 		}
-		_, _, err := userSettingsAttributes(settingsSpec, home, noEnv)
-		var target errInheritedAttributes
-		if !errors.As(err, &target) {
-			t.Fatalf("want errInheritedAttributes, got %v", err)
+	}
+	if strings.Contains(msg, secret) {
+		t.Errorf("warning quotes the inherited value: %q", msg)
+	}
+}
+
+// TestDispatchFlagHelpNamesLimits: the help for --brief and --skill states
+// what a value must be, so a refusal isn't the first place a user learns it.
+func TestDispatchFlagHelpNamesLimits(t *testing.T) {
+	brief := dispatchCmd.Flags().Lookup("brief").Usage
+	for _, want := range []string{"regular file", "1 MiB", "inside the workspace"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("--brief help %q doesn't say %q", brief, want)
 		}
-	})
+	}
+	skill := dispatchCmd.Flags().Lookup("skill").Usage
+	if !strings.Contains(skill, "lowercase") {
+		t.Errorf("--skill help %q doesn't say the value is lowercase", skill)
+	}
 }
 
 func TestComposeResourceAttributes(t *testing.T) {
@@ -417,6 +513,51 @@ func TestLineageWorkspace(t *testing.T) {
 	}
 }
 
+// TestReadBriefFileRefusesAFileSwappedAfterTheCheck: a brief replaced between
+// readBriefFile's checks and its open, by a symlink out of the workspace or by
+// another file, is refused, and the outside file's content is never read.
+func TestReadBriefFileRefusesAFileSwappedAfterTheCheck(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	swaps := map[string]func(resolved string) error{
+		"symlink out of the workspace": func(resolved string) error {
+			if err := os.Remove(resolved); err != nil {
+				return err
+			}
+			return os.Symlink(outside, resolved)
+		},
+		"another file": func(resolved string) error {
+			other := resolved + ".new"
+			if err := os.WriteFile(other, []byte("outside"), 0o644); err != nil {
+				return err
+			}
+			return os.Rename(other, resolved)
+		},
+	}
+	for name, swap := range swaps {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			brief := filepath.Join(root, "b.md")
+			if err := os.WriteFile(brief, []byte("the brief"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			prev := briefBeforeOpen
+			t.Cleanup(func() { briefBeforeOpen = prev })
+			briefBeforeOpen = func(resolved string) {
+				if err := swap(resolved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := readBriefFile(brief, root)
+			if err == nil {
+				t.Fatalf("a brief swapped after the check must be refused; read %q", got)
+			}
+		})
+	}
+}
+
 func TestReadBriefFileRejectsASiblingWithTheRootAsPrefix(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "ws")
@@ -438,5 +579,35 @@ func TestReadBriefFileRejectsASiblingWithTheRootAsPrefix(t *testing.T) {
 func TestComposeRefusesAKeyOverTheLimit(t *testing.T) {
 	if _, err := composeResourceAttributes(strings.Repeat("k", 256)+"=v", "", nil); err == nil {
 		t.Fatal("a key over 255 characters must be refused")
+	}
+}
+
+// TestLineageGuideQuotesTheWarnings: the warning points to a guide section,
+// and that section quotes every reason the warning can give, so a search from
+// stderr lands on what to do.
+func TestLineageGuideQuotesTheWarnings(t *testing.T) {
+	guidePath, anchor, _ := strings.Cut(lineageGuideWarnings, "#")
+	data, err := os.ReadFile(filepath.Join(packageDir, "..", "..", guidePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := string(data)
+	if !strings.Contains(guide, "\n## "+strings.ReplaceAll(strings.ToUpper(anchor[:1])+anchor[1:], "-", " ")+"\n") {
+		t.Errorf("%s has no heading for #%s", guidePath, anchor)
+	}
+	for _, reason := range []string{reasonUnreadable, reasonNotRegular, reasonTooLarge, reasonInvalidJSON, reasonNotString, reasonRejectedEntry} {
+		if !strings.Contains(guide, "`"+reason+"`") {
+			t.Errorf("%s doesn't quote the reason %q", guidePath, reason)
+		}
+	}
+	quoted := errInheritedAttributes{source: "the user settings file", reason: reasonInvalidJSON}.Error()
+	if !strings.Contains(guide, "niwa dispatch: "+quoted) {
+		t.Errorf("%s doesn't quote the warning as niwa prints it:\n%s", guidePath, quoted)
+	}
+	alphabet := fmt.Sprintf("niwa dispatch: %s left out: its value doesn't fit the attribute alphabet", attrWorkspace)
+	var warn bytes.Buffer
+	lineageEntries(lineageInputs{Workspace: "has space"}, &warn)
+	if strings.TrimSpace(warn.String()) != alphabet || !strings.Contains(guide, alphabet) {
+		t.Errorf("%s doesn't quote the alphabet warning as niwa prints it: %q", guidePath, warn.String())
 	}
 }

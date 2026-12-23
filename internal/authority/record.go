@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -18,8 +19,23 @@ const SchemaV1 = "niwa.authority.record/v1"
 const (
 	ParentSourceAnchor = "anchor" // --parent-from found the parent's record
 	ParentSourceCwd    = "cwd"    // the working directory did
-	ParentSourceNone   = "none"   // no parent record was found
+	// ParentSourceKeyed: no record was found from the working directory or
+	// an anchor, and the parent is the dispatch named by the mapping of the
+	// root session the caller key bound: the parent the lineage entry links
+	// as keyed. A niwa that predates the value reads it as none with an
+	// empty id, which is what it wrote itself for the same dispatch.
+	ParentSourceKeyed = "keyed"
+	ParentSourceNone  = "none" // no parent record was found
 )
+
+// ParentSources is every parent_dispatch_source this niwa writes and reads,
+// the one list ParseRecord checks a stored value against. It is a separate
+// vocabulary from the lineage link sources (internal/linksource): it says how
+// dispatch found the parent's record, not whether niwa observed the link. A
+// value is added to the constants above and here together; the package's
+// tests fail on a constant left out, and on a guide table naming a value this
+// list doesn't hold.
+var ParentSources = []string{ParentSourceCwd, ParentSourceAnchor, ParentSourceKeyed, ParentSourceNone}
 
 // schemaPattern matches every version of the record format. Only v1 is read
 // in full; any later version is read as holding nothing.
@@ -34,7 +50,7 @@ type Record struct {
 	DispatchID           string
 	ParentSessionID      string
 	ParentDispatchID     string
-	ParentDispatchSource string // ParentSourceAnchor, ParentSourceCwd or ParentSourceNone
+	ParentDispatchSource string // ParentSourceAnchor, ParentSourceCwd, ParentSourceKeyed or ParentSourceNone
 	// ParentSessionSource and Principal are advisory: the lineage entry's
 	// parent_session.source and principal, written from the same resolution.
 	// No gate reads them, so a value this build can't read is unrecorded ("",
@@ -49,12 +65,74 @@ type Record struct {
 	GrantCeilingSource  Layer
 	Roles               []string // name order
 	Grant               []GrantEntry
+	// MayDispatch says the session's share includes dispatching further,
+	// and DispatchSource where that came from: flag (--no-dispatch), the
+	// dispatcher, the root share, or unrecorded for a record written before
+	// the share recorded it, which reads as allowed. A later-version record
+	// reads as withheld, from newer-version, and isn't refused. An unknown
+	// word (UnknownDispatch) reads false too and is refused like withheld,
+	// so a refusal goes through RecordDispatch, not a bare !MayDispatch.
+	MayDispatch    bool
+	DispatchSource Layer
+	// UnknownDispatch is read-side: the stored dispatch word when it is one
+	// this build doesn't know, such as a typo or a value a later niwa
+	// writes. The share is then read as withholding (MayDispatch false),
+	// DispatchSource keeps the stored source, and the word is written back
+	// as stored. A record this build writes never has one.
+	UnknownDispatch string
+	// MCPServers are the tool servers the session's share holds, in name
+	// order, and MCPServersSource where they came from: flag
+	// (--mcp-server), the dispatcher, the root share, or unrecorded for a
+	// record written before the share recorded servers, which holds every
+	// declared server (HoldsAllMCPServers) and has nil MCPServers. A
+	// later-version record holds none, from newer-version.
+	MCPServers       []string
+	MCPServersSource Layer
+	// RootShare is set when the root share applied to the dispatch: niwa
+	// watch started it, or a dispatch with no dispatcher was capped by it.
+	// It is advisory, read leniently like the principal: a value this build
+	// can't read is unrecorded (nil), never a malformed record.
+	RootShare *RootShareDoc
+	// Change is the change member: set once niwa authority change has
+	// changed the session, nil for a record nobody changed, which is written
+	// without the member and so stays byte-identical to what dispatch wrote.
+	// The top-level members are always the safe projection Apply writes.
+	Change *Change
+	// ChangeUnreadable is read-side: the record holds a change member this
+	// build can't read. Change is then nil, so the record reads from its top
+	// level, which is never wider than the member; the member is kept as
+	// stored on a rewrite (its key is one the typed record leaves out), and
+	// the change command refuses to change such a record.
+	ChangeUnreadable bool
+	// PassOn is the pass-on right: the named authorities a person gave this
+	// session the right to grant to the sessions it dispatches, without
+	// holding them. It is never read as held. nil is a record with no
+	// pass_on member, which is written without one, so a record without the
+	// right stays byte-identical to what dispatch wrote; an empty, non-nil
+	// list is written as [] (the right was taken away). Only the
+	// workspace-root copy counts (see the resolver's passable).
+	PassOn []PassOnEntry
 	// UnknownGrant is read-side: stored entries this build can't hold, in
 	// authority name order. A record this build writes always has none.
 	UnknownGrant []RawGrantEntry
 	// NewerVersion is read-side: the stored schema when it is a later version
 	// than v1. Such a record is read as holding nothing and is never written.
 	NewerVersion string
+}
+
+// PassOnEntry is one authority of the pass-on right and when it was given.
+type PassOnEntry struct {
+	Authority Authority `json:"authority"`
+	Since     string    `json:"since"`
+}
+
+// PassOnAuthorities lists the authorities of a pass-on member, in its order.
+func PassOnAuthorities(entries []PassOnEntry) []Authority {
+	out := make([]Authority, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Authority)
+	}
+	return out
 }
 
 // PrincipalDoc is the person a dispatch acts for, as the lineage entry's
@@ -66,7 +144,31 @@ type PrincipalDoc struct {
 	Trust  string `json:"trust"`
 }
 
+// grantDoc is one grant entry as the record and the check answer write it.
+// reason and reason_source were added beside the existing keys, with no new
+// schema version: a reader that predates them reads authority and sources
+// and ignores the rest. reason_source is none, with reason empty, when no
+// reason was given (see ReasonSource).
 type grantDoc struct {
+	Authority    string   `json:"authority"`
+	Sources      []string `json:"sources"`
+	Reason       string   `json:"reason"`
+	ReasonSource string   `json:"reason_source"`
+}
+
+// newGrantDoc is g as a grant entry document.
+func newGrantDoc(g GrantEntry) grantDoc {
+	d := grantDoc{Authority: string(g.Authority), Sources: []string{}, Reason: g.Reason.ReasonText(), ReasonSource: g.Reason.SourceText()}
+	for _, s := range g.Sources {
+		d.Sources = append(d.Sources, string(s))
+	}
+	return d
+}
+
+// rawGrantDoc is an unknown_grant entry, which keeps the shape it had
+// before grant entries carried reasons: an entry this build can't hold is
+// never held, so it has no reason to report.
+type rawGrantDoc struct {
 	Authority string   `json:"authority"`
 	Sources   []string `json:"sources"`
 }
@@ -91,7 +193,22 @@ type recordDoc struct {
 	GrantCeilingSource   string        `json:"grant_ceiling_source"`
 	Roles                []string      `json:"roles"`
 	Grant                []grantDoc    `json:"grant"`
-	UnknownGrant         []grantDoc    `json:"unknown_grant"`
+	UnknownGrant         []rawGrantDoc `json:"unknown_grant"`
+	Dispatch             string        `json:"dispatch"`
+	DispatchSource       string        `json:"dispatch_source"`
+	// MCPServers is nil, and left out, only for a record that caps no
+	// server (unrecorded); an empty share is written as [].
+	MCPServers       *[]string     `json:"mcp_servers,omitempty"`
+	MCPServersSource string        `json:"mcp_servers_source"`
+	RootShare        *RootShareDoc `json:"root_share,omitempty"`
+	// PassOn is nil, and left out, for a record without the right.
+	PassOn *[]PassOnEntry `json:"pass_on,omitempty"`
+	// MayPassOn is show's live passable set (ShowJSON). The record file
+	// never stores it: MarshalJSON leaves it nil.
+	MayPassOn *[]string `json:"may_pass_on,omitempty"`
+	// Change is the last member, so a changed record keeps every member an
+	// unchanged one has in the same place.
+	Change *Change `json:"change,omitempty"`
 }
 
 // MarshalJSON writes the one document the record file stores and `niwa
@@ -101,7 +218,30 @@ type recordDoc struct {
 // record's document has no record_version key. The no-record answer is not a
 // Record and is built by its caller.
 func (r Record) MarshalJSON() ([]byte, error) {
+	return r.marshal(nil)
+}
+
+// ShowJSON is the document `niwa authority show --json` prints for a record
+// that exists: the record as MarshalJSON writes it, plus may_pass_on, the
+// live passable set the caller read (the resolver's, from the
+// workspace-root copy), after the stored pass_on member. may_pass_on is
+// written when the record carries a pass_on member or the set is not empty,
+// so a record without the right prints as before, and a right stored only
+// in a copy that doesn't count reads as an empty may_pass_on.
+func (r Record) ShowJSON(mayPassOn []Authority) ([]byte, error) {
+	if r.PassOn == nil && len(mayPassOn) == 0 {
+		return r.marshal(nil)
+	}
+	names := make([]string, 0, len(mayPassOn))
+	for _, a := range mayPassOn {
+		names = append(names, string(a))
+	}
+	return r.marshal(&names)
+}
+
+func (r Record) marshal(mayPassOn *[]string) ([]byte, error) {
 	doc := recordDoc{
+		MayPassOn:            mayPassOn,
 		Schema:               SchemaV1,
 		Record:               true,
 		RecordVersion:        r.NewerVersion,
@@ -119,23 +259,44 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		GrantCeilingSource:   string(r.GrantCeilingSource),
 		Roles:                []string{},
 		Grant:                []grantDoc{},
-		UnknownGrant:         []grantDoc{},
+		UnknownGrant:         []rawGrantDoc{},
+		Dispatch:             r.DispatchText(),
+		DispatchSource:       string(r.DispatchSource),
+		MCPServersSource:     string(r.MCPServersSource),
+		RootShare:            r.RootShare,
+		Change:               r.Change,
+	}
+	if r.PassOn != nil {
+		entries := append([]PassOnEntry{}, r.PassOn...)
+		doc.PassOn = &entries
+	}
+	if !r.HoldsAllMCPServers() {
+		servers := append([]string{}, r.MCPServers...)
+		doc.MCPServers = &servers
 	}
 	for _, a := range r.GrantCeiling {
 		doc.GrantCeiling = append(doc.GrantCeiling, string(a))
 	}
 	doc.Roles = append(doc.Roles, r.Roles...)
 	for _, g := range r.Grant {
-		d := grantDoc{Authority: string(g.Authority), Sources: []string{}}
-		for _, s := range g.Sources {
-			d.Sources = append(d.Sources, string(s))
-		}
-		doc.Grant = append(doc.Grant, d)
+		doc.Grant = append(doc.Grant, newGrantDoc(g))
 	}
 	for _, g := range r.UnknownGrant {
-		doc.UnknownGrant = append(doc.UnknownGrant, grantDoc{Authority: g.Authority, Sources: append([]string{}, g.Sources...)})
+		doc.UnknownGrant = append(doc.UnknownGrant, rawGrantDoc{Authority: g.Authority, Sources: append([]string{}, g.Sources...)})
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	// The encoder, not json.MarshalIndent, so nothing is HTML-escaped: a
+	// rewrite merges these bytes over the stored ones, and a string escaped
+	// differently on two writes would change bytes nobody changed. No string
+	// a valid record holds today contains <, > or &, so every record written
+	// before this reads back byte-identical.
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // MalformedRecordError is a record that can't be read: niwa fails closed on
@@ -167,6 +328,9 @@ var v1Fields = []string{
 var v1Optional = map[string]string{
 	"parent_session_source": `""`,
 	"principal":             `null`,
+	"root_share":            `null`,
+	"change":                `null`,
+	"pass_on":               `null`,
 }
 
 // The shapes of the advisory fields, the lineage entry's patterns repeated
@@ -208,6 +372,84 @@ func lenientPrincipal(raw json.RawMessage) *PrincipalDoc {
 		return nil
 	}
 	return &PrincipalDoc{Name: name, Source: source, Trust: trust}
+}
+
+// lenientRootShare reads the advisory root_share: anything but an object
+// whose applied_by and source are names this build knows, whose level is a
+// known level and whose grant is a list of known authorities reads as nil
+// (unrecorded). Members it doesn't know are ignored.
+func lenientRootShare(raw json.RawMessage) *RootShareDoc {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	appliedBy, err := asString(m["applied_by"])
+	if err != nil || (appliedBy != RootAppliedWatch && appliedBy != RootAppliedDispatch) {
+		return nil
+	}
+	source, err := asString(m["source"])
+	if err != nil || (source != RootShareWorkspace && source != RootShareDefault && source != RootShareWatchDefault) {
+		return nil
+	}
+	level, err := asString(m["level"])
+	if _, ok := levelByName(level); err != nil || !ok {
+		return nil
+	}
+	grant, err := asStrings(m["grant"])
+	if err != nil {
+		return nil
+	}
+	for _, a := range grant {
+		if !Authority(a).Known() {
+			return nil
+		}
+	}
+	return &RootShareDoc{AppliedBy: appliedBy, Source: source, Level: level, Grant: grant}
+}
+
+// lenientPassOn reads the pass_on member. null (or no member) reads as nil.
+// Anything but an array reads as an empty right, and so does each entry that
+// isn't an object with a known authority and a since string: a member this
+// build can't use passes nothing on, never voids the record. Entries come
+// back in R3 order with no duplicates.
+func lenientPassOn(raw json.RawMessage) []PassOnEntry {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	out := []PassOnEntry{}
+	items, err := asArray(raw)
+	if err != nil {
+		return out
+	}
+	seen := map[Authority]bool{}
+	for _, item := range items {
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 || item[0] != '{' {
+			continue
+		}
+		var e map[string]json.RawMessage
+		if json.Unmarshal(item, &e) != nil {
+			continue
+		}
+		name, err := asString(e["authority"])
+		a := Authority(name)
+		if err != nil || !a.Known() || seen[a] {
+			continue
+		}
+		since, err := asString(e["since"])
+		if err != nil {
+			continue
+		}
+		seen[a] = true
+		out = append(out, PassOnEntry{Authority: a, Since: since})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Authority.rank() < out[j].Authority.rank() })
+	return out
 }
 
 // ParseRecord reads a stored record.
@@ -282,6 +524,9 @@ func newerVersionRecord(schema, dispatchID string) Record {
 		Roles:                []string{},
 		Grant:                []GrantEntry{},
 		UnknownGrant:         []RawGrantEntry{},
+		DispatchSource:       LayerNewerVersion,
+		MCPServers:           []string{},
+		MCPServersSource:     LayerNewerVersion,
 	}
 }
 
@@ -322,14 +567,15 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	if r.ParentDispatchSource, err = field(m, "parent_dispatch_source", asString); err != nil {
 		return Record{}, err
 	}
-	switch r.ParentDispatchSource {
-	case ParentSourceAnchor, ParentSourceCwd, ParentSourceNone:
-	default:
+	if !slices.Contains(ParentSources, r.ParentDispatchSource) {
 		// A later value costs only the parent link.
 		r.ParentDispatchSource, r.ParentDispatchID = ParentSourceNone, ""
 	}
 	r.ParentSessionSource = lenientNameValue(m["parent_session_source"])
 	r.Principal = lenientPrincipal(m["principal"])
+	r.RootShare = lenientRootShare(m["root_share"])
+	r.Change, r.ChangeUnreadable = parseChange(m["change"])
+	r.PassOn = lenientPassOn(m["pass_on"])
 
 	if r.Level, err = levelField(m, "level"); err != nil {
 		return Record{}, err
@@ -375,18 +621,18 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	}
 	r.Roles = dedupSorted(roles)
 
-	grant, err := grantField(m, "grant")
+	grant, reasons, err := grantField(m, "grant")
 	if err != nil {
 		return Record{}, err
 	}
-	stored, err := grantField(m, "unknown_grant")
+	stored, _, err := grantField(m, "unknown_grant")
 	if err != nil {
 		return Record{}, err
 	}
 	r.Grant = []GrantEntry{}
 	r.UnknownGrant = append([]RawGrantEntry{}, stored...)
 	lastRank := -1
-	for _, g := range grant {
+	for i, g := range grant {
 		a := Authority(g.Authority)
 		if !a.Known() {
 			r.UnknownGrant = append(r.UnknownGrant, g)
@@ -401,33 +647,94 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 			r.UnknownGrant = append(r.UnknownGrant, g)
 			continue
 		}
-		r.Grant = append(r.Grant, GrantEntry{Authority: a, Sources: known})
+		r.Grant = append(r.Grant, GrantEntry{Authority: a, Sources: known, Reason: reasons[i]})
 	}
 	sort.SliceStable(r.UnknownGrant, func(i, j int) bool {
 		return r.UnknownGrant[i].Authority < r.UnknownGrant[j].Authority
 	})
+	if r.MayDispatch, r.DispatchSource, r.UnknownDispatch, err = dispatchField(m); err != nil {
+		return Record{}, err
+	}
+	if r.MCPServers, r.MCPServersSource, err = mcpServersField(m); err != nil {
+		return Record{}, err
+	}
 	return r, nil
 }
 
-// knownSources keeps the sources this build knows, dispatch first and then
-// roles by name.
+// dispatchField reads dispatch and dispatch_source. A record with no
+// dispatch was written before the share recorded dispatching, when every
+// session could dispatch: it reads as allowed, from unrecorded. With
+// dispatch present its source is required, read like a level source.
+//
+// A dispatch word of the name shape that this build doesn't know (a value a
+// later niwa might add) doesn't void the record: the share reads as not
+// holding dispatching, and the word comes back as the third value so the
+// record keeps and reports it. A word outside the name shape is malformed.
+func dispatchField(m map[string]json.RawMessage) (bool, Layer, string, error) {
+	if _, ok := m["dispatch"]; !ok {
+		return true, LayerUnrecorded, "", nil
+	}
+	word, err := field(m, "dispatch", asString)
+	if err != nil {
+		return false, "", "", err
+	}
+	var may bool
+	unknown := ""
+	switch word {
+	case DispatchAllowed:
+		may = true
+	case DispatchWithheld:
+	default:
+		if !ValidName(word) {
+			return false, "", "", malformed("dispatch %s is neither %s nor %s, nor a name a later niwa could write", quote(word), DispatchAllowed, DispatchWithheld)
+		}
+		unknown = word
+	}
+	if _, ok := m["dispatch_source"]; !ok {
+		return false, "", "", malformed("missing field dispatch_source")
+	}
+	source, err := sourceField(m, "dispatch_source", false)
+	if err != nil {
+		return false, "", "", err
+	}
+	return may, source, unknown, nil
+}
+
+// knownSources keeps the sources this build knows, dispatch first, then the
+// root share, then roles by name, then the pass-on sources.
 func knownSources(sources []string) []Source {
-	var dispatch bool
+	var dispatch, passDispatcher, passLineage bool
+	var root []Source
 	var roles []string
 	for _, s := range sources {
 		switch {
 		case s == string(SourceDispatch):
 			dispatch = true
+		case isRootShareSource(s):
+			if len(root) == 0 {
+				root = append(root, Source(s))
+			}
 		case strings.HasPrefix(s, "role:"):
 			roles = append(roles, strings.TrimPrefix(s, "role:"))
+		case s == string(SourcePassOnDispatcher):
+			passDispatcher = true
+		case s == string(SourcePassOnLineage):
+			passLineage = true
 		}
 	}
 	var out []Source
 	if dispatch {
 		out = append(out, SourceDispatch)
 	}
+	out = append(out, root...)
 	for _, role := range dedupSorted(roles) {
 		out = append(out, RoleSource(role))
+	}
+	if passDispatcher {
+		out = append(out, SourcePassOnDispatcher)
+	}
+	if passLineage {
+		out = append(out, SourcePassOnLineage)
 	}
 	return out
 }
@@ -555,42 +862,48 @@ func sourceField(m map[string]json.RawMessage, key string, allowNone bool) (Laye
 }
 
 // grantField reads a list of grant entries, checking each name against its
-// pattern but not against this build's vocabulary.
-func grantField(m map[string]json.RawMessage, key string) ([]RawGrantEntry, error) {
+// pattern but not against this build's vocabulary, and each entry's reason,
+// in the same order, read leniently by storedReason: an entry written before
+// reasons existed reads as no reason.
+func grantField(m map[string]json.RawMessage, key string) ([]RawGrantEntry, []GrantReason, error) {
 	items, err := field(m, key, asArray)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []RawGrantEntry{}
+	reasons := []GrantReason{}
 	for _, item := range items {
 		item = bytes.TrimSpace(item)
 		if len(item) == 0 || item[0] != '{' {
-			return nil, malformed("%s entry is not an object", key)
+			return nil, nil, malformed("%s entry is not an object", key)
 		}
 		var entry map[string]json.RawMessage
 		if err := json.Unmarshal(item, &entry); err != nil {
-			return nil, malformed("%s entry is not an object", key)
+			return nil, nil, malformed("%s entry is not an object", key)
 		}
 		name, err := field(entry, "authority", asString)
 		if err != nil {
-			return nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
+			return nil, nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
 		}
 		if !ValidName(name) {
-			return nil, malformed("%s authority %s does not match the name pattern", key, quote(name))
+			return nil, nil, malformed("%s authority %s does not match the name pattern", key, quote(name))
 		}
 		sources, err := field(entry, "sources", asStrings)
 		if err != nil {
-			return nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
+			return nil, nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
 		}
 		if len(sources) == 0 {
-			return nil, malformed("%s entry %s has no sources", key, name)
+			return nil, nil, malformed("%s entry %s has no sources", key, name)
 		}
 		for _, s := range sources {
 			if !validSource(s) {
-				return nil, malformed("%s source %s does not match the source pattern", key, quote(s))
+				return nil, nil, malformed("%s source %s does not match the source pattern", key, quote(s))
 			}
 		}
 		out = append(out, RawGrantEntry{Authority: name, Sources: sources})
+		text, _ := asString(entry["reason"])
+		source, _ := asString(entry["reason_source"])
+		reasons = append(reasons, storedReason(text, source))
 	}
-	return out, nil
+	return out, reasons, nil
 }

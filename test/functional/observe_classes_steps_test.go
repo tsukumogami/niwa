@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 )
 
 // The steps of session-watcher-classes.feature. The dispatch fake claude
@@ -24,6 +23,7 @@ import (
 func registerObserveClassesSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the runner lists session "([^"]*)" as waiting on "([^"]*)"$`, theRunnerListsSessionAsWaitingOn)
 	ctx.Step(`^the runner lists session "([^"]*)" as stopped with no process$`, theRunnerListsSessionAsStopped)
+	ctx.Step(`^Claude Code's status record for session "([^"]*)" reads waiting on "([^"]*)"$`, theStatusRecordReadsWaitingOn)
 	ctx.Step(`^the daemon log settles session "([^"]*)" as "([^"]*)"$`, theDaemonLogSettlesSession)
 	ctx.Step(`^the daemon log can't be read$`, theDaemonLogCantBeRead)
 	ctx.Step(`^session "([^"]*)" left a transcript whose last turn is the runner's "([^"]*)" error line$`, sessionLeftAnErrorTranscript)
@@ -90,6 +90,26 @@ func theRunnerListsSessionAsWaitingOn(ctx context.Context, sessionID, waitingFor
 	return listRow(ctx, sessionID, map[string]any{"state": "working", "pid": 4242, "status": "waiting", "waitingFor": waitingFor})
 }
 
+// theStatusRecordReadsWaitingOn writes Claude Code's per-process status
+// record, <harness home>/sessions/<pid>.json, for the pid the waiting row
+// lists (4242), naming the session and reading status waiting with
+// waitingFor, the way the harness writes it while a dialog stands.
+func theStatusRecordReadsWaitingOn(ctx context.Context, sessionID, waitingFor string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.homeDir, ".claude", "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(map[string]any{"pid": 4242, "sessionId": sessionID, "status": "waiting", "waitingFor": waitingFor})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "4242.json"), data, 0o600)
+}
+
 func theRunnerListsSessionAsStopped(ctx context.Context, sessionID string) error {
 	return listRow(ctx, sessionID, map[string]any{"state": "stopped"})
 }
@@ -135,7 +155,7 @@ func sessionLeftAnErrorTranscript(ctx context.Context, sessionID, kind string) e
 	if err != nil {
 		return err
 	}
-	path := sessionattach.TranscriptPath(s.homeDir, inst, sessionID)
+	path := s.transcriptPath(inst, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

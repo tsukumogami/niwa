@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -209,7 +210,7 @@ func TestRetaskWritesTheStopNoteUnderTheLockBeforeTheStop(t *testing.T) {
 		case !held:
 			atStop = append(atStop, "lock not held")
 		default:
-			atStop = append(atStop, strings.Join(note.PendingCallIDs, ",")+"/"+note.PriorClass)
+			atStop = append(atStop, strings.Join(note.PendingCallIDs, ",")+"/"+note.PriorClass+"/"+note.By)
 		}
 		return innerStop(ctx, short)
 	}
@@ -217,7 +218,7 @@ func TestRetaskWritesTheStopNoteUnderTheLockBeforeTheStop(t *testing.T) {
 	if _, stderr, code, err := runRetaskCommandLine(t, []string{"--" + retaskInterruptFlag, resumeTestInstance, retaskTestPrompt}); err != nil || code != 0 {
 		t.Fatalf("retask --interrupt: exit %d, %v\nstderr:\n%s", code, err, stderr)
 	}
-	if !slices.Equal(atStop, []string{"toolu_cut/" + stopPriorBusy}) {
+	if !slices.Equal(atStop, []string{"toolu_cut/" + stopPriorBusy + "/" + retaskCallerCLI}) {
 		t.Errorf("at claude stop: %q, want one stop with the note naming toolu_cut, prior busy, under the lock", atStop)
 	}
 }
@@ -376,7 +377,7 @@ func TestStopWritesTheStopNoteBeforeTheStop(t *testing.T) {
 			if atStop == nil {
 				t.Fatal("no stop note was there, under the lock, when claude stop ran")
 			}
-			if !slices.Equal(atStop.PendingCallIDs, tc.calls) || atStop.PriorClass != tc.prior {
+			if !slices.Equal(atStop.PendingCallIDs, tc.calls) || atStop.PriorClass != tc.prior || atStop.By != workspace.StopNoteByNiwaStop {
 				t.Errorf("note = %+v, want calls %q and prior class %s", atStop, tc.calls, tc.prior)
 			}
 			file := filepath.Join(workspace.StopNoteDir(f.root), tgtAlpha.sessionID+".json")
@@ -409,5 +410,38 @@ func TestStopRefusesWhenTheStopNoteCantBeWritten(t *testing.T) {
 	}
 	if len(f.stops) != 0 {
 		t.Errorf("claude stop ran for %v, want none", f.stops)
+	}
+}
+
+// TestRetaskStopNoteNamesTheCallerKind: the note retask writes before its own
+// stop names the caller kind, never niwa stop, so the wake pass doesn't read
+// a retask's stop as a person's. The note is read at the stop: a delivered
+// wake removes it.
+func TestRetaskStopNoteNamesTheCallerKind(t *testing.T) {
+	for _, c := range []retaskCaller{
+		{Kind: retaskCallerCLI, Prompt: retaskTestPrompt},
+		observeCaller(),
+	} {
+		t.Run(c.Kind, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			inner := stopSessionFunc
+			t.Cleanup(func() { stopSessionFunc = inner })
+			var atStop []string
+			stopSessionFunc = func(ctx context.Context, short string) error {
+				n, err := workspace.ReadStopNote(rf.root, resumeTestSessionID)
+				if err != nil {
+					atStop = append(atStop, "no note: "+err.Error())
+				} else {
+					atStop = append(atStop, n.By+"/"+strconv.FormatBool(n.StoppedOnPurpose()))
+				}
+				return inner(ctx, short)
+			}
+			if _, err := retaskCore(context.Background(), observeView(t, rf), c); err != nil {
+				t.Fatalf("core: %v", err)
+			}
+			if want := []string{c.Kind + "/false"}; !slices.Equal(atStop, want) {
+				t.Errorf("note at the stop = %q, want %q", atStop, want)
+			}
+		})
 	}
 }

@@ -41,10 +41,15 @@ const (
 // resumeStubScript is the stub `claude`. Every call appends one line per
 // argument to $RESUME_STUB_LOG, closing with "--end--", and records whether
 // the session mapping already existed. A resume launch also writes the job
-// record dispatch's capture reads, under $HOME/.claude/jobs.
+// record dispatch's capture reads, under $HOME/.claude/jobs. The wake
+// variables are logged ahead of the arguments: a line after an "arg:" line
+// that no other prefix claims is read as more of that argument, so lines
+// logged after the arguments would join the prompt lastResumePrompt returns.
 const resumeStubScript = `#!/bin/sh
 [ "$*" = --version ] && exit 1
 {
+  echo "wake:${KOTO_WAKE_WATCHER-unset}"
+  echo "wake-on:${KOTO_WAKE_WATCHER_ON-unset}"
   for a in "$@"; do printf 'arg:%s\n' "$a"; done
   if [ -f "$RESUME_STUB_MAPPING" ]; then echo mapping:yes; else echo mapping:no; fi
   echo "env:$RESUME_TEST_ANCHOR"
@@ -119,12 +124,7 @@ func newResumeFixture(t *testing.T, extraTOML string) *resumeFixture {
 
 	// One repository, served from a local bare repository.
 	src := filepath.Join(canonicalTempDir(t), "app")
-	scanInitGitRepoForCLITest(t, src)
-	head, err := exec.Command("git", "-C", src, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.bareHead = strings.TrimSpace(string(head))
+	f.bareHead = scanInitGitRepoForCLITest(t, src)
 
 	f.root = canonicalTempDir(t)
 	toml := "[workspace]\nname = \"rs\"\n\n[groups.tools]\n\n[repos.app]\nurl = \"file://" + src + ".bare\"\ngroup = \"tools\"\n\n[claude]\ntrust_instances = true\n\n[session.dispatch_env]\npassthrough = [\"" + resumeTestPassName + "\"]\n" + extraTOML
@@ -411,6 +411,112 @@ func TestResumePermissionModeIsTheStricter(t *testing.T) {
 			if c.notice && !(strings.Contains(stderr, c.recorded) && strings.Contains(stderr, c.want)) {
 				t.Errorf("notice does not name both modes:\n%s", stderr)
 			}
+			// The launch record now holds the mode the worker runs in, so
+			// `niwa authority check` never reports the wider recorded one.
+			after, err := workspace.ReadLaunchRecord(f.root, rec.DispatchID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRecorded := c.recorded
+			if c.notice {
+				wantRecorded = c.want
+			}
+			if after.PermissionMode != wantRecorded {
+				t.Errorf("launch record permission_mode = %q after resume, want %q", after.PermissionMode, wantRecorded)
+			}
+		})
+	}
+}
+
+// TestResumeRecordsDowngradedModeBeforeLaunch: a downgraded mode is in the
+// launch record before the worker starts, so a session-start hook the
+// relaunch runs never reads the wider recorded mode; a launch that fails
+// puts the recorded mode back, since no worker runs in the narrower one.
+func TestResumeRecordsDowngradedModeBeforeLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		launchErr error
+		wantAfter string
+	}{
+		{"launched", nil, "default"},
+		{"launch fails", errors.New("the launcher exited 1"), "bypassPermissions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newResumeFixture(t, "")
+			rec := f.record()
+			rec.PermissionMode = "bypassPermissions"
+			f.writeRecord(t, rec)
+			f.writeTranscript(t, resumeTestSessionID)
+			f.presentInstance(t)
+			f.setHostMode(t, "default")
+
+			atLaunch := ""
+			prevLaunch := resumeLaunchFunc
+			resumeLaunchFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
+				got, err := workspace.ReadLaunchRecord(f.root, rec.DispatchID)
+				if err != nil {
+					t.Errorf("reading the launch record at launch: %v", err)
+				}
+				atLaunch = got.PermissionMode
+				if tc.launchErr != nil {
+					return tc.launchErr
+				}
+				return prevLaunch(ctx, bin, args, dir, env)
+			}
+			t.Cleanup(func() { resumeLaunchFunc = prevLaunch })
+
+			_, stderr, err := runResumeCmd(t, resumeTestInstance)
+			if (err != nil) != (tc.launchErr != nil) {
+				t.Fatalf("resume error %v, want an error %v\nstderr:\n%s", err, tc.launchErr != nil, stderr)
+			}
+			if atLaunch != "default" {
+				t.Errorf("launch record permission_mode = %q when the worker launched, want the downgraded default", atLaunch)
+			}
+			after, err := workspace.ReadLaunchRecord(f.root, rec.DispatchID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.PermissionMode != tc.wantAfter {
+				t.Errorf("launch record permission_mode = %q after the resume, want %q", after.PermissionMode, tc.wantAfter)
+			}
+		})
+	}
+}
+
+// A launch record whose settings carry disabledMcpjsonServers, the servers a
+// dispatch's share left out, resumes, and the list is checked like the
+// approval list.
+func TestResumeDisabledMCPServers(t *testing.T) {
+	withDisabled := func(list string) workspace.LaunchRecord {
+		f := (&resumeFixture{}).record()
+		f.Settings = strings.Replace(f.Settings, `{"enabledMcpjsonServers":["docs"],`, `{"disabledMcpjsonServers":`+list+`,"enabledMcpjsonServers":["docs"],`, 1)
+		return f
+	}
+	t.Run("accepted", func(t *testing.T) {
+		f := newResumeFixture(t, "")
+		f.writeRecord(t, withDisabled(`["s2"]`))
+		f.writeTranscript(t, resumeTestSessionID)
+		f.presentInstance(t)
+		if _, stderr, err := runResumeCmd(t, resumeTestSessionID); err != nil {
+			t.Fatalf("resume: %v\nstderr:\n%s", err, stderr)
+		}
+		if calls := f.calls(t); len(calls) != 1 {
+			t.Fatalf("stub claude called %d times, want 1", len(calls))
+		}
+	})
+	for name, list := range map[string]string{"not a list": `"s2"`, "bad name": `["bad name"]`} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeFixture(t, "")
+			f.writeRecord(t, withDisabled(list))
+			f.writeTranscript(t, resumeTestSessionID)
+			f.presentInstance(t)
+			_, _, err := runResumeCmd(t, resumeTestSessionID)
+			if err == nil || !strings.Contains(err.Error(), config.DisabledMcpjsonServersKey) {
+				t.Fatalf("resume err = %v, want a refusal naming %s", err, config.DisabledMcpjsonServersKey)
+			}
+			if calls := f.calls(t); len(calls) != 0 {
+				t.Errorf("stub claude called %d times on a refused record", len(calls))
+			}
 		})
 	}
 }
@@ -576,6 +682,26 @@ func TestResumeRefusals(t *testing.T) {
 			want: "mode",
 		},
 		{
+			// The listing reads neither record, so resume can't tell which
+			// one the argument names; it names both rather than saying no
+			// record names it.
+			name: "two records that fail their file checks",
+			arg:  "rs+no-such-instance",
+			setup: func(t *testing.T, f *resumeFixture) {
+				second := f.record()
+				second.DispatchID = "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+				second.InstanceName = "rs+other-0123abcd"
+				for _, rec := range []workspace.LaunchRecord{f.record(), second} {
+					f.writeRecord(t, rec)
+					p := filepath.Join(workspace.LaunchDir(f.root), rec.DispatchID+".json")
+					if err := os.Chmod(p, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+			want: "2 launch records fail them",
+		},
+		{
 			name: "record that is a symlink",
 			arg:  resumeTestInstance,
 			setup: func(t *testing.T, f *resumeFixture) {
@@ -672,7 +798,7 @@ func TestResumeRunningRefusalNamesRetask(t *testing.T) {
 	if err == nil {
 		t.Fatal("resume succeeded on a running worker")
 	}
-	for _, w := range []string{"still running", "claude attach 11111111", "niwa retask"} {
+	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "niwa retask"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("refusal lacks %q: %v", w, err)
 		}

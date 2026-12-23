@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -25,28 +27,75 @@ func newDestroyForge(token func() string) workspace.Forge {
 	return &githubForge{token: token}
 }
 
-func (f *githubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
+// api returns the forge's client, made on the first call.
+func (f *githubForge) api() *github.APIClient {
 	f.once.Do(func() {
-		f.client = github.NewAPIClient(f.token())
+		f.client = removalGitHubClient(f.token())
 	})
+	return f.client
+}
+
+// removalAPIURL is the API base the removal path's pull-request checks ask
+// instead of GitHub's own, or "". A variable so the cli unit tests, built
+// without the functional tag, can point the checks at a fake.
+var removalAPIURL = testhook.RemovalGitHubAPIURL
+
+// removalGitHubClient is the GitHub client a removal's pull-request check
+// asks: GitHub's own API, never the host NIWA_GITHUB_API_URL names, outside
+// niwa's test build (testhook.RemovalGitHubAPIURL). A merged pull request
+// lets a branch be deleted, so the answer can't come from a server the
+// process running the destroy was pointed at.
+func removalGitHubClient(token string) *github.APIClient {
+	c := github.NewAPIClient(token)
+	c.BaseURL = github.DefaultAPIURL
+	if u := removalAPIURL(); u != "" {
+		c.BaseURL = u
+	}
+	return c
+}
+
+func (f *githubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
+	f.api()
 	// A branch in a fork is proposed to the parent repository, so its pull
 	// requests live there, and asking the fork finds none. "No PR" would then
 	// read as "nothing will delete this branch", which is exactly the wrong
 	// answer when the parent merged the PR and the branch is due for deletion.
-	// Until fork PRs are looked up in the parent, a fork gets no answer, and
-	// the scan treats the branch as unverified.
+	// So a fork's branch is looked up in the parent, by the fork owner's head.
 	fork, parent, err := f.client.RepoForkInfo(ctx, owner, repo)
 	if err != nil {
 		return workspace.HeadPR{}, err
 	}
-	if fork {
-		return workspace.HeadPR{}, fmt.Errorf("%s/%s is a fork of %s, whose pull requests aren't checked", owner, repo, parent)
+	if !fork {
+		pulls, err := f.client.ListPullsByHead(ctx, owner, repo, owner, branch)
+		if err != nil {
+			return workspace.HeadPR{}, err
+		}
+		return classifyHeadPulls(pulls), nil
 	}
-	pulls, err := f.client.ListPullsByHead(ctx, owner, repo, branch)
+	parentOwner, parentRepo, ok := strings.Cut(parent, "/")
+	if !ok || parentOwner == "" || parentRepo == "" {
+		return workspace.HeadPR{}, fmt.Errorf("%s/%s is a fork, but GitHub named no parent repository to look for its pull requests in", owner, repo)
+	}
+	pulls, err := f.client.ListPullsByHead(ctx, parentOwner, parentRepo, owner, branch)
 	if err != nil {
-		return workspace.HeadPR{}, err
+		return workspace.HeadPR{}, fmt.Errorf("%s/%s is a fork of %s, and looking for its pull requests there failed: %w", owner, repo, parent, err)
 	}
-	return classifyHeadPulls(pulls), nil
+	pr := classifyHeadPulls(pulls)
+	if pr.State == workspace.HeadPRNone {
+		// No pull request in the parent has this branch as its head. For a
+		// fork that is no answer: the branch may never have been proposed.
+		// An error reads as could-not-check, never as a pass.
+		return workspace.HeadPR{}, fmt.Errorf("%s/%s is a fork of %s, and %s has no pull request from %s:%s, so whether these commits were proposed couldn't be checked", owner, repo, parent, parent, owner, branch)
+	}
+	pr.Fork = true
+	if pr.State == workspace.HeadPROpen {
+		for _, p := range pulls {
+			if p.State == "open" {
+				pr.Open = append(pr.Open, workspace.OpenPull{Number: p.Number, HeadSHA: p.HeadSHA})
+			}
+		}
+	}
+	return pr, nil
 }
 
 // classifyHeadPulls reduces the PRs a head branch has had to one state. An

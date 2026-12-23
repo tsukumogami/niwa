@@ -370,7 +370,7 @@ func TestDispatchSessionName_ReportLineOnSuccess(t *testing.T) {
 			if !strings.HasPrefix(lines[1], "  instance: ") || lines[2] != "  session name: review-abababab" {
 				t.Errorf("the report does not open headline, instance, session name:\n%s", stdout)
 			}
-			if lines[3] != "  claude attach "+dispatchTestShortID {
+			if lines[3] != "  claude attach "+dispatchTestShortID+reentryPersonNote {
 				t.Errorf("the first hint does not follow the session name line:\n%s", stdout)
 			}
 		})

@@ -289,8 +289,8 @@ func thePendingFileNamesALaterProcess(ctx context.Context) (context.Context, err
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return ctx, err
 	}
-	// Linux reads a start time up to a second early, so start the stand-in
-	// well after the launch.
+	// Linux reads a start time up to a second and one clock tick early, so
+	// start the stand-in well after the launch.
 	time.Sleep(1500 * time.Millisecond)
 	later := exec.Command("sleep", "120")
 	if err := later.Start(); err != nil {

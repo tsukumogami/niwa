@@ -87,7 +87,13 @@ func busy(session, id string) runner.Row {
 	return runner.Row{ID: id, SessionID: session, PID: 4242, Status: "busy", State: "working"}
 }
 
-// recordLines reads every line of the record under home.
+// recordLines reads every complete line of the record under home. Tests call
+// it while a watcher is still running, and appendPrivate creates a day file
+// before it writes the pass's lines to it, so a read can find the file empty
+// or, in principle, a write not yet finished. Every write ends its last line
+// with a newline, so only the text up to the last newline is read: what
+// follows it is a write in flight, read on the caller's next poll. Every
+// complete line must still parse.
 func recordLines(t *testing.T, home string) []map[string]any {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(hostdir.ObserverRecordDir(home), "*.jsonl"))
@@ -97,7 +103,11 @@ func recordLines(t *testing.T, home string) []map[string]any {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		end := strings.LastIndex(string(data), "\n")
+		if end < 0 {
+			continue
+		}
+		for _, l := range strings.Split(string(data[:end]), "\n") {
 			var m map[string]any
 			if err := json.Unmarshal([]byte(l), &m); err != nil {
 				t.Fatalf("record line %q: %v", l, err)
@@ -331,11 +341,7 @@ func TestPassRefusesARecordOthersCanReach(t *testing.T) {
 func TestRunPassesUntilCancelled(t *testing.T) {
 	home := testHome(t, sessA)
 	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- Run(ctx, Config{Home: home, Reader: r, PID: 1, Interval: 20 * time.Millisecond, LockWait: 100 * time.Millisecond})
-	}()
+	done, cancel := runUntil(t, Config{Home: home, Reader: r, PID: 1, Interval: 20 * time.Millisecond, LockWait: 100 * time.Millisecond})
 	deadline := time.Now().Add(10 * time.Second)
 	for r.listCalls() < 3 {
 		if time.Now().After(deadline) {

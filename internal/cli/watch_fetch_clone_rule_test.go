@@ -117,30 +117,41 @@ func assertHandledHead(t *testing.T, root, want string) {
 	}
 }
 
-// TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage pins the clone
-// FetchPRHead leaves (shallow at the PR's head, HEAD detached there, no ref
-// and no remote) and that the rule keeps it on the repository check: the clone
-// has no clone URL to prove its commit against, so the check keeps before it
-// reads any object, and the shallow history never matters.
-func TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage(t *testing.T) {
+// shallowCloneStage stages a review through the real fetch, so pr-clone is
+// the clone FetchPRHead leaves (shallow at the PR's head, HEAD detached
+// there, no ref and no remote), with edit run on it from inside the launch.
+// The record save then fails, so the rollback that judges the clone runs
+// after the session launched. It returns the instance and stderr.
+func shallowCloneStage(t *testing.T, edit func(clone string)) (string, string) {
+	t.Helper()
 	root, fakes := installCloneRuleFakes(t)
 	src, tip := cloneRuleSource(t)
 	var before cloneGitFacts
 	launches := 0
 	dispatchLaunch = func(_ context.Context, req launchRequest) error { // installWatchCharFakes restores the original
 		launches++
-		before = readCloneGitFacts(t, filepath.Join(req.InstanceDir, watch.DefaultCloneRelDir))
-		return errors.New("launch boom")
+		clone := filepath.Join(req.InstanceDir, watch.DefaultCloneRelDir)
+		before = readCloneGitFacts(t, clone)
+		if edit != nil {
+			edit(clone)
+		}
+		return nil
 	}
+	prevSave := saveStagedRecordFunc
+	saveStagedRecordFunc = func(string, watch.StagedRecord) error { return errors.New("disk full") }
+	t.Cleanup(func() { saveStagedRecordFunc = prevSave })
 	client := newCloneRulePullServer(t, tip, "file://"+src)
 	cmd, stdout, stderr := newWatchCharCmd()
 
 	err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{})
-	if err == nil || err.Error() != "launching review agent: launch boom" {
-		t.Fatalf("stageReview returned %v; want the launch error\nstderr:\n%s", err, stderr.String())
+	if err == nil || err.Error() != "disk full" {
+		t.Fatalf("stageReview returned %v; want the save error\nstderr:\n%s", err, stderr.String())
 	}
 	if launches != 1 {
 		t.Fatalf("launches %d, want 1", launches)
+	}
+	if stdout.String() != "" {
+		t.Errorf("stdout: %q, want none", stdout.String())
 	}
 	want := cloneGitFacts{
 		shallowFile: tip + "\n",
@@ -150,29 +161,65 @@ func TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage(t *testing.T) {
 		isShallow:   "true\n",
 	}
 	if before != want {
-		t.Errorf("the fetched clone before the rule: %+v\nwant: %+v", before, want)
+		t.Errorf("the fetched clone at the launch: %+v\nwant: %+v", before, want)
 	}
+	return fakes.provisioned.path, stderr.String()
+}
 
-	inst := fakes.provisioned.path
-	clone := filepath.Join(inst, watch.DefaultCloneRelDir)
-	if stdout.String() != "" {
-		t.Errorf("stdout: %q, want none", stdout.String())
+// TestWatchCloneRule_ARealShallowCloneHoldingOnlyThePRHeadIsRemoved: the
+// stage recorded the PR head before its fetch, so the rule holds the clone at
+// that head, shallow history and all, and the instance, holding nothing else,
+// is removed.
+func TestWatchCloneRule_ARealShallowCloneHoldingOnlyThePRHeadIsRemoved(t *testing.T) {
+	inst, stderr := shallowCloneStage(t, nil)
+	if strings.Contains(stderr, "niwa: kept ") {
+		t.Errorf("the rule kept the instance:\n%s", stderr)
 	}
-	for _, line := range []string{
-		"niwa: kept " + filepath.Base(inst) + ": repository check: pr-clone: clone URL unreachable: no clone URL for this repository\n",
-		"niwa watch: kept the failed stage's instance for acme/widget#7; its PR head " + tip + " won't be staged again until it moves\n",
+	assertInstanceGone(t, inst)
+}
+
+// TestWatchCloneRule_AReviewersCommitOnAShallowCloneKeepsTheFailedStage: a
+// commit made on top of the fetched head is not the pull request's, so the
+// rule keeps the instance and names the commit, and leaves the clone as it
+// was.
+func TestWatchCloneRule_AReviewersCommitOnAShallowCloneKeepsTheFailedStage(t *testing.T) {
+	var mine string
+	inst, stderr := shallowCloneStage(t, func(clone string) {
+		writeTestFile(t, filepath.Join(clone, "review-fix.txt"), "a reviewer's fix\n")
+		passGit(t, clone, "add", "review-fix.txt")
+		passGit(t, clone, "-c", "user.name=reviewer", "-c", "user.email=reviewer@example.invalid", "commit", "-q", "-m", "a reviewer's fix")
+		mine = strings.TrimSpace(passGitOut(t, clone, "rev-parse", "HEAD"))
+	})
+	for _, want := range []string{
+		"niwa: kept " + filepath.Base(inst) + ": repository check: pr-clone: commits after the recorded pull-request head",
+		mine,
 	} {
-		if !strings.Contains(stderr.String(), line) {
-			t.Errorf("stderr does not carry %q:\n%s", line, stderr.String())
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr does not carry %q:\n%s", want, stderr)
 		}
 	}
-	assertInstanceListed(t, root, inst)
+	clone := filepath.Join(inst, watch.DefaultCloneRelDir)
 	assertFileUnchanged(t, filepath.Join(clone, "README.md"), cloneRuleReadme)
 	assertFileUnchanged(t, filepath.Join(clone, "new.txt"), cloneRuleChange)
-	if after := readCloneGitFacts(t, clone); after != want {
-		t.Errorf("the kept clone after the rule: %+v\nwant: %+v", after, want)
+	assertFileUnchanged(t, filepath.Join(clone, "review-fix.txt"), "a reviewer's fix\n")
+	if got := strings.TrimSpace(passGitOut(t, clone, "rev-parse", "HEAD")); got != mine {
+		t.Errorf("the kept clone's HEAD is %s, want the reviewer's commit %s", got, mine)
 	}
-	assertHandledHead(t, root, tip)
+}
+
+// assertRefusedLaunchKept requires err to be the refused launch at head whose
+// rollback kept inst, or removed the instance when inst is empty. A failed
+// launch produced no session, so the stage leaves the head unrecorded whether
+// or not the rule keeps the instance (issue 927).
+func assertRefusedLaunchKept(t *testing.T, err error, head, inst string) {
+	t.Helper()
+	var refused *launchRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("stageReview returned %T %v; want a refused launch", err, err)
+	}
+	if refused.head != head || refused.kept != inst {
+		t.Errorf("refused launch at head %q keeping %q; want head %s keeping %s", refused.head, refused.kept, head, inst)
+	}
 }
 
 // TestWatchCloneRule_APRCloneWithNoGitDirKeepsOnItsFiles pins the fallback
@@ -211,7 +258,6 @@ func TestWatchCloneRule_APRCloneWithNoGitDirKeepsOnItsFiles(t *testing.T) {
 		"niwa: kept " + filepath.Base(inst) + ": outside check: files outside every repository: ",
 		"pr-clone/README.md",
 		"pr-clone/new.txt",
-		"niwa watch: kept the failed stage's instance for acme/widget#7; its PR head " + tip + " won't be staged again until it moves\n",
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr does not carry %q:\n%s", want, stderr.String())
@@ -229,7 +275,8 @@ func TestWatchCloneRule_APRCloneWithNoGitDirKeepsOnItsFiles(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(clone, ".git")); !os.IsNotExist(err) {
 		t.Errorf("pr-clone/.git is back after the rollback (lstat %v)", err)
 	}
-	assertHandledHead(t, root, tip)
+	assertRefusedLaunchKept(t, err, tip, inst)
+	assertHandledHead(t, root, "")
 }
 
 // TestWatchCloneRule_AFetchThatFailsLeavesAnEmptyCloneAndNoInstance pins the

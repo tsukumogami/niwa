@@ -93,9 +93,7 @@ fetch_mechanism = "github-tarball"
 			},
 		},
 	}
-	if err := config.SaveGlobalConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
+	seedGlobalConfig(t, cfg)
 
 	if err := checkConfigSourceURLChange(configDir, nil, false); err != nil {
 		t.Errorf("expected no-op when URLs match, got %v", err)
@@ -134,9 +132,7 @@ fetch_mechanism = "github-tarball"
 			},
 		},
 	}
-	if err := config.SaveGlobalConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
+	seedGlobalConfig(t, cfg)
 
 	err := checkConfigSourceURLChange(configDir, nil, false)
 	if err == nil {
@@ -183,9 +179,7 @@ fetch_mechanism = "github-tarball"
 			},
 		},
 	}
-	if err := config.SaveGlobalConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
+	seedGlobalConfig(t, cfg)
 
 	if err := checkConfigSourceURLChange(configDir, nil, true); err != nil {
 		t.Errorf("--force should pass through, got %v", err)
@@ -201,9 +195,7 @@ func TestCheckConfigSourceURLChange_NoOpWhenNotRegistered(t *testing.T) {
 	}
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "config"))
 	// No registry entry for this workspace.
-	if err := config.SaveGlobalConfig(&config.GlobalConfig{}); err != nil {
-		t.Fatal(err)
-	}
+	seedGlobalConfig(t, &config.GlobalConfig{})
 	if err := checkConfigSourceURLChange(configDir, nil, false); err != nil {
 		t.Errorf("expected no-op for unregistered workspace, got %v", err)
 	}

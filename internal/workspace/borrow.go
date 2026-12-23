@@ -18,10 +18,10 @@ import (
 // borrowEnabled reports whether repo's new clone borrows objects from the
 // host mirror: the share_git_history cascade's answer, on unless a setting
 // turns it off. Every borrowing entry point asks this one function. A layout
-// with no workspace root makes full clones whatever it says; planBorrowing
+// with no workspace root makes full clones whatever it says; planMirrors
 // applies that rule, since it depends on the instance's place on disk and not
-// on the config. ensureMirrors still checks, and restores, a mirror that
-// already exists under such a layout's key, as ensureMirrors explains.
+// on the config. The mirror step still checks, and restores, a mirror that
+// already exists under such a layout's key, as mirrorPlan explains.
 func borrowEnabled(cfg *config.WorkspaceConfig, repo string) bool {
 	return cfg.ShareGitHistoryEnabled(repo)
 }
@@ -65,8 +65,9 @@ type borrowSource struct {
 	lockWait time.Duration
 }
 
-// borrowChoice is what ensureMirrors decided for one repo's new clone: borrow
-// from source, or clone in full with fallback as the reason. A repo with
+// borrowChoice is what the mirror step (mirrorPlan) decided for one repo's
+// new clone: borrow from source, or clone in full with fallback as the
+// reason. A repo with
 // neither is a full clone with no notice.
 type borrowChoice struct {
 	source   *borrowSource
@@ -100,7 +101,7 @@ func atBorrowStage(stage string) {
 }
 
 // cloneNew clones job's repo, borrowing from its host mirror when
-// ensureMirrors chose that, and reports whether a clone was made, the
+// the mirror step chose that, and reports whether a clone was made, the
 // transient retries the full clone spent, whether the clone borrows, and the
 // reason a clone that was to borrow was made in full instead.
 //

@@ -29,8 +29,8 @@ Feature: the session watcher records every stop class, and can't tell for what i
 
   # A sandbox request is read from the listing alone. A permission prompt is
   # checked against the transcript's growth since the observer's last pass,
-  # which a restarted observer doesn't have: its first pass over one can't
-  # tell, the scenario after this one.
+  # which a restarted observer doesn't have. On that first pass Claude Code's
+  # per-process status record decides it, the two scenarios after this one.
   @critical
   Scenario: a session waiting on a permission prompt would have its dialog unstuck
     Given a fake claude for dispatch with session "f2f2f2f2-0000-4000-8000-000000000001"
@@ -42,16 +42,33 @@ Feature: the session watcher records every stop class, and can't tell for what i
     And the session watcher's last reading of session "f2f2f2f2-0000-4000-8000-000000000001" is state "stopped at a prompt for a person" and would have done "unstick-dialog"
     And the session watcher has a marker for session "f2f2f2f2-0000-4000-8000-000000000001"
 
+  # The restarted observer has no earlier transcript size and the job state
+  # holds no need or block, so only the status record, which reads waiting on
+  # a permission prompt for as long as one stands, says a person is needed.
   @critical
-  Scenario: a permission prompt on the observer's first pass over a session can't be told
+  Scenario: an open Bash permission prompt is waiting on a person on the observer's first pass
     Given a fake claude for dispatch with session "f2f2f2f2-0000-4000-8000-000000000011"
     When I run "niwa dispatch ask-later --detach" from the workspace root
     Then the exit code is 0
     When the runner lists session "f2f2f2f2-0000-4000-8000-000000000011" as waiting on "permission prompt"
+    And Claude Code's status record for session "f2f2f2f2-0000-4000-8000-000000000011" reads waiting on "permission prompt"
     And session "f2f2f2f2-0000-4000-8000-000000000011" left a transcript whose last turn ended on a tool call
     And the session watcher is restarted
-    Then the session watcher's next pass records session "f2f2f2f2-0000-4000-8000-000000000011" as "can't tell" with reason "no-earlier-transcript-size"
+    Then the session watcher's next pass records session "f2f2f2f2-0000-4000-8000-000000000011" as "waiting on a permission prompt" with reason "status-record-permission", waiting on a person
+    And the session watcher's last reading of session "f2f2f2f2-0000-4000-8000-000000000011" is state "stopped at a prompt for a person" and would have done "unstick-dialog"
     And the session watcher has a marker for session "f2f2f2f2-0000-4000-8000-000000000011"
+
+  # With no status record to read, the first pass still can't tell.
+  @critical
+  Scenario: a permission prompt with no status record on the observer's first pass can't be told
+    Given a fake claude for dispatch with session "f2f2f2f2-0000-4000-8000-000000000012"
+    When I run "niwa dispatch ask-later --detach" from the workspace root
+    Then the exit code is 0
+    When the runner lists session "f2f2f2f2-0000-4000-8000-000000000012" as waiting on "permission prompt"
+    And session "f2f2f2f2-0000-4000-8000-000000000012" left a transcript whose last turn ended on a tool call
+    And the session watcher is restarted
+    Then the session watcher's next pass records session "f2f2f2f2-0000-4000-8000-000000000012" as "can't tell" with reason "no-earlier-transcript-size"
+    And the session watcher has a marker for session "f2f2f2f2-0000-4000-8000-000000000012"
 
   @critical
   Scenario: a stopped session the daemon settled killed is stopped on purpose
@@ -152,3 +169,6 @@ Feature: the session watcher records every stop class, and can't tell for what i
     When session "a6a6a6a6-0000-4000-8000-000000000006" is planted as "finished"
     Then the accuracy summary scores session "a6a6a6a6-0000-4000-8000-000000000006" as planted "finished", not judged
     And the accuracy summary's planted condition fails
+    When the planted case of session "a6a6a6a6-0000-4000-8000-000000000006" is retired because "planted by mistake"
+    Then the accuracy summary lists session "a6a6a6a6-0000-4000-8000-000000000006" as retired because "planted by mistake"
+    And the accuracy summary's planted condition passes

@@ -14,6 +14,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // claudeOverrideFlags are the claude rm flags that make Claude Code delete
@@ -108,9 +110,22 @@ func JobDirFor(jobsRoot, id string) string {
 	return ""
 }
 
-// vetJobDirFor is JobDirFor for the vet alone: the one directory that is
-// named by the id or whose name is a leading slice of the id at least 8
-// characters long. The exact name and every leading slice are counted
+// FindJobDir is JobDirFor, with whether an empty result means the session's
+// job directory is gone: the jobs root was listed and nothing in it matches
+// the id. gone is false whenever niwa can't say that, as for an id JobDirFor
+// takes no directory for, an empty one included, a jobs root that can't be
+// listed, or a match that turned up between the two reads.
+func FindJobDir(jobsRoot, id string) (dir string, gone bool) {
+	if dir = JobDirFor(jobsRoot, id); dir != "" || jobsRoot == "" || !validJobID(id) {
+		return dir, false
+	}
+	found, err := vetJobDirFor(jobsRoot, id)
+	return "", err == nil && found == ""
+}
+
+// vetJobDirFor is JobDirFor for the vet, and for FindJobDir to tell a missing
+// directory from an unreadable root: the one directory that is named by the
+// id or whose name is a leading slice of the id at least 8 characters long. The exact name and every leading slice are counted
 // together. Claude Code writes the job directory under the short id and
 // claude rm removes that one, so a second directory, the full id's
 // included, means the vet can't tell that the directory it checks is the
@@ -120,7 +135,7 @@ func JobDirFor(jobsRoot, id string) string {
 func vetJobDirFor(jobsRoot, id string) (string, error) {
 	entries, err := os.ReadDir(jobsRoot)
 	if err != nil {
-		return "", vetFail(jobsRoot, "the jobs root can't be listed at %s: %s", jobsRoot, errText(err))
+		return "", vetUnreadable(jobsRoot, "the jobs root can't be listed at %s: %s", jobsRoot, errText(err))
 	}
 	var found []string
 	for _, e := range entries {
@@ -148,13 +163,32 @@ type VetError struct {
 	Path   string
 	Reason string
 	// Remedy is the way out the refusal names, or empty when it names none.
-	// Every symbolic link the vet refuses has one. It isn't part of Error(),
-	// so a caller that bounds the reason's length shows it after the bound,
-	// where a long path can't cut it off (VetRemedy).
+	// With several entries refused it lists each one with its own. It isn't
+	// part of Error(), so a caller that bounds the reason's length shows it
+	// after the bound, where a long path can't cut it off (VetRemedy).
 	Remedy string
 
+	// byHand is Remedy without niwa cleanup in it, for a command whose
+	// session cleanup refuses (VetRemedyByHand).
+	byHand string
+	// blockers is what a vet of the job directory's entries refused, in the
+	// order the walk met them; empty when it stopped before them.
+	blockers []*VetError
+	// kind is what a refused entry inside the job directory is, which picks
+	// its way out.
+	kind blockerKind
+	// clear is set on an entry niwa cleanup can remove itself.
+	clear *clearEntry
 	// link is where a refused link sat, which picks its Remedy.
 	link linkPlace
+	// writable is set when the refusal is for group or other write on
+	// Path, the jobs root or the job directory.
+	writable bool
+	// unreadable is set when the vet couldn't finish: a timeout, an entry
+	// or a file it couldn't read. Nothing was found, so the refusal is a
+	// check that couldn't run (VetClass), and the way out is to run the
+	// command again.
+	unreadable bool
 }
 
 func (e *VetError) Error() string { return e.Reason }
@@ -167,6 +201,77 @@ func VetRemedy(err error) string {
 		return ve.Remedy
 	}
 	return ""
+}
+
+// VetClass says what kind of keep a failed job-directory vet is: a check that
+// couldn't run (KeepCouldNotCheck) when the vet couldn't finish, a timeout or
+// a file it couldn't read among them, and held (KeepHeld) when it found
+// something: a symbolic link, a directory another account owns or can write
+// to, an entry that isn't a file or directory. An err that isn't a *VetError
+// is held.
+func VetClass(err error) KeepClass {
+	var ve *VetError
+	if errors.As(err, &ve) && ve.unreadable {
+		return KeepCouldNotCheck
+	}
+	return KeepHeld
+}
+
+// VetWritablePath returns the directory a failed job-directory vet refused
+// because group or others can write to it, the jobs root or the job
+// directory, or "" when err isn't such a refusal or something else was refused
+// with it.
+func VetWritablePath(err error) string {
+	var ve *VetError
+	if errors.As(err, &ve) && ve.writable {
+		return ve.Path
+	}
+	return ""
+}
+
+// writableRemedy is the way out for a jobs root or job directory refused
+// for group or other write. niwa changes no mode itself: the rule is that it
+// never removes a directory someone else could have written into, and
+// clearing the bits first would hide that the directory was open until then.
+// The person, who knows whether anyone else could have, clears them on that
+// one directory. A Claude Code daemon running under umask 0002 creates every
+// job directory this way.
+//
+// A path that doesn't show as it is in a terminal gets no chmod to paste.
+func writableRemedy(p string) string {
+	if !watch.ShowsAsIs(p) {
+		return WritableWhy + " If nobody else has written to it, remove that write from it and run this again; " + watch.PathCommand("chmod go-w", p) + "."
+	}
+	return WritableWhy + " " + WritableWayOut(ShellWord(p))
+}
+
+// WritableWhy says why a job directory writable by group or others is
+// refused. Every command that refuses such a directory prints this sentence.
+const WritableWhy = "niwa removes a Claude Code job directory only when no other account can write into it, " +
+	"and a Claude Code daemon running under umask 0002 creates them writable by its group."
+
+// WritableWayOut is the way out for one or more refused directories, given
+// as the shell words naming them: the person, who knows whether anyone else
+// could have written to them, clears the bits.
+func WritableWayOut(words string) string {
+	return "If nobody else has written to it, remove that write with chmod go-w " + words + " (not recursive) and run this again."
+}
+
+// unreadableRemedy is the way out for a vet that couldn't finish: nothing was
+// found, so there is nothing to change.
+const unreadableRemedy = "niwa couldn't finish checking the job directory, so nothing was removed. Run this again."
+
+// ShellWord is p as one word a POSIX shell reads back as p: unchanged when
+// it holds only characters no shell treats specially, single-quoted
+// otherwise, so a printed chmod line pasted into a shell names exactly the
+// refused directory.
+func ShellWord(p string) string {
+	if p != "" && strings.IndexFunc(p, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@,", r))
+	}) < 0 {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
 // linkPlace is where a symbolic link the vet refused sat.
@@ -182,25 +287,20 @@ const (
 	linkOnTheWay
 )
 
-// linkRemedy is the way out for a link refused at place, naming the id claude
-// rm is given when it is a valid one. Neither sends the person to claude rm
-// before they have checked where the link points: claude rm deletes the job
-// directory by Claude Code's own means, which niwa can't see.
-func linkRemedy(place linkPlace, rmID string) string {
-	rm := "claude rm " + rmID
+// onTheWayRemedy is the way out for a link refused on the way to the job
+// directory, naming the session by the id Claude Code's removal is given when
+// it is a valid one. It doesn't send anyone to remove the session before a
+// person has checked where the link points: Claude Code deletes the job
+// directory by its own means, which niwa can't see. Only a person can make
+// that check, so the text says so rather than naming a command a dispatched
+// session would run.
+func onTheWayRemedy(rmID string) string {
+	session := "session " + rmID
 	if !validJobID(rmID) {
-		rm = "claude rm on the session"
+		session = "the session"
 	}
-	switch place {
-	case linkInJobDir:
-		return "niwa passes a job directory to claude rm only when each symbolic link in it ends at a regular file inside it. " +
-			"Remove what holds this link (a scratch clone, say) from the job directory and run this again, " +
-			"or check where the link points, then run niwa destroy --keep-session and " + rm + " yourself."
-	case linkOnTheWay:
-		return "niwa won't pass a job directory reached through a symbolic link to claude rm. " +
-			"Run niwa destroy --keep-session, check where the link points, then run " + rm + " yourself."
-	}
-	return ""
+	return "niwa won't hand a job directory reached through a symbolic link to Claude Code's removal. " +
+		"Only a person can go on: run niwa destroy --keep-session, check where the link points, then remove " + session + " in Claude Code."
 }
 
 // VetJobDir is the vet that runs before every claude rm. Claude Code deletes
@@ -213,8 +313,9 @@ func linkRemedy(place linkPlace, rmID string) string {
 // and rmID the id claude rm is given (the listing's short id). The vet:
 //
 //   - finds the one directory whose name is the id or a leading slice of it
-//     (vetJobDirFor), and fails naming the path it looked for when there is
-//     none, and naming the jobs root when there is more than one;
+//     (vetJobDirFor); with none, and nothing where claude rm acts, it
+//     passes, since there's nothing on disk to protect, and it fails naming
+//     the jobs root when there is more than one;
 //   - checks the chain to the jobs root: below the home directory, which may
 //     itself be a link, no component may be a link, and a jobs root outside
 //     the home is checked the same way from its config directory down;
@@ -223,10 +324,11 @@ func linkRemedy(place linkPlace, rmID string) string {
 //     other write permission, and the job directory must sit on the jobs
 //     root's device;
 //   - walks the job directory with Lstat, reads each directory's entries
-//     sorted by name, and fails on the first entry that is neither a regular
+//     sorted by name, and fails on every entry that is neither a regular
 //     file, a directory nor a symbolic link, on an entry on another device
-//     ("another filesystem at <path>"), and on any Lstat or directory read
-//     that fails;
+//     ("another filesystem at <path>", which it doesn't walk), and on any
+//     Lstat or directory read that fails. It goes on past each one, so one
+//     failure lists them all, and names the first as its path;
 //   - passes a symbolic link inside the job directory only when its target,
 //     resolved on disk through an os.Root opened on the job directory (and
 //     checked to be the directory the vet Lstat'd), is a regular file on the
@@ -249,8 +351,9 @@ func linkRemedy(place linkPlace, rmID string) string {
 //     directory does.
 //
 // A context that ends before the vet does fails it too. Every failure is a
-// *VetError, and every refused symbolic link, at any level, carries a Remedy
-// naming the way out.
+// *VetError, and every entry refused inside the job directory, and every
+// symbolic link refused at any level, carries a Remedy naming the way out.
+// The vet changes nothing: ClearJobDir removes the entries niwa cleanup may.
 //
 // Removing a path that is a link to a file removes only the link, and a
 // recursive delete never descends through one, so a link that ends at a
@@ -281,6 +384,11 @@ type jobDirVet struct {
 	// binOwner is the uid a system binary and its directory must be owned
 	// by: root.
 	binOwner uint32
+	// gid reads the group id from what lstat returned.
+	gid func(os.FileInfo) (uint32, bool)
+	// groupIsPrivate reports whether no account but the person's own can use
+	// the group gid. An error is a group it couldn't read the answer for.
+	groupIsPrivate func(gid uint32) (bool, error)
 }
 
 // systemBinaryDirs is the fixed set of read-only system binary directories
@@ -293,14 +401,25 @@ var systemBinaryDirs = []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin"}
 
 func defaultJobDirVet() jobDirVet {
 	return jobDirVet{
-		lstat:     os.Lstat,
-		ids:       statIDs,
-		uid:       uint32(os.Getuid()),
-		readNames: vetDirNames,
-		openRoot:  os.OpenRoot,
-		binDirs:   systemBinaryDirs,
-		binOwner:  0,
+		lstat:          os.Lstat,
+		ids:            statIDs,
+		uid:            uint32(os.Getuid()),
+		readNames:      vetDirNames,
+		openRoot:       os.OpenRoot,
+		binDirs:        systemBinaryDirs,
+		binOwner:       0,
+		gid:            statGID,
+		groupIsPrivate: GroupIsPrivate,
 	}
+}
+
+// statGID reads the group id from a stat result.
+func statGID(info os.FileInfo) (uint32, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Gid, true
 }
 
 // statIDs reads the owner's uid and the device from a stat result.
@@ -345,37 +464,93 @@ func sameInode(a, b os.FileInfo) bool {
 	return okA && okB && sa.Dev == sb.Dev && sa.Ino == sb.Ino
 }
 
-func vetFail(path, format string, args ...any) error {
-	return &VetError{Path: path, Reason: fmt.Sprintf(format, args...)}
+// vetReason formats a failure's reason, with path in it shown by
+// watch.ShowPath, so no character in it that a terminal hides or acts on
+// reaches one.
+func vetReason(path, format string, args ...any) string {
+	reason := fmt.Sprintf(format, args...)
+	if shown := watch.ShowPath(path); path != "" && shown != path {
+		reason = strings.ReplaceAll(reason, path, shown)
+	}
+	return reason
 }
 
-// vetLinkFail is vetFail for a symbolic link refused at place; run fills in
+func vetFail(path, format string, args ...any) error {
+	return &VetError{Path: path, Reason: vetReason(path, format, args...)}
+}
+
+// vetWritable is the refusal of the directory at path, whose mode lets group
+// or others write to it.
+func vetWritable(path string, mode fs.FileMode) error {
+	return &VetError{Path: path, Reason: vetReason(path, "%s is writable by group or others (mode %o)", path, mode.Perm()), writable: true}
+}
+
+// vetUnreadable is vetFail for a vet that couldn't finish: nothing was
+// found, a read failed or time ran out.
+func vetUnreadable(path, format string, args ...any) error {
+	return &VetError{Path: path, Reason: vetReason(path, format, args...), unreadable: true}
+}
+
+// vetLinkFail is vetFail for a symbolic link refused at place; vet fills in
 // its Remedy.
 func vetLinkFail(place linkPlace, path, format string, args ...any) error {
-	return &VetError{Path: path, Reason: fmt.Sprintf(format, args...), link: place}
+	ve := &VetError{Path: path, Reason: vetReason(path, format, args...), link: place}
+	if place == linkInJobDir {
+		ve.kind = blockerEntry
+	}
+	return ve
 }
 
-// run is the vet, with the way out filled in on a refused link.
+// run is the vet, with the way out filled in on what it refuses.
 func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) error {
-	err := v.check(ctx, jobsRoot, home, id, rmID)
-	var ve *VetError
-	if errors.As(err, &ve) && ve.link != noLink {
-		ve.Remedy = linkRemedy(ve.link, rmID)
-	}
+	_, err := v.vet(ctx, jobsRoot, home, id, rmID)
 	return err
 }
 
-func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) error {
+// vettedJobDir is the job directory a vet passed: its path and the file info
+// the vet's Lstat gave, which every check it passed was made against.
+type vettedJobDir struct {
+	path string
+	info os.FileInfo
+}
+
+// vet is run, also giving back the job directory it passed, so a caller that
+// opens the directory afterwards can check it holds the inode the vet
+// checked rather than whatever the path names by then. It gives the directory
+// back with a failure too when only entries inside it were refused.
+func (v jobDirVet) vet(ctx context.Context, jobsRoot, home, id, rmID string) (vettedJobDir, error) {
+	var got vettedJobDir
+	err := v.check(ctx, jobsRoot, home, id, rmID, &got)
+	var ve *VetError
+	if errors.As(err, &ve) {
+		ve.Remedy, ve.byHand = wayOut(ve, rmID, false), wayOut(ve, rmID, true)
+	}
+	return got, err
+}
+
+// check is the vet's checks; once every one but the entries' passes it sets
+// *got to the job directory they were made against.
+func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string, got *vettedJobDir) error {
 	if jobsRoot == "" || !filepath.IsAbs(jobsRoot) || filepath.Clean(jobsRoot) != jobsRoot {
-		return vetFail(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot)
+		ve := vetUnreadable(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot).(*VetError)
+		ve.Remedy = fmt.Sprintf("The jobs root niwa was given, %q, isn't a clean absolute path, so running this again gives the same answer: fix where that value comes from (Claude Code's configuration directory or the home directory) and run it again.", jobsRoot)
+		return ve
 	}
 	if err := v.expired(ctx, jobsRoot); err != nil {
 		return err
 	}
+	// guards are the directories whose mode, owner or group the vet relied
+	// on to accept a write bit; removedIsVetted reads each one again.
+	var guards []guard
+	closedOnTheWay := false
+	// unknownClosed is the first directory on the way whose group files
+	// couldn't be read. With none closed above it, a write bit below can't be
+	// called held: the directory might have been the closed one.
+	var unknownClosed error
 	for _, p := range vetChain(jobsRoot, home) {
 		info, err := v.lstat(p)
 		if err != nil {
-			return vetFail(p, "the jobs root's chain can't be read at %s: %s", p, errText(err))
+			return vetUnreadable(p, "the jobs root's chain can't be read at %s: %s", p, errText(err))
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
 			return vetLinkFail(linkOnTheWay, p, "a symbolic link at %s, on the way to the jobs root", p)
@@ -383,19 +558,47 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 		if !info.IsDir() {
 			return vetFail(p, "%s, on the way to the jobs root, isn't a directory", p)
 		}
+		// The first closed directory is enough: no other account can reach
+		// anything below it, so the write bits further down are moot.
+		if !closedOnTheWay {
+			closed, cerr := v.closed(info)
+			if cerr != nil && unknownClosed == nil {
+				unknownClosed = vetUnreadable(p, "whether %s is closed to other accounts can't be read: %s", p, errText(cerr))
+			}
+			if closed {
+				closedOnTheWay = true
+				guards = append(guards, guard{path: p, vetted: info, closed: true})
+			}
+		}
+	}
+	if closedOnTheWay {
+		unknownClosed = nil
+	}
+	// held turns a write-bit refusal into could-not-check while a directory
+	// on the way might have closed it.
+	held := func(err error) error {
+		if unknownClosed != nil && VetWritablePath(err) != "" {
+			return unknownClosed
+		}
+		return err
 	}
 	rootInfo, err := v.lstat(jobsRoot)
 	if err != nil {
-		return vetFail(jobsRoot, "the jobs root can't be read at %s: %s", jobsRoot, errText(err))
+		return vetUnreadable(jobsRoot, "the jobs root can't be read at %s: %s", jobsRoot, errText(err))
 	}
-	rootDev, err := v.checkDir(jobsRoot, rootInfo)
+	rootDev, rootRelaxed, err := v.checkDir(jobsRoot, rootInfo, closedOnTheWay)
 	if err != nil {
-		return err
+		return held(err)
+	}
+	if rootRelaxed {
+		guards = append(guards, guard{path: jobsRoot, vetted: rootInfo})
 	}
 
 	for _, s := range []string{id, rmID} {
 		if !validJobID(s) {
-			return vetFail(filepath.Join(jobsRoot, s), "the session id %q can't name a job directory", s)
+			ve := vetUnreadable(filepath.Join(jobsRoot, s), "the session id %q can't name a job directory", s).(*VetError)
+			ve.Remedy = fmt.Sprintf("The session record names session id %q, which can't name a job directory, so running this again gives the same answer: correct or remove that session record and run it again.", s)
+			return ve
 		}
 	}
 	jobDir, err := vetJobDirFor(jobsRoot, id)
@@ -403,16 +606,27 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 		return err
 	}
 	if jobDir == "" {
-		missing := filepath.Join(jobsRoot, id)
-		return vetFail(missing, "no job directory for session %s: %s is missing", id, missing)
+		// No job directory: there is nothing on disk for claude rm to
+		// remove, so the vet passes, provided the path claude rm acts on is
+		// missing too. Every other check still judges the instance.
+		missing := filepath.Join(jobsRoot, rmID)
+		if _, err := v.lstat(missing); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return vetUnreadable(missing, "the job directory can't be read at %s, where Claude Code's removal of %s acts: %s", missing, rmID, errText(err))
+		}
+		return vetFail(missing, "no job directory for session %s, yet %s, where Claude Code's removal of %s acts, is there", id, missing, rmID)
 	}
 	info, err := v.lstat(jobDir)
 	if err != nil {
-		return vetFail(jobDir, "the job directory can't be read at %s: %s", jobDir, errText(err))
+		return vetUnreadable(jobDir, "the job directory can't be read at %s: %s", jobDir, errText(err))
 	}
-	dev, err := v.checkDir(jobDir, info)
+	dev, relaxed, err := v.checkDir(jobDir, info, closedOnTheWay)
 	if err != nil {
-		return err
+		return held(err)
+	}
+	if relaxed {
+		guards = append(guards, guard{path: jobDir, vetted: info})
 	}
 	if dev != rootDev {
 		return vetFail(jobDir, "another filesystem at %s", jobDir)
@@ -422,10 +636,17 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 		return err
 	}
 	defer root.Close()
-	if err := v.walk(ctx, root, jobDir, jobDir, info, rootDev); err != nil {
-		return err
+	w := jobWalk{v: v, ctx: ctx, root: root, jobDir: jobDir, rootDev: rootDev, groupChecked: relaxed}
+	w.walk(jobDir, info)
+	for i, ve := range w.found {
+		_ = errors.As(held(ve), &w.found[i])
 	}
-	return v.removedIsVetted(jobsRoot, rmID, jobDir, info)
+	if err := v.removedIsVetted(jobsRoot, rmID, jobDir, info, guards); err != nil {
+		w.refuse(err)
+	} else {
+		*got = vettedJobDir{path: jobDir, info: info}
+	}
+	return joinBlockers(w.found)
 }
 
 // openJobRoot opens the os.Root links inside jobDir are resolved through,
@@ -435,12 +656,12 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 func (v jobDirVet) openJobRoot(jobDir string, vetted os.FileInfo) (*os.Root, error) {
 	root, err := v.openRoot(jobDir)
 	if err != nil {
-		return nil, vetFail(jobDir, "the job directory can't be opened at %s: %s", jobDir, errText(err))
+		return nil, vetUnreadable(jobDir, "the job directory can't be opened at %s: %s", jobDir, errText(err))
 	}
 	opened, err := root.Stat(".")
 	if err != nil {
 		root.Close()
-		return nil, vetFail(jobDir, "the job directory can't be read at %s: %s", jobDir, errText(err))
+		return nil, vetUnreadable(jobDir, "the job directory can't be read at %s: %s", jobDir, errText(err))
 	}
 	if !sameInode(opened, vetted) {
 		root.Close()
@@ -455,67 +676,248 @@ func (v jobDirVet) openJobRoot(jobDir string, vetted os.FileInfo) (*os.Root, err
 // catches a directory the vet's case-sensitive name match didn't count. A
 // path that is missing or can't be read fails, as a missing job directory
 // does.
-func (v jobDirVet) removedIsVetted(jobsRoot, rmID, jobDir string, vetted os.FileInfo) error {
+func (v jobDirVet) removedIsVetted(jobsRoot, rmID, jobDir string, vetted os.FileInfo, guards []guard) error {
 	p := filepath.Join(jobsRoot, rmID)
 	info, err := v.lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return vetFail(p, "no job directory for session %s: %s, where claude rm %s acts, is missing", rmID, p, rmID)
+		return vetFail(p, "no job directory for session %s: %s, where Claude Code's removal of %s acts, is missing", rmID, p, rmID)
 	}
 	if err != nil {
-		return vetFail(p, "the job directory can't be read at %s, where claude rm %s acts: %s", p, rmID, errText(err))
+		return vetUnreadable(p, "the job directory can't be read at %s, where Claude Code's removal of %s acts: %s", p, rmID, errText(err))
 	}
 	if !sameInode(info, vetted) {
-		return vetFail(p, "%s, where claude rm %s acts, isn't the job directory the vet checked, %s", p, rmID, jobDir)
+		return vetFail(p, "%s, where Claude Code's removal of %s acts, isn't the job directory the vet checked, %s", p, rmID, jobDir)
+	}
+	// A directory the vet relied on to accept a write bit is read again, so
+	// a mode opened between the vet and the removal refuses.
+	for _, g := range guards {
+		now, err := v.lstat(g.path)
+		if err != nil {
+			return vetUnreadable(g.path, "%s can't be read again before Claude Code's removal: %s", g.path, errText(err))
+		}
+		if now.Mode()&fs.ModeSymlink != 0 || !sameInode(now, g.vetted) {
+			return vetFail(g.path, "%s changed after the vet checked it", g.path)
+		}
+		if g.closed {
+			still, cerr := v.closed(now)
+			if cerr != nil {
+				return vetUnreadable(g.path, "whether %s is still closed to other accounts can't be read: %s", g.path, errText(cerr))
+			}
+			if !still {
+				return vetFail(g.path, "%s changed after the vet checked it: other accounts can reach it now", g.path)
+			}
+			continue
+		}
+		if uid, _, ok := v.ids(now); !ok || uid != v.uid {
+			return vetFail(g.path, "%s changed after the vet checked it: its owner changed", g.path)
+		}
+		ok, err := v.writeOK(g.path, now)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return &VetError{Path: g.path, Reason: fmt.Sprintf("%s is writable by group or others (mode %o)", g.path, now.Mode().Perm()), writable: true}
+		}
 	}
 	return nil
+}
+
+// guard is a directory the vet relied on to accept a write bit: a closed
+// directory on the way (closed), or a jobs root or job directory whose group
+// write was accepted because its group is the person's own.
+type guard struct {
+	path   string
+	vetted os.FileInfo
+	closed bool
+}
+
+// ClosedOnTheWay is the vet's closed-directory rule for the presence read
+// (jobstate.CheckPresence): whether a directory on the way from home to the
+// jobs root, the root included, is closed to other accounts as closed reads
+// it, so no other account can reach the root and its write bits are moot.
+// The way is vetChain's, the one the vet walks. A symbolic link or a file on
+// the way counts nothing as closed, since the root then lies wherever the
+// link leads; the presence read judges the root's own write bits as before.
+// An error is a directory on the way that couldn't be read, as the vet
+// refuses one, or one whose group couldn't be read with no closed directory
+// above it. groupPrivate decides
+// whether a directory its group can search is closed, as in the vet; nil
+// reads this host's account files.
+func ClosedOnTheWay(home string, groupPrivate func(gid uint32) (bool, error)) func(jobsDir string) (bool, error) {
+	v := defaultJobDirVet()
+	if groupPrivate != nil {
+		v.groupIsPrivate = groupPrivate
+	}
+	return func(jobsDir string) (bool, error) { return v.closedOnTheWay(jobsDir, home) }
+}
+
+func (v jobDirVet) closedOnTheWay(jobsRoot, home string) (bool, error) {
+	closed := false
+	var unknown error
+	for _, p := range vetChain(jobsRoot, home) {
+		info, err := v.lstat(p)
+		if err != nil {
+			return false, fmt.Errorf("%s can't be read: %s", p, errText(err))
+		}
+		if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
+			return false, nil
+		}
+		if closed {
+			continue
+		}
+		c, cerr := v.closed(info)
+		if cerr != nil && unknown == nil {
+			unknown = fmt.Errorf("whether %s is closed to other accounts can't be read: %s", p, errText(cerr))
+		}
+		closed = c
+	}
+	if closed {
+		return true, nil
+	}
+	return false, unknown
+}
+
+// closed reports whether no account but the person's own can reach anything
+// below info: a directory the person owns that grants search to neither
+// others nor, unless the group is the person's own private group, its group.
+// An error is a group whose id or members couldn't be read, so whether the
+// directory is closed is unknown; it is never read as open.
+func (v jobDirVet) closed(info os.FileInfo) (bool, error) {
+	if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
+		return false, nil
+	}
+	uid, _, ok := v.ids(info)
+	if !ok || uid != v.uid {
+		return false, nil
+	}
+	perm := info.Mode().Perm()
+	if perm&0o001 != 0 {
+		return false, nil
+	}
+	if perm&0o010 == 0 {
+		return true, nil
+	}
+	gid, ok := v.gid(info)
+	if !ok {
+		return false, errors.New("its group can't be read")
+	}
+	private, err := v.groupIsPrivate(gid)
+	if err != nil {
+		return false, err
+	}
+	return private, nil
+}
+
+// writeOK reports whether the write bits of the directory at p, owned by the
+// person, let in no other account: none set, or only the group's, and the
+// group is the person's own with no other member. An error is a group it
+// couldn't read the answer for, or whose id it couldn't read.
+func (v jobDirVet) writeOK(p string, info os.FileInfo) (bool, error) {
+	perm := info.Mode().Perm()
+	if perm&0o002 != 0 {
+		return false, nil
+	}
+	if perm&0o020 == 0 {
+		return true, nil
+	}
+	gid, ok := v.gid(info)
+	if !ok {
+		return false, vetUnreadable(p, "the group of %s can't be read", p)
+	}
+	private, err := v.groupIsPrivate(gid)
+	if err != nil {
+		return false, vetUnreadable(p, "whether the group of %s has another member can't be read: %s", p, errText(err))
+	}
+	return private, nil
 }
 
 // expired fails the vet, naming where it stopped, once ctx has ended.
 func (v jobDirVet) expired(ctx context.Context, at string) error {
 	if err := ctx.Err(); err != nil {
-		return vetFail(at, "the vet ran out of time at %s", at)
+		return vetUnreadable(at, "the vet ran out of time at %s", at)
 	}
 	return nil
 }
 
 // checkDir is the check the jobs root and the job directory each pass: a
 // real directory, not a link, owned by the person's uid, with no group or
-// other write permission. It returns the directory's device.
-func (v jobDirVet) checkDir(p string, info os.FileInfo) (uint64, error) {
+// other write permission. A write bit passes in two cases, either of which
+// means no other account could have written into it: a directory on the way
+// that no other account can reach (closed), or a group write bit on a
+// directory of the person's own private group. It returns the directory's
+// device, and whether it passed on the group case, which the caller guards.
+func (v jobDirVet) checkDir(p string, info os.FileInfo, closed bool) (dev uint64, relaxed bool, err error) {
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return 0, vetLinkFail(linkOnTheWay, p, "a symbolic link at %s", p)
+		return 0, false, vetLinkFail(linkOnTheWay, p, "a symbolic link at %s", p)
 	}
 	if !info.IsDir() {
-		return 0, vetFail(p, "%s isn't a directory", p)
+		return 0, false, vetFail(p, "%s isn't a directory", p)
 	}
 	uid, dev, ok := v.ids(info)
 	if !ok {
-		return 0, vetFail(p, "the owner and device of %s can't be read", p)
+		return 0, false, vetUnreadable(p, "the owner and device of %s can't be read", p)
 	}
 	if uid != v.uid {
-		return 0, vetFail(p, "%s is owned by uid %d, not the person's", p, uid)
+		return 0, false, vetFail(p, "%s is owned by uid %d, not the person's", p, uid)
 	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return 0, vetFail(p, "%s is writable by group or others (mode %o)", p, info.Mode().Perm())
+	if info.Mode().Perm()&0o022 != 0 && !closed {
+		ok, err := v.writeOK(p, info)
+		if err != nil {
+			return 0, false, err
+		}
+		if !ok {
+			return 0, false, vetWritable(p, info.Mode())
+		}
+		relaxed = true
 	}
-	return dev, nil
+	return dev, relaxed, nil
 }
 
-// walk checks every entry under dir, depth first, in name order. root is
-// the os.Root opened on jobDir, which links are resolved through.
-func (v jobDirVet) walk(ctx context.Context, root *os.Root, jobDir, dir string, dirInfo os.FileInfo, rootDev uint64) error {
+// jobWalk is one vet's walk of a job directory.
+type jobWalk struct {
+	v   jobDirVet
+	ctx context.Context
+	// root is the os.Root opened on jobDir, which links are resolved
+	// through.
+	root    *os.Root
+	jobDir  string
+	rootDev uint64
+	// groupChecked is set when the job directory passed on its group's write
+	// bit: each directory under it with a write bit must then pass the same
+	// group test, so a subdirectory changed to a shared group still refuses.
+	groupChecked bool
+	// found is everything refused so far.
+	found []*VetError
+}
+
+// refuse adds err, a *VetError, to what the walk found.
+func (w *jobWalk) refuse(err error) {
+	var ve *VetError
+	if errors.As(err, &ve) {
+		w.found = append(w.found, ve)
+	}
+}
+
+// walk checks every entry under dir, depth first, in name order, and goes on
+// past one it refuses. It reports whether it finished: it stops only once the
+// context has ended.
+func (w *jobWalk) walk(dir string, dirInfo os.FileInfo) bool {
+	v := w.v
 	names, err := v.readNames(dir, dirInfo)
 	if err != nil {
-		return vetFail(dir, "the directory %s can't be read: %s", dir, errText(err))
+		w.refuse(vetUnreadable(dir, "the directory %s can't be read: %s", dir, errText(err)))
+		return true
 	}
 	for _, name := range names {
 		p := filepath.Join(dir, name)
-		if err := v.expired(ctx, p); err != nil {
-			return err
+		if err := v.expired(w.ctx, p); err != nil {
+			w.refuse(err)
+			return false
 		}
 		info, err := v.lstat(p)
 		if err != nil {
-			return vetFail(p, "%s can't be read: %s", p, errText(err))
+			w.refuse(vetUnreadable(p, "%s can't be read: %s", p, errText(err)))
+			continue
 		}
 		mode := info.Mode()
 		if mode&fs.ModeSymlink != 0 {
@@ -523,28 +925,40 @@ func (v jobDirVet) walk(ctx context.Context, root *os.Root, jobDir, dir string, 
 			// niwa can't tell whether that follows a link, so only a link
 			// that ends at a regular file inside the job directory passes.
 			// It is never descended: its target is checked as its own entry.
-			if err := v.vetLink(root, jobDir, p, rootDev); err != nil {
-				return err
+			if err := v.vetLink(w.root, w.jobDir, p, w.rootDev); err != nil {
+				w.refuseEntry(err, p, info)
 			}
 			continue
 		}
 		if !mode.IsRegular() && !mode.IsDir() {
-			return vetFail(p, "%s at %s", entryKind(mode), p)
+			w.refuseEntry(vetFail(p, "%s at %s", entryKind(mode), p), p, info)
+			continue
 		}
 		_, dev, ok := v.ids(info)
 		if !ok {
-			return vetFail(p, "the device of %s can't be read", p)
+			w.refuse(vetUnreadable(p, "the device of %s can't be read", p))
+			continue
 		}
-		if dev != rootDev {
-			return vetFail(p, "another filesystem at %s", p)
+		if dev != w.rootDev {
+			ve := &VetError{Path: p, Reason: vetReason(p, "another filesystem at %s", p), kind: blockerMount}
+			w.refuse(ve)
+			continue
 		}
 		if mode.IsDir() {
-			if err := v.walk(ctx, root, jobDir, p, info, rootDev); err != nil {
-				return err
+			if w.groupChecked && mode.Perm()&0o022 != 0 {
+				ok, err := v.writeOK(p, info)
+				if err != nil {
+					w.refuse(err)
+				} else if !ok {
+					w.refuse(vetWritable(p, mode))
+				}
+			}
+			if !w.walk(p, info) {
+				return false
 			}
 		}
 	}
-	return nil
+	return true
 }
 
 // vetLink passes the link at p, inside jobDir, only when its target,

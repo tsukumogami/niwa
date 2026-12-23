@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/plugin"
 )
 
 // rootDeliveryAgents runs f for every enumerated agent's gated producer at an
@@ -143,10 +144,14 @@ func TestNiwaPluginTreeCoexistsWithAMarketplaceNamedNiwa(t *testing.T) {
 	}
 }
 
+// niwaPluginManifestFile is the file inside the extracted tree carrying its
+// version.
+const niwaPluginManifestFile = "manifest.json"
+
 // TestNiwaPluginTreeIsIdempotentAndPathStable covers the two properties the
-// symlink into the skills directory rests on: a tree already at the embedded
-// version is left alone, and a replacement lands back at the same path rather
-// than at a new one a prior link would not name.
+// symlink into the skills directory rests on: a tree that already holds the
+// embedded tree is left alone, and a replacement lands back at the same path
+// rather than at a new one a prior link would not name.
 func TestNiwaPluginTreeIsIdempotentAndPathStable(t *testing.T) {
 	instanceRoot := t.TempDir()
 
@@ -154,8 +159,10 @@ func TestNiwaPluginTreeIsIdempotentAndPathStable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first materialization: %v", err)
 	}
-	marker := filepath.Join(first, ".not-niwas")
-	if err := os.WriteFile(marker, []byte("x"), 0o644); err != nil {
+	// The tree's own directory is replaced on every extraction, so its
+	// identity says whether an apply rewrote it.
+	before, err := os.Stat(first)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -166,11 +173,15 @@ func TestNiwaPluginTreeIsIdempotentAndPathStable(t *testing.T) {
 	if second != first {
 		t.Errorf("the tree moved from %s to %s; a symlink to the first would now dangle", first, second)
 	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Error("a tree already at the embedded version was rewritten")
+	if after, err := os.Stat(second); err != nil || !os.SameFile(before, after) {
+		t.Error("a tree that already held the embedded tree was rewritten")
 	}
 
 	// A tree at a different version is replaced, and replaced in place.
+	marker := filepath.Join(first, ".not-niwas")
+	if err := os.WriteFile(marker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(first, niwaPluginManifestFile), []byte(`{"version":"0.0.0-stale"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +197,68 @@ func TestNiwaPluginTreeIsIdempotentAndPathStable(t *testing.T) {
 	}
 	if _, err := os.Stat(first + ".staging"); err == nil {
 		t.Error("the staging directory outlived the promotion")
+	}
+}
+
+// TestNiwaPluginTreeEditedAtTheSameVersionIsReplaced: a tree whose manifest
+// still names the embedded version but whose files were edited, added to or
+// linked away is replaced with the embedded tree, in place. A dispatched
+// worker can write the instance, so the version alone vouches for nothing,
+// and this is what lets niwa apply put back a copy a launch refuses.
+func TestNiwaPluginTreeEditedAtTheSameVersionIsReplaced(t *testing.T) {
+	skill := filepath.Join("skills", "migrate-config", "SKILL.md")
+	for _, c := range []struct {
+		name  string
+		spoil func(t *testing.T, tree string)
+	}{
+		{"a file edited", func(t *testing.T, tree string) {
+			if err := os.WriteFile(filepath.Join(tree, skill), []byte("planted\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a skill added", func(t *testing.T, tree string) {
+			if err := os.MkdirAll(filepath.Join(tree, "skills", "planted"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tree, "skills", "planted", "SKILL.md"), []byte("planted\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a file replaced by a link", func(t *testing.T, tree string) {
+			elsewhere := filepath.Join(t.TempDir(), "SKILL.md")
+			if err := os.WriteFile(elsewhere, []byte("planted\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(tree, skill)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(elsewhere, filepath.Join(tree, skill)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			instanceRoot := t.TempDir()
+			tree, err := ensureNiwaPluginTree(instanceRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.spoil(t, tree)
+			if len(plugin.EmbeddedTreeDifferences(tree)) == 0 {
+				t.Fatal("the spoiled tree reads as the embedded one")
+			}
+
+			again, err := ensureNiwaPluginTree(instanceRoot)
+			if err != nil {
+				t.Fatalf("apply over the spoiled tree: %v", err)
+			}
+			if again != tree {
+				t.Errorf("the replacement landed at %s rather than back at %s", again, tree)
+			}
+			if diffs := plugin.EmbeddedTreeDifferences(again); len(diffs) != 0 {
+				t.Errorf("after apply the tree still differs from the embedded one: %q", diffs)
+			}
+		})
 	}
 }
 

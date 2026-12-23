@@ -44,6 +44,10 @@ type WorkspaceOverlay struct {
 	// resolves it as its own layer, so the record can say which layer
 	// narrowed a ceiling.
 	Authority OverlayAuthorityConfig `toml:"authority"`
+	// Gate is the overlay's narrowing-only [gate] table, decoded untyped.
+	// MergeWorkspaceOverlay never reads it: GatePolicy resolves it as its
+	// own layer over the base table.
+	Gate any `toml:"gate"`
 }
 
 // OverlayInstanceConfig is the [instance] section of workspace-overlay.toml.

@@ -33,6 +33,119 @@ import (
 // finished instance is kept outside the workspace root.
 const KeptDirName = "kept"
 
+// LedgerDirName is the directory under a workspace key directory that holds
+// one ledger file per instance: what niwa wrote under each instance's .niwa,
+// by hash, so a record the unit's agent wrote can be told from one niwa did.
+const LedgerDirName = "ledger"
+
+// OnReapFailuresDirName is the directory under a workspace key directory
+// that holds an on-reap failure count for a session whose record couldn't
+// be written, one file per session id. The records live under the
+// workspace root, so the counts go when the root does.
+const OnReapFailuresDirName = "on-reap-failures"
+
+// LedgerDir is the workspace's ledger directory, ~/.niwa/w-<key>/ledger.
+func LedgerDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), LedgerDirName)
+}
+
+// LedgerPath is one instance's ledger file, ~/.niwa/w-<key>/ledger/<instance>.json.
+// instance is the instance directory's name.
+func LedgerPath(home, workspaceRoot, instance string) string {
+	return filepath.Join(LedgerDir(home, workspaceRoot), instance+".json")
+}
+
+// ReleasesDirName is the directory under a workspace key directory that holds
+// one release file per instance: the items a person released on a merged
+// pull request, which the removal engines then let go. It sits in the host
+// store, never inside the instance, so the instance's own agent can't write
+// a release by writing a file.
+const ReleasesDirName = "releases"
+
+// RemovalsDirName is the directory under a workspace key directory that holds
+// one record per removal that let a released item go. Each record outlives
+// the instance it names.
+const RemovalsDirName = "removals"
+
+// ReleasesDir is the workspace's release directory, ~/.niwa/w-<key>/releases.
+func ReleasesDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReleasesDirName)
+}
+
+// ReviewHeadsDirName is the directory under a workspace key directory that
+// holds one review-head record per review instance: the pull-request heads
+// niwa watch fetched into the instance's clone. It lives in niwa's host
+// store, outside the instance, so the session under review can't change it
+// through the instance.
+const ReviewHeadsDirName = "review-heads"
+
+// ReviewHeadsDir is the workspace's review-head directory,
+// ~/.niwa/w-<key>/review-heads.
+func ReviewHeadsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReviewHeadsDirName)
+}
+
+// ReviewDraftsDirName is the directory under a workspace key directory that
+// holds one captured draft per staged review: the text niwa copied out of the
+// review's instance for a person to read. It lives in niwa's host store,
+// outside the instance, so the session that wrote the draft can't change the
+// copy through the instance.
+const ReviewDraftsDirName = "review-drafts"
+
+// ReviewDraftsDir is the workspace's captured-draft directory,
+// ~/.niwa/w-<key>/review-drafts.
+func ReviewDraftsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReviewDraftsDirName)
+}
+
+// KeptFilesDirName is the directory under a workspace key directory that
+// holds the kept set: the files a reaped unit's keep record named, moved out
+// of the instance before it went, one entry per move. Unlike kept/, which
+// holds whole instances, it holds single files, and each entry goes on its
+// own due date.
+const KeptFilesDirName = "kept-files"
+
+// KeptFilesDir is the workspace's kept set, ~/.niwa/w-<key>/kept-files.
+func KeptFilesDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), KeptFilesDirName)
+}
+
+// KeptFilesLogName is the kept set's removal log beside it, one JSON line
+// per part removed, renamed to KeptFilesLogName.1 at 1 MiB.
+const KeptFilesLogName = "kept-files.log"
+
+// KeptFilesLogPath is the kept set's removal log,
+// ~/.niwa/w-<key>/kept-files.log.
+func KeptFilesLogPath(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), KeptFilesLogName)
+}
+
+// KeptFilesLockPath is the lock every write to and removal from the
+// workspace's kept set takes, ~/.niwa/locks/k-<32 hex>.lock, the hex being
+// the workspace key's.
+func KeptFilesLockPath(home, workspaceRoot string) string {
+	return filepath.Join(home, ".niwa", locksDirName, "k-"+strings.TrimPrefix(WorkspaceKey(workspaceRoot), "w-")+".lock")
+}
+
+// RemovalsDir is the workspace's removal record directory,
+// ~/.niwa/w-<key>/removals.
+func RemovalsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), RemovalsDirName)
+}
+
+// RemoveLedger removes one instance's ledger file. A missing file is no
+// error.
+func RemoveLedger(home, workspaceRoot, instance string) error {
+	if home == "" || instance == "" || strings.ContainsAny(instance, `/\`) || instance == "." || instance == ".." {
+		return nil
+	}
+	err := os.Remove(LedgerPath(home, workspaceRoot, instance))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // WorkspaceKey names a workspace's directory under ~/.niwa: "w-" and the first
 // 32 hex digits of the sha256 of the workspace root's canonical path, so the
 // same root reached through a symlink or a trailing slash gets one key.
@@ -52,6 +165,14 @@ func WorkspaceDir(home, workspaceRoot string) string {
 func OwnedByUser(info os.FileInfo) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && int(st.Uid) == os.Getuid()
+}
+
+// SingleLink reports whether info is a file with exactly one hard link, so
+// no other name reaches the same contents. A file whose link count can't be
+// read isn't one.
+func SingleLink(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && uint64(st.Nlink) == 1
 }
 
 // EnsurePrivateDir makes dir a real directory the user owns with mode exactly

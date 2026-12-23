@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
@@ -472,7 +473,7 @@ func TestEphemeralMCPNotice_CountsUnprintableNames(t *testing.T) {
 				t.Errorf("notice = %q, want it to contain %q", got, tc.want)
 			}
 			for _, n := range tc.names {
-				if !mcpServerNamePattern.MatchString(n) && strings.Contains(got, n) {
+				if !authority.MCPServerNamePattern.MatchString(n) && strings.Contains(got, n) {
 					t.Errorf("notice printed the unprintable name %q: %q", n, got)
 				}
 			}
@@ -691,16 +692,17 @@ func TestSessionStart_StrictRefusal_EmitsReportAndExitsZero(t *testing.T) {
 
 	prev := provisionInstanceFunc
 	provisionInstanceFunc = func(_ context.Context, _, _, _, _ string, _ int) (provisionResult, error) {
-		return provisionResult{
-				Keys: []keyreport.Entry{{
-					Scope:       "env.secrets",
-					Key:         "ANTHROPIC_API_KEY",
-					Cause:       config.CauseProviderUnreachable,
-					Level:       config.LevelRequired,
-					Description: "API key for Claude Code sessions",
-				}},
-			}, fmt.Errorf("%w: strict mode is enabled and 1 declared env key has no value",
-				workspace.ErrStrictSecrets)
+		res := provisionResult{
+			Keys: []keyreport.Entry{{
+				Scope:       "env.secrets",
+				Key:         "ANTHROPIC_API_KEY",
+				Cause:       config.CauseProviderUnreachable,
+				Level:       config.LevelRequired,
+				Description: "API key for Claude Code sessions",
+			}},
+		}
+		return res, fmt.Errorf("%w: strict mode is enabled and 1 declared env key has no value",
+			workspace.ErrStrictSecrets)
 	}
 	t.Cleanup(func() { provisionInstanceFunc = prev })
 

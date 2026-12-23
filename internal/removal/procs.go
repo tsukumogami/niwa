@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
 // listTimeout bounds the one process listing a pass takes. A variable so a
@@ -62,9 +65,10 @@ func (e *Env) ListProcesses(ctx context.Context) *Listing {
 	return &Listing{Procs: kept}
 }
 
-// dirForms is a directory as given, cleaned, plus its symlink-resolved form
-// when that differs, so a process path the OS reports through the resolved
-// form (macOS reports /private/var for /var) still matches.
+// dirForms is a directory as given, cleaned, plus its canonical form when that
+// differs, so a process path the OS reports through the resolved form (macOS
+// reports /private/var for /var, and every name in the case it is stored in)
+// still matches.
 type dirForms struct {
 	name  string
 	forms []string
@@ -76,7 +80,7 @@ func formsOf(dir string) (dirForms, bool) {
 	}
 	clean := filepath.Clean(dir)
 	d := dirForms{name: dir, forms: []string{clean}}
-	if r, err := filepath.EvalSymlinks(clean); err == nil && r != clean {
+	if r := filelock.CanonicalPath(clean); r != clean {
 		d.forms = append(d.forms, r)
 	}
 	return d, true
@@ -195,12 +199,10 @@ func (l *Listing) Within(dir string) []Process {
 // NewWithin returns the processes the later listing finds within laterDir
 // (the working directory or an open file there) that the earlier listing
 // didn't find within any of earlierDirs, told apart by PID and start time.
-// The directories are the same unit before and after a rename: a process
-// the earlier listing found in the instance and the later one finds in its
-// tombstone is the same process and not new. earlierDirs names the
-// instance in every form the earlier listing could report it in (as given
-// and with its links resolved), since once it is renamed its resolved form
-// can no longer be read. A later listing that is missing or failed is an
+// earlierDirs names the instance in every form the earlier listing could
+// report it in (as given and with its links resolved), so a process found
+// there is the same process and not new whichever form the later listing
+// reports it under. A later listing that is missing or failed is an
 // error, and so is an earlier one: no process can be said to be absent
 // from it.
 func NewWithin(earlier *Listing, earlierDirs []string, later *Listing, laterDir string) ([]Process, error) {
@@ -388,10 +390,25 @@ func parseBootTime(procStat []byte) (time.Time, error) {
 	return time.Time{}, errors.New("no boot time in the system statistics")
 }
 
+// procReadFile and procReadlink are the reads readProcOne makes of a
+// process's own files. Variables so a test can make one process vanish
+// mid-read.
+var (
+	procReadFile = os.ReadFile
+	procReadlink = os.Readlink
+)
+
+// procVanished reports whether a /proc read error means the process exited
+// while it was being read. Linux reports that as ENOENT or, for a read of a
+// file already open, ESRCH.
+func procVanished(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
+}
+
 // procSkippable reports whether a /proc read error means the process is
 // gone or not ours to read, which drops it rather than failing the listing.
 func procSkippable(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission)
+	return procVanished(err) || errors.Is(err, fs.ErrPermission)
 }
 
 // parseProcStat reads the parent PID (field 4) and start time in clock ticks
@@ -459,7 +476,7 @@ func readProc(root string, bootTime time.Time, ticksPerSec int64) ([]Process, er
 // readProcOne reads one /proc/<pid> directory. ok is false when the process
 // is to be left out.
 func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p Process, ok bool, err error) {
-	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+	stat, err := procReadFile(filepath.Join(dir, "stat"))
 	if err != nil {
 		if procSkippable(err) {
 			return Process{}, false, nil
@@ -470,7 +487,7 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 	if err != nil {
 		return Process{}, false, err
 	}
-	cwd, err := os.Readlink(filepath.Join(dir, "cwd"))
+	cwd, err := procReadlink(filepath.Join(dir, "cwd"))
 	if err != nil {
 		if procSkippable(err) {
 			return Process{}, false, nil
@@ -487,14 +504,15 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 	}
 	var files []string
 	for _, fd := range fds {
-		target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
+		target, err := procReadlink(filepath.Join(fdDir, fd.Name()))
 		switch {
 		case err == nil:
 		case errors.Is(err, fs.ErrNotExist):
 			// The descriptor closed since the directory was read; if the
 			// whole process is gone, its other reads say so.
 			continue
-		case errors.Is(err, fs.ErrPermission):
+		case errors.Is(err, syscall.ESRCH), errors.Is(err, fs.ErrPermission):
+			// The process exited mid-read, or isn't ours to read.
 			return Process{}, false, nil
 		default:
 			return Process{}, false, fmt.Errorf("reading process %d descriptor %s: %v", pid, fd.Name(), err)
@@ -505,7 +523,6 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 			files = append(files, target)
 		}
 	}
-	tps := uint64(ticksPerSec)
-	start := bootTime.Add(time.Duration(ticks/tps)*time.Second + time.Duration(ticks%tps)*time.Second/time.Duration(tps))
+	start := startFromTicks(bootTime, ticks, ticksPerSec)
 	return Process{PID: pid, PPID: ppid, Start: start, Cwd: cwd, Files: files}, true, nil
 }

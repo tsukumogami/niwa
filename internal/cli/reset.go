@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -20,9 +22,14 @@ func init() {
 
 var resetForce bool
 
+// resetPlace places the caller of niwa reset against the workspace at root.
+// A variable so a test can place its caller.
+var resetPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+
 var resetCmd = &cobra.Command{
-	Use:   "reset [instance]",
-	Short: "Reset a workspace instance",
+	Use:         "reset [instance]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Reset a workspace instance",
 	Long: `Reset destroys and recreates a workspace instance from its configuration.
 
 If no instance name is given, the current directory is used to discover the
@@ -33,10 +40,26 @@ configuration would be lost; use destroy + init instead.
 By default, reset refuses to proceed if any repository in the instance has
 uncommitted changes, or if any can't be checked: a recorded repository name
 that leads outside the instance, a configuration key that names a program,
-or a repository git can't safely read. Use --force to skip this check.`,
+or a repository git can't safely read. Use --force to skip this check.
+
+Before anything else, reset places its caller as niwa destroy does, and
+--force doesn't reach that check. A person at a terminal outside any agent
+session may reset any instance. A dispatched agent session may reset an
+instance only when at least one session records it and every such session
+is in its own dispatch subtree, a reaped worker counting through its lineage
+entry. Every other caller is refused before the lock, with nothing changed.
+A scheduled job with no terminal is let through as a person when the
+account's ~/.config/niwa/config.toml lists reset in [global]
+unattended_person_commands, under the same rules as destroy: see niwa
+destroy --help.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runReset,
 }
+
+// resetBetweenDestroyAndCreate runs after the destroy and before the create,
+// while reset holds the instance lock. A seam so a test can probe that nobody
+// else can take the lock in the gap; production does nothing.
+var resetBetweenDestroyAndCreate = func(instanceDir string) error { return nil }
 
 func runReset(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
@@ -60,6 +83,25 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	// Determine the workspace root (parent of instance directories).
 	workspaceRoot := filepath.Dir(instanceDir)
+
+	// Who runs this is settled first, before the lock and the uncommitted
+	// check, and --force doesn't reach it: reset removes the instance, so it
+	// takes destroy's rule, an agent session resetting only an instance
+	// whose every session is in its own dispatch subtree.
+	place := unattendedPerson(cmd.ErrOrStderr(), "reset", instanceDir, resetPlace(workspaceRoot))
+	if err := instanceCallerRefusal(verbReset, workspaceRoot, instanceDir, place); err != nil {
+		return err
+	}
+
+	// Reset holds the instance's lock once, from before it judges the
+	// instance until the new one is ready: it destroys and then creates under
+	// the one hold, neither taking the lock again (that would block on this
+	// hold), so no apply can start between the two.
+	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "reset")
+	if lockErr != nil {
+		return busyInstanceError(instanceDir, lockErr)
+	}
+	defer releaseInstance()
 
 	if !resetForce {
 		ctx := cmd.Context()
@@ -123,9 +165,18 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	cfg := result.Config
 
+	// The authority record goes with the instance; which dispatch it
+	// belongs to is read now, so the record can come back from the root's
+	// copy once the instance is recreated.
+	authorityDispatchID := instanceDispatchID(workspaceRoot, instanceDir)
+
 	// Destroy the instance.
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
 		workspace.WithDestroyReporter(workspace.NewReporter(cmd.ErrOrStderr()))); err != nil {
+		return err
+	}
+
+	if err := resetBetweenDestroyAndCreate(instanceDir); err != nil {
 		return err
 	}
 
@@ -156,6 +207,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("recreating instance: %w", err)
 	}
+
+	restoreAuthorityRecord(cmd.ErrOrStderr(), workspaceRoot, instancePath, authorityDispatchID)
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Reset instance: %s\n", instancePath)
 	return nil

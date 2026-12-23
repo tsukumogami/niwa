@@ -89,6 +89,10 @@ func showRecord(dispatchID string, level authority.Level, source authority.Layer
 		Roles:                []string{},
 		Grant:                []authority.GrantEntry{},
 		UnknownGrant:         []authority.RawGrantEntry{},
+		MayDispatch:          true,
+		DispatchSource:       authority.LayerRootShare,
+		MCPServers:           []string{},
+		MCPServersSource:     authority.LayerRootShare,
 	}
 	for _, g := range grants {
 		rec.Grant = append(rec.Grant, authority.GrantEntry{Authority: g, Sources: []authority.Source{authority.SourceDispatch}})
@@ -96,16 +100,110 @@ func showRecord(dispatchID string, level authority.Level, source authority.Layer
 	return rec
 }
 
+// writeShowRecord writes rec as dispatch does: into the instance and, when
+// the instance sits directly under a workspace root and rec names a valid
+// dispatch, as the copy at that root the gate and check decide from.
 func writeShowRecord(t *testing.T, inst string, rec authority.Record) {
+	t.Helper()
+	writeInstanceCopy(t, inst, rec)
+	root, ok := showRoot(inst)
+	if !ok || !authority.ValidDispatchID(rec.DispatchID) {
+		return
+	}
+	if err := workspace.WriteAuthorityCopy(root, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeInstanceCopy writes rec into the instance only, as an older niwa did
+// or as a session editing its own instance copy would.
+func writeInstanceCopy(t *testing.T, inst string, rec authority.Record) {
 	t.Helper()
 	if err := workspace.WriteAuthorityRecord(inst, rec); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// writeRawRecord writes body as the instance's record and, as dispatch keeps
+// both copies alike, as the copy at the workspace root: the copy of the
+// dispatch the instance's record named before, so a test spoiling a record
+// spoils the one the gate and check decide from, or else of the dispatch
+// body names.
 func writeRawRecord(t *testing.T, inst, body string) {
 	t.Helper()
+	id := recordDispatchID(t, inst)
+	if !authority.ValidDispatchID(id) {
+		var named struct {
+			DispatchID string `json:"dispatch_id"`
+		}
+		_ = json.Unmarshal([]byte(body), &named)
+		id = named.DispatchID
+	}
 	writeShowFile(t, workspace.AuthorityRecordPath(inst), body, 0o600)
+	if root, ok := showRoot(inst); ok && authority.ValidDispatchID(id) {
+		writeRootCopyFile(t, root, id, body)
+	}
+}
+
+// writeRecordOver replaces the instance's record with rec, and the copy at
+// the workspace root of the dispatch it named with the same bytes, so the
+// copy the gate and check decide from names rec's dispatch too.
+func writeRecordOver(t *testing.T, inst string, rec authority.Record) {
+	t.Helper()
+	id := recordDispatchID(t, inst)
+	writeInstanceCopy(t, inst, rec)
+	body, err := os.ReadFile(workspace.AuthorityRecordPath(inst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root, ok := showRoot(inst); ok && authority.ValidDispatchID(id) {
+		writeRootCopyFile(t, root, id, string(body))
+	}
+}
+
+// removeRecord deletes the instance's record and its copy at the workspace
+// root, the record lost from both places dispatch wrote it.
+func removeRecord(t *testing.T, inst string) {
+	t.Helper()
+	id := recordDispatchID(t, inst)
+	if err := os.Remove(workspace.AuthorityRecordPath(inst)); err != nil {
+		t.Fatal(err)
+	}
+	if root, ok := showRoot(inst); ok && authority.ValidDispatchID(id) {
+		if err := os.Remove(workspace.AuthorityCopyPath(root, id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+}
+
+// recordDispatchID is the dispatch the instance's record names, or "" when
+// it has none that reads.
+func recordDispatchID(t *testing.T, inst string) string {
+	t.Helper()
+	rec, found, err := workspace.ReadAuthorityRecord(inst)
+	if err != nil || !found {
+		return ""
+	}
+	return rec.DispatchID
+}
+
+// showRoot is the workspace root an instance sits directly under.
+func showRoot(inst string) (string, bool) {
+	root := filepath.Dir(inst)
+	if _, err := os.Stat(filepath.Join(root, ".niwa", "workspace.toml")); err != nil {
+		return "", false
+	}
+	return root, true
+}
+
+func writeRootCopyFile(t *testing.T, root, dispatchID, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, workspace.AuthorityCopyDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workspace.AuthorityCopyPath(root, dispatchID), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type authorityRun struct {
@@ -546,24 +644,61 @@ func TestShowDecide_UnusableRecordsFail(t *testing.T) {
 	}
 }
 
+// watchdogWork collects the work the watchdog runners start, so a test that
+// stalls a read can wait for that work to return. A runner that gives up
+// leaves its work running; once the test releases the read, the work goes on
+// reading the workspace, and must be done before the test's temporary
+// directories are removed (watchdogWorkStarted says why).
+type watchdogWork struct{ finished []<-chan struct{} }
+
+// trackWatchdogWork sets watchdogWorkStarted for the rest of t. Call it
+// before the stalled seam's cleanup is registered, so that cleanup, which
+// waits, runs before this one puts the seam back.
+func trackWatchdogWork(t *testing.T) *watchdogWork {
+	t.Helper()
+	w := &watchdogWork{}
+	prev := watchdogWorkStarted
+	watchdogWorkStarted = func(finished <-chan struct{}) { w.finished = append(w.finished, finished) }
+	t.Cleanup(func() { watchdogWorkStarted = prev })
+	return w
+}
+
+// wait returns once every piece of work the runners started has returned.
+func (w *watchdogWork) wait() {
+	for _, f := range w.finished {
+		<-f
+	}
+}
+
+// signalEntered tells the test a stalled seam was reached. It never blocks,
+// so a later call to the seam from the released work can't hang the
+// cleanup that waits for that work.
+func signalEntered(entered chan<- struct{}) {
+	select {
+	case entered <- struct{}{}:
+	default:
+	}
+}
+
 func TestShow_WatchdogOnAStalledRead(t *testing.T) {
 	w := newShowWorkspace(t, "")
 	inst := w.instance(t, "a")
 	// The stalled read is left behind in the watchdog's goroutine, so the
-	// cleanup has to be ordered against it: the goroutine read the seam
-	// before it signalled entered, and once released it returns an error and
-	// touches nothing shared, so restoring the seam after both is race-free.
+	// cleanup releases it and waits for that work to return before the seam
+	// is put back and the workspace is removed.
+	work := trackWatchdogWork(t)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	prev := authorityReadRecord
 	authorityReadRecord = func(string) (authority.Record, bool, error) {
-		entered <- struct{}{}
+		signalEntered(entered)
 		<-release
 		return authority.Record{}, false, errors.New("released")
 	}
 	t.Cleanup(func() {
 		<-entered
 		close(release)
+		work.wait()
 		authorityReadRecord = prev
 	})
 	start := time.Now()

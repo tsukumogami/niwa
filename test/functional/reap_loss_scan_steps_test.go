@@ -39,11 +39,16 @@ func registerReapLossScanSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no output contains "([^"]*)"$`, noOutputContains)
 	ctx.Step(`^the output gives the (first dispatch instance|dispatch instance) the verdict "(keep|reap)"$`, theOutputGivesTheVerdict)
 	ctx.Step(`^the output gives no verdict for the first dispatch instance$`, theOutputGivesNoVerdictForTheFirst)
+	ctx.Step(`^the verdicts document gives the (first dispatch instance|dispatch instance) a check item for repo "([^"]*)" of kind "([^"]*)" on branch "([^"]*)"$`, theVerdictsDocumentGivesAnItem)
 	ctx.Step(`^the output is a niwa\.verdicts/v1 document giving the (first dispatch instance|dispatch instance) the verdict "(keep|reap)"$`, theOutputIsAVerdictsDocumentGiving)
 	registerReapPathClassSteps(ctx)
+	registerReapMarkedSteps(ctx)
+	registerReapHelperSteps(ctx)
 	registerReapTombstoneSteps(ctx)
 	registerReapProofRemoteSteps(ctx)
 	registerReapConfigSteps(ctx)
+	registerReapTrimSteps(ctx)
+	registerReapVerdictOverSteps(ctx)
 }
 
 func theFirstDispatchInstanceStillExists(ctx context.Context) error {
@@ -82,7 +87,7 @@ func aCommitIsMadeInTheDispatchInstance(ctx context.Context, branch, repo string
 		return ctx, err
 	}
 	clone := filepath.Join(inst, filepath.FromSlash(repo))
-	env := append(os.Environ(),
+	env := append(append(os.Environ(), fixtureGitNoAutoMaintenance...),
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
@@ -120,7 +125,7 @@ func aLinkedWorktreeHoldsACommit(ctx context.Context, name, repo, branch string)
 	}
 	clone := filepath.Join(inst, filepath.FromSlash(repo))
 	wt := filepath.Join(inst, name)
-	env := append(os.Environ(),
+	env := append(append(os.Environ(), fixtureGitNoAutoMaintenance...),
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
@@ -151,6 +156,11 @@ func aLinkedWorktreeHoldsACommit(ctx context.Context, name, repo, branch string)
 
 // instanceTreeDigest lists every entry under dir with its mode, modification time
 // and, for a file, a hash of its contents, without following links.
+//
+// The unit record an acting pass leaves in every unit it keeps
+// (.niwa/unit.json) is niwa's own note on the unit, not the unit's contents:
+// it is left out, and so is the modification time of the .niwa directory
+// its write touches. Every other entry under .niwa is still compared.
 func instanceTreeDigest(dir string) (string, error) {
 	var b strings.Builder
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
@@ -158,6 +168,13 @@ func instanceTreeDigest(dir string) (string, error) {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, path)
+		switch rel {
+		case filepath.Join(".niwa", "unit.json"):
+			return nil
+		case ".niwa":
+			fmt.Fprintf(&b, "%s %s\n", rel, info.Mode())
+			return nil
+		}
 		fmt.Fprintf(&b, "%s %s %d", rel, info.Mode(), info.ModTime().UnixNano())
 		if info.Mode().IsRegular() {
 			data, err := os.ReadFile(path)
@@ -548,8 +565,9 @@ func theOutputGivesNoVerdictForTheFirst(ctx context.Context) error {
 
 // verdictsDocument is niwa.verdicts/v1 as a consumer decodes it.
 type verdictsDocument struct {
-	Schema string `json:"schema"`
-	Units  []struct {
+	Schema   string   `json:"schema"`
+	Judgment []string `json:"judgment"`
+	Units    []struct {
 		Instance string `json:"instance"`
 		Verdict  string `json:"verdict"`
 		Reached  bool   `json:"reached"`
@@ -557,13 +575,31 @@ type verdictsDocument struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Items    []struct {
+				Repo   string `json:"repo"`
+				Kind   string `json:"kind"`
+				Branch string `json:"branch"`
+			} `json:"items"`
+			Sessions []string `json:"sessions"`
+			Review   string   `json:"review"`
+			Answer   string   `json:"answer"`
+			Due      bool     `json:"due"`
 		} `json:"checks"`
 		Paths []struct {
 			Path   string `json:"path"`
 			Class  string `json:"class"`
 			Notice string `json:"notice"`
 		} `json:"paths"`
+		Trim     []string `json:"trim"`
+		TrimKept []struct {
+			Tree   string `json:"tree"`
+			Reason string `json:"reason"`
+		} `json:"trim_kept"`
 		Over json.RawMessage `json:"over"`
+		// RemovalAnswer is removed, held or could-not-check; left out for
+		// a unit the pass didn't reach.
+		RemovalAnswer string          `json:"removal_answer"`
+		Released      json.RawMessage `json:"released"`
 	} `json:"units"`
 }
 
@@ -605,4 +641,37 @@ func theOutputIsAVerdictsDocumentGiving(ctx context.Context, which, verdict stri
 		return fmt.Errorf("the document has no unit %s:\n%s", name, s.stdout)
 	}
 	return nil
+}
+
+// theVerdictsDocumentGivesAnItem finds a scan or forge check's item in the
+// unit's checks.
+func theVerdictsDocumentGivesAnItem(ctx context.Context, which, repo, kind, branch string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	name, err := verdictUnitName(s, which)
+	if err != nil {
+		return err
+	}
+	var doc verdictsDocument
+	if err := json.Unmarshal([]byte(s.stdout), &doc); err != nil {
+		return fmt.Errorf("the output is not a niwa.verdicts/v1 document: %v", err)
+	}
+	for _, u := range doc.Units {
+		if u.Instance != name {
+			continue
+		}
+		for _, c := range u.Checks {
+			for _, it := range c.Items {
+				if c.Check != "scan" && c.Check != "forge" {
+					return fmt.Errorf("check %s carries items", c.Check)
+				}
+				if it.Repo == repo && it.Kind == kind && it.Branch == branch {
+					return nil
+				}
+			}
+		}
+	}
+	return fmt.Errorf("unit %s has no item %s %s %s:\n%s", name, repo, kind, branch, s.stdout)
 }

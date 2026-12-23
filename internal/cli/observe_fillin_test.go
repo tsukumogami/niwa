@@ -27,6 +27,7 @@ const (
 	fillSessE = "eeeeeeee-5555-4555-8555-555555555555"
 	fillSessF = "ffffffff-6666-4666-8666-666666666666"
 	fillSessG = "abababab-7777-4777-8777-777777777777"
+	fillSessH = "cdcdcdcd-8888-4888-8888-888888888888"
 
 	fillDispatchA = "0a0a0a0a-1111-4111-8111-111111111111"
 )
@@ -229,13 +230,15 @@ func TestObserverFillInLeavesOut(t *testing.T) {
 	writeFillInMapping(t, root, fillSessC, filepath.Join(root, "unlisted"), workspace.MappingOriginDispatch)
 	writeFillInMapping(t, root, fillSessD, filepath.Join(outside, "elsewhere"), workspace.MappingOriginDispatch)
 	writeFillInMapping(t, root, fillSessE, filepath.Join(root, "review"), "")
+	// A niwa watch review's mapping: never dispatched, so never marked.
+	writeFillInMapping(t, root, fillSessH, filepath.Join(root, "review"), workspace.MappingOriginWatch)
 	badPath := filepath.Join(workspace.SessionsDir(root), fillSessF+".json")
 	if err := os.WriteFile(badPath, []byte(`{"session_id": "SECRET-CONTENT`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// A session whose job is done and has no process left already ended.
 	writeFillInMapping(t, root, fillSessG, filepath.Join(root, "unlisted"), workspace.MappingOriginDispatch)
-	l := listed(fillSessA, fillSessB, fillSessD, fillSessE, fillSessF)
+	l := listed(fillSessA, fillSessB, fillSessD, fillSessE, fillSessF, fillSessH)
 	l.Rows = append(l.Rows, runner.Row{ID: fillSessG[:8], SessionID: fillSessG, State: "done"})
 	reader := &fillInReader{listing: l}
 	got, log := firstPassSessions(t, home, reader)

@@ -10,7 +10,10 @@ on:
       - 'Makefile'
       - 'test/functional/**'
       - '.github/workflows/test.yml'
+      - '.github/actions/ci-download/**'
       - '.tsuku-recipes/**'
+      - 'docs/guides/**'
+      - 'docs/designs/DESIGN-session-watcher.md'
   pull_request:
     branches: [main]
     # ready_for_review starts the macOS jobs below when a draft is marked
@@ -23,11 +26,27 @@ on:
       - 'Makefile'
       - 'test/functional/**'
       - '.github/workflows/test.yml'
+      - '.github/actions/ci-download/**'
       - '.tsuku-recipes/**'
+      - 'docs/guides/**'
+      - 'docs/designs/DESIGN-session-watcher.md'
   # The release dispatches this workflow on the release commit when a
   # required Test check is missing there (a push that changed no path above
   # ran nothing), so every job below runs on a dispatch, macOS included.
   workflow_dispatch:
+    inputs:
+      # A run by hand with this on makes the first attempt of every covered
+      # tool download fail on purpose, to show the retry working. The
+      # release's dispatch passes no inputs, so it runs with this off.
+      inject-download-failure:
+        description: Fail the first attempt of each tool download on purpose
+        type: boolean
+        default: false
+
+# Only a workflow_dispatch that asks for it turns injection on; a pull request
+# or a push can't. See .github/actions/ci-download/retry-download.sh.
+env:
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 # Nothing in this workflow writes to the repository, so it gets no token that
 # could. The functional suite drives real git against its own sandboxes, and a
@@ -162,9 +181,25 @@ jobs:
       # package: a test there whose files take their modes from the umask
       # fails here rather than only on a developer's host whose umask is 0002.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
+      # The shellops differential tests run the classifier's corpus and grammar
+      # slots in real bash and zsh. The Ubuntu image has bash but not zsh, and
+      # without NIWA_SHELLOPS_REQUIRE_SHELLS those tests skip on a missing shell
+      # rather than fail, so a runner image change can't turn them off quietly.
+      - name: Install zsh
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+
+      # The two tests that run the niwa binary fail under CI without it, so
+      # this command leaves them out by name; the Functional tests step below
+      # runs them with the binary. The echo puts the not-run line in the log,
+      # since go test hides a passing package's output.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
-        run: umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
+        env:
+          NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
+        run: |
+          echo "functional suite not run: covered by the functional job"
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./...
 
       # Record what the checkout looks like before the functional suite runs, so
       # the check after it can prove the suite left it alone. rev-parse rather
@@ -231,18 +266,23 @@ jobs:
       # PATH, so what executes here is decided by committed content rather
       # than by an install script fetched at run time. A mismatch fails the
       # step. The recipe-install check below relies on that install location.
+      # The ci-download action wraps it in a second attempt, so a release
+      # download that fails once doesn't fail the job.
       - name: Install tsuku
         if: matrix.os == 'ubuntu-latest'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@d45bd520886554384942a6e017908bdf6b8cf0b9  # installs tsuku 0.15.2
+        uses: ./.github/actions/ci-download
+        with:
+          setup-tsuku: 'true'
 
       # The Infisical CLI comes through tsuku, pinned. tsuku checks the
       # download against the checksums.txt Infisical publishes with the
       # release; the step fails if the installed CLI isn't the pinned version.
+      # The install is retried (retry-download.sh); the version check isn't.
       - name: Install Infisical CLI
         if: matrix.os == 'ubuntu-latest' && env.INFISICAL_CLIENT_ID != ''
         run: |
           set -euo pipefail
-          tsuku install "infisical@${INFISICAL_CLI_VERSION}"
+          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool infisical --version "$INFISICAL_CLI_VERSION" -- tsuku install "infisical@${INFISICAL_CLI_VERSION}"
           version_line=$(infisical --version)
           echo "$version_line"
           if [ "$version_line" != "infisical version ${INFISICAL_CLI_VERSION}" ]; then
@@ -278,11 +318,14 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
+      # NIWA_TEST_REQUIRE_CLAUDE makes the exempt Claude scenario fail the
+      # run when it skips here, so a missing claude CLI or key can't pass.
       - name: Claude integration tests
         if: matrix.os == 'ubuntu-latest' && env.ANTHROPIC_API_KEY != ''
         run: make test-functional-claude-integration
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NIWA_TEST_REQUIRE_CLAUDE: "1"
 
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Verify shell-init output
@@ -307,12 +350,16 @@ jobs:
           done
           rm niwa-test
 
+      # The install lists niwa's releases through the GitHub API, so it
+      # carries the workflow's token, and it's retried (retry-download.sh).
       - name: Verify recipe installs via tsuku
         if: matrix.os == 'ubuntu-latest'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           export PATH="$HOME/.tsuku/bin:$PATH"
           eval "$(tsuku shellenv)"
-          tsuku install tsukumogami/niwa:niwa --force
+          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool tsukumogami/niwa:niwa --version latest -- tsuku install tsukumogami/niwa:niwa --force
 
           # Verify shell.d init files if install_shell_init ran.
           # The distributed source fetches the recipe from main. Once the
@@ -347,12 +394,23 @@ jobs:
 
   # The unit suite on macOS, in three shards. internal/cli takes most of the
   # time (about 12 of the 13 minutes the whole suite took in one job), so its
-  # tests are split in two by name and every other package runs in the third
-  # shard. Membership is worked out at run time: `go test -list` gives
-  # internal/cli's tests, sorted, and a shard takes those whose index modulo
-  # 2 is its own, so a test added later lands in exactly one shard without
-  # touching this file. The third shard runs `go list ./...` minus
-  # internal/cli. Each shard prints what it ran out of the total.
+  # tests are split in two and every other package runs in the third shard.
+  # Membership is worked out at run time by scripts/ci/cli-shard.sh: `go test
+  # -list` gives internal/cli's tests, sorted. The few heavy tests listed in
+  # scripts/ci/cli-pinned-tests.txt go to the half named there, so adding a
+  # test can't move them; every other test goes to the shard its index modulo
+  # 2 names, over the list with the pinned names removed. A test added later
+  # lands in exactly one shard without touching this file, and a pinned name
+  # that no longer exists only warns. The third shard runs `go list ./...`
+  # minus internal/cli. Each shard prints what it ran out of the total.
+  #
+  # The two internal/cli shards run go test with -json into $RUNNER_TEMP and
+  # then print it through scripts/ci/go-test-report.sh: the output of failed
+  # and unfinished tests, the package and build lines, and the 25 slowest
+  # top-level tests, so each shard's cost can be read from its log. The step
+  # still exits with go test's own status. The report prints once go test
+  # exits, as plain go test prints a package's output once the package ends;
+  # a job cancelled before then shows neither.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
@@ -386,16 +444,24 @@ jobs:
         if: matrix.cli_index == ''
         run: go vet ./...
 
+      # macOS ships bash and zsh, so the shellops differential tests must run here.
       - name: Test
         env:
           CLI_INDEX: ${{ matrix.cli_index }}
+          NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
         run: |
           set -euo pipefail
           cli_pkg=$(go list ./internal/cli)
           if [ -n "$CLI_INDEX" ]; then
             go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt"
             grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"
-            awk -v k="$CLI_INDEX" '(NR - 1) % 2 == k' "$RUNNER_TEMP/cli-all.txt" > "$RUNNER_TEMP/cli-mine.txt"
+            # The selection's own harness; a failure here warns and never
+            # changes the step's result.
+            if ! scripts/ci/cli-shard_test.sh > "$RUNNER_TEMP/shard-test.txt" 2>&1; then
+              grep '^FAIL' "$RUNNER_TEMP/shard-test.txt" || true
+              echo "::warning::scripts/ci/cli-shard_test.sh failed; this shard's selection may be wrong"
+            fi
+            scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"
             total=$(wc -l < "$RUNNER_TEMP/cli-all.txt" | tr -d ' ')
             count=$(wc -l < "$RUNNER_TEMP/cli-mine.txt" | tr -d ' ')
             echo "$cli_pkg: this shard runs $count of $total top-level tests"
@@ -403,14 +469,36 @@ jobs:
               echo "::error::this shard picked no internal/cli tests"
               exit 1
             fi
-            go test -race -timeout 20m -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli
+            # The report's own harness; a failure here warns and never
+            # changes the step's result.
+            if ! scripts/ci/go-test-report_test.sh > "$RUNNER_TEMP/report-test.txt" 2>&1; then
+              grep '^FAIL' "$RUNNER_TEMP/report-test.txt" || true
+              echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
+            fi
+            # 30m, not the 20m every other package gets, is headroom while
+            # the split is measured, not a fix: half 1 hit 20m on main in
+            # https://github.com/tsukumogami/niwa/actions/runs/50672737925
+            # after taking 845 s and 926 s on the two runs before it.
+            status=0
+            go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
+            report=0
+            scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test.json" 25 || report=$?
+            case "$report" in
+              0) ;;
+              1) echo "::warning::the go test report fell back to printing the raw -json stream" ;;
+              *) echo "::warning::the go test report could not run (exit $report)" ;;
+            esac
+            exit "$status"
           else
             go list ./... > "$RUNNER_TEMP/pkgs-all.txt"
             grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-mine.txt"
             total=$(wc -l < "$RUNNER_TEMP/pkgs-all.txt" | tr -d ' ')
             count=$(wc -l < "$RUNNER_TEMP/pkgs-mine.txt" | tr -d ' ')
             echo "this shard runs $count of $total packages (all but $cli_pkg)"
-            xargs go test -race -timeout 20m < "$RUNNER_TEMP/pkgs-mine.txt"
+            # The binary tests fail under CI without the niwa binary; the
+            # macOS functional shards run them with it.
+            echo "functional suite not run: covered by the functional job"
+            xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-mine.txt"
           fi
 
   # The functional suite on macOS, in four shards, under the same sentinels,

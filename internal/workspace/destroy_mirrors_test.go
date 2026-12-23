@@ -19,7 +19,7 @@ func builtMirrorFixture(t *testing.T) mirrorFixture {
 	t.Helper()
 	f := newMirrorFixture(t)
 	var stderr bytes.Buffer
-	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 	if _, err := os.Readlink(mirror.StablePath(f.home, f.root, "app")); err != nil {
 		t.Fatalf("the mirror wasn't built: %v\n%s", err, stderr.String())
 	}
@@ -80,5 +80,31 @@ func TestDestroyWorkspaceKeepsAMirrorAKeptInstanceBorrows(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(stable), target, "objects")); err != nil {
 		t.Fatalf("the store was removed: %v", err)
+	}
+}
+
+// The kept set and its removal log outlive the workspace: destroy leaves
+// both and prints the kept set's path.
+func TestDestroyWorkspaceLeavesTheKeptSet(t *testing.T) {
+	f := builtMirrorFixture(t)
+	keptFile := filepath.Join(hostdir.KeptFilesDir(f.home, f.root), "ws-1", "20261201T100000Z", "files", "notes.md")
+	if err := os.MkdirAll(filepath.Dir(keptFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keptFile, []byte("n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := hostdir.KeptFilesLogPath(f.home, f.root)
+	if err := os.WriteFile(logPath, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := f.destroyRoot(t)
+	if !strings.Contains(out, "kept the kept set at "+hostdir.KeptFilesDir(f.home, f.root)) {
+		t.Errorf("printed %q, want the kept set's path", out)
+	}
+	for _, p := range []string{keptFile, logPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s didn't survive the destroy: %v", p, err)
+		}
 	}
 }

@@ -48,9 +48,10 @@ var instanceCmd = &cobra.Command{
 // payload, validates session_id, and dispatches on hook_event_name to the
 // provisioning (SessionStart) or teardown (SessionEnd) path.
 var instanceFromHookCmd = &cobra.Command{
-	Use:    "from-hook",
-	Short:  "Internal: dispatch a Claude Code session hook (reads JSON on stdin)",
-	Hidden: true,
+	Use:         "from-hook",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Internal: dispatch a Claude Code session hook (reads JSON on stdin)",
+	Hidden:      true,
 	Long: `Internal entry point invoked directly by Claude Code's workspace-root
 SessionStart/SessionEnd hooks.
 
@@ -188,6 +189,24 @@ func withProvisionMirror(ctx context.Context, command string, lockWait time.Dura
 // share the process and would otherwise overwrite each other's setting.
 var provisionInstanceFunc = realProvisionInstance
 
+// reviewProvisioningKey marks a provisioning context as niwa watch's, for a
+// pull-request review instance.
+type reviewProvisioningKey struct{}
+
+// withReviewProvisioning returns ctx marked so the provisioner creates the
+// instance on the review allowlist (workspace.Applier.ReviewInstance). It rides
+// the context rather than the provisioner's arguments so the many fakes that
+// stand in for provisionInstanceFunc keep their signature.
+func withReviewProvisioning(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reviewProvisioningKey{}, true)
+}
+
+// isReviewProvisioning reports whether ctx carries withReviewProvisioning's mark.
+func isReviewProvisioning(ctx context.Context) bool {
+	v, _ := ctx.Value(reviewProvisioningKey{}).(bool)
+	return v
+}
+
 // provisionInstanceNamedFunc creates the instance named name under
 // workspaceRoot, the name exactly as given rather than computed. `niwa resume`
 // restores a destroyed dispatch instance through it, since Claude Code keys a
@@ -264,8 +283,17 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// A dispatched session's start is also where koto's dispatcher record is
 	// put back to the one its launch record names (correctKotoDispatcher);
 	// its notice rides the same payload.
-	if m, err := workspace.ReadSessionMapping(workspaceRoot, payload.SessionID); err == nil && m.Origin == workspace.MappingOriginDispatch {
-		return writeHookMirrorNotices(cmd, workspaceRoot, hookKotoNotice(workspaceRoot, payload))
+	//
+	// A niwa watch review's mapping ends the hook the same way: the review
+	// already has its instance, and the mapping is how reap and discard find
+	// its session. A review has no launch record, so no koto correction runs.
+	if m, err := workspace.ReadSessionMapping(workspaceRoot, payload.SessionID); err == nil {
+		switch m.Origin {
+		case workspace.MappingOriginDispatch:
+			return writeHookMirrorNotices(cmd, workspaceRoot, hookKotoNotice(workspaceRoot, payload))
+		case workspace.MappingOriginWatch:
+			return writeHookMirrorNotices(cmd, workspaceRoot)
+		}
 	}
 
 	if !sessionStartGuardPasses(workspaceRoot, payload.Cwd, payload.SessionID, jobsDir) {
@@ -320,6 +348,10 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		renderNotices(cmd.ErrOrStderr(), res.Notices)
 		return fmt.Errorf("niwa: error: provisioning instance for session %s: %w", payload.SessionID, err)
 	}
+	// Create recorded the files provisioning left outside the repositories as
+	// niwa's (workspace.RecordProvisionedFiles) before the session was handed
+	// the instance, so the reap that later judges it doesn't keep it on them
+	// while they still hold those bytes.
 
 	mapping := workspace.SessionMapping{
 		SessionID:      payload.SessionID,
@@ -554,7 +586,7 @@ func buildSessionStartInjectionWithWarning(instancePath, warning string, keys []
 
 // ephemeralMCPNotice is the paragraph telling an ephemeral session which MCP
 // servers it did not load and how to get them. names is the instance's
-// recorded approval list; only names matching mcpServerNamePattern are
+// recorded approval list; only names matching authority.MCPServerNamePattern are
 // printed, in backticks, and the rest are counted, so a hand-edited state
 // file can't put arbitrary text into the agent's context. Everything else is
 // fixed text. It returns "" for an empty list.
@@ -656,8 +688,12 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // hook path and "+" for a user-supplied dispatch slug. It is wired into
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, func(configName string) (string, error) {
-		return computeInstanceName(configName, namePrefix, sep, workspaceRoot)
+	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, error) {
+		// An empty prefix gets a numbered name, claimed so two overlapping
+		// provisions can't both take it (issue #1030); Create populates the
+		// claimed directory, and removes it if it fails.
+		name, _, err := claimInstanceName(configName, namePrefix, sep, workspaceRoot)
+		return name, err
 	})
 }
 
@@ -666,14 +702,14 @@ func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, 
 // already checked that name is one path component and that nothing occupies
 // it; Create refuses an existing directory either way.
 func realProvisionInstanceNamed(ctx context.Context, workspaceRoot, name string) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, func(string) (string, error) {
+	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, false, func(string) (string, error) {
 		return name, nil
 	})
 }
 
 // provisionInstance is the body both provisioners share. instanceName turns
 // the effective workspace name into the name of the instance to create.
-func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, instanceName func(configName string) (string, error)) (provisionResult, error) {
+func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, takeLock bool, instanceName func(configName string) (string, error)) (provisionResult, error) {
 	configPath, configDir, err := config.Discover(cwd)
 	if err != nil {
 		return provisionResult{}, fmt.Errorf("discovering workspace config from %q: %w", cwd, err)
@@ -689,6 +725,7 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 
 	applier := newProvisionApplier(gh)
 	configureDeveloperHome(applier)
+	applier.ReviewInstance = isReviewProvisioning(ctx)
 	// Collected rather than rendered: this path has no terminal. The caller
 	// decides where the report and the fallback notices go — into the hook's
 	// injected context, or onto dispatch's or watch's stderr.
@@ -762,6 +799,17 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 	// cfg is the reconciled config loaded above, so nothing further is needed
 	// to make the setting reach them.
 	applier.StrictSecrets = strictSecretsFor(nil, false, cfg)
+	// The create holds the instance's lock until the instance is ready (see
+	// runCreate), unless the caller already holds it: resume takes the lock
+	// before it restores a missing instance, and the lock isn't reentrant.
+	// The name is already claimed or checked free by the caller.
+	if takeLock {
+		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(workspaceRoot, name), "create")
+		if lockErr != nil {
+			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, busyInstanceError(filepath.Join(workspaceRoot, name), lockErr)
+		}
+		defer releaseInstance()
+	}
 	instancePath, err := applier.Create(ctx, cfg, configDir, workspaceRoot, name)
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict

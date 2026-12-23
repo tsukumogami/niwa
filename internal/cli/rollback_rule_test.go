@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -41,6 +42,13 @@ func fakePRClone(t *testing.T, dir string) {
 	writeTestFile(t, filepath.Join(dir, "change.go"), "package change\n")
 	passGit(t, dir, "add", "change.go")
 	passGit(t, dir, "commit", "-q", "-m", "the PR's change")
+	// The clone stands for a fetch of the pull request's head, so its commit
+	// is the head the review-head record names, as a real fetch leaves it.
+	inst := filepath.Dir(dir)
+	head := strings.TrimSpace(passGitOut(t, dir, "rev-parse", "HEAD"))
+	if err := recordReviewHead(filepath.Dir(inst), inst, head); err != nil {
+		t.Fatalf("recording the fake clone's head: %v", err)
+	}
 }
 
 func assertFileUnchanged(t *testing.T, path, want string) {
@@ -75,15 +83,13 @@ func TestFailedDispatchRule_KeepsAPartialFileAndNamesIt(t *testing.T) {
 	destroyInstanceFunc = realDestroyInstance // installDispatchFakes restores the original
 	claudeListingOnPath(t)
 	const partial = "half of the worker's output\n"
-	inner := provisionInstanceFunc
-	provisionInstanceFunc = func(ctx context.Context, r, cwd, namePrefix, sep string, n int) (provisionResult, error) {
-		res, err := inner(ctx, r, cwd, namePrefix, sep, n)
-		if err == nil {
-			writeTestFile(t, filepath.Join(res.Path, "partial.txt"), partial)
-		}
-		return res, err
+	// The worker writes its output once launched, after provisioning
+	// recorded niwa's own files: a file written during provisioning is
+	// niwa's (issue 1209).
+	dispatchLaunch = func(_ context.Context, req launchRequest) error {
+		writeTestFile(t, filepath.Join(req.InstanceDir, "partial.txt"), partial)
+		return errors.New("launch boom")
 	}
-	dispatchLaunch = func(context.Context, launchRequest) error { return errors.New("launch boom") }
 
 	stdout, stderr, err := runDispatchCmd(t, "do a thing")
 	if err == nil {
@@ -157,44 +163,63 @@ func TestWatchDiscardRule_KeepsAReviewInstanceAndDeletesItsRecord(t *testing.T) 
 }
 
 func TestWatchRollbackRule_AFailureAfterTheLaunchKeepsTheInstanceAndRecordsTheHead(t *testing.T) {
-	root, _ := setupWatchCharEnv(t)
-	fakes := installWatchCharFakes(t)
-	destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
-	claudeListingOnPath(t)
-	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error {
-		fakePRClone(t, checkoutDir)
-		return nil
-	}
 	const written = "written by the review agent before the stage failed: 7f3c\n"
-	dispatchLaunch = func(_ context.Context, req launchRequest) error {
-		writeTestFile(t, filepath.Join(req.InstanceDir, "agent-notes.txt"), written)
-		return nil
-	}
-	saveCalls := 0
-	prevSave := saveStagedRecordFunc
-	saveStagedRecordFunc = func(string, watch.StagedRecord) error {
-		saveCalls++
-		return errors.New("disk full")
-	}
-	t.Cleanup(func() { saveStagedRecordFunc = prevSave })
-	client := newPullHeadServer(t)
-	cmd, stdout, stderr := newWatchCharCmd()
+	// stage runs the failed stage in a workspace of its own, and returns the
+	// workspace, the instance and everything the stage printed.
+	stage := func() (root, inst, out string) {
+		root, _ = setupWatchCharEnv(t)
+		fakes := installWatchCharFakes(t)
+		destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
+		claudeListingOnPath(t)
+		fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error {
+			fakePRClone(t, checkoutDir)
+			return nil
+		}
+		dispatchLaunch = func(_ context.Context, req launchRequest) error {
+			writeTestFile(t, filepath.Join(req.InstanceDir, "agent-notes.txt"), written)
+			return nil
+		}
+		saveCalls := 0
+		prevSave := saveStagedRecordFunc
+		saveStagedRecordFunc = func(string, watch.StagedRecord) error {
+			saveCalls++
+			return errors.New("disk full")
+		}
+		t.Cleanup(func() { saveStagedRecordFunc = prevSave })
+		client := newPullHeadServer(t)
+		cmd, stdout, stderr := newWatchCharCmd()
 
-	err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{})
-	if saveCalls == 0 {
-		t.Fatalf("stageReview didn't save its staged record through saveStagedRecordFunc (err %v)", err)
+		err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{})
+		if saveCalls == 0 {
+			t.Fatalf("stageReview didn't save its staged record through saveStagedRecordFunc (err %v)", err)
+		}
+		if err == nil {
+			t.Fatal("stageReview succeeded, want the save error")
+		}
+		return root, fakes.provisioned.path, stdout.String() + stderr.String() + err.Error()
 	}
-	if err == nil {
-		t.Fatal("stageReview succeeded, want the save error")
+	root, inst, out := stage()
+	// A host's git killed by a signal keeps the instance for the wrong
+	// reason: run the stage once more, and skip only when git crashes the
+	// same way again, so a real change in what keeps it still fails.
+	if crash := keptByAGitCrash(out); crash != "" {
+		t.Logf("the removal rule's git was killed by a signal; running the stage once more: %s", crash)
+		root, inst, out = stage()
+		if crash := keptByAGitCrash(out); crash != "" {
+			t.Skipf("the removal rule's git was killed by a signal twice, so this host can't run the check (issue 1166): %s", crash)
+		}
 	}
-	inst := fakes.provisioned.path
 	assertFileUnchanged(t, filepath.Join(inst, "agent-notes.txt"), written)
 	assertInstanceListed(t, root, inst)
-	out := stdout.String() + stderr.String() + err.Error()
-	for _, want := range []string{"repository", watch.DefaultCloneRelDir} {
+	// The agent's notes keep the instance. pr-clone holds only the head the
+	// review-head record names, so it isn't what keeps it.
+	for _, want := range []string{"outside check", "agent-notes.txt"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rollback output does not name %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, watch.DefaultCloneRelDir) {
+		t.Errorf("rollback output names %s, which holds only the recorded PR head:\n%s", watch.DefaultCloneRelDir, out)
 	}
 	handled, herr := watch.LoadHandledSet(root)
 	if herr != nil {
@@ -205,7 +230,11 @@ func TestWatchRollbackRule_AFailureAfterTheLaunchKeepsTheInstanceAndRecordsTheHe
 	}
 }
 
-func TestWatchRollbackRule_ALaunchFailureKeepsTheInstanceAndSaysTheHeadWontBeStagedAgain(t *testing.T) {
+// A failed launch produced no session, so the head stays unrecorded for a
+// later pass to retry (issue 927), and the rule leaves out the pull-request
+// clone, as niwa destroy does: with nothing else in the instance, it is
+// removed (issue 980).
+func TestWatchRollbackRule_ALaunchFailureRemovesAPRCloneOnlyInstanceAndLeavesTheHeadUnrecorded(t *testing.T) {
 	root, _ := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
 	destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
@@ -223,22 +252,21 @@ func TestWatchRollbackRule_ALaunchFailureKeepsTheInstanceAndSaysTheHeadWontBeSta
 		t.Fatal("stageReview succeeded, want the launch error")
 	}
 	inst := fakes.provisioned.path
-	if _, serr := os.Stat(filepath.Join(inst, watch.DefaultCloneRelDir, ".git")); serr != nil {
-		t.Fatalf("pr-clone is gone after the rollback (%v); the rule keeps a pr-clone holding a commit no remote holds", serr)
-	}
-	assertInstanceListed(t, root, inst)
+	assertInstanceGone(t, inst)
 	out := stdout.String() + stderr.String() + err.Error()
-	for _, want := range []string{"repository", watch.DefaultCloneRelDir, "won't be staged again"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("rollback output does not say %q:\n%s", want, out)
-		}
+	if strings.Contains(out, "niwa: kept "+filepath.Base(inst)) {
+		t.Errorf("rollback output names the instance as kept:\n%s", out)
 	}
+	if strings.Contains(out, "won't be staged again") {
+		t.Errorf("rollback output says the head won't be staged again:\n%s", out)
+	}
+	assertRefusedLaunchKept(t, err, watchCharHeadSHA, "")
 	handled, herr := watch.LoadHandledSet(root)
 	if herr != nil {
 		t.Fatal(herr)
 	}
-	if got := handled[watch.HandledIdentity(watchCharPR.Owner, watchCharPR.Repo, watchCharPR.Number)]; got != watchCharHeadSHA {
-		t.Errorf("handled set records %q for the PR, want its head %s", got, watchCharHeadSHA)
+	if got := handled[watch.HandledIdentity(watchCharPR.Owner, watchCharPR.Repo, watchCharPR.Number)]; got != "" {
+		t.Errorf("handled set records %q for the PR, want nothing so a later pass retries it", got)
 	}
 }
 
@@ -261,5 +289,35 @@ func TestWatchRollbackRule_AFetchThatFailsBeforeWritingLeavesNothing(t *testing.
 	}
 	if got, ok := handled[watch.HandledIdentity(watchCharPR.Owner, watchCharPR.Repo, watchCharPR.Number)]; ok {
 		t.Errorf("handled set records %q for the PR after a fetch that wrote nothing; the next pass must stage it again", got)
+	}
+}
+
+// keptByAGitCrash returns the kept line in out whose reason is a git
+// process killed by a signal, or "" when there is none. The rule keeps an
+// instance whose commits git couldn't read, which is right, but a host's git
+// that crashes (pack-objects died by SIGSEGV once on a macOS runner, issue
+// 1166) says nothing about the code under test.
+func keptByAGitCrash(out string) string {
+	return gitCrashRe.FindString(out)
+}
+
+var gitCrashRe = regexp.MustCompile(`(?m)^niwa: kept .*: signal: [a-z ]+$`)
+
+func TestKeptByAGitCrash(t *testing.T) {
+	crash := "niwa: kept test-ws+watch_acme_widget_7-554c41ec: repository check: pr-clone: the clone's commits could not be read into the rule's store: packing the unit's commits: signal: segmentation fault"
+	for _, tc := range []struct {
+		out, want string
+	}{
+		{crash + "\nniwa watch: kept the failed stage's instance\ndisk full", crash},
+		{"niwa: kept x: repository check: pr-clone: indexing the unit's commits: signal: killed\n", "niwa: kept x: repository check: pr-clone: indexing the unit's commits: signal: killed"},
+		{"niwa: kept x: outside check: agent-notes.txt\n", ""},
+		{"niwa: kept x: repository check: pr-clone: commit 0123 is on no remote\n", ""},
+		// A signal named outside a kept line is someone else's.
+		{"disk full: signal: killed\n", ""},
+		{"", ""},
+	} {
+		if got := keptByAGitCrash(tc.out); got != tc.want {
+			t.Errorf("keptByAGitCrash(%q) = %q, want %q", tc.out, got, tc.want)
+		}
 	}
 }

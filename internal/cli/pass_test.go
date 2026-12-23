@@ -77,7 +77,14 @@ func newPassFixture(t *testing.T) passFixture {
 	reapStderr = &stderr
 	t.Cleanup(func() { reapStderr = prevStderr })
 
-	return passFixture{root: root, jobsDir: t.TempDir(), inst: inst, clone: clone, stderr: &stderr, destroyed: stubDestroyAll(t)}
+	jobsDir := emptyJobsRoot(t)
+	// A test that sets HOME to the jobs directory's parent reads the default
+	// jobs root under it, which holds no entry: every session reads as
+	// deleted. Without it, every session reads as unreadable (#1409).
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(jobsDir), ".claude", "jobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return passFixture{root: root, jobsDir: jobsDir, inst: inst, clone: clone, stderr: &stderr, destroyed: stubDestroyAll(t)}
 }
 
 func (f passFixture) commitUnpushed(t *testing.T, branch string) {
@@ -199,8 +206,8 @@ func TestOnReap_GetsNoTimePastThePassDeadline(t *testing.T) {
 	var out bytes.Buffer
 	step := newOnReapStep(root, &out)
 	step.deadline = time.Now().Add(-time.Second)
-	if step.run(removedSession{SessionID: passSessionID, ReapKey: "k1"}) {
-		t.Fatal("the on-reap step ran past the pass deadline")
+	if step.run(removedSession{SessionID: passSessionID, ReapKey: "k1"}) != onReapNotStarted {
+		t.Fatal("the on-reap step did not report a run it never started past the pass deadline")
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the on-reap command ran past the pass deadline")
@@ -225,6 +232,9 @@ func TestPass_WatchStageReapKeepsTheUnitAndStillStages(t *testing.T) {
 
 	// The reap before staging reads the default jobs directory under HOME,
 	// which holds no entry for the unit's session, so it reads as deleted.
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "jobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := stageReview(cmd, f.root, f.root, "", client, watchCharPR, reviewPlan{}); err != nil {
 		t.Fatalf("stageReview after the reap: %v", err)
 	}
@@ -382,10 +392,12 @@ func TestPassVerdictOnlyRemovesNothing(t *testing.T) {
 			t.Errorf("mapping %s is gone: %v", id, err)
 		}
 	}
-	for _, m := range []string{"on-reap", "gate"} {
-		if _, err := os.Stat(filepath.Join(markers, m)); err == nil {
-			t.Errorf("the %s command ran in a verdict-only pass", m)
-		}
+	// The question asks the pre-removal command, never the on-reap one.
+	if _, err := os.Stat(filepath.Join(markers, "on-reap")); err == nil {
+		t.Errorf("the on-reap command ran in a verdict-only pass")
+	}
+	if _, err := os.Stat(filepath.Join(markers, "gate")); err != nil {
+		t.Errorf("the pre-removal command was never asked: %v", err)
 	}
 	if len(res.Verdicts) != 2 || len(res.Kept) != 0 {
 		t.Fatalf("verdicts %+v, kept %+v; want two verdicts and no kept line", res.Verdicts, res.Kept)
@@ -434,30 +446,33 @@ func TestPassVerdictOnlyMarksUnitsPastTheDeadlineNotReached(t *testing.T) {
 	}
 	var out bytes.Buffer
 	printVerdictsText(&out, res.Verdicts)
-	if strings.Count(out.String(), ": not reached\n") != 2 {
-		t.Errorf("text %q; want both units printed as not reached", out.String())
+	if strings.Count(out.String(), ": not reached: the pass's time ran out before its turn\n") != 2 {
+		t.Errorf("text %q; want both units printed as not reached, naming the pass's deadline", out.String())
 	}
 }
 
-func TestPassVerdictOnlyMarksAUnitWhoseLockIsHeldNotReached(t *testing.T) {
+func TestPassVerdictOnlyReadsAHeldLockAsACheckThatCouldNotRun(t *testing.T) {
 	f := newPassFixture(t)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) {
-		return nil, workspace.ErrLockHeld
+	t.Setenv("HOME", t.TempDir())
+	release, err := takeInstanceLock(f.inst, "other")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	defer release()
 
 	res := runVerdictPass(t, f, "")
-	if len(res.Verdicts) != 1 || res.Verdicts[0].Reached {
-		t.Fatalf("verdicts %+v; want the unit listed, not reached", res.Verdicts)
+	if len(res.Verdicts) != 1 || !res.Verdicts[0].Reached || res.Verdicts[0].Verdict.Kind != removal.Keep {
+		t.Fatalf("verdicts %+v; want the unit listed and kept", res.Verdicts)
 	}
-	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: another niwa command") {
-		t.Errorf("output %q; want the held lock named", f.stderr.String())
+	checks := res.Verdicts[0].Verdict.Checks
+	if len(checks) != 1 || checks[0].Name != removal.CheckLock || checks[0].Held() {
+		t.Fatalf("checks %s; want one could-not-check lock item", describeItems(checks))
 	}
 }
 
-func TestPassVerdictOnlyTakesTheLockAsAVerdictOnlyReap(t *testing.T) {
+func TestPassVerdictOnlyNeverTakesTheLock(t *testing.T) {
 	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
 	var holders []string
 	prev := tryInstanceLockFunc
 	tryInstanceLockFunc = func(_ string, holder string) (func(), error) {
@@ -467,8 +482,8 @@ func TestPassVerdictOnlyTakesTheLockAsAVerdictOnlyReap(t *testing.T) {
 	t.Cleanup(func() { tryInstanceLockFunc = prev })
 
 	runVerdictPass(t, f, "")
-	if len(holders) != 1 || !strings.HasPrefix(holders[0], "niwa reap --verdict-only (pid ") {
-		t.Fatalf("lock holders %q; want one verdict-only reap", holders)
+	if len(holders) != 0 {
+		t.Fatalf("lock holders %q; the question reads the lock and never takes it", holders)
 	}
 }
 
@@ -489,13 +504,15 @@ func TestPassVerdictOnlyPrintsTheLivenessKeep(t *testing.T) {
 		live.Verdict.Checks[0].Name != removal.CheckLiveness || live.Verdict.Checks[1].Name != removal.CheckRepository {
 		t.Errorf("live unit %+v; want kept on liveness with the repository check still listed", live)
 	}
+	// An instance no session is mapped to is judged as an unforced destroy
+	// judges it: the missing mapping alone keeps nothing.
 	dev := verdictByName(t, res.Verdicts, "test-ws-dev")
-	if first, _ := dev.Verdict.First(); !dev.Reached || first.Name != removal.CheckLiveness || !strings.Contains(first.Evidence, "no session mapping") {
-		t.Errorf("unmapped instance %+v; want kept on liveness, naming the missing mapping", dev)
+	if !dev.Reached || dev.Verdict.Kind != removal.Reap || len(dev.Verdict.Checks) != 0 {
+		t.Errorf("unmapped instance %+v; want removed, as destroy has it", dev)
 	}
 	nonEphemeral := verdictByName(t, res.Verdicts, "test-ws-other")
-	if first, _ := nonEphemeral.Verdict.First(); first.Name != removal.CheckLiveness || !strings.Contains(first.Evidence, "ephemeral") {
-		t.Errorf("non-ephemeral instance %+v; want kept on liveness", nonEphemeral)
+	if !nonEphemeral.Reached || nonEphemeral.Verdict.Kind != removal.Reap || len(nonEphemeral.Verdict.Checks) != 0 {
+		t.Errorf("non-ephemeral instance %+v; want removed, as destroy has it (its session isn't running)", nonEphemeral)
 	}
 	if len(*f.destroyed) != 0 {
 		t.Errorf("destroyed %v", *f.destroyed)
@@ -559,8 +576,8 @@ func TestPassVerdictOnlySkipsStoredMappingsLaunchRecordsAndBackstop(t *testing.T
 	if !launchRecordKept(t, f.root, rec) {
 		t.Error("the launch record was swept")
 	}
-	if v := verdictByName(t, res.Verdicts, dispInstOld); v.Verdict.Kind != removal.Keep {
-		t.Errorf("the orphan's verdict %+v; want kept on liveness", v)
+	if v := verdictByName(t, res.Verdicts, dispInstOld); v.Verdict.Kind != removal.Reap {
+		t.Errorf("the orphan's verdict %+v; want removed, as unforced destroy has it", v)
 	}
 
 	// The same workspace under an acting pass does all three, so the
@@ -620,11 +637,11 @@ func TestPass_KeptLineCarriesNoCredentialHelperUserinfo(t *testing.T) {
 
 func TestPass_ReclaimedAndReapingWarningLinesAreScrubbed(t *testing.T) {
 	f := newPassFixture(t)
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(*workspace.DestroyPlan, string) error {
+	prev := removeInstanceFunc
+	removeInstanceFunc = func(*workspace.DestroyPlan, string) error {
 		return errors.New("rm failed for https://user:hunter2@example.com/x \x1b[31m")
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { removeInstanceFunc = prev })
 	var err error
 	stderr := captureOSStderr(t, func() {
 		_, err = runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
@@ -632,10 +649,10 @@ func TestPass_ReclaimedAndReapingWarningLinesAreScrubbed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A removal that fails keeps the unit with a kept line; the instance is
+	// A removal that fails keeps the unit as could-not-check; the instance is
 	// renamed back under its own name.
 	kept := f.stderr.String()
-	if !strings.Contains(kept, "niwa: kept test-ws-pass: removing it failed: ") || strings.Contains(kept+stderr, "hunter2") || strings.Contains(kept+stderr, "\x1b") {
+	if !strings.Contains(kept, "niwa: kept test-ws-pass: could not check: removing it failed: ") || strings.Contains(kept+stderr, "hunter2") || strings.Contains(kept+stderr, "\x1b") {
 		t.Fatalf("kept line %q (stderr %q); want it printed with the userinfo and escape gone", kept, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
@@ -776,6 +793,7 @@ func TestReapVerdictOnlySkipsTheWorktreeSweep(t *testing.T) {
 	defer resetSessionCreateFlags(t)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "24h")
 	scratchJobsDir(t)
+	liveCreateFlowOrigin(t, f)
 	st := createHookWorktreeFor(t, f, "idle", otherSessionID, idleTranscript(t, 48*time.Hour))
 	backdate(t, f, st, 48*time.Hour)
 
@@ -810,7 +828,7 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		reportInstanceLockKept(&out, "/ws/test-ws-held", err)
-		want := "niwa: kept " + sanitizeRemovalGateText("test-ws-held", 80) + ": " + instanceLockReason(err) + "\n"
+		want := "niwa: kept " + sanitizeRemovalGateText("test-ws-held", 80) + ": could not check: " + instanceLockReason(err) + "\n"
 		if out.String() != want {
 			t.Errorf("kept line %q, want %q", out.String(), want)
 		}
@@ -824,7 +842,7 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 	if leaks := scrubLeaks(line, "abc123", "hunter2", token, "u:pa55", "\x1b", "title"); len(leaks) > 0 {
 		t.Fatalf("kept line %q carries %q", line, leaks)
 	}
-	if !strings.HasPrefix(line, "niwa: kept test-ws-token=[redacted]: another niwa command is acting on it") ||
+	if !strings.HasPrefix(line, "niwa: kept test-ws-token=[redacted]: could not check: another niwa command is acting on it") ||
 		!strings.Contains(line, "niwa retask (pid 4242)") || !strings.HasSuffix(line, "\n") || strings.Count(line, "\n") != 1 {
 		t.Fatalf("kept line %q; want the name and the holder kept around what was scrubbed", line)
 	}
@@ -845,7 +863,7 @@ func TestSettleStoredMappingScrubsTheChangedRecordLine(t *testing.T) {
 	if leaks := scrubLeaks(out, "abc123", "\x1b"); len(leaks) > 0 {
 		t.Fatalf("output %q carries %q", out, leaks)
 	}
-	if !strings.Contains(out, "niwa: kept test-ws-token=[redacted]: its session record changed") {
+	if !strings.Contains(out, "niwa: kept test-ws-token=[redacted]: held: its session record changed") {
 		t.Fatalf("output %q; want the changed-record line with the name scrubbed", out)
 	}
 }
@@ -881,8 +899,8 @@ func TestReapVerdictOnlyExitsNonZeroOnInvalidSettings(t *testing.T) {
 
 			out, _, err := runReapCommand(t, f.root, args...)
 			var exit *sessionattach.ExitCodeError
-			if !errors.As(err, &exit) || exit.Code == 0 {
-				t.Fatalf("error %v; want a non-zero exit", err)
+			if !errors.As(err, &exit) || exit.Code != reapVerdictsNoDocumentExit {
+				t.Fatalf("error %v; want exit %d", err, reapVerdictsNoDocumentExit)
 			}
 			if exit.Msg != "" {
 				t.Errorf("exit message %q; want none, the removed-nothing line says why", exit.Msg)

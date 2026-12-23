@@ -25,8 +25,10 @@ import (
 // short ids on the pass line, and every pass can still be rebuilt.
 
 const (
-	kindPass    = "pass"
-	kindSession = "session"
+	kindPass       = "pass"
+	kindSession    = "session"
+	kindDecision   = "decision"
+	kindUnfinished = "unfinished-act"
 
 	// shortIDLen is how much of a session id the pass line keeps for a
 	// session whose reading didn't change.
@@ -57,15 +59,28 @@ type PassLine struct {
 	Final      bool           `json:"final,omitempty"`
 }
 
+// UnfinishedActLine is written by a watcher told to stop (SIGTERM, a replacement)
+// that waited Waited for an act it was in the middle of and stopped it
+// unfinished once ActDrain ran out. Session names the act's session. A
+// reader that doesn't know the kind skips it.
+type UnfinishedActLine struct {
+	T       time.Time `json:"t"`
+	Kind    string    `json:"kind"`
+	PID     int       `json:"pid"`
+	Session string    `json:"session"`
+	Class   Class     `json:"class,omitempty"`
+	Waited  string    `json:"waited"`
+}
+
 // SessionLine is one session's reading, written when its class, reason or
 // sources changed since its last line. State and Would are the class's row
 // of the class table (classes.go), written out so a reader of the record
 // needs no table: State is the koto-derived state, "unknown" for can't tell.
 //
-// The watcher records only sessions niwa dispatched, so every line it writes
-// has Watched true. A line an older watcher wrote for a session niwa didn't
-// dispatch has it false and names no workspace or instance; it still decodes,
-// and the summary passes over it. WaitingOnPerson is the waiting-on-a-person
+// A session niwa dispatched has Watched true. On a host with an alert route
+// the watcher also reads every other live session the listing shows; its
+// line has Watched false and empty workspace and instance, and the summary
+// passes over it (as it does an older watcher's line of that shape). WaitingOnPerson is the waiting-on-a-person
 // rule at that pass, so a reader that wants every session waiting on a person
 // selects kind == "session" and waiting_on_person, with no class table. A
 // line written before either field existed is a dispatched session's, and
@@ -83,6 +98,69 @@ type SessionLine struct {
 	State           string    `json:"state"`
 	Reason          string    `json:"reason"`
 	Would           Would     `json:"would"`
+}
+
+// DecisionLine is the observer's decision about one session standing on a
+// dialog (decide.go), written by every pass that decides for it, before the
+// pass line. Class is the dialog's class, Attempts the session's attempt
+// count after the decision, and Outcome, for an act, retask's state word. A
+// disarmed line is about the host rather than a session: it has no Session
+// or Class, and Condition names the condition that turned acting off. A
+// reader that doesn't know the kind skips it, so the summary's counts and the
+// session lines' change-only writing are unchanged by it. Session is the
+// session's id, which the runner wrote; like every record value it is shown,
+// never acted on.
+type DecisionLine struct {
+	T        time.Time      `json:"t"`
+	Kind     string         `json:"kind"`
+	Session  string         `json:"session,omitempty"`
+	Class    Class          `json:"class,omitempty"`
+	Decision Decision       `json:"decision"`
+	Reason   DecisionReason `json:"reason"`
+	// Would is the would-have action the line settles on. Only a line about
+	// a permission prompt's owner (prompt-owned, prompt-owner-unreadable)
+	// carries it, as leave-alone; it is additive, so a reader that doesn't
+	// know it reads the line as before.
+	Would     Would  `json:"would,omitempty"`
+	Attempts  int    `json:"attempts"`
+	Outcome   string `json:"outcome,omitempty"`
+	Condition string `json:"condition,omitempty"`
+	// Actor names the watcher that took an act and who armed the host. Only
+	// the line of an act's outcome carries it.
+	Actor *Actor `json:"actor,omitempty"`
+	// Question and Command name the workspace answer that decided the line
+	// (answers.go), and Detail quotes why: a command's reason, the last line
+	// of a failure's stderr, or what couldn't be read. Answers lists every
+	// answer word the decision consulted, as question=word pairs. A line no
+	// command took part in carries none of them.
+	Question string   `json:"question,omitempty"`
+	Command  string   `json:"command,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Answers  []string `json:"answers,omitempty"`
+	// Basis and Holder are the optional fields of the answer the
+	// workspace's mode command gave (ModeAnswer): why it answered so, and
+	// who holds the session. Both are additive.
+	Basis  string `json:"basis,omitempty"`
+	Holder string `json:"holder,omitempty"`
+	// ModeSource is where the mode came from, only where the workspace's
+	// mode command has final_say: workspace when its answer decided, niwa
+	// when niwa's own record did. Additive.
+	ModeSource string `json:"mode_source,omitempty"`
+	// Case is the dialog's case by the workspace's needs read (NeedsCase),
+	// only where the workspace configures one and the read was made: never
+	// on a line for a session that read interactive. Additive.
+	Case NeedsCase `json:"case,omitempty"`
+	// Parent, Message, Identities, Owners and Ancestor belong to an idle
+	// worker's line (orphan.go): the parent niwa's lineage names, the name
+	// of the message a would-send would carry, the questions the workspace's
+	// question-owner command named, the sessions it said own them, and the
+	// session above the parent that kept the worker waiting. All are
+	// additive, so a reader that doesn't know them reads the line as before.
+	Parent     string   `json:"parent,omitempty"`
+	Message    string   `json:"message,omitempty"`
+	Identities []string `json:"identities,omitempty"`
+	Owners     []string `json:"owners,omitempty"`
+	Ancestor   string   `json:"ancestor,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.
@@ -154,13 +232,15 @@ func appendPrivate(recordDir, path string, data []byte) error {
 	return nil
 }
 
-// recordLine is one valid line of the record: a pass line or a session line.
+// recordLine is one valid line of the record: a pass line, a session line or
+// a decision line.
 // day is the day file it was read from: a pass writes all its lines to one day
 // file, so a session line never belongs to a pass in another file.
 type recordLine struct {
-	pass    *PassLine
-	session *SessionLine
-	day     string
+	pass     *PassLine
+	session  *SessionLine
+	decision *DecisionLine
+	day      string
 }
 
 // readRecord reads every valid line of every day file under recordDir, day
@@ -268,8 +348,8 @@ func readBoundedLine(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
-// parseRecordLine decodes one line and keeps it only when it is a pass line
-// or a session line with the fields a rebuild needs.
+// parseRecordLine decodes one line and keeps it only when it is a pass line,
+// a session line or a decision line with the fields a rebuild needs.
 func parseRecordLine(raw []byte) (recordLine, bool) {
 	var head struct {
 		Kind string `json:"kind"`
@@ -290,6 +370,16 @@ func parseRecordLine(raw []byte) (recordLine, bool) {
 			return recordLine{}, false
 		}
 		return recordLine{session: &s}, true
+	case kindDecision:
+		var d DecisionLine
+		if err := json.Unmarshal(raw, &d); err != nil || d.T.IsZero() || d.Decision == "" {
+			return recordLine{}, false
+		}
+		// Only a disarmed line, which is about the host, has no session.
+		if hostLine := d.Session == "" && d.Reason == WhyDisarmed; !hostLine && !runner.BareName(d.Session) {
+			return recordLine{}, false
+		}
+		return recordLine{decision: &d}, true
 	}
 	return recordLine{}, false
 }

@@ -32,7 +32,7 @@ func lastReading(t *testing.T, home, session string) map[string]any {
 	t.Helper()
 	var last map[string]any
 	for _, l := range recordLines(t, home) {
-		if l["session"] == session {
+		if l["kind"] == kindSession && l["session"] == session {
 			last = l
 		}
 	}

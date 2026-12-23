@@ -249,16 +249,30 @@ loudly rather than falling back, so keep a single niwa on `PATH`.
 ### When a delegated create fails
 
 Creating the worktree and installing content into it are two steps, and the
-second one can fail — a missing secret, an unreadable config source. When it
-does, niwa reconciles rather than leaving the half-built worktree behind: it
-runs the same guarded teardown described below, so a failed create leaves no
-worktree and no `active` session claiming one. The agent's tool call fails with
-an error naming both the original cause and what was cleaned up.
+second one can fail: a missing secret, an unreadable config source, a
+[worktree hook](#worktree-hooks) script that exits non-zero. When it does, niwa
+asks the same question a removal asks (see
+[What keeps a worktree](#what-keeps-a-worktree)) before it rolls anything back,
+and the agent's tool call fails with an error naming the original cause and one
+of two endings:
 
-The one exception is a worktree that already holds uncommitted work, which can
-only happen when one of your own [worktree hooks](#worktree-hooks) touched
-tracked files before a later step failed. That worktree is retained and logged,
-exactly as a dirty teardown is.
+- `(the worktree was kept: <reason>)`: the worktree, its branch and its session
+  record stay, and the same reason is printed as a `niwa: kept` line on stderr.
+- `(the partially created worktree was rolled back)`: the directory and the
+  branch are removed and the record is ended.
+
+A failed setup keeps what its steps wrote. niwa fingerprints the worktree's files
+when its own installation finishes, before the first of your worktree hook
+scripts runs. If any file appeared, disappeared or changed since, whatever
+`ignored_files` says, the worktree is kept and the reason names the first changed
+path, as `setup output: out/result.txt`. A worktree only niwa touched is removed:
+that covers a failure inside niwa's own installation and a script that failed
+having changed nothing. A niwa file git doesn't ignore yet still keeps it,
+through the guard that refuses a worktree `git status` reports as dirty.
+
+If niwa can't read the worktree's files to compare them, can't read the
+workspace configuration, or the removal rule keeps the worktree for any other
+reason, the worktree is kept too.
 
 Note that `niwa worktree create` behaves differently on the same failure: it
 retains the worktree and tells you to re-sync it with `niwa worktree apply <id>`.
@@ -268,21 +282,46 @@ won't come back to it.
 
 ### Teardown: clean vs. dirty
 
-When an agent finishes and its worktree teardown fires:
+When an agent finishes and its worktree teardown fires, niwa asks the removal
+rule about that one worktree (see [What keeps a worktree](#what-keeps-a-worktree)):
 
-- A **clean** worktree (no uncommitted work) is destroyed and removed, the same
-  as a guarded `niwa worktree destroy`.
-- A worktree with **uncommitted changes** is retained, not deleted. niwa logs a
-  notice naming the session and leaves the work for you. Reclaim it once you've
-  reviewed it:
+- A worktree the rule lets go (no uncommitted work, nothing of its own to lose)
+  is destroyed and removed, the same as a guarded `niwa worktree destroy`.
+- A worktree the rule keeps stays on disk with its record active. niwa prints a
+  `niwa: kept` line naming it and leaves the work for you.
+- A worktree with **uncommitted changes** that the rule let through is still
+  retained by the dirty guard, with a notice naming the session. Reclaim it once
+  you've reviewed it:
 
   ```bash
   niwa worktree destroy <id> --force
   ```
 
   The session record persists, so the worktree still shows up in
-  `niwa worktree list` — it's a surfaced orphan you can act on, never a silent
+  `niwa worktree list`: it's a surfaced orphan you can act on, never a silent
   delete.
+
+A teardown hook never fails: a kept worktree exits 0, and so does one whose
+session record can't be read. In that case the hook prints a warning naming the
+read error, runs no git command, and leaves the worktree, its branch and the
+record as they were. A record that is already ended is a silent no-op.
+
+A worktree whose directory is confirmed gone (the directory is checked and the
+operating system answers that it doesn't exist) has nothing left to judge. Both
+`niwa worktree destroy` and the session-end hooks end its record without a git
+call and without `--force`, and leave its branch and refs alone. For destroy
+that prints the usual `session: destroyed` line. A directory that can't be read
+for any other reason, such as a permission error or an unmounted path, keeps the
+record active and prints a kept line naming the error.
+
+Before either, the teardown releases the leaving agent's attach lock, but only
+when the session record's worktree path is absolute, lies under the instance's
+`.niwa/worktrees/`, and reaches `.niwa/attach.state` with no symbolic link
+below the instance root. A record that fails keeps every lock in place and
+prints `niwa: warning: not releasing attach lock for session <id>: <reason>`.
+The teardown's usual checks still run after it: a record outside the instance
+is refused, and a worktree whose lock is still held is kept. Check what the
+record names, then clean up with `niwa worktree destroy <id>`.
 
 ### Agent-tool subagents
 
@@ -293,7 +332,10 @@ worktree is. So `niwa apply` also writes a `SubagentStop` hook running the same
 there when the subagent finishes. It only ever touches the worktree its own
 `WorktreeCreate` hook made for that subagent: Claude Code names an Agent-tool
 worktree `agent-<agent id>`, and `SubagentStop` carries the same id. A subagent
-without isolation, whose directory is its parent's, matches nothing.
+without isolation, whose directory is its parent's, matches nothing. The hook
+has 90 seconds, enough for the worktree's verdict and the branch proof (30
+seconds each at most) and the git calls around them. Settings written by an
+older niwa give it 60 until the next `niwa apply` rewrites them.
 
 That teardown is stricter than the clean check above. The worktree is removed
 only when it holds nothing beyond what it was created with:
@@ -322,7 +364,10 @@ dispatch` and `niwa watch`, is the backstop for a subagent that ended without a
 entered a hook-made worktree and never left. It removes an unchanged hook-made
 worktree once the Claude Code session that asked for it has ended, and never
 while the worktree is younger than the reap idle grace (`NIWA_REAP_IDLE_GRACE`,
-a day by default).
+a day by default). A day is also the floor: a shorter value is raised to
+`24h`, and niwa prints
+`niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`
+once on stderr.
 
 How it tells the session has ended depends on what the hook saw. When the
 session had a Claude Code job entry (a background worker, listed in the Agent
@@ -344,6 +389,55 @@ with `NIWA_REMOVE_STEP=worktree-sweep`, and a refusal keeps the worktree for
 that reap. Worktrees from `niwa worktree create`, hook-made ones recorded
 before the hook marked them, and those in an instance created with
 `--no-worktree-delegation` are never removed this way.
+
+### What keeps a worktree
+
+Every removal of a worktree niwa made asks the workspace's removal rule before
+anything is deleted: `niwa worktree destroy` in every target form (without
+`--force`), the `WorktreeRemove` and `SubagentStop` hooks, and the rollback of a
+failed create. The rule judges only the worktree being removed. A sibling
+worktree's files, the shared clone's other branches and the instance's own files
+never keep it. A worktree is kept when it holds:
+
+- an uncommitted change or an untracked file;
+- an ignored file niwa didn't install, when the workspace sets
+  `[session.removal] ignored_files = "unique"` (the default lets ignored files
+  go), or any file niwa installed and you have since edited;
+- a HEAD detached at a commit that no local branch, tag or remote-tracking ref
+  reaches and that the clone's remote can't vouch for. niwa makes no network call
+  for it when the clone's remote URL isn't the workspace's clone URL: an edited
+  remote keeps the worktree;
+- a stash entry made from its session branch, or from a detached HEAD.
+
+Commits on the session branch don't keep the worktree, since removal leaves the
+branch in place.
+
+The rule also keeps whenever it can't reach a verdict: the workspace
+configuration is unreadable, its removal settings are invalid, git fails for the
+worktree's repository, a file can't be read, or the verdict takes longer than 30
+seconds. Anything undecidable keeps.
+
+Each keep prints one line on stderr:
+
+```text
+niwa: kept .niwa/worktrees/myrepo-ab12cd34: repository check: <evidence>
+```
+
+The worktree is named by its path below the instance, and the evidence says what
+the rule saw: a path, a ref, a git error. A keep that comes from the rule's own
+checks, including a failed git call, has the `repository check:` form. Only a
+workspace root that can't be found, an unreadable configuration, invalid removal
+settings and a timeout print the shorter `niwa: kept <worktree>: <reason>` form,
+for example `niwa: kept .niwa/worktrees/myrepo-ab12cd34: the workspace
+configuration can't be read: <error>`. File names come from whatever wrote them,
+so niwa removes terminal control characters and credentials from the line and
+cuts it to a bounded length.
+
+`niwa worktree destroy` exits 1 when it keeps a worktree, with the record still
+active, and goes on to remove the other worktrees it was asked about. The hooks
+print the same line and exit 0. `--force` skips the rule and removes. Read the
+kept line, then either deal with what it names or reclaim the worktree with
+`niwa worktree destroy <id> --force`.
 
 ### Fallback on an older harness
 
@@ -552,9 +646,10 @@ worktree is removed, one with uncommitted work is kept and logged (see
 Two routes look reasonable from a root and don't work there. A worktree built
 with `git worktree add` isn't one niwa tracks, and entering it with
 `EnterWorktree(path: ...)` raises Claude Code's relocation prompt, which no
-permission rule can approve ahead of time outside bypass mode. The guard is a
-`PreToolUse` hook that refuses both at the call, before anything happens, and
-tells the agent the form that works:
+permission rule can approve ahead of time outside bypass mode. A fresh clone of
+one of the instance's repos gets the same untracked second checkout by another
+command. The guard is a `PreToolUse` hook that refuses all three at the call,
+before anything happens, and tells the agent the form that works:
 
 - **`git worktree add`.** A Bash command is refused when any simple command in
   it runs `git`, optionally followed by global options (`-C <dir>`,
@@ -568,15 +663,28 @@ tells the agent the form that works:
   under the instance's `.niwa/worktrees/`. Entering a niwa worktree that
   already exists by path is allowed. A path that doesn't exist is refused,
   since every allowed target exists.
+- **A clone of an instance repo.** A simple command running `git clone` (after
+  the same prefixes and global options, `-C` included) or `gh repo clone` is
+  refused when its source is one of the instance's repos, wherever the clone
+  would land. The source matches by directory: a local path or `file://` URL,
+  resolved from `cwd` (moved by a plain `cd` earlier in the line and by
+  `git -C`) through symlinks, that is a repo's clone, anything under it, or a
+  niwa worktree. It also matches by remote: a URL that names the same
+  repository as a `url` in a repo's `.git/config`, compared without scheme,
+  user, port, case, trailing slash or `.git`, so the https, ssh and scp-like
+  spellings all count. For `gh repo clone`, an `OWNER/REPO` or bare `REPO`
+  matches the end of a repo's remote. A clone of any other repository passes.
 
 Everything else passes: `EnterWorktree` with a `name` or with neither field,
 the other `git worktree` subcommands (`list`, `move`, `remove`, `lock`,
 `unlock`, `prune`, `repair`), and text that only mentions the words, like
 `grep "git worktree add"`. A refusal is a tool error the agent reads, not a
-permission prompt:
+permission prompt. It ends by telling the agent to report the refusal to
+whoever dispatched it rather than look for another route to the same
+checkout:
 
 ```text
-niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa.
+niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa. If that form doesn't fit what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout.
 ```
 
 At the workspace root, with no instance resolved, the same two forms are
@@ -594,18 +702,59 @@ doesn't inspect:
 - commands run through a wrapper such as `exec`, `command`, `time`, `nice` or
   `nohup`
 - a command line it can't tokenize, such as one with an unclosed quote
+- other ways to copy a repo's files out, such as `git archive` piped to `tar`
+  or `cp -r` of a clone
 
 Any of those goes through. For the `EnterWorktree` route, the `WorktreeCreate`
 hook is still what makes the worktree a niwa one.
 
 The guard runs on every Bash call in a root session, so it's built to stay out
 of the way. It only looks further at an `EnterWorktree` call or a Bash command
-containing the word `worktree`; everything else returns at once. Its decision
-starts no process and makes no network call. It has a 5-second timeout instead
+containing the word `worktree` or `clone`; everything else returns at once.
+For a command with `clone` it reads each repo's `.git/config` from disk. Its
+decision starts no process and makes no network call. It has a 5-second timeout instead
 of Claude Code's 600-second default, and it fails open: input it can't read or
 parse, an internal error, a timeout, or a niwa too old to have the subcommand
 all let the call proceed, with any error on stderr. It blocks only by exiting 2,
 which Claude Code honors in every permission mode.
+
+### Claude Code's own isolation checks
+
+Once a session has moved into a worktree, Claude Code itself restricts where
+it may run git. A refusal that starts like this comes from Claude Code, not
+from niwa, whose refusals start with `niwa:`:
+
+```text
+This session is isolated in the worktree <worktree>, but this command runs git outside it, in the shared checkout or another worktree (<other checkout>). Refusing to run it
+```
+
+Claude Code's docs describe the check under
+[How Claude Code enforces isolation](https://code.claude.com/docs/en/worktrees#how-claude-code-enforces-isolation)
+and the message under
+[Command blocked by the worktree isolation checks](https://code.claude.com/docs/en/errors.md#command-blocked-by-the-worktree-isolation-checks).
+It applies to reads such as `git show` and `git log` as well as writes, and
+has been seen refusing git in another repo of the same instance (#1174). No
+niwa setting turns it off. To read another repo from such a session:
+
+- use `gh`, which needs no checkout: `gh pr diff <n> --repo <owner>/<repo>`, or
+  `gh api -H "Accept: application/vnd.github.raw" "repos/<owner>/<repo>/contents/<path>?ref=<ref>"`
+  for one file. Run it as a command of its own, since a refused git command
+  refuses the whole call it's in;
+- or read it from a session that isn't isolated in a worktree, such as one at
+  the instance root.
+
+To work in another repo, leave the current worktree first, with `ExitWorktree`
+and the action `keep`; `remove` deletes the worktree. Then:
+
+- to edit files, call `EnterWorktree` with the name `<repo>/<slug>`. That makes
+  a worktree of its own, so there's no need to run `niwa worktree create`;
+- to use a worktree `niwa worktree create` has already made, run commands in it
+  with `env -C <path> <command>`, or start another session there.
+
+Don't count on `EnterWorktree` with the path of a niwa worktree, the one just
+left included. From a session launched at an instance root, as every dispatched
+worker is, Claude Code refuses it because that directory isn't a git
+repository (#508).
 
 ### Session-start context
 
@@ -683,6 +832,13 @@ every instance under it. Setting `trust_instances = true` has niwa mark each
 instance root and its repos trusted (see [Instance trust](instance-trust.md)),
 which covers sessions launched at an instance root but not the workspace root
 itself.
+
+Neither the root's trust nor this warning says anything about a session that
+starts in a worktree, as `niwa retask` and `niwa resume` do when a worker's
+transcript has moved to one. That needs the repository trusted, which
+`trust_instances = true` does and a trusted workspace root doesn't; see [the
+trust a start in a worktree
+needs](ephemeral-session-instances.md#the-trust-a-start-in-a-worktree-needs).
 
 ### Native checkouts from earlier sessions
 
@@ -766,25 +922,114 @@ directory or no scripts for the event is a no-op.
 
 ## The worktree branch in git
 
-`niwa worktree destroy` does NOT unconditionally delete the `session/<id>`
-branch. The default uses `git branch -d`, which removes the branch only if it's
-already merged. If the branch has unmerged commits, niwa leaves it and prints a
-warning to stderr before the `session: destroyed` line, naming the manual
-deletion command.
+Every removal of a session worktree that isn't forced deletes its
+`session/<id>` branch only when deleting it loses nothing: `niwa worktree
+destroy` (by worktree id or by session), the WorktreeRemove and SubagentStop
+hook teardown, the rollback of a hook-made worktree whose creation failed, and
+the reap sweep. None uses `git branch -d`, which also deletes a branch whose
+upstream holds its tip, as a branch that was pushed and never merged has, and
+which takes a branch merged only into the clone's own HEAD as merged. The
+branch is deleted, locally only, when one of these holds:
 
-To remove the branch regardless of merge status, pass `--force`:
+- its tip is in the default branch as the repository's URL has it now (a
+  branch with no commits of its own is the usual case). The default and its
+  tip are read live, with `git ls-remote`, from the URL the workspace
+  configuration names for the repository, never from the clone's
+  `refs/remotes/origin/` refs or its remotes, which can be stale or rewritten.
+  The default is the branch the configuration records, or, when it records
+  none, the branch the URL's `HEAD` names; a `session/` default, or the
+  branch being deleted, names no default. Nothing is fetched, so the clone
+  must already hold that tip: when the default has moved past anything the
+  clone has, this check shows nothing and the next two decide. The read
+  speaks only https and ssh: a repository whose URL is a local path or a
+  `file://` URL never gets this check, so an unforced removal keeps its
+  branch unless a release or a merged pull request proves it. The branch's
+  own upstream is never read;
+- a release recorded for that branch at that commit lets it go
+  ([release-by-proof.md](release-by-proof.md)). `niwa worktree destroy` by
+  session says so on stderr, `released branch <name> in <repo> at <commit> on
+  <proof>`, followed by `via <server>` for a release checked against a server
+  other than GitHub's own API, and by worktree id it lists the release in its
+  `--json` document;
+- GitHub shows exactly one pull request in the repository the workspace
+  configuration names, whose head is that repository owner's branch of this
+  name (a fork's branch of the same name doesn't count), merged into the
+  default branch, with the tip in its last head. This is the same check
+  `niwa release add` makes. It only reads from GitHub and records nothing,
+  and it always asks GitHub's own API: `NIWA_GITHUB_API_URL`, which points
+  other niwa commands at another server, isn't read here, nor by the pull
+  request lookups `niwa destroy` and the reap make, outside niwa's test
+  build. A removal can't be pointed at a server that answers "merged".
+
+Anything else keeps the branch: a default that can't be read (no network, a
+URL that's gone or needs a login git can't supply), no pull request, several,
+one that's open or was closed without merging, a tip with commits the pull
+request doesn't hold, a repository that isn't on github.com, no GitHub login,
+or no answer from GitHub. With no GitHub login, a branch the live default
+doesn't hold is always kept. The worktree is removed either way. A kept
+branch's warning ends with the command that releases it:
+
+```bash
+niwa release add --repo <repo> --branch session/<id> --pr <number> -- <instance>
+```
+
+The command ends the line with nothing around it, and `--` comes before the
+instance, so an instance whose name starts with `-` is still read as the
+instance. When no pull request was found, the command says `--pr NUMBER`:
+put the merged pull request's number or URL there before running it.
+
+The instance, repo and branch names in a printed command come from the
+instance's records, so each is printed bare when it holds only letters,
+digits and `._/+@,:-` (and `=` after its first character), and in single
+quotes otherwise, which sh, bash and zsh read literally. When a name wouldn't
+show in a terminal as it is (an invisible character, a run of combining marks
+past the cap, a run of spaces, or something shaped like a token that would be
+redacted), no command is printed: the warning says so and gives the branch's
+name with Go escapes, with `$`, `` ` `` and `!` escaped too, so the command
+can't name another branch than the one kept. The same goes for the `git branch -D` command below.
+
+`niwa worktree destroy` prints it as a warning before the `session:
+destroyed` line. The hook teardown and the reap sweep print a `niwa: kept
+branch <branch> of worktree <path>: <reason>` line, and the hook still
+succeeds. The rollback appends it to the error it returns. A reap sweep in
+which every read of the default failed the same way, with more than one read,
+says so once more at the end, so a network failure reads as one cause.
+
+`niwa release add` refuses to run inside an instance or from a dispatched
+session, so run it from a person's shell outside the workspace's instances,
+such as the workspace root. A later removal of the instance then lets the
+branch go.
+
+The read of the default runs `git ls-remote --symref` in no repository, so
+no clone's configuration applies, with the person's global and system git
+configuration set aside (a global `insteadOf` doesn't apply), no prompt, and
+only the person's own credential helpers, under a 10-second timeout. The whole
+proof for one branch (that read and the GitHub calls) has 30 seconds; a proof
+still running then keeps the branch, so a hook or a sweep waits no longer than
+that per branch.
+
+The delete names the tip the proof was about, so a branch that moved after
+the proof is kept, with a warning. A proven branch that another worktree of
+the clone has checked out, the main clone included, is kept too, with a
+warning naming where.
+
+To remove the branch regardless of merge status, pass `--force`, which
+deletes it with `git branch -D`, or delete it by hand with the command the
+warning prints. Neither needs any authority:
 
 ```bash
 niwa worktree destroy <id> --force
+git -C <clone> branch -D -- session/<id>
 ```
 
-To clean up branches by hand after reviewing the work, from inside the repo
-(not the worktree):
+The rollback of a failed `niwa init --bootstrap` deletes the branch it just
+created with `git branch -D`, as `--force` does.
+
+To list the worktree branches a clone still has, from inside the repo (not
+the worktree):
 
 ```bash
-git branch -d session/<id>    # safe: fails if unmerged
-git branch -D session/<id>    # unsafe: deletes regardless
-git branch --list 'session/*' # list all worktree branches
+git branch --list 'session/*'
 ```
 
 ## Command reference
@@ -821,6 +1066,11 @@ niwa worktree create                 # repo inferred from cwd, generic purpose
 On success niwa prints the created id and worktree path, lists the content
 files it wrote, and (with shell integration active) navigates your shell into
 the worktree.
+
+A Claude Code session that runs this from inside another worktree also gets a
+note on stderr, for the case where the session is isolated in that worktree:
+how to leave it, and how to use the new one. Stdout is the same either way. See
+[Claude Code's own isolation checks](#claude-codes-own-isolation-checks).
 
 If content installation fails after the worktree is created, niwa reports the
 error but leaves the worktree in place — you can re-sync it with
@@ -875,7 +1125,11 @@ and every worktree in one pass, run `niwa apply` in the instance instead, or
 ### `niwa worktree destroy <target> [--force]`
 
 Marks the worktree ended, removes the working directory, and deletes the branch
-when it's already merged (use `--force` to delete regardless).
+when it's already merged (use `--force` to delete regardless). Without `--force`
+it first asks the removal rule and keeps the worktree, exiting 1, when the rule
+keeps it (see [What keeps a worktree](#what-keeps-a-worktree)). A worktree whose
+directory is confirmed gone has its record ended without `--force` and without a
+git call; its branch and refs stay.
 
 `--force` applies to a single worktree only — it is a usage error with a session
 id or handle. See [Guards](#guards) for why.
@@ -976,7 +1230,7 @@ subcommand you ran.
 
 | Code | Meaning | Output |
 |---|---|---|
-| 0 | Worktrees destroyed, or nothing left to destroy | stdout: one destroyed line per worktree. stderr: a `warning:` line per branch kept for unmerged commits |
+| 0 | Worktrees destroyed, or nothing left to destroy | stdout: one destroyed line per worktree. stderr: a `warning:` line per branch kept, saying why |
 | 1 | At least one worktree refused by a guard, or the session cannot be torn down | stdout: destroyed lines for the others. stderr: one `niwa: error:` line per refusal |
 | 2 | Usage error, including `--force` with a session id or handle | stderr: the usage line |
 | 3 | The target matched no worktree and no session | stderr: `niwa: error: no worktree or session matches "<value>"` |

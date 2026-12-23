@@ -389,6 +389,8 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 						src = filepath.Join(configDir, script)
 					}
 					targetName := filepath.Base(script)
+					// The instance's own project .claude, not Claude Code's
+					// config directory, so CLAUDE_CONFIG_DIR doesn't apply.
 					targetDir := filepath.Join(instanceRoot, ".claude", "hooks", event)
 					target := filepath.Join(targetDir, targetName)
 
@@ -427,14 +429,15 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		DiscoveredEnv: &DiscoveredEnv{
 			WorkspaceFile: relWsEnv,
 		},
-		Stderr: ctx.Stderr,
+		Stderr:    ctx.Stderr,
+		ReviewEnv: ctx.ReviewEnv,
 	}
 	envResult, _, err := resolveClaudeEnvVars(mctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolving env vars for workspace root: %w", err)
 	}
 
-	approvedMCP, err := instanceRootMCPApprovals(cfg)
+	approvedMCP, err := instanceRootMCPApprovals(cfg, ctx.ReviewEnv)
 	if err != nil {
 		return nil, fmt.Errorf("deciding which MCP servers the instance root settings approve: %w", err)
 	}

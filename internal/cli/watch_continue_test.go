@@ -56,6 +56,10 @@ type watchContinueSetup struct {
 	// with the stage's digest unless OmitDigest is set.
 	Record     watch.StagedRecord
 	OmitDigest bool
+	// OmitLaunchDigest leaves the record's launch options digest empty, as
+	// a record staged before niwa kept one; otherwise it is the digest of the
+	// session's saved options.
+	OmitLaunchDigest bool
 }
 
 // watchContinueFixture is a staged review whose session is live and idle at
@@ -75,6 +79,7 @@ type watchContinueFixture struct {
 
 	mu       sync.Mutex
 	head     string
+	closed   bool // the pull request reads closed
 	events   []string
 	captures int
 	wakeEnvs [][]string
@@ -142,6 +147,15 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			SessionID:     watchCharSessionID,
 			ShortID:       watchCharShortID,
 			ReapKey:       watchContinueReapKey,
+			// The order fields as a stage writes them, matching the pass
+			// fixture's search listing, so a pass's prune finds nothing to
+			// refresh and a test that a pass leaves the record alone still
+			// sees every byte unchanged. The head commit is the one the
+			// fixture's pull request serves, as a pass's prune records it.
+			Source:     watch.SourceGitHub,
+			CreatedAt:  "2026-01-01T00:00:00Z",
+			State:      watch.StateFresh,
+			HeadCommit: watchCharHeadSHA,
 		},
 	}
 	if mod != nil {
@@ -171,6 +185,14 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	if setup.Session.Respawn == nil {
 		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
 	}
+	// The launch options digest a stage records of the saved options, so a
+	// pass finds nothing to backfill and a record the pass leaves alone
+	// keeps every byte.
+	if setup.Record.LaunchOptionsDigest == "" && !setup.OmitLaunchDigest {
+		if d, err := watch.LaunchOptionsDigest(setup.Session.Respawn); err == nil {
+			setup.Record.LaunchOptionsDigest = d
+		}
+	}
 	if err := stub.AddSession(setup.Session); err != nil {
 		t.Fatal(err)
 	}
@@ -187,11 +209,18 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7" {
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"head":{"sha":%q,"repo":{"clone_url":%q}}}`, f.currentHead(), watchCharCloneURL)
+			fmt.Fprintf(w, `{"state":%q,"head":{"sha":%q,"repo":{"clone_url":%q}}}`, f.prState(), f.currentHead(), watchCharCloneURL)
 			return
 		}
 		if h := f.githubHandler(); h != nil {
 			h(w, r)
+			return
+		}
+		// Without a test's own handler, the new head is an ordinary push on
+		// top of the dispatched one, so the continuation goes ahead.
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/compare/") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"status":"ahead"}`)
 			return
 		}
 		t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -278,6 +307,22 @@ func (f *watchContinueFixture) setHead(sha string) {
 	f.head = sha
 }
 
+func (f *watchContinueFixture) prState() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return "closed"
+	}
+	return "open"
+}
+
+// setClosed closes the PR on the GitHub fake, or opens it again.
+func (f *watchContinueFixture) setClosed(closed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = closed
+}
+
 func (f *watchContinueFixture) githubHandler() http.HandlerFunc {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -333,7 +378,7 @@ func (f *watchContinueFixture) calls(t *testing.T) [][]string {
 
 // wantWake is the only argv a continuation may hand the binary.
 func (f *watchContinueFixture) wantWake() []string {
-	return []string{"--bg", "--resume", watchCharSessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath)}
+	return []string{"--bg", "--resume", watchCharSessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)}
 }
 
 // assertNothingDone checks no stop, fetch or wake happened and the staged
@@ -440,7 +485,22 @@ func TestContinueReview_KeepsSessionIDs(t *testing.T) {
 	}
 	want := before
 	want.DispatchedSHA = watchCharHeadSHA
+	want.HeadCommit = watchCharHeadSHA
 	want.ContinuationHalted = ""
+	// The fixture keeps no drafted commit, so the delivery pins it to the head
+	// the review was dispatched on: the row reads stale until the resumed turn
+	// finishes a draft.
+	want.DraftedCommit = watchCharOldSHA
+	// A delivery stamps when it was sent and the pull request's title as the
+	// pass read it, cleaned for display.
+	if _, err := time.Parse(time.RFC3339Nano, after.DeliveredAt); err != nil {
+		t.Errorf("DeliveredAt = %q, want an RFC 3339 time: %v", after.DeliveredAt, err)
+	}
+	want.DeliveredAt = after.DeliveredAt
+	if after.Title == "" || after.Title != watch.CleanTitle(after.Title) {
+		t.Errorf("Title = %q, want the pull request's cleaned title", after.Title)
+	}
+	want.Title = after.Title
 	if !reflect.DeepEqual(after, want) {
 		t.Errorf("record = %+v\nwant %+v", after, want)
 	}

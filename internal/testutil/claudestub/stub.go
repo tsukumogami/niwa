@@ -8,7 +8,9 @@
 //   - `--version` prints "<FAKE_CLAUDE_VERSION> (Claude Code)", 2.1.314 by
 //     default.
 //   - `agents --json --all` lists one row per job entry, with id, sessionId
-//     and cwd, and pid and status while the session's process is alive. The
+//     and cwd, and pid and status while the session's process is alive, and
+//     waitingFor while it stands on a dialog (SetWaitingOn) until a stop or
+//     a wake in place. The
 //     pid is one no system assigns, so nothing runs behind it, unless the
 //     session has a real worker process (PROCESS below).
 //   - `stop <short>` stops the session but keeps its pid and status in the
@@ -50,7 +52,8 @@
 // (1 copies every wake), STOP_KEEPS_STATE (1 leaves the job state alone on a
 // stop), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
 // WAKE ("dead" leaves the woken row with no pid and no status, "vanish" drops
-// it from the listing), WAKE_RESPAWN (a JSON array of strings that replaces
+// it from the listing, "untrusted" refuses to start the session in a directory
+// Claude Code doesn't trust and exits 1), WAKE_RESPAWN (a JSON array of strings that replaces
 // the session's saved options when a wake continues it in place, the way
 // Claude Code writes the model a session resolved at startup into its own
 // respawnFlags), ARMED (1 makes a new session an armed keep-alive worker:
@@ -78,6 +81,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 //go:embed claude.sh
@@ -99,6 +103,11 @@ type Stub struct {
 	Log string
 	// Home is the HOME the stub's job entries and transcripts are under.
 	Home string
+
+	mu sync.Mutex
+	// exited holds, by short id, a channel closed once the worker process
+	// AddSession started for that session has exited.
+	exited map[string]chan struct{}
 }
 
 // New writes the stub under dir for a home directory.
@@ -146,6 +155,11 @@ func (s *Stub) ClearKnob(name string) error {
 type Session struct {
 	Short     string
 	SessionID string
+	// StartedAs is the id the job started under, for a job Claude Code
+	// resumed under SessionID: the row lists SessionID, while the job state's
+	// sessionId reads StartedAs and its resumeSessionId SessionID. Empty is a
+	// job that runs under the id it started under.
+	StartedAs string
 	Cwd       string
 	// Alive gives the row a pid and Status while true.
 	Alive  bool
@@ -159,6 +173,9 @@ type Session struct {
 	// names each kind once however many tasks of it are in flight, so a worker
 	// with three self-wakes armed reads tasks 3 and kinds ["session_cron"].
 	Tasks int
+	// NothingInFlight writes an inFlight that says so, tasks 0 and queued 0,
+	// as Claude Code does. InFlight empty without it writes no inFlight at all.
+	NothingInFlight bool
 	// Respawn is the job's saved options (respawnFlags).
 	Respawn []string
 	// Process gives the session a real worker process, as the PROCESS knob
@@ -192,6 +209,9 @@ func (s *Stub) AddSession(sess Session) error {
 		respawn = []byte("[]")
 	}
 	extra := ""
+	if sess.NothingInFlight {
+		extra = `"inFlight":{"tasks":0,"queued":0,"kinds":[]}`
+	}
 	if len(sess.InFlight) > 0 {
 		kinds, _ := json.Marshal(sess.InFlight)
 		extra = fmt.Sprintf(`"inFlight":{"tasks":%d,"kinds":%s}`, sess.taskCount(), kinds)
@@ -212,23 +232,43 @@ func (s *Stub) AddSession(sess Session) error {
 		"respawn": string(respawn),
 		"extra":   extra,
 	}
+	if sess.StartedAs != "" {
+		files["job_sid"] = sess.StartedAs
+	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o644); err != nil {
 			return err
 		}
 	}
 	if sess.Process {
-		if err := startProcess(d); err != nil {
+		done, err := startProcess(d)
+		if err != nil {
 			return err
 		}
+		s.mu.Lock()
+		if s.exited == nil {
+			s.exited = map[string]chan struct{}{}
+		}
+		s.exited[sess.Short] = done
+		s.mu.Unlock()
+	}
+	jobSID := sess.SessionID
+	if sess.StartedAs != "" {
+		jobSID = sess.StartedAs
 	}
 	doc := map[string]any{
-		"sessionId":    sess.SessionID,
+		"sessionId":    jobSID,
 		"template":     "bg",
 		"cwd":          sess.Cwd,
 		"state":        sess.State,
 		"tempo":        sess.Tempo,
 		"respawnFlags": json.RawMessage(respawn),
+	}
+	if sess.StartedAs != "" {
+		doc["resumeSessionId"] = sess.SessionID
+	}
+	if sess.NothingInFlight {
+		doc["inFlight"] = map[string]any{"tasks": 0, "queued": 0, "kinds": []string{}}
 	}
 	if len(sess.InFlight) > 0 {
 		doc["inFlight"] = map[string]any{"tasks": sess.taskCount(), "kinds": sess.InFlight}
@@ -238,6 +278,9 @@ func (s *Stub) AddSession(sess Session) error {
 
 // WriteJobState replaces a job entry's state.json with doc.
 func (s *Stub) WriteJobState(short string, doc map[string]any) error {
+	// The stub's fixture home is the whole of its Claude Code state, and the
+	// tests that use it run with CLAUDE_CONFIG_DIR unset, so the jobs sit at
+	// the default spot under that home.
 	dir := filepath.Join(s.Home, ".claude", "jobs", short)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -272,33 +315,79 @@ func (s *Stub) SetAlive(short string, alive bool, status string) error {
 	return os.WriteFile(filepath.Join(d, "status"), []byte(status), 0o644)
 }
 
+// SetWaitingOn makes a live session stand on a dialog: its row reads status
+// waiting with waitingFor, and its job state working and blocked, the way
+// Claude Code lists a worker waiting on a permission prompt. A stop or a wake
+// in place clears waitingFor.
+func (s *Stub) SetWaitingOn(short, waitingFor string) error {
+	d := filepath.Join(s.State, "sessions", short)
+	for name, body := range map[string]string{
+		"alive": "1", "settle": "0", "status": "waiting", "waiting_for": waitingFor,
+		"state": "working", "tempo": "blocked",
+	} {
+		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	// Under the fixture home, as in WriteJobState.
+	path := filepath.Join(s.Home, ".claude", "jobs", short, "state.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	doc["state"], doc["tempo"] = "working", "blocked"
+	return s.WriteJobState(short, doc)
+}
+
 // holdLoop is the real worker process: it runs while the file named by its
 // first argument exists, for at most a minute (1200 polls of 50 ms).
 // claude.sh's start_proc runs the same loop; keep the two in step.
 const holdLoop = `i=0; while [ -e "$1" ] && [ "$i" -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done`
 
 // startProcess gives the session in d a real worker process and records its
-// pid, as claude.sh's start_proc does.
-func startProcess(d string) error {
+// pid, as claude.sh's start_proc does. The channel it returns is closed once
+// the process has exited and been reaped.
+func startProcess(d string) (chan struct{}, error) {
 	hold := filepath.Join(d, "hold")
 	for _, name := range []string{hold, filepath.Join(d, "real")} {
 		if err := os.WriteFile(name, nil, 0o644); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	cmd := exec.Command("sh", "-c", holdLoop, "sh", hold)
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
 	// Wait reaps it once it exits, so it doesn't linger as a zombie that a
 	// liveness check would still find.
-	go func() { _ = cmd.Wait() }()
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
 	pid := []byte(strconv.Itoa(cmd.Process.Pid))
 	// The hold file names its process, as start_proc's does.
 	if err := os.WriteFile(hold, pid, 0o644); err != nil {
-		return err
+		return nil, err
 	}
-	return os.WriteFile(filepath.Join(d, "pid"), pid, 0o644)
+	return done, os.WriteFile(filepath.Join(d, "pid"), pid, 0o644)
+}
+
+// WaitProcessExit blocks until the worker process AddSession started for the
+// session short has exited and been reaped, which holdLoop bounds at a
+// minute. It is the stub's own signal that a stopped worker is gone: a stop
+// only asks the process to end, and it may still be running when the stop
+// returns (LINGER). A process a wake started from claude.sh isn't tracked.
+func (s *Stub) WaitProcessExit(short string) error {
+	s.mu.Lock()
+	done := s.exited[short]
+	s.mu.Unlock()
+	if done == nil {
+		return fmt.Errorf("stub claude: session %s has no worker process AddSession started", short)
+	}
+	<-done
+	return nil
 }
 
 // Calls returns every logged invocation's argv, in order.
@@ -362,10 +451,44 @@ func (s *Stub) Cwd(short string) (string, error) {
 	return string(data), err
 }
 
+// SetCwd changes the working directory the session short is listed in and its
+// job state names, for a test of what niwa does when those differ from the
+// directory its transcript belongs to.
+func (s *Stub) SetCwd(short, cwd string) error {
+	if err := os.WriteFile(filepath.Join(s.State, "sessions", short, "cwd"), []byte(cwd), 0o644); err != nil {
+		return err
+	}
+	// Under the fixture home, as in WriteJobState.
+	data, err := os.ReadFile(filepath.Join(s.Home, ".claude", "jobs", short, "state.json"))
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	doc["cwd"] = cwd
+	return s.WriteJobState(short, doc)
+}
+
 // LastWakeDir returns the working directory the last wake ran in.
 func (s *Stub) LastWakeDir() (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.State, "last-wake-cwd"))
 	return string(data), err
+}
+
+// LaunchWakeVars returns, for each launch and wake in order, the
+// KOTO_WAKE_WATCHER and KOTO_WAKE_WATCHER_ON values it ran with, separated by
+// a space, each "unset" when it had none.
+func (s *Stub) LaunchWakeVars() ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(s.State, "launch-wake-vars"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.TrimRight(string(data), "\n"), "\n"), nil
 }
 
 // LastWakeModel returns the ANTHROPIC_MODEL the last wake ran with, empty when

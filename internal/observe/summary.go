@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
 	"time"
 )
 
@@ -69,6 +68,16 @@ type PlantedResult struct {
 	Right   bool   `json:"right"`
 }
 
+// RetiredResult is one retired planted case: the class it was planted with,
+// the class its session's first stop got (empty when none is recorded), and
+// the person's reason for retiring it. A retired case isn't scored.
+type RetiredResult struct {
+	Session string `json:"session"`
+	Want    Class  `json:"want"`
+	Got     Class  `json:"got,omitempty"`
+	Reason  string `json:"reason"`
+}
+
 // Condition is one of the four accuracy conditions and whether it holds.
 type Condition struct {
 	Name string `json:"name"`
@@ -82,6 +91,8 @@ type Summary struct {
 	CantTell  int             `json:"cant_tell"`
 	Corrected int             `json:"corrected"`
 	Planted   []PlantedResult `json:"planted"`
+	// Retired are the planted cases taken out of the planted condition.
+	Retired []RetiredResult `json:"retired"`
 	// Conditions are, in order: enough stops, every planted case right, few
 	// enough stops corrected, few enough stops can't tell.
 	Conditions []Condition `json:"conditions"`
@@ -103,9 +114,10 @@ const (
 // fails the condition until it is: a mistyped session id, a session niwa
 // didn't dispatch (stopsOf counts none of its stops) or a case whose stop
 // hasn't happened can never pass the bar unseen. A session planted twice is
-// listed once, under its latest line.
+// listed once, under its latest line. A case retired after its latest planted
+// line isn't scored: it is listed under Retired with its reason instead.
 func summarize(stops []Stop, corrections []CorrectionLine, planted []PlantedLine) Summary {
-	s := Summary{Schema: summarySchema, Stops: len(stops), Planted: []PlantedResult{}}
+	s := Summary{Schema: summarySchema, Stops: len(stops), Planted: []PlantedResult{}, Retired: []RetiredResult{}}
 	type stopKey struct {
 		session string
 		t       int64
@@ -130,18 +142,13 @@ func summarize(stops []Stop, corrections []CorrectionLine, planted []PlantedLine
 	}
 	s.Corrected = len(corrected)
 
-	want := map[string]Class{}
-	for _, p := range planted {
-		want[p.Session] = p.Class
-	}
-	ids := make([]string, 0, len(want))
-	for id := range want {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
 	plantedRight := true
-	for _, id := range ids {
-		r := PlantedResult{Session: id, Want: want[id], Got: first[id]}
+	for _, c := range plantedCases(planted) {
+		if c.retired {
+			s.Retired = append(s.Retired, RetiredResult{Session: c.session, Want: c.want, Got: first[c.session], Reason: c.reason})
+			continue
+		}
+		r := PlantedResult{Session: c.session, Want: c.want, Got: first[c.session]}
 		r.Judged = r.Got != ""
 		r.Right = r.Judged && r.Got == r.Want
 		if !r.Right {
@@ -206,6 +213,12 @@ func WriteSummary(w io.Writer, s Summary) error {
 				got = "no stop recorded yet, not judged"
 			}
 			ew.printf("  %s  should be %q, got %s\n", p.Session, p.Want, quoteClass(got, p.Got != ""))
+		}
+	}
+	if len(s.Retired) > 0 {
+		ew.printf("retired cases, not scored:\n")
+		for _, r := range s.Retired {
+			ew.printf("  %s  planted as %q, retired: %q\n", r.Session, r.Want, r.Reason)
 		}
 	}
 	ew.printf("conditions:\n")

@@ -19,7 +19,7 @@ func TestDecodeListingGoodShapes(t *testing.T) {
 		},
 		"unused fields dropped, absent and null are zero": {
 			`[{"id":"b","sessionId":"b-1","cwd":"/x","kind":"background","pid":null,"status":null,"nested":{"a":[1,2]}}]`,
-			[]Row{{ID: "b", SessionID: "b-1"}},
+			[]Row{{ID: "b", SessionID: "b-1", Cwd: "/x"}},
 		},
 		"keys match exactly": {
 			`[{"ID":"x","SessionId":"y","PID":3,"Status":"busy","id":"c","sessionId":"c-1"}]`,

@@ -210,6 +210,53 @@ func TestBorrowingClone_WritesTheStableLineAndMatchesAFullClone(t *testing.T) {
 	}
 }
 
+// The removal rule trusts a clone's logs only when they start with git clone's
+// line naming the remote's own URL. A clone niwa makes logs the URL it was
+// given, borrowing or not, and a mirror restored under it changes none of its
+// logs.
+func TestCloneLogsTheURLItWasGiven(t *testing.T) {
+	f := newBorrowFixture(t)
+	job := f.job("app", 0)
+	if got := runCloneNew(borrowApplier(), job); got.err != nil || !got.borrowed {
+		t.Fatalf("cloneNew = %+v, want a borrowing clone", got)
+	}
+	full := filepath.Join(t.TempDir(), "app")
+	if _, err := (&Cloner{}).CloneWith(context.Background(), f.url("app"), full, CloneOptions{}, borrowApplier().Reporter); err != nil {
+		t.Fatal(err)
+	}
+	logsOf := func(clone string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(clone, ".git", "logs", "HEAD"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for _, clone := range []string{job.targetDir, full} {
+		if log := logsOf(clone); !strings.HasSuffix(log, "\tclone: from "+f.url("app")+"\n") || strings.Count(log, "\n") != 1 {
+			t.Errorf("the log of HEAD in %s is %q, want one line cloned from %s", clone, log, f.url("app"))
+		}
+	}
+
+	before := logsOf(job.targetDir)
+	store := f.store(t, "app")
+	if err := os.Remove(f.stable("app")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(store); err != nil {
+		t.Fatal(err)
+	}
+	opts := f.mirrorOpts()
+	opts.Instances = []string{f.instanceRoot}
+	res := mirror.EnsureHealthy(context.Background(), opts, []mirror.Repo{{ID: "app", URL: f.url("app")}})
+	if len(res) != 1 || res[0].Outcome != mirror.OutcomeRestored {
+		t.Fatalf("EnsureHealthy = %+v, want the mirror restored", res)
+	}
+	if after := logsOf(job.targetDir); after != before {
+		t.Errorf("the restore changed the clone's log of HEAD from %q to %q", before, after)
+	}
+}
+
 func dirNames(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)

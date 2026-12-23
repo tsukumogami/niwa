@@ -42,7 +42,11 @@ var printScrubFiles = []string{
 // It also accepts removal.ScrubEvidence, the forwarder to it, but code under
 // internal/worktree must use the leaf scrub package and never the removal
 // forwarder: internal/worktree must not import internal/removal.
-var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined"}
+//
+// keptCheckLine builds the "<check> check: <evidence>" text reap's kept line
+// and destroy's refusal share; it scrubs the evidence, and the check name
+// beside it is a removal.CheckName constant the rule sets.
+var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined", "keptCheckLine"}
 
 // printAllow allows the named arguments of the print calls in one function
 // of one file: each is niwa-made, so it needs no scrubbing. Entries are
@@ -57,14 +61,39 @@ type printAllow struct {
 
 var printScrubAllow = []printAllow{
 	{
-		file: "pass.go", fn: "reportKeptUnit", what: "the kept line's check name",
-		args: []string{"k.Check.Name"},
-		why:  "a removal.CheckName constant the rule sets; the name and evidence beside it are scrubbed",
+		file: "reap.go", fn: "reportSparedInstances", what: "the answer word",
+		args: []string{"keptWord(key.answer)"},
+		why:  "one of two fixed words niwa chose",
+	},
+	{
+		file: "reap.go", fn: "settleStoredMapping", what: "the answer word",
+		args: []string{"keptWord(clidoc.AnswerHeld)"},
+		why:  "one of two fixed words niwa chose",
+	},
+	{
+		file: "reap_worktrees.go", fn: "sweepHookWorktreesIn", what: "the answer word",
+		args: []string{"keptWord(clidoc.AnswerHeld)", "keptWord(clidoc.AnswerCouldNotCheck)"},
+		why:  "one of two fixed words niwa chose",
+	},
+	{
+		file: "reap_worktrees.go", fn: "liveReads.report", what: "the count of live reads",
+		args: []string{"l.asked"},
+		why:  "a count niwa computed",
 	},
 	{
 		file: "reap.go", fn: "runReap", what: "the reaped and removed counts",
 		args: []string{"n", "m"},
 		why:  "counts niwa computed",
+	},
+	{
+		file: "reap.go", fn: "runReap", what: "the reap count line",
+		args: []string{"countPass(class.WorkspaceRoot, res).reapLine()"},
+		why:  "counts niwa computed and a size formatSize built from one; the unit records' strings never reach it",
+	},
+	{
+		file: "reap.go", fn: "reapBeforeDispatch", what: "the reaped count",
+		args: []string{"res.Reaped"},
+		why:  "a count niwa computed; the dispatch line it returns is printed by dispatch, from counts and a size formatSize built from one",
 	},
 	{
 		file: "reap.go", fn: "reportSparedInstances", what: "the spared line's count and overflow",
@@ -77,16 +106,39 @@ var printScrubAllow = []printAllow{
 		why:  "a count niwa computed",
 	},
 	{
-		file: "removal_gate.go", fn: "removalGate.ask", what: "the spare line's reason",
+		file: "on_reap.go", fn: "onReapStep.warnNext", what: "what finishes the removal",
+		args: []string{"next"},
+		why:  "onReapFailedNext builds it from niwa's own words and two counts niwa keeps",
+	},
+	{
+		file: "on_reap.go", fn: "onReapStep.run", what: "the secrets warning line",
+		args: []string{"line"},
+		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
+			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+	},
+	{
+		file: "removal_gate.go", fn: "removalGate.checkEnded", what: "the secrets warning line",
+		args: []string{"line"},
+		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
+			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+	},
+	{
+		file: "removal_gate.go", fn: "removalGate.askEnded", what: "the spare line's reason",
 		args: []string{"reason"},
-		why: "check builds every reason from niwa's own words, and each part that comes from the command " +
+		why: "checkEnded builds every reason from niwa's own words, and each part that comes from the command " +
 			"or the configuration (its last output line, its start error, the configuration error and path) " +
-			"passes scrubGateText where check builds it; scrubbing the whole reason again would reach into the quoted line",
+			"passes scrubGateText where checkEnded builds it; scrubbing the whole reason again would reach into the quoted line",
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsText", what: "the verdict label, check names, classes and notices",
 		args: []string{"u.verdictLabel()", "c.Name", "pc.Class", "notice"},
 		why:  "each is one of removal's own Kind, CheckName, Class or Notice values",
+	},
+	{
+		file: "verdicts.go", fn: "printVerdictsText", what: "the over question's lines",
+		args: []string{"line"},
+		why: "verdictOverLines builds each line from niwa's own words and an over state or answer word, " +
+			"and passes every string from the unit or the over command (reason, note, mark fields) through removal.ScrubEvidence as it builds it",
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsJSON", what: "the niwa.verdicts/v1 document",
@@ -113,9 +165,20 @@ var printScrubAllow = []printAllow{
 			"encoding/json escapes every control character in it",
 	},
 	{
+		file: "scrub_writer.go", fn: "scrubLineWriter.emit", what: "the line's label",
+		args: []string{"s.prefix"},
+		why: "niwa's own label; its one setter, onReapStep.exec, builds it from fixed words and the session id " +
+			"passed through scrubOnReapText",
+	},
+	{
 		file: "instance_from_hook.go", fn: "writeReapKeyEnvFile", what: "the env file's export line",
 		args: []string{"config.ReapKeyEnv", "key"},
 		why:  "a constant name, and a key validReapKey checked holds only letters, digits, '_' and '-'",
+	},
+	{
+		file: "reap.go", fn: "reapIdleGrace", what: "the below-floor warning's floor",
+		args: []string{"floor"},
+		why:  "a time.Duration niwa sets, reapIdleGraceFloor; the given value is passed through removal.ScrubEvidence",
 	},
 }
 

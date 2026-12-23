@@ -27,11 +27,12 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // needs WITHOUT a real claude, daemon, or network.
 //
 // The fake claude's `--bg` invocation writes the Claude Code job state that the
-// capture path correlates by cwd: $HOME/.claude/jobs/<short>/state.json carrying
+// capture path correlates by cwd: <jobs>/<short>/state.json carrying
 // the chosen full UUID and cwd == the launch cwd. dispatch sets cmd.Dir to the
 // instance dir, so the fake (which runs with that cwd) records the instance dir
-// as cwd, and dispatch_capture.go matches it. HOME is sandboxed, so the jobs dir
-// is hermetic.
+// as cwd, and dispatch_capture.go matches it. <jobs> is $CLAUDE_CONFIG_DIR/jobs
+// when that is set and $HOME/.claude/jobs otherwise, as Claude Code keeps them.
+// HOME is sandboxed, so the jobs dir is hermetic.
 
 // dispatchFakeClaudeScript is the fake claude that the dispatch scenarios put on
 // PATH. behaviour selects the --bg outcome:
@@ -41,14 +42,19 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 //     instead of using the pinned one, so several concurrent launches produce
 //     several distinct sessions (see dispatchFakeClaudeMintedSession);
 //   - "launch-fail": --bg exits non-zero, writing nothing (the induced launch
-//     failure that must roll the instance back).
+//     failure that must roll the instance back);
+//   - "refuse-in": as "mint", except a --bg whose working directory contains
+//     $FAKE_CLAUDE_REFUSE_IN prints "Workspace not trusted" and exits 1, as
+//     Claude Code refuses a launch in an untrusted workspace.
 //
 // Every --bg also records its OTEL_RESOURCE_ATTRIBUTES, when it has one, at
 // $HOME/dispatch-launch-otel, for the lineage scenarios, and its
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW, when it has one, at
 // $HOME/dispatch-launch-compact-window, for the dispatch-profile scenarios,
 // and its PATH at $HOME/dispatch-launch-path, for the launch-environment
-// scenarios.
+// scenarios. It appends its KOTO_WAKE_WATCHER and KOTO_WAKE_WATCHER_ON, each
+// "unset" when absent, as one line to $HOME/launch-wake-vars, which keeps
+// every launch rather than the last.
 //
 // Every --bg also records the launch argv twice: the joined line at
 // $HOME/dispatch-launch-argv, which the substring steps read, and the same
@@ -83,7 +89,7 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // real code path fails loudly rather than silently hitting the network.
 func dispatchFakeClaudeScript(behaviour string) string {
 	pickSession := `  sid="${FAKE_CLAUDE_SESSION_ID:-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}"`
-	if behaviour == dispatchFakeClaudeMintedSession {
+	if behaviour == dispatchFakeClaudeMintedSession || behaviour == dispatchFakeClaudeRefuseIn {
 		// A fresh id per invocation, so concurrent launches cannot collide on
 		// one job-state directory: the kernel's own generator on Linux, and
 		// uuidgen where there is no /proc (macOS), lowercased because macOS
@@ -102,13 +108,14 @@ func dispatchFakeClaudeScript(behaviour string) string {
 	}
 	bg := pickSession + `
   short=$(printf '%s' "$sid" | cut -c1-8)
-  jobdir="$HOME/.claude/jobs/$short"
+  jobdir="$jobs/$short"
   mkdir -p "$jobdir"
   printf '%s\n' "$*" > "$HOME/dispatch-launch-argv"
   printf '%s\0' "$@" > "$HOME/dispatch-launch-argv-elements"
   rm -f "$HOME/dispatch-launch-otel"; [ "${OTEL_RESOURCE_ATTRIBUTES+set}" = set ] && printf '%s' "$OTEL_RESOURCE_ATTRIBUTES" > "$HOME/dispatch-launch-otel"
   rm -f "$HOME/dispatch-launch-compact-window"; [ "${CLAUDE_CODE_AUTO_COMPACT_WINDOW+set}" = set ] && printf '%s' "$CLAUDE_CODE_AUTO_COMPACT_WINDOW" > "$HOME/dispatch-launch-compact-window"
   printf '%s' "$PATH" > "$HOME/dispatch-launch-path"
+  printf '%s %s\n' "${KOTO_WAKE_WATCHER-unset}" "${KOTO_WAKE_WATCHER_ON-unset}" >> "$HOME/launch-wake-vars"
   # If the prompt is a spill pointer, resolve it from / rather than from the
   # instance dir. An instance-relative path would resolve here and must not.
   spill=$(printf '%s' "$*" | sed -n 's/^file: \(.*\)$/\1/p' | head -1)
@@ -126,7 +133,20 @@ func dispatchFakeClaudeScript(behaviour string) string {
 		bg = `  echo "fake claude: induced launch failure" >&2
   exit 1`
 	}
+	if behaviour == dispatchFakeClaudeRefuseIn {
+		// Refuse the way Claude Code refuses an untrusted workspace, but only
+		// for a launch whose working directory contains the scenario's
+		// marker; every other launch mints a session as "mint" does.
+		bg = `  case "$(pwd)" in
+    *"$FAKE_CLAUDE_REFUSE_IN"*)
+      echo "Workspace not trusted" >&2
+      exit 1
+      ;;
+  esac
+` + bg
+	}
 	return fmt.Sprintf(`#!/bin/sh
+jobs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs"
 case "$1" in
   --bg)
 %s
@@ -137,7 +157,7 @@ case "$1" in
   stop)
     sid="$2"
     short=$(printf '%%s' "$sid" | cut -c1-8)
-    jobdir="$HOME/.claude/jobs/$short"
+    jobdir="$jobs/$short"
     if [ -f "$jobdir/state.json" ]; then
       printf '{"sessionId":"%%s","template":"bg","state":"done","cwd":""}\n' "$sid" > "$jobdir/state.json"
       rm -f "$jobdir/running"
@@ -156,7 +176,7 @@ case "$1" in
     printf '%%s (cwd %%s)\n' "$*" "$(pwd)" >> "$HOME/claude-agents-calls"
     printf '['
     sep=''
-    for st in "$HOME"/.claude/jobs/*/state.json; do
+    for st in "$jobs"/*/state.json; do
       [ -f "$st" ] || continue
       d=$(dirname "$st")
       id=$(basename "$d")
@@ -164,6 +184,10 @@ case "$1" in
       live=''
       [ -f "$d/running" ] && live=',"pid":4242,"status":"busy"'
       [ -f "$d/waiting-for" ] && live=',"pid":4243,"status":"waiting","waitingFor":"'"$(cat "$d/waiting-for")"'"'
+      # The row's working directory, as Claude Code lists it, from the job's
+      # state; the alert scenarios read it for the label and the transcript.
+      wd=$(sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p' "$st")
+      [ -n "$wd" ] && live="$live"',"cwd":"'"$wd"'"'
       printf '%%s{"id":"%%s","sessionId":"%%s","kind":"background","state":"done"%%s}' "$sep" "$id" "$sid" "$live"
       sep=','
     done
@@ -177,7 +201,7 @@ case "$1" in
     case "$2" in
       ''|*/*|.*) echo "fake claude: bad rm id" >&2; exit 1 ;;
     esac
-    rm -rf "$HOME/.claude/jobs/$2"
+    rm -rf "$jobs/$2"
     printf 'removed %%s\n' "$2"
     exit 0
     ;;
@@ -194,6 +218,26 @@ esac
 // that selects it and the script that branches on it have to agree.
 const dispatchFakeClaudeMintedSession = "mint"
 
+// dispatchFakeClaudeRefuseIn is the behaviour name for the fake claude that
+// refuses the launches whose working directory contains $FAKE_CLAUDE_REFUSE_IN
+// and mints a session for every other one.
+const dispatchFakeClaudeRefuseIn = "refuse-in"
+
+// aFakeClaudeThatRefusesLaunchesIn installs the refusing fake claude: a launch
+// in a directory whose path contains marker is refused with "Workspace not
+// trusted"; any other launch mints its own session.
+func aFakeClaudeThatRefusesLaunchesIn(ctx context.Context, marker string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if err := installDispatchFakeClaude(s, dispatchFakeClaudeRefuseIn); err != nil {
+		return ctx, err
+	}
+	s.envOverrides["FAKE_CLAUDE_REFUSE_IN"] = marker
+	return ctx, nil
+}
+
 // installDispatchFakeClaude writes the fake claude with the given behaviour into
 // a scenario-local bin dir and prepends it to PATH for every subsequent niwa
 // subprocess via testState.pathPrefix.
@@ -203,7 +247,15 @@ func installDispatchFakeClaude(s *testState, behaviour string) error {
 		return fmt.Errorf("mkdir fake-claude-bin: %w", err)
 	}
 	scriptPath := filepath.Join(binDir, "claude")
-	if err := os.WriteFile(scriptPath, []byte(dispatchFakeClaudeScript(behaviour)), 0o755); err != nil {
+	// A detached launch from an earlier dispatch may still be exec'ing the
+	// old script, and writing a file the kernel is exec'ing fails with
+	// "text file busy". Renaming a new file over it never touches the one in
+	// use.
+	tmp := scriptPath + ".new"
+	if err := os.WriteFile(tmp, []byte(dispatchFakeClaudeScript(behaviour)), 0o755); err != nil {
+		return fmt.Errorf("writing fake claude script: %w", err)
+	}
+	if err := os.Rename(tmp, scriptPath); err != nil {
 		return fmt.Errorf("writing fake claude script: %w", err)
 	}
 	s.pathPrefix = binDir
@@ -272,8 +324,8 @@ func iRunCommandFromTheWorkspaceRoot(ctx context.Context, command string) (conte
 // steps can assert on it without hardcoding the random name suffix. It is a
 // no-op for any other command.
 //
-// Two steps call it: `I run "..." from the workspace root` and its pty twin.
-// They have to agree, or a later assertion reads whichever instance some
+// Three steps call it: `I run "..." from the workspace root`, its pty twin
+// and its "with no controlling terminal" one. They have to agree, or a later assertion reads whichever instance some
 // earlier step happened to find. Every other step that can run a dispatch
 // records nothing -- the two stdin-driving ones, the spill step built on the
 // first, the parallel step, and `I run "..." from workspace root`, which
@@ -469,6 +521,33 @@ func theDispatchSessionHasExited(ctx context.Context, sessionID string) (context
 	return ctx, nil
 }
 
+// theDispatchSessionIsResumedAs ends the first session and lists the second as
+// a live one in the same directory, as Claude Code does when a resume gives a
+// session a new id. The first one's job entry and mapping stay.
+func theDispatchSessionIsResumedAs(ctx context.Context, oldID, newID string) (context.Context, error) {
+	ctx, err := theDispatchSessionHasExited(ctx, oldID)
+	if err != nil {
+		return ctx, err
+	}
+	s := getState(ctx)
+	jobs := filepath.Join(s.homeDir, ".claude", "jobs")
+	state, err := os.ReadFile(filepath.Join(jobs, oldID[:8], "state.json"))
+	if err != nil {
+		return ctx, fmt.Errorf("reading the first session's job state: %w", err)
+	}
+	if !strings.Contains(string(state), oldID) {
+		return ctx, fmt.Errorf("the job state of %s doesn't name it: %s", oldID, state)
+	}
+	job := filepath.Join(jobs, newID[:8])
+	if err := os.MkdirAll(job, 0o755); err != nil {
+		return ctx, err
+	}
+	if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(strings.ReplaceAll(string(state), oldID, newID)), 0o644); err != nil {
+		return ctx, err
+	}
+	return ctx, os.WriteFile(filepath.Join(job, "running"), nil, 0o644)
+}
+
 // iDestroyTheDispatchInstanceFromTheWorkspaceRoot runs `niwa destroy <name>`
 // at the workspace root for the instance the last dispatch created, with any
 // extra flags. The name is read from the instance's own state, since the
@@ -493,6 +572,27 @@ func iDestroyTheDispatchInstanceFromTheWorkspaceRoot(ctx context.Context, flags 
 	}
 	command := strings.TrimSpace("niwa destroy " + flags + " " + st.InstanceName)
 	return ctx, runNiwa(s, s.workspaceRoot, command)
+}
+
+// iRunFromALinkToTheWorkspaceRoot runs a niwa command from a symlink to the
+// workspace root, so every path niwa builds from where it stands is spelled
+// differently from the ones the dispatch recorded.
+func iRunFromALinkToTheWorkspaceRoot(ctx context.Context, command string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	link := s.workspaceRoot + "-link"
+	if err := os.Symlink(s.workspaceRoot, link); err != nil && !os.IsExist(err) {
+		return ctx, err
+	}
+	if strings.Contains(command, "{instance}") {
+		if s.lastDispatchInstancePath == "" {
+			return ctx, fmt.Errorf("no dispatch instance recorded")
+		}
+		command = strings.ReplaceAll(command, "{instance}", filepath.Base(s.lastDispatchInstancePath))
+	}
+	return ctx, runNiwa(s, link, command)
 }
 
 // theFakeClaudeRemovedSession asserts `claude rm <short id>` was run, and
@@ -733,6 +833,7 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a fake claude for dispatch with session "([^"]*)"$`, aFakeClaudeForDispatchWithSession)
 	ctx.Step(`^a fake claude for dispatch that fails to launch$`, aFakeClaudeForDispatchThatFailsToLaunch)
 	ctx.Step(`^a fake claude for dispatch that mints a new session per launch$`, aFakeClaudeForDispatchThatMintsASessionPerLaunch)
+	ctx.Step(`^a fake claude that refuses launches in directories containing "([^"]*)"$`, aFakeClaudeThatRefusesLaunchesIn)
 	ctx.Step(`^I run "([^"]*)" from the workspace root$`, iRunCommandFromTheWorkspaceRoot)
 	ctx.Step(`^a dispatch instance was created with a well-formed instance file$`, aDispatchInstanceWasCreatedWithAWellFormedInstanceFile)
 	ctx.Step(`^the dispatch instance still exists$`, theDispatchInstanceStillExists)
@@ -741,7 +842,9 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no dispatch-origin mapping remains$`, noDispatchOriginMappingRemains)
 	ctx.Step(`^the dispatch session "([^"]*)" is deleted from the Agent View$`, theDispatchSessionIsDeleted)
 	ctx.Step(`^the dispatch session "([^"]*)" has exited$`, theDispatchSessionHasExited)
+	ctx.Step(`^the dispatch session "([^"]*)" is resumed as "([^"]*)"$`, theDispatchSessionIsResumedAs)
 	ctx.Step(`^I destroy the dispatch instance from the workspace root with "([^"]*)"$`, iDestroyTheDispatchInstanceFromTheWorkspaceRoot)
+	ctx.Step(`^I run "([^"]*)" from a link to the workspace root$`, iRunFromALinkToTheWorkspaceRoot)
 	ctx.Step(`^the fake claude removed session "([^"]*)"$`, theFakeClaudeRemovedSession)
 	ctx.Step(`^the fake claude removed no session$`, theFakeClaudeRemovedNoSession)
 	ctx.Step(`^the dispatch session "([^"]*)" is still listed$`, theDispatchSessionIsStillListed)

@@ -125,6 +125,13 @@ func (s *testState) buildEnv() []string {
 			strings.HasPrefix(kv, "CLAUDECODE=") ||
 			strings.HasPrefix(kv, "CLAUDE_CODE_ENTRYPOINT=") ||
 			strings.HasPrefix(kv, "CLAUDE_JOB_DIR=") ||
+			// The key a dispatched session's dispatch minted for it.
+			strings.HasPrefix(kv, "NIWA_CALLER_KEY=") ||
+			// A dispatched session and a reap's on-reap command carry these;
+			// niwa retire refuses to run under either, so a suite run from
+			// inside a dispatched session would refuse every retire.
+			strings.HasPrefix(kv, "NIWA_DISPATCH_ID=") ||
+			strings.HasPrefix(kv, "NIWA_REAP_KEY=") ||
 			// The worktree hooks anchor on this. A suite run from inside a
 			// Claude Code session would otherwise point every hook scenario
 			// at the developer's own project.
@@ -148,6 +155,14 @@ func (s *testState) buildEnv() []string {
 		// operator's store; a scenario may point it elsewhere with iSetEnv.
 		"XDG_STATE_HOME="+sandboxStateHome(s),
 		"TMPDIR="+s.tmpDir,
+		// A dispatch's ancestry walk stops at the suite, so a run started
+		// inside an agent session doesn't read every scenario as that
+		// session. Only the niwa_functional build honors it.
+		"NIWA_TEST_ANCESTRY_STOP_PID="+strconv.Itoa(os.Getpid()),
+		// CI gives the suite no controlling terminal, and a dispatch from a
+		// caller with none holds no authority. A scenario about that caller
+		// runs through iRunWithNoControllingTerminal, which drops this.
+		callerTerminalVar+"=1",
 	)
 	if overridePath {
 		inherited := os.Getenv("PATH")
@@ -424,6 +439,29 @@ func runNiwa(s *testState, cwd, command string) error {
 	if len(args) > 0 && args[0] == "niwa" {
 		args[0] = s.binPath
 	}
+	return runRecorded(s, cwd, args)
+}
+
+// runNiwaElements is runNiwa for niwa arguments given as elements, for an
+// argument (an empty one, say) a whitespace-split command line can't carry.
+func runNiwaElements(s *testState, cwd string, args []string) error {
+	return runRecorded(s, cwd, append([]string{s.binPath}, args...))
+}
+
+// runRecorded runs argv from cwd and records its output and exit code. A
+// niwa destroy or reset runs with a controlling terminal, as a person runs
+// it (see runRecordedAtATerminal); a step about who may run them runs them
+// with none through runRecordedNoTerminal.
+func runRecorded(s *testState, cwd string, args []string) error {
+	if len(args) > 1 && args[0] == s.binPath && (args[1] == "destroy" || args[1] == "reset") {
+		return runRecordedAtATerminal(s, cwd, args)
+	}
+	return runRecordedNoTerminal(s, cwd, args)
+}
+
+// runRecordedNoTerminal is runRecorded with the suite's own process state:
+// no controlling terminal on a CI runner.
+func runRecordedNoTerminal(s *testState, cwd string, args []string) error {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd
 	cmd.Env = s.buildEnv()
@@ -471,6 +509,21 @@ func iRunFromWorkspaceRoot(ctx context.Context, command string) (context.Context
 		command = strings.ReplaceAll(command, "{repo:"+repoName+"}", repoURL)
 	}
 	return ctx, runNiwa(s, s.workspaceRoot, command)
+}
+
+// iRunFromWorkspaceWithNoTerminal is iRunFromWorkspace for a niwa command
+// run with no controlling terminal, as a script on a CI runner runs it: a
+// niwa destroy is not given the terminal runRecorded gives it.
+func iRunFromWorkspaceWithNoTerminal(ctx context.Context, command, workspace string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	args := strings.Fields(command)
+	if len(args) > 0 && args[0] == "niwa" {
+		args[0] = s.binPath
+	}
+	return ctx, runRecordedNoTerminal(s, filepath.Join(s.workspaceRoot, workspace, ".niwa"), args)
 }
 
 func iRunFromWorkspace(ctx context.Context, command, workspace string) (context.Context, error) {
@@ -1589,8 +1642,9 @@ func theFileInInstanceDoesNotContain(ctx context.Context, relPath, instance, tex
 
 // --- Claude integration steps ---
 
-// claudeIsAvailable checks that the claude CLI can authenticate. Returns
-// godog.ErrPending to skip the scenario when it cannot.
+// claudeIsAvailable checks that the claude CLI can authenticate, and skips
+// the scenario with a reason when it cannot (the scenario is in the
+// exemptions table).
 //
 // CI has no interactive Claude session, so it authenticates the CLI through
 // ANTHROPIC_API_KEY and skips when the key is absent. Locally, the scenario
@@ -1599,10 +1653,10 @@ func theFileInInstanceDoesNotContain(ctx context.Context, relPath, instance, tex
 // without setting an API key.
 func claudeIsAvailable(ctx context.Context) (context.Context, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("claude is not on PATH")
 	}
 	if runningInCI() && os.Getenv("ANTHROPIC_API_KEY") == "" {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("ANTHROPIC_API_KEY is not set in CI")
 	}
 	return ctx, nil
 }
@@ -1638,11 +1692,12 @@ func iRunClaudePFromRepoInInstance(ctx context.Context, groupRepo, instance stri
 
 // runClaudeP executes claude -p <prompt> in cwd with a sandboxed environment.
 // stdout is stored lowercased so callers can assert "yes"/"no" without caring
-// about capitalisation. Returns godog.ErrPending if claude is not on PATH.
+// about capitalisation. The scenario's "claude is available" gate has already
+// skipped it when claude is missing, so a lookup failure here is an error.
 func runClaudeP(s *testState, cwd, prompt string) error {
 	claudeBin, err := exec.LookPath("claude")
 	if err != nil {
-		return godog.ErrPending
+		return fmt.Errorf("claude is not on PATH: %w", err)
 	}
 	var env []string
 	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {

@@ -77,14 +77,13 @@ func runConfigSetGlobal(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("materializing global config repo: %w", err)
 	}
 
-	globalCfg.GlobalConfig = config.GlobalConfigSource{Repo: repo}
-
-	cfgPath, err := config.GlobalConfigPath()
-	if err != nil {
-		return fmt.Errorf("determining global config path: %w", err)
-	}
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
+	// The clone above ran without the config lock; only this write takes it,
+	// on the config as it is now.
+	if _, err := updateGlobalConfigFile(func(c *config.GlobalConfig) error {
+		c.GlobalConfig = config.GlobalConfigSource{Repo: repo}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Global config registered: %s\n", repo)

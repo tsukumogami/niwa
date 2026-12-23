@@ -113,7 +113,7 @@ func TestEnsureMirrors_LogsMirrorCommandOrThePipelinesOwn(t *testing.T) {
 			var stderr bytes.Buffer
 			a := f.applier(&stderr)
 			a.MirrorCommand = c.mirrorCommand
-			a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+			a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 
 			lines := f.logLines(t)
 			if len(lines) != 2 {
@@ -145,7 +145,7 @@ func TestEnsureMirrors_MirrorLockWaitBoundsABusyRestore(t *testing.T) {
 	a.MirrorLockWait = time.Second
 	a.MirrorResults = &results
 	start := time.Now()
-	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 	if took := time.Since(start); took >= 5*time.Second {
 		t.Fatalf("the busy restore took %s, want under 5s", took)
 	}
@@ -160,7 +160,7 @@ func TestEnsureMirrors_MirrorResultsHoldsOnlyWhatWasntHealthy(t *testing.T) {
 	var stderr bytes.Buffer
 	a := f.applier(&stderr)
 	a.MirrorResults = &results
-	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "create")
+	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "create", nil)
 	if len(results) != 1 || results[0].Outcome != mirror.OutcomeRestored || results[0].Fault != mirror.FaultMissing {
 		t.Fatalf("MirrorResults after a restore = %+v, want one missing/restored result", results)
 	}
@@ -169,7 +169,7 @@ func TestEnsureMirrors_MirrorResultsHoldsOnlyWhatWasntHealthy(t *testing.T) {
 	var healthy []mirror.Result
 	b := f.applier(&stderr)
 	b.MirrorResults = &healthy
-	b.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	b.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 	if len(healthy) != 0 {
 		t.Fatalf("MirrorResults for a healthy mirror = %+v, want none", healthy)
 	}
@@ -235,7 +235,7 @@ func TestEnsureMirrors_OneCommandTriesAFailingMirrorOnce(t *testing.T) {
 	a := f.applier(&stderr)
 	a.MirrorResults = &results
 	for _, root := range roots {
-		a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, root, "apply")
+		a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, root, "apply", nil)
 	}
 
 	lines := f.appLines(t)
@@ -256,7 +256,7 @@ func TestEnsureMirrors_OneCommandTriesAFailingMirrorOnce(t *testing.T) {
 
 	// The next command is a fresh Applier: it checks the mirror again.
 	b := f.applier(&stderr)
-	b.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, roots[0], "apply")
+	b.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, roots[0], "apply", nil)
 	if after := f.appLines(t); len(after) <= len(lines) || after[len(lines)]["event"] != "check" {
 		t.Fatalf("the next command logged %v after %d lines, want a new check line", after, len(lines))
 	}
@@ -278,7 +278,7 @@ func TestEnsureMirrors_OneCommandWaitsOnABusyMirrorOnce(t *testing.T) {
 	a.MirrorResults = &results
 	start := time.Now()
 	for _, root := range roots {
-		a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, root, "apply")
+		a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, root, "apply", nil)
 	}
 	if took := time.Since(start); took >= 1800*time.Millisecond {
 		t.Fatalf("two passes took %s, want under 1.8s: the second pass waited again", took)
@@ -293,7 +293,7 @@ func TestEnsureMirrors_OneCommandWaitsOnABusyMirrorOnce(t *testing.T) {
 func (f mirrorFixture) build(t *testing.T) {
 	t.Helper()
 	var stderr bytes.Buffer
-	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 	if lines := f.appLines(t); len(lines) != 2 || lines[1]["result"] != "restored" {
 		t.Fatalf("building the mirror logged %v", lines)
 	}
@@ -343,7 +343,7 @@ func TestEnsureMirrors_RefreshesAHealthyMirrorUnderItsCommand(t *testing.T) {
 			var stderr bytes.Buffer
 			a := f.applier(&stderr)
 			a.MirrorCommand = c.mirrorCommand
-			a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+			a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 
 			if got := f.mirrorMain(t); got != tip {
 				t.Fatalf("main in the mirror = %s, want the fetched %s", got, tip)
@@ -374,7 +374,7 @@ func TestEnsureMirrors_OneCommandRefreshesAMirrorOnce(t *testing.T) {
 	var stderr bytes.Buffer
 	a := f.applier(&stderr)
 	for _, root := range roots {
-		a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, root, "apply")
+		a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, root, "apply", nil)
 	}
 	lines := f.appLines(t)[logged:]
 	if len(lines) != 2 || lines[0]["event"] != "check" || lines[1]["event"] != "refresh" {
@@ -393,7 +393,7 @@ func TestEnsureMirrors_AFailedRefreshWarnsAndIsNotCollected(t *testing.T) {
 	var stderr bytes.Buffer
 	a := f.applier(&stderr)
 	a.MirrorResults = &results
-	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 
 	var warnings []string
 	for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
@@ -468,7 +468,7 @@ func TestEnsureMirrors_ALogThatCantBeWrittenIsWarnedAndCollectedOnce(t *testing.
 	var stderr bytes.Buffer
 	a := f.applier(&stderr)
 	a.MirrorResults = &results
-	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 
 	lines := mirrorLines(stderr.String())
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "warning: mirror app: writing the mirror log failed:") {
@@ -490,7 +490,7 @@ func TestEnsureMirrors_ALogThatCantBeWrittenIsWarnedAndCollectedOnce(t *testing.
 	stderr.Reset()
 	b := f.applier(&stderr)
 	b.MirrorResults = &healthy
-	b.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	b.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 	if lines := mirrorLines(stderr.String()); len(lines) != 0 || len(healthy) != 0 {
 		t.Fatalf("a healthy mirror with a working log printed %q and collected %+v", lines, healthy)
 	}
@@ -617,7 +617,7 @@ func TestEnsureMirrors_AHostileURLPrintsOneCleanLine(t *testing.T) {
 
 	var stderr bytes.Buffer
 	a := f.applier(&stderr)
-	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	a.ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 
 	got := stderr.String()
 	if strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, "\n") {

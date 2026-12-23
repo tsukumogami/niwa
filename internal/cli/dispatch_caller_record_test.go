@@ -38,26 +38,63 @@ func TestCallerCap(t *testing.T) {
 	writeShowRecord(t, wide, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR, authority.CloseIssue))
 	checkMapping(t, w.root, showSessionB, wide, workspace.MappingOriginDispatch, showDispatchB)
 	const unmapped = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	// Each dispatched session carries the caller key its mapping records.
+	keyA, keyB := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, m := range []workspace.SessionMapping{
+		{SessionID: showSessionA, InstancePath: narrow, Origin: workspace.MappingOriginDispatch, DispatchID: showDispatchA, Ephemeral: true, CallerKeySHA256: callerKeyHash(keyA)},
+		{SessionID: showSessionB, InstancePath: wide, Origin: workspace.MappingOriginDispatch, DispatchID: showDispatchB, Ephemeral: true, CallerKeySHA256: callerKeyHash(keyB)},
+	} {
+		if err := workspace.WriteSessionMapping(w.root, m); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	stripped := callerSession{Marker: "CLAUDECODE", varName: "CLAUDE_CODE_SESSION_ID"}
 	mergeOnly := []authority.Authority{authority.MergePR}
+	both := []authority.Authority{authority.MergePR, authority.CloseIssue}
+	// agent is a caller in an agent session whose record under the agent's
+	// record root names record, with the variable set to v.
+	agent := func(v, record string) callerSession {
+		return callerSession{Var: v, RecordID: record, Marker: "CLAUDE_JOB_DIR", varName: "CLAUDE_CODE_SESSION_ID", recordName: "CLAUDE_JOB_DIR"}
+	}
+	keyed := func(c callerSession, key string) callerSession {
+		c.Key = key
+		return c
+	}
 	for _, tc := range []struct {
 		name, dir, anchor string
 		caller            callerSession
 		wantStripped      bool
 		wantHeld          []authority.Authority // nil with wantNil for no cap
 		wantNil           bool
-		wantID            string // the dispatch the refusal names: the record's session's, when it narrows
+		wantID            string // the dispatch the cap names
 	}{
 		{"stripped, inside a granted instance", wide, "", stripped, true, nil, false, ""},
 		{"stripped, at the root with --parent-from a granted instance", w.root, wide, stripped, true, nil, false, ""},
 		{"stripped, at the root", w.root, "", stripped, true, nil, false, ""},
-		{"variable narrow, record wide", w.root, "", callerSession{Var: showSessionA, RecordID: showSessionB}, false, mergeOnly, false, showDispatchB},
-		{"variable wide, record narrow", w.root, "", callerSession{Var: showSessionB, RecordID: showSessionA}, false, mergeOnly, false, showDispatchA},
-		{"variable unmapped, record narrow", w.root, "", callerSession{Var: unmapped, RecordID: showSessionA}, false, mergeOnly, false, showDispatchA},
-		// A record naming a session no mapping knows is a session niwa
-		// didn't dispatch: no dispatcher to cap by, and not stripped.
-		{"record valid but unmapped", w.root, "", callerSession{RecordID: unmapped, Marker: "CLAUDE_JOB_DIR"}, false, nil, true, ""},
+		{"key verified, variable unset", w.root, "", keyed(agent("", showSessionB), keyB), false, both, false, showDispatchB},
+		{"key verified, variable agrees", w.root, "", keyed(agent(showSessionA, showSessionA), keyA), false, mergeOnly, false, showDispatchA},
+		{"key verified, with --parent-from a narrower instance", w.root, narrow, keyed(agent("", showSessionB), keyB), false, mergeOnly, false, showDispatchB},
+		// The key decides, not the variables or the record the caller set.
+		{"key names another session than the record", w.root, "", keyed(agent(showSessionB, showSessionB), keyA), false, mergeOnly, false, showDispatchA},
+		{"record verified, no key", w.root, "", agent("", showSessionB), true, nil, false, ""},
+		{"key unmatched", w.root, "", keyed(agent("", showSessionB), strings.Repeat("c", 64)), true, nil, false, ""},
+		{"key alone, no agent variable", w.root, "", callerSession{Key: keyB}, false, both, false, showDispatchB},
+		// Every other agent-session caller at the root holds none.
+		{"variable and record disagree", w.root, "", agent(showSessionB, showSessionA), true, nil, false, ""},
+		{"variable unmapped, record mapped", w.root, "", agent(unmapped, showSessionA), true, nil, false, ""},
+		{"record valid but unmapped", w.root, "", agent("", unmapped), true, nil, false, ""},
+		{"variable alone names a mapped session", w.root, "", callerSession{Var: showSessionB, Marker: "CLAUDECODE"}, true, nil, false, ""},
+		{"record outside the record root", w.root, "", callerSession{Marker: "CLAUDE_JOB_DIR", RecordDir: "/tmp/forged", RecordElsewhere: true, RecordsRoot: "/home/u/.claude/jobs"}, true, nil, false, ""},
+		{"record root unknown", w.root, "", callerSession{Marker: "CLAUDE_JOB_DIR", RecordDir: "/tmp/forged", RecordElsewhere: true}, true, nil, false, ""},
+		// Inside an instance, an agent session with no key that no session
+		// record verifies as dispatched into it holds none: the instance's
+		// record caps only a pre-key session dispatched there.
+		{"unverified variable inside a granted instance", wide, "", callerSession{Var: unmapped, Marker: "CLAUDECODE"}, true, nil, false, ""},
+		// A plain terminal is the operator's own, as before.
+		{"plain terminal, variable mapped", w.root, "", callerSession{Var: showSessionA}, false, mergeOnly, false, showDispatchA},
+		{"plain terminal, variable unmapped", w.root, "", callerSession{Var: unmapped}, false, nil, true, ""},
+		{"plain terminal, nothing set", w.root, "", callerSession{}, false, nil, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.anchor != "" {
@@ -125,6 +162,7 @@ func TestReadCallerSession(t *testing.T) {
 	spec := claudeLaunchSpec()
 	l := spec.Lineage
 	recordDir := callerRecordDir(t, callerSessionID, "/somewhere")
+	forged := forgedRecordDir(t, callerSessionID, "/somewhere")
 	const varID = "a2a2a2a2-2222-4222-8222-a2a2a2a2a2a2"
 	cases := []struct {
 		name         string
@@ -137,6 +175,7 @@ func TestReadCallerSession(t *testing.T) {
 		{"variable set with markers", map[string]string{l.ParentSessionEnv: varID, l.SessionMarkerEnv[0]: "1"}, varID, false},
 		{"variable unset, record names the session", map[string]string{l.SessionRecordEnv: recordDir, l.SessionMarkerEnv[0]: "1"}, callerSessionID, false},
 		{"variable wins over the record", map[string]string{l.ParentSessionEnv: varID, l.SessionRecordEnv: recordDir}, varID, false},
+		{"record outside the record root isn't read", map[string]string{l.SessionRecordEnv: forged, l.SessionMarkerEnv[0]: "1"}, "", true},
 		{"marker only", map[string]string{l.SessionMarkerEnv[1]: "cli"}, "", true},
 		{"record directory with no record", map[string]string{l.SessionRecordEnv: t.TempDir()}, "", true},
 		{"malformed variable, marker set", map[string]string{l.ParentSessionEnv: "not a session", l.SessionMarkerEnv[0]: "1"}, "", true},
@@ -160,10 +199,10 @@ func TestReadCallerSession_StrippedReasonNamesTheVariables(t *testing.T) {
 	}
 }
 
-// TestDispatchCallerSession_UnmappedVariableStillCappedByRecord: replacing
-// the session variable with an id no mapping names doesn't escape the
-// dispatcher the session's own record leads to.
-func TestDispatchCallerSession_UnmappedVariableStillCappedByRecord(t *testing.T) {
+// TestDispatchCallerSession_UnmappedVariableHoldsNone: replacing the
+// session variable with an id no mapping names, beside the session's own
+// record, makes the caller one niwa can't identify, so it holds none.
+func TestDispatchCallerSession_UnmappedVariableHoldsNone(t *testing.T) {
 	resetParentFrom(t)
 	root, _ := authorityWorkspace(t, r8aExample, "")
 	inst := grantlessDispatchedInstance(t, root)
@@ -174,8 +213,8 @@ func TestDispatchCallerSession_UnmappedVariableStillCappedByRecord(t *testing.T)
 	if err == nil {
 		t.Fatalf("a grantless session with an unmapped variable dispatched --role coordinator; want the never-wider refusal\n%s", stderr)
 	}
-	if !strings.Contains(err.Error(), "wider than the dispatcher's grant") || !strings.Contains(err.Error(), parentDispatchID) {
-		t.Errorf("refusal = %v, want the never-wider refusal naming dispatch %s", err, parentDispatchID)
+	if !strings.Contains(err.Error(), "the dispatcher holds none") || !strings.Contains(err.Error(), "can't tell which session is calling") {
+		t.Errorf("refusal = %v, want the dispatcher held to none because the variable and the record disagree", err)
 	}
 }
 

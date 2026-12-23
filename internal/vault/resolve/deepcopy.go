@@ -143,6 +143,11 @@ func deepCopyInstance(in config.InstanceConfig) config.InstanceConfig {
 	}
 }
 
+// deepCopyAnswerCommand clones one [session.answers] table.
+func deepCopyAnswerCommand(in config.SessionAnswerCommand) config.SessionAnswerCommand {
+	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env), Secrets: slices.Clone(in.Secrets), FinalSay: in.FinalSay}
+}
+
 // deepCopySession clones the agent-neutral session declaration down to the
 // value map the walker resolves in place, for the same reason the MCP
 // declaration is cloned: the resolver returns a new config and never mutates
@@ -161,20 +166,46 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Command: in.OnReap.Command,
 			Timeout: in.OnReap.Timeout,
 			Env:     slices.Clone(in.OnReap.Env),
+			Secrets: slices.Clone(in.OnReap.Secrets),
 		},
 		BeforeRemove: config.SessionBeforeRemoveConfig{
 			Command: in.BeforeRemove.Command,
 			Timeout: in.BeforeRemove.Timeout,
 			Env:     slices.Clone(in.BeforeRemove.Env),
+			Secrets: slices.Clone(in.BeforeRemove.Secrets),
+		},
+		Over: config.SessionOverConfig{
+			Command: in.Over.Command,
+			Timeout: in.Over.Timeout,
+			Env:     slices.Clone(in.Over.Env),
+		},
+		Answers: config.SessionAnswersConfig{
+			Mode:          deepCopyAnswerCommand(in.Answers.Mode),
+			LeaveStanding: deepCopyAnswerCommand(in.Answers.LeaveStanding),
+			ReasonGone:    deepCopyAnswerCommand(in.Answers.ReasonGone),
+			QuestionOwner: deepCopyAnswerCommand(in.Answers.QuestionOwner),
+			Needs:         deepCopyAnswerCommand(in.Answers.Needs),
+			Waits:         deepCopyAnswerCommand(in.Answers.Waits),
 		},
 		// DisposablePattern holds only strings, so cloning the slice is a
 		// full copy.
 		Removal: config.SessionRemovalConfig{
-			IgnoredFiles: in.Removal.IgnoredFiles,
-			JobScratch:   in.Removal.JobScratch,
-			Disposable:   slices.Clone(in.Removal.Disposable),
-			ProofRemotes: slices.Clone(in.Removal.ProofRemotes),
+			IgnoredFiles:  in.Removal.IgnoredFiles,
+			JobScratch:    in.Removal.JobScratch,
+			Disposable:    slices.Clone(in.Removal.Disposable),
+			Unique:        slices.Clone(in.Removal.Unique),
+			ProofRemotes:  slices.Clone(in.Removal.ProofRemotes),
+			Trim:          cloneBoolPtr(in.Removal.Trim),
+			TrimAfter:     in.Removal.TrimAfter,
+			WaitKeep:      in.Removal.WaitKeep,
+			KeptSetMaxGiB: in.Removal.KeptSetMaxGiB,
 		},
+		// Posture and Admission hold only strings and ints, so a value copy is
+		// a full copy. Leaving either out made the resolved config read as
+		// undeclared on `niwa apply` (niwa#426);
+		// TestDeepCopySessionCopiesEveryField catches the next field left out.
+		Posture:                in.Posture,
+		Admission:              in.Admission,
 		DispatchProfiles:       deepCopyDispatchProfiles(in.DispatchProfiles),
 		DefaultDispatchProfile: in.DefaultDispatchProfile,
 	}

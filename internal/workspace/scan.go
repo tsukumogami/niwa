@@ -13,7 +13,6 @@
 package workspace
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -21,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // LossKind enumerates categories of work that would be lost when the
@@ -74,6 +75,12 @@ const (
 	// repo's .git/worktrees/ will be removed when the instance is
 	// wiped, leaving it orphaned-as-a-worktree.
 	LossExternalWorktree LossKind = "external-wt"
+
+	// LossHeld: a keeping check of the removal rule, such as a hold marker
+	// or a running session, rather than a finding of this scan. The scan
+	// never reports it; a hand removal's refusal does, so it is listed here
+	// with every other word a refusal's loss kind can carry.
+	LossHeld LossKind = "held"
 )
 
 // Loss is one finding for one ref-or-state in one repo.
@@ -82,6 +89,20 @@ type Loss struct {
 	Branch string // branch name; "" for stash/dirty/untracked
 	Detail string // human summary: "3 modified", "2 commits", "1 stash"
 	Path   string // worktree path if not the primary working tree
+
+	// Files are the paths a dirty or untracked finding counted, relative to
+	// its working tree's root; empty for every other kind.
+	Files []string
+	// Hidden are the Files the person's own `git status` doesn't show,
+	// because only their per-user ignore file ignores them: the scan reads
+	// status without that file, so such a file still counts. The scan never
+	// sets it; a caller that asked git with the person's ignore file does
+	// (MarkHidden).
+	Hidden []string
+	// HiddenUnchecked is why asking which Files the person's own ignore
+	// file hides couldn't be done, one line; empty when it was asked, or
+	// never asked. Set only by MarkHidden.
+	HiddenUnchecked string
 }
 
 // RepoScan groups Losses for one repo (a primary working tree plus any
@@ -93,6 +114,17 @@ type RepoScan struct {
 	Name    string // path relative to the instance dir
 	Losses  []Loss
 	Skipped string // non-empty if the scan failed; treat as dirty
+
+	// Kind is the kind of finding a Skipped entry is, for a linked
+	// worktree's finding (dirty for changes its status lists, scan-error
+	// for one it can't read or won't remove on its own). Empty for a
+	// repository's Skipped, which is always scan-error.
+	Kind LossKind
+
+	// Released are the items the scan would have listed as losses but that
+	// a release made for their current commit lets go (WithReleases). A
+	// released item is never also a loss.
+	Released []release.Release
 }
 
 // HasLoss reports whether this repo has any findings (loss or unknown).
@@ -146,7 +178,30 @@ func ScanInstance(instanceDir string, opts ...ScanOption) (InstanceScan, error) 
 		}}
 		return scan, nil
 	}
-	scan.InstanceName = state.InstanceName
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(instanceDir)
+	}
+	return scanTree(instanceDir, state.InstanceName, cfg)
+}
+
+// ScanDirectory is ScanInstance for a directory with no instance record: an
+// unlisted directory under a workspace root. It reads no state file, so it
+// never lists the directory as an orphan instance, and goes straight to the
+// repositories in it. name is what the scan calls the directory; it has no
+// releases unless WithReleases gives some.
+func ScanDirectory(dir, name string, opts ...ScanOption) (InstanceScan, error) {
+	cfg := newScanConfig(opts)
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(dir)
+	}
+	return scanTree(dir, name, cfg)
+}
+
+// scanTree is the scan of instanceDir once the caller has its name and its
+// configuration.
+func scanTree(instanceDir, name string, cfg scanConfig) (InstanceScan, error) {
+	var err error
+	scan := InstanceScan{InstanceDir: instanceDir, InstanceName: name}
 
 	// With a walk, it runs before any git call and names every repository
 	// the scan reads, submodules and nested repositories each on their own;
@@ -155,7 +210,7 @@ func ScanInstance(instanceDir string, opts ...ScanOption) (InstanceScan, error) 
 	var primaries []string
 	var walked []RepoScan
 	if cfg.walk != nil {
-		primaries, walked = fromWalk(cfg.walk(context.Background(), instanceDir))
+		primaries, walked = fromWalk(cfg.walk(cfg.baseContext(), instanceDir))
 	} else {
 		primaries, err = findPrimaryRepos(instanceDir)
 		if err != nil {
@@ -165,15 +220,18 @@ func ScanInstance(instanceDir string, opts ...ScanOption) (InstanceScan, error) 
 
 	// Repos are scanned concurrently: each one waits on its remotes, so a
 	// serial scan of a many-repo instance would stack those round trips.
+	// The same slots bound the branch judgments a repository hands out
+	// (scanBranches), so the instance never runs more than repoScanWorkers
+	// at once in all.
 	scan.Repos = make([]RepoScan, len(primaries))
-	sem := make(chan struct{}, repoScanWorkers)
+	cfg.slots = make(chan struct{}, repoScanWorkers)
 	var wg sync.WaitGroup
 	for i, primary := range primaries {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			cfg.slots <- struct{}{}
+			defer func() { <-cfg.slots }()
 			scan.Repos[i] = scanRepo(instanceDir, primary, cfg)
 		}()
 	}
@@ -242,7 +300,9 @@ func findPrimaryRepos(instanceDir string) ([]string, error) {
 	return primaries, err
 }
 
-// repoScanWorkers bounds how many repos of one instance are scanned at once.
+// repoScanWorkers bounds how many repos of one instance are scanned at once,
+// and with them how many branch judgments run at once: a repository's
+// branches are judged on the slots other repositories aren't using.
 const repoScanWorkers = 4
 
 // worktreeEntry is one working tree from `git worktree list --porcelain`.
@@ -335,34 +395,85 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 		})
 	}
 
-	// For each working tree (primary + included linked), collect losses.
+	// For each working tree (primary + included linked), collect losses. A
+	// detached release names a worktree by its path inside the instance:
+	// the repository's own path for the primary.
 	for _, tree := range trees {
-		scan.Losses = append(scan.Losses, scanWorkingTree(tree, relPath(tree), remotes, cfg)...)
+		name := filepath.ToSlash(rel)
+		if p := relPath(tree); p != "" {
+			name = filepath.ToSlash(p)
+		}
+		losses, released := scanWorkingTree(tree, relPath(tree), filepath.ToSlash(rel), name, nestedTrees(tree, trees), remotes, cfg)
+		scan.Losses = append(scan.Losses, losses...)
+		scan.Released = append(scan.Released, released...)
 	}
 
 	// Branches and stashes, once per repo.
-	scan.Losses = append(scan.Losses, scanBranches(primary, remotes, branchPath, cfg)...)
+	branchLosses, released := scanBranches(primary, filepath.ToSlash(rel), remotes, branchPath, cfg)
+	scan.Losses = append(scan.Losses, branchLosses...)
+	scan.Released = append(scan.Released, released...)
 	if n, err := scanStashes(cfg, primary); err != nil {
 		scan.Losses = append(scan.Losses, Loss{Kind: LossScanError, Detail: fmt.Sprintf("listing stashes failed: %v", err)})
 	} else if n > 0 {
 		scan.Losses = append(scan.Losses, Loss{
 			Kind:   LossStash,
-			Detail: fmt.Sprintf("%d stash entries", n),
+			Detail: stashEntries(n),
 		})
 	}
 	return scan
+}
+
+// nestedTrees is, for the working tree tree, every other tree of trees (one
+// repository's working trees, resolved) inside it, as the untracked entry
+// git's status writes for it from tree: its slash path relative to tree with
+// a trailing slash, since git lists a directory holding a .git file as one
+// entry and never reads into it. Only an entry exactly naming such a tree is
+// matched, so a file beside it, or under it in another directory, still
+// counts.
+func nestedTrees(tree string, trees []string) map[string]bool {
+	var out map[string]bool
+	for _, t := range trees {
+		if t == tree || !isInside(tree, t) {
+			continue
+		}
+		rel, err := filepath.Rel(tree, t)
+		if err != nil || rel == "." {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[filepath.ToSlash(rel)+"/"] = true
+	}
+	return out
 }
 
 // scanWorkingTree runs the per-working-tree checks for a single working tree
 // (primary or linked worktree). treePath is "" for the primary; for linked
 // worktrees it is the path relative to the instance dir. A check that can't
 // run is reported as LossScanError rather than skipped, so a broken or
-// unreadable tree never reads as clean.
-func scanWorkingTree(treeDir, treePath string, remotes []*remoteInfo, cfg scanConfig) []Loss {
+// unreadable tree never reads as clean. repo is the repository's slash path
+// inside the instance and name the worktree's, as a detached release names
+// them: a detached HEAD a release covers at its current commit comes back
+// among the released items instead of as a loss. nested is the untracked
+// entries, as git writes them, that are other working trees of the same
+// repository inside this one (nestedTrees): each is scanned as a tree of its
+// own, so it isn't an untracked file of this one.
+func scanWorkingTree(treeDir, treePath, repo, name string, nested map[string]bool, remotes []*remoteInfo, cfg scanConfig) ([]Loss, []release.Release) {
 	var losses []Loss
+	var released []release.Release
 
 	// 1. status --porcelain: dirty + untracked.
 	dirty, untracked, err := scanStatus(cfg, treeDir)
+	if len(nested) > 0 {
+		kept := untracked[:0]
+		for _, u := range untracked {
+			if !nested[u] {
+				kept = append(kept, u)
+			}
+		}
+		untracked = kept
+	}
 	if err != nil {
 		losses = append(losses, Loss{
 			Kind:   LossScanError,
@@ -370,23 +481,25 @@ func scanWorkingTree(treeDir, treePath string, remotes []*remoteInfo, cfg scanCo
 			Path:   treePath,
 		})
 	}
-	if dirty > 0 {
+	if len(dirty) > 0 {
 		losses = append(losses, Loss{
 			Kind:   LossWorkingTreeDirty,
-			Detail: fmt.Sprintf("%d modified or staged", dirty),
+			Detail: fmt.Sprintf("%d modified or staged", len(dirty)),
 			Path:   treePath,
+			Files:  dirty,
 		})
 	}
-	if untracked > 0 {
+	if len(untracked) > 0 {
 		losses = append(losses, Loss{
 			Kind:   LossUntracked,
-			Detail: fmt.Sprintf("%d untracked", untracked),
+			Detail: fmt.Sprintf("%d untracked", len(untracked)),
 			Path:   treePath,
+			Files:  untracked,
 		})
 	}
 
 	// 2. Detached HEAD holding commits no local branch has.
-	if loss, err := scanDetachedOrphan(treeDir, remotes, cfg); err != nil {
+	if loss, rel, err := scanDetachedOrphan(treeDir, repo, name, remotes, cfg); err != nil {
 		losses = append(losses, Loss{
 			Kind:   LossScanError,
 			Detail: fmt.Sprintf("checking detached HEAD failed: %v", err),
@@ -395,31 +508,63 @@ func scanWorkingTree(treeDir, treePath string, remotes []*remoteInfo, cfg scanCo
 	} else if loss != nil {
 		loss.Path = treePath
 		losses = append(losses, *loss)
+	} else if rel != nil {
+		released = append(released, *rel)
 	}
 
-	return losses
+	return losses, released
 }
 
-// scanStatus parses `git status --porcelain=v1` output, counting modified/
-// staged lines and untracked lines separately. The builder adds the rest of
-// the status's flags: a builder from WithGitCommand adds
-// --ignore-submodules=all and --untracked-files=all, so git never starts a
-// status of its own inside a submodule and every untracked file is listed,
-// and the plain builder asks for untracked files explicitly, so a repo's
-// status.showUntrackedFiles=no can't hide them.
-func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked int, err error) {
-	out, err := gitOutput(cfg, treeDir, "status", "--porcelain=v1")
+// scanStatus parses `git status --porcelain=v1 -z` output into the paths of
+// modified or staged entries and of untracked files, each relative to the
+// working tree's root, as git wrote them. A rename or copy entry is one
+// entry, under its new path. The builder adds the rest of the status's flags:
+// a builder from WithGitCommand adds --ignore-submodules=all and
+// --untracked-files=all, so git never starts a status of its own inside a
+// submodule and every untracked file is listed, and the plain builder asks
+// for untracked files explicitly, so a repo's status.showUntrackedFiles=no
+// can't hide them.
+func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked []string, err error) {
+	out, err := gitOutput(cfg, treeDir, "status", "--porcelain=v1", "-z")
 	if err != nil {
-		return 0, 0, err
+		return nil, nil, err
 	}
-	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if line == "" {
+	dirty, untracked, err = parsePorcelainV1Z(out)
+	if err != nil || len(untracked) == 0 {
+		return dirty, untracked, err
+	}
+	// A tracked file whose case differs only on disk is no untracked file.
+	// An index that can't be read drops nothing.
+	if cfg.caseTwins == nil {
+		return dirty, untracked, nil
+	}
+	if idx, ierr := gitOutput(cfg, treeDir, "ls-files", "-z"); ierr == nil {
+		untracked = cfg.caseTwins(treeDir, parseTrackedPaths(idx), untracked)
+	}
+	return dirty, untracked, nil
+}
+
+// parsePorcelainV1Z splits `git status --porcelain=v1 -z` output: each entry
+// is "XY <path>" ended by NUL, and a rename or copy (X or Y of R or C) is
+// followed by one more NUL-ended field, the original path, which is skipped.
+func parsePorcelainV1Z(out string) (dirty, untracked []string, err error) {
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if f == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "??") {
-			untracked++
-		} else {
-			dirty++
+		if len(f) < 4 || f[2] != ' ' {
+			return nil, nil, fmt.Errorf("git status wrote an entry that does not parse: %q", f)
+		}
+		xy, path := f[:2], f[3:]
+		if xy == "??" {
+			untracked = append(untracked, path)
+			continue
+		}
+		dirty = append(dirty, path)
+		if strings.ContainsAny(xy, "RC") {
+			i++
 		}
 	}
 	return dirty, untracked, nil
@@ -427,14 +572,20 @@ func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked int, err error
 
 // scanBranches judges every local branch with judgeTip and reports the ones
 // whose commits aren't durable. branchPath maps a checked-out branch to the
-// relative path of its worktree, so the finding points at it.
-func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) []Loss {
+// relative path of its worktree, so the finding points at it. repo is the
+// repository's slash path inside the instance: a branch that isn't durable
+// but that a release made for its current tip covers (WithReleases) is
+// returned among the released items instead of as a loss. The release is
+// asked only after judgeTip, so a branch that is durable anyway is never
+// listed as released.
+func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) ([]Loss, []release.Release) {
 	const fmtSpec = "%(refname:short)|%(objectname)|%(upstream:short)"
 	out, err := gitOutput(cfg, dir, "for-each-ref", "--format="+fmtSpec, "refs/heads")
 	if err != nil {
-		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}
+		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}, nil
 	}
-	var losses []Loss
+	type branchLine struct{ branch, tip, upstream string }
+	var lines []branchLine
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if line == "" {
 			continue
@@ -443,10 +594,28 @@ func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]strin
 		if len(parts) != 3 {
 			continue
 		}
-		branch, tip, upstream := parts[0], parts[1], parts[2]
-		v := judgeTip(context.Background(), dir, tip, branch, upstream, remotes, cfg)
+		lines = append(lines, branchLine{parts[0], parts[1], parts[2]})
+	}
+	verdicts := make([]branchVerdict, len(lines))
+	judgeEach(cfg, len(lines), func(i int) {
+		l := lines[i]
+		verdicts[i] = judgeTip(cfg.baseContext(), dir, l.tip, l.branch, l.upstream, remotes, cfg)
+	})
+
+	var losses []Loss
+	var released []release.Release
+	for i, l := range lines {
+		branch, tip, v := l.branch, l.tip, verdicts[i]
 		if v.durable {
 			continue
+		}
+		// A scan-error verdict means the check couldn't run, not that the
+		// commits are at risk; a release doesn't answer that.
+		if v.kind != LossScanError {
+			if r, ok := cfg.releases.Applies(repo, release.Item{Repo: repo, Kind: release.KindBranch, Name: branch}, tip); ok {
+				released = append(released, r)
+				continue
+			}
 		}
 		losses = append(losses, Loss{
 			Kind:   v.kind,
@@ -455,7 +624,37 @@ func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]strin
 			Path:   branchPath[branch],
 		})
 	}
-	return losses
+	return losses, released
+}
+
+// judgeEach runs judge(i) for every i below n. The calling goroutine holds
+// one of the instance's slots (cfg.slots) and judges in it; each further
+// judgment runs at once in a slot no other repository is using, and when
+// none is free, in the caller's own, in order. So a repository with many
+// branches spreads them over the slots the instance's other repositories
+// leave idle, without the instance ever running more than its slots allow.
+// Every verdict is the one judge gives alone: only when each is asked
+// changes. A scan with no slots (a repository scanned on its own) judges in
+// order.
+func judgeEach(cfg scanConfig, n int, judge func(i int)) {
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		if cfg.slots != nil && i < n-1 {
+			select {
+			case cfg.slots <- struct{}{}:
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-cfg.slots }()
+					judge(i)
+				}()
+				continue
+			default:
+			}
+		}
+		judge(i)
+	}
+	wg.Wait()
 }
 
 // scanStashes returns the count of `git stash list` entries. A builder from
@@ -473,29 +672,38 @@ func scanStashes(cfg scanConfig, treeDir string) (int, error) {
 
 // scanDetachedOrphan checks a detached HEAD. Commits a local branch also
 // holds are judged with that branch; otherwise HEAD is judged like a branch
-// tip. Returns nil when HEAD is on a branch or its commits are durable.
-func scanDetachedOrphan(treeDir string, remotes []*remoteInfo, cfg scanConfig) (*Loss, error) {
+// tip. Returns nil when HEAD is on a branch or its commits are durable. A
+// HEAD that isn't durable but that a detached release of the worktree name,
+// in repository repo, covers at its current commit (WithReleases) comes back
+// as that release instead of a loss; the release is asked only after
+// judgeTip, so a durable HEAD is never listed as released.
+func scanDetachedOrphan(treeDir, repo, name string, remotes []*remoteInfo, cfg scanConfig) (*Loss, *release.Release, error) {
 	// Is HEAD detached? `symbolic-ref -q HEAD` exits 1 when detached.
 	if _, err := gitOutput(cfg, treeDir, "symbolic-ref", "-q", "HEAD"); err == nil {
-		return nil, nil // on a branch
+		return nil, nil, nil // on a branch
 	}
 	headOut, err := gitOutput(cfg, treeDir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	head := strings.TrimSpace(headOut)
 	out, err := gitOutput(cfg, treeDir, "rev-list", "--count", head, "--not", "--branches")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if strings.TrimSpace(out) == "0" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	v := judgeTip(context.Background(), treeDir, head, "", "", remotes, cfg)
+	v := judgeTip(cfg.baseContext(), treeDir, head, "", "", remotes, cfg)
 	if v.durable {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return &Loss{Kind: LossDetachedOrphan, Detail: v.reason}, nil
+	if v.kind != LossScanError && repo != "" && name != "" {
+		if r, ok := cfg.releases.Applies(repo, release.Item{Repo: repo, Kind: release.KindDetached, Name: name}, head); ok {
+			return nil, &r, nil
+		}
+	}
+	return &Loss{Kind: LossDetachedOrphan, Detail: v.reason}, nil, nil
 }
 
 // listWorktrees parses `git worktree list --porcelain` and returns every
@@ -699,4 +907,15 @@ func FormatScans(scans []InstanceScan, w io.Writer, workspaceName string) {
 	if workspaceName != "" {
 		fmt.Fprintf(w, `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", workspaceName)
 	}
+}
+
+// parseTrackedPaths splits git ls-files -z output into its paths.
+func parseTrackedPaths(out string) []string {
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }

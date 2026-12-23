@@ -43,17 +43,27 @@ const recordGoldenV1 = `{
       "authority": "merge-pr",
       "sources": [
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     },
     {
       "authority": "close-issue",
       "sources": [
         "dispatch",
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "dispatch": "allowed",
+  "dispatch_source": "dispatcher",
+  "mcp_servers": [
+    "github"
+  ],
+  "mcp_servers_source": "dispatcher"
 }
 `
 
@@ -76,7 +86,11 @@ func recordGolden() authority.Record {
 			{Authority: authority.MergePR, Sources: []authority.Source{"role:coordinator"}},
 			{Authority: authority.CloseIssue, Sources: []authority.Source{"dispatch", "role:coordinator"}},
 		},
-		UnknownGrant: []authority.RawGrantEntry{},
+		UnknownGrant:     []authority.RawGrantEntry{},
+		MayDispatch:      true,
+		DispatchSource:   authority.LayerDispatcher,
+		MCPServers:       []string{"github"},
+		MCPServersSource: authority.LayerDispatcher,
 	}
 }
 

@@ -115,9 +115,20 @@ func TestRetaskWakeBeforeWorkerExitCopies(t *testing.T) {
 
 // TestRetaskWorkerExitTimeout: a worker process that is still running when
 // the bound passes refuses settle-timeout, names the pid and wakes nothing.
+//
+// The one settle bound covers three waits in turn: the listing, the job
+// state and the worker's process. Only the last should time out here, so
+// the first two must settle on their first read whatever the runner's
+// speed. SETTLE_LISTINGS=0 has the stub drop the pid from the first listing
+// after the stop (by default it keeps it for two more, and three stub runs
+// can take longer than the bound on a loaded runner, which timed the
+// listing out instead), and the stub writes the job state within the stop.
+// The process outlives the bound by LINGER, so that wait times out on any
+// runner.
 func TestRetaskWorkerExitTimeout(t *testing.T) {
 	rf := newRetaskFixture(t, withRealWorkerProcess)
 	shortenRetaskBounds(t, 300*time.Millisecond, time.Second)
+	setKnob(t, rf, "SETTLE_LISTINGS", "0")
 	setKnob(t, rf, "LINGER", "30")
 	pid, err := os.ReadFile(filepath.Join(rf.stub.State, "sessions", retaskTestShort, "pid"))
 	if err != nil {

@@ -404,7 +404,9 @@ func TestDispatchAuthority_ParentLink(t *testing.T) {
 			if rec.ParentDispatchID != tc.wantID || rec.ParentDispatchSource != tc.wantSource {
 				t.Errorf("parent = %q from %q, want %q from %q", rec.ParentDispatchID, rec.ParentDispatchSource, tc.wantID, tc.wantSource)
 			}
-			if tc.record == v2 && (len(rec.Grant) != 0 || rec.Level != authority.Autonomous) {
+			// A newer-version parent holds nothing this build can read: it
+			// passes on no grant and holds the child to strict.
+			if tc.record == v2 && (len(rec.Grant) != 0 || rec.Level != authority.Strict || rec.LevelSource != authority.LayerDispatcher) {
 				t.Errorf("the child took something from a newer-version parent: %+v", rec)
 			}
 		})
@@ -708,8 +710,8 @@ func plantConventionOverlay(t *testing.T, name, body string) {
 // expected document for a request mixing --grant, --role and an
 // overlay-narrowed ceiling.
 func TestDispatchAuthority_WholeRecord(t *testing.T) {
-	_, f := authorityWorkspace(t, r8aExample+"\n[authority.roles.reviewer]\nauthorities = [\"merge-pr\"]\n", "")
-	conventionOverlay(t, "test-ws", "[authority]\nceiling = [\"merge-pr\", \"close-issue\"]\n", "")
+	_, f := authorityWorkspace(t, r8aExample+"\n[authority.roles.reviewer]\nauthorities = [\"merge-pr\"]\n\n[mcp.servers.zeta]\ncommand = \"zeta-mcp\"\n", "")
+	conventionOverlay(t, "test-ws", "[authority]\nceiling = [\"merge-pr\", \"close-issue\"]\n\n[mcp.servers.alpha]\ncommand = \"alpha-mcp\"\n", "")
 	dispatchGrants = []string{"close-issue"}
 	dispatchRoles = []string{"reviewer"}
 	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
@@ -745,16 +747,36 @@ func TestDispatchAuthority_WholeRecord(t *testing.T) {
       "authority": "merge-pr",
       "sources": [
         "role:reviewer"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     },
     {
       "authority": "close-issue",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "dispatch": "allowed",
+  "dispatch_source": "root-share",
+  "mcp_servers": [
+    "alpha",
+    "zeta"
+  ],
+  "mcp_servers_source": "root-share",
+  "root_share": {
+    "applied_by": "dispatch",
+    "source": "default",
+    "level": "supervised",
+    "grant": [
+      "merge-pr",
+      "close-issue"
+    ]
+  }
 }
 `
 	if got := withoutDispatchID(recordBytes(t, f)); got != want {
@@ -1176,7 +1198,7 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 	if !ok {
 		t.Fatal("no settings document in the launch")
 	}
-	wantKeys := []string{"OTEL_RESOURCE_ATTRIBUTES", "PASS_MARK", config.ReapKeyEnv, config.DispatchIDEnv, config.WorkspaceEnv, config.DispatchModeEnv, config.SessionStateDirEnv}
+	wantKeys := []string{"OTEL_RESOURCE_ATTRIBUTES", "PASS_MARK", config.ReapKeyEnv, config.DispatchIDEnv, config.WorkspaceEnv, config.DispatchModeEnv, config.SessionStateDirEnv, config.CallerKeyEnv, config.KotoWakeWatcherEnv, config.KotoWakeWatcherOnEnv}
 	if keys := settingsEnvKeys(t, req.Passthrough); !reflect.DeepEqual(keys, wantKeys) {
 		t.Errorf("settings env keys = %v, want %v", keys, wantKeys)
 	}

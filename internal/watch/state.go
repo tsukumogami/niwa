@@ -314,6 +314,13 @@ type StagedRecord struct {
 	// staged review stale. It is platform-vouched hex from GetPullHead, never
 	// author-controlled free text.
 	DispatchedSHA string `json:"dispatched_sha"`
+	// DraftEpochSHA is the head the draft in the instance was asked for.
+	// Staging sets it to DispatchedSHA in the same write. A continuation
+	// moves DispatchedSHA and leaves this alone, so while the two differ the
+	// file in the instance may hold text for the older head, and niwa won't
+	// copy it out as a draft for the new one. Empty in a record written
+	// before the field existed, which no draft is copied out under either.
+	DraftEpochSHA string `json:"draft_epoch_sha,omitempty"`
 	// SessionID is the review session's full Claude Code conversation UUID,
 	// captured best-effort at stage time by the jobs-dir cwd-correlation
 	// (captureSessionID). It is the id `claude --resume <SessionID>` accepts (the
@@ -330,11 +337,10 @@ type StagedRecord struct {
 	// missed. It MUST pass isSafeHandle before it becomes a CLI argument.
 	ShortID string `json:"short_id,omitempty"`
 	// ReapKey is the NIWA_REAP_KEY value the review session was launched with,
-	// minted at stage time and reused by its continuation. A review session
-	// has no session mapping (it is launched inside an instance, which the
-	// SessionStart hook never provisions for), so this record is where the
-	// discard of a review whose session is gone finds the key to hand the
-	// workspace's on-reap command. Empty in a record written before the field
+	// minted at stage time and reused by its continuation. Each watch pass
+	// copies it onto the review's watch mapping, and the discard of a review
+	// whose session is gone finds the key here to hand the workspace's
+	// on-reap command. Empty in a record written before the field
 	// existed; the session id stands in then. It is checked against the reap
 	// key pattern before any use.
 	ReapKey string `json:"reap_key,omitempty"`
@@ -353,7 +359,336 @@ type StagedRecord struct {
 	// loads from the instance root changed. Empty in a record written before the
 	// field existed; such a record is never continued.
 	SettingsDigest string `json:"settings_digest,omitempty"`
+	// LaunchOptionsDigest is LaunchOptionsDigest of the options Claude Code
+	// saved for the review's session, read right after the stage captured its
+	// ids. A follow-up through niwa retask refuses when the options saved at
+	// the time digest to anything else. Empty in a record written before the
+	// field existed, or when the stage couldn't read the saved options; the
+	// next pass that finds the saved options passing CheckReviewSavedOptions
+	// records it, and until then a follow-up refuses the review.
+	LaunchOptionsDigest string `json:"launch_options_digest,omitempty"`
+	// Kind is what the record stages: empty for a review (every record written
+	// before the field existed is one) and RecordKindDocument for a watched
+	// document's session. A document record carries Owner and Repo, no Number,
+	// and the fields below.
+	Kind string `json:"kind,omitempty"`
+	// Path, Commit and Topic identify a document record's document: its path
+	// in the repository, the commit at which it was seen Accepted, and the
+	// topic its file name gives. They are the identifiers its prompt carries.
+	Path   string `json:"path,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Topic  string `json:"topic,omitempty"`
+	// KotoRoot is a document record's koto store directory,
+	// ~/.niwa/w-<key>/watch-koto/<handle>/, holding the live/ store the
+	// session writes (its KOTO_HOME) and, once decided, decided/. StagedSession
+	// is the koto session name the session's workflow addresses its acceptance
+	// question to, the value of its NIWA_STAGED_SESSION. Both are empty on a
+	// review record.
+	KotoRoot      string `json:"koto_root,omitempty"`
+	StagedSession string `json:"staged_session,omitempty"`
+	// Launched is set on a document record once its session's launch
+	// returned. The record is written before the launch with it unset, so a
+	// pass that finds a record without it knows a staging was cut short and
+	// settles it (the document source does; prune leaves such a record alone).
+	Launched bool `json:"launched,omitempty"`
+	// Decided is set on a document record by niwa watch decide once the
+	// decision and the answer are recorded in the store's decided/, before
+	// the sessions are pinned and live/ is sealed. It is the record decide
+	// prints. Empty until then. Once it is set, prune removes live/ and keeps
+	// decided/; a discarded draft's record and instance go, and an accepted
+	// draft's are kept until the developer removes the instance.
+	Decided *DocumentDecision `json:"decided,omitempty"`
+	// EligibleCoordinator is set on a document record at staging when
+	// exactly one dispatched session's clone holds the merged pull request's
+	// head (see FindEligibleCoordinator). Empty when none was found; then
+	// only the developer may decide.
+	EligibleCoordinator *EligibleCoordinator `json:"eligible_coordinator,omitempty"`
+	// Source names the source the record came from, a key into the source
+	// registry (see LookupSource). Empty in a record written before the field
+	// existed, which reads as SourceGitHub, unless Kind marks a document
+	// record, which always reads as SourceDocuments (see SourceOf).
+	Source string `json:"source,omitempty"`
+	// CreatedAt is when the request was opened, as the platform reported it
+	// (RFC 3339): the age the staged list orders by. It is the request's age,
+	// not when niwa staged it, so a PR noticed late still ranks by how long it
+	// has waited. The pass refreshes it from each poll. Empty in a record
+	// written before the field existed; such a record ranks last in its group.
+	CreatedAt string `json:"created_at,omitempty"`
+	// Draft is the pull request's draft flag from the last poll that returned
+	// it. It is not DraftPath, which is the review's own draft file. A draft
+	// lists after every ready request.
+	Draft bool `json:"draft,omitempty"`
+	// State is what the pass's prune last found for the record: StateFresh,
+	// StateStale or StateHalted. The staged list makes no network call, so it
+	// reports this instead of checking. Read it through RecordState.
+	State string `json:"state,omitempty"`
+
+	// The review facts below are written by the watch pass alone, the one
+	// writer of a review's facts, and read by niwa sessions, which makes no
+	// network call and no koto call. Each is empty in a record written before
+	// it existed; the Record* readers give the value such a record reads as.
+
+	// SessionRole is the role niwa sessions lists the review under:
+	// SessionRolePRReviewer, written at staging. Read it through
+	// RecordSessionRole.
+	SessionRole string `json:"session_role,omitempty"`
+	// Title is the pull request's title as CleanTitle left it, taken from the
+	// fetch staging and each continuation already make. It is text the PR's
+	// author wrote: it is never put into a prompt, a settings file or a
+	// command line. Empty in an older record until a pass continues it.
+	Title string `json:"title,omitempty"`
+	// DraftedCommit is the head the session's last finished turn reviewed.
+	// Staging sets it to the head the first turn starts on. A continuation
+	// that delivers moves DispatchedSHA and leaves this alone; the pass moves
+	// it to DispatchedSHA once it finds that turn finished: the session idle
+	// and a draft the resumed turn wrote (DeliveredDraftDigest). Read it
+	// through RecordDraftedCommit.
+	DraftedCommit string `json:"drafted_commit,omitempty"`
+	// HeadCommit is the pull request's head the pass's last freshness check
+	// saw. Staging sets it to the staged head. Read it through
+	// RecordHeadCommit.
+	HeadCommit string `json:"head_commit,omitempty"`
+	// DeliveredAt is when a continuation last delivered its re-review prompt
+	// (RFC 3339 with nanoseconds, UTC). A draft written after it is the
+	// resumed turn's. Empty until a continuation delivers.
+	DeliveredAt string `json:"delivered_at,omitempty"`
+	// DeliveredDraftDigest is the SHA-256 (hex) of the draft file's bytes when
+	// a continuation delivered, or "" when there was no draft then. A draft
+	// whose bytes hash to something else was written by the resumed turn.
+	DeliveredDraftDigest string `json:"delivered_draft_digest,omitempty"`
+	// Mode and ModeSetBy are the session's mode and who set it: ModeAuto and
+	// ModeSetByWatch, written at staging. Read them through RecordMode and
+	// RecordModeSetBy.
+	Mode      string `json:"mode,omitempty"`
+	ModeSetBy string `json:"mode_set_by,omitempty"`
+	// Need and NeedReason are what the pass last found the review needs from
+	// a person: NeedNone while its draft isn't finished, and NeedUnavailable
+	// with a reason when niwa can't raise a need for it. Empty until a pass
+	// writes them, which reads as NeedNone.
+	Need       string `json:"need,omitempty"`
+	NeedReason string `json:"need_reason,omitempty"`
+
+	// The koto side of a review's needs, written by the watch pass alone (see
+	// review_need_state.go and ValidateReviewNeedFields). Each is empty in a
+	// record no pass has raised a need for.
+	KotoSession  string             `json:"koto_session,omitempty"`
+	Needs        []ReviewNeedRecord `json:"needs,omitempty"`
+	WaitNames    []string           `json:"wait_names,omitempty"`
+	WaitID       string             `json:"wait_id,omitempty"`
+	PendingRaise *PendingRaise      `json:"pending_raise,omitempty"`
+	LastAttempt  *NeedAttempt       `json:"last_attempt,omitempty"`
+	NeedNote     *NeedNote          `json:"need_note,omitempty"`
+	// AnswerNote is written by the wake when a person's answer to a need
+	// isn't one niwa passes to the review (AnswerCauseOwnWords or
+	// AnswerCauseMismatch); a delivered follow-up removes it.
+	AnswerNote *NeedNote `json:"answer_note,omitempty"`
 }
+
+// The words of a review's facts.
+const (
+	// SessionRolePRReviewer is the session role of a staged review.
+	SessionRolePRReviewer = "pr-reviewer"
+	// ModeAuto is the mode a review session runs in.
+	ModeAuto = "auto"
+	// ModeSetByWatch says the watch pass set a review's mode.
+	ModeSetByWatch = "watch"
+	// ModeSetByNotRecorded is what an older record's mode setter reads as.
+	ModeSetByNotRecorded = "not-recorded"
+	// NeedNone: the review needs nothing from a person, or its draft isn't
+	// finished yet.
+	NeedNone = "none"
+	// NeedUnavailable: niwa can't raise a need for the review; NeedReason says
+	// why.
+	NeedUnavailable = "unavailable"
+	// NeedReasonKotoVersion: the installed koto is missing or older than
+	// KotoReviewNeedMinVersion, so niwa makes no koto call for the review.
+	NeedReasonKotoVersion = "koto-version"
+	// NeedReasonNoSessionID: the review's session id wasn't captured, so
+	// there is no session to raise a need for.
+	NeedReasonNoSessionID = "no-session-id"
+)
+
+// RecordSessionRole is rec's session role, the word niwa sessions lists the
+// review under. A review record written before the field existed reads
+// SessionRolePRReviewer: every review is one. So does a record holding a word
+// this niwa doesn't know, since the record is a file on disk and its row must
+// still carry one of the documented roles.
+func RecordSessionRole(rec StagedRecord) string {
+	switch rec.SessionRole {
+	case SessionRolePRReviewer:
+		return rec.SessionRole
+	default:
+		return SessionRolePRReviewer
+	}
+}
+
+// RecordDraftedCommit is the head rec's last finished turn reviewed. A record
+// written before the field existed reads its DispatchedSHA.
+func RecordDraftedCommit(rec StagedRecord) string {
+	if rec.DraftedCommit != "" {
+		return rec.DraftedCommit
+	}
+	return rec.DispatchedSHA
+}
+
+// RecordHeadCommit is the head the pass last saw for rec. A record no pass
+// has written it on reads its DispatchedSHA.
+func RecordHeadCommit(rec StagedRecord) string {
+	if rec.HeadCommit != "" {
+		return rec.HeadCommit
+	}
+	return rec.DispatchedSHA
+}
+
+// RecordMode is rec's mode. Watch launches every review in ModeAuto and
+// nothing changes it, so that is the only word a review's mode reads: an
+// older record with none, and a record edited to hold any other value, read
+// ModeAuto too.
+func RecordMode(rec StagedRecord) string {
+	return ModeAuto
+}
+
+// RecordModeSetBy is who set rec's mode: ModeSetByWatch when the record says
+// so, ModeSetByNotRecorded for an older record and for any other value.
+func RecordModeSetBy(rec StagedRecord) string {
+	if rec.ModeSetBy == ModeSetByWatch {
+		return ModeSetByWatch
+	}
+	return ModeSetByNotRecorded
+}
+
+// ValidGitHubOwner reports whether s has the shape of a GitHub user or
+// organization name: 1 to 39 letters, digits and hyphens.
+func ValidGitHubOwner(s string) bool {
+	if s == "" || len(s) > 39 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ValidGitHubRepo reports whether s has the shape of a GitHub repository
+// name: 1 to 100 letters, digits, hyphens, underscores and dots, and not "."
+// or "..".
+func ValidGitHubRepo(s string) bool {
+	if s == "" || len(s) > 100 || s == "." || s == ".." {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// RecordNeed is rec's need; a record no pass has written one on reads
+// NeedNone, with no reason.
+func RecordNeed(rec StagedRecord) (need, reason string) {
+	if rec.Need == "" {
+		return NeedNone, ""
+	}
+	return rec.Need, rec.NeedReason
+}
+
+// ReviewRowState is the state niwa sessions lists for a review: StateHalted
+// when its continuation is halted, StateStale when the head the pass last saw
+// differs from the head its last finished turn reviewed, StateFresh
+// otherwise. RecordState, the staged list's word, is a different reading and
+// is unchanged.
+func ReviewRowState(rec StagedRecord) string {
+	switch {
+	case rec.ContinuationHalted != "":
+		return StateHalted
+	case RecordHeadCommit(rec) != RecordDraftedCommit(rec):
+		return StateStale
+	}
+	return StateFresh
+}
+
+// The review states the prune records on a staged record.
+const (
+	// StateFresh: the freshness check passed (or a new review was just staged).
+	StateFresh = "fresh"
+	// StateStale: the freshness check failed and the record is kept because its
+	// session is still live.
+	StateStale = "stale"
+	// StateHalted: the record's continuation is halted.
+	StateHalted = "halted"
+)
+
+// RecordState is the state a staged list shows for rec. The on-disk halted
+// marker wins over the recorded state, so a continuation that halted after
+// this pass's prune shows as halted at once rather than a pass later. A record
+// written before State existed, or holding a word this version doesn't know,
+// reads as fresh until the next pass writes it.
+func RecordState(rec StagedRecord) string {
+	if rec.ContinuationHalted != "" {
+		return StateHalted
+	}
+	switch rec.State {
+	case StateFresh, StateStale, StateHalted:
+		return rec.State
+	}
+	return StateFresh
+}
+
+// The outcomes niwa watch decide records, in niwa's own words. koto's accept
+// kind takes only accepted and rejected, so a discard is recorded in koto as
+// rejected (DocumentDecision.KotoOutcome) while niwa says discarded.
+const (
+	DecisionAccepted  = "accepted"
+	DecisionDiscarded = "discarded"
+)
+
+// DocumentDecision is what niwa watch decide recorded for a staged document:
+// the document's identity from niwa's own record, the outcome and who decided
+// it, and the koto ids of the decision and of the answer that ended the
+// staged workflow. decide --json prints it.
+type DocumentDecision struct {
+	Handle     string `json:"handle"`
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Commit     string `json:"commit"`
+	// Outcome is DecisionAccepted or DecisionDiscarded; KotoOutcome is the
+	// outcome koto recorded, accepted or rejected.
+	Outcome     string `json:"outcome"`
+	KotoOutcome string `json:"koto_outcome"`
+	// Decider is koto's --by value, Authority the authority the decider
+	// holds and Surface where it decided from.
+	Decider   string `json:"decider"`
+	Authority string `json:"authority"`
+	Surface   string `json:"surface"`
+	// DecidedAt is the time decide took from the clock, RFC 3339 in UTC to
+	// the millisecond.
+	DecidedAt string `json:"decided_at"`
+	// KotoSession is the staged session name the decision and the answer are
+	// recorded under; Raiser is the session that asked the question.
+	KotoSession      string `json:"koto_session"`
+	Raiser           string `json:"raiser,omitempty"`
+	QuestionIdentity string `json:"question_identity,omitempty"`
+	DecisionID       string `json:"decision_id"`
+	AnswerID         string `json:"answer_id,omitempty"`
+	// ExportPath is where an accepted draft's docs/ tree was copied; empty
+	// for a discard. DecidedDir is the store copy the decision lives in.
+	ExportPath string `json:"export_path,omitempty"`
+	DecidedDir string `json:"decided_dir"`
+}
+
+// RecordKindDocument is StagedRecord.Kind for a watched document's session.
+const RecordKindDocument = "document"
+
+// IsDocument reports whether the record stages a watched document rather
+// than a review.
+func (r StagedRecord) IsDocument() bool { return r.Kind == RecordKindDocument }
 
 // SaveStagedRecord writes a staged-review record keyed by handle. The write is
 // atomic (a temp file in the same directory, then a rename): a torn record
@@ -362,6 +697,9 @@ type StagedRecord struct {
 func SaveStagedRecord(workspaceRoot string, rec StagedRecord) error {
 	if !isSafeHandle(rec.Handle) {
 		return fmt.Errorf("refusing to save record with unsafe handle %q", rec.Handle)
+	}
+	if rec.Handle+".json" == documentsStateName {
+		return fmt.Errorf("refusing to save record with handle %q: the name is the document source's state file", rec.Handle)
 	}
 	dir := filepath.Join(workspaceRoot, stagedRecordsRelDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -456,6 +794,9 @@ func ListStagedHandles(workspaceRoot string) ([]string, error) {
 			continue
 		}
 		name := e.Name()
+		if name == documentsStateName {
+			continue // the document source's state, not a staged record
+		}
 		if strings.HasSuffix(name, ".json") {
 			handles = append(handles, strings.TrimSuffix(name, ".json"))
 		}

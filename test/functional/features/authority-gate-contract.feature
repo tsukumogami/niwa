@@ -1,6 +1,7 @@
 Feature: the authority guide's reference checks inside a stub gate
   docs/guides/authority-grants.md ships the checks a gate uses to read a
-  dispatch's grant: niwa_holds, niwa_grant_decides and niwa_settles. These
+  dispatch's grant, niwa_holds, niwa_grant_decides and niwa_settles, and the
+  reader of a parent's sources, niwa_parent_observed. These
   scenarios read them from the guide and source them into a stub gate. The
   stub's own rule, today's behaviour, allows an instance on its exemption list
   and denies the rest. When niwa_grant_decides returns 0 the grant decides
@@ -99,6 +100,17 @@ Feature: the authority guide's reference checks inside a stub gate
     And "niwa_holds merge-pr" returns non-zero
     And the stub gate allows "merge-pr" at point "merge-own-pr" for an exempt instance
     And the stub gate denies "merge-pr" at point "merge-own-pr" for a non-exempt instance
+
+  Scenario: a worker dispatched from a plain shell has no observed parent, and its grant is unchanged
+    Given a config repo "ws" exists with authority fixture "r8a-example"
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --grant merge-pr" from the workspace root
+    Then the exit code is 0
+    And "niwa_parent_observed aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" returns non-zero
+    And "niwa_holds merge-pr" returns 0
+    And the stub gate allows "merge-pr" at point "merge-own-pr" for a non-exempt instance
 
   Scenario Outline: a lookup through <niwa> niwa keeps today's verdict
     Given the gate's niwa is "<niwa>"

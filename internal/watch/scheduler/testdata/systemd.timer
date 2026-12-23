@@ -1,0 +1,12 @@
+# niwa watch schedule myws-01234567: root /work/my ws %h $HOME key w-0123456789abcdef0123456789abcdef
+# Written by niwa watch schedule install; niwa watch schedule remove deletes it.
+[Unit]
+Description=niwa watch timer for niwa-watch-myws-01234567
+
+[Timer]
+OnBootSec=300s
+OnUnitActiveSec=300s
+Unit=niwa-watch-myws-01234567.service
+
+[Install]
+WantedBy=timers.target

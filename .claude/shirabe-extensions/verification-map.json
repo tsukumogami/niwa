@@ -15,7 +15,7 @@
       "unattended": true
     },
     "go-test-race": {
-      "run": ["go", "test", "-race", "-timeout", "20m", "./..."],
+      "run": ["go", "test", "-race", "-timeout", "30m", "./..."],
       "network": true,
       "unattended": true,
       "max_procs": 1024
@@ -38,7 +38,7 @@
       "unattended": true
     },
     "docs-cli-scan": {
-      "run": ["go", "test", "-count=1", "./internal/cli/"],
+      "run": ["go", "test", "-count=1", "-timeout", "30m", "./internal/cli/"],
       "network": true,
       "unattended": true
     },

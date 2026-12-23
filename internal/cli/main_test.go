@@ -1,15 +1,25 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
 // agentStubScript stands in for every agent binary a dispatch can launch. It
@@ -30,10 +40,13 @@ echo "$(basename "$0"): stubbed by internal/cli TestMain; unit tests must not la
 exit 1
 `
 
-// TestMain puts a stub first on PATH for every agent binary a dispatch can
-// launch, so a test that reaches the real launcher by mistake runs the stub
-// instead of starting a live session. It also sets the process umask to 022
-// (see the comment where it does).
+// TestMain hands the tests to livegate.Main (inside runWithAgentStubs), so a
+// live gate's helper processes (its prechecks and MCP stub, which are this
+// test binary started again) do their job and exit, and a live run is torn
+// down on SIGINT or SIGTERM. It also puts a stub first on PATH for every agent
+// binary a dispatch can launch, so a test that reaches the real launcher by
+// mistake runs the stub instead of starting a live session, and sets the
+// process umask to 022 (see the comment where it does).
 //
 // Without this, the mistake is silent on a developer machine: a background
 // `claude --bg` succeeds, registers in the developer's agent view with a
@@ -41,10 +54,6 @@ exit 1
 // someone removes it by hand. CI never notices, because CI has no agent
 // installed.
 func TestMain(m *testing.M) {
-	// The MCP deny live test re-runs this test binary as its stub MCP server.
-	if dir := os.Getenv(liveMCPStubDirEnv); dir != "" {
-		os.Exit(runLiveMCPStub(dir, os.Stdin, os.Stdout))
-	}
 	// A run started from inside a Claude Code session inherits the session's
 	// launch directory, which the worktree hooks anchor on. Tests that want an
 	// anchor set it themselves.
@@ -55,6 +64,15 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"KOTO_ANCHOR", "KOTO_DISPATCHER_ANCHOR", "KOTO_DISPATCHER_PREFIX"} {
 		os.Unsetenv(name)
 	}
+	// A run started from a session niwa dispatched inherits that session's
+	// caller key, which a root dispatch reads to identify its caller, so the
+	// caller-key tests would see the session's key instead of their own
+	// (niwa#818). Tests that want a key set it themselves with t.Setenv.
+	os.Unsetenv(config.CallerKeyEnv)
+	// Claude Code's jobs root follows CLAUDE_CONFIG_DIR (niwa#791), so a run
+	// from a shell that sets it would read the developer's jobs instead of the
+	// sandbox HOME the tests seed. Tests that want it set it themselves.
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
 	// The suite's files and directories take their modes from the umask,
 	// and niwa's check before claude rm refuses a group-writable job
 	// directory, so under the umask 002 some hosts run with, tests that
@@ -62,8 +80,60 @@ func TestMain(m *testing.M) {
 	// under 022 whatever the shell's is; a test about another umask sets it
 	// itself (underUmask).
 	syscall.Umask(0o022)
+	// A run started from inside an agent session has the agent among its
+	// ancestors, which would hold every root dispatch in the suite to none.
+	// The suite reads as a plain terminal; a test about ancestry stubs the
+	// reader itself, and the ancestry tests' child runs keep the real one.
+	// Every dispatch mints a fresh caller key; the suite's are fixed, so a
+	// test comparing two launches compares what it changed.
+	newCallerKey = func() (string, error) { return suiteCallerKey, nil }
+	// The same goes for niwa mode set's and niwa wait's caller: the suite
+	// places it as a person at a terminal, and a test about placement sets
+	// sessionCallerPlace itself.
+	sessionCallerPlace = func(string) attribution.Attribution { return suitePerson }
+	// niwa destroy places its caller too; the suite's destroys run as a
+	// person, and a test about who may destroy sets destroyPlace itself.
+	destroyPlace = func(string) attribution.Attribution { return suitePerson }
+	// niwa reset places its caller the same way, and so do its tests.
+	resetPlace = func(string) attribution.Attribution { return suitePerson }
+	// The resumed hook takes its home from the account database, which here
+	// is the developer's real home. The suite's sandbox home stands in for
+	// it, read when the hook runs; a test about where it comes from sets
+	// resumedHookHomeDir itself.
+	resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil }
+	// niwa sessions --last-message is placed and homed the same way: the
+	// suite's caller is a person, and its home is the sandbox's. A test
+	// about lineage or about the home sets sessionsPlace or
+	// lastMessageAccountHome itself.
+	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
+	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// The suite's caller has a controlling terminal, though a CI runner has
+	// none; a test about a caller with none calls noTerminal. The ancestry
+	// tests' child runs have one too, so only what they're about holds them.
+	callerHasTerminal = func() bool { return true }
+	if os.Getenv(callerBindingHelperEnv) == "" {
+		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
+		})
+		// For the same reason the suite finds no claude process above it,
+		// so no session record of the developer's own names a session in
+		// niwa authority check's answer; a test about the record stubs it
+		// itself (stubBoundSessionRecord).
+		callerplace.StubSessionRecord(0, "")
+	}
+	// The host's own identity would reach niwa authority check's machine
+	// object, so the suite's host has none; a test about it stubs it
+	// itself (stubMachineIdentity).
+	machineIdentity = func() (string, error) { return "", errors.New("the test suite's host has no machine identity") }
 	os.Exit(runWithAgentStubs(m))
 }
+
+// suitePerson is the placement the suite gives niwa mode set's and niwa
+// wait's caller by default.
+var suitePerson = attribution.Attribution{Kind: attribution.Person, Evidence: "controlling terminal, no agent ancestor"}
+
+// suiteCallerKey is the caller key every dispatch in the suite mints.
+const suiteCallerKey = "5151515151515151515151515151515151515151515151515151515151515151"
 
 // observerSpawns records each home the stubbed spawnObserver was asked to
 // start a watcher for.
@@ -92,10 +162,27 @@ func observerSpawnsFor(home string) int {
 	return n
 }
 
-// preStubHome and preStubPath are HOME and PATH as the test binary started with,
-// before runWithAgentStubs replaced them. Only the live gates read them: they
-// drive the real claude, which needs the developer's PATH and ~/.claude.
-var preStubHome, preStubPath string
+// preStubPath is PATH as the test binary started with, before
+// runWithAgentStubs replaced it. Only the live gates read it: livegate links
+// the real claude into its run's PATH, and finds it on this one.
+var preStubPath string
+
+// preStubEnv is the process environment as runWithAgentStubs found it, before
+// it put throwaway directories in HOME, XDG_CONFIG_HOME and XDG_STATE_HOME and
+// its stubs first on PATH. Only the live probes read it: they build niwa with
+// it, so the build uses the cache the suite's own HOME hides, and tell the
+// person's home apart from their own by it.
+var preStubEnv []string
+
+// preStubGetenv reads one variable from preStubEnv.
+func preStubGetenv(key string) string {
+	for _, kv := range preStubEnv {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
 
 // runWithAgentStubs runs the package's tests with the agent binaries stubbed
 // and fails the run if any stub was invoked. It also points XDG_STATE_HOME
@@ -112,13 +199,16 @@ var preStubHome, preStubPath string
 // Tests that set PATH themselves -- emptying it, or prepending their own fake
 // -- are unaffected: t.Setenv replaces the value set here for that test only.
 func runWithAgentStubs(m *testing.M) int {
-	preStubHome, preStubPath = os.Getenv("HOME"), os.Getenv("PATH")
+	preStubPath = os.Getenv("PATH")
+	preStubEnv = os.Environ()
 	dir, err := os.MkdirTemp("", "niwa-cli-agent-stubs-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "creating the agent stub directory: %v\n", err)
 		return 1
 	}
 	defer os.RemoveAll(dir)
+	gitTemplateRoot = filepath.Join(dir, "shared-git-repo")
+	defer unlockGitTemplate() // after RemoveAll's defer, so it runs first
 
 	for _, name := range launchedAgentBinaries() {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(agentStubScript), 0o755); err != nil {
@@ -150,6 +240,15 @@ func runWithAgentStubs(m *testing.M) int {
 			return 1
 		}
 	}
+	// Destroy reads the person's git configuration the way their own git
+	// would, and git takes these two over HOME. Leave neither pointing at
+	// the developer's real files; a test that wants one sets it itself.
+	for _, k := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"} {
+		if err := os.Unsetenv(k); err != nil {
+			fmt.Fprintf(os.Stderr, "unsetting %s: %v\n", k, err)
+			return 1
+		}
+	}
 
 	// The launch floor reads the free disk space under the workspace root. Give
 	// every test a large reading so none depends on the host's free space; a
@@ -168,7 +267,30 @@ func runWithAgentStubs(m *testing.M) int {
 	// write to its store. A test that wants koto stubs lookKoto and runKoto.
 	lookKoto = func() (string, error) { return "", fmt.Errorf("koto is stubbed out by internal/cli TestMain") }
 
-	code := m.Run()
+	// The branch proof reads the default branch from the repository's URL,
+	// and no test reaches a real remote: a URL that isn't a local file URL
+	// fails the read, as a remote that can't be reached would, before git
+	// runs. The live tests' bare repositories are file URLs.
+	liveDefault := branchLiveDefault
+	branchLiveDefault = func(ctx context.Context, env *removal.Env, url, recorded string) (string, string, error) {
+		if !strings.HasPrefix(url, "file://") {
+			return "", "", errors.New("fatal: internal/cli TestMain reads no remote but a local file URL")
+		}
+		return liveDefault(ctx, env, url, recorded)
+	}
+
+	// The removal path's pull-request checks read NIWA_GITHUB_API_URL only
+	// in the functional build. These tests, built without the tag, point
+	// them at their fake forges the same way; the one that checks the
+	// release build puts testhook's answer back.
+	removalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
+
+	// A test that holds an instance's lock and expects the refusal shouldn't
+	// wait the production 20 seconds for it; one that tests the wait sets its
+	// own bound.
+	instanceLockWait = 300 * time.Millisecond
+
+	code := livegate.Main(m)
 
 	if log, err := os.ReadFile(filepath.Join(dir, "invocations.log")); err == nil && len(log) > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: a test in this package ran an agent binary instead of a fake.\n"+
@@ -191,4 +313,13 @@ func launchedAgentBinaries() []string {
 		}
 	}
 	return names
+}
+
+// logStderr puts what a command wrote to standard error in the test log, for
+// a helper that returns standard output alone because its callers parse it.
+func logStderr(t *testing.T, errOut *bytes.Buffer) {
+	t.Helper()
+	if errOut.Len() > 0 {
+		t.Logf("standard error:\n%s", errOut)
+	}
 }

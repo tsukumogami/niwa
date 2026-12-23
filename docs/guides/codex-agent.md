@@ -219,6 +219,14 @@ carries the override, so a resume you copy from `niwa list` is writable in the
 instance directory, the same as the launch turn. Measured against codex-cli
 0.149.0.
 
+Newer Codex releases make the override matter less. By codex-cli 0.177.3 a
+resume restores the sandbox policy the session recorded, so a worker launched
+writable comes back writable with or without the override, and nothing is
+written to your configuration to make it so. That restore never widens a
+session: one that started read-only stays read-only even when the override is
+passed. niwa prints the override anyway, so a resume behaves the same on
+either kind of release. Measured on the `codex exec resume` form.
+
 That per-process shape is deliberate, and it's why the override isn't a line in
 your config instead: a persisted entry would vouch for anything anybody runs in
 that directory afterwards, where the override vouches for the one process it
@@ -265,6 +273,28 @@ task you gave it, and the repository files are all there to read. The next
 section is the detail: what lands at the instance root, what doesn't, and why.
 The prompt still has to carry the task.
 
+A dispatch that caps its tool servers, through `--mcp-server` or a capped
+dispatcher, is refused for Codex when the cap withholds any server the instance
+approves, since a Codex launch has no settings document to disable them in
+(`docs/guides/authority-grants.md` has the refusal). A root-started worker
+reads none of niwa's generated server tables today, but the refusal doesn't
+rest on that: a configuration document at the instance root, from
+`[instance.files]` or a later change, would hand it the servers, and nothing
+in the launch could hold them back.
+
+The cap also covers the servers your own Codex configuration defines. Before a
+capped launch, niwa runs `codex mcp list --json` in the instance with the
+worker's environment and trust grant, which lists the servers the worker
+would load from your Codex home and the project's `.codex/config.toml`. The
+check runs once, just before the launch. The dispatch is refused when any
+enabled one is outside the share. Set `enabled = false` on such a server in
+your `config.toml` (under `CODEX_HOME`, or `~/.codex`) to dispatch capped. The
+dispatch is also refused when that listing fails: codex isn't on `PATH`, your
+configuration doesn't load, or the listing times out. niwa reads only each
+server's name and `enabled` field, and never prints what the listing or its
+error stream says, since a server's command and environment can hold
+credentials.
+
 A Codex run's exit status doesn't tell you whether the work happened. A worker
 that couldn't write still exits 0, and an API failure of any kind — including
 running out of quota — exits 1 alongside every other error. Read the last
@@ -297,9 +327,11 @@ is attached is what reap checks last.
 
 When reap does reclaim an instance this way it says so on stderr, naming the
 instance and how long its session sat — that line is your notice, and there
-isn't a warning beforehand. Set `NIWA_REAP_IDLE_GRACE` to change the window; it
-takes a duration like `72h`. `niwa destroy <instance>` still works if you'd
-rather not wait.
+isn't a warning beforehand. Set `NIWA_REAP_IDLE_GRACE` to lengthen the window;
+it takes a duration like `72h`. It can't go below the 24-hour default: a
+shorter value is raised to `24h`, and niwa prints
+`niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`
+once on stderr. `niwa destroy <instance>` still works if you'd rather not wait.
 
 One platform caveat. The lock check needs `flock`, which niwa has on Linux and
 macOS and not on Windows. Without it niwa can't tell a finished session from a
@@ -334,6 +366,15 @@ how `/dispatch` and the rest reach a worker that never opens a repository. If
 your workspace configures a plugin of its own called `niwa`, it isn't delivered
 at the root — that name carries niwa's plugin there — and apply says so, naming
 both trees; its per-repository delivery is unaffected.
+
+niwa's own plugin reaches the root as a link to the tree apply extracts at
+`.niwa/plugin/niwa`, or as a copy of that tree where apply can't make a link;
+the worker can write either. Before a Codex dispatch starts `codex`, it checks
+that the link or the copy is apply's and that the tree matches the one the
+running niwa carries, and refuses the launch with `environment-unusable` when
+either isn't so. A session you start yourself, `codex resume` included,
+gets no such check. [The launch environment guide](launch-environment.md#niwas-own-plugin-and-a-codex-worker)
+has the details and the limits.
 
 **It doesn't get the configuration half.** MCP servers, the environment, and the
 approval posture all ride `.codex/config.toml`, and niwa writes that file into
@@ -481,6 +522,14 @@ interrupted apply leaves the previous file whole. And a config niwa can't read
 or can't parse is left byte-untouched and reported as a warning — replacing it
 would discard content that isn't niwa's to discard, and failing over it would
 make one broken file break every create and apply.
+
+`CODEX_HOME` has to be an absolute path for niwa to use it. A relative value,
+or one starting with `~` (nothing expands it), would resolve against whatever
+directory niwa happens to run in, which isn't the file Codex reads. So niwa
+writes and removes no trust entry, prints a warning naming `CODEX_HOME`, and
+keeps its record of what it wrote earlier so a later apply under a usable value
+can still retract it. The MCP server name check reads nothing in that case and
+says so the same way.
 
 ### Codex's default environment excludes are off, and niwa leaves them that way
 

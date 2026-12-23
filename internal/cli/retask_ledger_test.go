@@ -294,8 +294,8 @@ func TestRetaskLedgerBusyLock(t *testing.T) {
 	}
 }
 
-// A state file holding an observe entry, which niwa never writes, claims a
-// turn like any other entry.
+// A state file holding an observe entry, the session observer's wake, claims
+// a turn like any other entry.
 func TestSessionFactsObserveEntryClaims(t *testing.T) {
 	f := newModeFixture(t, "auto")
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -328,7 +328,7 @@ func TestSessionFactsUnreadableLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := f.facts(t, modeTestSession)
-	want := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAmbiguousClaim}
+	want := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAmbiguousClaim, UnattributedReason: clidoc.ActivityReasonAmbiguousClaim}
 	if got.Activity != want {
 		t.Errorf("activity = %+v, want %+v", got.Activity, want)
 	}

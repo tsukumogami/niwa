@@ -3,13 +3,17 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -33,6 +37,9 @@ type rollbackUnit struct {
 	// judges with the instance. Empty judges the instance alone and reads no
 	// jobs root.
 	SessionID string
+	// Discarded are the instance-relative paths of files a person asked to
+	// discard with the instance (removal.Unit.Discarded).
+	Discarded []string
 }
 
 // keptByRule asks the removal rule about u before its caller destroys the
@@ -57,17 +64,38 @@ type rollbackUnit struct {
 // that runs because its command was interrupted still gets a verdict rather
 // than a keep from a walk the cancellation stopped.
 func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
-	name := u.Name
-	if name == "" {
-		name = filepath.Base(u.InstancePath)
-	}
-	keep := func(reason string) bool {
-		reportKeptUnit(w, keptUnit{Name: name, Reason: reason})
+	name := u.name()
+	verdict, unasked := judgeByRule(workspaceRoot, u)
+	if unasked != "" {
+		reportKeptUnit(w, keptUnit{Name: name, Reason: unasked})
 		return true
 	}
+	if verdict.Kind == removal.Reap {
+		return false
+	}
+	for _, k := range keptUnitLines(name, verdict) {
+		reportKeptUnit(w, k)
+	}
+	return true
+}
+
+// name is the unit's name for the kept line.
+func (u rollbackUnit) name() string {
+	if u.Name != "" {
+		return u.Name
+	}
+	return filepath.Base(u.InstancePath)
+}
+
+// judgeByRule is the question keptByRule asks, without its lines: the rule's
+// verdict on u, or in unasked why the rule couldn't be asked, which keeps. An
+// instance that isn't on disk reads as Reap with no check. It writes and
+// removes nothing, so a caller can ask it before its first step.
+func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict, unasked string) {
+	keep := func(reason string) (removal.Verdict, string) { return removal.Verdict{}, reason }
 
 	if _, err := os.Lstat(u.InstancePath); errors.Is(err, fs.ErrNotExist) {
-		return false
+		return removal.Verdict{Kind: removal.Reap}, ""
 	} else if err != nil {
 		return keep("its instance can't be read: " + err.Error())
 	}
@@ -80,37 +108,56 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 		return keep("the workspace configuration can't be read: " + cfgErr.Error())
 	}
 
-	jobsDir, jobDir := "", ""
+	// The jobs root serves two reads. A session the caller names has its job
+	// directory judged with the instance, and a root that can't be resolved
+	// then keeps, as before. The session facts read it only to tell a deleted
+	// Claude Code session, so with no session named an unresolved root reads
+	// no session as deleted, which can only keep more.
+	jobsDir, jobDir, factsJobsDir := "", "", ""
+	if root, err := passJobsRoot(); err == nil {
+		factsJobsDir = root
+	} else if u.SessionID != "" {
+		return keep(jobsRootReason(err))
+	}
 	if u.SessionID != "" {
-		root, err := passJobsRoot()
-		if err != nil {
-			return keep(jobsRootReason(err))
-		}
-		jobsDir, jobDir = root, jobDirFor(root, u.SessionID)
+		jobsDir, jobDir = factsJobsDir, jobDirFor(factsJobsDir, u.SessionID)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
 	defer cancel()
+	// One clock reading for the facts and the rule, as a pass takes one. The
+	// sessions are every dispatch mapping naming the instance, not only the
+	// session the caller holds, so every path finds the same sessions.
+	now := time.Now()
+	sessions, read := unitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now)
+	if !read {
+		return keep("its sessions' facts could not be read")
+	}
 	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	policy := removalPolicy(cfg, env)
 	policy.JobsRoot = jobsDir
+	policy.Now = now
 	policy.Processes = listProcessesFunc(ctx, env)
 	policy.Processes.Attribute([]string{u.InstancePath}, nil)
 
-	verdict := removal.Evaluate(ctx, removal.Unit{
-		Name:           name,
+	unit := removal.Unit{
+		Name:           u.name(),
 		InstancePath:   u.InstancePath,
 		Liveness:       u.Liveness,
 		LivenessReason: u.LivenessReason,
 		JobDir:         jobDir,
-	}, policy)
-	if verdict.Kind == removal.Reap {
-		return false
+		SessionID:      u.SessionID,
+		Sessions:       sessions,
+		Discarded:      u.Discarded,
 	}
-	first, _ := verdict.First()
-	reportKeptUnit(w, keptUnit{Name: name, Check: first})
-	return true
+	// A review instance's pull-request clone is judged against the heads
+	// niwa watch recorded for it, never skipped: the pull request's own
+	// commits don't keep the instance and a reviewer's commit does. A
+	// review with no record keeps on its clone, the refused and setup-failed
+	// launch rollbacks included.
+	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(workspaceRoot, u.InstancePath)
+	return removal.Evaluate(ctx, unit, policy), ""
 }
 
 // withdrawKeptReviewTrust withdraws the Claude trust grants a review
@@ -162,4 +209,49 @@ func withKeptInstance(err error) error {
 		return err
 	}
 	return keptInstanceError{err}
+}
+
+// loadReviewHeads reads the review-head record of the instance at
+// instancePath from niwa's host store, bound to the creation time its state
+// records, for the removal rule's Unit. An instance that isn't a review
+// instance has none. A review instance whose record, or creation time,
+// can't be read gets the reason back, which keeps it.
+func loadReviewHeads(workspaceRoot, instancePath string) ([]removal.ReviewHead, string) {
+	if !workspace.IsReviewInstance(instancePath) {
+		return nil, ""
+	}
+	created, err := removal.InstanceCreated(instancePath)
+	if err != nil {
+		return nil, reviewhead.ErrUnreadable.Error() + ": the instance's creation time can't be read: " + err.Error()
+	}
+	heads, err := reviewhead.Load(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created)
+	if err != nil {
+		return nil, err.Error()
+	}
+	out := make([]removal.ReviewHead, 0, len(heads))
+	for _, h := range heads {
+		out = append(out, removal.ReviewHead{Repo: h.Repo, Commit: h.Commit})
+	}
+	return out, ""
+}
+
+// recordReviewHeadFunc is the seam over recordReviewHead, so a test can make
+// the write fail.
+var recordReviewHeadFunc = recordReviewHead
+
+// recordReviewHead adds sha, the pull-request head niwa watch is about to
+// fetch into the review instance at instancePath, to the instance's
+// review-head record, bound to the creation time its state records. Every
+// head already recorded stays. Its error stops the stage or continuation
+// before the fetch.
+func recordReviewHead(workspaceRoot, instancePath, sha string) error {
+	created, err := removal.InstanceCreated(instancePath)
+	if err != nil {
+		return fmt.Errorf("recording the PR head for the removal rule: the instance's creation time can't be read: %w", err)
+	}
+	h := reviewhead.Head{Repo: watch.DefaultCloneRelDir, Commit: sha}
+	if err := reviewhead.Add(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created, h); err != nil {
+		return fmt.Errorf("recording the PR head for the removal rule: %w", err)
+	}
+	return nil
 }

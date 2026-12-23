@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
@@ -26,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
+	"github.com/tsukumogami/niwa/internal/scrub"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/resolve"
@@ -77,7 +77,8 @@ type Applier struct {
 	// not on the same result. A mirror whose restore or seed failed or was
 	// busy is not retried by a later instance in the same command: the next
 	// command tries again. It is written without a lock, since the pipeline
-	// runs one instance at a time.
+	// runs one instance at a time and only its own goroutine writes it
+	// (mirrorPlan).
 	mirrorsChecked map[string]mirrorCheck
 
 	// pluginStoresRepaired holds the plugin store directories this Applier
@@ -169,6 +170,13 @@ type Applier struct {
 	// into worktree re-materialization: that path resolves no secrets, so it
 	// reaches neither consult site.
 	StrictSecrets bool
+
+	// ReviewInstance marks a Create as the provisioning of an instance niwa
+	// watch stages a pull-request review in. The run resolves no workspace env
+	// but config.ReviewInstanceEnvAllowlist, writes no env-output file, and
+	// records the marker in the instance state, so a later apply of the
+	// instance keeps to the same rule (see MaterializeContext.ReviewEnv).
+	ReviewInstance bool
 
 	// MachineConfig is the developer's machine config, the authority
 	// policy's machine layer for the warnings apply prints. nil means the
@@ -442,12 +450,14 @@ type cloneJob struct {
 	targetDir     string
 	defaultBranch string
 	noPull        bool
-	// borrow is ensureMirrors' choice for a new clone of the repo: borrow
-	// from a host mirror, or clone in full with a reason (see cloneNew).
+	// borrow is the mirror step's choice (mirrorPlan) for a new clone of
+	// the repo: borrow from a host mirror, or clone in full with a reason
+	// (see cloneNew).
 	borrow borrowChoice
 	// announce makes the worker send a started message before it clones,
 	// so the orchestrator can report the repository as started. Set only
-	// when a progress sink is.
+	// when a progress sink is. A repository whose host mirror was checked or
+	// seeded was already reported then, and its started message is dropped.
 	announce bool
 	// keepTarget records that targetDir was there before this run's clone.
 	// Every removal after a failed attempt then keeps the directory and
@@ -514,6 +524,10 @@ type pipelineOpts struct {
 	// clones into, mapped to its job's keepTarget, so RetryRepo can take back
 	// what a failed run put there. nil for every caller but RetryRepo.
 	cloneTargets map[string]bool
+	// reviewEnv is true for an instance niwa watch stages a review in:
+	// Applier.ReviewInstance on create, the state's review marker on apply
+	// and retry. It sets MaterializeContext.ReviewEnv for every resolution.
+	reviewEnv bool
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -592,6 +606,8 @@ type pipelineResult struct {
 	// niwa did not write occupies them. They are deliberately not in
 	// managedFiles: the state must stop claiming niwa owns them. Only the
 	// deletion is exempted, which is what cleanRemovedFiles reads them for.
+	// Apply also adds each file provisioning recorded outside the
+	// repositories (carryProvisionedFiles), files the pipeline never writes.
 	exemptPaths []string
 	// failed names the repositories whose clone failed in a keepGoing run,
 	// in the order their clones finished. Their repoStates entries say
@@ -692,13 +708,43 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
 
+	// The marker comes first, before anything else is written: a create
+	// killed from here on leaves a directory `niwa list` shows as half-made
+	// and `niwa destroy` can name, where a marker written last would leave
+	// clones nothing lists. It goes in before the claim marker is dropped
+	// below, because a kill between the two would otherwise leave a directory
+	// holding a .gitignore and nothing a later create reclaims. The marker is
+	// atomic, so a kill before its rename leaves only the claim marker (and
+	// perhaps an empty .niwa/ or a temp file in it), which a later create
+	// reclaims. The caller holds the instance lock for the whole create.
+	if err := MarkProvisioning(instanceRoot, now); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, fmt.Errorf("recording the instance as being made: %w", err)
+	}
+	if err := createStepHook(createStepMarker); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
+	}
+
 	// Ensure the instance root's .gitignore covers *.local* and the
 	// generated-configuration names that cannot carry the infix
 	// because they have to sit where their agent reads them; running
 	// create twice on the same instance is a no-op after the first run.
 	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
+	}
+	if err := createStepHook(createStepGitignore); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
+	}
+	// The directory now holds the marker and the .gitignore, so it is no
+	// longer a bare claim a later create could take for a killed one's: the
+	// claim marker has done its job and goes.
+	RemoveInstanceClaimMarker(instanceRoot)
+	if err := createStepHook(createStepClaimDropped); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
 	}
 
 	// Load init-time state from the workspace root. `niwa init` writes
@@ -716,7 +762,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	fetcher, _ := a.GitHubClient.(FetchClient)
 	configConverted, teamConfigRank, err := EnsureConfigSnapshotWithStatus(ctx, configDir, config.TeamConfigMarkerSet(), fetcher, a.Reporter)
 	if err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, fmt.Errorf("refreshing team config: %w", err)
 	}
 
@@ -727,7 +773,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// instanceNumberFromName below without being recomputed.
 	configName, err := EffectiveConfigName(initState, cfg)
 	if err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
 	}
 
@@ -756,9 +802,10 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		progress:             opts.Progress,
 		withholdTrust:        opts.WithholdTrust,
 		keepGoing:            opts.KeepGoing,
+		reviewEnv:            a.ReviewInstance,
 	})
 	if err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, err
 	}
 
@@ -826,6 +873,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		Root:             instanceRoot,
 		Created:          now,
 		LastApplied:      now,
+		ReviewInstance:   a.ReviewInstance,
 		ManagedFiles:     result.managedFiles,
 		Repos:            result.repoStates,
 		Shadows:          result.shadows,
@@ -843,11 +891,35 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		ClaudePermissions:   result.claudePermissions,
 		ApprovedMCPServers:  result.approvedMCPServers,
 		DefaultWorktreeRepo: result.worktreeDefault,
+		// The last write of a create: everything it makes is on disk, and the
+		// instance is ready.
+		Lifecycle: LifecycleReady,
 	}
 
+	if err := createStepHook(createStepBeforeReady); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
+	}
 	if err := a.saveInstanceState(instanceRoot, state); err != nil {
+		if errors.Is(err, errSimulatedKill) {
+			return CreateOutcome{}, err
+		}
 		a.undoClaudeTrust(trust.undos)
 		return CreateOutcome{}, fmt.Errorf("saving instance state: %w", err)
+	}
+	// Provisioning is done: the pipeline, the plugin pre-warm and the setup
+	// scripts have run, and nothing else has written into the instance yet.
+	// Every command that makes an instance comes through here (create, init,
+	// reset, workspace make, resume's restore, and the dispatch, session-start
+	// hook and watch provisioner), so this is the one place the files
+	// provisioning left outside the repositories are recorded as niwa's
+	// (RecordProvisionedFiles). The record must not move later than this: a
+	// caller writes into the instance after Create returns. A failure only
+	// warns, since a file left unrecorded keeps the instance, which loses
+	// nothing. The error's text is cleaned of controls and bidi marks before
+	// it is printed, as the warning was when each command printed its own.
+	if err := RecordProvisionedFiles(instanceRoot); err != nil {
+		a.Reporter.DeferWarn("%s; the removal rule will keep this instance on any file left unrecorded", scrub.StripControls(scrub.StripBidi(err.Error())))
 	}
 	a.discloseOverlayTrust(workspaceRoot, result.trustFromOverlay, trust.wrote, trust.root, trust.repos)
 
@@ -947,6 +1019,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		noWorktreeDelegation: existingState.NoWorktreeDelegation,
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     wsDisclosedNotices,
+		reviewEnv:            a.ReviewInstance || existingState.isReviewInstance(),
 	})
 	if err != nil {
 		return err
@@ -989,6 +1062,10 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// rotations — they're the initial write of that file. See PRD
 	// Rotation AC.
 	emitRotatedFiles(existingState, result, a.Reporter.Writer())
+
+	// The files provisioning recorded are not the pipeline's, so they are
+	// carried rather than cleaned up below.
+	carryProvisionedFiles(instanceRoot, existingState, result)
 
 	// Clean up managed files from previous state that are no longer produced.
 	a.cleanRemovedFiles(existingState, result)
@@ -1320,6 +1397,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			if parseErr != nil {
 				return nil, fmt.Errorf("parsing global config override: %w", parseErr)
 			}
+			for _, w := range parsed.Warnings {
+				a.Reporter.Warn("%s", w)
+			}
 			globalOverride = parsed
 		} else if !os.IsNotExist(readErr) {
 			return nil, fmt.Errorf("reading global config override: %w", readErr)
@@ -1565,6 +1645,16 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// on the same problems. MergeWorkspaceOverlay leaves the base
 	// [authority] table as it was, so cfg still carries it.
 	for _, w := range config.AuthorityWarnings(cfg, authorityOverlay, a.authorityMachineConfig()) {
+		a.Reporter.DeferWarn("%s", w)
+	}
+
+	// Gate policy problems are reported the same way: an invalid [gate]
+	// value, an unknown key, or an overlay value that would widen and is
+	// dropped. A workspace with no [gate] table gets no line here (see
+	// GateWarnings); the built-in floor stands for it. The gate itself treats a policy it can't load as a failure for any
+	// command that could be gated; apply only warns. MergeWorkspaceOverlay
+	// leaves the base [gate] table as it was.
+	for _, w := range config.GateWarnings(cfg, authorityOverlay, a.authorityMachineConfig()) {
 		a.Reporter.DeferWarn("%s", w)
 	}
 
@@ -1861,17 +1951,21 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// fail-on-shortfall. It runs after, not instead: the strict-when-reachable
 	// error above says which provider was asked and stays the better message
 	// when both would fire.
+	// A review instance gets no workspace env off its allowlist, so a key off
+	// it is absent by design and never counts as a shortfall.
 	if a.StrictSecrets {
-		if err := strictShortfallError(a.Keys); err != nil {
+		if err := strictShortfallError(a.Keys, opts.reviewEnv); err != nil {
 			return nil, err
 		}
 	}
 
 	// Step 2.9: Restore any host mirror the workspace's clones borrow from
-	// before anything clones, fetches or reads a borrower, so a deleted mirror
-	// is back in place before a command depends on it, and seed the mirror of
-	// each repo whose new clone is to borrow and has none yet. A limited run
-	// clones only its own repositories, so it prepares only their mirrors.
+	// before its repository's clone is made, fetched or read, so a deleted
+	// mirror is back in place before a command depends on it, and seed the
+	// mirror of each repo whose new clone is to borrow and has none yet. Each
+	// repository waits only for its own mirror: the work is planned here and
+	// runs alongside the clones in step 3. A limited run clones only its own
+	// repositories, so it prepares only their mirrors.
 	cloning := classified
 	if opts.onlyRepos != nil {
 		cloning = nil
@@ -1884,7 +1978,32 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			return nil, err
 		}
 	}
-	borrowChoices := a.ensureMirrors(ctx, effectiveCfg, cloning, instanceRoot, opts.command)
+	// A repository is reported started when niwa first fetches it: when its
+	// host mirror is checked or seeded, which is where a new clone's network
+	// transfer happens, or else when its clone starts. announced holds the
+	// ones reported before the clone loop, which then doesn't report them
+	// again. Both call repoStarted from this goroutine only.
+	announced := map[string]bool{}
+	var repoStarted func(name string)
+	if opts.progress != nil {
+		repoStarted = func(name string) {
+			if announced[name] {
+				return
+			}
+			announced[name] = true
+			opts.progress.RepoStarted(name)
+		}
+	}
+	// Each repository's mirror work is planned here and run alongside the
+	// clones below: a repository's clone starts when its own mirror is ready,
+	// so its finish is reported then, not once every mirror is
+	// (tsukumogami/niwa#880).
+	mirrors := a.planMirrors(effectiveCfg, cloning, instanceRoot, opts.command)
+	if mirrors != nil && repoStarted != nil {
+		for _, t := range mirrors.tasks {
+			repoStarted(t.repo.ID)
+		}
+	}
 
 	// Step 3: Create group directories and clone repos concurrently.
 	//
@@ -1932,7 +2051,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		for range workers {
 			go a.cloneWorker(ctx, jobs, results)
 		}
-		for _, cr := range cloning {
+		newJob := func(cr ClassifiedRepo, borrow borrowChoice) cloneJob {
 			groupDir := filepath.Join(instanceRoot, cr.Group)
 			targetDir := filepath.Join(groupDir, cr.Repo.Name)
 			// A limited run (a retry) records a directory that is already
@@ -1946,30 +2065,90 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					opts.cloneTargets[targetDir] = keepTarget
 				}
 			}
-			jobs <- cloneJob{
+			return cloneJob{
 				cr:            cr,
 				cloneURL:      RepoCloneURL(effectiveCfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL),
 				branch:        RepoCloneBranch(effectiveCfg, cr.Repo.Name),
 				targetDir:     targetDir,
 				defaultBranch: DefaultBranch(effectiveCfg, cr.Repo.Name),
 				noPull:        a.NoPull,
-				borrow:        borrowChoices[cr.Repo.Name],
+				borrow:        borrow,
 				announce:      opts.progress != nil,
 				keepTarget:    keepTarget,
 			}
 		}
-		close(jobs)
+		// A repository with mirror work is queued when its task ends, with
+		// the borrow choice the task made; every other one is queued now.
+		// jobs is closed once every repository is queued. next reads the
+		// next clone result, queueing each repository whose mirror task ends
+		// while it waits, all from this goroutine, so mirrors.finish's
+		// reporting stays here too. Once the run has failed, a task's result
+		// is neither recorded nor reported: its clone is queued only to be
+		// cut short by the cancelled ctx and drained below.
+		var mirrorResults chan mirrorDone
+		waiting := map[string][]ClassifiedRepo{}
+		if mirrors != nil && len(mirrors.tasks) > 0 {
+			mirrorResults = make(chan mirrorDone, len(mirrors.tasks))
+			for _, t := range mirrors.tasks {
+				waiting[t.repo.ID] = nil
+			}
+		}
+		queued := 0
+		queue := func(cr ClassifiedRepo, borrow borrowChoice) {
+			jobs <- newJob(cr, borrow)
+			queued++
+			if queued == total {
+				close(jobs)
+			}
+		}
+		if total == 0 {
+			close(jobs)
+		}
+		for _, cr := range cloning {
+			if list, ok := waiting[cr.Repo.Name]; ok {
+				waiting[cr.Repo.Name] = append(list, cr)
+				continue
+			}
+			var borrow borrowChoice
+			if mirrors != nil {
+				borrow = mirrors.choices[cr.Repo.Name]
+			}
+			queue(cr, borrow)
+		}
+		if mirrorResults != nil {
+			for _, t := range mirrors.tasks {
+				go func() { mirrorResults <- mirrors.run(ctx, t) }()
+			}
+		}
+		var cloneErr error
+		next := func() cloneResult {
+			for {
+				select {
+				case d := <-mirrorResults:
+					var borrow borrowChoice
+					if cloneErr == nil {
+						borrow = mirrors.finish(d)
+					}
+					for _, cr := range waiting[d.task.repo.ID] {
+						queue(cr, borrow)
+					}
+					delete(waiting, d.task.repo.ID)
+				case r := <-results:
+					return r
+				}
+			}
+		}
 
 		a.Reporter.Status(fmt.Sprintf("cloning repos... (0/%d done)", total))
-		var cloneErr error
 		for done := 0; done < total; done++ {
-			r := <-results
-			// A started message isn't a result: report it and read on.
+			r := next()
+			// A started message isn't a result: report it, unless the
+			// mirror step already did, and read on.
 			for opts.progress != nil && r.started {
 				if cloneErr == nil {
-					opts.progress.RepoStarted(r.name)
+					repoStarted(r.name)
 				}
-				r = <-results
+				r = next()
 			}
 			if r.err != nil && opts.keepGoing && ctx.Err() == nil {
 				// The failure is this repository's result, not the run's: the
@@ -2013,6 +2192,12 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				}
 				if opts.progress != nil {
 					opts.progress.RepoFinished(r.name, OutcomeCloned, "", "")
+				}
+				if opts.command == "create" {
+					if hookErr := createStepHook(createStepClone); hookErr != nil {
+						cloneErr = hookErr
+						cancel()
+					}
 				}
 			}
 			a.Reporter.Status(fmt.Sprintf("cloning repos... (%d/%d done)", done+1, total))
@@ -2191,6 +2376,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		RepoIndex:          marketplaceIndex,
 		WorktreeDelegation: worktreeDelegation,
 		Context:            ctx,
+		ReviewEnv:          opts.reviewEnv,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("installing workspace root settings: %w", err)
@@ -2341,7 +2527,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// landing as a file: a generated configuration that an agent refuses to
 	// load takes every other server in it down with it, so the loud failure is
 	// the one that leaves a working session behind.
-	mcpServers, mcpWarnings := MCPServersFromConfig(effectiveCfg)
+	//
+	// A review instance gets no servers (payloadMCPServers): its session
+	// refuses every MCP call, and a continuation refuses any .mcp.json there.
+	mcpServers, mcpWarnings := payloadMCPServers(effectiveCfg, opts.reviewEnv)
 	allWarnings = append(allWarnings, mcpWarnings...)
 	instanceOverrides := MergeInstanceOverrides(effectiveCfg)
 	mcpDestinations := mcpVerbatimDestinations(instanceOverrides.Files, instanceOverrides.InstanceFiles, instanceOverrides.OverlayInstanceFiles, instanceOverrides.RootFiles)
@@ -2353,6 +2542,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	sessionEnv, sessionEnvSources, err := SessionEnvVars(effectiveCfg, instanceOverrides, configDir)
 	if err != nil {
 		return nil, err
+	}
+	if opts.reviewEnv {
+		sessionEnv = reviewEnvKeep(sessionEnv)
 	}
 
 	// The declared posture, read once for the apply. Nothing resolves and
@@ -2486,6 +2678,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			SessionEnv:             sessionEnv,
 			SessionEnvSources:      sessionEnvSources,
 			Context:                ctx,
+			ReviewEnv:              opts.reviewEnv,
 		})
 		if err != nil {
 			return nil, err
@@ -2557,8 +2750,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// person's Claude Code configuration, so the declared plugins and niwa's
 	// own reach a dispatched worker as plugin directories instead. The list
 	// of their copies is written here for dispatch to read; with the setting
-	// off, a list an earlier apply left is removed.
-	if listErr := a.syncLaunchPlugins(instanceRoot, effectiveCfg, pluginInputs.Plugins, pluginTrees, &allWarnings); listErr != nil && procErr == nil {
+	// off, a list an earlier apply left is removed. A review instance gets the
+	// list either way: a document session niwa watch stages there takes its
+	// workflow plugin from it.
+	if listErr := a.syncLaunchPlugins(instanceRoot, effectiveCfg, opts.reviewEnv, pluginInputs.Plugins, pluginTrees, &allWarnings); listErr != nil && procErr == nil {
 		procErr = listErr
 	}
 
@@ -2717,7 +2912,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		}
 	}
 
-	approvedMCPServers, err := recordedMCPApprovals(effectiveCfg, rootApprovalsBacked, opts.existingState)
+	approvedMCPServers, err := recordedMCPApprovals(effectiveCfg, rootApprovalsBacked, opts.reviewEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -3189,6 +3384,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		// worktree is non-fatal — warn, forward-carry its prior entries (it is
 		// live), and move on rather than failing the whole apply.
 		var setup SetupResult
+		var delivered []string
 		written, refreshErr := ApplyToWorktree(
 			in.cfg, in.configDir, in.instanceRoot, wtPath, group, s.Repo,
 			s.Purpose, s.EffectiveBranchName(),
@@ -3203,6 +3399,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 				Reporter:               a.Reporter,
 				Redactor:               in.redactor,
 				Setup:                  &setup,
+				DeliveredSkills:        &delivered,
 				GlobalEnvExamplePolicy: in.globalEnvExamplePolicy,
 				GlobalEnvOutput:        in.globalEnvOutput,
 				DeveloperHome:          a.DeveloperHome,
@@ -3233,6 +3430,17 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		}
 		if worktreeSetupFailed && in.setupIncomplete != nil {
 			*in.setupIncomplete = append(*in.setupIncomplete, worktreeSetupLocation(s.Repo, wtPath))
+		}
+
+		// The written paths reach the worktree's removal verdict through
+		// managed_files below. The delivered plugin skills don't (a link or a
+		// copied tree isn't hashed as a file there), so the worktree's own
+		// record is refreshed for them, and only them. A failure leaves the
+		// record as it was, which can only keep the worktree at removal.
+		if len(delivered) > 0 {
+			if err := worktree.RefreshIgnoredBaseline(context.Background(), sessionsDir, s.SessionID, wtPath, delivered, worktree.StdGitInvoker{}); err != nil {
+				a.Reporter.DeferWarn("could not update the recorded ignored files of worktree %s (repo %s): %v", wtPath, s.Repo, err)
+			}
 		}
 
 		for _, p := range written {
@@ -3533,30 +3741,48 @@ func repoAlreadyCloned(dir string) bool {
 	return err == nil
 }
 
-// ensureMirrors checks the host mirror of each classified repo that has one,
-// or that a clone in any of the workspace's instances borrows from, restores
-// a broken one and refreshes a healthy one from its remote, pruning nothing
-// (every command that reaches here builds instances, so each brings its
-// mirrors up to date once). Every clone on disk is passed, not just this
-// instance's, because a mirror serves the whole workspace: the lenient walk
-// (hostdir.Clones), with kept and half-created instances and repos the config
-// doesn't name, for the check and the probe, and the strict walk
-// (hostdir.StrictClones) as the scan that alone can authorize removing a
-// retired store. Every result
-// that isn't a healthy mirror, and a healthy one whose refresh or mirror log
-// write failed, becomes a warning (ReportMirrorResult); none fails the
-// command, which carries on whatever the result.
+// mirrorPlan is the pipeline's mirror step. It checks the host mirror of each
+// classified repo that has one, or that a clone in any of the workspace's
+// instances borrows from, restores a broken one and refreshes a healthy one
+// from its remote, pruning nothing (every command that reaches here builds
+// instances, so each brings its mirrors up to date once). Every clone on disk
+// is passed, not just this instance's, because a mirror serves the whole
+// workspace: the lenient walk (hostdir.Clones), with kept and half-created
+// instances and repos the config doesn't name, for the check and the probe,
+// and the strict walk (hostdir.StrictClones) as the scan that alone can
+// authorize removing a retired store. Every result that isn't a healthy
+// mirror, and a healthy one whose refresh or mirror log write failed, becomes
+// a warning (ReportMirrorResult); none fails the command, which carries on
+// whatever the result.
 //
 // A repo borrowEnabled turns off is checked only while a clone on disk
 // borrows from its stable path (checksMirrorOf): once its last borrower is
 // dissociated, apply neither checks nor restores its mirror (PRD R6).
 //
-// It then decides, for each repo this pipeline will clone new, whether the
-// clone borrows (planBorrowing), seeding the mirror of a borrowing repo that
-// has none, and returns the choices by repo name.
+// It also decides, for each repo this pipeline will clone new, whether the
+// clone borrows (choice), seeding the mirror of a borrowing repo that has
+// none.
+//
+// The work is split per repository so that each repository's clone can start
+// the moment its own mirror is ready rather than once every mirror is, and so
+// a program reading the progress stream sees each repository finish as its
+// clone ends (tsukumogami/niwa#880). planMirrors builds the plan from the
+// pipeline goroutine, run does one task's work and may run on any goroutine,
+// and finish records and reports one task's result, from the pipeline
+// goroutine only: the Applier's mirrorsChecked, the Reporter and
+// MirrorResults are touched by planMirrors and finish alone.
+//
+// The tasks of different repositories run at once, the checks of existing
+// mirrors included, which used to run one after another. That is what the
+// split needs: a check refreshes its mirror from the remote, so a check
+// waiting behind another repository's refresh would hold its clone, and its
+// finish, behind that repository's download. Different repositories' mirrors
+// are different mirrors under their own locks, and seeds already ran at once
+// through the same code. A repository's clone still starts only after its own
+// task ends.
 //
 // A layout with no workspace root still runs the check, keyed by the
-// directory above the instance; only planBorrowing stops it borrowing or
+// directory above the instance; only planMirrors stops it borrowing or
 // seeding. That is deliberate. With nothing under that key the check only
 // reads (mirror.Mirrored finds no mirror and no borrower) and creates
 // nothing. A mirror that is there, such as one an older clone still borrows
@@ -3570,10 +3796,47 @@ func repoAlreadyCloned(dir string) bool {
 // only, so the command logs one check line per mirror, and the later passes
 // skip it and choose on the first pass's result.
 //
-// command is the pipeline's own name for the log; MirrorCommand replaces it
-// when set, and MirrorLockWait and MirrorResults pass through as described on
-// the Applier.
-func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot, command string) map[string]borrowChoice {
+// The command named in the log is the pipeline's own; MirrorCommand replaces
+// it when set, and MirrorLockWait and MirrorResults pass through as described
+// on the Applier.
+type mirrorPlan struct {
+	a    *Applier
+	opts mirror.Options
+	// tasks is one per repository whose mirror this pipeline checks, in
+	// repo order. A task seeds the mirror too when the check finds none and
+	// the repository's new clone is to borrow.
+	tasks []mirrorTask
+	// choices is the borrow choice of each repository this pipeline clones
+	// new, by name. planMirrors fills in every choice it can make before any
+	// mirror is touched; finish adds each remaining one as its task ends.
+	choices map[string]borrowChoice
+	// candidates holds the repositories whose choice waits on their task.
+	candidates map[string]bool
+}
+
+// mirrorTask is one repository's mirror work: a check of its mirror
+// (mirror.EnsureHealthy, which the mirror.Mirrored filter in it narrows to a
+// mirror on disk or with a borrower), then, when that checked nothing and
+// seed is set, a first build (mirror.Seed).
+type mirrorTask struct {
+	repo mirror.Repo
+	seed bool
+}
+
+// mirrorDone is what one mirrorTask came to: the result, when the check or
+// the seed gave one, and whether it was a seed's.
+type mirrorDone struct {
+	task   mirrorTask
+	res    mirror.Result
+	ok     bool
+	seeded bool
+}
+
+// planMirrors decides each repository's mirror work and every borrow choice
+// it can make before a mirror is touched. It returns nil when the Applier
+// has no DeveloperHome or there is nothing to clone: then no mirror is
+// checked and every clone is full with no notice.
+func (a *Applier) planMirrors(cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot, command string) *mirrorPlan {
 	if a.DeveloperHome == "" || len(classified) == 0 {
 		return nil
 	}
@@ -3594,48 +3857,142 @@ func (a *Applier) ensureMirrors(ctx context.Context, cfg *config.WorkspaceConfig
 	if a.mirrorsChecked == nil {
 		a.mirrorsChecked = map[string]mirrorCheck{}
 	}
-	repos := make([]mirror.Repo, 0, len(classified))
-	for _, cr := range classified {
-		stable := mirror.StablePath(home, workspaceRoot, cr.Repo.Name)
-		if _, ok := a.mirrorsChecked[stable]; ok {
-			continue
-		}
-		if !checksMirrorOf(borrowEnabled(cfg, cr.Repo.Name), clones, home, workspaceRoot, cr.Repo.Name) {
-			continue
-		}
-		repos = append(repos, mirror.Repo{
-			ID:  cr.Repo.Name,
-			URL: RepoCloneURL(cfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL),
-		})
-	}
-
 	if a.MirrorCommand != "" {
 		command = a.MirrorCommand
 	}
-	opts := mirror.Options{
-		Home:          home,
-		WorkspaceRoot: workspaceRoot,
-		Instances:     clones,
-		Scan:          func() ([]string, error) { return hostdir.StrictClones(home, workspaceRoot) },
-		LockWait:      a.MirrorLockWait,
-		Command:       command,
-		Refresh:       true,
+	p := &mirrorPlan{
+		a: a,
+		opts: mirror.Options{
+			Home:          home,
+			WorkspaceRoot: workspaceRoot,
+			Instances:     clones,
+			Scan:          func() ([]string, error) { return hostdir.StrictClones(home, workspaceRoot) },
+			LockWait:      a.MirrorLockWait,
+			Command:       command,
+			Refresh:       true,
+		},
+		choices:    map[string]borrowChoice{},
+		candidates: map[string]bool{},
 	}
-	for _, res := range mirror.EnsureHealthy(ctx, opts, repos) {
-		a.mirrorsChecked[res.StablePath] = mirrorCheck{res: res}
-		// A healthy mirror is collected only when its log couldn't be
-		// written, so the hook's context carries that warning too. One whose
-		// refresh failed is still usable: it's reported, never collected.
-		if a.MirrorResults != nil && (res.Outcome != mirror.OutcomeHealthy || res.LogErr != nil) {
-			*a.MirrorResults = append(*a.MirrorResults, res)
+
+	// A layout with no workspace root (workspaceRootHoldsState) gets no
+	// choices and seeds nothing, so every new clone is full with no notice.
+	// There the instance is the root, and the directory above it is no
+	// workspace to key a mirror by. Its mirrors are still checked.
+	borrowing := workspaceRootHoldsState(workspaceRoot)
+	for _, cr := range classified {
+		name := cr.Repo.Name
+		stable := mirror.StablePath(home, workspaceRoot, name)
+		_, checked := a.mirrorsChecked[stable]
+		candidate := false
+		if borrowing && borrowEnabled(cfg, name) && !repoAlreadyCloned(filepath.Join(instanceRoot, cr.Group, name)) {
+			if !mirror.ValidRepoID(name) {
+				p.choices[name] = borrowChoice{fallback: fallbackInvalidRepoID}
+			} else if checked {
+				p.choices[name] = p.choice(name)
+			} else {
+				candidate = true
+				p.candidates[name] = true
+			}
 		}
-		ReportMirrorResult(a.Reporter, res)
+		if checked || !checksMirrorOf(borrowEnabled(cfg, name), clones, home, workspaceRoot, name) {
+			continue
+		}
+		p.tasks = append(p.tasks, mirrorTask{
+			repo: mirror.Repo{ID: name, URL: RepoCloneURL(cfg, name, cr.Repo.SSHURL, cr.Repo.CloneURL)},
+			seed: candidate,
+		})
 	}
-	return a.planBorrowing(ctx, cfg, classified, instanceRoot, opts)
+	return p
 }
 
-// checksMirrorOf reports whether ensureMirrors passes repo's mirror to the
-// check. A repo with borrowing on (on) keeps the check it always had, which
+// run does one task's mirror work. It touches nothing but the mirror, so any
+// goroutine may run it, and tasks of different repositories at once.
+func (p *mirrorPlan) run(ctx context.Context, t mirrorTask) mirrorDone {
+	d := mirrorDone{task: t}
+	if rs := mirror.EnsureHealthy(ctx, p.opts, []mirror.Repo{t.repo}); len(rs) > 0 {
+		d.res, d.ok = rs[0], true
+		return d
+	}
+	if t.seed {
+		d.res, d.ok, d.seeded = mirror.Seed(ctx, p.opts, t.repo), true, true
+	}
+	return d
+}
+
+// finish records a task's result in the Applier's mirrorsChecked, reports it
+// and, for a repository whose new clone was waiting on it, makes its borrow
+// choice. It returns that choice; a repository with no choice gets the zero
+// one, a full clone with no notice. Call it from the planning goroutine only.
+//
+// A check's result that isn't a healthy mirror, or whose log couldn't be
+// written, is reported (ReportMirrorResult) and collected in MirrorResults. A
+// seed prints nothing when it builds the mirror; one that fails is reported
+// by the fallback warning its clone gets, with the seed's error as a log
+// line, and a failed mirror log write is a warning. Seeds aren't added to
+// MirrorResults: the hook carries the fallback line.
+func (p *mirrorPlan) finish(d mirrorDone) borrowChoice {
+	a := p.a
+	name := d.task.repo.ID
+	if d.ok {
+		stable := d.res.StablePath
+		if d.seeded || stable == "" {
+			stable = mirror.StablePath(p.opts.Home, p.opts.WorkspaceRoot, name)
+		}
+		a.mirrorsChecked[stable] = mirrorCheck{res: d.res, seeded: d.seeded}
+		if d.seeded {
+			id := mirror.CleanText(d.res.RepoID)
+			if !d.res.Usable() && d.res.Err != nil {
+				a.Reporter.Log("mirror %s: building the first mirror failed: %s", id, mirror.CleanText(d.res.Err.Error()))
+			}
+			if d.res.LogErr != nil {
+				a.Reporter.Warn("mirror %s: writing the mirror log failed: %s", id, mirror.CleanText(d.res.LogErr.Error()))
+			}
+		} else {
+			// A healthy mirror is collected only when its log couldn't be
+			// written, so the hook's context carries that warning too. One
+			// whose refresh failed is still usable: it's reported, never
+			// collected.
+			if a.MirrorResults != nil && (d.res.Outcome != mirror.OutcomeHealthy || d.res.LogErr != nil) {
+				*a.MirrorResults = append(*a.MirrorResults, d.res)
+			}
+			ReportMirrorResult(a.Reporter, d.res)
+		}
+	}
+	if p.candidates[name] {
+		p.choices[name] = p.choice(name)
+	}
+	return p.choices[name]
+}
+
+// choice is the borrow choice of a repository whose mirror was checked or
+// seeded: borrow when the mirror is usable, and otherwise clone in full with
+// the reason. mirror-busy is a mirror another command held,
+// mirror-seed-failed a first build that failed, and mirror-restore-failed one
+// the check found broken and couldn't restore.
+func (p *mirrorPlan) choice(name string) borrowChoice {
+	stable := mirror.StablePath(p.opts.Home, p.opts.WorkspaceRoot, name)
+	mc := p.a.mirrorsChecked[stable]
+	switch {
+	case mc.res.Usable():
+		return borrowChoice{source: &borrowSource{
+			repoID:        name,
+			home:          p.opts.Home,
+			workspaceRoot: p.opts.WorkspaceRoot,
+			stable:        stable,
+			lockWait:      p.opts.LockWait,
+		}}
+	case mc.res.Outcome == mirror.OutcomeBusy:
+		return borrowChoice{fallback: fallbackMirrorBusy}
+	case mc.seeded:
+		return borrowChoice{fallback: fallbackSeedFailed}
+	default:
+		return borrowChoice{fallback: fallbackRestoreFailed}
+	}
+}
+
+// checksMirrorOf reports whether the mirror step (mirrorPlan) passes repo's
+// mirror to the check. A repo with borrowing on (on) keeps the check it always had, which
 // mirror.Mirrored narrows to repos with a mirror on disk or a borrower. A repo
 // with borrowing off gets no mirror of its own, so it's checked only while a
 // clone among clones still borrows from its stable path, through its
@@ -3659,100 +4016,6 @@ func checksMirrorOf(on bool, clones []string, home, workspaceRoot, repo string) 
 type mirrorCheck struct {
 	res    mirror.Result
 	seeded bool
-}
-
-// planBorrowing chooses, for each classified repo with no clone yet in
-// instanceRoot, whether its new clone borrows from the host mirror. A repo
-// borrowEnabled turns off gets no choice and no mirror: it's a full clone
-// with no notice. A repo whose name can't name a mirror is cloned in full
-// with reason invalid-repo-id. Every other one borrows when its mirror is
-// usable after the check, and otherwise is cloned in full with the reason:
-// mirror-busy for a mirror another command held, mirror-restore-failed for
-// one the check found broken and couldn't restore, mirror-seed-failed for a
-// first build that failed.
-//
-// A borrowing repo the check didn't look at has no mirror yet (mirror.Mirrored
-// found nothing of it), so its first one is built here with mirror.Seed. The
-// seeds of different repos run at once, each under its own mirror's lock; a
-// seed racing another command's seed of the same mirror waits for it and
-// finds the mirror built. A seed that builds the mirror prints nothing; one
-// that fails is reported by the fallback warning its clone gets, with the
-// seed's error as a log line, and a failed mirror log write is a warning.
-// Seeds aren't added to MirrorResults: the hook carries the fallback line.
-//
-// A layout with no workspace root (workspaceRootHoldsState) gets no choices
-// and seeds nothing, so every new clone is full with no notice. There the
-// instance is the root, and the directory above it is no workspace to key a
-// mirror by.
-func (a *Applier) planBorrowing(ctx context.Context, cfg *config.WorkspaceConfig, classified []ClassifiedRepo, instanceRoot string, opts mirror.Options) map[string]borrowChoice {
-	home, workspaceRoot := opts.Home, opts.WorkspaceRoot
-	choices := map[string]borrowChoice{}
-	if !workspaceRootHoldsState(workspaceRoot) {
-		return choices
-	}
-	var candidates []ClassifiedRepo
-	var seeds []mirror.Repo
-	for _, cr := range classified {
-		name := cr.Repo.Name
-		if !borrowEnabled(cfg, name) || repoAlreadyCloned(filepath.Join(instanceRoot, cr.Group, name)) {
-			continue
-		}
-		if !mirror.ValidRepoID(name) {
-			choices[name] = borrowChoice{fallback: fallbackInvalidRepoID}
-			continue
-		}
-		candidates = append(candidates, cr)
-		if _, ok := a.mirrorsChecked[mirror.StablePath(home, workspaceRoot, name)]; !ok {
-			seeds = append(seeds, mirror.Repo{
-				ID:  name,
-				URL: RepoCloneURL(cfg, name, cr.Repo.SSHURL, cr.Repo.CloneURL),
-			})
-		}
-	}
-
-	seeded := make([]mirror.Result, len(seeds))
-	var wg sync.WaitGroup
-	for i, repo := range seeds {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			seeded[i] = mirror.Seed(ctx, opts, repo)
-		}()
-	}
-	wg.Wait()
-	for i, res := range seeded {
-		a.mirrorsChecked[mirror.StablePath(home, workspaceRoot, seeds[i].ID)] = mirrorCheck{res: res, seeded: true}
-		id := mirror.CleanText(res.RepoID)
-		if !res.Usable() && res.Err != nil {
-			a.Reporter.Log("mirror %s: building the first mirror failed: %s", id, mirror.CleanText(res.Err.Error()))
-		}
-		if res.LogErr != nil {
-			a.Reporter.Warn("mirror %s: writing the mirror log failed: %s", id, mirror.CleanText(res.LogErr.Error()))
-		}
-	}
-
-	for _, cr := range candidates {
-		name := cr.Repo.Name
-		stable := mirror.StablePath(home, workspaceRoot, name)
-		mc := a.mirrorsChecked[stable]
-		switch {
-		case mc.res.Usable():
-			choices[name] = borrowChoice{source: &borrowSource{
-				repoID:        name,
-				home:          home,
-				workspaceRoot: workspaceRoot,
-				stable:        stable,
-				lockWait:      opts.LockWait,
-			}}
-		case mc.res.Outcome == mirror.OutcomeBusy:
-			choices[name] = borrowChoice{fallback: fallbackMirrorBusy}
-		case mc.seeded:
-			choices[name] = borrowChoice{fallback: fallbackSeedFailed}
-		default:
-			choices[name] = borrowChoice{fallback: fallbackRestoreFailed}
-		}
-	}
-	return choices
 }
 
 // ReportMirrorResult warns about a mirror that isn't healthy, in the one form

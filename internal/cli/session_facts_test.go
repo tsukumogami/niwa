@@ -47,7 +47,7 @@ func TestSessionFactsAfterDispatch(t *testing.T) {
 	if string(raw["wait"]) != "null" {
 		t.Errorf("wait = %s, want null", raw["wait"])
 	}
-	if doc.Activity != (clidoc.Activity{State: "unknown", Reason: "no-transcript"}) {
+	if doc.Activity != (clidoc.Activity{State: "unknown", Reason: "no-transcript", UnattributedReason: "no-transcript"}) {
 		t.Errorf("activity = %+v", doc.Activity)
 	}
 	if doc.Session.SessionID != modeTestSession || doc.Session.HeldForPerson != nil {

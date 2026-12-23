@@ -3,13 +3,16 @@ package observe
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 const sessC = "cccccccc-3333-4333-8333-333333333333"
@@ -446,6 +449,90 @@ func wantReading(t *testing.T, l map[string]any, class Class, reason string, fla
 
 func promptRow() runner.Row { return waitingOn(sessA, "aaaaaaaa", "permission prompt") }
 
+// TestPromptCallFarBack reads a session at a permission prompt whose pending
+// call lies further back than the transcript's last 64 KiB: the call is
+// found, and only one past the reader's limit is unreadable. The answer is
+// remembered from pass to pass while the transcript is unchanged.
+func TestPromptCallFarBack(t *testing.T) {
+	startup := func(n int) string {
+		return `{"type":"attachment","content":"` + strings.Repeat("s", n) + `"}` + "\n"
+	}
+	for name, tc := range map[string]struct {
+		behind int
+		want   Pending
+		callID string
+	}{
+		"within the limit": {4 * sources.TailBytes, PendingYes, "call-1"},
+		"past the limit":   {sources.PendingMaxBytes, PendingUnreadable, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+			paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall + startup(tc.behind)})
+			got, _, callID := w.readPending(testMarker(sessA), paths[sessA], nil)
+			if got != tc.want || callID != tc.callID {
+				t.Fatalf("pending = %v, call %q; want %v, %q", got, callID, tc.want, tc.callID)
+			}
+			if tc.want == PendingUnreadable {
+				wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonTranscriptUnreadable, false)
+				wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonTranscriptUnreadable, false)
+				return
+			}
+			wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonNoEarlierSize, false)
+			wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonWaitingPermission, true)
+		})
+	}
+}
+
+// TestMovedTranscriptIsReadAfresh: the answer remembered for a transcript is
+// kept by path, so a session whose transcript moves to a worktree's folder is
+// read there. Only the path tells the two apart here: the moved file is the
+// same file, with the same size and modification time, and holds another call.
+func TestMovedTranscriptIsReadAfresh(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+	w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+	paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+	wantCall := func(want string) {
+		t.Helper()
+		calls, err := w.pendingCalls(testMarker(sessA))
+		if err != nil || len(calls) != 1 || calls[0].ID != want {
+			t.Fatalf("pending calls = %+v, %v; want %s", calls, err, want)
+		}
+	}
+	old := paths[sessA]
+	info, err := os.Stat(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrite := func(path string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(strings.Replace(transcriptWithCall, "call-1", "call-9", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	promptPass(t, w, home)
+	wantCall("call-1")
+	// At the old path the rewrite goes unseen: this is the remembered answer
+	// the move has to get past.
+	rewrite(old)
+	wantCall("call-1")
+
+	moved := filepath.Join(t.TempDir(), filepath.Base(old))
+	if err := os.Rename(old, moved); err != nil {
+		t.Fatal(err)
+	}
+	rewrite(moved)
+	paths[sessA] = moved
+	promptPass(t, w, home)
+	wantCall("call-9")
+}
+
 // TestPromptRowAgainstTheTranscript walks a dispatched session at a
 // permission prompt through two passes for each row of the R1 table: the
 // first pass has no earlier transcript size and can't tell, and the second
@@ -473,6 +560,126 @@ func TestPromptRowAgainstTheTranscript(t *testing.T) {
 				appendTo(t, paths[sessA], tc.grow)
 			}
 			wantReading(t, promptPass(t, w, home), tc.class, tc.reason, tc.flag)
+		})
+	}
+}
+
+// writeRecord writes Claude Code's status record for pid under a sessions
+// directory and returns the directory.
+func writeRecord(t *testing.T, dir string, pid int, body string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestPromptFirstPassFromTheStatusRecord reads a dispatched session at a
+// permission prompt on the watcher's first pass over it, with no earlier
+// transcript size and no hold in its job state, from Claude Code's status
+// record: a record naming the session and reading waiting on a permission
+// prompt records the prompt with the flag set, the record kept in the
+// sources. A record of another session, another wait, or none leaves the
+// pass can't tell. Through a second pass where the transcript grew with
+// nothing pending, the record still decides.
+func TestPromptFirstPassFromTheStatusRecord(t *testing.T) {
+	waiting := `{"pid":4243,"sessionId":"` + sessA + `","status":"waiting","waitingFor":"permission prompt"}`
+	for name, tc := range map[string]struct {
+		body   string
+		class  Class
+		reason string
+		flag   bool
+		record string
+	}{
+		"waiting on a permission prompt": {waiting, ClassPermissionPrompt, ReasonRecordPermission, true, "waiting-permission"},
+		"another session's record":       {`{"sessionId":"` + sessB + `","status":"waiting","waitingFor":"permission prompt"}`, ClassCantTell, ReasonNoEarlierSize, false, "unreadable"},
+		"busy":                           {`{"sessionId":"` + sessA + `","status":"busy","waitingFor":"permission prompt"}`, ClassCantTell, ReasonNoEarlierSize, false, "other"},
+		"no record":                      {"", ClassCantTell, ReasonNoEarlierSize, false, "none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+			w.cfg.SessionsDir = t.TempDir()
+			if tc.body != "" {
+				writeRecord(t, w.cfg.SessionsDir, 4243, tc.body)
+			}
+			paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+			l := promptPass(t, w, home)
+			wantReading(t, l, tc.class, tc.reason, tc.flag)
+			if src, _ := l["sources"].(map[string]any); src["record"] != tc.record {
+				t.Fatalf("sources = %v, want record %q", l["sources"], tc.record)
+			}
+			if tc.class != ClassPermissionPrompt {
+				return
+			}
+			appendTo(t, paths[sessA], growAnswered)
+			l = promptPass(t, w, home)
+			wantReading(t, l, ClassPermissionPrompt, ReasonRecordPermission, true)
+			if src, _ := l["sources"].(map[string]any); src["transcript"] != ReasonListingTranscriptDisagree {
+				t.Fatalf("sources = %v, want the transcript's %q kept", l["sources"], ReasonListingTranscriptDisagree)
+			}
+		})
+	}
+}
+
+// TestRecordDecidedPromptIsDecidedLikeTheTranscript holds the decision on a
+// prompt the status record decided to the transcript's own reading. Over no
+// earlier size (the first pass) it enters the table and is too soon. Ten
+// minutes later, with facts the table would act on, a transcript that grew
+// with nothing pending or that can't be read still records the prompt with
+// the flag set, but the decision is cant-tell, transcript-undecided, and the
+// session's kept state is left as it was.
+func TestRecordDecidedPromptIsDecidedLikeTheTranscript(t *testing.T) {
+	waiting := `{"sessionId":"` + sessA + `","status":"waiting","waitingFor":"permission prompt"}`
+	for name, spoil := range map[string]func(t *testing.T, path string){
+		"listing-transcript-disagree": func(t *testing.T, path string) { appendTo(t, path, growAnswered) },
+		"transcript-unreadable": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			clock := &fakeClock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
+			w := NewWatcher(Config{Home: home, Reader: &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}},
+				RunnerPath: "/bin/claude", PID: 77, JobsDir: jobs, Now: clock.now, SessionsDir: t.TempDir(),
+				Facts: func(Marker, time.Time) SessionFacts { return readFacts() }}, "v")
+			writeRecord(t, w.cfg.SessionsDir, 4243, waiting)
+			paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+
+			wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonRecordPermission, true)
+			lines := decisionLines(t, home, sessA)
+			if len(lines) != 1 || lines[0]["decision"] != string(DecisionLeave) || lines[0]["reason"] != string(WhyTooSoon) {
+				t.Fatalf("first pass decisions = %v, want leave too-soon", lines)
+			}
+			before, err := os.ReadFile(filepath.Join(UnstickDir(home), sessA+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			clock.mu.Lock()
+			clock.t = clock.t.Add(DialogWait)
+			clock.mu.Unlock()
+			spoil(t, paths[sessA])
+			l := promptPass(t, w, home)
+			wantReading(t, l, ClassPermissionPrompt, ReasonRecordPermission, true)
+			if src, _ := l["sources"].(map[string]any); src["transcript"] != name {
+				t.Fatalf("sources = %v, want transcript %q", l["sources"], name)
+			}
+			lines = decisionLines(t, home, sessA)
+			if len(lines) != 2 {
+				t.Fatalf("decision lines = %v", lines)
+			}
+			if d := lines[1]; d["decision"] != string(DecisionCantTell) || d["reason"] != string(WhyTranscriptUndecided) || d["class"] != string(ClassPermissionPrompt) {
+				t.Fatalf("second pass decision = %v, want cant-tell transcript-undecided", d)
+			}
+			after, err := os.ReadFile(filepath.Join(UnstickDir(home), sessA+".json"))
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("kept state changed: %s -> %s (%v)", before, after, err)
+			}
 		})
 	}
 }

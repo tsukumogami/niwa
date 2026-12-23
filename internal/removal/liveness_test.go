@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,6 +30,10 @@ func livenessFixture(t *testing.T) (env LivenessEnv, instance string) {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The jobs root's mode is set, not left to the runner's umask.
+	if err := os.Chmod(env.JobsDir, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	return env, instance
 }
@@ -72,12 +77,15 @@ func TestReadLivenessVerdict(t *testing.T) {
 		}
 	})
 
-	t.Run("an entry for another session under the prefix is not this one", func(t *testing.T) {
+	// Another session's entry under the prefix isn't this one, and it doesn't
+	// show this one was deleted either: the reading can't tell, so it keeps
+	// the instance (#1409).
+	t.Run("an entry for another session under the prefix is unreadable", func(t *testing.T) {
 		env, instance := livenessFixture(t)
 		writeJob(t, env.JobsDir, livenessSession[:8], `{"sessionId":"aaaaaaaa-9999-4999-8999-999999999999"}`)
 		r := ReadLiveness(ctx, env, LivenessUnit{Agent: "claude", SessionID: livenessSession, InstancePath: instance}, nil)
-		if r.Liveness != LivenessGone {
-			t.Fatalf("reading = %+v, want gone", r)
+		if r.Liveness != LivenessUnreadable || !strings.Contains(r.Reason, "another session") {
+			t.Fatalf("reading = %+v, want unreadable naming another session", r)
 		}
 	})
 
@@ -89,12 +97,12 @@ func TestReadLivenessVerdict(t *testing.T) {
 		}
 	})
 
-	t.Run("no jobs directory is gone, as the reap reads it", func(t *testing.T) {
+	t.Run("no jobs directory is unreadable, as the reap reads it", func(t *testing.T) {
 		env, instance := livenessFixture(t)
 		env.JobsDir = ""
 		r := ReadLiveness(ctx, env, LivenessUnit{Agent: "claude", SessionID: livenessSession, InstancePath: instance}, nil)
-		if r.Liveness != LivenessGone {
-			t.Fatalf("reading = %+v, want gone", r)
+		if r.Liveness != LivenessUnreadable || !strings.Contains(r.Reason, "niwa destroy <name>") {
+			t.Fatalf("reading = %+v, want unreadable with the way out", r)
 		}
 	})
 }
@@ -147,6 +155,57 @@ func TestReadLivenessTree(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInstanceHasJobBesides(t *testing.T) {
+	const other = "bbbbbbbb-2222-4222-8222-222222222222"
+	t.Run("only the stopped session's own job", func(t *testing.T) {
+		env, instance := livenessFixture(t)
+		writeJob(t, env.JobsDir, livenessSession[:8], `{"sessionId":"`+livenessSession+`","cwd":"`+instance+`"}`)
+		if InstanceHasJobBesides(env.JobsDir, instance, []string{livenessSession}) {
+			t.Fatal("the stopped session's own job counted as another")
+		}
+	})
+	t.Run("its job with no recorded id, matched by directory", func(t *testing.T) {
+		env, instance := livenessFixture(t)
+		writeJob(t, env.JobsDir, livenessSession[:8], `{"cwd":"`+instance+`"}`)
+		if InstanceHasJobBesides(env.JobsDir, instance, []string{livenessSession}) {
+			t.Fatal("the stopped session's own job counted as another")
+		}
+	})
+	t.Run("another job rooted below the instance", func(t *testing.T) {
+		env, instance := livenessFixture(t)
+		writeJob(t, env.JobsDir, livenessSession[:8], `{"sessionId":"`+livenessSession+`","cwd":"`+instance+`"}`)
+		writeJob(t, env.JobsDir, other[:8], `{"sessionId":"`+other+`","cwd":"`+filepath.Join(instance, "sub")+`"}`)
+		if !InstanceHasJobBesides(env.JobsDir, instance, []string{livenessSession}) {
+			t.Fatal("another job rooted in the instance was not found")
+		}
+	})
+	t.Run("another job rooted elsewhere", func(t *testing.T) {
+		env, instance := livenessFixture(t)
+		writeJob(t, env.JobsDir, other[:8], `{"sessionId":"`+other+`","cwd":"`+instance+`-2"}`)
+		if InstanceHasJobBesides(env.JobsDir, instance, []string{livenessSession}) {
+			t.Fatal("a job in a sibling directory counted")
+		}
+	})
+}
+
+func TestInstanceHasRecordedSessionBesides(t *testing.T) {
+	env, instance := livenessFixture(t)
+	jobs := filepath.Join(env.Home, ".claude", "jobs")
+	writeJob(t, jobs, livenessSession[:8], `{"sessionId":"`+livenessSession+`","cwd":"`+instance+`"}`)
+	lookup := func(string) string { return "" }
+	if _, found := InstanceHasRecordedSession(env.Home, lookup, time.Hour, instance, time.Now()); !found {
+		t.Fatal("the session's record wasn't found")
+	}
+	if _, found := InstanceHasRecordedSessionBesides(env.Home, lookup, time.Hour, instance, time.Now(), []string{livenessSession}); found {
+		t.Fatal("the session's own record counted as another")
+	}
+	const other = "bbbbbbbb-2222-4222-8222-222222222222"
+	writeJob(t, jobs, other[:8], `{"sessionId":"`+other+`","cwd":"`+instance+`"}`)
+	if _, found := InstanceHasRecordedSessionBesides(env.Home, lookup, time.Hour, instance, time.Now(), []string{livenessSession}); !found {
+		t.Fatal("another session's record wasn't found")
 	}
 }
 

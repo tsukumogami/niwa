@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -54,8 +55,9 @@ var (
 )
 
 var applyCmd = &cobra.Command{
-	Use:   "apply [workspace-name]",
-	Short: "Apply workspace configuration",
+	Use:         "apply [workspace-name]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Apply workspace configuration",
 	Long: `Apply converges the subtree rooted at the current scope. It discovers the
 workspace configuration and converges everything at or below where you run it,
 never climbing above the current scope or touching siblings. The workspace root
@@ -151,6 +153,17 @@ func runApply(cmd *cobra.Command, args []string) error {
 	configPath := scope.Config
 	if configPath == "" {
 		return fmt.Errorf("could not locate workspace configuration")
+	}
+
+	// A root apply holds the workspace's apply lock for its run, so the
+	// removal pass's trim removes no build tree while it converges the
+	// instances.
+	if scope.Mode == workspace.ApplyAll && scope.WorkspaceRoot != "" {
+		release, lockErr := takeApplyLock(cmd.Context(), scope.WorkspaceRoot, cmd.ErrOrStderr())
+		if lockErr != nil {
+			return lockErr
+		}
+		defer release()
 	}
 
 	configDir := filepath.Dir(configPath)
@@ -311,9 +324,14 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// a warning rather than failing the run: a failure exit then always means
 	// an instance that still exists did not converge.
 	var applyErrors []instanceError
+	cascading := scope.Mode == workspace.ApplyAll && scope.WorkspaceRoot != ""
 	for _, instanceRoot := range scope.Instances {
-		if applyErr := applier.Apply(cmd.Context(), cfg, configDir, instanceRoot); applyErr != nil {
-			if instanceRemoved(instanceRoot) {
+		skipped, applyErr := applyInstanceGuarded(cmd, applier, cfg, configDir, instanceRoot, cascading)
+		if skipped {
+			continue
+		}
+		if applyErr != nil {
+			if instanceRemoved(instanceRoot) && !errors.Is(applyErr, errInstanceGone) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: skipped %s: the instance was removed during apply\n", instanceRoot)
 				continue
 			}
@@ -342,6 +360,73 @@ func runApply(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// errInstanceGone is what applyInstanceGuarded returns for an instance whose
+// directory is gone by the time its apply gets the lock. instanceRemoved does
+// not turn it into a skipped instance: a single-instance apply fails on it, and
+// only a cascading apply skips the instance, as for any removal mid-run.
+var errInstanceGone = errors.New("the instance no longer exists")
+
+// applyInstanceGuarded applies to one instance under its instance lock. The
+// lock is the command's own, taken here, never inside Applier: Applier is also
+// reached by commands that already hold it.
+//
+// It waits a short while for the lock (a removal or another apply holds it),
+// then reads the instance's marker under the lock and applies only a ready
+// instance:
+//
+//   - a lock that isn't free in time refuses with a message that the instance is
+//     busy (it names a removal only when the marker already says removing); in
+//     a cascade a busy instance whose marker says removing is skipped with a
+//     warning, since its removal is the reason, and any other busy instance
+//     fails the run;
+//   - a marker that isn't ready (provisioning or removing) refuses and names
+//     `niwa destroy` as the way to finish it, with no flag to apply anyway; in a
+//     cascade the instance is skipped with a warning and the rest still apply;
+//   - a directory that is gone fails the apply without recreating it; in a
+//     cascade it is skipped with the warning an instance removed mid-run gets.
+//
+// Nothing is written to the directory on any of the refusals. skipped reports
+// the cases where the instance is passed over with its warning printed.
+//
+// Lock order: a root apply already holds the workspace's apply lock, and takes
+// each instance's lock under it. The removal pass's trim holds an instance's lock and
+// only tries the apply lock, without waiting (see tryApplyLockFunc), so neither
+// side can wait on the other for good.
+func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *config.WorkspaceConfig, configDir, instanceRoot string, cascading bool) (skipped bool, err error) {
+	errOut := cmd.ErrOrStderr()
+	release, lockErr := takeInstanceLockWait(instanceRoot, "apply")
+	if lockErr != nil {
+		if cascading {
+			if st, err := workspace.LoadState(instanceRoot); err == nil && st.EffectiveLifecycle() == workspace.LifecycleRemoving {
+				fmt.Fprintf(errOut, "warning: skipped %s: it is being removed\n", instanceRoot)
+				return true, nil
+			}
+		}
+		return false, busyInstanceError(instanceRoot, lockErr)
+	}
+	defer release()
+
+	state, loadErr := workspace.LoadState(instanceRoot)
+	switch {
+	case errors.Is(loadErr, fs.ErrNotExist):
+		if cascading {
+			fmt.Fprintf(errOut, "warning: skipped %s: the instance was removed during apply\n", instanceRoot)
+			return true, nil
+		}
+		return false, fmt.Errorf("instance %s: %w; nothing was applied", filepath.Base(instanceRoot), errInstanceGone)
+	case loadErr == nil && !state.IsReady():
+		notReady := notReadyInstanceError(instanceRoot, state)
+		if cascading {
+			fmt.Fprintf(errOut, "warning: skipped %s: %v\n", instanceRoot, notReady)
+			return true, nil
+		}
+		return false, notReady
+	}
+	// A marker that can't be read goes on to Apply, which reports it as it
+	// always has.
+	return false, applier.Apply(cmd.Context(), cfg, configDir, instanceRoot)
+}
+
 // runApplyWorktreeScope converges a single worktree (the ApplyWorktree scope):
 // it re-syncs that worktree's CLAUDE content and touches nothing above it. It
 // resolves the worktree's repo/purpose/branch from the enclosing instance's
@@ -359,11 +444,13 @@ func runApplyWorktreeScope(cmd *cobra.Command, scope *workspace.ApplyScope) erro
 	}
 
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(target.InstanceRoot, target.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, cmd.ErrOrStderr())
+	var delivered []string
+	written, err := applyContentToWorktree(target.InstanceRoot, target.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, &delivered, nil, cmd.ErrOrStderr())
 	if err != nil {
 		return fmt.Errorf("re-syncing content into worktree %s: %w", target.WorktreePath, err)
 	}
 	reportWorktreeSetup(cmd.ErrOrStderr(), target.WorktreePath, &setup)
+	refreshIgnoredBaseline(cmd.ErrOrStderr(), target.InstanceRoot, state.SessionID, state.WorktreePath, slices.Concat(written, delivered))
 
 	fmt.Fprintf(cmd.OutOrStdout(), "apply: converged worktree at %s\n", target.WorktreePath)
 	printWorktreeContentFiles(cmd, written)
@@ -474,11 +561,6 @@ func resolveRegistryScope(name string) (*workspace.ApplyScope, error) {
 // updateRegistry updates the global registry with the workspace config path,
 // preserving any existing SourceURL from a prior init --from registration.
 func updateRegistry(configPath, configDir, workspaceName string) error {
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("could not load global config for registry update: %w", err)
-	}
-
 	absConfigPath, err := filepath.Abs(configPath)
 	if err != nil {
 		return fmt.Errorf("could not resolve config path: %w", err)
@@ -492,18 +574,19 @@ func updateRegistry(configPath, configDir, workspaceName string) error {
 
 	// Preserve SourceURL from any existing registry entry so that convention
 	// overlay discovery (which needs the original GitHub URL) keeps working
-	// across multiple apply invocations.
-	entry := config.RegistryEntry{
-		Source: absConfigPath,
-		Root:   absRoot,
-	}
-	if existing := globalCfg.LookupWorkspace(workspaceName); existing != nil {
-		entry.SourceURL = existing.SourceURL
-	}
-
-	globalCfg.SetRegistryEntry(workspaceName, entry)
-
-	if err := config.SaveGlobalConfig(globalCfg); err != nil {
+	// across multiple apply invocations. The entry is read under the lock, so
+	// a SourceURL another command wrote meanwhile is the one kept.
+	if err := config.UpdateGlobalConfig(func(globalCfg *config.GlobalConfig) error {
+		entry := config.RegistryEntry{
+			Source: absConfigPath,
+			Root:   absRoot,
+		}
+		if existing := globalCfg.LookupWorkspace(workspaceName); existing != nil {
+			entry.SourceURL = existing.SourceURL
+		}
+		globalCfg.SetRegistryEntry(workspaceName, entry)
+		return nil
+	}); err != nil {
 		return fmt.Errorf("could not update registry: %w", err)
 	}
 

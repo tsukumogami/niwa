@@ -1,0 +1,56 @@
+Feature: a removal asked for by name goes past a stopped session's unfinished run
+  A workspace's pre-removal command can keep an instance because a workflow
+  run in it isn't finished. When somebody names the instance to niwa cleanup,
+  niwa retire or niwa destroy, niwa tells that command whether the sessions
+  mapped to it have ended, in NIWA_REMOVE_SESSIONS_ENDED: 1 when each one is
+  stopped or gone and no process is left in the instance, empty otherwise. A
+  command that reads it lets the instance go and leaves the run as it was.
+
+  A session record niwa can't parse may name any instance, so the value stays
+  empty while there is one, and the run keeps the instance.
+
+  @critical
+  Scenario Outline: niwa <command> removes a stopped worker's instance and leaves its unfinished run
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [session.before_remove]
+      command = '"$HOME/before-remove"'
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    Given an unfinished run "fix-login" the pre-removal command keeps its worker's instance for until the sessions ended
+
+    # The worker still runs: the instance is kept and the command names its
+    # session. (A retire that marks a unit and keeps it exits 0.)
+    When I run "niwa <command> {instance}" on the worker under a pty
+    Then the error output contains "c0de0001"
+    And the worker's instance directory and session record exist
+
+    When I run "niwa stop {instance}" on the worker under a pty
+    Then the exit code is 0
+    Given a session record niwa can't parse is in the workspace
+    When I run "niwa <command> {instance}" on the worker under a pty
+    Then the error output contains "session fix-login has an unfinished run"
+    And the error output contains "parsing session record"
+    And the worker's instance directory and session record exist
+    And the pre-removal command last heard the sessions ended as ""
+
+    Given the session record niwa can't parse is removed
+    When I run "niwa <command> {instance}" on the worker under a pty
+    Then the exit code is 0
+    And the worker's instance directory and session record are gone
+    And the pre-removal command last heard the sessions ended as "1"
+    And the unfinished run "fix-login" is as it was
+
+    Examples:
+      | command |
+      | cleanup |
+      | retire  |
+      | destroy |

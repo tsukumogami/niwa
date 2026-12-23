@@ -213,7 +213,7 @@ func TestSessionsListsEachSessionOnce(t *testing.T) {
 	}
 
 	// Every key a row carries is a documented one.
-	rowKeys := map[string]bool{"session": true, "exists": true, "has_instance": true, "created": true}
+	rowKeys := map[string]bool{"session": true, "exists": true, "has_instance": true, "created": true, "dispatch_role": true, "session_role": true}
 	sessionKeys := map[string]bool{
 		"dispatch_id": true, "session_id": true, "short_id": true, "session_name": true,
 		"instance_name": true, "instance_path": true, "workspace_root": true, "agent": true,
@@ -770,7 +770,7 @@ func TestSessionsPrintsATable(t *testing.T) {
 		t.Errorf("workspace row = %q", lines[1])
 	}
 	f := strings.Fields(lines[4])
-	if len(f) != 6 || f[0] != tgtAlpha.handle || f[1] != tgtAlpha.instanceName || f[2] != sessionExistsYes || f[3] != "yes" || f[5] != tgtAlpha.sessionName {
+	if len(f) != 7 || f[0] != tgtAlpha.handle || f[1] != "-" || f[2] != tgtAlpha.instanceName || f[3] != sessionExistsYes || f[4] != "yes" || f[6] != tgtAlpha.sessionName {
 		t.Errorf("session row = %q", lines[4])
 	}
 }

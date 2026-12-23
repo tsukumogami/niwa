@@ -131,7 +131,7 @@ func TestRetaskWakesStoppedWorker(t *testing.T) {
 	if got := wakeCalls(calls)[0]; !slices.Equal(got, want) {
 		t.Errorf("wake argv %q, want %q", got, want)
 	}
-	for _, w := range []string{resumeTestSessionID, "claude attach " + retaskTestShort} {
+	for _, w := range []string{resumeTestSessionID, "niwa sessions " + resumeTestInstance + " --last-message"} {
 		if !strings.Contains(stdout, w) {
 			t.Errorf("stdout lacks %q:\n%s", w, stdout)
 		}

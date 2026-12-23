@@ -41,6 +41,38 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-THREE"
     And the worker is still one session under its dispatch handle
 
+  # Claude Code can move a session's transcript to a worktree's project folder,
+  # and then finds the session only from that worktree. It starts no session in
+  # a directory it doesn't trust, so niwa refuses until it does.
+  @critical
+  Scenario: niwa retask wakes a worker in the worktree its transcript moved to
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the retask worker is stopped with its job entry kept
+    And the worker's transcript moves to a worktree of its instance
+    And I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 1
+    And the error output contains "dir-not-trusted"
+    When Claude Code trusts the worker's instance
+    And I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 0
+    And the worker woke in that worktree
+    And the worker is still one session under its dispatch handle
+    When the retask worker is stopped with its job entry kept
+    And that worktree is removed
+    And I retask the worker by instance name with "FOLLOW-UP-TWO"
+    Then the exit code is 1
+    And the error output contains "transcript-dir-gone"
+
   # A keep-alive-armed worker reads as working while it waits, with only its
   # session_cron self-wake in flight. It is the main case retask exists for, so
   # a classifier that read it as busy would fail here with busy.
@@ -71,6 +103,30 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-TWO"
     And the worker is still one session under its dispatch handle
     And the worker's session_cron task is still listed
+
+  # Claude Code fires no SessionStart hook on a retask wake, so a wake's
+  # prompt carries the worker's authority block when it changed. This worker
+  # still holds the block it was dispatched with, unchanged, so the wake
+  # sends the resume line and the task alone. If a build does fire the hook
+  # on that wake, the hook's first resume adds no second block; a later
+  # resume gets it from the hook as before.
+  @critical
+  Scenario: a retask wake leaves out an authority block the worker already holds
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with authority fixture "r8a-example"
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --grant merge-pr --detach TASK-ONE"
+    When the retask worker is stopped with its job entry kept
+    And I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 0
+    And the worker's last prompt is the resume line and "FOLLOW-UP-ONE", with no authority block
+    And the worker's transcript holds "TASK-ONE" then "FOLLOW-UP-ONE"
+    And the worker is still one session under its dispatch handle
+    And the worker's resume hook adds the authority block 0 times
+    And the worker's resume hook adds the authority block 1 time
 
   # On a host whose umask is 002, Claude Code leaves a worker's job directory
   # and its tmp writable by group. Its worker process also outlives a stop

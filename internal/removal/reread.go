@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,30 +18,31 @@ import (
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
-// The re-read before removal and the check on the tombstone.
+// The re-read before removal and the check after the flip.
 //
 // The rule's verdict is read once, early in a pass, and a unit is removed
 // seconds later: after the gate, the reads of each worktree inside the
-// instance, the rename to its tombstone and the checks there. A writer that
-// arrives in between could change a repository or a record and have that
-// change deleted unseen. So after the gate allows a removal the pass reads
-// every repository the walk found again (a fresh configuration check, git
-// status, the index flags and a prunable worktree's staged entries),
-// compares that with what the rule read, and records a snapshot of each
-// repository's refs, HEADs and stashes and a hash of every record under
-// .niwa. On the tombstone it takes the same snapshot again, reading each
-// worktree by explicit --git-dir and --work-tree on its tombstone paths, and
-// compares the two. Any difference keeps the unit, and nothing is removed
-// before that check has passed. The on-reap command runs last, once the
-// tombstone is gone.
+// instance, the flip of the instance's marker to removing and the checks
+// after it. A writer that arrives in between could change a repository or a
+// record and have that change deleted unseen. So after the gate allows a
+// removal the pass reads every repository the walk found again (a fresh
+// configuration check, git status, the index flags and a prunable
+// worktree's staged entries), compares that with what the rule read, and
+// records a snapshot of each repository's refs, HEADs and stashes and a hash
+// of every record under .niwa. The records are compared too, with the hash
+// the pass took before the rule judged the unit (ReadRecords), so a keep
+// record written while the gate ran keeps the unit. After the flip it takes
+// the same snapshot again, with the marker's own change to instance.json
+// left out of the hash, and compares the two. Any difference keeps the unit and puts the marker
+// back, and nothing is removed before that check has passed. The on-reap
+// command runs last, once the instance is gone.
 //
 // Every entry is keyed by its path relative to the instance root, or
-// "job:"-prefixed in the job directory, so the same repository read under
-// <root>/<instance> and under the tombstone compares as one. Every git call
-// goes through gitCommand.
+// "job:"-prefixed in the job directory. Every git call goes through
+// gitCommand.
 
 // RepoRead is one repository the walk found and what the rule read in it,
-// carried on the verdict so the re-read and the tombstone check read the
+// carried on the verdict so the re-read and the check after the flip read the
 // same repositories without a second walk.
 type RepoRead struct {
 	// Rel names the repository: its work tree, or its git directory when
@@ -50,15 +52,15 @@ type RepoRead struct {
 
 	dirs repoDirs
 	// base is the root the walk found it under, in the form the walk used;
-	// inInstance is true when that root is the instance, so its paths move
-	// with a rename of the instance.
+	// inInstance is true when that root is the instance, as against the job
+	// directory.
 	base       string
 	inInstance bool
 	linked     bool
 	prunable   bool
-	// wtInfo and gitInfo are what the walk saw at its directories; a rename
-	// keeps both, so a read on the tombstone checks the directories are
-	// still the ones the walk found.
+	// wtInfo and gitInfo are what the walk saw at its directories; the
+	// check after the flip compares them, so it reads the directories the
+	// walk found.
 	wtInfo, gitInfo fs.FileInfo
 
 	// read is true when every read below ran without an error: a
@@ -67,14 +69,18 @@ type RepoRead struct {
 	status []statusEntry
 	index  []indexEntry
 	staged []string
+	// prints are the rule's fingerprints of the untracked and git-ignored
+	// paths it counted as unique, keyed by the path status printed. The
+	// re-read takes the same paths again.
+	prints map[string]string
 }
 
 // Linked reports whether the repository is a linked worktree's admin
 // directory with its work tree.
 func (r RepoRead) Linked() bool { return r.linked }
 
-// InInstance reports whether the repository sits in the instance, so it
-// moves with a rename of the instance, rather than in the job directory.
+// InInstance reports whether the repository sits in the instance, rather
+// than in the job directory.
 func (r RepoRead) InInstance() bool { return r.inInstance }
 
 // Prunable reports whether the repository is a worktree whose working tree
@@ -93,6 +99,10 @@ type repoState struct {
 	status    []string
 	index     []string
 	staged    []string
+	prints    map[string]string
+	// unread names each loose path whose fingerprint couldn't be read;
+	// the snapshot counts each as a read that failed.
+	unread    []string
 	refs      map[string]string
 	worktrees map[string]string
 	stashes   []string
@@ -113,6 +123,43 @@ type Snapshot struct {
 // repository or record and the error.
 func (s Snapshot) Failed() []string { return append([]string(nil), s.failed...) }
 
+// Records is the records under .niwa as one read saw them, hashed as a
+// snapshot hashes them. The pass reads them under the instance's lock
+// before the rule judges the unit, so the re-read can tell a record written
+// or changed since the judgment, while the workspace's before_remove command
+// ran, say, from one that was already there.
+type Records struct {
+	hashes map[string]string
+	// failed names the read that didn't finish, empty when it did.
+	failed string
+}
+
+// ReadRecords hashes every record under .niwa in the instance at at.
+func ReadRecords(at string) Records {
+	hashes, err := hashRecords(at)
+	if err != nil {
+		return Records{failed: niwaDirName + ": " + errText(err)}
+	}
+	return Records{hashes: hashes}
+}
+
+// RecordDifferences compares the records the snapshot s hashed with the
+// earlier read before. It returns every record that is new, changed or
+// gone, named as the check after the flip names it, and, in unread, the
+// earlier read that didn't finish, which counts as a difference too. A
+// snapshot whose own read of the records failed has that failure in its
+// Failed list already, and nothing more is compared.
+func (s Snapshot) RecordDifferences(before Records) (diffs, unread []string) {
+	if before.failed != "" {
+		d := before.failed + " (before the rule judged the unit)"
+		return []string{d}, []string{d}
+	}
+	if s.records == nil {
+		return nil, nil
+	}
+	return mapDiffs("", "", before.hashes, s.records, nil), nil
+}
+
 // maxRecordHashBytes bounds how much of one record under .niwa is hashed. A
 // larger file is noted by its size and modification time instead.
 const maxRecordHashBytes = 8 << 20
@@ -123,7 +170,10 @@ const maxRecordEntries = 4096
 
 // TakeSnapshot reads the unit the verdict v describes, with the instance
 // that was at instancePath when the rule ran now found at at: the instance's
-// own path for the re-read, or its tombstone. Each repository in v.Repos
+// own path for the re-read and for the check after the flip (the pass reads
+// both at instancePath now; at stays a separate argument so a snapshot of an
+// instance read under another path still compares by relative path). Each
+// repository in v.Repos
 // whose Rel is in skip is left out; the worktrees a pass removes in between
 // are named there. Repositories in the job directory are read where they
 // are.
@@ -135,46 +185,19 @@ const maxRecordEntries = 4096
 // every ref for-each-ref lists, each worktree's HEAD from git worktree list
 // and the stash list. It hashes every record under .niwa at at.
 func (e *Env) TakeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip []string) Snapshot {
-	return e.takeSnapshot(ctx, v, instancePath, at, skip, nil)
+	return e.takeSnapshot(ctx, v, instancePath, at, skip)
 }
 
-// TakeMovedSnapshot is TakeSnapshot on the instance renamed from
-// instancePath to at, its tombstone, for a pass that read each linked
-// worktree in checked (by its Rel) on the instance's own path right before
-// the rename. Every git call already names its directories by an explicit
-// --git-dir and --work-tree, so a worktree in checked is read at its
-// tombstone paths like any other repository: its HEAD, refs, status, index
-// and stashes. The one finding the rename itself makes, git listing the
-// worktree as prunable because its admin directory names the old path of
-// its work tree, is accepted for the worktrees in checked and for no other;
-// a linked worktree not in checked counts as changed, as in TakeSnapshot.
-func (e *Env) TakeMovedSnapshot(ctx context.Context, v Verdict, instancePath, at string, checked []string) Snapshot {
-	return e.takeSnapshot(ctx, v, instancePath, at, nil, checked)
-}
-
-// takeSnapshot is TakeSnapshot and TakeMovedSnapshot.
-func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip, checked []string) Snapshot {
+// takeSnapshot is TakeSnapshot.
+func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip []string) Snapshot {
 	s := Snapshot{repos: map[string]*repoState{}}
 	skipped := map[string]bool{}
 	for _, rel := range skip {
 		skipped[rel] = true
 	}
-	read := map[string]bool{}
-	for _, rel := range checked {
-		read[rel] = true
-	}
 	lab := newSnapshotLabeler(v, instancePath, at)
-	moved := filepath.Clean(instancePath) != filepath.Clean(at)
 	for _, r := range v.Repos {
 		if skipped[r.Rel] {
-			continue
-		}
-		if moved && r.inInstance && r.linked && !r.prunable && !read[r.Rel] {
-			// A linked worktree's .git file names its admin directory by
-			// absolute path, which the rename moved. A worktree the pass
-			// didn't read right before the rename can't be told apart from
-			// one that changed, so it counts as changed.
-			s.failed = append(s.failed, r.Rel+": a linked worktree names its admin directory by a path the rename moved")
 			continue
 		}
 		st, err := e.readRepoState(ctx, r, instancePath, at, lab)
@@ -182,14 +205,8 @@ func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at stri
 			s.failed = append(s.failed, r.Rel+": "+err.Error())
 			continue
 		}
-		if moved {
-			for rel := range read {
-				if val, ok := st.worktrees[rel]; ok {
-					st.worktrees[rel] = withoutMovedPath(val)
-				}
-			}
-		}
 		s.repos[r.Rel] = st
+		s.failed = append(s.failed, st.unread...)
 	}
 	records, err := hashRecords(at)
 	if err != nil {
@@ -198,21 +215,6 @@ func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at stri
 		s.records = records
 	}
 	return s
-}
-
-// withoutMovedPath drops the prunable field from one worktree's record in a
-// git worktree list read on a tombstone: git marks a worktree prunable when
-// its admin directory names a work tree that isn't there, which is what the
-// rename does to every linked worktree inside the instance.
-func withoutMovedPath(record string) string {
-	var kept []string
-	for _, field := range strings.Split(record, "; ") {
-		if field == "prunable" || strings.HasPrefix(field, "prunable ") {
-			continue
-		}
-		kept = append(kept, field)
-	}
-	return strings.Join(kept, "; ")
 }
 
 // rebase moves p from under from to under to, when it sits under from.
@@ -292,12 +294,27 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		if warn != "" {
 			return nil, fmt.Errorf("the status read reported a problem: %s", warn)
 		}
-		st.status = statusKeys(entries)
+		if len(r.prints) > 0 {
+			paths := make([]string, 0, len(r.prints))
+			for p := range r.prints {
+				paths = append(paths, p)
+			}
+			sort.Strings(paths)
+			st.prints = fingerprintLoose(dirs.WorkTree, paths)
+			for _, p := range paths {
+				if fingerprintIsUnread(st.prints[p]) {
+					st.unread = append(st.unread, lab.loose(r.Rel, p)+": could not be read: "+st.prints[p])
+				}
+			}
+		}
 		index, err := listIndex(ctx, e, dirs, opts)
 		if err != nil {
 			return nil, err
 		}
 		st.index = indexKeys(index)
+		// The same filter the first read applied, so a tracked file whose
+		// case differs only on disk is no difference between the two.
+		st.status = statusKeys(dropCaseTwinEntries(dirs.WorkTree, entries, index, nil))
 	}
 	if r.prunable {
 		staged, err := e.readPrunedIndex(ctx, dirs.GitDir)
@@ -423,11 +440,16 @@ func (l snapshotLabeler) label(p string) string {
 }
 
 // statusKeys and indexKeys turn the status and index reads into sorted
-// comparable lines.
+// comparable lines. A changed file with something staged reads as "staged",
+// since a discard releases a change only while it is in the work tree alone.
 func statusKeys(entries []statusEntry) []string {
 	out := make([]string, 0, len(entries))
 	for _, en := range entries {
-		out = append(out, en.Kind+" "+en.Path)
+		kind := en.Kind
+		if kind == "changed" && !strings.HasPrefix(en.XY, ".") {
+			kind = "staged"
+		}
+		out = append(out, kind+" "+en.Path)
 	}
 	sort.Strings(out)
 	return out
@@ -448,6 +470,12 @@ func sortedCopy(in []string) []string {
 	return out
 }
 
+// RuleUnfinished is the difference RuleDifferences gives for a repository
+// whose reads the rule didn't finish.
+func RuleUnfinished(rel string) string {
+	return rel + ": the rule's reads of it didn't finish"
+}
+
 // RuleDifferences compares the re-read s with what the rule read for v and
 // returns every difference, each naming the repository and the path or key
 // that differs. A read the rule didn't finish, a read the re-read couldn't
@@ -461,7 +489,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 			continue // a failed read, already named
 		}
 		if !r.read {
-			out = append(out, r.Rel+": the rule's reads of it didn't finish")
+			out = append(out, RuleUnfinished(r.Rel))
 			continue
 		}
 		if st.program != "" {
@@ -473,6 +501,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 			continue
 		}
 		out = append(out, pathDiffs(r.Rel, statusKeys(r.status), st.status)...)
+		out = append(out, printDiffs(r.Rel, r.prints, st.prints)...)
 		out = append(out, pathDiffs(r.Rel, indexKeys(r.index), st.index)...)
 		out = append(out, pathDiffs(r.Rel, sortedCopy(r.staged), st.staged)...)
 	}
@@ -490,7 +519,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 // lost names the repositories a caller removed in between; their entries
 // may be gone from the later snapshot, as repositories and as entries in
 // another repository's worktree listing. The pass removes nothing before
-// its check on the tombstone, so it passes none.
+// its check after the flip, so it passes none.
 func CompareSnapshots(before, after Snapshot, lost []string) []string {
 	gone := map[string]bool{}
 	for _, rel := range lost {
@@ -521,6 +550,7 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 			continue
 		}
 		out = append(out, pathDiffs(rel, b.status, a.status)...)
+		out = append(out, printDiffs(rel, b.prints, a.prints)...)
 		out = append(out, pathDiffs(rel, b.index, a.index)...)
 		out = append(out, pathDiffs(rel, b.staged, a.staged)...)
 		out = append(out, mapDiffs("ref ", rel, b.refs, a.refs, nil)...)
@@ -576,6 +606,36 @@ func pathDiffs(rel string, before, after []string) []string {
 		}
 	}
 	return dedupe(out)
+}
+
+// loose names the loose path p of the repository rel the way the status
+// differences do.
+func (l snapshotLabeler) loose(rel, p string) string {
+	p = strings.TrimSuffix(p, "/")
+	if rel == "." || rel == "" {
+		return p
+	}
+	return rel + "/" + p
+}
+
+// printDiffs names each loose path whose fingerprint changed between two
+// reads. A fingerprint that is a read's failure is left to the snapshot's
+// failed list, where it counts as could-not-check.
+func printDiffs(rel string, before, after map[string]string) []string {
+	var out []string
+	for p, b := range before {
+		a, ok := after[p]
+		if !ok || a == b || fingerprintIsUnread(a) || fingerprintIsUnread(b) {
+			continue
+		}
+		name := strings.TrimSuffix(p, "/")
+		if rel != "." && rel != "" {
+			name = rel + "/" + name
+		}
+		out = append(out, name+" (rewritten)")
+	}
+	sort.Strings(out)
+	return out
 }
 
 // mapDiffs names each key that is new, changed or gone between two maps,
@@ -739,8 +799,28 @@ func hashRecordAt(dirfd int, name, key string, lst *unix.Stat_t) string {
 	if err != nil {
 		return "unreadable: " + errText(err)
 	}
+	if key == niwaDirName+"/instance.json" {
+		b = withoutLifecycle(b)
+	}
 	sum := sha256.Sum256(b)
 	return "sha256 " + hex.EncodeToString(sum[:])
+}
+
+// withoutLifecycle is the marker's bytes with its lifecycle field left out,
+// so the flip to removing, the one change a removal makes on purpose between
+// two reads, is not a difference. Everything else in the marker still counts.
+// A marker that isn't a JSON object is hashed as it is.
+func withoutLifecycle(b []byte) []byte {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		return b
+	}
+	delete(m, "lifecycle")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return b
+	}
+	return out
 }
 
 // readDirNames lists the directory open at dirfd, sorted, without closing

@@ -135,6 +135,13 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		return fmt.Errorf("watch open: loading staged record: %w", err)
 	}
 	pr := fmt.Sprintf("%s/%s#%d", rec.Owner, rec.Repo, rec.Number)
+	// A decided document's session was stopped by decide; its record and
+	// instance are kept, as the prune keeps them, and there is nothing to
+	// open.
+	if rec.IsDocument() && rec.Decided != nil {
+		return fmt.Errorf("watch open: the document %s/%s:%s (handle %s) was %s with niwa watch decide; its session is ended and there is nothing to open",
+			rec.Owner, rec.Repo, rec.Path, handle, rec.Decided.Outcome)
+	}
 
 	// The lock's release is safe to call once, and open releases early on the
 	// fresh path, so every return goes through this one guarded release.
@@ -151,15 +158,32 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
 		gate := newRemovalGate(root, removeStepWatchDiscard, out)
-		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate, false) {
+		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate) {
 			reapDiscardedReview(newOnReapStep(root, out), root, rec)
 		}
 		return fmt.Errorf("watch open: the review session for %s is gone; nothing to open", pr)
 	}
 
+	// A document session has no pull request whose freshness could retire
+	// it: a live one is opened as it is, unless its koto store was staged
+	// before the config seed, which no attach can make work.
+	if rec.IsDocument() {
+		label := rec.Owner + "/" + rec.Repo + ":" + rec.Path
+		if _, store, ok := documentStoreFor(root, handle, rec); ok && !store.HasSeed() {
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %s", label, handle, store.UnseededStoreReason())
+		}
+		release()
+		if !safeShortID(rec.ShortID) {
+			fmt.Fprintf(out, "niwa watch: the document session for %s is live; its session id wasn't captured, so niwa can't attach to it: a person opens it from Claude Code's agent view\n", label)
+			return nil
+		}
+		fmt.Fprintf(out, "niwa watch: the document session for %s is live; attaching to %s\n", label, rec.ShortID)
+		return watchOpenAttachFunc(ctx, rec.ShortID)
+	}
+
 	if rec.ContinuationHalted != "" {
-		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): its continuation is halted; %s and a later pass stages a fresh review",
-			pr, handle, dismissReviewHint(rec))
+		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): its continuation is halted; %s, and %s",
+			pr, handle, dismissReviewHint(rec), freshReviewAfterDiscard)
 	}
 
 	login, err := client.CurrentLogin(ctx)
@@ -174,13 +198,13 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		// Stale, and the session is live (the branch above handled a gone
 		// one): kept, record and instance, exactly as the prune keeps it, so
 		// a later pass never stages a second review beside a listed session.
-		return fmt.Errorf("watch open: the staged review for %s (handle %s) is stale: %s; %s and a later pass discards it",
+		return fmt.Errorf("watch open: the staged review for %s (handle %s) is stale: %s, and its review session is still live; the record is discarded only once that session's job entry is gone, so %s",
 			pr, handle, reason, dismissReviewHint(rec))
 	}
 
 	release()
 	if !safeShortID(rec.ShortID) {
-		fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; its session id wasn't captured, so open it from claude agents\n", pr)
+		fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; its session id wasn't captured, so niwa can't attach to it: a person opens it from Claude Code's agent view\n", pr)
 		return nil
 	}
 	fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; attaching to %s\n", pr, rec.ShortID)

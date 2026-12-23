@@ -114,6 +114,17 @@ type Request struct {
 	Level  *Level
 	Grants []Authority
 	Roles  []string
+	// NoDispatch leaves dispatching out of the child's share
+	// (--no-dispatch): the child's own dispatches are refused.
+	NoDispatch bool
+	// MCPServers narrows the child's tool servers to these names
+	// (--mcp-server) when MCPServersSet; each must be declared.
+	MCPServers    []string
+	MCPServersSet bool
+	// Reasons maps an authority Grants names to the reason given for it on
+	// the dispatch (--grant-reason). It is optional and advisory: it decides
+	// nothing Resolve returns, and only the reason seam reads it.
+	Reasons map[Authority]string
 }
 
 // Source is where a granted authority came from: "dispatch" for --grant,
@@ -123,14 +134,52 @@ type Source string
 // SourceDispatch is the source of an authority granted with --grant.
 const SourceDispatch Source = "dispatch"
 
+// SourcePassOnDispatcher marks a grant entry a session got only because its
+// dispatcher may pass the authority on (the pass-on right) without holding
+// it. It is held only while a live dispatcher still passes it on, and never
+// by the record alone (RecordedHeld) or by a niwa that predates it.
+const SourcePassOnDispatcher Source = "pass-on:dispatcher"
+
+// SourcePassOnLineage marks a grant entry given onward from an authority the
+// dispatcher holds only through a pass-on source: held only while a live
+// dispatcher holds it, and never by the record alone.
+//
+// A worker holding merge-pr through pass-on:dispatcher can dispatch with
+// --grant merge-pr, and without a source of its own
+// that child's entry would be a plain dispatch grant, held by the record
+// alone and surviving the end of the right it came from. Marking it keeps
+// every passed authority conditional on the lineage above it.
+const SourcePassOnLineage Source = "pass-on:lineage"
+
+// HasPassOnSource reports whether any of rec's grant entries carries a
+// pass-on source: an entry held only while a dispatcher up the lineage still
+// passes the authority on, so the record alone can't say whether it is held.
+func HasPassOnSource(rec Record) bool {
+	for _, g := range rec.Grant {
+		for _, s := range g.Sources {
+			if isPassOnSource(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isPassOnSource reports whether s is one of the pass-on sources.
+func isPassOnSource(s Source) bool {
+	return s == SourcePassOnDispatcher || s == SourcePassOnLineage
+}
+
 // RoleSource is the source of an authority granted through a role.
 func RoleSource(role string) Source { return Source("role:" + role) }
 
 // GrantEntry is one granted authority with every source it came from,
-// dispatch first and then roles by name.
+// dispatch first and then roles by name, and the one reason it carries
+// (see ReasonSource). The reason is advisory: it never changes what is held.
 type GrantEntry struct {
 	Authority Authority
 	Sources   []Source
+	Reason    GrantReason
 }
 
 // RawGrantEntry is a stored grant entry this build can't hold: an authority
@@ -275,6 +324,10 @@ func Resolve(p Policy, r Request) (Record, error) {
 	if grant == nil {
 		grant = []GrantEntry{}
 	}
+	servers, serversSource, err := resolveMCPServers(p, r)
+	if err != nil {
+		return Record{}, err
+	}
 
 	rec := Record{
 		Schema:               SchemaV1,
@@ -289,6 +342,16 @@ func Resolve(p Policy, r Request) (Record, error) {
 		Roles:                roles,
 		Grant:                grant,
 		UnknownGrant:         []RawGrantEntry{},
+		// The dispatcher or the root share decides dispatching unless
+		// --no-dispatch left it out (CapByDispatcher, CapByRootShare).
+		MayDispatch:    !r.NoDispatch,
+		DispatchSource: LayerBuiltIn,
+		// Likewise the tool servers, unless --mcp-server named them.
+		MCPServers:       servers,
+		MCPServersSource: serversSource,
+	}
+	if r.NoDispatch {
+		rec.DispatchSource = LayerFlag
 	}
 
 	// Size the record as it is stored, with every identity field at its

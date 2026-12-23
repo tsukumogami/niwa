@@ -13,8 +13,10 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -59,6 +61,21 @@ exactly and never by prefix. A target that names more than one session is
 refused. The workspace is the one the working directory is in, or the one
 --workspace names by its root path or its registry name.
 
+A person at a terminal may stop any session. A dispatched session may stop
+only a session in its own dispatch subtree: itself, the sessions it
+dispatched, and theirs, including the sessions a dispatcher that has ended
+dispatched. niwa identifies it by its caller key, or, for a
+session dispatched before niwa minted caller keys, by its Claude Code session
+record matched against the records its dispatch wrote. Any other caller is
+refused before anything is stopped, and the refusal names who can stop it.
+A niwa stop typed after ! in an agent session runs as that session, so a
+person runs it from a terminal outside any agent session.
+
+That includes a caller with no controlling terminal and no agent above it:
+a script, a cron job or a CI step can no longer run niwa stop unattended.
+Run it from a terminal (over ssh, with -t), or from the session that
+dispatched the worker.
+
 Stop takes the instance's lock, reads Claude Code's listing and the session's
 job state, runs "claude stop <short id>" and waits until the listing shows the
 session stopped. A session that is already stopped is a success with no stop
@@ -86,6 +103,110 @@ type stopDoc struct {
 	Session    clidoc.Session `json:"session"`
 	PriorState string         `json:"prior_state"`
 	StopIssued bool           `json:"stop_issued"`
+}
+
+// stopPlace places the caller of niwa stop against the workspace at root. A
+// variable so a test can place its caller.
+var stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+
+// stopCallerRefusal is the refusal for a caller, placed as place, that may
+// not stop c, or nil when it may (lineageCallerRefusal).
+func stopCallerRefusal(c sessionCandidate, target string, place attribution.Attribution) error {
+	return lineageCallerRefusal(verbStop, "stops", "nothing was stopped", c, target, place)
+}
+
+// The two clauses every refusal of an agent niwa can't place carries. A
+// manager dispatched before caller keys isn't such an agent: PlaceWithSessionRecord
+// places it by its Claude Code session record against the mapping and launch
+// record its dispatch wrote, and it stops, cleans up and retires its own
+// workers. What is left (a session no dispatch started, one whose record was
+// replaced or can't be read) has no niwa command open to it, since stop,
+// cleanup and retire share this placement, so naming one of them would send
+// it to a second refusal.
+const (
+	unplacedAgentRoute             = "a manager niwa dispatched before caller keys is placed by its dispatch records and may act on its own workers"
+	unplacedAgentRefusedEverywhere = "niwa stop, niwa cleanup and niwa retire each refuse a caller niwa can't place"
+)
+
+// personTerminal is where the person a refusal names runs the command. A
+// command a person types after `!` in a Claude Code session runs as that
+// session, with its environment and under its process, so niwa can't tell it
+// from the agent's own and reads it as the session's.
+const personTerminal = "from a terminal outside any agent session, since a ! command typed in an agent session runs as that session"
+
+// aboveOrPersonRuns names who runs a command on a session that has a
+// verified dispatcher: any session above it in its dispatch lineage, whose
+// subtree holds it even when the session that dispatched it has ended, or a
+// person from a terminal outside any agent session. The command follows it.
+const aboveOrPersonRuns = "a session above it in its dispatch lineage, or a person from a terminal outside any agent session, runs"
+
+// personRuns is the clause that sends a person to run niwa <run> from a
+// terminal outside any agent session.
+func personRuns(run string) string {
+	return "a person runs niwa " + run + " " + personTerminal
+}
+
+// lineageCallerRefusal is the refusal of verb on c for a caller placed as
+// place, or nil when the caller may run it. A person may act on any session.
+// An identified agent may act on a session in its own dispatch subtree,
+// itself included. An agent niwa can't identify and a caller niwa can't place
+// act on nothing. acts says what verb does to a session ("stops"), undone
+// what a refusal left as it was ("nothing was stopped"). Each refusal names
+// who can run niwa <verb> <target> instead, and never a claude command.
+func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
+	return lineageRefusal(verb, verb+" "+target, acts, undone, c, target, place)
+}
+
+// lineageRefusal is lineageCallerRefusal for a command a person runs as
+// niwa <run>, when that is more than the verb and the target (niwa sessions
+// <target> --last-message).
+func lineageRefusal(verb, run, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
+	refuse := func(state, format string, args ...any) error {
+		return workerRefuse(verb, target, state, format, args...)
+	}
+	switch {
+	case place.IsPerson():
+		return nil
+	case place.Kind == attribution.Unknown:
+		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %s nothing; %s; %s", place.Evidence, acts, personRuns(run), undone)
+	case !place.Identified():
+		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so %s; %s", place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, personRuns(run), undone)
+	}
+	links, err := callerplace.ReadLinks(c.WorkspaceRoot)
+	if err != nil {
+		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: the session mappings or lineage entries can't be read (%v); %s", place.Session, err, undone)
+	}
+	if !links.Subtree(place.Session)[c.SessionID] {
+		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; %s; %s", place.Session, outsideSubtreeRoute(links, c.SessionID, run), undone)
+	}
+	return nil
+}
+
+// outsideSubtreeNoDispatcher is outsideSubtreeRoute's opening for a session
+// no followed link places under a dispatcher. A worker dispatched before
+// dispatch recorded its parent is one: what its mapping says about its
+// parent is the dispatcher's own word, which any process of the same user
+// could have written, so nothing made at dispatch time names its dispatcher
+// and no session can be verified as it afterwards. A person removes such a
+// worker.
+const outsideSubtreeNoDispatcher = "niwa holds no verified record of which session dispatched it, and it never matches a dispatcher by process id, since a process id can be reused; so no session can show it may act on it, and "
+
+// outsideSubtreeRoute says who runs niwa <run> on session, outside the
+// caller's subtree, in place of the caller. A session a followed link
+// places under a dispatcher is in the subtree of every session above it, and
+// the caller is none of them, so one of those sessions or a person runs it;
+// the text names no single dispatcher, since that one may have ended. A
+// session with no such link has no
+// dispatcher niwa can name: a manager with no caller key dispatched it before
+// niwa recorded such a dispatcher, its only link is one the dispatcher
+// claimed, or no dispatch started it. The caller may then be the session
+// that dispatched it, so the text must not send it back to itself: only a
+// person runs the command.
+func outsideSubtreeRoute(links callerplace.Links, session, run string) string {
+	if links.HasDispatcher(session) {
+		return aboveOrPersonRuns + " niwa " + run + ", since a ! command typed in an agent session runs as that session"
+	}
+	return outsideSubtreeNoDispatcher + personRuns(run)
 }
 
 // stopOutcome is what a stop did.
@@ -144,6 +265,9 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	}
 	c, err := resolveSessionTarget(root, verbStop, target)
 	if err != nil {
+		return err
+	}
+	if err := stopCallerRefusal(c, target, stopPlace(c.WorkspaceRoot)); err != nil {
 		return err
 	}
 	res, err := stopSession(ctx, c, target)
@@ -242,7 +366,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	}
 	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	if jobsDir == "" {
-		return refuse(retaskStateUnknown, "the home directory can't be resolved, so Claude Code's job state can't be read")
+		return refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv))
 	}
 	js, jsErr := readJobStateChecked(jobsDir, c.SessionID)
 	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
@@ -252,7 +376,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	})
 
 	if obs.SharedShortID {
-		return refuse(stopShortIDShared, "Claude Code lists short id %s for another session, so claude stop %s could stop that one", c.ShortID, c.ShortID)
+		return refuse(stopShortIDShared, "Claude Code lists short id %s for another session, so a stop by that short id could stop that one", c.ShortID)
 	}
 	if obs.JobStateKind == jobStateUnreadable {
 		return refuse(retaskStateUnknown, "session %s's job state can't be read (%v)", c.SessionID, obs.JobStateErr)
@@ -341,12 +465,12 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	// The stop note, before the stop: which calls niwa's own stop cuts, and
 	// what the session was doing, so a later retask can tell them from a
 	// prompt a person was asked.
-	transcript := sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID)
+	transcript := sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, "")
 	if err := noteStop(c.WorkspaceRoot, transcript, c.SessionID, prior); err != nil {
 		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
 	}
 	if err := stopSessionFunc(ctx, c.ShortID); err != nil {
-		return refuse(retaskStopFailed, "claude stop %s failed (%v)", c.ShortID, err)
+		return refuse(retaskStopFailed, "Claude Code's stop of session %s failed (%v)", c.ShortID, err)
 	}
 	if err := settle(); err != nil {
 		return stopOutcome{}, err

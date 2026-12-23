@@ -47,6 +47,14 @@ decision_provenance: inline-resolved
 
 Current
 
+**Egress matcher, superseded by #706.** This document quotes review
+containment's egress-deny matcher as `WebFetch|WebSearch|mcp__`. That was the
+matcher when it was written, and the text is kept. Since #706 the egress-deny
+hook matches `WebFetch|WebSearch`, and MCP tools are refused in every mode by
+separate hooks on `^mcp__` and `ListMcpResourcesTool|ReadMcpResourceTool`
+(`internal/watch/containment.go`). Neither the old matcher nor the current ones
+cover the session-reach tools this document is about, so its reasoning stands.
+
 ## Context and Problem Statement
 
 `niwa dispatch` launches a Claude worker as `claude --bg` with an argv assembled
@@ -144,7 +152,7 @@ explanation was seen.
   sessions: `SendMessage`, `SendFile` (files onto another session's
   filesystem), `RemoteTrigger` (remote routines, whose deliveries count as
   cross-session inbound), and `ListAgents` (session discovery). Review
-  containment's egress hook matches only `WebFetch|WebSearch|mcp__`
+  containment's egress hook matches only `WebFetch|WebSearch|mcp__` (superseded by #706; see Status)
   (`internal/watch/containment.go:18`), so it covers none of them.
 - **D13. One pull request.** All changes are in this repository, and nothing
   has to reach the default branch before another piece can work.
@@ -454,7 +462,7 @@ deliveries are cross-session inbound too, so an accepting worker takes all
 three.
 
 **Extend the egress-deny matcher**: add the tools to
-`WebFetch|WebSearch|mcp__`. It's a one-line change, but that hook is applied
+`WebFetch|WebSearch|mcp__` (superseded by #706; see Status). It's a one-line change, but that hook is applied
 only in sandbox mode, so a review session run without the sandbox would keep the
 channel, and the dedupe identity of an existing hook would change.
 

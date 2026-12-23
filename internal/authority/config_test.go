@@ -177,8 +177,8 @@ func TestValidateConfig_UnknownKeys(t *testing.T) {
 		RawLayer{UnknownKeys: []string{"levle"}},
 		RawLayer{UnknownKeys: []string{"authority_levle"}})
 	want := []string{
-		`invalid [authority] key "ceilng"; accepted values are level, ceiling, roles`,
-		`invalid overlay [authority] key "levle"; accepted values are level, ceiling`,
+		`invalid [authority] key "ceilng"; accepted values are level, ceiling, roles, root`,
+		`invalid overlay [authority] key "levle"; accepted values are level, ceiling, roles`,
 		`invalid [global] key "authority_levle"; accepted values are authority_level, authority_ceiling`,
 	}
 	if got := strings.Split(ce.Error(), "\n"); !reflect.DeepEqual(got, want) {

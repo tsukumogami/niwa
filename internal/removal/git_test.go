@@ -48,6 +48,7 @@ func TestGitCommandEnvironmentAndArguments(t *testing.T) {
 		"-c", "log.showSignature=false", "-c", "status.showUntrackedFiles=all", "-c", "core.untrackedCache=false",
 		"-c", "http.proxy=", "-c", "http.sslVerify=true",
 		"-c", "core.trustctime=true", "-c", "core.checkStat=default",
+		"-c", "core.ignorecase=false",
 		"-c", "core.excludesFile=",
 		"status", "--porcelain=v2", "-z", "--ignore-submodules=all", "--untracked-files=all",
 	}
@@ -262,20 +263,27 @@ func TestParseConfigList(t *testing.T) {
 func TestParseRefs(t *testing.T) {
 	a := strings.Repeat("a", 40)
 	b := strings.Repeat("b", 64)
-	got, err := parseRefs([]byte(a + "\x00refs/heads/main\x00\n" + b + "\x00refs/tags/v1\x00\n"))
+	got, err := parseRefs([]byte(a + "\x00refs/heads/main\x00\n" + b + "\x00refs/tags/v1\x00\n" +
+		a + "\x00refs/heads/feature\x00refs/remotes/origin/feature\x00\n" + a + "\x00refs/heads/local\x00\x00\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []ref{{a, "refs/heads/main"}, {b, "refs/tags/v1"}}
+	want := []ref{
+		{OID: a, Name: "refs/heads/main"},
+		{OID: b, Name: "refs/tags/v1"},
+		{OID: a, Name: "refs/heads/feature", Upstream: "refs/remotes/origin/feature"},
+		{OID: a, Name: "refs/heads/local"},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseRefs = %+v, want %+v", got, want)
 	}
 	for _, bad := range []string{
-		a + "\x00refs/heads/main\n",     // no terminator
-		"xyz\x00refs/heads/main\x00\n",  // not an object id
-		a + "\x00HEAD\x00\n",            // not under refs/
-		a + "refs/heads/main\x00\n",     // no separator
-		a + "\x00refs/heads/a\nb\x00\n", // a newline in the name
+		a + "\x00refs/heads/main\n",              // no terminator
+		"xyz\x00refs/heads/main\x00\n",           // not an object id
+		a + "\x00HEAD\x00\n",                     // not under refs/
+		a + "refs/heads/main\x00\n",              // no separator
+		a + "\x00refs/heads/a\nb\x00\n",          // a newline in the name
+		a + "\x00refs/heads/a\x00origin/a\x00\n", // an upstream not under refs/
 	} {
 		if _, err := parseRefs([]byte(bad)); err == nil {
 			t.Errorf("parseRefs(%q) parsed", bad)
@@ -291,7 +299,7 @@ func TestParseStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []statusEntry{{"changed", "src/a b.go"}, {"renamed", "new.go"}, {"untracked", "notes\ntxt"}}
+	want := []statusEntry{{Kind: "changed", Path: "src/a b.go", XY: ".M"}, {Kind: "renamed", Path: "new.go"}, {Kind: "untracked", Path: "notes\ntxt"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseStatus = %+v, want %+v", got, want)
 	}

@@ -144,7 +144,9 @@ func TestDestroySession_RemovesThroughTheRemoverBeforeBranchDelete(t *testing.T)
 	}
 	seq := &sequence{}
 	var got [3]string
-	state, err, ok := destroyWithRemover(context.Background(), root, sid, false, loggingInvoker{seq: seq}, stubRemover{seq: seq, got: &got})
+	// Forced, since only a forced destroy deletes the branch with git: an
+	// unforced one deletes it only through DestroySessionProving's proof.
+	state, err, ok := destroyWithRemover(context.Background(), root, sid, true, loggingInvoker{seq: seq}, stubRemover{seq: seq, got: &got})
 	if !ok {
 		t.Fatal("DestroySession takes no WorktreeRemover, so it can't remove the worktree through one")
 	}
@@ -168,12 +170,12 @@ func TestDestroySession_RemovesThroughTheRemoverBeforeBranchDelete(t *testing.T)
 		if strings.HasPrefix(e, "remove ") && removeAt < 0 {
 			removeAt = i
 		}
-		if strings.Contains(e, " branch -d") && branchAt < 0 {
+		if strings.Contains(e, " branch -D") && branchAt < 0 {
 			branchAt = i
 		}
 	}
 	if removeAt < 0 || branchAt < 0 || removeAt > branchAt {
-		t.Errorf("calls %q; want the remover's removal before git branch -d", seq.events)
+		t.Errorf("calls %q; want the remover's removal before git branch -D", seq.events)
 	}
 	if _, err := os.Stat(before.WorktreePath); !os.IsNotExist(err) {
 		t.Errorf("worktree %s still present after the removal: %v", before.WorktreePath, err)

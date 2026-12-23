@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -80,7 +81,7 @@ func TestSessionFactsActivityNoTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc, _ := f.facts(t, modeTestSession)
-	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript}) {
+	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript, UnattributedReason: clidoc.ActivityReasonNoTranscript}) {
 		t.Errorf("activity = %+v", doc.Activity)
 	}
 }
@@ -100,7 +101,7 @@ func TestSessionFactsActivityCodex(t *testing.T) {
 		DispatchMode: "auto",
 	})
 	doc, _ := f.facts(t, codexSession)
-	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}) {
+	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported, UnattributedReason: clidoc.ActivityReasonAgentUnsupported}) {
 		t.Errorf("activity = %+v", doc.Activity)
 	}
 }
@@ -144,6 +145,84 @@ func TestSessionFactsActivityMarkerNeverPrinted(t *testing.T) {
 				t.Errorf("%s, written during the read, holds the marker", p)
 			}
 			return nil
+		})
+	}
+}
+
+// lastPersonTurn is the read the removal keep's activity window uses: for
+// each transcript, the facts unitSessionFacts gives removal carry the times
+// lastPersonTurn gives, and the facts document sessionActivity gives reads
+// the same. The cases are the ones the window turns on: the dispatch prompt
+// alone, a person's typed turn, a turn the ledger claims as niwa's, a
+// transcript that isn't there, and an unreadable state file.
+func TestLastPersonTurnGivesTheRemovalKeepItsAnswers(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	open := now.Add(-3 * time.Hour)
+	typed := now.Add(-2 * time.Hour)
+	claimed := now.Add(-time.Hour)
+	cases := []struct {
+		name       string
+		body       string
+		ledger     bool
+		badState   bool
+		noFile     bool
+		wantPerson time.Time
+	}{
+		{name: "opening turn only", body: transcriptTurn(open.Format(time.RFC3339Nano), "human", "go")},
+		{name: "a typed turn", body: transcriptTurn(open.Format(time.RFC3339Nano), "human", "go") +
+			transcriptTurn(typed.Format(time.RFC3339Nano), "human", "carry on"), wantPerson: typed},
+		{name: "a turn niwa sent", body: transcriptTurn(open.Format(time.RFC3339Nano), "human", "go") +
+			transcriptTurn(typed.Format(time.RFC3339Nano), "human", "carry on") +
+			transcriptTurn(claimed.Format(time.RFC3339Nano), "human", "niwa wake: wait w-1 has a met item."), ledger: true, wantPerson: typed},
+		{name: "no transcript", noFile: true},
+		{name: "unreadable state file", body: transcriptTurn(open.Format(time.RFC3339Nano), "human", "go") +
+			transcriptTurn(typed.Format(time.RFC3339Nano), "human", "carry on"), badState: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMarkedPass(t, 0, true)
+			if !tc.noFile {
+				writePassTranscript(t, f, tc.body, open)
+			}
+			if tc.ledger {
+				if err := workspace.AppendSessionLedger(t.Context(), f.root, passSessionID, "test", workspace.LedgerKindRetask, claimed.Add(-time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.badState {
+				path, err := workspace.SessionStatePath(f.root, passSessionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c, err := resolveSessionTarget(f.root, "test", passSessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			person, unattributed := lastPersonTurn(c, now)
+			if tc.wantPerson.IsZero() == (person.State == "at") || (!tc.wantPerson.IsZero() && !person.At.Equal(tc.wantPerson)) {
+				t.Fatalf("lastPersonTurn = %+v, want a person's turn at %v", person, tc.wantPerson)
+			}
+			facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now)
+			if !read || len(facts) != 1 {
+				t.Fatalf("facts %+v, read %v; want the one session", facts, read)
+			}
+			doc := sessionActivity(c, now)
+			if got, want := facts[0].Activity, removalActivity(activityDoc(person, unattributed)); !got.Equal(want) {
+				t.Errorf("removal's activity = %v, lastPersonTurn's = %v", got, want)
+			}
+			if got, want := facts[0].UnattributedActivity, removalUnattributed(activityDoc(person, unattributed)); !got.Equal(want) {
+				t.Errorf("removal's unattributed turn = %v, lastPersonTurn's = %v", got, want)
+			}
+			if doc != activityDoc(person, unattributed) {
+				t.Errorf("sessionActivity = %+v, lastPersonTurn's document = %+v", doc, activityDoc(person, unattributed))
+			}
 		})
 	}
 }

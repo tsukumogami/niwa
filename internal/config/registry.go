@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -26,10 +27,20 @@ type GlobalConfig struct {
 	Env    HostEnvTable    `toml:"env,omitempty"`
 	Claude HostClaudeTable `toml:"claude,omitempty"`
 
+	// InstanceRoles is [[instance_roles]]: the entries that give the session
+	// bound at an instance root role commands. It is hand-edited only (niwa
+	// config set and unset refuse it) and kept undecoded, so a malformed
+	// table reaches authority.ResolveInstanceRoles as a warning instead of
+	// failing the whole file, and every rewrite of this file keeps it.
+	InstanceRoles any `toml:"instance_roles,omitempty"`
+
 	// authorityUnknownKeys are the authority_-prefixed keys under [global]
 	// this build doesn't know. They're invalid values for the authority
 	// policy, since a misspelt narrowing key would leave policy wider.
 	authorityUnknownKeys []string
+	// gateUnknownKeys are the gate_-prefixed keys under [global] this build
+	// doesn't know: invalid values for the gate policy.
+	gateUnknownKeys []string
 }
 
 // GlobalConfigSource records the registered global config repo. The local clone
@@ -93,7 +104,9 @@ type GlobalSettings struct {
 	// no-egress sandbox is applied. "required" (the default) applies the OS
 	// no-egress sandbox and refuses to dispatch when it cannot be enforced on this
 	// host (bubblewrap+socat on Linux, Seatbelt on macOS); "off" dispatches with no
-	// sandbox (the trusted path). "" resolves to "required".
+	// sandbox (the trusted path). "" resolves to "required". Written by
+	// `niwa config set watch-sandbox` and removed by `niwa config unset
+	// watch-sandbox`.
 	WatchSandbox string `toml:"watch_sandbox,omitempty"`
 	// WatchMaxStaged is the cross-run cap on how many live staged review agents
 	// `niwa watch --once` allows at once, composed with the per-run bound. It is a
@@ -101,8 +114,18 @@ type GlobalSettings struct {
 	// default) resolves to watch.DefaultMaxStaged, a positive value is honored, and a
 	// negative value is a hard error at the use site (resolveMaxStaged). The cap
 	// counts records whose instance still has a live job, so a dismissed or dead
-	// session frees capacity on the next pass.
+	// session frees capacity on the next pass. Written by `niwa config set
+	// watch-max-staged` and removed by `niwa config unset watch-max-staged`.
 	WatchMaxStaged int `toml:"watch_max_staged,omitempty"`
+	// WatchDailyStageLimit caps how many new review sessions `niwa watch
+	// --once` stages across every workspace on the host in any rolling 24
+	// hours, counted in the per-user staging ledger (~/.niwa/watch-ledger.json).
+	// nil means no limit: the ledger isn't read or written. 0 holds every new
+	// staging; a negative value is a hard error at the use site
+	// (resolveDailyStageLimit). Written by `niwa config set
+	// watch-daily-stage-limit` and removed by `niwa config unset
+	// watch-daily-stage-limit`.
+	WatchDailyStageLimit *int `toml:"watch_daily_stage_limit,omitempty"`
 	// DefaultDispatchHarness is the developer's machine-wide default for which
 	// coding agent harnesses a niwa-dispatched session, written by
 	// `niwa config set default-dispatch-harness` and removed by
@@ -167,6 +190,30 @@ type GlobalSettings struct {
 	// value (the key absent) is not written.
 	AuthorityLevel   any `toml:"authority_level,omitempty"`
 	AuthorityCeiling any `toml:"authority_ceiling"`
+	// GateExemptInstances lists instance directory names whose merges the
+	// gate lifts for sessions niwa didn't dispatch: the one widening gate
+	// key, and a machine key only, since it names the coordinator that
+	// merges on this host. Stored untyped and validated by GatePolicy, so a
+	// wrong type is an invalid value instead of failing the decode.
+	GateExemptInstances any `toml:"gate_exempt_instances,omitempty"`
+	// UnattendedPersonCommands names the commands a caller with no
+	// controlling terminal, and nothing else marking it as an agent, may run
+	// as a person: cron, a launchd job, a systemd unit, a desktop app. niwa
+	// destroy, reset, dispatch and watch decide read it only from the account
+	// home's .config/niwa/config.toml, never through a HOME or
+	// XDG_CONFIG_HOME that names elsewhere, and no workspace or overlay key
+	// supplies it. Stored untyped and validated by UnattendedPersonCommand,
+	// so a wrong type is an error naming the key instead of failing the
+	// decode.
+	UnattendedPersonCommands any `toml:"unattended_person_commands,omitempty"`
+	// OnGatePolicyFailure is what a workspace policy that can't load leaves a
+	// session: "reads" (the default) lets exact read-only forms through,
+	// "closed" fails every command that could be gated. A machine key only,
+	// since the workspace config is the thing that failed to load. Stored
+	// untyped and validated by GatePolicy. Its name starts with neither
+	// gate_ nor authority_: an older niwa refuses an unknown key with
+	// either prefix, failing every policy on the host, and ignores this one.
+	OnGatePolicyFailure any `toml:"on_gate_policy_failure,omitempty"`
 	// Principal names the person dispatches on this machine act for, as the
 	// lineage entry records it when no parent passes one down. It is opt-in
 	// and read from here only: no workspace or overlay key, OS account or
@@ -216,6 +263,40 @@ func (g *GlobalConfig) validateAdmission() error {
 			g.Global.Admission.DiskFloorGiB)
 	}
 	return nil
+}
+
+// UnattendedPersonKey is the key UnattendedPersonCommand reads, as its
+// errors and the commands' messages name it.
+const UnattendedPersonKey = "[global] unattended_person_commands"
+
+// unattendedPersonNames is the closed set of commands the key may name.
+var unattendedPersonNames = []string{"destroy", "reset", "dispatch", "watch decide"}
+
+// UnattendedPersonCommand reports whether [global]
+// unattended_person_commands names command. The key is a list of command
+// names from a closed set; any other value is an error naming the key, and
+// the caller treats it as naming nothing. A nil receiver or an absent key
+// names nothing.
+func (g *GlobalConfig) UnattendedPersonCommand(command string) (bool, error) {
+	if g == nil || g.Global.UnattendedPersonCommands == nil {
+		return false, nil
+	}
+	list, ok := g.Global.UnattendedPersonCommands.([]any)
+	if !ok {
+		return false, fmt.Errorf("invalid %s: it is a list of command names, such as [\"destroy\"]", UnattendedPersonKey)
+	}
+	found := false
+	for _, v := range list {
+		name, ok := v.(string)
+		if !ok || !slices.Contains(unattendedPersonNames, name) {
+			return false, fmt.Errorf("invalid %s: %v is not a command it can name; it names only %s",
+				UnattendedPersonKey, v, strings.Join(unattendedPersonNames, ", "))
+		}
+		if name == command {
+			found = true
+		}
+	}
+	return found, nil
 }
 
 // Principal returns the declared principal, "" when none is declared. A
@@ -469,31 +550,28 @@ func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
 		return nil, fmt.Errorf("parsing global config: %w", err)
 	}
 	cfg.authorityUnknownKeys = globalAuthorityKeys(md.Undecoded())
+	cfg.gateUnknownKeys = globalGateKeys(md.Undecoded())
 	return &cfg, nil
-}
-
-// SaveGlobalConfig writes the global config to its default path.
-func SaveGlobalConfig(cfg *GlobalConfig) error {
-	path, err := GlobalConfigPath()
-	if err != nil {
-		return err
-	}
-	return SaveGlobalConfigTo(path, cfg)
 }
 
 // SaveGlobalConfigTo writes the global config to the given path, creating
 // parent directories as needed. The file is created with 0o600 permissions
 // because config.toml may contain sensitive values like repo URLs.
 //
+// It takes no lock. A caller that read the config, changed it and saves it
+// here can lose a change another niwa command wrote in between; such a caller
+// goes through UpdateGlobalConfigAt, which holds the user config lock from
+// the read to the write and calls this under it (globalconfiglock.go).
+//
 // KNOWN LOSS, deliberately not fixed here: this re-encodes the parsed struct,
 // and toml.Unmarshal keeps only the keys the struct declares. So every write
 // drops the file's comments and any key this build does not know about --
 // a key written by a newer niwa, or one of the [global] settings that has no
 // setter at all (dispatch_model, remote_control_on_dispatch,
-// keep_alive_on_dispatch, accept_session_messages_on_dispatch, watch_sandbox,
-// watch_max_staged), whose documented way to use them is to hand-edit this
-// file. A developer who hand-edits with a comment explaining why loses it to an
-// unrelated `niwa config set`.
+// keep_alive_on_dispatch, accept_session_messages_on_dispatch), whose
+// documented way to use them is to hand-edit this file. A developer who
+// hand-edits with a comment explaining why loses it to an unrelated
+// `niwa config set`.
 //
 // It predates any one caller and affects all of them, and fixing it means
 // editing the TOML tree in place rather than round-tripping a struct -- a
@@ -524,8 +602,8 @@ func SaveGlobalConfigTo(path string, cfg *GlobalConfig) error {
 // This is deliberately not a lock. Atomic replacement fixes torn writes and
 // torn reads; it does not fix a lost update, where two processes each load the
 // config, change different parts, and the second save overwrites the first.
-// Fixing that means holding a lock across load-mutate-save at every call site,
-// which is a different change to a different set of functions.
+// That needs a lock held across load-change-save, which the callers take:
+// see LockGlobalConfig and UpdateGlobalConfigAt.
 //
 // encode is a parameter so a test can fail the encode partway and assert what
 // the target path holds afterwards, which is the case this exists for.

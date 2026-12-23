@@ -11,7 +11,7 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
@@ -38,6 +38,9 @@ type retaskScenario struct {
 
 	// mark is how many stub calls the log held before the last retask.
 	mark int
+
+	// worktree is the directory the worker's transcript was moved to.
+	worktree string
 }
 
 func retaskState(ctx context.Context) (*testState, *retaskScenario, error) {
@@ -231,8 +234,86 @@ func theRetaskWorkerIsStoppedWithItsJobEntryKept(ctx context.Context) (context.C
 	return ctx, rs.stub.SetAlive(rs.handle, false, "")
 }
 
+// theWorkersTranscriptMovesToAWorktree does what Claude Code can do to a
+// session that used a worktree: the transcript goes to the worktree's project
+// folder, and its next line names the worktree. The job state still names the
+// instance, so niwa has to find the file itself.
+func theWorkersTranscriptMovesToAWorktree(ctx context.Context) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	rs.worktree = filepath.Join(rs.instancePath, ".niwa", "worktrees", "app-0a1b2c3d")
+	if err := os.MkdirAll(rs.worktree, 0o755); err != nil {
+		return ctx, err
+	}
+	from := s.transcriptPath(rs.instancePath, rs.sessionID)
+	to := s.transcriptPath(rs.worktree, rs.sessionID)
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return ctx, err
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return ctx, err
+	}
+	line := fmt.Sprintf(`{"type":"system","cwd":%q}`+"\n", rs.worktree)
+	if err := os.WriteFile(to, append(data, line...), 0o600); err != nil {
+		return ctx, err
+	}
+	return ctx, os.Remove(from)
+}
+
+// claudeCodeTrustsTheWorkersInstance adds the instance's trust entry, as a
+// person who accepts the trust prompt there does. The worktree these scenarios
+// make is a plain directory, which a trusted parent covers.
+func claudeCodeTrustsTheWorkersInstance(ctx context.Context) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	if o := claudetrust.Ensure(claudetrust.Env{Home: s.homeDir}, rs.instancePath, nil, claudetrust.SourceWorkspace); !o.Trusted {
+		return ctx, fmt.Errorf("%s isn't trusted: %s", rs.instancePath, o.Warning)
+	}
+	return ctx, nil
+}
+
+// theWorkerWokeInThatWorktree wants the last wake to have run in the worktree
+// and to have continued the transcript there, leaving none at the instance's.
+func theWorkerWokeInThatWorktree(ctx context.Context) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	dir, err := rs.stub.LastWakeDir()
+	if err != nil {
+		return err
+	}
+	if dir != rs.worktree {
+		return fmt.Errorf("the worker woke in %s, want %s", dir, rs.worktree)
+	}
+	prompts, err := claudestub.TranscriptPrompts(s.transcriptPath(rs.worktree, rs.sessionID))
+	if err != nil {
+		return err
+	}
+	if len(prompts) < 2 {
+		return fmt.Errorf("the worktree's transcript holds %q, want the first task and the follow-up", prompts)
+	}
+	if _, err := os.Lstat(s.transcriptPath(rs.instancePath, rs.sessionID)); err == nil {
+		return fmt.Errorf("the wake started a second transcript in the instance's folder")
+	}
+	return nil
+}
+
+func thatWorktreeIsRemoved(ctx context.Context) (context.Context, error) {
+	_, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, os.RemoveAll(rs.worktree)
+}
+
 func (rs *retaskScenario) transcriptPrompts(s *testState) ([]string, error) {
-	return claudestub.TranscriptPrompts(sessionattach.TranscriptPath(s.homeDir, rs.instancePath, rs.sessionID))
+	return claudestub.TranscriptPrompts(s.transcriptPath(rs.instancePath, rs.sessionID))
 }
 
 func theWorkersTranscriptHoldsThen(ctx context.Context, first, second string) error {
@@ -251,7 +332,7 @@ func theWorkersTranscriptHoldsThen(ctx context.Context, first, second string) er
 			break
 		}
 	}
-	if at < 0 || at+1 >= len(prompts) || prompts[at+1] != second {
+	if at < 0 || at+1 >= len(prompts) || wakeTask(prompts[at+1]) != second {
 		return fmt.Errorf("session %s's transcript holds %q, want %q then %q", rs.sessionID, prompts, first, second)
 	}
 	return nil
@@ -266,8 +347,92 @@ func theWorkersTranscriptEndsWith(ctx context.Context, last string) error {
 	if err != nil {
 		return err
 	}
-	if len(prompts) == 0 || prompts[len(prompts)-1] != last {
+	if len(prompts) == 0 || wakeTask(prompts[len(prompts)-1]) != last {
 		return fmt.Errorf("session %s's transcript holds %q, want it to end with %q", rs.sessionID, prompts, last)
+	}
+	return nil
+}
+
+// The line niwa retask puts ahead of a task it sends: the first for a
+// worker it stopped, the second for one already stopped.
+const (
+	resumeLineStopped = "This turn resumes your session to deliver a new message: niwa stopped the session and woke it in place with the message below. It is not a fresh start; your earlier context and work carry on.\n\n"
+	resumeLineWoken   = "This turn resumes your session to deliver a new message: niwa woke the stopped session in place with the message below. It is not a fresh start; your earlier context and work carry on.\n\n"
+)
+
+// wakeTask is a retask wake's prompt without the authority block a Claude
+// wake may put at its head (what follows the block's blank line) and
+// without the resume line niwa retask puts ahead of the task. A prompt with
+// neither is returned whole. The block holds no blank line of its own.
+func wakeTask(prompt string) string {
+	if strings.HasPrefix(prompt, blockHeader+"\n") {
+		if _, task, ok := strings.Cut(prompt, "\n\n"); ok {
+			prompt = task
+		}
+	}
+	for _, line := range []string{resumeLineStopped, resumeLineWoken} {
+		if task, ok := strings.CutPrefix(prompt, line); ok {
+			return task
+		}
+	}
+	return prompt
+}
+
+// theWorkersLastPromptLeavesOutTheBlock wants the wake's prompt, the
+// transcript's last, to be the resume line and then the task, with no
+// authority block: the session already holds the block it was dispatched
+// with, unchanged.
+func theWorkersLastPromptLeavesOutTheBlock(ctx context.Context, task string) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	prompts, err := rs.transcriptPrompts(s)
+	if err != nil {
+		return err
+	}
+	if len(prompts) == 0 {
+		return fmt.Errorf("session %s's transcript holds no prompt", rs.sessionID)
+	}
+	last := prompts[len(prompts)-1]
+	if strings.Contains(last, blockHeader) {
+		return fmt.Errorf("the wake's prompt carries the authority block the session already holds:\n%s", last)
+	}
+	if last != resumeLineStopped+task && last != resumeLineWoken+task {
+		return fmt.Errorf("the wake's prompt isn't the resume line and then %q:\n%s", task, last)
+	}
+	return nil
+}
+
+// theWorkersResumeHookAddsBlocks pipes the SessionStart payload Claude Code
+// would hand the woken worker's instance-root hook on a resume into `niwa
+// instance context`, and wants the context to hold the authority block n
+// times: none for the resume a retask wake's own prompt already covered,
+// once for any resume after it.
+func theWorkersResumeHookAddsBlocks(ctx context.Context, want int) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(map[string]string{
+		"hook_event_name": "SessionStart",
+		"session_id":      rs.sessionID,
+		"cwd":             rs.instancePath,
+		"transcript_path": s.transcriptPath(rs.instancePath, rs.sessionID),
+		"source":          "resume",
+	})
+	if err != nil {
+		return err
+	}
+	if err := runNiwaWithStdin(s, rs.instancePath, "niwa instance context", string(payload)); err != nil {
+		return err
+	}
+	text, err := sessionContext(ctx)
+	if err != nil {
+		return err
+	}
+	if n := strings.Count(text, blockHeader); n != want {
+		return fmt.Errorf("the resume hook's context holds the block header %d times, want %d:\n%s", n, want, text)
 	}
 	return nil
 }
@@ -319,8 +484,25 @@ func theWorkerIsStillOneSessionUnderItsDispatchHandle(ctx context.Context) error
 	}
 	listed := s.stdout
 	s.stdout, s.stderr, s.exitCode = stdout, stderr, code
-	if !strings.Contains(listed, "resume: claude attach "+rs.handle+"\n") {
+	// The line is the attach command up to the handle, then the note that
+	// it's for a person at a terminal. The worker's own line is picked by
+	// its handle, so another instance's resume line can't stand in for it.
+	resumeLine, note, found := "", "", false
+	for _, l := range strings.Split(listed, "\n") {
+		rest, ok := strings.CutPrefix(l, "  resume: ")
+		if !ok {
+			continue
+		}
+		if cmd, n, _ := strings.Cut(rest, "  #"); cmd == "claude attach "+rs.handle {
+			resumeLine, note, found = l, n, true
+			break
+		}
+	}
+	if !found {
 		return fmt.Errorf("niwa list doesn't print resume: claude attach %s:\n%s", rs.handle, listed)
+	}
+	if note != " for a person at a terminal; a session uses niwa sessions and niwa stop" {
+		return fmt.Errorf("niwa list's resume line lacks the note for a person at a terminal: %q", resumeLine)
 	}
 
 	mappings, err := mappingsNaming(s, rs.instanceName)
@@ -356,7 +538,7 @@ func theWorkerIsStillOneSessionUnderItsDispatchHandle(ctx context.Context) error
 		return fmt.Errorf("job entries rooted at the instance are %q, want only %s=%s", rooted, rs.handle, rs.sessionID)
 	}
 
-	projectDir := filepath.Dir(sessionattach.TranscriptPath(s.homeDir, rs.instancePath, rs.sessionID))
+	projectDir := filepath.Dir(s.transcriptPath(rs.instancePath, rs.sessionID))
 	entries, err := os.ReadDir(projectDir)
 	if err != nil {
 		return err
@@ -418,7 +600,13 @@ func registerRetaskSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the retask worker is stopped with its job entry kept$`, theRetaskWorkerIsStoppedWithItsJobEntryKept)
 	ctx.Step(`^the worker's transcript holds "([^"]*)" then "([^"]*)"$`, theWorkersTranscriptHoldsThen)
 	ctx.Step(`^the worker's transcript ends with "([^"]*)"$`, theWorkersTranscriptEndsWith)
+	ctx.Step(`^the worker's last prompt is the resume line and "([^"]*)", with no authority block$`, theWorkersLastPromptLeavesOutTheBlock)
+	ctx.Step(`^the worker's resume hook adds the authority block (\d+) times?$`, theWorkersResumeHookAddsBlocks)
 	ctx.Step(`^the last retask stopped nothing$`, theLastRetaskStoppedNothing)
 	ctx.Step(`^the worker is still one session under its dispatch handle$`, theWorkerIsStillOneSessionUnderItsDispatchHandle)
 	ctx.Step(`^the worker's session_cron task is still listed$`, theWorkersSessionCronTaskIsStillListed)
+	ctx.Step(`^the worker's transcript moves to a worktree of its instance$`, theWorkersTranscriptMovesToAWorktree)
+	ctx.Step(`^Claude Code trusts the worker's instance$`, claudeCodeTrustsTheWorkersInstance)
+	ctx.Step(`^the worker woke in that worktree$`, theWorkerWokeInThatWorktree)
+	ctx.Step(`^that worktree is removed$`, thatWorktreeIsRemoved)
 }

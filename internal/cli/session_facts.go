@@ -74,11 +74,12 @@ func namesWatchReview(root, arg string) bool {
 
 // launchModeFact is the mode a session reads before anyone changes it: the
 // dispatch mode its launch record holds, set by dispatch when the record was
-// written, or interactive, not recorded, when there is no record or it holds
-// no mode niwa knows.
+// written and attributed to dispatch's caller when the record says who that
+// was, or interactive, not recorded, when there is no record or it holds no
+// mode niwa knows.
 func launchModeFact(rec *workspace.LaunchRecord) clidoc.ModeFact {
 	if rec != nil && (rec.DispatchMode == config.DispatchModeInteractive || rec.DispatchMode == config.DispatchModeAuto) {
-		f := clidoc.ModeFact{Value: rec.DispatchMode, SetBy: clidoc.ModeSetByDispatch}
+		f := clidoc.ModeFact{Value: rec.DispatchMode, SetBy: clidoc.ModeSetByDispatch, Attribution: rec.Attribution}
 		if !rec.WrittenAt.IsZero() {
 			f.SetAt = rec.WrittenAt.UTC().Format(time.RFC3339)
 		}
@@ -91,13 +92,16 @@ func launchModeFact(rec *workspace.LaunchRecord) clidoc.ModeFact {
 	}
 }
 
-// stateModeFact is the mode fact a session-state record holds.
+// stateModeFact is the mode fact a session-state record holds. A person's
+// change recorded without an attribution reads as a person's, unverified.
 func stateModeFact(m *workspace.ModeFact) clidoc.ModeFact {
 	return clidoc.ModeFact{
-		Value: m.Value,
-		SetBy: m.SetBy,
-		Via:   m.Via,
-		SetAt: m.SetAt.UTC().Format(time.RFC3339),
+		Value:       m.Value,
+		SetBy:       m.SetBy,
+		Via:         m.Via,
+		SetAt:       m.SetAt.UTC().Format(time.RFC3339),
+		Attribution: m.Attribution,
+		Unverified:  m.Unverified(),
 	}
 }
 
@@ -132,7 +136,7 @@ func buildSessionFacts(c sessionCandidate, now time.Time) clidoc.SessionFacts {
 
 // sessionFactsCommand prints the facts of the session target names in the
 // workspace --workspace names, or the working directory's.
-func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target string) error {
+func sessionFactsCommand(out io.Writer, jsonOut, lastMsg, wsSet bool, wsValue, target string) error {
 	// An empty or flag-like target is refused from the name alone, before any
 	// workspace is resolved, so resolveSessionTarget needs no root here.
 	if target == "" || strings.HasPrefix(target, "-") {
@@ -142,6 +146,15 @@ func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target str
 	if wsSet && wsValue == "" {
 		return &usageRefusal{err: usageError("niwa: error: --%s needs a workspace root or name", sessionsWorkspaceFlag)}
 	}
+	// A staged review answers first, from its record: niwa watch started it,
+	// not dispatch, so the dispatched lookup below would refuse it.
+	m, found, err := resolveReview(sessionReviewRoots(wsSet, wsValue), verbSessions, target)
+	if err != nil {
+		return err
+	}
+	if found {
+		return reviewFactsCommand(out, jsonOut, lastMsg, m, target)
+	}
 	root, err := sessionWorkspaceRoot(verbSessions, sessionsWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
 		return err
@@ -150,8 +163,63 @@ func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target str
 	if err != nil {
 		return err
 	}
+	if lastMsg {
+		return lastMessageCommand(out, jsonOut, c, target)
+	}
 	now := time.Now()
 	facts := buildSessionFacts(c, now)
+	facts.Mode.Answered = modeAnswered(userHomeDir(), workspaceModeCommand(c.WorkspaceRoot), c.SessionID)
+	if jsonOut {
+		return clidoc.Encode(out, facts)
+	}
+	printSessionFacts(out, c, facts, now)
+	return nil
+}
+
+// sessionReviewRoots is where niwa sessions <target> looks a review name up:
+// the --workspace root when one is given, else every registered workspace
+// and the working directory's. A --workspace value that doesn't resolve, or a
+// working directory outside any workspace, adds nothing here; the dispatched
+// lookup after it gives that refusal.
+func sessionReviewRoots(wsSet bool, wsValue string) []string {
+	if wsSet {
+		if root, err := sessionWorkspaceRoot(verbSessions, sessionsWorkspaceFlag, true, wsValue); err == nil {
+			return []string{root}
+		}
+		return nil
+	}
+	roots := registeredReviewRoots()
+	if root, err := sessionWorkspaceRoot(verbSessions, sessionsWorkspaceFlag, false, ""); err == nil {
+		roots = append(roots, root)
+	}
+	return roots
+}
+
+// reviewFactsCommand answers niwa sessions <target> for the staged review m.
+// Its facts come from the review's record and listing row: the mode watch
+// recorded (or not-recorded for an older record), no wait, since niwa wait
+// set is for dispatched sessions, and the activity the transcript shows.
+// --last-message reads the transcript as for a dispatched session; a review
+// whose record holds no session id has none to read.
+func reviewFactsCommand(out io.Writer, jsonOut, lastMsg bool, m reviewMatch, target string) error {
+	c := reviewCandidate(m)
+	if lastMsg {
+		if c.SessionID == "" {
+			return workerRefuse(verbSessions, target, clidoc.ReasonNoTranscript, "its review record holds no session id, so niwa can't find its transcript")
+		}
+		return lastMessageCommand(out, jsonOut, c, target)
+	}
+	now := time.Now()
+	row := reviewSessionRow(m.Root, m.Record, now)
+	facts := clidoc.SessionFacts{
+		Schema:   clidoc.KindSessionFacts,
+		Session:  row.Session,
+		Mode:     *row.Mode,
+		Activity: clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript, UnattributedReason: clidoc.ActivityReasonNoTranscript},
+	}
+	if c.SessionID != "" {
+		facts.Activity = sessionActivity(c, now)
+	}
 	if jsonOut {
 		return clidoc.Encode(out, facts)
 	}
@@ -175,6 +243,9 @@ func printSessionFacts(out io.Writer, c sessionCandidate, f clidoc.SessionFacts,
 		fmt.Fprintf(out, "  instance: %s\n", s.InstanceName)
 	}
 	fmt.Fprintf(out, "  mode:     %s\n", modeLine(c, f.Mode))
+	if f.Mode.Answered != nil {
+		fmt.Fprintf(out, "  answered: %s\n", modeAnsweredLine(f.Mode.Answered))
+	}
 	if f.Wait == nil {
 		fmt.Fprintln(out, "  wait:     none")
 	} else {
@@ -197,8 +268,18 @@ func modeLine(c sessionCandidate, m clidoc.ModeFact) string {
 		line += ", set by dispatch"
 	default:
 		line += ", set by " + m.SetBy
+		if a := m.Attribution; a != nil && m.SetBy == clidoc.ModeSetByAgent && a.Identified() {
+			line += " " + a.Session
+		}
+		var notes []string
 		if m.Via != "" {
-			line += " (" + m.Via + ")"
+			notes = append(notes, m.Via)
+		}
+		if m.Unverified {
+			notes = append(notes, "unverified")
+		}
+		if len(notes) > 0 {
+			line += " (" + strings.Join(notes, ", ") + ")"
 		}
 	}
 	if m.SetAt != "" {

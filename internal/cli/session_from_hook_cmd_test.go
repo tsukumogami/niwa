@@ -249,9 +249,17 @@ func TestFromHookRemove_DirtyWorktreeRetained(t *testing.T) {
 	if state.Status == worktree.SessionStatusEnded {
 		t.Errorf("session marked ended despite dirty-retain; status=%q", state.Status)
 	}
-	// A retain notice should have been logged.
-	if !strings.Contains(errOut, "retaining it") {
-		t.Errorf("expected a retain notice on stderr, got:\n%s", errOut)
+	// The removal rule keeps it before DestroySession runs, with its kept
+	// line naming the file.
+	wantPrefix := "niwa: kept .niwa/worktrees/" + filepath.Base(created.WorktreePath) + ": repository check: "
+	var kept string
+	for _, l := range strings.Split(errOut, "\n") {
+		if strings.HasPrefix(l, wantPrefix) {
+			kept = l
+		}
+	}
+	if kept == "" || !strings.Contains(kept, "uncommitted.txt") {
+		t.Errorf("expected a kept line starting %q naming uncommitted.txt, got:\n%s", wantPrefix, errOut)
 	}
 }
 
@@ -373,12 +381,13 @@ func TestReconcileFailedHookCreate_CleanRollsBack(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	liveCreateFlowOrigin(t, f)
 
 	created := createViaHook(t, f, "will-fail")
 
 	var stderr bytes.Buffer
 	cause := errors.New("promoted key \"GH_TOKEN\" not found in resolved env vars")
-	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause)
+	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause, nil)
 
 	if err == nil {
 		t.Fatal("reconcileFailedHookCreate must return an error so the hook exits non-zero")
@@ -434,7 +443,7 @@ func TestReconcileFailedHookCreate_DirtyRetains(t *testing.T) {
 
 	var stderr bytes.Buffer
 	cause := errors.New("content install blew up")
-	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause)
+	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause, nil)
 
 	if err == nil {
 		t.Fatal("reconcileFailedHookCreate must return an error so the hook exits non-zero")
@@ -448,8 +457,8 @@ func TestReconcileFailedHookCreate_DirtyRetains(t *testing.T) {
 	if !strings.Contains(stderr.String(), "retaining it") {
 		t.Errorf("expected a retain notice on stderr, got:\n%s", stderr.String())
 	}
-	if !strings.Contains(err.Error(), "retained") {
-		t.Errorf("error %q should say the worktree was retained", err)
+	if want := "(the worktree was kept: it has uncommitted changes)"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("error %q should end %q", err, want)
 	}
 }
 

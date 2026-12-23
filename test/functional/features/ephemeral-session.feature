@@ -81,3 +81,38 @@ Feature: Ephemeral per-session instances: provision, keep-while-resumable, and d
     Then the exit code is 0
     And the instance "myws-bbbbbbbb-bbb" does not exist
     And the session mapping does not exist for session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+  @critical
+  Scenario: niwa reap keeps a deleted session's instance its keep record holds and lists it as held
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a background job state exists for session "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1"
+    When I pipe a SessionStart hook for session "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1"
+    Then the exit code is 0
+    And the instance "myws-c1c1c1c1-c1c" exists
+    Given a background job state exists for session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2"
+    When I pipe a SessionStart hook for session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2"
+    Then the exit code is 0
+    And the instance "myws-c2c2c2c2-c2c" exists
+    Given instance "myws-c1c1c1c1-c1c" carries a keep record written "1h" ago with members:
+      """
+      {"owner": "dana", "reason": "benchmark results", "protects": ["instance"]}
+      """
+    When the session "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1" is deleted from the Agent View
+    And the session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2" is deleted from the Agent View
+    And a fake claude for dispatch with session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2"
+    And I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the instance "myws-c1c1c1c1-c1c" exists
+    And the instance "myws-c2c2c2c2-c2c" does not exist
+    And the error output contains "held by keep record (owner dana): benchmark results"
+    When I run "niwa list" from the workspace root
+    Then the exit code is 0
+    And the output contains "held by keep record (owner dana): benchmark results"

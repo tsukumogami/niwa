@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -240,6 +242,7 @@ func TestSessionEnvListRefusals(t *testing.T) {
 		"unset":             "[session.dispatch_env]\nunset",
 		"on_reap env":       "[session.on_reap]\nenv",
 		"before_remove env": "[session.before_remove]\nenv",
+		"over env":          "[session.over]\nenv",
 	}
 	for listName, list := range lists {
 		for _, tc := range refused {
@@ -324,6 +327,25 @@ env = ["SHARED_NAME"]
 	}
 }
 
+// TestBeforeRemoveEnvRefusesSessionsEnded: niwa's removal rule alone sets
+// NIWA_REMOVE_SESSIONS_ENDED, so a configuration that lists it for the
+// before_remove command fails to load, naming the field and the name.
+func TestBeforeRemoveEnvRefusesSessionsEnded(t *testing.T) {
+	_, err := Parse([]byte(sessionConfigWith(`
+[session.before_remove]
+command = "exit 0"
+env = ["OTHER_NAME", "NIWA_REMOVE_SESSIONS_ENDED"]
+`)))
+	if err == nil {
+		t.Fatal("a before_remove env listing NIWA_REMOVE_SESSIONS_ENDED loaded without complaint")
+	}
+	for _, want := range []string{"session.before_remove.env", `"NIWA_REMOVE_SESSIONS_ENDED"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error %q does not name %s", err, want)
+		}
+	}
+}
+
 // TestBeforeRemoveParse pins the authored shape of [session.before_remove]:
 // every documented key decodes, none surfaces as an unknown field, and an
 // empty timeout reads as the default.
@@ -349,6 +371,126 @@ env = ["STORE_DIR"]
 	}
 	if got := (SessionBeforeRemoveConfig{}).TimeoutDuration(); got != DefaultBeforeRemoveTimeout {
 		t.Errorf("default timeout = %s, want %s", got, DefaultBeforeRemoveTimeout)
+	}
+}
+
+// TestSessionAnswersTimeout: an answering command's timeout loads up to
+// 20s and is refused at load, naming the key, when it is zero, negative or
+// over the maximum. An empty one reads as 5s.
+func TestSessionAnswersTimeout(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith("[session.answers.leave_standing]\ncommand = \"true\"\ntimeout = \"20s\"\n")))
+	if err != nil {
+		t.Fatalf("20s refused: %v", err)
+	}
+	if got := result.Config.Session.Answers.LeaveStanding.TimeoutDuration(); got != 20*time.Second {
+		t.Errorf("20s reads as %s", got)
+	}
+	for _, v := range []string{"0s", "-1s", "21s"} {
+		t.Run(v, func(t *testing.T) {
+			_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.answers.leave_standing]\ncommand = \"true\"\ntimeout = %q\n", v))))
+			if err == nil {
+				t.Fatalf("timeout %q loaded without complaint", v)
+			}
+			if !strings.Contains(err.Error(), "session.answers.leave_standing.timeout") {
+				t.Errorf("the error does not name the key: %v", err)
+			}
+		})
+	}
+	if got := (SessionAnswerCommand{}).TimeoutDuration(); got != 5*time.Second {
+		t.Errorf("default timeout = %s, want 5s", got)
+	}
+}
+
+// TestSessionAnswersParse pins the authored shape of [session.answers]: every
+// documented key of the four tables decodes with no warning, and an unknown
+// key, or a table for a question niwa doesn't ask, is refused at load naming
+// it.
+func TestSessionAnswersParse(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith(`
+[session.answers.mode]
+command = "m"
+[session.answers.leave_standing]
+command = "l"
+timeout = "3s"
+path = "/opt/engine/bin:/usr/bin"
+env = ["ENGINE_URL"]
+[session.answers.reason_gone]
+command = "r"
+[session.answers.question_owner]
+command = "q"
+timeout = "8s"
+[session.answers.needs]
+command = "n"
+timeout = "4s"
+[session.answers.waits]
+command = "scripts/koto-wait-read"
+timeout = "5s"
+`)))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result.Warnings) != 0 {
+		t.Errorf("parsing reported %v", result.Warnings)
+	}
+	a := result.Config.Session.Answers
+	if a.Needs.Command != "n" || a.Needs.TimeoutDuration() != 4*time.Second || !a.Needs.Configured() {
+		t.Errorf("needs = %+v", a.Needs)
+	}
+	// The needs read's answer is a list, not an answer word, so a
+	// workspace with only it configures no dialog command.
+	if (SessionAnswersConfig{Needs: a.Needs}).Any() {
+		t.Error("a needs table alone counts as a dialog command")
+	}
+	// The waits read's answer is koto's document, so it configures no
+	// dialog command either.
+	if a.Waits.Command != "scripts/koto-wait-read" || a.Waits.TimeoutDuration() != 5*time.Second || !a.Waits.Configured() {
+		t.Errorf("waits = %+v", a.Waits)
+	}
+	if (SessionAnswersConfig{Waits: a.Waits}).Any() {
+		t.Error("a waits table alone counts as a dialog command")
+	}
+	if a.Mode.Command != "m" || a.ReasonGone.Command != "r" || a.LeaveStanding.PathValue() != "/opt/engine/bin:/usr/bin" ||
+		a.LeaveStanding.TimeoutDuration() != 3*time.Second || len(a.LeaveStanding.Env) != 1 || a.Mode.PathValue() != DefaultAnswerPath ||
+		a.QuestionOwner.Command != "q" || a.QuestionOwner.TimeoutDuration() != 8*time.Second {
+		t.Errorf("answers = %+v", a)
+	}
+	// question_owner isn't a dialog question, so a workspace with only it
+	// configures no dialog command.
+	if (SessionAnswersConfig{QuestionOwner: a.QuestionOwner}).Any() {
+		t.Error("a question_owner table alone counts as a dialog command")
+	}
+	for name, body := range map[string]string{
+		"session.answers.needs.comand":          "[session.answers.needs]\ncomand = \"x\"\n",
+		"session.answers.needs.final_say":       "[session.answers.needs]\ncommand = \"x\"\nfinal_say = true\n",
+		"session.answers.waits.final_say":       "[session.answers.waits]\ncommand = \"x\"\nfinal_say = true\n",
+		"session.answers.waits.timeout":         "[session.answers.waits]\ncommand = \"x\"\ntimeout = \"soon\"\n",
+		"session.answers.leave_standing.comand": "[session.answers.leave_standing]\ncomand = \"x\"\n",
+		"session.answers.leave-standing":        "[session.answers.leave-standing]\ncommand = \"x\"\n",
+		"session.answers.question-owner":        "[session.answers.question-owner]\ncommand = \"x\"\n",
+		"session.answers.due_question":          "[session.answers.due_question]\ncommand = \"x\"\n",
+	} {
+		_, err := Parse([]byte(sessionConfigWith(body)))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: err = %v, want a refusal naming it", name, err)
+		}
+	}
+}
+
+// TestSessionAnswersFinalSay: final_say decodes on the mode table and is
+// refused, naming the key, on any other.
+func TestSessionAnswersFinalSay(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith("[session.answers.mode]\ncommand = \"m\"\nfinal_say = true\n")))
+	if err != nil {
+		t.Fatalf("final_say on mode refused: %v", err)
+	}
+	if !result.Config.Session.Answers.Mode.FinalSay {
+		t.Error("final_say didn't decode")
+	}
+	for _, key := range []string{"leave_standing", "reason_gone", "question_owner"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.answers.%s]\ncommand = \"x\"\nfinal_say = true\n", key))))
+		if err == nil || !strings.Contains(err.Error(), "session.answers."+key+".final_say") {
+			t.Errorf("%s: err = %v, want a refusal naming final_say", key, err)
+		}
 	}
 }
 
@@ -379,6 +521,65 @@ func TestBeforeRemoveTimeoutRefusals(t *testing.T) {
 				t.Errorf("the error does not name the key: %v", err)
 			}
 		})
+	}
+}
+
+// TestOverParse pins the authored shape of [session.over]: every key decodes,
+// an empty timeout reads as the default, and a workspace without the table
+// declares no command.
+func TestOverParse(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith(`
+[session.over]
+command = 'exec over-check "$NIWA_REMOVE_PATH"'
+timeout = "5s"
+env = ["STORE_DIR"]
+`)))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result.Warnings) != 0 {
+		t.Errorf("parsing reported %v; every documented key must decode", result.Warnings)
+	}
+	o := result.Config.Session.Over
+	if !o.Configured() || o.Command != `exec over-check "$NIWA_REMOVE_PATH"` || o.TimeoutDuration() != 5*time.Second {
+		t.Errorf("over = %+v (timeout %s)", o, o.TimeoutDuration())
+	}
+	if len(o.Env) != 1 || o.Env[0] != "STORE_DIR" {
+		t.Errorf("over env = %v", o.Env)
+	}
+	if got := (SessionOverConfig{}).TimeoutDuration(); got != 20*time.Second {
+		t.Errorf("default timeout = %s, want 20s", got)
+	}
+
+	none, err := Parse([]byte(sessionConfigWith("")))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if none.Config.Session.Over.Configured() {
+		t.Errorf("a workspace with no [session.over] declares a command: %+v", none.Config.Session.Over)
+	}
+}
+
+// TestOverRefusalsNameTheField: a refused env name or timeout in
+// [session.over] fails the load with that table's field named.
+func TestOverRefusalsNameTheField(t *testing.T) {
+	for _, name := range []string{"API_TOKEN", "NIWA_THING", "BAD-NAME"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.over]\ncommand = \"true\"\nenv = [%q]\n", name))))
+		if err == nil {
+			t.Fatalf("env %q loaded without complaint", name)
+		}
+		if !strings.Contains(err.Error(), "session.over.env") {
+			t.Errorf("the error for %q does not name the field: %v", name, err)
+		}
+	}
+	for _, v := range []string{"soon", "10", "0s", "-1s"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.over]\ncommand = \"true\"\ntimeout = %q\n", v))))
+		if err == nil {
+			t.Fatalf("timeout %q loaded without complaint", v)
+		}
+		if !strings.Contains(err.Error(), "session.over.timeout") {
+			t.Errorf("the error for timeout %q does not name the key: %v", v, err)
+		}
 	}
 }
 
@@ -634,6 +835,37 @@ func TestValidProfileName(t *testing.T) {
 	for _, bad := range []string{"", "-lead", "Coordinator", "co ord", "co_ord", "co\nord", "\x1b[31m"} {
 		if ValidProfileName(bad) {
 			t.Errorf("ValidProfileName(%q) = true, want false", bad)
+		}
+	}
+}
+
+// TestLoadForPolicyWarnsOnRefusedKeys: the unknown keys Load refuses under
+// [session.answers] and the document source's layout are warnings under
+// LoadForPolicy, which the gate and authority readers use, so a config
+// written for a newer niwa doesn't fail them.
+func TestLoadForPolicyWarnsOnRefusedKeys(t *testing.T) {
+	for _, body := range []string{
+		"[session.answers.mode]\ncommand = \"m\"\nadded_later = true\n",
+		"[session.answers.added_later]\ncommand = \"x\"\n",
+	} {
+		path := filepath.Join(t.TempDir(), "workspace.toml")
+		if err := os.WriteFile(path, []byte(sessionConfigWith(body)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "added_later") {
+			t.Errorf("Load: err = %v, want a refusal naming added_later\n%s", err, body)
+		}
+		res, err := LoadForPolicy(path)
+		if err != nil {
+			t.Errorf("LoadForPolicy: %v\n%s", err, body)
+			continue
+		}
+		found := false
+		for _, w := range res.Warnings {
+			found = found || strings.Contains(w, "added_later")
+		}
+		if !found {
+			t.Errorf("LoadForPolicy warnings %q lack added_later", res.Warnings)
 		}
 	}
 }

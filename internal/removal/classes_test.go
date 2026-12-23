@@ -69,7 +69,11 @@ func classFixture(t *testing.T) fixture {
 	if err := os.MkdirAll(filepath.Join(f.instance, ".codex", "skills"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(f.instance, ".codex", "skills", "niwa")); err != nil {
+	own := filepath.Join(f.instance, ".niwa", "plugin", "niwa")
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, filepath.Join(f.instance, ".codex", "skills", "niwa")); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -133,7 +137,7 @@ func TestEvaluateGivesEveryPathOneClass(t *testing.T) {
 	wantClass(t, v, ".niwa/instance.json", ClassGenerated, "")
 	wantClass(t, v, ".niwa/dispatch-claude.out", ClassGenerated, "")
 	wantClass(t, v, ".gitignore", ClassGenerated, "")
-	wantClass(t, v, ".codex/skills/", ClassGenerated, "")
+	wantClass(t, v, ".codex/skills/niwa", ClassGenerated, "")
 	wantClass(t, v, "job:state.json", ClassGenerated, "")
 	wantClass(t, v, "job:timeline.jsonl", ClassGenerated, "")
 	wantClass(t, v, "job:scratch.md", ClassDisposable, NoticeJobScratch)
@@ -155,6 +159,18 @@ func TestEvaluateKeepsAUniqueFileOutsideEveryRepository(t *testing.T) {
 		t.Fatalf("verdict %s %+v; want the outside check naming results.csv", v.Kind, v.Checks)
 	}
 	wantClass(t, v, "results.csv", ClassUnique, "")
+}
+
+// The retire mark is niwa's own record, not work: a marked unit isn't kept
+// for the mark file.
+func TestEvaluateClassesTheRetireMarkAsGenerated(t *testing.T) {
+	f := classFixture(t)
+	writeFile(t, filepath.Join(f.instance, ".niwa", MarkName), "{}\n")
+	v := Evaluate(context.Background(), f.unit(), classPolicy(t, f))
+	if v.Kind != Reap {
+		t.Fatalf("verdict %s %+v; want reap", v.Kind, v.Checks)
+	}
+	wantClass(t, v, ".niwa/"+MarkName, ClassGenerated, "")
 }
 
 func TestEvaluateCountsAnEditedManagedFileAsUnique(t *testing.T) {

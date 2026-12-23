@@ -35,11 +35,20 @@ type scrubLineWriter struct {
 	mu  sync.Mutex
 	w   io.Writer
 	max int
-	buf []byte
+	// prefix is niwa's own text, printed before each line: a label naming
+	// where the line came from. It is neither scrubbed nor counted in max,
+	// so whoever sets it scrubs what it carries.
+	prefix string
+	buf    []byte
 	// full is set once the line passed what the writer holds: buf is then
 	// the line scrubbed and cut to maxScrubLineBytes, and the rest of the
 	// line is dropped until its newline.
 	full bool
+	// redact, when set, runs on a line's raw text before anything else
+	// touches it. A removal command that receives workspace secrets gets one
+	// that replaces each secret's value, so the value can't be printed even
+	// in a shape removal.ScrubEvidence doesn't know.
+	redact func(string) string
 }
 
 func newScrubLineWriter(w io.Writer, max int) *scrubLineWriter {
@@ -108,7 +117,7 @@ func (s *scrubLineWriter) hold(p []byte) {
 // of token characters alone is kept, since every pattern knows a token by
 // then and the cut leaves only the word's start.
 func (s *scrubLineWriter) settle() {
-	clean := removal.ScrubEvidence(string(s.buf), math.MaxInt)
+	clean := removal.ScrubEvidence(s.redacted(string(s.buf)), math.MaxInt)
 	start := strings.LastIndexByte(clean, ' ') + 1
 	if word := clean[start:]; len(word) < maxScrubLineBytes || tokenRunStart(word) > 0 {
 		clean = strings.TrimSuffix(clean[:start], " ")
@@ -139,9 +148,17 @@ func tokenRunByte(c byte) bool {
 
 // emit prints the current line, scrubbed, and starts the next.
 func (s *scrubLineWriter) emit() error {
-	line := string(s.buf)
+	line := s.redacted(string(s.buf))
 	s.buf = s.buf[:0]
 	s.full = false
-	_, err := fmt.Fprintln(s.w, removal.ScrubEvidence(line, s.max))
+	_, err := fmt.Fprintf(s.w, "%s%s\n", s.prefix, removal.ScrubEvidence(line, s.max))
 	return err
+}
+
+// redacted is text through s.redact, or text as it is when s has none.
+func (s *scrubLineWriter) redacted(text string) string {
+	if s.redact == nil {
+		return text
+	}
+	return s.redact(text)
 }

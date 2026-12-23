@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,11 +38,13 @@ func mapNamedSession(t *testing.T, root, sid, instanceDir, name string) {
 // declareLoggingGate declares a [session.before_remove] command that appends
 // "<step> <path>" to a scratch log on each run, then prints "kept by test"
 // and exits 1 for a path ending in keepSuffix and exits 0 for any other. It
-// returns the log's path.
+// returns the log's path. It also forges NIWA_REMOVE_SESSIONS_ENDED=1 in
+// niwa's environment and checks the gate never saw it (forgeEnded): no
+// fixture here has a session that destroy reads as ended.
 func declareLoggingGate(t *testing.T, root, keepSuffix string) string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "gate.log")
-	cmd := fmt.Sprintf(`echo "$NIWA_REMOVE_STEP $NIWA_REMOVE_PATH" >> '%s'; case "$NIWA_REMOVE_PATH" in *%s) echo 'kept by test'; exit 1;; esac; exit 0`, log, keepSuffix)
+	cmd := forgeEnded(t) + fmt.Sprintf(`echo "$NIWA_REMOVE_STEP $NIWA_REMOVE_PATH" >> '%s'; case "$NIWA_REMOVE_PATH" in *%s) echo 'kept by test'; exit 1;; esac; exit 0`, log, keepSuffix)
 	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q", cmd))
 	return log
 }
@@ -222,11 +225,24 @@ func TestDestroyPreflight_ListingFailure(t *testing.T) {
 		stderr := quietDestroyCmd()
 		setDestroyFlags(t, false, false, "")
 
-		if err := runDestroy(destroyCmd, []string{"alpha"}); err == nil {
+		err := runDestroy(destroyCmd, []string{"alpha"})
+		if err == nil {
 			t.Fatal("destroy succeeded")
 		}
 		if !strings.Contains(stderr.String(), "could not list Claude Code's sessions") {
 			t.Errorf("refusal should say the listing failed:\n%s", stderr.String())
+		}
+		if strings.Contains(stderr.String(), "alpha is still needed") || !strings.Contains(stderr.String(), "alpha was kept because a check couldn't run") {
+			t.Errorf("the kept line should say a check couldn't run, not that alpha is needed:\n%s", stderr.String())
+		}
+		// A keep that holds nothing: the answer is could-not-check and the
+		// way out is running destroy again, never --force.
+		var ar *answeredRefusal
+		if !errors.As(err, &ar) || ar.answer != clidoc.AnswerCouldNotCheck {
+			t.Errorf("error %v carries no could-not-check answer", err)
+		}
+		if strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "run niwa destroy again") {
+			t.Errorf("a could-not-check keep's error = %q, want the retry and no --force", err)
 		}
 		assertInstancesExist(t, root, "alpha")
 	})
@@ -301,7 +317,33 @@ func TestDestroyPreflight_NothingNeedsItBehavesAsBefore(t *testing.T) {
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
 		t.Error("a shell started for the gate with nothing declared")
 	}
-	if strings.Join(fake.removed, ",") != "11111111" || fake.listCalls != 1 {
-		t.Errorf("removed %v after %d listings, want the finished session removed after one", fake.removed, fake.listCalls)
+	if strings.Join(fake.removed, ",") != "11111111" || fake.listCalls != 2 {
+		t.Errorf("removed %v after %d listings, want the finished session removed after two: the preflight's and the one right before the first removal", fake.removed, fake.listCalls)
 	}
+}
+
+// A workspace destroy kept only because the session listing failed holds
+// nothing: its answer is could-not-check and its error says a check
+// couldn't run, never that the instances are still needed.
+func TestDestroyPreflight_WorkspaceListingFailureIsCouldNotCheck(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha", "beta"})
+	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "claude")
+	fake := fakeClaudeSessions{listErr: errors.New("claude binary not found in PATH")}
+	installFakeClaudeSessions(t, &fake)
+	chdirTo(t, root)
+	quietDestroyCmd()
+	setDestroyFlags(t, false, true, "testws")
+
+	err := runDestroy(destroyCmd, nil)
+	if err == nil {
+		t.Fatal("destroy --workspace succeeded")
+	}
+	var ar *answeredRefusal
+	if !errors.As(err, &ar) || ar.answer != clidoc.AnswerCouldNotCheck {
+		t.Errorf("error %v carries no could-not-check answer", err)
+	}
+	if strings.Contains(err.Error(), "still needed") || !strings.Contains(err.Error(), "a check couldn't run") {
+		t.Errorf("error = %q, want the could-not-check wording", err)
+	}
+	assertInstancesExist(t, root, "alpha", "beta")
 }

@@ -1,0 +1,130 @@
+package workspace
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+// ErrLaunchStoreRefused is what errors.Is finds in the error a launch store
+// reader or writer returns when niwa won't use the store or one of its
+// directories: a symlink, something that isn't a directory, or a directory
+// another user owns. Such an error says nothing about any record in the
+// directory; its text names the directory and how to clear it, ready to show
+// as it is.
+var ErrLaunchStoreRefused = errors.New("niwa won't use the launch store directory")
+
+// storeRefusal is a launch store refusal: its text is the message alone, and
+// errors.Is matches it to ErrLaunchStoreRefused.
+type storeRefusal struct{ msg string }
+
+func (e *storeRefusal) Error() string        { return e.msg }
+func (e *storeRefusal) Is(target error) bool { return target == ErrLaunchStoreRefused }
+
+// launchStoreDirs returns the launch store and each directory subs names
+// under it, store first, in the order a path to a file in them passes.
+func launchStoreDirs(root string, subs []string) []string {
+	store := LaunchDir(root)
+	dirs := []string{store}
+	for _, sub := range subs {
+		dirs = append(dirs, filepath.Join(store, sub))
+	}
+	return dirs
+}
+
+// prepareLaunchStore makes the launch store and each directory subs names
+// under it (HoldDirName, StopNoteDirName, SessionStateDirName), for a writer
+// about to put a file there. Each must be a real directory the current user
+// owns: a symlink, anything that isn't a directory and a directory another
+// user owns are refused before anything is made, written or chmodded
+// through them. A real directory with a loose mode is made 0700 through
+// its own descriptor, so the chmod can't follow a link.
+//
+// The check and the write that follows it are separate steps, so a store
+// swapped for a link between them still isn't caught; #1135 tracks that.
+func prepareLaunchStore(root string, subs ...string) error {
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return fmt.Errorf("creating the launch store: %w", err)
+	}
+	for _, dir := range launchStoreDirs(root, subs) {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("creating %s: %w", dir, err)
+		}
+		if err := makeStoreDirPrivate(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkLaunchStore is prepareLaunchStore's check without the making or the
+// chmod, for a read or a removal: it refuses the same symlink, non-directory
+// or other owner at the store and at each directory subs names. A directory
+// that isn't there ends the check with no error, so the caller's own open
+// finds nothing there and says so the usual way.
+func checkLaunchStore(root string, subs ...string) error {
+	for _, dir := range launchStoreDirs(root, subs) {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("checking %s: %w", dir, err)
+		}
+		if err := refuseStoreDir(dir, info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// makeStoreDirPrivate opens dir without following a link, checks the open
+// descriptor as refuseStoreDir does, and makes it 0700 if it isn't.
+func makeStoreDirPrivate(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("checking %s: %w", dir, err)
+	}
+	if err := refuseStoreDir(dir, info); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", dir, err)
+	}
+	defer f.Close()
+	info, err = f.Stat()
+	if err != nil {
+		return fmt.Errorf("checking %s: %w", dir, err)
+	}
+	if err := refuseStoreDir(dir, info); err != nil {
+		return err
+	}
+	if info.Mode().Perm() != 0o700 {
+		if err := f.Chmod(0o700); err != nil {
+			return fmt.Errorf("making %s private: %w", dir, err)
+		}
+	}
+	return nil
+}
+
+// refuseStoreDir refuses a store directory that is a symlink, isn't a
+// directory or belongs to another user, naming it and saying how to clear
+// it. Clearing it loses nothing niwa needs: the files a link points to stay
+// where they are, and niwa makes a fresh private directory on its next
+// write.
+func refuseStoreDir(dir string, info fs.FileInfo) error {
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		return &storeRefusal{fmt.Sprintf("%s is a symbolic link, and niwa won't read or write through it; remove the link, and niwa makes a private directory there on its next write", dir)}
+	case !info.IsDir():
+		return &storeRefusal{fmt.Sprintf("%s is not a directory; move it aside, and niwa makes a private directory there on its next write", dir)}
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != currentUID() {
+		return &storeRefusal{fmt.Sprintf("%s is owned by another user, so niwa won't use it; move it aside, and niwa makes its own there on its next write", dir)}
+	}
+	return nil
+}

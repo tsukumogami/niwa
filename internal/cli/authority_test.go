@@ -122,6 +122,7 @@ const goldenPolicyCLI = `{
   "roles": [
     {
       "name": "coordinator",
+      "layer": "base",
       "authorities": [
         "merge-pr",
         "close-issue",
@@ -130,13 +131,27 @@ const goldenPolicyCLI = `{
       "outside_ceiling": [
         "close-issue",
         "cut-release"
-      ]
+      ],
+      "commands": []
     }
   ],
+  "role_diagnostics": [],
   "no_flag_dispatch": {
     "level": "strict",
     "level_source": "machine",
     "grant": []
+  },
+  "root_share": {
+    "level": "strict",
+    "grant": [
+      "merge-pr"
+    ],
+    "source": "default"
+  },
+  "watch_root_share": {
+    "level": "strict",
+    "grant": [],
+    "source": "watch-default"
   },
   "warnings": []
 }
@@ -171,6 +186,8 @@ func TestAuthorityPolicy_JSONGolden(t *testing.T) {
 		"grant ceiling: merge-pr from machine",
 		"coordinator: merge-pr, close-issue (outside ceiling), cut-release (outside ceiling)",
 		"no-flag dispatch: level strict from machine; grant none",
+		"root share: level strict; grant merge-pr; the ceilings default (no [authority.root])",
+		"watch root share: level strict; grant none; the watch default (no [authority.root])",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
@@ -231,11 +248,11 @@ func TestAuthorityPolicy_Warnings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(stderr, "[authority.roles]") != 1 {
-			t.Errorf("stderr = %q", stderr)
+		if strings.Contains(stderr, "[authority.roles]") {
+			t.Errorf("stderr = %q, want no overlay roles tombstone", stderr)
 		}
-		if strings.Contains(out, `"name": "x"`) {
-			t.Errorf("the overlay role took effect:\n%s", out)
+		if !strings.Contains(out, `"name": "x"`) || !strings.Contains(out, `"layer": "overlay"`) {
+			t.Errorf("the overlay's new role is missing:\n%s", out)
 		}
 	})
 	t.Run("unknown names dropped", func(t *testing.T) {

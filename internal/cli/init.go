@@ -138,10 +138,6 @@ func registerInGlobalRegistry(workspaceRoot, configPath, registryName, source st
 	if err != nil {
 		return fmt.Errorf("resolving config path: %w", err)
 	}
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("loading global config: %w", err)
-	}
 	entry := config.RegistryEntry{
 		Root:   absRoot,
 		Source: absConfigPath,
@@ -149,8 +145,10 @@ func registerInGlobalRegistry(workspaceRoot, configPath, registryName, source st
 	if source != "" {
 		entry.SourceURL = source
 	}
-	globalCfg.SetRegistryEntry(registryName, entry)
-	return config.SaveGlobalConfig(globalCfg)
+	return config.UpdateGlobalConfig(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.SetRegistryEntry(registryName, entry)
+		return nil
+	})
 }
 
 func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot, workspaceName string, src sourcepkg.Source, source string, disarm func()) error {
@@ -215,6 +213,14 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 		// setting is resolved here rather than at Step 4: before the scaffold
 		// exists there is no [workspace] table to read it from.
 		applier.StrictSecrets = strictSecretsFor(cmd, strictSecretsInit, result.Config)
+		// The create holds the lock of the path it builds in until it is
+		// ready. There is no marker to read and no directory to find: the
+		// create makes both.
+		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(wsRoot, instName), "init")
+		if lockErr != nil {
+			return "", busyInstanceError(filepath.Join(wsRoot, instName), lockErr)
+		}
+		defer releaseInstance()
 		return applier.Create(ctx, result.Config, configDir, wsRoot, instName)
 	}
 
@@ -386,8 +392,9 @@ func displayConflict(c *workspace.InitConflictError) error {
 }
 
 var initCmd = &cobra.Command{
-	Use:   "init [name]",
-	Short: "Initialize a new workspace",
+	Use:         "init [name]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Initialize a new workspace",
 	Long: `Initialize a new niwa workspace.
 
 Three modes:
@@ -734,7 +741,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 			if !workspace.WorkspaceConfigLeavesUserConfig(workspaceRoot) {
 				skipInstall := initNoInstallPlugins || globalCfg.SkipPluginInstall()
 				home, _ := os.UserHomeDir()
-				if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall}); installErr == nil {
+				if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall, Getenv: os.Getenv}); installErr == nil {
 					workspace.EmitPluginInstallNotice(action, reporter)
 				}
 			}
@@ -783,8 +790,10 @@ func runInit(cmd *cobra.Command, args []string) error {
 			entry.SourceURL = source
 		}
 
-		globalCfg.SetRegistryEntry(registryName, entry)
-		if err := config.SaveGlobalConfig(globalCfg); err != nil {
+		if err := config.UpdateGlobalConfig(func(c *config.GlobalConfig) error {
+			c.SetRegistryEntry(registryName, entry)
+			return nil
+		}); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not update registry: %v\n", err)
 		}
 	}
@@ -966,7 +975,7 @@ func registryCollisionSuggestion(name string) string {
 	if err != nil || cfgPath == "" {
 		cfgPath = "~/.config/niwa/config.toml"
 	}
-	return fmt.Sprintf("Pass --rebind to retarget the entry to this directory, or remove the [registry.%s] section from %s and retry.", name, cfgPath)
+	return fmt.Sprintf("Pass --rebind to retarget the entry to this directory, or run niwa config unset registry %s to remove it from %s and retry.", name, cfgPath)
 }
 
 // emitVaultBootstrapPointer writes a stderr note when the parsed

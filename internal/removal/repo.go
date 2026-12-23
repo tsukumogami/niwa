@@ -8,9 +8,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -41,7 +44,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		// Without the person's credential helpers no network call to a
 		// proof remote can be made as they would make it, so every unit
 		// keeps, with the reason named.
-		keeps = append(keeps, Check{Evidence: "the credential-helper read failed: " + p.Env.credErr.Error()})
+		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: "the credential-helper read failed: " + p.Env.credErr.Error()})
 	}
 	seen := map[string]bool{}
 	for _, k := range keeps {
@@ -50,6 +53,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	rp := repoPolicy{
 		ignoredUnique: p.IgnoredUnique,
 		disposable:    append(append([]string(nil), ShippedDisposable...), p.Disposable...),
+		unique:        p.Unique,
 		generated:     gen,
 		proof:         proof,
 	}
@@ -66,10 +70,36 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		res repoResult
 		ok  bool
 	}
+	// The path a release names each repository the walk found in the
+	// instance by: a clone's own path, and for a linked worktree the path of
+	// the clone whose common directory it shares.
+	inInstance := func(r foundRepo) bool { return r.Base == f.roots[0].given || r.Base == f.roots[0].real }
+	// Both an instance directory called "job:repo" and the job directory's
+	// repo give "job:repo" as Rel, so where the repository was found decides
+	// which of the records' names its files are asked about.
+	discards := s.discards(u, p)
+	named := s.namedFiles(u)
+	rp.named = func(r foundRepo, rel string) bool {
+		if inInstance(r) {
+			return named.inInstance(rel)
+		}
+		rel, ok := strings.CutPrefix(rel, jobPrefix)
+		return ok && named.inJobDir(rel)
+	}
+	cloneRel := map[string]string{}
+	for _, r := range f.repos {
+		if inInstance(r) && !r.Linked && r.Common != "" {
+			cloneRel[filepath.Clean(r.Common)] = filepath.ToSlash(r.Rel)
+		}
+	}
+	if u.ReviewHeadsErr != "" {
+		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: u.ReviewHeadsErr})
+	}
 	var repos []opened
+	var shares heldShares
 	for _, r := range f.repos {
 		if p.ConfigError != nil {
-			keeps = append(keeps, Check{Paths: []string{r.Rel}, Evidence: fmt.Sprintf("%s: configuration unreadable: %v", r.Rel, p.ConfigError)})
+			keeps = append(keeps, Check{Paths: []string{r.Rel}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("%s: configuration unreadable: %v", r.Rel, p.ConfigError)})
 			s.classes.add(dirPath(filepath.ToSlash(r.Rel)), ClassUnique, "")
 			continue
 		}
@@ -87,24 +117,52 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			gitInfo:    r.gitInfo,
 			walk:       &f,
 			repo:       r,
+			discards:   discards.inJobDir(),
+			shared:     shares.of(r.Common),
+		}
+		if inInstance(r) {
+			t.discards = discards.inInstance()
+		}
+		if inInstance(r) && u.Releases.Len() > 0 {
+			t.releaseRepo, t.releases = cloneRel[filepath.Clean(r.Common)], u.Releases
+		}
+		if inInstance(r) && !r.Linked {
+			t.reviewHeads = reviewHeadsFor(u.ReviewHeads, r.Rel)
 		}
 		rc, res, ok := p.Env.openRepo(ctx, t)
 		repos = append(repos, opened{r: r, t: t, rc: rc, res: res, ok: ok})
 	}
 
-	for _, o := range repos {
-		r, res := o.r, o.res
-		if o.ok {
-			res = p.Env.readRepo(ctx, o.t, rp, o.rc)
+	// Each repository's reads are its own: its git calls, its own scratch
+	// stores and its own network calls. They run a few at a time, since one
+	// repository spends most of its time waiting on its proof remote, and
+	// their results are judged below in path order, as they always were.
+	// Clones are started before linked worktrees, which share their commits'
+	// answers (heldShare); whichever of the two gets there first judges.
+	results := make([]repoResult, len(repos))
+	linked := make([]bool, len(repos))
+	for i, o := range repos {
+		linked[i] = o.r.Linked
+	}
+	order := cloneFirst(linked)
+	readRepos(len(repos), repoReadWidth, func(n int) {
+		i := order[n]
+		results[i] = repos[i].res
+		if repos[i].ok {
+			results[i] = p.Env.readRepo(ctx, repos[i].t, rp, repos[i].rc)
 		}
+	})
+	for i, o := range repos {
+		r, res := o.r, results[i]
 		repoKeeps := res.keeps
+		s.addReleased(res.released)
 		read := RepoRead{
 			Rel: r.Rel, dirs: r.dirs(), base: r.Base,
-			inInstance: r.Base == f.roots[0].given || r.Base == f.roots[0].real,
+			inInstance: inInstance(r),
 			linked:     r.Linked, prunable: r.Prunable,
 			wtInfo: r.wtInfo, gitInfo: r.gitInfo,
 			read:   res.configRead && res.workTreeRead,
-			status: res.status, index: res.index,
+			status: res.status, index: res.index, prints: res.prints,
 		}
 		if res.configRead && r.Prunable {
 			staged, keeps := p.Env.checkPrunedIndex(ctx, r)
@@ -128,20 +186,48 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	return keeps
 }
 
+// repoReadWidth bounds how many repositories checkRepositories reads at
+// once.
+const repoReadWidth = 4
+
+// readRepos runs read(i) for each i below n, at most width at a time, and
+// returns once every one has returned.
+func readRepos(n, width int, read func(i int)) {
+	if width < 1 {
+		width = 1
+	}
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < width && w < n; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				read(i)
+			}
+		}()
+	}
+	for i := 0; i < n; i++ {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+}
+
 // checkPrunedIndex reads the index of a worktree whose working tree is gone,
 // through its admin directory: a staged entry that differs from its HEAD,
 // or a read that fails, keeps the unit. It returns what it read with the
 // keeps.
 func (e *Env) checkPrunedIndex(ctx context.Context, r foundRepo) ([]string, []Check) {
-	keep := func(evidence string) []Check {
-		return []Check{{Paths: []string{r.Rel}, Evidence: r.Rel + ": " + evidence}}
+	keep := func(class KeepClass, evidence string) []Check {
+		return []Check{{Paths: []string{r.Rel}, Class: class, Evidence: r.Rel + ": " + evidence}}
 	}
 	staged, err := e.readPrunedIndex(ctx, r.GitDir)
 	if err != nil {
-		return nil, keep(err.Error())
+		return nil, keep(KeepCouldNotCheck, err.Error())
 	}
 	if len(staged) > 0 {
-		return staged, keep("staged changes in a worktree whose working tree is gone: " + nameSome(staged))
+		return staged, keep(KeepHeld, "staged changes in a worktree whose working tree is gone: "+nameSome(staged))
 	}
 	return nil, nil
 }
@@ -190,6 +276,51 @@ type repoTarget struct {
 	// found, nil and zero for a repository judged apart from a walk.
 	walk *found
 	repo foundRepo
+	// releaseRepo is the repository's path inside the instance as a
+	// release names it, slash-separated: the clone's path, for a linked
+	// worktree too. It is empty for a repository a release can't name,
+	// which releases nothing. releases are the unit's releases.
+	releaseRepo string
+	releases    release.Set
+	// reviewHeads are the pull-request heads recorded for this repository,
+	// a review instance's clone: a commit one of them contains holds. Empty
+	// for every other repository.
+	reviewHeads []string
+	// discards releases the unique paths the unit's discard record covers in
+	// this repository, by where it was found. The zero value, for a
+	// repository judged apart from a walk, releases nothing.
+	discards discardsIn
+	// shared are the answers the repository shares with the others of its
+	// common git directory in one repository check; nil for a repository
+	// judged on its own, which shares nothing.
+	shared *heldShare
+}
+
+// reviewHeadsFor is the recorded heads whose repository is rel, the
+// repository's path inside the instance.
+func reviewHeadsFor(heads []ReviewHead, rel string) []string {
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	var out []string
+	for _, h := range heads {
+		if h.Repo == rel && !slices.Contains(out, h.Commit) {
+			out = append(out, h.Commit)
+		}
+	}
+	return out
+}
+
+// releaseWorktree is the name a detached release gives the worktree at p:
+// its path inside the instance, slash-separated. A worktree outside the
+// instance, or a repository judged apart from a walk, has none.
+func (t repoTarget) releaseWorktree(p string) string {
+	if t.walk == nil {
+		return ""
+	}
+	rel, ok := t.walk.instanceRel(p)
+	if !ok {
+		return ""
+	}
+	return rel
 }
 
 // display names a path in evidence: relative to the instance or
@@ -234,11 +365,75 @@ func (t repoTarget) checkWorkTreeConfig(rc repoConfig) string {
 type repoPolicy struct {
 	ignoredUnique bool
 	disposable    []string
+	// unique are the workspace's unique patterns; a match is unique before
+	// anything else is asked.
+	unique []string
 	// generated reports whether a path, relative to the instance, is a
 	// file niwa wrote and still holds what niwa wrote.
 	generated func(rel string) bool
+	// named reports whether the unit's keep record names the file at rel in
+	// repository r. rel is r.Rel joined with the file's path in r: relative
+	// to the instance, or "job:"-prefixed when r is in the job directory.
+	named func(r foundRepo, rel string) bool
 	// proof decides which of the repository's remotes are proof remotes.
 	proof proofPolicy
+	// worktree narrows the read to one linked worktree of the repository;
+	// nil reads the whole repository, as every check of an instance does.
+	worktree *worktreeNarrowing
+}
+
+// worktreeNarrowing narrows a read of a linked worktree's own repository to
+// that worktree. The repository's common directory is shared with the clone
+// and every sibling worktree, so unnarrowed its branches, tags, stash and
+// every worktree's HEAD would be judged as this worktree's: a sibling's
+// unpushed commit or a stash made in the main clone would keep it.
+//
+// Narrowed, the read judges only the per-worktree refs (refs/worktree/,
+// refs/bisect/, refs/rewritten/) and this worktree's HEAD when it is
+// detached; every HEAD git's worktree listing names is dropped, and the
+// listing must hold an entry naming this worktree, or the read keeps. Only
+// stash entries made from the session branch keep, and while HEAD is
+// detached those made on no branch too. A directory git reports as one
+// ignored or untracked entry is asked about through generatedDir.
+type worktreeNarrowing struct {
+	// head is this worktree's HEAD when it is detached, as the worktree's own
+	// rev-parse read it; nil when HEAD is on a branch.
+	head *ref
+	// stashBranch is the session branch a stash entry's message must name
+	// for the entry to be this worktree's.
+	stashBranch string
+	// detached says HEAD is detached, so entries recorded on no branch are
+	// this worktree's too.
+	detached bool
+	// generatedDir reports whether a directory, relative to the work tree,
+	// holds only files niwa wrote and still holds what it wrote.
+	generatedDir func(rel string) bool
+}
+
+// judged reports whether the narrowed read judges ref rf: only the
+// per-worktree namespaces pass.
+func (n *worktreeNarrowing) judged(rf ref) bool {
+	for _, p := range perWorktreeRefPrefixes {
+		if strings.HasPrefix(rf.Name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownsStash reports whether a stash entry's message attributes it to this
+// worktree: made from the session branch, or on no branch while HEAD is
+// detached. The match is the one WorktreeUnchanged makes.
+func (n *worktreeNarrowing) ownsStash(msg string) bool {
+	for _, b := range []string{n.stashBranch, "(no branch)"} {
+		if b == "" || (b == "(no branch)" && !n.detached) {
+			continue
+		}
+		if strings.HasPrefix(msg, "WIP on "+b+":") || strings.HasPrefix(msg, "On "+b+":") {
+			return true
+		}
+	}
+	return false
 }
 
 // repoResult is one repository's keeping results, in the order the rule
@@ -259,13 +454,27 @@ type repoResult struct {
 	status       []statusEntry
 	index        []indexEntry
 	workTreeRead bool
+	// prints are the fingerprints of the loose paths counted as unique.
+	prints map[string]string
+	// released are the releases that let a ref go no check held.
+	released []release.Release
 }
 
 // stopRepo is a repository's whole result when a check before its reads
 // keeps it: the one keep, and the repository classed unique.
 func (t repoTarget) stopRepo(evidence string) repoResult {
+	return t.stopRepoAs(KeepCouldNotCheck, evidence)
+}
+
+// stopHeld is stopRepo for a repository kept for something found in it, a
+// configuration key that names a program, rather than a read that failed.
+func (t repoTarget) stopHeld(evidence string) repoResult {
+	return t.stopRepoAs(KeepHeld, evidence)
+}
+
+func (t repoTarget) stopRepoAs(class KeepClass, evidence string) repoResult {
 	return repoResult{
-		keeps:   []Check{{Paths: []string{t.Rel}, Evidence: t.Rel + ": " + evidence}},
+		keeps:   []Check{{Paths: []string{t.Rel}, Class: class, Evidence: t.Rel + ": " + evidence}},
 		classes: []PathClass{{Path: dirPath(filepath.ToSlash(t.Rel)), Class: ClassUnique}},
 	}
 }
@@ -280,17 +489,17 @@ func (e *Env) openRepo(ctx context.Context, t repoTarget) (rc repoConfig, res re
 		return rc, t.stopRepo("git can't be run for this pass"), false
 	}
 	if err := t.checkIdentity(); err != nil {
-		return rc, t.stopRepo("changed since the walk: " + err.Error()), false
+		return rc, t.stopRepoAs(readClass(err), "changed since the walk: "+err.Error()), false
 	}
 	rc, err := e.readConfig(ctx, t.Dirs)
 	if err != nil {
 		return rc, t.stopRepo(err.Error()), false
 	}
 	if _, why := e.refusal(rc); why != "" {
-		return rc, t.stopRepo(why), false
+		return rc, t.stopHeld(why), false
 	}
 	if why := t.checkWorkTreeConfig(rc); why != "" {
-		return rc, t.stopRepo(why), false
+		return rc, t.stopHeld(why), false
 	}
 	return rc, repoResult{configRead: true}, true
 }
@@ -317,7 +526,7 @@ func (e *Env) checkRepo(ctx context.Context, t repoTarget, rp repoPolicy) repoRe
 func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repoConfig) repoResult {
 	rel := filepath.ToSlash(t.Rel)
 	if err := t.checkIdentity(); err != nil {
-		return t.stopRepo("changed since the walk: " + err.Error())
+		return t.stopRepoAs(readClass(err), "changed since the walk: "+err.Error())
 	}
 	if !e.gitVersion.atLeast(lazyFetchOffVersion.major, lazyFetchOffVersion.minor) {
 		again, err := e.readConfig(ctx, t.Dirs)
@@ -325,7 +534,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 			return t.stopRepo(err.Error())
 		}
 		if _, why := e.refusal(again); why != "" {
-			return t.stopRepo(why)
+			return t.stopHeld(why)
 		}
 	}
 	res := repoResult{configRead: true}
@@ -333,7 +542,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		if len(paths) == 0 {
 			paths = []string{t.Rel}
 		}
-		*bucket = append(*bucket, Check{Paths: paths, Evidence: t.Rel + ": " + evidence})
+		*bucket = append(*bucket, Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + evidence})
 	}
 	opts := callOpts{excludesUnset: rc.excludesUnset}
 
@@ -346,7 +555,10 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 	// judgment of refs/stash as a ref would see.
 	var stashes []string
 	var stashErr error
-	if t.Dirs.WorkTree != "" {
+	nw := rp.worktree
+	if t.Dirs.WorkTree != "" && nw != nil {
+		stashes, stashErr = listOwnStashes(ctx, e, t.Dirs, opts, nw)
+	} else if t.Dirs.WorkTree != "" {
 		stashes, stashErr = listStashes(ctx, e, t.Dirs, opts)
 	} else {
 		stashes, stashErr = listStashReflog(ctx, e, t.Dirs, opts)
@@ -377,8 +589,13 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		} else {
 			res.worktrees, res.listed = entries, true
 		}
-		for _, h := range headsOf(entries) {
-			refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h)})
+		if nw == nil {
+			for _, h := range headsOf(entries) {
+				refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h), Worktree: t.releaseWorktree(h.Path)})
+			}
+		} else if headErr == nil && !listsWorktree(entries, t.Dirs.WorkTree) {
+			keepAt(&errs, "git's worktree listing has no entry for this worktree")
+			gitDirClass = ClassUnique
 		}
 		var judged []ref
 		for _, rf := range refs {
@@ -386,7 +603,29 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 				// Named as stashes above, from the stash list.
 				continue
 			}
+			if nw != nil && !nw.judged(rf) {
+				// The shared branches, tags and the stash ref are the
+				// clone's, not this worktree's.
+				continue
+			}
 			judged = append(judged, rf)
+		}
+		if nw != nil && nw.head != nil {
+			h := *nw.head
+			h.Worktree = t.releaseWorktree(t.Dirs.WorkTree)
+			// A detached HEAD that a local branch, tag or remote-tracking
+			// ref reaches loses nothing when its worktree goes: the ref
+			// keeps the commit, so no proof remote is asked. A read that
+			// fails judges the HEAD as before.
+			reached, reachErr := refsReach(ctx, e, t.Dirs, opts, h.OID)
+			switch {
+			case reachErr != nil:
+				keepAt(&errs, reachErr.Error())
+				gitDirClass = ClassUnique
+				judged = append(judged, h)
+			case !reached:
+				judged = append(judged, h)
+			}
 		}
 		ps := selectProofs(rc.remotes, t.URL, rp.proof, e.allowFile)
 		held := e.checkHeld(ctx, t, opts, judged, ps)
@@ -396,6 +635,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		for _, ev := range held.keeps {
 			keepAt(&refKeeps, ev)
 		}
+		res.released = held.released
 		if len(held.errs) > 0 || len(held.keeps) > 0 {
 			gitDirClass = ClassUnique
 		}
@@ -415,9 +655,14 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		errs = append(errs, c.errs...)
 		modKeeps, flagKeeps, untrackedKeeps = c.modified, c.flags, c.untracked
 		res.classes = append(res.classes, c.classes...)
-		res.status, res.index, res.workTreeRead = c.status, c.index, c.read
+		res.status, res.index, res.workTreeRead, res.prints = c.status, c.index, c.read, c.prints
 	}
 
+	// Everything in errs is a read or a command that failed, never an item
+	// found: the repository check couldn't decide, and says so.
+	for i := range errs {
+		errs[i].Class = KeepCouldNotCheck
+	}
 	for _, bucket := range [][]Check{errs, refKeeps, stashKeeps, modKeeps, flagKeeps, untrackedKeeps} {
 		res.keeps = append(res.keeps, bucket...)
 	}
@@ -445,11 +690,11 @@ func (t repoTarget) checkIdentity() error {
 		}
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
-			return fmt.Errorf("%s is now a symlink", t.relOf(d.path))
+			return findingf("%s is now a symlink", t.relOf(d.path))
 		case !info.IsDir():
-			return fmt.Errorf("%s is no longer a directory", t.relOf(d.path))
+			return findingf("%s is no longer a directory", t.relOf(d.path))
 		case !os.SameFile(info, d.recorded):
-			return fmt.Errorf("%s is not the directory the walk found", t.relOf(d.path))
+			return findingf("%s is not the directory the walk found", t.relOf(d.path))
 		}
 	}
 	return nil
@@ -472,7 +717,7 @@ func noLinkBelow(base, p string) error {
 			return fmt.Errorf("%s: %s", relOrSelf(base, cur), errText(err))
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("%s is now a symlink", relOrSelf(base, cur))
+			return findingf("%s is now a symlink", relOrSelf(base, cur))
 		}
 	}
 	return nil
@@ -494,6 +739,10 @@ type workTreeResult struct {
 	status []statusEntry
 	index  []indexEntry
 	read   bool
+	// prints are the fingerprints of the untracked and git-ignored paths
+	// counted as unique or released by a discard, keyed by the path status
+	// printed.
+	prints map[string]string
 }
 
 // workTreeChecks runs the status and index reads of a repository with a
@@ -511,7 +760,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		if len(paths) == 0 {
 			paths = []string{t.Rel}
 		}
-		*bucket = append(*bucket, Check{Paths: paths, Evidence: t.Rel + ": " + evidence})
+		*bucket = append(*bucket, Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + evidence})
 	}
 
 	testhook.RemovalBeforeStatus(testhook.StageRule, t.Dirs.GitDir, t.Dirs.WorkTree)
@@ -533,17 +782,22 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if indexErr != nil {
 		keepAt(&w.errs, indexErr.Error(), nil)
 	}
+	entries = dropCaseTwinEntries(t.Dirs.WorkTree, entries, index, indexErr)
 	w.status, w.index = entries, index
 	w.read = statusErr == nil && warn == "" && indexErr == nil
 
 	modified := map[string]bool{}
-	var modShown, modPaths, untrackedShown, untrackedPaths, ignoredShown, ignoredPaths []string
+	var modShown, modPaths, untrackedShown, untrackedPaths, ignoredShown, ignoredPaths, discarded []string
 	for _, en := range entries {
 		p := strings.TrimSuffix(en.Path, "/")
 		isDir := strings.HasSuffix(en.Path, "/")
 		switch en.Kind {
 		case "changed", "renamed", "unmerged":
 			modified[p] = true
+			if t.discards.tracked(inst(p), en) {
+				w.classes = append(w.classes, PathClass{Path: inst(p), Class: ClassDiscarded})
+				continue
+			}
 			modShown = append(modShown, p)
 			modPaths = append(modPaths, inst(p))
 			w.classes = append(w.classes, PathClass{Path: inst(p), Class: ClassUnique})
@@ -555,6 +809,10 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 			}
 			ignored := en.Kind == "ignored"
 			class, notice, at := t.classifyLoose(p, isDir, ignored, rp)
+			if class == ClassUnique && t.discards.loose(inst(p), isDir) {
+				class = ClassDiscarded
+				discarded = append(discarded, en.Path)
+			}
 			w.classes = append(w.classes, PathClass{Path: inst(at), Class: class, Notice: notice})
 			if class != ClassUnique {
 				continue
@@ -602,6 +860,20 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if len(ignoredShown) > 0 {
 		keepAt(&w.untracked, "git-ignored files counted as unique: "+nameSome(ignoredShown), ignoredPaths)
 	}
+	if w.read {
+		// A released path is compared too: the move takes the files the rule
+		// saw, so one added to a released directory since must keep the unit.
+		loose := append(append([]string(nil), untrackedShown...), ignoredShown...)
+		w.prints = fingerprintLoose(t.Dirs.WorkTree, append(loose, discarded...))
+		for _, fp := range w.prints {
+			if fingerprintIsUnread(fp) {
+				// The re-read can't be compared with a read that
+				// didn't finish.
+				w.read = false
+				break
+			}
+		}
+	}
 	return w
 }
 
@@ -609,6 +881,15 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 // relative to the repository root, and returns the path its class is given
 // at: a declared build tree's own path when the path sits inside one.
 func (t repoTarget) classifyLoose(p string, isDir, ignored bool, rp repoPolicy) (Class, Notice, string) {
+	if matchAny(rp.unique, p, isDir) {
+		// A workspace unique pattern wins over every disposable reading,
+		// build trees included.
+		at := p
+		if isDir {
+			at = dirPath(p)
+		}
+		return ClassUnique, "", at
+	}
 	if tree, ok := underDeclared(p, isDir, t.BuildTrees); ok {
 		return ClassBuildTree, "", dirPath(tree)
 	}
@@ -616,11 +897,23 @@ func (t repoTarget) classifyLoose(p string, isDir, ignored bool, rp repoPolicy) 
 	if isDir {
 		at = dirPath(p)
 	}
+	if !isDir && rp.named != nil {
+		instRel := p
+		if r := filepath.ToSlash(t.Rel); r != "." && r != "" {
+			instRel = r + "/" + p
+		}
+		if rp.named(t.repo, instRel) {
+			return ClassKept, "", at
+		}
+	}
 	if ignored && isDir && t.Dirs.WorkTree != "" && hasCacheDirTag(filepath.Join(t.Dirs.WorkTree, filepath.FromSlash(p))) {
 		return ClassBuildTree, "", at
 	}
 	if matchAny(rp.disposable, p, isDir) {
 		return ClassDisposable, "", at
+	}
+	if isDir && rp.worktree != nil && rp.worktree.generatedDir != nil && rp.worktree.generatedDir(strings.TrimSuffix(p, "/")) {
+		return ClassGenerated, "", at
 	}
 	if rp.generated != nil && !isDir {
 		instRel := p
@@ -691,11 +984,12 @@ func sparseFileExists(gitDir string) bool {
 	return err == nil
 }
 
-// listRefs runs for-each-ref with NUL separators. Anything git writes to
+// listRefs runs for-each-ref with NUL separators, each local branch with
+// the upstream its configuration names. Anything git writes to
 // standard error on a zero exit, such as a broken ref or one with an invalid
 // name it skips, comes back as warn, which keeps.
 func listRefs(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]ref, string, error) {
-	cmd, err := e.gitCommand(ctx, r, o, "for-each-ref", "--format=%(objectname)%00%(refname)%00")
+	cmd, err := e.gitCommand(ctx, r, o, "for-each-ref", "--format=%(objectname)%00%(refname)%00%(upstream)%00")
 	if err != nil {
 		return nil, "", err
 	}
@@ -707,6 +1001,21 @@ func listRefs(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]ref, strin
 	return refs, warn, err
 }
 
+// refsReach reports whether any local branch, tag or remote-tracking ref
+// has the commit oid in its history.
+func refsReach(ctx context.Context, e *Env, r repoDirs, o callOpts, oid string) (bool, error) {
+	cmd, err := e.gitCommand(ctx, r, o, "for-each-ref", "--count=1", "--format=%(refname)",
+		"--contains", oid, "refs/heads/", "refs/tags/", "refs/remotes/")
+	if err != nil {
+		return false, err
+	}
+	out, err := run(cmd)
+	if err != nil {
+		return false, fmt.Errorf("checking which refs reach HEAD: %v", err)
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
+}
+
 // worktreeHead is one worktree's HEAD from git worktree list.
 type worktreeHead struct {
 	Path string
@@ -716,7 +1025,8 @@ type worktreeHead struct {
 }
 
 // label names a worktree's HEAD in evidence: "HEAD" for the repository's own
-// work tree, "HEAD of worktree <path>" for any other.
+// work tree, "HEAD of worktree <path>" for any other. isHeadLabel (held.go)
+// matches these two forms; a change here changes it too.
 func (h worktreeHead) label(workTree string) string {
 	if h.Main || (workTree != "" && filepath.Clean(h.Path) == filepath.Clean(workTree)) {
 		return "HEAD"
@@ -746,6 +1056,7 @@ type worktreeEntry struct {
 	Main     bool
 	Bare     bool
 	Prunable bool
+	Detached bool
 }
 
 // headsOf returns every entry's HEAD that names a commit. A HEAD on an
@@ -818,7 +1129,9 @@ func parseWorktreeEntries(out []byte) ([]worktreeEntry, error) {
 				en.Bare = true
 			case "prunable":
 				en.Prunable = true
-			case "branch", "detached", "locked":
+			case "detached":
+				en.Detached = true
+			case "branch", "locked":
 			default:
 				return nil, fmt.Errorf("worktree listing has a field that does not parse: %q", f)
 			}
@@ -842,6 +1155,66 @@ func listStashes(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]string,
 		return nil, fmt.Errorf("listing stashes: %v", err)
 	}
 	return parseStashes(out)
+}
+
+// listsWorktree reports whether git's worktree listing has an entry naming
+// the work tree at workTree, as text or with links resolved: git records the
+// resolved path, and the walk spells it under the instance as given.
+func listsWorktree(entries []worktreeEntry, workTree string) bool {
+	for _, en := range entries {
+		if !en.Bare && sameDir(en.Path, workTree) {
+			return true
+		}
+	}
+	return false
+}
+
+// listOwnStashes runs stash list with each entry's message and returns the
+// names of the entries the narrowing attributes to its worktree. The stash
+// is shared by every worktree of the repository, so an entry made in a
+// sibling or the main clone isn't this worktree's.
+func listOwnStashes(ctx context.Context, e *Env, r repoDirs, o callOpts, nw *worktreeNarrowing) ([]string, error) {
+	cmd, err := e.gitCommand(ctx, r, o, "stash", "list", "-z", "--format=%gd%x00%gs")
+	if err != nil {
+		return nil, err
+	}
+	out, err := run(cmd)
+	if err != nil {
+		return nil, fmt.Errorf("listing stashes: %v", err)
+	}
+	entries, err := parseStashMessages(out)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, en := range entries {
+		if nw.ownsStash(en[1]) {
+			names = append(names, en[0])
+		}
+	}
+	return names, nil
+}
+
+// parseStashMessages reads stash list -z --format=%gd%x00%gs output: each
+// entry is its stash@{<n>} name and its message, each NUL-terminated.
+func parseStashMessages(out []byte) ([][2]string, error) {
+	fields := strings.Split(string(out), "\x00")
+	if len(fields) > 0 && fields[len(fields)-1] == "" {
+		fields = fields[:len(fields)-1]
+	}
+	var entries [][2]string
+	for i := 0; i < len(fields); i++ {
+		name := strings.TrimPrefix(fields[i], "\n")
+		if name == "" && i == len(fields)-1 {
+			break
+		}
+		if !strings.HasPrefix(name, "stash@{") || !strings.HasSuffix(name, "}") || strings.ContainsAny(name, " \n\t") || i+1 >= len(fields) {
+			return nil, fmt.Errorf("stash listing has a record that does not parse: %q", name)
+		}
+		entries = append(entries, [2]string{name, fields[i+1]})
+		i++
+	}
+	return entries, nil
 }
 
 // listStashReflog lists the stashes of a repository with no work tree from
@@ -905,7 +1278,7 @@ func parseStashes(out []byte) ([]string, error) {
 
 // RepoStatus is the status read of a repository with a work tree: every
 // modified, untracked and git-ignored entry, in its NUL-terminated form. The
-// re-read and the tombstone check repeat it and compare. Like every status,
+// re-read and the check after the flip repeat it and compare. Like every status,
 // it runs the configuration read again first (see repoStatus).
 func (e *Env) RepoStatus(ctx context.Context, gitDir, workTree string, excludesUnset bool) ([]statusEntry, string, error) {
 	return repoStatus(ctx, e, repoDirs{GitDir: gitDir, WorkTree: workTree}, callOpts{excludesUnset: excludesUnset})
@@ -957,8 +1330,8 @@ type indexEntry struct {
 }
 
 // IndexFlags is the index read of a repository with a work tree: every
-// tracked path with its ls-files -v tag. The re-read and the tombstone check
-// repeat it and compare.
+// tracked path with its ls-files -v tag. The re-read and the check after
+// the flip repeat it and compare.
 func (e *Env) IndexFlags(ctx context.Context, gitDir, workTree string) ([]indexEntry, error) {
 	return listIndex(ctx, e, repoDirs{GitDir: gitDir, WorkTree: workTree}, callOpts{})
 }

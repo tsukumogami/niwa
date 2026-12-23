@@ -480,7 +480,7 @@ func readMapping(t *testing.T, root, sid string) workspace.SessionMapping {
 func TestReap_InstanceLockHeld_SparesThisSweep(t *testing.T) {
 	lockTestHome(t)
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	held := makeReapInstance(t, root, "test-ws-held")
 	free := makeReapInstance(t, root, "test-ws-free")
 	mapEphemeral(t, root, reapDeadSessionID, held, true)
@@ -533,7 +533,7 @@ func TestReap_RereadsLivenessUnderLockForEveryAgent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lockTestHome(t)
 			root := setupHookWorkspace(t, true)
-			jobsDir := t.TempDir()
+			jobsDir := emptyJobsRoot(t)
 			inst := makeReapInstance(t, root, "test-ws-dead")
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
 			destroyed := stubDestroyAll(t)
@@ -565,7 +565,7 @@ func TestReap_LockOrder(t *testing.T) {
 		captureReapStderr(t)
 		installFakeInstanceLock(t, &fakeInstanceLock{errFor: lockErrorFor(heldBy("niwa retask (pid 1)"), inst)})
 
-		if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatalf("reapWorkspace: %v", err)
 		}
 		if len(*destroyed) != 0 {
@@ -590,7 +590,7 @@ func TestReap_LockOrder(t *testing.T) {
 			mappingAtRelease = err == nil
 		}})
 
-		if n, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil || n != 1 {
+		if n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil || n != 1 {
 			t.Fatalf("reapWorkspace = %d, %v; want 1, nil", n, err)
 		}
 		if !released {
@@ -640,7 +640,7 @@ func TestReapBackstop_InstanceLockHeld_Spares(t *testing.T) {
 	t.Run("job_rooted_under_lock", func(t *testing.T) {
 		lockTestHome(t)
 		root := setupHookWorkspace(t, true)
-		jobsDir := t.TempDir()
+		jobsDir := emptyJobsRoot(t)
 		now := time.Now()
 		inst := makeReapInstance(t, root, dispInstOld)
 		writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
@@ -690,7 +690,7 @@ func TestPruneStagedRecords_InstanceLockHeld_KeepsRecord(t *testing.T) {
 	installFakeInstanceLock(t, &lock)
 
 	var out bytes.Buffer
-	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 
 	if len(*destroyed) != 0 {
 		t.Errorf("destroyed %v while the locks were held", *destroyed)
@@ -725,7 +725,7 @@ func TestPruneStagedRecords_InstanceLockHeld_KeepsRecord(t *testing.T) {
 	// With the lock free, the next pass discards the dead review and keeps the
 	// live stale one, record and instance, while its session is live.
 	lock.errFor = nil
-	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 	if handles, _ := watch.ListStagedHandles(root); len(handles) != 1 || handles[0] != recs[1].Handle {
 		t.Errorf("records left after a free pass: %v, want only the live stale review %s", handles, recs[1].Handle)
 	}
@@ -753,11 +753,15 @@ func TestPruneStagedRecords_HoldsInstanceLockThroughDiscard(t *testing.T) {
 		}
 		t.Cleanup(func() { destroyInstanceFunc = origDestroy })
 
-		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{})
+		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 
+		// Liveness is read twice per record: once by the prune, to decide the
+		// discard, and once by the discard, for the removal rule. Both reads
+		// must fall under the lock.
+		want := map[string]int{"live": 2 * len(recs), "destroy": len(recs)}
 		for _, step := range []string{"live", "destroy"} {
-			if len(seen[step]) != len(recs) {
-				t.Errorf("%s ran %d times, want %d", step, len(seen[step]), len(recs))
+			if len(seen[step]) != want[step] {
+				t.Errorf("%s ran %d times, want %d", step, len(seen[step]), want[step])
 			}
 			for _, err := range seen[step] {
 				if !errors.Is(err, workspace.ErrLockHeld) {
@@ -787,7 +791,7 @@ func TestPruneStagedRecords_HoldsInstanceLockThroughDiscard(t *testing.T) {
 		}}
 		installFakeInstanceLock(t, &lock)
 
-		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{})
+		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 
 		if lock.releases != len(recs) {
 			t.Errorf("released %d times, want %d", lock.releases, len(recs))
@@ -856,7 +860,7 @@ func lockPathCases() []lockPathCase {
 			destroyed := stubDestroyAll(t)
 			stderr := captureReapStderr(t)
 			installFakeInstanceLock(t, &fakeInstanceLock{errFor: func(string) error { return lockErr }})
-			n, err := reapWorkspace(root, t.TempDir(), time.Now())
+			n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 			return err, stderr.String(), n == 1 && len(*destroyed) == 1 && !mappingExists(t, root, reapDeadSessionID)
 		}},
 		{"backstop", func(t *testing.T, lockErr error) (error, string, bool) {
@@ -881,7 +885,7 @@ func lockPathCases() []lockPathCase {
 			destroyed := stubDestroyAll(t)
 			installFakeInstanceLock(t, &fakeInstanceLock{errFor: func(string) error { return lockErr }})
 			var out bytes.Buffer
-			pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+			pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 			handles, _ := watch.ListStagedHandles(root)
 			return nil, out.String(), len(*destroyed) == len(recs) && len(handles) == 0
 		}},
@@ -1121,38 +1125,38 @@ func ranFor(t *testing.T, logPath, sid string) bool {
 }
 
 // TestReap_StoredMapping_ResumeBetweenSelectionAndSettle_Spared: the reaper
-// selects a stored mapping (instance gone, session gone) before its target
-// loop. A resume that restores the instance and writes a new mapping for the
-// session while that loop runs must not have the on-reap command run for the
-// now-live session, nor its new mapping deleted.
+// selects a stored mapping (instance gone, session gone) and settles it
+// later, under the instance's lock. A resume that restores the instance and
+// writes a new mapping for the session in between (here, just before the
+// reap gets the lock, as a resume holding it would leave things) must not
+// have the on-reap command run for the now-live session, nor its new mapping
+// deleted.
 func TestReap_StoredMapping_ResumeBetweenSelectionAndSettle_Spared(t *testing.T) {
 	f := newStoredMappingFixture(t)
 	captureReapStderr(t)
 	var resumed workspace.SessionMapping
-	// The reap removes an instance through its tombstone, so the stand-in
-	// for the destroy removes the tombstone.
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(_ *workspace.DestroyPlan, path string) error {
-		if err := os.RemoveAll(path); err != nil {
-			return err
+	prev := tryInstanceLockFunc
+	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+		if instancePath == f.gone && resumed.SessionID == "" {
+			// The resume: restore the instance and write the session's new
+			// mapping, as runResume does under the instance's lock.
+			makeReapInstance(t, f.root, filepath.Base(f.gone))
+			resumed = workspace.SessionMapping{
+				SessionID:    reapDeadSessionID,
+				InstanceName: filepath.Base(f.gone),
+				InstancePath: f.gone,
+				Ephemeral:    true,
+				Origin:       workspace.MappingOriginDispatch,
+				Created:      time.Now().UTC().Add(time.Second).Truncate(time.Second),
+			}
+			if err := workspace.WriteSessionMapping(f.root, resumed); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if resumed.SessionID != "" {
-			return nil
-		}
-		// The resume: restore the instance and write the session's new
-		// mapping, as runResume does under the instance's lock.
-		makeReapInstance(t, f.root, filepath.Base(f.gone))
-		resumed = workspace.SessionMapping{
-			SessionID:    reapDeadSessionID,
-			InstanceName: filepath.Base(f.gone),
-			InstancePath: f.gone,
-			Ephemeral:    true,
-			Origin:       workspace.MappingOriginDispatch,
-			Created:      time.Now().UTC().Add(time.Second).Truncate(time.Second),
-		}
-		return workspace.WriteSessionMapping(f.root, resumed)
+		return prev(instancePath, holder)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	stubDestroyAll(t)
 
 	if _, err := reapWorkspace(f.root, f.jobsDir, time.Now()); err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
@@ -1234,7 +1238,7 @@ func TestReap_StoredMapping_LockHeld_Spared(t *testing.T) {
 		if after := readMapping(t, f.root, reapDeadSessionID); !sameSessionMapping(after, rewritten) {
 			t.Errorf("the rewritten mapping changed: got %+v, want %+v", after, rewritten)
 		}
-		if !strings.Contains(stderr.String(), "niwa: kept test-ws-gone: its session record changed") {
+		if !strings.Contains(stderr.String(), "niwa: kept test-ws-gone: held: its session record changed") {
 			t.Errorf("no kept line for the changed mapping:\n%s", stderr.String())
 		}
 	})

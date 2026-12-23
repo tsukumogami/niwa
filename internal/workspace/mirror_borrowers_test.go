@@ -35,7 +35,7 @@ func TestEnsureMirrors_ProbesKeptAndHalfCreatedClones(t *testing.T) {
 	}
 
 	var stderr bytes.Buffer
-	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply")
+	f.applier(&stderr).ensureMirrors(context.Background(), &config.WorkspaceConfig{}, f.classified, f.instance, "apply", nil)
 
 	lines := f.logLines(t)
 	for i := len(lines) - 1; i >= 0; i-- {

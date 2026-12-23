@@ -287,6 +287,120 @@ func runUnderPTY(ctx context.Context, s *testState, command, input string) (ptyR
 	return run, nil
 }
 
+// runAtATerminal runs command, a niwa command, from the workspace root as a
+// person at a terminal runs it: its standard input is a pty, so it has a
+// controlling terminal, while its standard output and standard error go to
+// files of their own, so a --json document and the error text stay apart as
+// they would for a program reading them. Steps that check one document on
+// standard output use this rather than runUnderPTY, whose pty merges the two.
+func runAtATerminal(ctx context.Context, s *testState, command string) (ptyRun, error) {
+	var run ptyRun
+	if _, err := exec.LookPath("script"); err != nil {
+		return run, fmt.Errorf("`script` not on PATH; cannot drive PTY scenario: %w", err)
+	}
+	args := strings.Fields(command)
+	if len(args) > 0 && args[0] == "niwa" {
+		args[0] = s.binPath
+	}
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = shellQuote(a)
+	}
+	dir, err := os.MkdirTemp("", "niwa-terminal-")
+	if err != nil {
+		return run, err
+	}
+	defer os.RemoveAll(dir)
+	outPath, errPath := dir+"/stdout", dir+"/stderr"
+	innerCmd := "cd " + shellQuote(s.workspaceRoot) + " && exec " + strings.Join(quoted, " ") +
+		" >" + shellQuote(outPath) + " 2>" + shellQuote(errPath)
+
+	ptyCtx, cancel := context.WithTimeout(ctx, ptyStepTimeout)
+	defer cancel()
+	cmd := scriptCommand(ptyCtx, innerCmd)
+	cmd.Env = s.buildEnv()
+	var transcript ptyTranscript
+	pr, err := ptyInput("", &transcript)
+	if err != nil {
+		return run, err
+	}
+	cmd.Stdin = pr
+	cmd.Stdout = &transcript
+	cmd.Stderr = &transcript
+	runErr := cmd.Run()
+	pr.Close()
+	if ptyCtx.Err() == context.DeadlineExceeded {
+		return run, fmt.Errorf("terminal step did not terminate within %s", ptyStepTimeout)
+	}
+	stdout, err := os.ReadFile(outPath)
+	if err != nil {
+		return run, fmt.Errorf("reading the command's standard output: %w (terminal: %s)", err, transcript.buf.String())
+	}
+	stderr, _ := os.ReadFile(errPath)
+	run.stdout, run.stderr = string(stdout), string(stderr)
+	if runErr != nil {
+		if exitErr, ok := runErr.(*exec.ExitError); ok {
+			run.exitCode = exitErr.ExitCode()
+			return run, nil
+		}
+		return run, fmt.Errorf("terminal run failed: %w; stderr: %s", runErr, run.stderr)
+	}
+	return run, nil
+}
+
+// runRecordedAtATerminal runs argv from cwd under `script`, so niwa has a
+// controlling terminal and places its caller as a person, as niwa destroy
+// requires of a caller that isn't a dispatched session. Its standard input
+// is /dev/null and its standard output and error go to files of their own,
+// so it reads no input and takes every non-interactive branch a run with no
+// terminal on standard input takes. It records what runRecorded records.
+func runRecordedAtATerminal(s *testState, cwd string, args []string) error {
+	if _, err := exec.LookPath("script"); err != nil {
+		return fmt.Errorf("`script` not on PATH; cannot give niwa destroy a terminal: %w", err)
+	}
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = shellQuote(a)
+	}
+	dir, err := os.MkdirTemp("", "niwa-terminal-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	outPath, errPath := dir+"/stdout", dir+"/stderr"
+	inner := "cd " + shellQuote(cwd) + " && exec " + strings.Join(quoted, " ") +
+		" </dev/null >" + shellQuote(outPath) + " 2>" + shellQuote(errPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), ptyStepTimeout)
+	defer cancel()
+	cmd := scriptCommand(ctx, inner)
+	cmd.Env = s.buildEnv()
+	var transcript ptyTranscript
+	cmd.Stdout = &transcript
+	cmd.Stderr = &transcript
+	start := time.Now()
+	runErr := cmd.Run()
+	s.lastRunDuration = time.Since(start)
+	if ctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("niwa destroy did not finish within %s", ptyStepTimeout)
+	}
+	stdout, err := os.ReadFile(outPath)
+	if err != nil {
+		return fmt.Errorf("reading the command's standard output: %w (terminal: %s)", err, transcript.buf.String())
+	}
+	stderr, _ := os.ReadFile(errPath)
+	s.stdout, s.stderr, s.shellPwd = string(stdout), string(stderr), ""
+	if runErr != nil {
+		if exitErr, ok := runErr.(*exec.ExitError); ok {
+			s.exitCode = exitErr.ExitCode()
+			return nil
+		}
+		return fmt.Errorf("command execution failed: %w; terminal: %s", runErr, transcript.buf.String())
+	}
+	s.exitCode = 0
+	return nil
+}
+
 // shellQuote escapes s for use inside a `bash -c` string. Single-quotes
 // are doubled with the standard `'\”` trick. It is what lets a command
 // string, and the directory it runs in, travel through `script` safely:

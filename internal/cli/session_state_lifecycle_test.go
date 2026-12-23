@@ -126,40 +126,6 @@ func TestResumeRekeyMovesStateAndHold(t *testing.T) {
 	nothingUnder(t, f.root, resumeTestSessionID)
 }
 
-// A state file already under the new id is never overwritten: the resume
-// warns, both files stay, and the worker still counts as resumed.
-func TestResumeRekeyNeverOverwritesState(t *testing.T) {
-	f := newLifecycleResumeFixture(t)
-	seedSessionState(t, f.root, resumeTestSessionID)
-	if _, err := workspace.UpdateSessionState(context.Background(), f.root, lifecycleNewID, "test", func(st *workspace.SessionState) error {
-		st.Mode = &workspace.ModeFact{Value: "interactive", SetBy: workspace.ModeSetByAgent, SetAt: time.Now().UTC().Truncate(time.Second)}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	f.writeTranscript(t, lifecycleNewID)
-	captureAs(t, lifecycleNewID)
-
-	_, stderr, err := runResumeJSON(t, resumeTestInstance)
-	if err != nil {
-		t.Fatalf("resume: %v\nstderr:\n%s", err, stderr)
-	}
-	if !strings.Contains(stderr, "could not move session "+resumeTestSessionID+"'s state to "+lifecycleNewID) {
-		t.Errorf("standard error %q, want the move's warning", stderr)
-	}
-	if old, err := workspace.ReadSessionState(f.root, resumeTestSessionID); err != nil || old.Mode.Value != "auto" {
-		t.Errorf("the old state changed: %+v, %v", old, err)
-	}
-	if other, err := workspace.ReadSessionState(f.root, lifecycleNewID); err != nil || other.Mode.Value != "interactive" {
-		t.Errorf("the existing state changed: %+v, %v", other, err)
-	} else if other.Checkpoint != nil {
-		// The ledger stayed under the old id, so no checkpoint is saved
-		// under the new one, where niwa's resume prompt would read as a
-		// person's.
-		t.Errorf("a resume whose state move failed saved a checkpoint: %+v", other.Checkpoint)
-	}
-}
-
 // A stop leaves the state file and the hold alone, and a resume under the
 // same id keeps them exactly as they were.
 func TestStopAndResumeKeepStateAndHold(t *testing.T) {

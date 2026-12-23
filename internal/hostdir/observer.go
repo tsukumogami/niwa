@@ -18,6 +18,14 @@ const (
 	locksDirName    = "locks"
 	exitingName     = "exiting"
 	spawnedName     = "spawned"
+	unreadableName  = "listing-unreadable"
+	versionName     = "watcher-version"
+	alertDirName    = "alert"
+
+	// AlertRouteName is the alert route's file in the watched directory. It
+	// has no .json suffix, so it is never read as a marker, and its presence
+	// alone is what tells the restart check a watcher is needed.
+	AlertRouteName = "alert-route"
 
 	// ObserverLockName is the watcher's lifetime lock. It sits beside the
 	// instance locks (i-<hash>.lock) and the tombstone locks (t-<hash>.lock),
@@ -35,6 +43,19 @@ func ObserverDir(home string) string {
 // observes, ~/.niwa/observer/watched.
 func ObserverWatchedDir(home string) string {
 	return filepath.Join(ObserverDir(home), watchedDirName)
+}
+
+// ObserverAlertRoutePath is the alert route,
+// ~/.niwa/observer/watched/alert-route: the topic, its optional token and the
+// sender's settings, kept 0600 beside the markers.
+func ObserverAlertRoutePath(home string) string {
+	return filepath.Join(ObserverWatchedDir(home), AlertRouteName)
+}
+
+// ObserverAlertDir holds one alert state file per session waiting on a
+// person, ~/.niwa/observer/alert.
+func ObserverAlertDir(home string) string {
+	return filepath.Join(ObserverDir(home), alertDirName)
 }
 
 // ObserverRecordDir holds the watcher's day files, ~/.niwa/observer/record.
@@ -55,6 +76,20 @@ func ObserverExitingPath(home string) string {
 // its lock isn't started again by every command that follows.
 func ObserverSpawnedPath(home string) string {
 	return filepath.Join(ObserverDir(home), spawnedName)
+}
+
+// ObserverListingUnreadablePath is the file a running watcher keeps while
+// its session listing has failed several passes in a row,
+// ~/.niwa/observer/listing-unreadable, so a command can say so.
+func ObserverListingUnreadablePath(home string) string {
+	return filepath.Join(ObserverDir(home), unreadableName)
+}
+
+// ObserverVersionPath is where the running watcher's niwa version is kept,
+// ~/.niwa/observer/watcher-version, with the pid it belongs to, so a command
+// from another niwa can tell whether the watcher is older than itself.
+func ObserverVersionPath(home string) string {
+	return filepath.Join(ObserverDir(home), versionName)
 }
 
 // ObserverLockPath is the watcher's lifetime lock, ~/.niwa/locks/o-observer.lock.

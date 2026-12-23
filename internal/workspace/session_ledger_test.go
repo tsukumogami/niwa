@@ -84,7 +84,7 @@ func TestSessionLedgerKeepsTheNewest(t *testing.T) {
 }
 
 // A file written before the ledger existed reads, and one holding an observe
-// entry, which niwa never writes, reads too. An entry of no known kind, or
+// entry, which the session observer writes, reads too. An entry of no known kind, or
 // with no time, makes the file unreadable.
 func TestReadSessionStateLedger(t *testing.T) {
 	root := t.TempDir()

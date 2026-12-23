@@ -150,6 +150,11 @@ func reentryCommand(spec agentplan.LaunchSpec, handle, workdir string) string {
 	return strings.Join(rendered, " ")
 }
 
+// reentryPersonNote follows the attach line when niwa has commands for the
+// rest: attaching is for a person at a terminal, and a session reaches the
+// worker through the niwa lines after it.
+const reentryPersonNote = "  # for a person at a terminal; a session uses the niwa lines below"
+
 // reentryHints returns the block of management hints printed after a successful
 // dispatch, one line per verb the agent declares.
 //
@@ -158,6 +163,11 @@ func reentryCommand(spec agentplan.LaunchSpec, handle, workdir string) string {
 // niwa launched the worker with. The others are printed as they always were: a
 // verb that reads logs or stops a worker starts no session, so a grant on it
 // would vouch for nothing and give the developer more to paste around.
+//
+// An agent whose spec sets NiwaReaches gets two niwa lines after its own, for
+// the last message and a stop. Its way-back-in line then carries a shell
+// comment saying it is for a person at a terminal: a session can't attach,
+// and the niwa lines are what it runs instead.
 //
 // Which line is which is derived from the declaration, so this function names no
 // agent. The derivation is deliberately total rather than positional: a hint
@@ -192,6 +202,9 @@ func reentryHints(spec agentplan.LaunchSpec, handle, workdir string) []string {
 			if cmd == "" {
 				return nil
 			}
+			if spec.NiwaReaches {
+				cmd += reentryPersonNote
+			}
 			lines = append(lines, cmd)
 			continue
 		}
@@ -204,6 +217,9 @@ func reentryHints(spec agentplan.LaunchSpec, handle, workdir string) []string {
 			return nil
 		}
 		lines = append(lines, line)
+	}
+	if spec.NiwaReaches {
+		lines = append(lines, "niwa sessions "+handle+" --last-message", "niwa stop "+handle)
 	}
 	return lines
 }

@@ -36,12 +36,14 @@ func reviewDocFor(sandbox, ask bool, extra ...any) map[string]any {
 	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook()}
 	doc := map[string]any{}
 	if sandbox {
-		doc["sandbox"] = noEgressSandboxStanza()
+		doc["sandbox"] = reviewSandboxStanza("/inst")
 		pre = append(pre, egressDenyHook(), fsGuardHook("/inst", ask))
+		perms := map[string]any{"deny": []any{WebFetchDenyRule}}
 		if ask {
-			doc["permissions"] = map[string]any{"defaultMode": "default"}
+			perms["defaultMode"] = "default"
 			pre = append(pre, autoAllowHook())
 		}
+		doc["permissions"] = perms
 	}
 	pre = append(pre, extra...)
 	doc["hooks"] = map[string]any{"PreToolUse": pre}

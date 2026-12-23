@@ -225,6 +225,11 @@ type SessionRecords struct {
 	// IDPath is the dotted path to the session-id field.
 	IDPath []string
 
+	// ResumeIDPath is the dotted path to the field naming the session id the
+	// record's session runs under now, when the agent resumes a session under
+	// a new id and keeps the original in IDPath; empty when it has none.
+	ResumeIDPath []string
+
 	// Handle says which of the two available strings is the user-facing
 	// handle for a matched session.
 	Handle HandleKind
@@ -338,6 +343,16 @@ type LaunchSpec struct {
 	// configuration untouched.
 	WorkdirGrantArgs []string
 
+	// MCPListArgs are the arguments, after the workdir grant, that make the
+	// agent print the tool servers its merged configuration defines, as a
+	// JSON array of objects carrying at least "name" and "enabled". Only an
+	// agent with no settings flag needs them: a dispatch whose share caps its
+	// tool servers has no launch document to disable a server in, so it asks
+	// the agent which ones the worker would load and refuses when any is
+	// outside the share. Empty for an agent that can't be asked, and a capped
+	// dispatch of such an agent is refused.
+	MCPListArgs []string
+
 	// ModelCategories maps niwa's portable capability categories to the
 	// concrete versionless model name this agent is given. The values are
 	// deliberately versionless so niwa stays out of the version-pinning
@@ -385,6 +400,13 @@ type LaunchSpec struct {
 	// vocabulary, not niwa's.
 	HintVerbs []string
 
+	// NiwaReaches says niwa sessions <handle> --last-message and niwa stop
+	// <handle> work on this agent's sessions, so the hint block prints them
+	// after HintVerbs' lines, in place of the agent's own logs and stop. A
+	// session that follows a hint then runs niwa, which the workspace's gate
+	// doesn't ask about.
+	NiwaReaches bool
+
 	// ResumeLaunchArgs are the arguments, after LeadingArgs, that start a
 	// worker again on an existing session, followed by the session id. It is
 	// how `niwa resume` brings a dispatched worker back once the session's
@@ -405,6 +427,17 @@ type LaunchSpec struct {
 	// against an agent that never declared one refuses before it stops
 	// anything.
 	RetaskDelivery RetaskDelivery
+
+	// AuthorityInPrompt says the agent has no session-start hook to hand a
+	// dispatched session its authority block again, so the prompt carries it
+	// every time niwa sends one: the launch block also names the read-back
+	// command (authority.CodexReadBackLine), and a resume or retask that sends
+	// a prompt puts the block ahead of it. An agent with the hook (Claude Code's
+	// instance-root SessionStart hook, niwa instance context) gets the block in
+	// its launch prompt, and the hook hands it back on resume, clear and
+	// compact, so a resume or retask prompt never carries it a second time for
+	// such an agent.
+	AuthorityInPrompt bool
 }
 
 // RetaskDelivery is how an agent's worker is handed its next task in place.
@@ -451,11 +484,18 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		},
 		KnownModels: []string{"fable", "opus", "sonnet", "haiku"},
 		Records: SessionRecords{
+			// Claude Code keeps its jobs under $CLAUDE_CONFIG_DIR/jobs when
+			// the variable is set, and ~/.claude/jobs otherwise.
+			HomeEnv:  "CLAUDE_CONFIG_DIR",
 			HomePath: []string{".claude", "jobs"},
 			Depth:    1,
 			FileName: "state.json",
 			CwdPath:  []string{"cwd"},
 			IDPath:   []string{"sessionId"},
+			// A resumed job keeps its first session id in sessionId and
+			// records the id it runs under now, which CLAUDE_CODE_SESSION_ID
+			// then holds, in resumeSessionId.
+			ResumeIDPath: []string{"resumeSessionId"},
 			// The management verbs reject the full UUID with "No job
 			// matching ...", so the handle is the job directory's own name.
 			// It is the actual directory name and never a slice of the UUID,
@@ -466,6 +506,8 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 			Liveness: LivenessRecordPresence,
 		},
 		Lineage: Lineage{
+			// Claude Code's user settings sit in $CLAUDE_CONFIG_DIR when the
+			// variable is set, and in ~/.claude otherwise.
 			SettingsHomeEnv:  "CLAUDE_CONFIG_DIR",
 			SettingsHomePath: []string{".claude"},
 			SettingsFile:     "settings.json",
@@ -477,7 +519,9 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		// A backgrounded session is meant to be attached to while it works;
 		// that is what backgrounding it is for.
 		ResumeDuringTurn: true,
-		HintVerbs:        []string{"attach", "logs", "stop"},
+		// Attaching has no niwa command; the last message and a stop do.
+		HintVerbs:   []string{"attach"},
+		NiwaReaches: true,
 		// `claude --bg --resume <session id>` from the session's directory
 		// starts a background worker on the same conversation.
 		ResumeLaunchArgs: []string{"--resume"},
@@ -516,6 +560,13 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		// worth knowing generally: a clean exit from one of these overrides is
 		// not evidence it took effect.
 		WorkdirGrantArgs: []string{"-c", `projects={%q={trust_level="trusted"}}`},
+		// The listing merges the same layers the worker loads: measured
+		// against 0.157.1, with the grant above it lists the servers of both
+		// the developer's config.toml under CODEX_HOME and the instance's
+		// project .codex/config.toml, and without the grant only the first.
+		// A config that doesn't load exits non-zero and quotes the offending
+		// lines on stderr, which is why the caller never keeps stderr.
+		MCPListArgs: []string{"mcp", "list", "--json"},
 		Flags: LaunchFlags{
 			Model: "--model",
 			// The sandbox is this agent's permission posture. niwa passes
@@ -585,6 +636,9 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		// race, and it clears when the turn ends.
 		ResumeDuringTurn: false,
 		HintVerbs:        []string{"resume"},
+		// Codex has no hook that runs on resume or compaction, so the block
+		// rides every prompt niwa sends it.
+		AuthorityInPrompt: true,
 	},
 }
 

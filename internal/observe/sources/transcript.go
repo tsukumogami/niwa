@@ -170,6 +170,94 @@ func ReadLastCwd(path string) (string, error) {
 	return "", nil
 }
 
+// turnIDLine is the part of a transcript line ReadLastTurnID decodes.
+type turnIDLine struct {
+	Type        string `json:"type"`
+	IsSidechain bool   `json:"isSidechain"`
+	UUID        string `json:"uuid"`
+}
+
+// turnIDChunk is how much of the transcript ReadLastTurnID reads at a time,
+// walking back from its end.
+const turnIDChunk = 1 << 20
+
+// turnIDMaxRead bounds how far back from its end ReadLastTurnID reads a
+// transcript. A var so tests can lower it.
+var turnIDMaxRead int64 = 64 << 20
+
+// ErrTurnBeyondBound is ReadLastTurnID's answer for a transcript whose last
+// turn line isn't within turnIDMaxRead of its end: the turn can't be told.
+var ErrTurnBeyondBound = errors.New("no turn line within the last 64 MiB of the transcript")
+
+// ReadLastTurnID returns the uuid of the last main-chain turn line of the
+// transcript at path: the last line whose type is "user" or "assistant", that
+// isn't a subagent's, and that carries a uuid. It walks back from the end
+// until it finds one, however much comes after it: Claude Code writes
+// attachment and other lines far larger than TailBytes after a turn, and a
+// read of the tail alone would find no turn there. It returns "" only when
+// the whole file holds no such line. The walk stops after turnIDMaxRead
+// bytes, and a file longer than that with no turn line within them returns
+// ErrTurnBeyondBound. The file is opened as ReadTurnEnd opens it. The value
+// is an identifier to compare, never shown.
+func ReadLastTurnID(path string) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("the transcript path is not absolute and clean")
+	}
+	f, info, err := openOwned(path, "the transcript")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	// head is the start of a line whose beginning lies before pos, carried
+	// to the next read back; every line after it was looked at already.
+	var head []byte
+	size := info.Size()
+	for pos := size; ; {
+		if size-pos >= turnIDMaxRead {
+			return "", ErrTurnBeyondBound
+		}
+		n := min(int64(turnIDChunk), pos, turnIDMaxRead-(size-pos))
+		pos -= n
+		block := make([]byte, n, n+int64(len(head)))
+		if _, err := f.ReadAt(block, pos); err != nil && err != io.EOF {
+			return "", fmt.Errorf("reading the transcript: %w", err)
+		}
+		block = append(block, head...)
+		lines := bytes.Split(block, []byte("\n"))
+		first := 0
+		if pos > 0 {
+			// The first piece may start mid-line: keep it for the next read.
+			first = 1
+		}
+		for i := len(lines) - 1; i >= first; i-- {
+			if id := turnIDOf(lines[i]); id != "" {
+				return id, nil
+			}
+		}
+		if pos == 0 {
+			return "", nil
+		}
+		head = lines[0]
+	}
+}
+
+// turnIDOf is the uuid of line when it is a main-chain turn line, "" when it
+// isn't.
+func turnIDOf(line []byte) string {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return ""
+	}
+	var l turnIDLine
+	if json.Unmarshal(line, &l) != nil || l.IsSidechain || l.UUID == "" {
+		return ""
+	}
+	if l.Type != "user" && l.Type != "assistant" {
+		return ""
+	}
+	return l.UUID
+}
+
 // readTail returns the last max bytes of path, starting at a line boundary:
 // when the read starts mid-file, the partial line before the first newline is
 // dropped. what names the file in errors. An error opening a file that
@@ -183,26 +271,45 @@ func readTail(path string, max int64, what string) ([]byte, error) {
 // so lines before the returned tail weren't read. A last line longer than max
 // returns no data, cut.
 func readTailCut(path string, max int64, what string) ([]byte, bool, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, info, err := openOwned(path, what)
 	if err != nil {
-		return nil, false, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
+		return nil, false, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	return tailAt(f, info.Size(), max, what)
+}
+
+// openOwned opens path to read: a regular file the user owns, never through
+// a symlink and without blocking. info is the open file's. The caller closes
+// it.
+func openOwned(path, what string) (f *os.File, info os.FileInfo, err error) {
+	f, err = os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, false, fmt.Errorf("inspecting %s: %w", what, err)
+		return nil, nil, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
 	}
-	if !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%s is not a regular file", what)
+	info, err = f.Stat()
+	switch {
+	case err != nil:
+		err = fmt.Errorf("inspecting %s: %w", what, err)
+	case !info.Mode().IsRegular():
+		err = fmt.Errorf("%s is not a regular file", what)
+	case !hostdir.OwnedByUser(info):
+		err = fmt.Errorf("%s is not owned by the current user", what)
 	}
-	if !hostdir.OwnedByUser(info) {
-		return nil, false, fmt.Errorf("%s is not owned by the current user", what)
+	if err != nil {
+		f.Close()
+		return nil, nil, err
 	}
-	start := info.Size() - max
+	return f, info, nil
+}
+
+// tailAt is readTailCut over the first size bytes of an open file.
+func tailAt(f io.ReaderAt, size, max int64, what string) ([]byte, bool, error) {
+	start := size - max
 	if start < 0 {
 		start = 0
 	}
-	data, err := io.ReadAll(io.LimitReader(io.NewSectionReader(f, start, max), max))
+	data, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
 	if err != nil {
 		return nil, false, fmt.Errorf("reading %s: %w", what, err)
 	}

@@ -23,8 +23,11 @@ type ProgressSink interface {
 	// Repos names every repository the clone step clones, once, before the
 	// first RepoStarted.
 	Repos(names []string)
-	// RepoStarted and RepoFinished bracket one repository's clone. reason
-	// and detail are set only for a failed outcome.
+	// RepoStarted and RepoFinished bracket one repository's clone, the
+	// fill of its host mirror included: RepoStarted comes when niwa first
+	// fetches the repository, as its mirror is checked or seeded, or as its
+	// clone starts when it has no mirror work. reason and detail are set
+	// only for a failed outcome.
 	RepoStarted(name string)
 	RepoFinished(name, outcome, reason, detail string)
 }

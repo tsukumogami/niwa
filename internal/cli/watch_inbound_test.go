@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -125,6 +126,11 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
 	resetDispatchFlags(t)
+	// resetDispatchFlags points CLAUDE_CONFIG_DIR at a scratch directory, but
+	// the stub keeps its jobs under HOME/.claude/jobs, where Claude Code keeps
+	// them with the variable unset; the jobs root follows the variable
+	// (niwa#791), so clear it to match the stub.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	on := true
 	dispatchAcceptSessionMessages = &on
 
@@ -148,6 +154,9 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	// Canonical, because the stub records a session's cwd with symlinks
 	// resolved, and the liveness checks compare it with the instance path.
 	root := canonicalTempDir(t)
+	// A review resolves its root share from the workspace config, so the
+	// root is a workspace.
+	writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"test-ws\"\n")
 	pr := github.PRRef{Owner: "acme", Repo: "widgets", Number: 7, URL: "https://example.test/pr/7"}
 	// The uncontained plan: resolveAskPosture returns false straight away, so
 	// nothing reaches the real ~/.claude.json trust file. Containment is not
@@ -194,7 +203,7 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	}
 	stageArgv := onlyBackgroundLaunch(t, stub, "the fresh stage")
 	assertNoCrossSessionInbound(t, stageArgv, "the fresh stage")
-	assertLastElementIs(t, stageArgv, watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultDraftRelPath), "the fresh stage")
+	assertLastElementIs(t, stageArgv, watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath), "the fresh stage")
 
 	// --- Site 2: the continuation, of the record the stage saved.
 	if err := os.Remove(stub.Log); err != nil {
@@ -218,7 +227,7 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 		t.Fatalf("continueReview: %v", err)
 	}
 	wakeArgv := onlyBackgroundLaunch(t, stub, "the continuation")
-	want := []string{"--bg", "--resume", rec.SessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath)}
+	want := []string{"--bg", "--resume", rec.SessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)}
 	if !slices.Equal(wakeArgv, want) {
 		t.Fatalf("the continuation handed claude %q, want exactly %q\nstdout:\n%s", wakeArgv, want, out)
 	}

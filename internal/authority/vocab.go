@@ -97,6 +97,73 @@ func (a Authority) rank() int {
 // Known reports whether this niwa knows the authority.
 func (a Authority) Known() bool { return a.rank() >= 0 }
 
+// pointAuthorities is the closed table of decision-point names a bound
+// session's check answers from its grant: each authority's own name and its
+// short name.
+var pointAuthorities = map[string]Authority{
+	string(MergePR):    MergePR,
+	string(CloseIssue): CloseIssue,
+	string(CutRelease): CutRelease,
+	"merge":            MergePR,
+	"close":            CloseIssue,
+	"release":          CutRelease,
+}
+
+// PointAuthority names the authority a decision point is named after, matched
+// exactly against six names: merge-pr, close-issue and cut-release, and the
+// short names merge, close and release. Any other name, including a near
+// miss such as "Release" or "release-create", maps to none.
+func PointAuthority(name string) (Authority, bool) {
+	a, ok := pointAuthorities[name]
+	return a, ok
+}
+
+// KnownHeld lists the known authorities a grant holds, in grant order. It is
+// the held list the gate checks a gated operation against, and the one the
+// check's not-held answer names.
+func KnownHeld(grant []GrantEntry) []Authority {
+	names := make([]string, len(grant))
+	for i, g := range grant {
+		names[i] = string(g.Authority)
+	}
+	return knownHeldNames(names)
+}
+
+// knownHeldNames is KnownHeld's rule over authority names as a document
+// writes them.
+func knownHeldNames(names []string) []Authority {
+	out := []Authority{}
+	for _, n := range names {
+		if a := Authority(n); a.Known() {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// NotHeldText is the gate's words for an authority a session lacks: "holds
+// <held>; needs <a>", the held list joined with commas and no space, or
+// "none". A name this niwa doesn't know is written as "unknown", so nothing
+// from outside the vocabulary reaches the text.
+func NotHeldText(held []Authority, a Authority) string {
+	names := make([]string, 0, len(held))
+	for _, h := range held {
+		names = append(names, knownOrUnknown(h))
+	}
+	list := "none"
+	if len(names) > 0 {
+		list = strings.Join(names, ",")
+	}
+	return "holds " + list + "; needs " + knownOrUnknown(a)
+}
+
+func knownOrUnknown(a Authority) string {
+	if a.Known() {
+		return string(a)
+	}
+	return "unknown"
+}
+
 // sortAuthorities orders known authorities in R3 order.
 func sortAuthorities(list []Authority) {
 	sort.SliceStable(list, func(i, j int) bool { return list[i].rank() < list[j].rank() })
@@ -196,10 +263,41 @@ const (
 	LayerOverlay   Layer = "overlay"
 	LayerWorkspace Layer = "workspace"
 	LayerBuiltIn   Layer = "built-in"
+	// LayerRootShare is a level the root share set: every session niwa watch
+	// starts, and a parentless dispatch whose root share is narrower than the
+	// level ceiling. The record's root_share says whether it was declared or
+	// the default.
+	LayerRootShare Layer = "root-share"
+	// LayerDispatcher is a level the dispatcher's set: a child given no
+	// --level whose dispatcher runs narrower than the level ceiling (or the
+	// caller can't be identified, or the dispatcher's record is gone, which
+	// hold it to strict).
+	LayerDispatcher Layer = "dispatcher"
+	// LayerChange is a level niwa authority change set after dispatch.
+	LayerChange Layer = "change"
 	// LayerNone is the grant ceiling's source when no layer declares a
 	// ceiling at all: the workspace never opted in to grants.
 	LayerNone Layer = "none"
 	// LayerNewerVersion is reader-only: every source of a record stored in a
 	// later schema version. Nothing ever writes it.
 	LayerNewerVersion Layer = "newer-version"
+	// LayerUnrecorded is the dispatch source of a record written before the
+	// share recorded dispatching: such a record reads as allowed, since every
+	// session could dispatch then.
+	LayerUnrecorded Layer = "unrecorded"
 )
+
+// The two values of a record's dispatch: whether the session's share
+// includes dispatching further.
+const (
+	DispatchAllowed  = "allowed"
+	DispatchWithheld = "withheld"
+)
+
+// DispatchWord is a may-dispatch value as the record stores it.
+func DispatchWord(may bool) string {
+	if may {
+		return DispatchAllowed
+	}
+	return DispatchWithheld
+}

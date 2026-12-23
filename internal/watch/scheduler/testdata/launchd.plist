@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- niwa watch schedule myws-01234567: root /work/my ws <a & b> "q" -&#45;x key w-0123456789abcdef0123456789abcdef -->
+<!-- Written by niwa watch schedule install; niwa watch schedule remove deletes it. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.niwa.watch.myws-01234567</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/tools&amp;co/niwa</string>
+		<string>watch</string>
+		<string>--once</string>
+		<string>--scheduled</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/work/my ws &lt;a &amp; b&gt; &#34;q&#34; --x</string>
+	<key>StartInterval</key>
+	<integer>300</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/usr/local/bin:/usr/bin</string>
+		<key>LANG</key>
+		<string>C.UTF-8</string>
+		<key>NO_PROXY</key>
+		<string>&lt;local&gt;,a&amp;b,&#39;q&#39;</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>$HOME/.niwa/w-0123456789abcdef0123456789abcdef/watch.log</string>
+	<key>StandardErrorPath</key>
+	<string>$HOME/.niwa/w-0123456789abcdef0123456789abcdef/watch.log</string>
+</dict>
+</plist>

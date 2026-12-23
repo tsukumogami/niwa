@@ -1,0 +1,81 @@
+# Half-made and half-removed instances
+
+An instance whose create or removal stopped part way is still there, and niwa
+says so instead of hiding it. This guide covers what each state means, what
+finishes it, and what to do by hand when niwa can't.
+
+## What the marker says
+
+Every instance has a marker, `.niwa/instance.json`, with a `lifecycle` field.
+An empty or missing field reads as ready, so instances made before the field
+existed are ready.
+
+- `provisioning`: a create wrote the marker and hasn't finished. `niwa list`
+  shows `(half-made)` when nothing holds the instance's lock and `(being made)`
+  when a create is still running.
+- `removing`: a removal began. `niwa list` shows `(half-removed)`.
+- A directory holding nothing but an empty `.niwa/` is also listed as
+  `(half-removed)`. It is what a removal leaves when it stopped after deleting
+  the marker. A directory with nothing in it at all isn't listed: a create may
+  have claimed it a moment ago.
+
+With `--json` the same instances carry `state` set to `half-made`,
+`being-made` or `half-removed`.
+
+## How a removal goes
+
+Every removal route (`niwa destroy`, `niwa cleanup`, `niwa reset`, the reap
+pass) judges first and deletes after. In order:
+
+1. The keep judgment and every hook that can refuse. Nothing is changed.
+2. The flip: the marker's lifecycle becomes `removing`, and what the judgment
+   read is read again. A change found there puts the marker back to ready and
+   keeps the instance.
+3. The removal record of released work, `claude rm` for the agent's entry, and
+   the linked worktrees, which are removed in place.
+4. Each clone and other top-level entry is renamed whole into
+   `.niwa/removing/` and deleted from there, then the rest of `.niwa/`, the
+   marker, the empty `.niwa/` and the directory.
+5. The workspace's on-reap command, then the session record. A command that
+   fails keeps the record, and a later reap runs it again.
+
+A clone is never half-deleted where a person's tools can still see it: it is
+either in its place whole or in the staging directory. Anything that stops
+after the flip leaves a directory that reads `half-removed`.
+
+## Finishing a half-removed instance
+
+Run the same removal again, for example `niwa destroy <name>`. Before it
+judges anything it deletes what the earlier run staged and finishes each
+worktree the earlier run had begun removing, then goes on as a fresh removal.
+It starts again as many times as it needs to.
+
+The instance is kept, as a check that couldn't run, when:
+
+- a command that doesn't run that first step (`niwa reset`, a verdict-only
+  `niwa reap`, a whole-workspace destroy) finds staged remains in a
+  `removing` instance. It names `niwa destroy <name>`, which does run it.
+- the first step itself fails. Fix what it names and run the command again.
+
+Like every keep, these name what makes the instance safe to remove (push the
+work, `niwa release add`, copy it out), never `--force` as the next step.
+
+## When an older niwa made it
+
+A niwa from before this change knows nothing of the marker's `removing` value,
+and `provisioning` is the only one it reads. An instance an older niwa left
+half-made or half-removed is read by it as it always was. Don't run an older
+niwa against an instance a newer one is removing: it reads a `removing` marker
+as a ready instance and judges its half-deleted clones as they stand.
+
+## Removing one by hand
+
+niwa keeps an instance, and says why, when it can't use the marker or `.niwa/`:
+
+- the marker can't be read or parsed;
+- a clone can't be read;
+- `.niwa/` or `.niwa/instance.json` is a symbolic link. niwa never follows
+  one there. A link anywhere else in the instance is removed as a link.
+
+For these, copy out anything you need, then delete the directory yourself.
+niwa won't do it because it can't tell what the directory holds.

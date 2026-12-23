@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -70,6 +71,17 @@ var storeDirs = []string{
 type store struct {
 	dir string
 	e   *Env
+	// config, when set, is the config the store holds for the length of one
+	// commits-only fetch (fetchCommits); every other call finds storeConfig.
+	config []byte
+}
+
+// wantConfig is the config the store must hold right now, byte for byte.
+func (st *store) wantConfig() []byte {
+	if st.config != nil {
+		return st.config
+	}
+	return storeConfig
 }
 
 // newStore makes a fresh scratch store at <pass>/store-<n>. Mkdir rather
@@ -77,6 +89,13 @@ type store struct {
 // creation, and the unit keeps. git init isn't used, so no template is
 // copied in.
 func (e *Env) newStore() (*store, error) {
+	return e.newStoreAs("store-")
+}
+
+// newStoreAs is newStore with the store's name prefix: "store-" for a store
+// one unit uses and removes, "shared-" for one the pass keeps for later
+// units (shared.go).
+func (e *Env) newStoreAs(prefix string) (*store, error) {
 	if e.Scratch == nil {
 		if e.ScratchErr != nil {
 			return nil, fmt.Errorf("scratch directory unusable: %v", e.ScratchErr)
@@ -90,7 +109,7 @@ func (e *Env) newStore() (*store, error) {
 	e.Scratch.storeSeq++
 	n := e.Scratch.storeSeq
 	e.Scratch.mu.Unlock()
-	st := &store{dir: filepath.Join(e.Scratch.Dir, "store-"+strconv.Itoa(n)), e: e}
+	st := &store{dir: filepath.Join(e.Scratch.Dir, prefix+strconv.Itoa(n)), e: e}
 	if err := os.Mkdir(st.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating the scratch store: %w", err)
 	}
@@ -126,6 +145,43 @@ func (st *store) layOut() error {
 			return fmt.Errorf("creating the scratch store: %w", err)
 		}
 	}
+	return nil
+}
+
+// partialFetchVersion is the first git version the commits-only fetch is
+// used with; an older git fetches every object, as before.
+var partialFetchVersion = gitVersion{2, 25}
+
+// promisorConfig is storeConfig with url declared as the store's promisor
+// remote, which git requires before it accepts a filtered fetch from url and
+// which keeps git from writing the declaration into the config itself. ok is
+// false for a url the config file can't hold as a section name.
+func promisorConfig(url string) (cfg []byte, ok bool) {
+	if url == "" || strings.ContainsAny(url, "\n\r\x00") {
+		return nil, false
+	}
+	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(url)
+	plain := bytes.Replace(storeConfig, []byte("\trepositoryformatversion = 0\n"), []byte("\trepositoryformatversion = 1\n"), 1)
+	cfg = append(plain, []byte("[extensions]\n\tpartialclone = "+quoted+"\n"+
+		"[remote \""+quoted+"\"]\n\tpromisor = true\n\tpartialclonefilter = tree:0\n")...)
+	return cfg, true
+}
+
+// writeConfig replaces the store's config with data: written to a new file
+// beside it and renamed over it, so a link at the config's path is replaced,
+// never followed. The store then expects data on every check; want is that
+// expectation, nil for storeConfig.
+func (st *store) writeConfig(data, want []byte) error {
+	tmp := filepath.Join(st.dir, "config.niwa-new")
+	_ = os.Remove(tmp)
+	if err := writeNew(tmp, data); err != nil {
+		return fmt.Errorf("scratch store check: writing its configuration: %v", err)
+	}
+	if err := os.Rename(tmp, filepath.Join(st.dir, "config")); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("scratch store check: writing its configuration: %v", err)
+	}
+	st.config = want
 	return nil
 }
 
@@ -182,7 +238,7 @@ func (st *store) checkConfig() error {
 	if err != nil {
 		return fmt.Errorf("scratch store check: reading its configuration: %v", err)
 	}
-	if !bytes.Equal(b, storeConfig) {
+	if !bytes.Equal(b, st.wantConfig()) {
 		return errors.New("scratch store check: its configuration is not the one niwa wrote")
 	}
 	return nil

@@ -411,7 +411,7 @@ func TestWatch_IgnoresHostPermissionMode(t *testing.T) {
 		}
 		inst := fakes.provisioned.path
 		fresh := watchReviewLaunch(inst, "watch_acme_widget_7", "review", "", true, launchEnvShape{})
-		return fakes.launches[0].Passthrough, fresh.Passthrough
+		return homeAsPlaceholder(fakes.launches[0].Passthrough, home), homeAsPlaceholder(fresh.Passthrough, home)
 	}
 
 	baseStaged, baseFresh := stage(t, "")

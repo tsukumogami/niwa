@@ -209,6 +209,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
     When I run "niwa destroy --workspace --confirm myws" from workspace root
     Then the exit code is 0
     And the mirrors of the removed workspace root are gone, and its key directory with them unless something else is in it
@@ -225,6 +226,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     Given instance "myws-2" is moved under the sandbox home's kept/
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
     When I run "niwa destroy --workspace --confirm myws" from workspace root
     Then the exit code is 0
     And the error output says the mirror of "app" was kept because "a kept instance borrows from it"
@@ -241,6 +243,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     When I run "niwa apply --cascade" from workspace root
     Then the exit code is 0
     And the mirror of "app" is a link into its store
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
     When I run "niwa destroy --workspace --confirm myws" from workspace root while the mirror lock of "app" is held
     Then the exit code is 0
     And the error output says the mirror of "app" was kept because "busy"
@@ -258,6 +261,7 @@ Feature: niwa keeps an old mirror store until no clone on disk names it
     Then the exit code is 0
     And the mirror of "app" is a link into its store
     Given the kept directory cannot be read
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
     When I run "niwa destroy --workspace --confirm myws" from workspace root
     Then the exit code is 0
     And the error output says the mirror of "app" was kept because "kept instances couldn't be read"

@@ -36,17 +36,27 @@ const goldenV1 = `{
       "authority": "merge-pr",
       "sources": [
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     },
     {
       "authority": "close-issue",
       "sources": [
         "dispatch",
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "dispatch": "allowed",
+  "dispatch_source": "dispatcher",
+  "mcp_servers": [
+    "github"
+  ],
+  "mcp_servers_source": "dispatcher"
 }`
 
 // goldenNewer is what a v1 reader prints for a record a later schema wrote.
@@ -66,7 +76,11 @@ const goldenNewer = `{
   "grant_ceiling_source": "newer-version",
   "roles": [],
   "grant": [],
-  "unknown_grant": []
+  "unknown_grant": [],
+  "dispatch": "withheld",
+  "dispatch_source": "newer-version",
+  "mcp_servers": [],
+  "mcp_servers_source": "newer-version"
 }`
 
 func goldenRecord() Record {
@@ -88,7 +102,11 @@ func goldenRecord() Record {
 			{Authority: MergePR, Sources: []Source{"role:coordinator"}},
 			{Authority: CloseIssue, Sources: []Source{"dispatch", "role:coordinator"}},
 		},
-		UnknownGrant: []RawGrantEntry{},
+		UnknownGrant:     []RawGrantEntry{},
+		MayDispatch:      true,
+		DispatchSource:   LayerDispatcher,
+		MCPServers:       []string{"github"},
+		MCPServersSource: LayerDispatcher,
 	}
 }
 
@@ -224,10 +242,35 @@ func TestParseRecord_Sources(t *testing.T) {
 	}
 }
 
+// A key-bound root dispatch links its parent as keyed, and the record reads
+// back with that parent; the text shows where it came from. An older niwa
+// reads keyed as the unknown value below: none with an empty id, never
+// malformed, so the rest of the record (the grant) still holds.
+func TestParseRecord_KeyedParentDispatchSource(t *testing.T) {
+	const parent = "7f1d2c3b-9a8e-4d6c-b5a4-0e1f2a3b4c5d"
+	r := mustParse(t, doc(t, map[string]any{"parent_dispatch_source": "keyed", "parent_dispatch_id": parent}))
+	if r.ParentDispatchSource != ParentSourceKeyed || r.ParentDispatchID != parent {
+		t.Errorf("parent %q from %q, want %q from keyed", r.ParentDispatchID, r.ParentDispatchSource, parent)
+	}
+	if want := "parent dispatch id: " + parent + " (from keyed)\n"; !strings.Contains(r.Text(""), want) {
+		t.Errorf("text does not carry %q:\n%s", want, r.Text(""))
+	}
+	b, err := r.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := mustParse(t, b); again.ParentDispatchSource != ParentSourceKeyed || again.ParentDispatchID != parent {
+		t.Errorf("round trip: parent %q from %q", again.ParentDispatchID, again.ParentDispatchSource)
+	}
+}
+
 func TestParseRecord_UnknownParentDispatchSource(t *testing.T) {
 	r := mustParse(t, doc(t, map[string]any{"parent_dispatch_source": "inherited"}))
 	if r.ParentDispatchSource != ParentSourceNone || r.ParentDispatchID != "" {
 		t.Errorf("parent %q from %q, want empty from none", r.ParentDispatchID, r.ParentDispatchSource)
+	}
+	if len(r.Grant) == 0 {
+		t.Errorf("an unknown parent source cost the grant too: %+v", r.Grant)
 	}
 }
 
@@ -244,6 +287,8 @@ func TestParseRecord_NewerVersion(t *testing.T) {
 				LevelCeiling: Strict, LevelCeilingSource: LayerNewerVersion,
 				GrantCeiling: []Authority{}, GrantCeilingSource: LayerNewerVersion,
 				Roles: []string{}, Grant: []GrantEntry{}, UnknownGrant: []RawGrantEntry{},
+				DispatchSource: LayerNewerVersion,
+				MCPServers:     []string{}, MCPServersSource: LayerNewerVersion,
 			}
 			if !reflect.DeepEqual(r, want) {
 				t.Errorf("record =\n%+v\nwant\n%+v", r, want)

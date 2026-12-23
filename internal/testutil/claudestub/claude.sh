@@ -112,17 +112,24 @@ write_job() {
   [ -n "$wj_extra" ] && wj_extra=",$wj_extra"
   wj_respawn=$(cat "$wj_d/respawn" 2>/dev/null)
   [ -n "$wj_respawn" ] || wj_respawn='[]'
+  # A job resumed under a new id keeps the id it started under (job_sid) and
+  # names the one it runs under, which the row lists, as its resume id.
+  wj_sid=$(cat "$wj_d/sid")
+  if [ -s "$wj_d/job_sid" ]; then
+    wj_extra=",\"resumeSessionId\":\"$(json_str "$wj_sid")\"$wj_extra"
+    wj_sid=$(cat "$wj_d/job_sid")
+  fi
   mkdir -p "$jobs/$1"
   printf '{"sessionId":"%s","template":"bg","cwd":"%s","state":"%s","tempo":"%s","respawnFlags":%s%s}\n' \
-    "$(json_str "$(cat "$wj_d/sid")")" "$(json_str "$(cat "$wj_d/cwd")")" \
+    "$(json_str "$wj_sid")" "$(json_str "$(cat "$wj_d/cwd")")" \
     "$(cat "$wj_d/state")" "$(cat "$wj_d/tempo")" "$wj_respawn" "$wj_extra" > "$jobs/$1/state.json"
 }
 
 # transcript CWD SID PROMPT appends the prompt, as one line, to the session's
-# transcript.
+# transcript, under CLAUDE_CONFIG_DIR when it is set, as Claude Code writes it.
 transcript() {
   tr_enc=$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g')
-  tr_dir="$HOME/.claude/projects/$tr_enc"
+  tr_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$tr_enc"
   mkdir -p "$tr_dir"
   printf '{"type":"user","prompt":"%s"}\n' "$(json_str "$3")" >> "$tr_dir/$2.jsonl"
 }
@@ -203,6 +210,8 @@ list() {
       ls_live=",\"pid\":$(cat "$ls_d/pid")"
       ls_st=$(cat "$ls_d/status")
       [ -n "$ls_st" ] && ls_live="$ls_live,\"status\":\"$(json_str "$ls_st")\""
+      ls_wf=$(cat "$ls_d/waiting_for" 2>/dev/null)
+      [ -n "$ls_wf" ] && ls_live="$ls_live,\"waitingFor\":\"$(json_str "$ls_wf")\""
     fi
     printf '%s{"id":"%s","sessionId":"%s","cwd":"%s"%s}' "$ls_sep" \
       "$(json_str "$(basename "$ls_d")")" "$(json_str "$(cat "$ls_d/sid")")" \
@@ -281,13 +290,22 @@ wake() {
     return 0
   fi
 
-  transcript "$wk_cwd" "$wk_sid" "$wk_prompt"
+  if [ "$(knob WAKE)" = untrusted ]; then
+    # What Claude Code 2.1.353 prints where it doesn't trust the directory.
+    printf 'Workspace not trusted. Run `claude` in %s once and accept the trust prompt, then retry. Your message is saved and will be delivered when session %s next starts.\n' "$(pwd -P)" "$wk_short" >&2
+    exit 1
+  fi
+
+  # The continued session's transcript is in the folder of the directory the
+  # wake ran from, which is the only one Claude Code looks in.
+  transcript "$(pwd -P)" "$wk_sid" "$wk_prompt"
   case "$(knob WAKE)" in
     dead) ;;
     vanish) : > "$wk_dir/hidden" ;;
     *)
       printf 1 > "$wk_dir/alive"
       printf idle > "$wk_dir/status"
+      rm -f "$wk_dir/waiting_for"
       [ -f "$wk_dir/real" ] && start_proc "$wk_dir"
       ;;
   esac
@@ -330,6 +348,7 @@ case "${1:-}" in
     fi
     if [ "$(cat "$st_d/alive")" = 1 ]; then
       printf 0 > "$st_d/alive"
+      rm -f "$st_d/waiting_for"
       end_proc "$st_d"
       st_n=$(knob SETTLE_LISTINGS)
       printf '%s' "${st_n:-2}" > "$st_d/settle"
@@ -368,6 +387,9 @@ case "${1:-}" in
     ;;
   --bg)
     shift
+    # One line per launch or wake: the two wake variables it ran with, each
+    # "unset" when it had none.
+    printf '%s %s\n' "${KOTO_WAKE_WATCHER-unset}" "${KOTO_WAKE_WATCHER_ON-unset}" >> "$state/launch-wake-vars"
     if [ "${1:-}" = --resume ]; then
       wk_arg="${2:-}"
       shift 2

@@ -29,6 +29,8 @@ import (
 //   - the worktree hooks and sweep: the WorktreeCreate hook records whether
 //     the session that asked for a worktree had a job entry, and the reap's
 //     worktree sweep keeps that worktree while the entry is listed.
+//   - niwa sessions' current_name, the name the entry records now
+//     (jobEntryName), read from the entry its exists is read from.
 //
 // The dispatch capture path no longer reads this file. Correlating a launched
 // worker to its instance is one behavior for whichever agent was launched, so
@@ -48,20 +50,39 @@ import (
 // decode to their zero value and every reader fails safe on a miss.
 type jobState = jobstate.State
 
-// defaultJobsDir returns the Claude Code jobs directory (~/.claude/jobs). A
-// failure to resolve the home directory yields an empty string, which callers
-// treat as "no job state" (fail safe), so a missing HOME never aborts.
+// defaultJobsDir returns the Claude Code jobs directory as Claude Code resolves
+// it: $CLAUDE_CONFIG_DIR/jobs when the variable is set, ~/.claude/jobs
+// otherwise (removal.ResolveJobsRoot). A root that can't be resolved -- no
+// home directory, or a CLAUDE_CONFIG_DIR that isn't a clean absolute path --
+// yields an empty string, which callers treat as "no job state" (fail safe),
+// so it never aborts.
 func defaultJobsDir() string {
-	home, err := os.UserHomeDir()
+	home, _ := os.UserHomeDir()
+	return jobsDirFor(home)
+}
+
+// jobsDirFor is defaultJobsDir for a given home directory: the session
+// watcher passes the home it keeps its record under, and still reads the
+// jobs where Claude Code writes them when CLAUDE_CONFIG_DIR is set.
+func jobsDirFor(home string) string {
+	root, err := removal.ResolveJobsRoot(os.LookupEnv, home)
 	if err != nil {
 		return ""
 	}
-	return jobsDirUnder(home)
+	return root
 }
 
-// jobsDirUnder is the Claude Code jobs directory under home.
-func jobsDirUnder(home string) string {
-	return filepath.Join(home, ".claude", "jobs")
+// statusRecordsDirFor is Claude Code's per-process status record directory,
+// <harness home>/sessions, beside the jobs root jobsDirFor resolves: under
+// CLAUDE_CONFIG_DIR when it is set, under home's .claude otherwise. It is ""
+// when the jobs root can't be resolved, which the watcher reads as every
+// record unreadable.
+func statusRecordsDirFor(home string) string {
+	root := jobsDirFor(home)
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(root), "sessions")
 }
 
 // observedAgent is the agent the session watcher reads liveness for. Dispatch
@@ -69,6 +90,24 @@ func jobsDirUnder(home string) string {
 // description (watchDispatchedSession), so every watched session is that
 // agent's, read through the same liveness rule the reaper uses.
 const observedAgent = string(agent.AgentClaude)
+
+// observedAgentMapping reports whether a session mapping's agent is the one
+// whose job state niwa reads. The pass asks its over question only of such
+// sessions, since stopped is read from that job state.
+func observedAgentMapping(name string) bool {
+	ag, err := agent.ParseAgent(name)
+	return err == nil && ag == agent.AgentClaude
+}
+
+// jobStateFileFor is the path of the session's job state.json, or "" when the
+// session has no job entry.
+func jobStateFileFor(jobsDir, sessionID string) string {
+	dir := removal.JobDirFor(jobsDir, sessionID)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "state.json")
+}
 
 // sessionLive reports whether the session identified by sessionID still exists
 // as a Claude Code background session, evaluated as of now. This is the reaper's
@@ -173,6 +212,24 @@ func decodeJobState(path string) (jobState, bool) {
 	return jobstate.Decode(path)
 }
 
+// jobDirsOfInstance is every job directory whose session ran in the instance
+// or below it, for niwa watch discard. An entry whose state can't be read
+// names no directory and is passed over.
+func jobDirsOfInstance(jobsRoot, instance string) []string {
+	entries, err := os.ReadDir(jobsRoot)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, e := range entries {
+		dir := filepath.Join(jobsRoot, e.Name())
+		if js, ok := decodeJobState(filepath.Join(dir, "state.json")); ok && rootedAt(js.Cwd, instance) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
 // jobTaskKinds is inFlight.kinds; see jobstate.TaskKinds.
 type jobTaskKinds = jobstate.TaskKinds
 
@@ -258,4 +315,68 @@ func readSavedOptions(jobsDir, sessionID string) ([]string, error) {
 		opts = append(opts, s)
 	}
 	return opts, nil
+}
+
+// jobEntryName returns the name a Claude Code session's job entry records now,
+// for niwa sessions' current_name: state.json's name member, which Claude
+// Code sets from the launch's --name and updates when a person renames the
+// session with /rename. The entry is read through readJobStateFileChecked,
+// since its content is data the session could have shaped. Who set the name
+// (the entry's nameSource) isn't read: the word a rename leaves there hasn't
+// been observed.
+//
+// It is "" for a session of any other agent (a Codex session keeps no such
+// name) or of an agent niwa doesn't know, when jobsDir is "", when the entry is
+// gone or fails the checked read, and when name is missing, not a string or
+// empty. The caller cleans what it returns.
+func jobEntryName(agentName, jobsDir, sessionID string) string {
+	if a, err := agent.ParseAgent(agentName); err != nil || a != agent.AgentClaude || jobsDir == "" {
+		return ""
+	}
+	_, data, err := readJobStateFileChecked(jobsDir, sessionID)
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Name json.RawMessage `json:"name"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return ""
+	}
+	var name string
+	if err := json.Unmarshal(doc.Name, &name); err != nil {
+		return ""
+	}
+	return name
+}
+
+// sessionDeleted reports whether c is a Claude Code session whose job entry
+// is plainly gone: the jobs root reads, and no entry there is c's. An entry
+// is c's candidate when its name is a prefix of c's id (Claude Code names job
+// directories with a leading slice of the id, or the whole id); other names
+// are ignored. A candidate is c's unless it decodes to another session's id,
+// so one that can't be decoded is still c's, and a jobs root that can't be
+// read tells nothing, so a read fault never marks a session deleted and never
+// costs a keep. A Codex session, or one whose agent niwa doesn't know, is never
+// deleted: niwa can't tell its deletion from idleness.
+func sessionDeleted(jobsDir string, c sessionCandidate) bool {
+	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude || jobsDir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(jobsDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == "" || !strings.HasPrefix(c.SessionID, name) {
+			continue
+		}
+		js, ok := jobstate.Decode(filepath.Join(jobsDir, name, "state.json"))
+		if !ok || js.SessionID == "" || js.SessionID == c.SessionID {
+			return false
+		}
+		// A prefix entry that records another session's id isn't c's.
+	}
+	return true
 }

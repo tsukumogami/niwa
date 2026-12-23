@@ -67,6 +67,42 @@ ceiling = ["merge-pr", "close-issue", "cut-release"]
 [authority.roles.coordinator]
 authorities = ["merge-pr", "close-issue", "cut-release"]
 `,
+	// A role carrying one command and no authority, under the ask rule
+	// that covers it.
+	"role-commands": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.upkeep]
+authorities = []
+commands = ["claude plugin list"]
+
+[gate.commands]
+ask = ["claude"]
+`,
+	// Two roles for niwa authority change: reviewer grants merge-pr and
+	// closer grants close-issue.
+	"change-two-roles": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.reviewer]
+authorities = ["merge-pr"]
+
+[authority.roles.closer]
+authorities = ["close-issue"]
+`,
+	// change-two-roles with merge-pr moved from reviewer to closer.
+	"change-two-roles-moved": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.reviewer]
+authorities = ["close-issue"]
+
+[authority.roles.closer]
+authorities = ["merge-pr", "close-issue"]
+`,
 	// A coordinator role narrower than the ceiling: it lands merges and
 	// closes, and a release takes a grant of its own.
 	"coordinator-lands": `[authority]
@@ -75,6 +111,36 @@ ceiling = ["merge-pr", "close-issue", "cut-release"]
 
 [authority.roles.coordinator]
 authorities = ["merge-pr", "close-issue"]
+`,
+	// A root share narrower than the ceiling: a dispatch with no dispatcher
+	// starts at supervised and may hold close-issue only.
+	"root-share": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.coordinator]
+authorities = ["merge-pr", "close-issue"]
+
+[authority.roles.closer]
+authorities = ["close-issue"]
+
+[authority.root]
+level = "supervised"
+grant = ["close-issue"]
+`,
+	// coordinator-lands with two tool servers declared, s1 and s2.
+	"two-servers": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.coordinator]
+authorities = ["merge-pr", "close-issue"]
+
+[mcp.servers.s1]
+command = "s1-mcp"
+
+[mcp.servers.s2]
+command = "s2-mcp"
 `,
 	"empty-ceiling": `[authority]
 ceiling = []
@@ -107,12 +173,15 @@ func manyRolesFixture() string {
 func registerDispatchAuthoritySteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a config repo "([^"]*)" exists with authority fixture "([^"]*)"$`, aConfigRepoWithAuthorityFixture)
 	ctx.Step(`^the niwa machine config global table holds '([^']*)'$`, theMachineConfigGlobalTableHolds)
+	// Single quotes, for an expected text that itself holds double quotes
+	// (a quoted reason, a JSON member).
+	ctx.Step(`^the output contains '([^']*)'$`, theOutputContains)
 	ctx.Step(`^I remember the workspace before the next dispatch$`, iRememberTheWorkspaceBeforeTheNextDispatch)
 	ctx.Step(`^I dispatch with "([^"]*)" from the workspace root under a pty$`, iDispatchWithFlagsUnderAPTY)
 	ctx.Step(`^I dispatch with "([^"]*)" from inside the dispatch instance$`, iDispatchFromInsideTheDispatchInstance)
 	ctx.Step(`^I dispatch with "([^"]*)" from inside the first dispatch instance$`, iDispatchFromInsideTheFirstDispatchInstance)
-	ctx.Step(`^the dispatch was refused at authority resolution with '([^']*)'$`, theDispatchWasRefusedAtAuthorityResolution)
-	ctx.Step(`^the dispatch was refused after provisioning with '([^']*)'$`, theDispatchWasRefusedAfterProvisioning)
+	ctx.Step(`^the dispatch was refused at authority resolution with '(.*)'$`, theDispatchWasRefusedAtAuthorityResolution)
+	ctx.Step(`^the dispatch was refused after provisioning with '(.*)'$`, theDispatchWasRefusedAfterProvisioning)
 	ctx.Step(`^the dispatch instance's authority record is:$`, theDispatchInstancesAuthorityRecordIs)
 	ctx.Step(`^the dispatch instance's authority record holds '([^']*)'$`, theDispatchInstancesAuthorityRecordHolds)
 	ctx.Step(`^the dispatch instance's authority record holds:$`, func(ctx context.Context, doc *godog.DocString) error {
@@ -519,8 +588,19 @@ func theDispatchInstancesAuthorityRecordIsReplacedWith(ctx context.Context, body
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
 	}
-	path := filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json")
-	return ctx, os.WriteFile(path, []byte(body), 0o600)
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded")
+	}
+	paths, err := dispatchRecordPaths(s)
+	if err != nil {
+		return ctx, err
+	}
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
 }
 
 // theWorkspaceRootsConfigBecomes rewrites the workspace root's own config

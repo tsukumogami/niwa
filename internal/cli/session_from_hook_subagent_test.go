@@ -208,6 +208,7 @@ func TestFromHookSubagentStop_PreExistingIgnoredFiles(t *testing.T) {
 			f := newCreateFlowFixture(t)
 			resetSessionCreateFlags(t)
 			defer resetSessionCreateFlags(t)
+			liveCreateFlowOrigin(t, f)
 
 			st := createAgentWorktree(t, f, testAgentID, "")
 			st = seedIgnoredFile(t, f, st, "settings.local.json", `{}`)
@@ -233,6 +234,7 @@ func TestAutomaticTeardown_RequiresFingerprints(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 
 	st := createAgentWorktree(t, f, testAgentID, filepath.Join(t.TempDir(), "gone.jsonl"))
@@ -275,6 +277,7 @@ func TestFromHookSubagentStop_RemovesUnchangedWorktree(t *testing.T) {
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
 	commitGitignore(t, f, "build/\n")
+	liveCreateFlowOrigin(t, f)
 
 	st := createAgentWorktree(t, f, testAgentID, "")
 	sub := filepath.Join(st.WorktreePath, ".niwa")
@@ -387,8 +390,10 @@ func TestSweepHookWorktrees(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 	dir := t.TempDir()
+	liveCreateFlowOrigin(t, f)
 
 	gone := createAgentWorktree(t, f, "a1111111111111111", filepath.Join(dir, "gone.jsonl"))
 
@@ -435,6 +440,7 @@ func TestSweepHookWorktrees_OptedOutInstance(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 
 	st := createAgentWorktree(t, f, testAgentID, filepath.Join(t.TempDir(), "gone.jsonl"))

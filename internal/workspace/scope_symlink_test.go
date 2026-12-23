@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,8 +18,9 @@ func symlink(t *testing.T, target, link string) string {
 // TestResolveApplyScope_SymlinkedCwd covers a cwd reached through a symlink.
 // ClassifyCwd works on the path as given, without resolving links, and takes
 // the root from the same path, so the root comparison and the below-root check
-// agree with each other. What must never happen is a whole-workspace scope
-// from anywhere but the root itself.
+// agree with each other. A cwd whose resolved path lies in an instance the
+// path as given doesn't name is refused. What must never happen is a
+// whole-workspace scope from anywhere but the root itself.
 func TestResolveApplyScope_SymlinkedCwd(t *testing.T) {
 	root := setupWorkspace(t, []string{"ws-1", "ws-2"})
 	stray := strayInstanceDir(t, root)
@@ -58,14 +60,12 @@ func TestResolveApplyScope_SymlinkedCwd(t *testing.T) {
 
 	t.Run("a symlink under the root into an instance subdirectory refuses", func(t *testing.T) {
 		// Lexically the cwd is a directory under the root that is not an
-		// instance, so it is refused rather than given either scope.
+		// instance, while its resolved path lies in ws-1, so it reaches an
+		// instance through a link and is refused rather than given either
+		// scope.
 		cwd := symlink(t, filepath.Join(root, "ws-1", "public"), filepath.Join(root, "into-ws-1"))
-		class, err := ClassifyCwd(cwd)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if class.Class != CwdBelowWorkspaceRoot {
-			t.Errorf("class = %s, want below-workspace-root", class.Class)
+		if class, err := ClassifyCwd(cwd); err == nil || !strings.Contains(err.Error(), "through a link") {
+			t.Errorf("ClassifyCwd = %s, %v; want a refusal naming the link", class.Class, err)
 		}
 		if scope, err := ResolveApplyScope(cwd, ""); err == nil {
 			t.Errorf("want a refusal, got mode=%d over %v", scope.Mode, scope.Instances)

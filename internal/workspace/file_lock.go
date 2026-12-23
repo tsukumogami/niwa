@@ -31,16 +31,31 @@ func TryFileLockShared(path string) (func(), error) {
 	return filelock.TryFileLockShared(path)
 }
 
+// ProbeFileLock reports whether another holder has the lock at path without
+// taking it or writing anything; see filelock.ProbeFileLock for the contract.
+func ProbeFileLock(path string) (held bool, holder string, err error) {
+	return filelock.ProbeFileLock(path)
+}
+
 // TombstoneLockPath returns the workspace's tombstone lock, in niwa's own
 // lock directory under home: ~/.niwa/locks/t-<32 hex>.lock, where the hex
-// is the 32 digits hostdir.WorkspaceKey puts after its "w-". A pass holds it
-// shared from the rename of an instance to its tombstone until the
-// tombstone is removed or renamed back, and recovery of a tombstone an
-// interrupted pass left takes it exclusively, so recovery never touches a
-// tombstone a live pass holds.
+// is the 32 digits hostdir.WorkspaceKey puts after its "w-". Recovery of a
+// tombstone an older niwa's interrupted pass left takes it exclusively. The
+// pass itself no longer renames an instance, so it holds nothing here.
 func TombstoneLockPath(home, workspaceRoot string) string {
 	key := strings.TrimPrefix(hostdir.WorkspaceKey(workspaceRoot), "w-")
 	return filepath.Join(home, ".niwa", "locks", "t-"+key+".lock")
+}
+
+// ApplyLockPath returns the workspace's apply lock, in niwa's own lock
+// directory under home: ~/.niwa/locks/a-<32 hex>.lock, the hex as in
+// TombstoneLockPath. A root niwa apply holds it exclusively for its run, and
+// the removal pass's trim tries it, shared and without waiting, before it
+// removes any build tree: while an apply holds it the trim removes nothing
+// in the workspace.
+func ApplyLockPath(home, workspaceRoot string) string {
+	key := strings.TrimPrefix(hostdir.WorkspaceKey(workspaceRoot), "w-")
+	return filepath.Join(home, ".niwa", "locks", "a-"+key+".lock")
 }
 
 // InstanceLockPath returns the per-instance lock file for instancePath, in
@@ -51,15 +66,22 @@ func TombstoneLockPath(home, workspaceRoot string) string {
 // and either would give the lock file a new inode under a holder, so a second
 // taker would lock a different file. The file name is a hash of the instance
 // path after CanonicalPath, so the same instance named through a symlinked
-// root, a trailing slash or a ".." step maps to one lock. The name is "i-"
-// and the hash alone, so it carries no component of the path.
+// root, another letter case, a trailing slash or a ".." step maps to one
+// lock. The name is "i-" and the hash alone, so it carries no component of
+// the path.
 func InstanceLockPath(home, instancePath string) string {
 	sum := sha256.Sum256([]byte(CanonicalPath(instancePath)))
 	return filepath.Join(home, ".niwa", "locks", "i-"+hex.EncodeToString(sum[:])[:32]+".lock")
 }
 
-// CanonicalPath returns p made absolute, cleaned and with every symlink along
-// it resolved; see filelock.CanonicalPath.
+// CanonicalPath returns p made absolute, cleaned, with every symlink along it
+// resolved and in its on-disk letter case; see filelock.CanonicalPath.
 func CanonicalPath(p string) string {
 	return filelock.CanonicalPath(p)
+}
+
+// ResolvePath is CanonicalPath with an error for a path that is missing or
+// can't be read; see filelock.ResolvePath.
+func ResolvePath(p string) (string, error) {
+	return filelock.ResolvePath(p)
 }

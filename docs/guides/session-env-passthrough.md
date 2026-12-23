@@ -43,6 +43,9 @@ nothing of its own to replace it with. A name that isn't set changes nothing.
 
 `niwa watch` launches its review sessions through the same code path, so a
 review gets the same pass-through, removal and reap key as a dispatched worker.
+A review also loses every variable whose name looks like a credential, other
+than the model's own; see
+[Secret-named variables](watch-reviews.md#secret-named-variables).
 
 ## What the load refuses
 
@@ -78,6 +81,8 @@ Values in `unset` never reach a command line; they're only removed.
 
 - [Ephemeral session instances](ephemeral-session-instances.md#the-reap-key-and-the-on-reap-command)
   for `NIWA_REAP_KEY` and the `[session.on_reap]` command, whose own `env` list
-  takes the same refusals.
+  takes the same refusals. A credential a removal command needs goes in that
+  table's `secrets` list instead, which takes only declared workspace secrets
+  and never rides a command line.
 - [Dispatch lineage](dispatch-lineage.md) for the `OTEL_RESOURCE_ATTRIBUTES`
   value that shares the settings `env` object.

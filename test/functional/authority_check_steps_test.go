@@ -43,6 +43,11 @@ func checkPlaceholders(s *testState, command string) (string, error) {
 		"{worktree}":       s.lastSessionWorktreePath,
 		"{workspace-root}": s.workspaceRoot,
 	}
+	// {session} is the retask worker's session id, in a scenario that
+	// dispatched one.
+	if s.retask != nil {
+		values["{session}"] = s.retask.sessionID
+	}
 	if strings.Contains(command, "{outside}") {
 		outside := filepath.Join(s.sandbox, "outside-every-workspace")
 		if err := os.MkdirAll(outside, 0o755); err != nil {
@@ -80,9 +85,19 @@ func iRunTheCheck(ctx context.Context, command string) (context.Context, error) 
 // instance directory's base name, which a scenario doesn't know.
 var checkSessionInstance = regexp.MustCompile(`("session": \{\s*"session_id": "[^"]*",\s*"instance": )"[^"]*"`)
 
+// checkSinceTime matches a since-when time (a grant entry's since, the
+// level's level_since), which is the dispatch's own launch time.
+var checkSinceTime = regexp.MustCompile(`("(?:level_)?since": )"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"`)
+
+// checkMachine matches the machine object, which holds the host's own
+// identity (or none, on a host that has none) and the instance's created
+// time.
+var checkMachine = regexp.MustCompile(`("machine": )\{[^}]*\}`)
+
 // theCheckDocumentIs compares the last check's stdout with want, every
-// dispatch id written as <dispatch-id> and the session's instance as
-// <instance>, after checking it exited 0.
+// dispatch id written as <dispatch-id>, the session's instance as
+// <instance>, every since-when time as <time> and the machine object as
+// <machine>, after checking it exited 0.
 func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 	s := getState(ctx)
 	if s == nil {
@@ -93,6 +108,8 @@ func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 	}
 	got := recordDispatchIDs.ReplaceAllString(s.stdout, `"${1}dispatch_id": "<dispatch-id>"`)
 	got = checkSessionInstance.ReplaceAllString(got, `${1}"<instance>"`)
+	got = checkSinceTime.ReplaceAllString(got, `${1}"<time>"`)
+	got = checkMachine.ReplaceAllString(got, `${1}"<machine>"`)
 	if strings.TrimSpace(got) != strings.TrimSpace(want.Content) {
 		return fmt.Errorf("check printed\n%s\nwant\n%s", got, want.Content)
 	}
@@ -194,5 +211,29 @@ func theDispatchInstancesRecordIsDeleted(ctx context.Context) (context.Context, 
 	if s.lastDispatchInstancePath == "" {
 		return ctx, fmt.Errorf("no dispatch instance recorded")
 	}
-	return ctx, os.Remove(filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json"))
+	paths, err := dispatchRecordPaths(s)
+	if err != nil {
+		return ctx, err
+	}
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
+// dispatchRecordPaths is the last dispatch's authority record as dispatch
+// writes it: the instance copy and the copy at the workspace root, which is
+// the one the gate and check decide from. A step that loses or spoils the
+// record does it to both, so the loss is one the gate sees.
+func dispatchRecordPaths(s *testState) ([]string, error) {
+	id, err := lastDispatchID(s)
+	if err != nil {
+		return nil, err
+	}
+	return []string{
+		filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json"),
+		filepath.Join(s.workspaceRoot, ".niwa-lineage-authority", id+".json"),
+	}, nil
 }

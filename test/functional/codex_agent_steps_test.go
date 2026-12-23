@@ -1598,10 +1598,13 @@ func theGapListDoesNotMention(ctx context.Context, phrase string) error {
 // --- a fake codex on PATH ----------------------------------------------
 
 // dispatchFakeCodexScript is a stand-in for the codex binary on the dispatch
-// path. It answers the two invocations niwa makes -- `exec` to launch a worker
-// and `resume` to step back into one -- and it writes the session record niwa's
-// capture reads, in the envelope a real one uses: one JSON object per line,
-// metadata first, the two fields under a payload key, nested under the date.
+// path. It answers the invocations niwa makes -- `exec` to launch a worker,
+// `resume` to step back into one, and, before a launch whose share caps its
+// tool servers, `-c <workdir grant> mcp list --json` to list the servers the
+// worker's own configuration enables (none here) -- and it writes the session
+// record niwa's capture reads, in the envelope a real one uses: one JSON object
+// per line, metadata first, the two fields under a payload key, nested under
+// the date.
 //
 // It also records its own argv, so a scenario can assert what niwa asked for
 // rather than only what came back. That is the half a fake is uniquely good
@@ -1609,6 +1612,10 @@ func theGapListDoesNotMention(ctx context.Context, phrase string) error {
 // that only checked the outcome would pass just as well if niwa stopped sending
 // them.
 const dispatchFakeCodexScript = `#!/bin/sh
+if [ "$1" = "-c" ] && [ "$3" = "mcp" ] && [ "$4" = "list" ] && [ "$5" = "--json" ]; then
+  echo '[]'
+  exit 0
+fi
 case "$1" in
   exec)
     printf '%s\n' "$*" > "$HOME/dispatch-codex-argv"
@@ -1693,8 +1700,17 @@ func theDispatchMappingRecordsAgent(ctx context.Context, sessionID, wantAgent st
 	return nil
 }
 
+// codexLaunchOptions is the recorded launch line up to the " -- " that ends
+// the options. The prompt after it carries niwa's authority block, whose
+// read-back line names `niwa authority check --json`, so a step about flags
+// reads the options only.
+func codexLaunchOptions(data []byte) string {
+	opts, _, _ := strings.Cut(string(data), " -- ")
+	return opts
+}
+
 // theCodexLaunchArgvContains asserts the launch niwa issued carried a given
-// fragment. The flags are a contract with the real binary -- one of them is the
+// fragment among its options. The flags are a contract with the real binary -- one of them is the
 // difference between starting at all and refusing, another is what decides
 // whether the worker can write -- so a scenario that only checked the outcome
 // would pass just as well if niwa stopped sending them.
@@ -1707,7 +1723,7 @@ func theCodexLaunchArgvContains(ctx context.Context, fragment string) error {
 	if err != nil {
 		return fmt.Errorf("reading the recorded launch argv: %w", err)
 	}
-	if !strings.Contains(string(data), fragment) {
+	if !strings.Contains(codexLaunchOptions(data), fragment) {
 		return fmt.Errorf("the launch argv does not contain %q:\n%s", fragment, string(data))
 	}
 	return nil
@@ -1724,7 +1740,7 @@ func theCodexLaunchArgvDoesNotContain(ctx context.Context, fragment string) erro
 	if err != nil {
 		return fmt.Errorf("reading the recorded launch argv: %w", err)
 	}
-	if strings.Contains(string(data), fragment) {
+	if strings.Contains(codexLaunchOptions(data), fragment) {
 		return fmt.Errorf("the launch argv contains %q, which it must not:\n%s", fragment, string(data))
 	}
 	return nil
@@ -1775,9 +1791,9 @@ func thePrintedResumeCommandGrantsTheInstance(ctx context.Context, handle string
 // --- live, codex-gated -------------------------------------------------
 
 // codexIsAvailable gates the live scenarios: `codex` on PATH and a login the
-// session can actually use. Either one missing leaves the scenario pending
-// rather than failed, so the @critical set stays offline and CI stays green
-// with neither present.
+// session can actually use. Either one missing skips the scenario with a
+// reason rather than failing it (the scenario is in the exemptions table), so
+// the @critical set stays offline and CI stays green with neither present.
 //
 // The login needs seeding because the sandbox redirects $HOME, and that
 // redirection is the point: niwa's trust entries have to land in a config the
@@ -1793,20 +1809,20 @@ func codexIsAvailable(ctx context.Context) (context.Context, error) {
 		return ctx, fmt.Errorf("no test state")
 	}
 	if _, err := exec.LookPath("codex"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("codex is not on PATH")
 	}
 
 	developerHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if developerHome == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return ctx, godog.ErrPending
+			return ctx, skipBecause("no home directory to find a Codex login in")
 		}
 		developerHome = filepath.Join(home, ".codex")
 	}
 	credential, err := os.ReadFile(filepath.Join(developerHome, codexCredentialName))
 	if err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("no Codex login to seed the sandbox with")
 	}
 
 	sandboxHome := filepath.Join(s.homeDir, ".codex")
@@ -1847,12 +1863,12 @@ func theCodexSandboxCanRunHere(ctx context.Context) (context.Context, error) {
 		return ctx, nil
 	}
 	if _, err := exec.LookPath("unshare"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("unshare is not on PATH")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err := exec.CommandContext(probeCtx, "unshare", "--user", "--map-root-user", "true").Run(); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("unprivileged user namespaces are unavailable here")
 	}
 	return ctx, nil
 }
@@ -1939,11 +1955,9 @@ func theCodexDefaultModelIsAvailable(ctx context.Context) (context.Context, erro
 	if missing == "" {
 		return ctx, nil
 	}
-	// godog prints a skipped step without its error, so the reason is
-	// printed here.
-	reason := fmt.Sprintf("the Codex default model %q is not available to this login", missing)
-	fmt.Fprintf(os.Stderr, "skipping the scenario: %s\n", reason)
-	return ctx, fmt.Errorf("%s: %w", reason, godog.ErrSkip)
+	// The reason stays fixed: the model name is the probe's output, and the
+	// exemption record prints the reason.
+	return ctx, skipBecause("the Codex default model is not available to this login")
 }
 
 func iRunCodexExecFrom(ctx context.Context, loc string, prompt *godog.DocString) (context.Context, error) {
@@ -2075,7 +2089,7 @@ const codexPromptInputHomeDir = ".codex-prompt-input"
 // signed in is exactly where this check is worth having.
 func theCodexBinaryIsOnPath(ctx context.Context) (context.Context, error) {
 	if _, err := exec.LookPath("codex"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("codex is not on PATH")
 	}
 	return ctx, nil
 }
@@ -2097,10 +2111,7 @@ func theCodexBinaryOnPathCanRenderPromptInput(ctx context.Context) (context.Cont
 	if runningInCI() {
 		return ctx, fmt.Errorf("%s, which this scenario needs", reason)
 	}
-	// godog prints a skipped step without its error, so the reason is
-	// printed here.
-	fmt.Fprintf(os.Stderr, "skipping the scenario: %s\n", reason)
-	return ctx, fmt.Errorf("%s: %w", reason, godog.ErrSkip)
+	return ctx, skipBecause("the codex on PATH has no `debug prompt-input` subcommand")
 }
 
 // codexPostureFloor is the oldest Codex the resume-posture scenario has been
@@ -2115,23 +2126,55 @@ var codexPostureFloor = [3]int{0, 147, 0}
 // What is under test is niwa's grant, not the host's Codex version, so a stale
 // host binary is a reason to skip with a stated reason rather than to fail.
 func theCodexBinaryOnPathIsRecentEnough(ctx context.Context) (context.Context, error) {
-	out, err := exec.Command("codex", "--version").Output()
+	v, err := codexVersionOnPath()
 	if err != nil {
-		return ctx, fmt.Errorf("reading the Codex version: %w", err)
-	}
-	var v [3]int
-	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); err != nil {
-		return ctx, fmt.Errorf("reading the Codex version from %q: %w", strings.TrimSpace(string(out)), err)
+		return ctx, err
 	}
 	if !versionBefore(v, codexPostureFloor) {
 		return ctx, nil
 	}
-	// godog prints a skipped step without its error, so the reason is
-	// printed here.
-	reason := fmt.Sprintf("codex-cli %d.%d.%d on PATH is older than %d.%d.%d, the oldest this scenario was measured against",
-		v[0], v[1], v[2], codexPostureFloor[0], codexPostureFloor[1], codexPostureFloor[2])
-	fmt.Fprintf(os.Stderr, "skipping the scenario: %s\n", reason)
-	return ctx, fmt.Errorf("%s: %w", reason, godog.ErrSkip)
+	// The reason stays fixed: the host's version is the probe's output, and
+	// the exemption record prints the reason.
+	return ctx, skipBecause("the codex on PATH is older than the oldest release this scenario was measured against")
+}
+
+// codexVersionOnPath reads major.minor.patch from `codex --version`.
+func codexVersionOnPath() ([3]int, error) {
+	var v [3]int
+	out, err := exec.Command("codex", "--version").Output()
+	if err != nil {
+		return v, fmt.Errorf("reading the Codex version: %w", err)
+	}
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); err != nil {
+		return v, fmt.Errorf("reading the Codex version from %q: %w", strings.TrimSpace(string(out)), err)
+	}
+	return v, nil
+}
+
+// codexRestoresResumePosture is the oldest Codex measured restoring a resumed
+// session's recorded sandbox policy rather than re-deriving it from trust.
+// codex-cli 0.149.0 re-derived it, so a resume without the grant came up
+// read-only; 0.177.3 restores it, so the same resume comes back with the
+// launch turn's posture and the grant changes nothing. Releases in between
+// were not measured: one that already restores fails the scenario with both
+// versions named, and this constant moves down to it.
+var codexRestoresResumePosture = [3]int{0, 177, 3}
+
+// plainResumePostureCell is the table cell that stands for what a resume
+// without the grant records on the Codex on PATH. It resolves to one exact
+// policy per release, never a choice, so the turn still fails on anything the
+// release does not do.
+const plainResumePostureCell = "<plain resume on this release>"
+
+// resolvePostureCell turns a table cell into the one sandbox policy it expects.
+func resolvePostureCell(cell string, codex [3]int, launch string) string {
+	if cell != plainResumePostureCell {
+		return cell
+	}
+	if versionBefore(codex, codexRestoresResumePosture) {
+		return "read-only"
+	}
+	return launch
 }
 
 // versionBefore reports whether major.minor.patch a sorts before b.
@@ -2219,10 +2262,21 @@ func parseCodexPromptInputSkills(raw []byte) ([]codexPromptInputSkill, error) {
 		return nil, fmt.Errorf("the rendered prompt input carries no skills block, so what the session resolved is not decidable from it")
 	}
 
+	// codex-cli 0.177 shortens each skill's file to a path under a root key
+	// (`r0/demo/skills/greet/SKILL.md`) and lists the keys once, in a
+	// "Skill roots" table of lines like "- `r0` = `/abs/dir`". Earlier
+	// releases print the absolute path on the skill line itself. Both are read
+	// here, so a short path is expanded to the absolute one it stands for
+	// before anything compares it with a location.
+	roots := map[string]string{}
 	var skills []codexPromptInputSkill
 	for _, line := range strings.Split(block, "\n") {
 		entry, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
 		if !ok {
+			continue
+		}
+		if key, dir, ok := parseCodexSkillRoot(entry); ok {
+			roots[key] = dir
 			continue
 		}
 		name, rest, ok := strings.Cut(entry, ": ")
@@ -2235,10 +2289,48 @@ func parseCodexPromptInputSkills(raw []byte) ([]codexPromptInputSkill, error) {
 		}
 		skills = append(skills, skill)
 	}
+	for i, sk := range skills {
+		key, rel, ok := strings.Cut(sk.File, "/")
+		if !ok {
+			continue
+		}
+		if dir, ok := roots[key]; ok {
+			skills[i].File = filepath.Join(dir, filepath.FromSlash(rel))
+		}
+	}
 	if len(skills) == 0 {
 		return nil, fmt.Errorf("the skills block listed no skills at all, so an absence in it would prove nothing:\n%s", block)
 	}
 	return skills, nil
+}
+
+// parseCodexSkillRoot reads one entry of the "Skill roots" table, "`r0` =
+// `/abs/dir`" once its leading "- " is gone, and reports the key and the
+// directory. Any other entry, a skill line included, is not a root.
+func parseCodexSkillRoot(entry string) (key, dir string, ok bool) {
+	left, right, found := strings.Cut(entry, " = ")
+	if !found {
+		return "", "", false
+	}
+	key, ok = unquoteBackticks(left)
+	if !ok || key == "" || strings.Contains(key, "/") {
+		return "", "", false
+	}
+	dir, ok = unquoteBackticks(right)
+	if !ok || !filepath.IsAbs(dir) {
+		return "", "", false
+	}
+	return key, dir, true
+}
+
+// unquoteBackticks strips one pair of surrounding backticks, and reports
+// whether the value had them.
+func unquoteBackticks(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if len(v) < 2 || !strings.HasPrefix(v, "`") || !strings.HasSuffix(v, "`") {
+		return "", false
+	}
+	return v[1 : len(v)-1], true
 }
 
 // codexResolvedSkillNames renders the recorded list for an error message.
@@ -2468,10 +2560,26 @@ func theDispatchedSessionRecordedPostures(ctx context.Context, want *godog.Table
 	if len(got) != len(wanted) {
 		return ctx, fmt.Errorf("the session recorded %d turn(s) %v, want %d %v", len(got), got, len(wanted), wanted)
 	}
-	for i := range wanted {
-		if got[i] != wanted[i] {
-			return ctx, fmt.Errorf("turn %d recorded sandbox %q, want %q (all turns: %v)", i+1, got[i], wanted[i], got)
+	var codex [3]int
+	for _, cell := range wanted {
+		if cell == plainResumePostureCell {
+			var err error
+			if codex, err = codexVersionOnPath(); err != nil {
+				return ctx, err
+			}
+			break
 		}
+	}
+	for i := range wanted {
+		want := resolvePostureCell(wanted[i], codex, got[0])
+		if got[i] == want {
+			continue
+		}
+		if want != wanted[i] {
+			return ctx, fmt.Errorf("turn %d recorded sandbox %q, want %q, which is what %s means on codex-cli %d.%d.%d (all turns: %v)",
+				i+1, got[i], want, wanted[i], codex[0], codex[1], codex[2], got)
+		}
+		return ctx, fmt.Errorf("turn %d recorded sandbox %q, want %q (all turns: %v)", i+1, got[i], want, got)
 	}
 	return ctx, nil
 }

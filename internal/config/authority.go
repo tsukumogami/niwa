@@ -2,11 +2,15 @@ package config
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
 // AuthorityConfig is the base workspace config's [authority] table: the
@@ -21,8 +25,12 @@ import (
 type AuthorityConfig struct {
 	Level   any `toml:"level"`
 	Ceiling any `toml:"ceiling"`
-	// Roles is [authority.roles]: each role a table with an authorities list.
+	// Roles is [authority.roles]: each role a table with an authorities list
+	// and an optional reason.
 	Roles any `toml:"roles"`
+	// Root is [authority.root]: the root share a session with no parent
+	// session starts with, an optional level and grant list.
+	Root any `toml:"root"`
 	// UnknownKeys are the keys under [authority] Parse didn't recognize,
 	// relative to the table. They are invalid values, not the generic
 	// "unknown config field" warning, because a misspelt narrowing key would
@@ -32,7 +40,7 @@ type AuthorityConfig struct {
 
 // RawLayer returns the base layer for authority.ValidateConfig.
 func (a AuthorityConfig) RawLayer() authority.RawLayer {
-	return authority.RawLayer{Level: a.Level, Ceiling: a.Ceiling, Roles: a.Roles, UnknownKeys: a.UnknownKeys}
+	return authority.RawLayer{Level: a.Level, Ceiling: a.Ceiling, Roles: a.Roles, Root: a.Root, UnknownKeys: a.UnknownKeys}
 }
 
 // OverlayAuthorityConfig is an overlay's [authority] table. An overlay can
@@ -41,21 +49,20 @@ func (a AuthorityConfig) RawLayer() authority.RawLayer {
 type OverlayAuthorityConfig struct {
 	Level   any `toml:"level"`
 	Ceiling any `toml:"ceiling"`
-	// Roles is a tombstone. An overlay can't declare or change a role; the
-	// table is decoded only so every command that loads the overlay warns it
-	// has no effect.
+	// Roles is [authority.roles]: roles the overlay adds. A name the base
+	// config declares is ignored whole, and each command entry must equal a
+	// base role_liftable line (authority.FilterRoles).
 	Roles       any      `toml:"roles"`
 	UnknownKeys []string `toml:"-"`
 }
 
 // AuthorityRawLayer returns the overlay layer for authority.ValidateConfig.
-// A nil overlay is an empty layer. Roles are left out: they never take
-// effect from an overlay.
+// A nil overlay is an empty layer.
 func (o *WorkspaceOverlay) AuthorityRawLayer() authority.RawLayer {
 	if o == nil {
 		return authority.RawLayer{}
 	}
-	return authority.RawLayer{Level: o.Authority.Level, Ceiling: o.Authority.Ceiling, UnknownKeys: o.Authority.UnknownKeys}
+	return authority.RawLayer{Level: o.Authority.Level, Ceiling: o.Authority.Ceiling, Roles: o.Authority.Roles, UnknownKeys: o.Authority.UnknownKeys}
 }
 
 // AuthorityRawLayer returns the machine layer ([global] authority_level and
@@ -96,16 +103,59 @@ func (g *GlobalConfig) AuthorityCeiling() (*[]authority.Authority, error) {
 	return p.MachineCeiling, nil
 }
 
-// overlayRolesTombstone is the warning for an overlay [authority.roles] table.
-const overlayRolesTombstone = "workspace overlay sets [authority.roles], which has no effect: " +
-	"roles are declared in the base workspace config only, and an overlay can only narrow the level and ceiling"
+// defaultApplyPipeline names the niwa commands known to reach the apply
+// pipeline. The commands carrying the cli's pipeline annotation are added to
+// it (SetApplyPipelineCommands), so a loader outside the cli still refuses
+// these. The cli asserts this list names every annotated command.
+var defaultApplyPipeline = []string{"apply", "create", "init", "reset", "dispatch", "watch", "from-hook", "resume", "make", "retry"}
+
+// DefaultApplyPipelineCommands returns a copy of the built-in list.
+func DefaultApplyPipelineCommands() []string {
+	return append([]string{}, defaultApplyPipeline...)
+}
+
+var (
+	applyPipelineMu     sync.Mutex
+	applyPipelineSource func() []string
+)
+
+// SetApplyPipelineCommands registers the function that names the niwa
+// commands whose run reaches the apply pipeline: the cli walks its command
+// tree for the pipeline annotation. It is called when roles are filtered,
+// not when it is registered, so the tree is complete by then.
+func SetApplyPipelineCommands(f func() []string) {
+	applyPipelineMu.Lock()
+	defer applyPipelineMu.Unlock()
+	applyPipelineSource = f
+}
+
+// applyPipelineCommands is the default list and the registered commands.
+func applyPipelineCommands() []string {
+	applyPipelineMu.Lock()
+	f := applyPipelineSource
+	applyPipelineMu.Unlock()
+	out := append([]string{}, defaultApplyPipeline...)
+	if f != nil {
+		for _, name := range f() {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
 
 // AuthorityPolicy builds the authority policy from the three layers: the base
 // workspace config, the overlay (nil when there is none) and the machine
 // config (nil when there is none). It returns the policy, the warnings to
 // print (names this niwa doesn't know, dropped; an overlay or machine ceiling
-// naming an authority the base ceiling lacks; an overlay roles table), and an
+// naming an authority the base ceiling lacks; each role diagnostic), and an
 // *authority.ConfigError when any value is invalid.
+//
+// Role entries are filtered against the gate policy the same layers declare
+// (authority.FilterRoles), so every consumer of the policy sees only the
+// entries that survive. When the gate policy itself is invalid, no role
+// entry is kept: the gate refuses every call on that error anyway.
 func AuthorityPolicy(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *GlobalConfig) (authority.Policy, []string, error) {
 	var base authority.RawLayer
 	if cfg != nil {
@@ -113,16 +163,95 @@ func AuthorityPolicy(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *Gl
 	}
 	p, warnings, err := authority.ValidateConfig(base, overlay.AuthorityRawLayer(), global.AuthorityRawLayer())
 	warnings = append(warnings, authority.CeilingWarnings(p)...)
-	if overlay != nil && overlay.Authority.Roles != nil {
-		warnings = append(warnings, overlayRolesTombstone)
+	filterRoleCommands(&p, cfg, overlay, global)
+	if global != nil {
+		// The machine's [[instance_roles]] entries, read against the roles
+		// the workspace layers declare. They give the session bound at an
+		// instance root role commands only, never authorities.
+		authority.ResolveInstanceRoles(&p, global.InstanceRoles)
 	}
+	for _, d := range p.RoleDiagnostics {
+		warnings = append(warnings, d.String())
+	}
+	p.MCPServers = declaredMCPServerNames(cfg, overlay)
 	return p, warnings, err
+}
+
+// filterRoleCommands runs authority.FilterRoles with the gate policy the
+// layers declare.
+func filterRoleCommands(p *authority.Policy, cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *GlobalConfig) {
+	gp, _, gerr := GatePolicy(cfg, overlay, global)
+	if gerr != nil {
+		for name, r := range p.ResolvedRoles {
+			r.Commands, r.Writes, r.GlobWrites = nil, nil, nil
+			p.ResolvedRoles[name] = r
+		}
+		return
+	}
+	var liftable [][]string
+	for _, line := range gp.RoleLiftable {
+		if words := strings.Fields(line); len(words) > 0 {
+			liftable = append(liftable, words)
+		}
+	}
+	authority.FilterRoles(p, authority.RoleFilter{
+		Cover:           func(words []string) authority.RoleCoverage { return roleCoverage(gp, words) },
+		ApplyPipeline:   applyPipelineCommands(),
+		Liftable:        liftable,
+		OverlayLiftable: gp.OverlayRoleLiftable,
+	})
+}
+
+// roleCoverage runs the gate's command rules on a role entry as a literal
+// command.
+func roleCoverage(gp gate.Policy, words []string) authority.RoleCoverage {
+	var c authority.RoleCoverage
+	for _, m := range gp.MatchCommand(shellops.Command{Argv: words}) {
+		switch m.Decision {
+		case gate.Deny:
+			if c.Deny == "" {
+				c.Deny = m.Rule
+			}
+		case gate.Ask:
+			c.Ask = true
+		default:
+			if c.Authority == "" {
+				c.Authority = m.Rule
+			}
+		}
+	}
+	return c
+}
+
+// declaredMCPServerNames lists the tool servers the base config and the
+// overlay declare under [mcp.servers], in name order: the servers a dispatch
+// with no dispatcher holds. A name outside the launch approval's pattern is
+// left out: no launch can approve it, and a record must not carry it.
+func declaredMCPServerNames(cfg *WorkspaceConfig, overlay *WorkspaceOverlay) []string {
+	seen := map[string]bool{}
+	var names []string
+	add := func(servers map[string]MCPServerConfig) {
+		for name := range servers {
+			if authority.ValidMCPServerName(name) && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	if cfg != nil {
+		add(cfg.MCP.Servers)
+	}
+	if overlay != nil {
+		add(overlay.MCP.Servers)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // AuthorityWarnings returns every authority problem in the three layers as
 // warning lines, for loaders that warn and carry on (niwa apply): each
-// invalid value, then the warnings AuthorityPolicy returns. The overlay roles
-// tombstone is reported here only, never by TombstoneWarnings.
+// invalid value, then the warnings AuthorityPolicy returns, the role
+// diagnostics among them.
 //
 // The apply pipeline calls it, so every loader that provisions through that
 // pipeline (apply, create, and the provisioning a dispatch runs) prints these
@@ -143,17 +272,19 @@ func AuthorityWarnings(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *
 }
 
 // splitAuthorityKeys separates the undecoded keys under table (a one-element
-// prefix such as "authority") from the rest. Keys under table.roles are
-// dropped from both: a role table is decoded untyped, so its inner keys always
-// look undecoded, and authority.ValidateConfig checks them itself.
-func splitAuthorityKeys(keys []toml.Key, table string) (unknown []string, rest []toml.Key) {
+// prefix such as "authority") from the rest. Keys under table.roles, and
+// under each of the untyped subtables named, are dropped from both: those
+// tables are decoded untyped, so their inner keys always look undecoded, and
+// authority.ValidateConfig checks them itself. Only the base config names
+// "root"; an overlay's [authority.root] stays an unknown key.
+func splitAuthorityKeys(keys []toml.Key, table string, untyped ...string) (unknown []string, rest []toml.Key) {
 	seen := map[string]bool{}
 	for _, k := range keys {
 		if len(k) == 0 || k[0] != table {
 			rest = append(rest, k)
 			continue
 		}
-		if len(k) < 2 || k[1] == "roles" {
+		if len(k) < 2 || k[1] == "roles" || slices.Contains(untyped, k[1]) {
 			continue
 		}
 		name := strings.Join(k[1:], ".")

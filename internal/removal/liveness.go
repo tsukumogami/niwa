@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,6 +38,10 @@ type LivenessEnv struct {
 	IdleGrace time.Duration
 	// Now is the time the reading is as of.
 	Now time.Time
+	// GroupIsPrivate reports whether a group-writable jobs root's group is
+	// one no account but the person's own can use; nil reads this host's
+	// account files (GroupIsPrivate), the rule the vet before claude rm uses.
+	GroupIsPrivate func(gid uint32) (bool, error)
 }
 
 // LivenessUnit is the session a reading is about and the instance it ran in.
@@ -111,8 +116,10 @@ func ReadLiveness(_ context.Context, env LivenessEnv, u LivenessUnit, procs *Lis
 	switch verdict {
 	case SessionGone:
 		r.Liveness = LivenessGone
-		if _, recorded := InstanceHasRecordedSession(env.Home, env.LookupEnv, env.IdleGrace, u.InstancePath, env.Now); recorded || InstanceHasLiveJob(env.JobsDir, u.InstancePath) {
-			r.Liveness, r.Reason = LivenessLive, "a worker is still rooted in the instance"
+		if InstanceHasLiveJob(env.JobsDir, u.InstancePath) {
+			r.Liveness, r.Reason = LivenessLive, RootedReason("")
+		} else if why, recorded := InstanceHasRecordedSession(env.Home, env.LookupEnv, env.IdleGrace, u.InstancePath, env.Now); recorded {
+			r.Liveness, r.Reason = LivenessLive, RootedReason(why)
 		}
 	case SessionLive:
 		r.Liveness = LivenessLive
@@ -125,20 +132,33 @@ func ReadLiveness(_ context.Context, env LivenessEnv, u LivenessUnit, procs *Lis
 	return r
 }
 
+// RootedReason is the reason a unit is kept live because a worker may be
+// rooted in its instance: the records guard's own reason when it gave one --
+// an agent's store niwa can't find, or an agent whose records can't say a
+// session is over -- and the plain rooted worker otherwise. Without it, a
+// unit kept on a store niwa can't read would claim a worker it never saw.
+func RootedReason(guardReason string) string {
+	if guardReason != "" {
+		return guardReason
+	}
+	return "a worker is still rooted in the instance"
+}
+
 // readTree reads an instance's tree from one listing. The removal rule's
 // liveness check words its keeping checks through this too, so a tree the
 // watcher calls busy and a unit the reap keeps for a live process carry the
 // same evidence.
 func readTree(procs *Listing, instancePath string) (Tree, []Check) {
 	if procs == nil {
-		return TreeUnreadable, []Check{{Evidence: "no process listing was taken"}}
+		return TreeUnreadable, []Check{{Class: KeepCouldNotCheck, Evidence: "no process listing was taken"}}
 	}
 	if procs.Err != nil {
-		return TreeUnreadable, []Check{{Evidence: "the process listing failed: " + procs.Err.Error()}}
+		return TreeUnreadable, []Check{{Class: KeepCouldNotCheck, Evidence: "the process listing failed: " + procs.Err.Error()}}
 	}
 	var busy []Check
 	for _, pr := range procs.CwdWithin(instancePath) {
 		busy = append(busy, Check{
+			Class:    KeepHeld,
 			Paths:    []string{relOrSelf(instancePath, pr.Cwd)},
 			Evidence: fmt.Sprintf("a live process has its working directory in the instance: pid %d in %s", pr.PID, relOrSelf(instancePath, pr.Cwd)),
 		})
@@ -190,11 +210,11 @@ func SessionState(env LivenessEnv, recorded, sessionID, instancePath string) (Se
 	switch spec.Records.Liveness {
 	case agentplan.LivenessRecordPresence:
 		// The record is removed when the session is deleted, so its presence
-		// is the answer and nothing else has to be read.
-		if SessionListed(env.JobsDir, sessionID) {
-			return SessionLive, ""
-		}
-		return SessionGone, ""
+		// is the answer and nothing else has to be read. Only a missing entry
+		// under a root niwa trusts is gone: an entry that can't be read, or a
+		// root that is missing or can't be trusted, says nothing about this
+		// session (#1409).
+		return presenceVerdict(env, spec.Records, ag, sessionID)
 
 	case agentplan.LivenessRecordActivity:
 		// The record outlives the session, so presence says nothing. What
@@ -225,11 +245,88 @@ func SessionState(env LivenessEnv, recorded, sessionID, instancePath string) (Se
 	}
 }
 
+// presenceVerdict reads a session of an agent whose records go with the
+// session, under jobstate.CheckPresence's rules. The reason for an unreadable
+// answer names what failed: the entry and why, or the root, what is wrong with
+// it and the way out, which is to fix the root or the variable that moves it,
+// or to destroy an instance the person knows is finished. Every root fault
+// gives what is wrong and the path first (a mode fault's path inside its
+// chmod), then the way out, and what explains it last, so the kept line,
+// which cuts a reason at 200 characters, keeps the fault, the path and the
+// way out (rootFaultReason). An entry's reason ends with the jobs root.
+func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent.Agent, sessionID string) (SessionVerdict, string) {
+	destroy := "run niwa destroy <name> if the instance is finished"
+	setVar := ""
+	if records.HomeEnv != "" {
+		setVar = "set " + records.HomeEnv + " to the directory Claude Code uses"
+	}
+	wayOut := destroy
+	if setVar != "" {
+		wayOut = "fix it or " + setVar + ", or " + destroy
+	}
+	if env.JobsDir == "" {
+		why := "the home directory can't be resolved"
+		if env.LookupEnv != nil && HomeOverrideRefused(records, env.LookupEnv) {
+			why = records.HomeEnv + " is set to a path that isn't absolute"
+		}
+		return SessionUnreadable, fmt.Sprintf("niwa can't find Claude Code's jobs directory (%s), so it can't tell whether the %s session was deleted; %s", why, ag, wayOut)
+	}
+	groupPrivate := env.GroupIsPrivate
+	if groupPrivate == nil {
+		groupPrivate = GroupIsPrivate
+	}
+	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, currentUID(), groupPrivate, ClosedOnTheWay(env.Home, groupPrivate))
+	switch p {
+	case jobstate.PresencePresent:
+		return SessionLive, ""
+	case jobstate.PresenceAbsent:
+		return SessionGone, ""
+	}
+	var root *jobstate.RootError
+	if errors.As(err, &root) {
+		return SessionUnreadable, rootFaultReason(root, destroy, records.HomeEnv, ag)
+	}
+	why := "it can't be read"
+	if err != nil {
+		// Named from the jobs root, which goes last, so a reason cut short
+		// still says what is wrong with the entry.
+		why = strings.ReplaceAll(err.Error(), env.JobsDir+string(filepath.Separator), "")
+		if strings.HasPrefix(why, "job directory ") {
+			why = "the " + why
+		}
+	}
+	return SessionUnreadable, fmt.Sprintf("the %s session's job record exists and can't be read (%s), so niwa can't tell whether the session was deleted; it is under %s", ag, why, env.JobsDir)
+}
+
+// rootFaultReason is the reason for a jobs root niwa won't trust. The way out
+// comes straight after the fault, with the path; the explanation goes last,
+// where a cut costs least. The kept line cuts a reason at 200 characters, and
+// the way out is kept short (the variable is named, not explained) so that
+// under a jobs directory of normal length it survives the cut whole.
+func rootFaultReason(root *jobstate.RootError, destroy, homeEnv string, ag agent.Agent) string {
+	alt := destroy
+	if homeEnv != "" {
+		alt = "set " + homeEnv + ", or " + destroy
+	}
+	if root.Fix != "" {
+		// A mode fault names its fix ready to copy, path included.
+		reason := fmt.Sprintf("Claude Code's jobs directory %s; fix it with %s %s, %s; niwa can't tell whether the %s session was deleted", root.Why, root.Fix, root.Dir, alt, ag)
+		if root.Detail != "" {
+			reason += " (" + root.Detail + ")"
+		}
+		return reason
+	}
+	// Any other fault has no one command that clears it, so the path goes
+	// first, with the fault.
+	return fmt.Sprintf("Claude Code's jobs directory %s %s; fix it, %s; niwa can't tell whether the %s session was deleted", root.Dir, root.Why, alt, ag)
+}
+
 // SessionListed reports whether the session identified by sessionID still
-// exists as a Claude Code background session. This is the reaper's liveness
-// rule for an agent whose records are removed with the session: a session is
-// live exactly while its job ENTRY at <jobsDir>/<session-id>/state.json is
-// present, and dead only once that entry is gone.
+// exists as a Claude Code background session: a session is live exactly while
+// its job ENTRY at <jobsDir>/<session-id>/state.json is present and decodes.
+// It is the lenient read for callers that only want a yes; a caller deciding a
+// removal uses SessionState, whose presence read tells a deleted session from
+// an entry or a jobs root it can't trust (#1409).
 //
 // Entry-present is a faithful proxy for "the session still exists in the Agent
 // View" -- it covers both a running session and an idle-but-resumable one (it
@@ -269,7 +366,8 @@ func SessionListed(jobsDir, sessionID string) bool {
 // still be alive (a long-lived worker, or one whose mapping is absent). A
 // dispatched worker launches with its instance as its working directory, so
 // its job-state cwd records exactly that path; this scans every job entry and
-// returns true when any job's cwd equals instancePath or is nested under it.
+// returns true when any job's cwd equals instancePath or is nested under it,
+// both canonical, so a cwd recorded under another spelling still counts.
 //
 // An empty jobsDir (HOME unresolved) or an unreadable jobs tree yields false:
 // with no evidence of a live job the guard does not spare, so the caller falls
@@ -279,7 +377,7 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 	if jobsDir == "" || instancePath == "" {
 		return false
 	}
-	instance := filepath.Clean(instancePath)
+	instance := NormalizePath(instancePath)
 
 	entries, err := os.ReadDir(jobsDir)
 	if err != nil {
@@ -293,7 +391,58 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 		if !ok || js.Cwd == "" {
 			continue
 		}
-		if PathWithin(filepath.Clean(js.Cwd), instance) {
+		if PathWithin(NormalizePath(js.Cwd), instance) {
+			return true
+		}
+	}
+	return false
+}
+
+// InstanceHasJobBesides reports whether a Claude Code job rooted inside
+// instancePath belongs to a session other than the stopped ones named, and
+// gives the reason when one does. It is InstanceHasLiveJob for a unit whose
+// own stopped sessions keep their job entries: their jobs are expected, and
+// any other job there is a worker still rooted in the instance. A job entry
+// that records no session id is matched to a named session by its
+// directory's name, the leading slice of the id Claude Code names it by.
+//
+// An empty jobsDir or instancePath, or a jobs tree that can't be read, finds
+// none, as InstanceHasLiveJob does; the caller has read each named session's
+// own entry already.
+func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool {
+	if jobsDir == "" || instancePath == "" {
+		return false
+	}
+	instance := NormalizePath(instancePath)
+	entries, err := os.ReadDir(jobsDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		js, ok := jobstate.Decode(filepath.Join(jobsDir, e.Name(), "state.json"))
+		if !ok || js.Cwd == "" || !PathWithin(NormalizePath(js.Cwd), instance) {
+			continue
+		}
+		if !jobOfAny(e.Name(), js.SessionID, stopped) {
+			return true
+		}
+	}
+	return false
+}
+
+// jobOfAny reports whether the job entry in directory dir, recording
+// session id recorded (possibly empty), is the job of one of ids.
+func jobOfAny(dir, recorded string, ids []string) bool {
+	for _, id := range ids {
+		switch {
+		case recorded != "":
+			if recorded == id {
+				return true
+			}
+		case dir != "" && strings.HasPrefix(id, dir):
 			return true
 		}
 	}
@@ -306,10 +455,21 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 // one listing a pass through it.
 func NewProcessEnv(pathEnv, root string) *Env {
 	canonRoot := canonical(root)
-	dirs := filterPATH(pathEnv, canonRoot)
 	return &Env{
 		Root: canonRoot,
-		PATH: strings.Join(dirs, string(os.PathListSeparator)),
-		Lsof: lookIn(dirs, "lsof", canonRoot),
+		PATH: FilteredPATH(pathEnv, root),
+		Lsof: lookIn(filterPATH(pathEnv, canonRoot), "lsof", canonRoot),
 	}
+}
+
+// FilteredPATH is pathEnv as the removal pass searches it for root: every
+// entry filterPATH keeps, against root canonicalized as NewProcessEnv does,
+// joined with the list separator. It is empty when no entry survives.
+//
+// The workspace's configured commands ([session.on_reap] and
+// [session.before_remove]) take their PATH from here too, so a program the
+// pass wouldn't start can't stand in for one a command names, and a later
+// change to the filter reaches both.
+func FilteredPATH(pathEnv, root string) string {
+	return strings.Join(filterPATH(pathEnv, canonical(root)), string(os.PathListSeparator))
 }

@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -198,7 +202,21 @@ func runFromHookCreate(cmd *cobra.Command, payload hookPayload) error {
 	// route into reconcileFailedHookCreate and destroy a worktree whose only
 	// fault is a failing setup script.
 	var setup workspace.SetupResult
-	if _, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, cmd.ErrOrStderr()); err != nil {
+	// The boundary: what the worktree holds once niwa has installed into it
+	// and before the first workspace hook script runs. A rollback compares
+	// the worktree with it to find what a failing script wrote.
+	var boundary *worktree.WorktreeFingerprint
+	recordBoundary := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), worktreeVerdictDeadline)
+		defer cancel()
+		fp, err := fingerprintWorktree(ctx, worktreePath, worktree.StdGitInvoker{})
+		if err != nil {
+			return err
+		}
+		boundary = &fp
+		return nil
+	}
+	if _, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, recordBoundary, cmd.ErrOrStderr()); err != nil {
 		// Reconcile rather than strand (design Decision 8). CreateSession is
 		// already atomic — every failure after `git worktree add` cleans up after
 		// itself — but content install is not, so without this the tool call fails
@@ -211,7 +229,7 @@ func runFromHookCreate(cmd *cobra.Command, payload hookPayload) error {
 		// tells. A human is standing at the terminal, the worktree is a real place
 		// they asked for, and re-syncing it is a genuine repair. An agent never
 		// enters the directory on this path and will not come back to it.
-		return reconcileFailedHookCreate(cmd.ErrOrStderr(), instanceRoot, sessionID, err)
+		return reconcileFailedHookCreate(cmd.ErrOrStderr(), instanceRoot, sessionID, err, boundary)
 	}
 
 	// A setup failure is reported and the worktree is kept. The agent lands in
@@ -227,41 +245,91 @@ func runFromHookCreate(cmd *cobra.Command, payload hookPayload) error {
 	return nil
 }
 
+// fingerprintWorktree is worktree.FingerprintWorktree, a variable so a test
+// can make the boundary or rollback fingerprint fail.
+var fingerprintWorktree = worktree.FingerprintWorktree
+
 // reconcileFailedHookCreate undoes a partially-created delegated worktree after
 // the create path failed past `git worktree add`, and returns the error the
-// hook exits with.
+// hook exits with. It removes the worktree only when nothing but niwa has
+// written there, and keeps it, with the reason on stderr and in the error,
+// otherwise.
 //
-// It runs the SAME guarded teardown the WorktreeRemove path runs —
-// DestroySession with force=false — so the feature has one reconciliation
-// mechanism rather than two. In the normal case that is a full rollback: the
-// record moves to a terminal state, the worktree is removed, and the session
-// branch is deleted (it was created at HEAD with no commits, so the guarded
-// delete succeeds).
+// boundary is what the worktree held once niwa had installed into it, before
+// the first workspace hook script ran; nil when the failure came before that
+// point (in niwa's own install, or in the callback that takes the boundary).
+// The rollback fingerprints the worktree first, and then:
 //
-// The dirty guard stays armed even though a failed create is almost never
-// dirty. Every file niwa writes into a worktree is git-excluded, and the agent
-// never enters the directory on this path, so the one way real work can be
-// present is a workspace-authored worktree apply script that touched tracked
-// files before a later step failed. That is exactly the case Decision 3 says to
-// retain, so it is retained and logged rather than forced.
+//   - With a boundary, any difference is something a hook script wrote,
+//     deleted or edited, and the worktree is kept whatever ignored_files
+//     says, with a "setup output" kept line naming the first path.
+//   - Otherwise, or when nothing differs, the removal rule judges the
+//     worktree (worktreeVerdict) with a baseline: the boundary's files, or,
+//     with no boundary, the rollback-time fingerprint, since no script ran
+//     and only niwa has written there. A keep stays on disk.
+//   - A fingerprint that can't be taken keeps the worktree too: without it
+//     nothing shows the worktree holds only niwa's files.
 //
-// The returned error always names the original cause; the reconciliation
-// outcome is appended so the developer reading the failed tool call knows
-// whether anything was left behind.
-func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string, cause error) error {
+// A worktree the rule lets go is removed through the swept remover with
+// DestroySessionProving, so its `git status` guard still keeps a niwa file
+// git doesn't ignore yet (a failure before niwa recorded its git excludes),
+// and the session branch goes only on worktreeBranchProver's proof.
+//
+// The returned error always names the original cause; the outcome is
+// appended as "(the worktree was kept: <reason>)" or "(the partially created
+// worktree was rolled back)" so the developer reading the failed tool call
+// knows whether anything was left behind.
+func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string, cause error, boundary *worktree.WorktreeFingerprint) error {
 	base := fmt.Errorf("niwa: error: installing content into worktree %s: %w", sessionID, cause)
 
-	state, err := worktree.DestroySession(
-		context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
-		worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}},
-	)
+	state, err := worktree.ReadSessionLifecycleState(filepathJoinSessions(instanceRoot), sessionID)
+	if err != nil {
+		fmt.Fprintf(stderr,
+			"niwa: warning: rolling back session %s after a failed create: %v\n", sessionID, err)
+		return fmt.Errorf("%w (rollback incomplete: %v)", base, err)
+	}
+	name := worktreeKeptName(instanceRoot, state.WorktreePath)
+	kept := func(reason string) error {
+		reportKeptUnit(stderr, keptUnit{Name: name, Reason: reason})
+		return fmt.Errorf("%w (the worktree was kept: %s)", base, removal.ScrubEvidence(reason, 400))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeVerdictDeadline)
+	now, err := fingerprintWorktree(ctx, state.WorktreePath, worktree.StdGitInvoker{})
+	cancel()
+	if err != nil {
+		return kept("the worktree's files can't be read to tell what setup wrote: " + err.Error())
+	}
+	baseline := now.Files
+	if boundary != nil {
+		if d := boundary.Diff(now); !d.Empty() {
+			return kept("setup output: " + d.First())
+		}
+		baseline = boundary.Files
+	}
+
+	swept, done, reason := worktreeVerdict(stderr, instanceRoot, state, baseline, worktreeVerdictDeadline)
+	if swept == nil {
+		// worktreeVerdict has printed the kept line.
+		return fmt.Errorf("%w (the worktree was kept: %s)", base, removal.ScrubEvidence(reason, 400))
+	}
+	// The fresh branch goes only on worktreeBranchProver's proof, as in
+	// `niwa worktree destroy`: nothing is fetched, so a branch made at a
+	// clone's HEAD the live default has moved past stays, with the warning.
+	prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, state.Repo)
+	state, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
+	if err != nil || state.BranchWarning != "" {
+		prover.takeBack(stderr)
+	}
+	closeProver()
+	done()
 	if err != nil {
 		if errors.Is(err, worktree.ErrWorktreeDirty) {
 			fmt.Fprintf(stderr,
 				"niwa: notice: worktree for session %s has uncommitted changes; "+
 					"retaining it (not deleted). Reclaim it with `niwa worktree destroy %s --force` once reviewed.\n",
 				sessionID, sessionID)
-			return fmt.Errorf("%w (worktree retained: it has uncommitted changes)", base)
+			return fmt.Errorf("%w (the worktree was kept: it has uncommitted changes)", base)
 		}
 		fmt.Fprintf(stderr,
 			"niwa: warning: rolling back session %s after a failed create: %v\n", sessionID, err)
@@ -271,10 +339,17 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 	// DestroySession reports a branch it declined to delete through
 	// BranchWarning rather than an error, so carry it: otherwise the message
 	// below asserts a clean rollback while a session branch survives.
-	if state.BranchWarning != "" {
-		return fmt.Errorf("%w (the partially created worktree was rolled back; %s)", base, state.BranchWarning)
-	}
+	return rolledBackError(base, state.BranchWarning, branchHint(state, prover))
+}
 
+// rolledBackError is the error a rolled-back create returns: the cause, and
+// the kept-branch warning when DestroySession left the branch. root.go prints
+// the error as it is, and the warning names a branch and path from a record,
+// so it is cleaned first. hint, from branchHint, follows it as it is.
+func rolledBackError(base error, branchWarning, hint string) error {
+	if branchWarning != "" {
+		return fmt.Errorf("%w (the partially created worktree was rolled back; %s%s)", base, stripControlChars(branchWarning), hint)
+	}
 	return fmt.Errorf("%w (the partially created worktree was rolled back)", base)
 }
 
@@ -359,23 +434,78 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 //     lock can name, and bypassing only this guard is safe. force=true is
 //     NOT passed, since it would also bypass the dirty guard. The reap sweep
 //     acts for no agent and so leaves the lock, and its guard, alone.
-//  2. Destroy without force. The dirty guard stays armed, and an unmerged
-//     branch survives (`git branch -d`).
-//  3. A dirty rejection means real uncommitted work: log and retain rather
+//     The release runs before DestroySession validates the record, so
+//     releaseHookAttachLock checks the recorded worktree path first: it must
+//     be absolute, pass worktree.ValidateRecordFields, and reach the lock
+//     with no symbolic link below the instance root. A record that fails
+//     keeps every lock where it is, with a warning, and DestroySession then
+//     refuses the record or the still-attached worktree.
+//  2. A record that can't be read keeps the worktree: the hook names the
+//     read error, runs no git call and no DestroySession, and leaves the
+//     record, the branch and the directory as they were.
+//  3. For an active record, settle a worktree directory confirmed gone (the
+//     record ends, no git call), then ask the removal rule about the worktree
+//     (worktreeVerdict). A kept worktree stays with its record active and a
+//     kept line on stderr. The removal itself goes through the swept
+//     worktree, so what the rule read is read again right before the delete.
+//  4. Destroy without force. The dirty guard stays armed, and the branch is
+//     deleted only on worktreeBranchProver's proof; a kept branch gets a
+//     `niwa: kept branch` line.
+//  5. A dirty rejection means real uncommitted work: log and retain rather
 //     than force-delete. The developer reclaims it with `niwa worktree
 //     destroy --force`; the session record persists, so this is a surfaced
 //     orphan, not a silent one.
 func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string) {
 	state, readErr := worktree.ReadSessionLifecycleState(
 		filepathJoinSessions(instanceRoot), sessionID)
-	if readErr == nil && state.WorktreePath != "" {
-		if rmErr := worktree.RemoveAttachState(state.WorktreePath); rmErr != nil {
-			fmt.Fprintf(stderr, "niwa: warning: releasing attach lock for session %s: %v\n", sessionID, rmErr)
-		}
+	if readErr != nil {
+		// A record that can't be read says nothing about the worktree it
+		// names, so the worktree stays: the record, the branch and the
+		// directory are left as they were, and no git call or DestroySession
+		// runs. The hook still succeeds.
+		fmt.Fprintf(stderr, "niwa: warning: keeping the worktree of session %s on %s: the session record can't be read: %v\n",
+			stripControlChars(sessionID), event, removal.ScrubEvidence(readErr.Error(), 400))
+		return
 	}
+	releaseHookAttachLock(stderr, instanceRoot, sessionID, state)
 
-	_, err := worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
-		worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}})
+	var err error
+	if state.Status == worktree.SessionStatusActive {
+		// The removal rule judges the worktree before anything is deleted,
+		// as `niwa worktree destroy` does. A kept worktree stays on disk
+		// with its record active and a kept line on stderr; the hook still
+		// succeeds, so a teardown never blocks the agent.
+		if verr := worktree.ValidateRecordFields(instanceRoot, state.WorktreePath, state.EffectiveBranchName()); verr != nil {
+			fmt.Fprintf(stderr, "niwa: warning: reconciling session %s on %s: %v\n", sessionID, event, verr)
+			return
+		}
+		if handleGoneActive(stderr, instanceRoot, state) != goneNotGone {
+			return
+		}
+		swept, done, _ := worktreeVerdict(stderr, instanceRoot, state, recordedFingerprints(state), worktreeVerdictDeadline)
+		if swept == nil {
+			return
+		}
+		// The branch goes only on worktreeBranchProver's proof, as in `niwa
+		// worktree destroy`; a kept branch gets a line saying why, and the
+		// hook still succeeds.
+		prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, state.Repo)
+		var ended worktree.SessionLifecycleState
+		ended, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
+		if err != nil || ended.BranchWarning != "" {
+			prover.takeBack(stderr)
+		}
+		closeProver()
+		done()
+		if err == nil {
+			printKeptBranch(stderr, state, ended.BranchWarning, branchHint(ended, prover))
+		}
+	} else {
+		// An already-terminal record: DestroySession
+		// answers it with no git call.
+		_, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
+			worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}})
+	}
 	if err == nil {
 		return
 	}
@@ -387,6 +517,70 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		return
 	}
 	fmt.Fprintf(stderr, "niwa: warning: reconciling session %s on %s: %v\n", sessionID, event, err)
+}
+
+// releaseHookAttachLock removes the attach lock of the worktree that the
+// session record (state) names, only once that path is shown to lie inside
+// the instance. The
+// record is a file any process running as the user can write, so its path is
+// untrusted: an empty or relative path is refused, the path must pass
+// worktree.ValidateRecordFields, and the lock's path below the instance root
+// must resolve through removal.ResolveRecorded, which refuses a ".." component
+// and a symbolic link at any component, attach.state included. The instance
+// root is taken as the caller gave it or, when the record spells it with its
+// links resolved, in that resolved form; both name the same directory. Any refusal
+// prints one warning naming the session and deletes nothing. A lock that
+// isn't there is silent. The removal takes the path ResolveRecorded returned,
+// right after the check, to keep the window for a swapped component small.
+func releaseHookAttachLock(stderr io.Writer, instanceRoot, sessionID string, state worktree.SessionLifecycleState) {
+	lock, err := hookAttachLockPath(instanceRoot, state)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		fmt.Fprintf(stderr, "niwa: warning: not releasing attach lock for session %s: %v\n", sessionID, err)
+		return
+	}
+	if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "niwa: warning: releasing attach lock for session %s: %v\n", sessionID, err)
+	}
+}
+
+// hookAttachLockPath returns the on-disk path of the attach lock of the
+// worktree the session record (state) names, checked as releaseHookAttachLock
+// describes. An error wrapping
+// fs.ErrNotExist means the path checks out but the lock, or a directory on the
+// way to it, isn't there.
+func hookAttachLockPath(instanceRoot string, state worktree.SessionLifecycleState) (string, error) {
+	p := state.WorktreePath
+	if p == "" {
+		return "", errors.New("the record's worktree_path is empty")
+	}
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("the record's worktree_path %q is not absolute", p)
+	}
+	if err := worktree.ValidateRecordFields(instanceRoot, p, state.BranchName); err != nil {
+		return "", err
+	}
+	// The record may spell the instance root as given or with its links
+	// resolved (a symlinked temp directory or home), so a path that climbs
+	// out of the root as given is measured again against the resolved root.
+	// Any other spelling still leaves a ".." in the relative path, which
+	// ResolveRecorded refuses, so the lock is kept.
+	lock := worktree.AttachStatePath(p)
+	root := instanceRoot
+	rel, err := filepath.Rel(root, lock)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if resolved, evalErr := filepath.EvalSymlinks(instanceRoot); evalErr == nil {
+			if r, relErr := filepath.Rel(resolved, lock); relErr == nil {
+				root, rel, err = resolved, r, nil
+			}
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("the record's worktree_path %q is not below the instance %s: %v", p, instanceRoot, err)
+	}
+	return removal.ResolveRecorded(removal.Base{Instance: root}, filepath.ToSlash(rel))
 }
 
 // runFromHookSubagentStop removes the worktree an Agent-tool subagent ran in,
@@ -425,14 +619,28 @@ func runFromHookSubagentStop(cmd *cobra.Command, payload hookPayload) error {
 	if !ok {
 		return nil
 	}
+	// A worktree directory that is confirmed gone has nothing left to
+	// check for changes: its record is ended here, before the unchanged
+	// check, which would only fail on the missing directory.
+	if handleGoneActive(stderr, instanceRoot, state) != goneNotGone {
+		return nil
+	}
 	unchanged, reason, err := worktree.WorktreeUnchanged(context.Background(), state, worktree.StdGitInvoker{})
 	if err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: keeping worktree %s: could not check it for changes: %v\n", state.WorktreePath, err)
+		fmt.Fprintf(stderr, "niwa: warning: keeping worktree %s: could not check it for changes: %s\n",
+			stripControlChars(state.WorktreePath), stripControlChars(err.Error()))
 		return nil
 	}
 	if !unchanged {
-		fmt.Fprintf(stderr, "niwa: notice: keeping worktree %s because %s. Remove it with `niwa worktree destroy %s` when it's no longer needed.\n",
-			state.WorktreePath, reason, state.SessionID)
+		// The record was found by its file name; its session_id field is
+		// what the command would name, so it is used only in the form niwa
+		// writes. The reason can name a file in the worktree.
+		remove := "Remove it with niwa worktree destroy when it's no longer needed; its record's session id isn't one niwa writes, so no command is printed."
+		if worktree.ValidSessionID(state.SessionID) {
+			remove = "Remove it with `niwa worktree destroy " + state.SessionID + "` when it's no longer needed."
+		}
+		fmt.Fprintf(stderr, "niwa: notice: keeping worktree %s because %s. %s\n",
+			stripControlChars(state.WorktreePath), stripControlChars(reason), remove)
 		return nil
 	}
 	teardownHookSession(stderr, instanceRoot, state.SessionID, hookEventSubagentStop)
@@ -463,24 +671,25 @@ func findAgentWorktreeSession(instanceRoot, cwd, purpose string) (worktree.Sessi
 // recordIgnoredBaseline fingerprints the git-ignored files the worktree holds
 // now that niwa has finished setting it up (its materialized content and any
 // setup-script output), so automatic teardown can tell them, and their
-// contents, from what the agent changes later. It runs before the hook prints
-// the path, so the agent hasn't touched the worktree yet. On any failure the
-// record keeps no fingerprints, which only means the worktree is never
-// removed automatically.
+// contents, from what the agent changes later. The hook runs it before it
+// prints the path, and `niwa worktree create` before it prints its own, so
+// nobody has touched the worktree yet. On any failure the record keeps no
+// fingerprints, which only means the worktree is kept at removal.
 func recordIgnoredBaseline(stderr io.Writer, instanceRoot, sessionID, worktreePath string) {
-	fingerprints, err := worktree.FingerprintIgnoredFiles(context.Background(), worktreePath, worktree.StdGitInvoker{})
-	if err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: %v; the worktree won't be removed automatically\n", err)
-		return
-	}
-	sessionsDir := filepathJoinSessions(instanceRoot)
-	state, err := worktree.ReadSessionLifecycleState(sessionsDir, sessionID)
-	if err == nil {
-		state.IgnoredFingerprints = &fingerprints
-		err = worktree.WriteSessionLifecycleState(sessionsDir, state)
-	}
+	err := worktree.RecordIgnoredBaseline(context.Background(), filepathJoinSessions(instanceRoot), sessionID, worktreePath, worktree.StdGitInvoker{})
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: recording the worktree's ignored files: %v; it won't be removed automatically\n", err)
+	}
+}
+
+// refreshIgnoredBaseline updates the worktree's recorded ignored files for
+// the paths a re-sync wrote (see worktree.RefreshIgnoredBaseline). A failure
+// is a warning: the record keeps what it held, which can only keep the
+// worktree at removal, never remove one.
+func refreshIgnoredBaseline(stderr io.Writer, instanceRoot, sessionID, worktreePath string, written []string) {
+	err := worktree.RefreshIgnoredBaseline(context.Background(), filepathJoinSessions(instanceRoot), sessionID, worktreePath, written, worktree.StdGitInvoker{})
+	if err != nil {
+		fmt.Fprintf(stderr, "niwa: warning: updating the worktree's recorded ignored files: %v; a removal may keep it\n", err)
 	}
 }
 
@@ -523,38 +732,21 @@ func purposeFromHookName(name string) string {
 	return sanitized
 }
 
-// stripControlChars removes ASCII and Unicode control characters from s,
-// keeping printable runes (including normal whitespace such as spaces, which
-// are not control characters). It is the security sanitizer for the untrusted
-// hook `name`.
+// stripControlChars cleans an untrusted value for one line of terminal
+// output, through watch.CleanLine: it removes every escape sequence whole
+// (only the introducer of one that breaks off), every C0 and C1 control
+// character (tab, newline and carriage return too: a purpose is one line of
+// metadata), the line and paragraph separators, the bidi marks and the
+// zero-width and other default-ignorable characters, keeps at most 30
+// combining marks after each base character, shows a byte that isn't UTF-8
+// as U+FFFD, and keeps the rest, ordinary spaces included. It is the sanitizer for the
+// hook's `name` and for values from the session mapping store and worktree
+// lifecycle records that reach a terminal, including the kept-branch
+// warning, which carries a record-supplied branch name. The command a
+// kept-branch line ends with isn't cleaned here: pasteWord prints it only
+// when this cleaner would leave every word of it as it is.
 func stripControlChars(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		// Drop C0/C1 control characters and DEL. Tab/newline/CR are control
-		// characters too and are intentionally dropped: a purpose is a single
-		// freeform line of metadata.
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			continue
-		}
-		// Drop the line/paragraph separators and the bidi and zero-width
-		// formatting characters. These are not control characters by
-		// unicode.IsControl, so a Cc-only filter passes them through, and they
-		// are exactly what reorders or hides part of a rendered line. It
-		// matters because values from the session mapping store and from
-		// worktree lifecycle records reach a terminal here, including the
-		// kept-branch warning, which carries a record-supplied branch name into
-		// a copy-pasteable `git branch -D` line.
-		if r == '\u2028' || r == '\u2029' ||
-			(r >= '\u200b' && r <= '\u200f') ||
-			(r >= '\u202a' && r <= '\u202e') ||
-			(r >= '\u2066' && r <= '\u2069') ||
-			r == '\ufeff' {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
+	return watch.CleanLine(s)
 }
 
 // filepathJoinSessions returns the per-instance sessions directory. It is a

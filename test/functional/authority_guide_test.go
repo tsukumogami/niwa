@@ -18,7 +18,7 @@ import (
 const authorityGuidePath = "../../docs/guides/authority-grants.md"
 
 // The functions the guide's reference block must define.
-var authorityGuideFunctions = []string{"niwa_lookup", "niwa_holds", "niwa_grant_decides", "niwa_settles"}
+var authorityGuideFunctions = []string{"niwa_lookup", "niwa_holds", "niwa_grant_decides", "niwa_settles", "niwa_parent_observed"}
 
 // authorityGuideExit matches an exit command anywhere in the reference block.
 // Pasted into a gate hook, `exit` ends the hook before it reports the verdict
@@ -56,7 +56,7 @@ func authorityGuideChecks() (string, error) {
 }
 
 // checkAuthorityGuideChecks is what every reader of the block relies on: the
-// four functions are there and none of them can exit.
+// functions are there and none of them can exit.
 func checkAuthorityGuideChecks(block string) error {
 	for _, fn := range authorityGuideFunctions {
 		if !strings.Contains(block, fn+"() {") {

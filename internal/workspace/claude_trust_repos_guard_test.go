@@ -172,11 +172,15 @@ func TestRepoMCPApprovals_FollowsClaudeGate(t *testing.T) {
 	cfg.Repos = map[string]config.RepoOverride{
 		"lib": {Claude: &config.ClaudeOverride{Enabled: &no}, Codex: &config.CodexOverride{Enabled: &yes}},
 	}
-	if names, err := repoMCPApprovals(cfg, "lib"); err != nil || names != nil {
+	if names, err := repoMCPApprovals(cfg, "lib", false); err != nil || names != nil {
 		t.Errorf("repoMCPApprovals(lib) = %v, %v; want none", names, err)
 	}
-	if names, err := repoMCPApprovals(cfg, "app"); err != nil || !reflect.DeepEqual(names, []string{"docs"}) {
+	if names, err := repoMCPApprovals(cfg, "app", false); err != nil || !reflect.DeepEqual(names, []string{"docs"}) {
 		t.Errorf("repoMCPApprovals(app) = %v, %v; want [docs]", names, err)
+	}
+	// A review instance's repository approves nothing, Claude on or not.
+	if names, err := repoMCPApprovals(cfg, "app", true); err != nil || names != nil {
+		t.Errorf("repoMCPApprovals(app, review) = %v, %v; want none", names, err)
 	}
 }
 

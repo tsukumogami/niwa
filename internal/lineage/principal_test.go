@@ -70,6 +70,20 @@ func TestResolvePrincipal(t *testing.T) {
 				ParentEntry:        parentEntry(testMappedID, "dana", TrustObserved),
 			}
 		}, Principal{Name: "dana", Source: PrincipalInherited, Trust: TrustHanded}},
+		// A key match is not observation: a keyed parent dispatch passes an
+		// observed principal down as handed, never observed.
+		{"inherited through a keyed link", func() Inputs {
+			return Inputs{
+				SessionVar: testSession, RootMappedDispatch: testMappedID, CallerKeyMatched: true,
+				ParentDispatchFrom: authority.ParentSourceNone,
+				ParentEntry:        parentEntry(testMappedID, "dana", TrustObserved),
+				DeclaredPrincipal:  "dana",
+			}
+		}, Principal{Name: "dana", Source: PrincipalInherited, Trust: TrustHanded}},
+		{"keyed caller whose parent entry is unusable, declared", func() Inputs {
+			return Inputs{SessionVar: testSession, RootMappedDispatch: testMappedID, CallerKeyMatched: true,
+				ParentDispatchFrom: authority.ParentSourceNone, DeclaredPrincipal: "dana"}
+		}, Principal{Name: "dana", Source: PrincipalDeclared, Trust: TrustHanded}},
 		{"grandchild of a handed principal", func() Inputs {
 			in := inside()
 			in.ParentEntry = parentEntry(testParentID, "dana", TrustHanded)

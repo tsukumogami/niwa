@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -44,11 +46,13 @@ func isMarkerName(name string) bool {
 	return !strings.HasPrefix(name, ".") && strings.HasSuffix(name, markerSuffix)
 }
 
-// HasMarkers reports whether watchedDir holds a marker. It counts names only,
-// so a marker the watcher can't use still counts: the watcher and the
-// command-side check use this same test, and they never disagree about
-// whether a watcher is needed. A missing directory, or a path that isn't a
-// directory, holds none. It stops at the first marker it finds.
+// HasMarkers reports whether watchedDir holds a marker or the alert route
+// (hostdir.AlertRouteName), each a reason for a watcher to run. It counts
+// names only, so a marker the watcher can't use, or a route file it won't
+// trust, still counts: the watcher and the command-side check use this same
+// test, and they never disagree about whether a watcher is needed. A missing
+// directory, or a path that isn't a directory, holds none. It stops at the
+// first name it counts, in the one directory read it always made.
 func HasMarkers(watchedDir string) (bool, error) {
 	f, err := os.OpenFile(watchedDir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -61,7 +65,7 @@ func HasMarkers(watchedDir string) (bool, error) {
 	for {
 		names, err := f.Readdirnames(64)
 		for _, n := range names {
-			if isMarkerName(n) {
+			if isMarkerName(n) || n == hostdir.AlertRouteName {
 				return true, nil
 			}
 		}
@@ -74,35 +78,70 @@ func HasMarkers(watchedDir string) (bool, error) {
 	}
 }
 
+// WatcherCheck is what the command-side check found. Need says to start a
+// watcher (WatcherNeeded). Running says a watcher holds the lifetime lock
+// and hasn't said it is exiting, while some session is watched; PID is its
+// process id as its holder line names it, zero when that can't be read.
+// SpawnedRecently says a command started a watcher less than SpawnedFresh
+// ago, so a replacement may already be on its way.
+type WatcherCheck struct {
+	Need            bool
+	Running         bool
+	PID             int
+	SpawnedRecently bool
+}
+
 // WatcherNeeded reports whether a command should start a watcher: some
 // session is watched, and no watcher holds the lifetime lock, or the one that
 // holds it has said it is exiting, and no command started one in the last
 // SpawnedFresh.
+func WatcherNeeded(home string, now time.Time) (bool, error) {
+	c, err := CheckWatcher(home, now)
+	return c.Need, err
+}
+
+// CheckWatcher is WatcherNeeded's check, with what it found about the
+// running watcher.
 //
 // With no marker it reads one directory and nothing else: the lock isn't
 // opened, so a command on a host with nothing watched pays one directory read.
 // The lock is probed shared and without waiting, so checkers never block each
-// other or the watcher.
-func WatcherNeeded(home string, now time.Time) (bool, error) {
+// other or the watcher, and the probe writes nothing to it.
+func CheckWatcher(home string, now time.Time) (WatcherCheck, error) {
 	if home == "" {
-		return false, nil
+		return WatcherCheck{}, nil
 	}
 	has, err := HasMarkers(hostdir.ObserverWatchedDir(home))
 	if err != nil || !has {
-		return false, err
+		return WatcherCheck{}, err
 	}
-	release, err := filelock.TryFileLockShared(hostdir.ObserverLockPath(home))
-	switch {
-	case errors.Is(err, filelock.ErrLockHeld):
-		if !exitingSet(home) {
-			return false, nil
-		}
-	case err != nil:
-		return false, err
-	default:
-		release()
+	held, holder, err := filelock.ProbeFileLock(hostdir.ObserverLockPath(home))
+	if err != nil {
+		return WatcherCheck{}, err
 	}
-	return !spawnedRecently(home, now), nil
+	recent := spawnedRecently(home, now)
+	if held && !exitingSet(home) {
+		return WatcherCheck{Running: true, PID: HolderPID(holder), SpawnedRecently: recent}, nil
+	}
+	return WatcherCheck{Need: !recent, SpawnedRecently: recent}, nil
+}
+
+// holderLine is the lifetime lock's holder line a watcher writes.
+var holderLine = regexp.MustCompile(`^niwa observe run ([1-9][0-9]{0,9})$`)
+
+// HolderPID is the process id in a watcher's holder line, "niwa observe run
+// <pid>", which every watcher since the first has written; zero for any
+// other line.
+func HolderPID(holder string) int {
+	m := holderLine.FindStringSubmatch(strings.TrimSpace(holder))
+	if m == nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return pid
 }
 
 // StartWatcher records that a watcher is being started, then starts it with

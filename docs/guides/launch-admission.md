@@ -51,6 +51,10 @@ only way off: a floor of 0 means unset, not off. A workspace can't turn the
 check off for the machines that use it, and an `enabled` key in
 `.niwa/workspace.toml` is ignored.
 
+The switch covers launches only. A reap's move into the kept set uses the same
+floor, resolved the same way, and keeps applying it with the switch off
+([the kept set's free-disk floor](ephemeral-session-instances.md#the-free-disk-floor)).
+
 ## The refusal
 
 A refused launch exits non-zero and prints to stderr:
@@ -94,6 +98,11 @@ the workspace file, so niwa treats it as untrusted: control characters are
 stripped, it's cut to 200 characters and it passes the same scrub as the
 verdicts. Without a hint the line is left out. The last two lines are always at
 column 0.
+
+The refusal is the first line a refused `niwa dispatch` prints, after any skip
+line from a failed reading. The line every dispatch prints with the count of
+stopped units nobody retired comes after the way-out block, not before the
+refusal; a dispatch that goes ahead prints it before any bypass or skip line.
 
 ## The bypass
 

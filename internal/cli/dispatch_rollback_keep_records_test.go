@@ -18,10 +18,10 @@ import (
 func TestFailedDispatchRule_AKeptInstanceKeepsItsLineageEntryAndAuthorityCopy(t *testing.T) {
 	root, f := authorityWorkspace(t, "", "")
 	const partial = "half of the worker's output\n"
-	provisionThen(t, func(_, instance string) {
-		writeTestFile(t, filepath.Join(instance, "partial.txt"), partial)
-	})
-	dispatchLaunch = func(context.Context, launchRequest) error {
+	// The worker writes its output once launched, after provisioning
+	// recorded niwa's own files.
+	dispatchLaunch = func(_ context.Context, req launchRequest) error {
+		writeTestFile(t, filepath.Join(req.InstanceDir, "partial.txt"), partial)
 		f.launchCalled++
 		return errors.New("launch boom")
 	}
