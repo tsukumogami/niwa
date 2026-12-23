@@ -1744,7 +1744,8 @@ Bash gets past it.
   program, hooks set aside, and the configuration check before git runs.
   The unpushed-work scan can run a filter program added to a repository's
   configuration between the scan's check and its `git status`. The instance is
-  still kept. Only someone who can already write to that repository's
+  kept if that filter is still in the configuration when the scan reads it
+  again. Only someone who can already write to that repository's
   configuration can add one. The scan reads the configuration once more after
   its `git status`, and after each `git merge-tree`, which can run a merge
   driver the same way. When that read finds such a change, or fails, the

@@ -48,7 +48,7 @@ exec '%s' "$@"
 	return met
 }
 
-func TestVerdictPass_AProgramAddedAfterTheScansCheckKeepsAndSaysItMayHaveRun(t *testing.T) {
+func TestVerdictPass_AProgramAddedAfterTheScansCheckAndStillConfiguredKeepsAndSaysItMayHaveRun(t *testing.T) {
 	for _, tc := range []struct {
 		name, call, key, stdin string
 		setup                  func(t *testing.T, clone string)

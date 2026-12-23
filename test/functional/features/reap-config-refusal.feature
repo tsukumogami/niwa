@@ -176,7 +176,7 @@ Feature: niwa reap refuses repository configuration that names a program
     And no marker-writing script ran
 
   @critical
-  Scenario: a filter planted between the scan's configuration read and its status keeps the unit and says a program may have run
+  Scenario: a filter planted between the scan's configuration read and its status, and still configured after it, keeps the unit and says a program may have run
     Given a fake claude for dispatch with session "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c713"
     When I run "niwa dispatch config-plant-scan --detach" from the workspace root
     Then the exit code is 0
