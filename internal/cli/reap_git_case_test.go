@@ -30,6 +30,9 @@ func TestReap_KeepsASubmoduleWhoseGitFileIsInAnotherCase(t *testing.T) {
 	passGit(t, subSeed, "add", "lib.txt")
 	passGit(t, subSeed, "commit", "-q", "-m", "lib")
 	passGit(t, subSeed, "push", "-q", subRemote, "main")
+	// Declared, so the submodule's remote is one niwa recognizes and only
+	// the entry's spelling can keep the instance.
+	f.appendConfig(t, "\n[repos.sub]\nurl = \"file://"+subRemote+"\"\ngroup = \"tools\"\n")
 	passGit(t, clone, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "file://"+subRemote, "sub")
 	passGit(t, clone, "commit", "-q", "-m", "add sub")
 	passGit(t, clone, "push", "-q", "origin", "HEAD:main")
