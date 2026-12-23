@@ -16,13 +16,14 @@ import (
 // branch the remote still has.
 const originRefs = "refs/remotes/origin/"
 
-// remoteAnswerLimit bounds one question to the remote about a stale ref, and
-// staleRefLimit all of them for one clone. Refs left over when it runs out are
-// kept, and the next apply goes on with them.
-const (
-	remoteAnswerLimit = time.Minute
-	staleRefLimit     = 5 * time.Minute
-)
+// remoteAnswerLimit bounds one question to the remote about a stale ref.
+const remoteAnswerLimit = time.Minute
+
+// staleRefLimit bounds all the questions about one clone's refs, and then,
+// afresh, dropping the ones that were refused. A ref not asked about in time is
+// kept. Those that were are dropped by then, so the next apply goes on with
+// the rest. It's a variable for the tests.
+var staleRefLimit = 5 * time.Minute
 
 // unreadableRef is a ref, or the detached HEAD of a worktree, whose commit the
 // clone can't read. git fetch refuses to fetch anything while one exists.
@@ -32,8 +33,11 @@ type unreadableRef struct {
 	// Dir is the worktree of a detached HEAD, and the clone otherwise.
 	Dir string
 	// PruneFrom is set for the HEAD of a worktree git calls prunable, most
-	// often because its directory is gone: the clone to prune it from.
+	// often because its directory is gone: the clone to prune it from. Git
+	// never says that of a locked one, so Locked is set too for a locked
+	// worktree whose directory is gone.
 	PruneFrom string
+	Locked    bool
 	// Why says why niwa left the ref in place. Empty for one it dropped.
 	Why string
 	// Retry marks a ref left only because the remote couldn't be reached, or
@@ -92,6 +96,11 @@ func clearStaleRefs(ctx context.Context, repoDir string, gone goneFromMirror) (d
 		return nil, nil, false
 	}
 
+	// Time spent asking doesn't count against the drops: a run that got any
+	// ref refused has to get rid of it, or a clone with enough of them would
+	// never be done.
+	dropping, cancelDropping := context.WithTimeout(ctx, staleRefLimit)
+	defer cancelDropping()
 	for _, r := range refs {
 		if !missing[r.Commit] {
 			continue
@@ -106,8 +115,8 @@ func clearStaleRefs(ctx context.Context, repoDir string, gone goneFromMirror) (d
 			r.Why = "the remote's answer doesn't prove the commit is gone: " + reply.words
 		default:
 			// A question cut short by the time limit isn't an answer.
-			if r.Why = dropRef(limited, repoDir, r, gone); r.Why != "" {
-				r.Retry = limited.Err() != nil
+			if r.Why = dropRef(dropping, repoDir, r, gone); r.Why != "" {
+				r.Retry = dropping.Err() != nil
 			}
 		}
 		if r.Why == "" {
@@ -227,8 +236,14 @@ func unreadableRefs(ctx context.Context, repoDir string) ([]unreadableRef, error
 			head = v
 		} else if line == "detached" {
 			all = append(all, unreadableRef{Commit: head, Ref: "HEAD", Dir: dir})
-		} else if n := len(all) - 1; strings.HasPrefix(line, "prunable") && n >= 0 && all[n].Ref == "HEAD" && all[n].Dir == dir {
+		} else if n := len(all) - 1; n < 0 || all[n].Ref != "HEAD" || all[n].Dir != dir {
+			continue
+		} else if strings.HasPrefix(line, "prunable") {
 			all[n].PruneFrom = repoDir
+		} else if strings.HasPrefix(line, "locked") {
+			if _, err := os.Stat(dir); os.IsNotExist(err) {
+				all[n].PruneFrom, all[n].Locked = repoDir, true
+			}
 		}
 	}
 
@@ -312,11 +327,11 @@ func moveTarget(ctx context.Context, repoDir, defaultBranch string) string {
 	ctx, cancel := context.WithTimeout(ctx, remoteAnswerLimit)
 	defer cancel()
 	for _, name := range []string{"refs/heads/" + defaultBranch, "HEAD"} {
-		out, err := gitCommand(ctx, "-C", repoDir, "ls-remote", "--quiet", "origin", name).Output()
+		out, err := boundedGit(ctx, "-C", repoDir, "ls-remote", "--quiet", "origin", name)
 		if err != nil {
 			return ""
 		}
-		for _, line := range strings.Split(string(out), "\n") {
+		for _, line := range strings.Split(out, "\n") {
 			// ls-remote matches the end of a name too, so the name is checked.
 			if f := strings.Fields(line); len(f) == 2 && f[1] == name {
 				if answer, _ := askRemote(ctx, repoDir, f[0]); answer == remoteServes {
@@ -338,8 +353,8 @@ type blockedClone struct {
 }
 
 // FetchBlockedError is what Apply returns, joined with a setup step's error if
-// there is one, when one or more clones can't be fetched, now or on any later
-// apply, because a ref niwa won't drop names a commit that can't be read. A
+// there is one, when one or more clones can't be fetched until someone acts,
+// because a ref niwa won't drop names a commit that can't be read. A
 // remote that can't be reached, or is lost part way through the questions,
 // isn't one: that is a warning, and the next apply tries again.
 //
@@ -355,23 +370,25 @@ func (e *FetchBlockedError) Error() string {
 	for _, c := range e.clones {
 		fmt.Fprintf(&b, "\n  %s in %s was not fetched:", c.Repo, c.Dir)
 		for _, r := range c.Refs {
-			clear := "to clear it"
-			if strings.HasPrefix(r.Ref, originRefs) {
-				// Kept for want of proof: the commit may still turn up.
-				clear = "to clear it, if you don't need that commit"
-			}
-			fmt.Fprintf(&b, "\n    %s names commit %s, which can't be read; %s\n      %s: %s",
-				r.Ref, r.Commit, r.Why, clear, r.remedy(c.MoveTo))
+			// The commit isn't proven gone for any of these: an old store of
+			// the mirror may still hold it.
+			fmt.Fprintf(&b, "\n    %s names commit %s, which can't be read; %s\n      to clear it, if you don't need that commit: %s",
+				r.Ref, r.Commit, r.Why, r.remedy(c.MoveTo))
 		}
 	}
 	return b.String()
 }
 
+// moved reports whether remedy moves r, rather than removing it.
+func (r unreadableRef) moved() bool {
+	return r.PruneFrom == "" && (r.Ref == "HEAD" || strings.HasPrefix(r.Ref, "refs/heads/"))
+}
+
 // remedy is the command that gets r out of the way of a fetch. A branch and a
 // detached HEAD are moved to moveTo rather than deleted, which leaves the files
 // in the working tree alone. With no moveTo, the person has to pick the commit.
-// Deleting refs/stash would take every stash entry with
-// it, so only the newest, the one the ref names, is removed.
+// Deleting refs/stash would take every stash entry with it, so only the newest,
+// the one the ref names, is removed.
 func (r unreadableRef) remedy(moveTo string) string {
 	git := "git -C " + shellQuotePath(r.Dir)
 	target := shellQuotePath(moveTo)
@@ -380,7 +397,13 @@ func (r unreadableRef) remedy(moveTo string) string {
 	}
 	switch {
 	case r.PruneFrom != "":
-		return "git -C " + shellQuotePath(r.PruneFrom) + " worktree prune, which forgets the worktree at " + shellQuotePath(r.Dir)
+		clone := "git -C " + shellQuotePath(r.PruneFrom)
+		prune := clone + " worktree prune, which forgets the worktree at " + shellQuotePath(r.Dir)
+		if r.Locked {
+			return clone + " worktree unlock " + shellQuotePath(r.Dir) + " && " + prune +
+				"; it's locked, so if its directory is only unmounted, bring it back and run niwa apply again instead"
+		}
+		return prune
 	case r.Ref == "HEAD":
 		return git + " update-ref --no-deref HEAD " + target
 	case strings.HasPrefix(r.Ref, "refs/heads/"):

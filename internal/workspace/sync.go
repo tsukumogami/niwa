@@ -143,9 +143,7 @@ func SyncRepo(ctx context.Context, repoDir, defaultBranch string, gone goneFromM
 			res.Blocked = append(res.Blocked, ref)
 		}
 	}
-	if slices.ContainsFunc(res.Blocked, func(r unreadableRef) bool {
-		return r.Ref == "HEAD" || strings.HasPrefix(r.Ref, "refs/heads/")
-	}) {
+	if slices.ContainsFunc(res.Blocked, unreadableRef.moved) {
 		res.MoveTo = moveTarget(ctx, repoDir, defaultBranch)
 	}
 	return res, nil

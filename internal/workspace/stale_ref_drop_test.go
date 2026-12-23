@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/mirror"
 )
@@ -186,7 +187,7 @@ func TestApply_ABlockedCloneBesideAnotherFailure(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "01-fail.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-		}, "", ""},
+		}, "", "setup incomplete for"},
 		"another repo's remote is unreachable": {func(t *testing.T, f *staleRefFixture) {
 			if err := os.Rename(f.sb.remotes["lib"], f.sb.remotes["lib"]+".away"); err != nil {
 				t.Fatal(err)
@@ -270,7 +271,7 @@ func TestApply_TheRemedyWorksWhenTheDefaultBranchWasLostToo(t *testing.T) {
 			}
 			ran := 0
 			for _, line := range strings.Split(err.Error(), "\n") {
-				command, ok := strings.CutPrefix(strings.TrimSpace(line), "to clear it: ")
+				command, ok := strings.CutPrefix(strings.TrimSpace(line), "to clear it, if you don't need that commit: ")
 				if !ok {
 					continue
 				}
@@ -556,6 +557,90 @@ func TestUnreadableRefs_AWorktreeWhoseDirectoryIsGone(t *testing.T) {
 	}
 }
 
+// git never calls a locked worktree prunable, so when its directory is gone it
+// has to be unlocked first. What the message says to run does both.
+func TestUnreadableRefs_ALockedWorktreeWhoseDirectoryIsGone(t *testing.T) {
+	f := newStaleRefFixture(t)
+	clone := f.clones()[1]
+	wt := filepath.Join(t.TempDir(), "gone")
+	mirrorGit(t, clone, "worktree", "add", "--quiet", "--detach", wt, f.topic)
+	mirrorGit(t, clone, "worktree", "lock", "--reason", "on a drive", wt)
+	f.dropTopic(t)
+	f.lostClone(t)
+	heads := func() []unreadableRef {
+		t.Helper()
+		refs, err := unreadableRefs(context.Background(), clone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(refs, func(r unreadableRef) bool { return r.Ref != "HEAD" })
+	}
+	// While the directory is there, its HEAD is moved like any other.
+	if got := heads(); len(got) != 1 || got[0].PruneFrom != "" {
+		t.Fatalf("with the directory there: %+v, want one HEAD to move", got)
+	}
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	got := heads()
+	if len(got) != 1 {
+		t.Fatalf("unreadable HEADs = %+v, want one", got)
+	}
+	command, _, _ := strings.Cut(got[0].remedy(""), ", which")
+	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", command, err, out)
+	}
+	if got := heads(); len(got) != 0 {
+		t.Errorf("after %s: %+v, want no unreadable HEAD", command, got)
+	}
+}
+
+// When time runs out part way through the questions, the refs already refused
+// are still dropped, so the next apply has fewer to ask about. The rest stay,
+// to be asked about again.
+func TestClearStaleRefs_DropsWhatWasRefusedBeforeTimeRanOut(t *testing.T) {
+	f := newStaleRefFixture(t)
+	mirrorGit(t, f.src, "checkout", "--quiet", "-b", "topic2", "main")
+	f.push(t, "topic2")
+	if out, err := f.apply(t); err != nil {
+		t.Fatalf("the apply that brings topic2 in: %v\n%s", err, out)
+	}
+	for _, clone := range f.clones() {
+		mirrorGit(t, clone, "repack", "-a", "-d", "-l", "-q")
+	}
+	mirrorGit(t, f.remote, "update-ref", "-d", "refs/heads/topic2")
+	f.dropTopic(t)
+	clone, gone := f.lostClone(t)
+
+	// The remote answers ls-remote and the first question, then hangs.
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := filepath.Join(dir, "upload-pack")
+	body := "#!/bin/sh\necho call >> '" + calls + "'\n" +
+		"[ \"$(wc -l < '" + calls + "')\" -le 2 ] || exec sleep 60\nexec git-upload-pack \"$@\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mirrorGit(t, clone, "config", "remote.origin.uploadpack", script)
+	old := staleRefLimit
+	staleRefLimit = 5 * time.Second
+	defer func() { staleRefLimit = old }()
+
+	dropped, left, cleared := clearStaleRefs(context.Background(), clone, gone)
+	if len(dropped) != 1 || len(left) != 1 || !left[0].Retry || cleared {
+		t.Fatalf("dropped %+v, left %+v, cleared %v; want one dropped and one to ask about again", dropped, left, cleared)
+	}
+	if hasRef(clone, dropped[0].Ref) || !hasRef(clone, left[0].Ref) {
+		t.Errorf("want %s gone and %s kept", dropped[0].Ref, left[0].Ref)
+	}
+
+	staleRefLimit = old
+	mirrorGit(t, clone, "config", "--unset", "remote.origin.uploadpack")
+	if dropped, left, cleared := clearStaleRefs(context.Background(), clone, gone); len(dropped) != 1 || len(left) != 0 || !cleared {
+		t.Errorf("the next time: dropped %+v, left %+v, cleared %v; want the other one dropped", dropped, left, cleared)
+	}
+}
+
 // An object a mirror store has but can't read is "can't tell", never
 // "missing": the ref stays, and the command fails saying why until the store
 // reads again.
@@ -695,7 +780,8 @@ func TestClearStaleRefs_KeepsWhatTheMirrorDoesntProve(t *testing.T) {
 		},
 	} {
 		dropped, left, cleared := clearStaleRefs(ctx, clone, g)
-		if len(dropped) != 0 || len(left) != 1+len(other) || cleared || left[len(left)-1].Why == "" {
+		if len(dropped) != 0 || len(left) != 1+len(other) || cleared ||
+			slices.ContainsFunc(left, func(r unreadableRef) bool { return r.Why == "" }) {
 			t.Errorf("%s: dropped %v, left %v, cleared %v; want every ref left with a reason", name, dropped, left, cleared)
 		}
 		if !hasRef(clone, "refs/remotes/origin/topic") {

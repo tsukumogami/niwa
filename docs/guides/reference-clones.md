@@ -64,7 +64,7 @@ else, the other instances of `--cascade` included, and exits non-zero:
 these clones get no updates until you fix them, then run niwa apply again
   app in /work/myws/tools/app was not fetched:
     refs/heads/old names commit <id>, which can't be read; it isn't a remote-tracking ref of origin, so niwa leaves it to you
-      to clear it: git -C /work/myws/tools/app update-ref refs/heads/old refs/remotes/origin/main
+      to clear it, if you don't need that commit: git -C /work/myws/tools/app update-ref refs/heads/old refs/remotes/origin/main
 ```
 
 The message is about these clones only. Anything else that went wrong in the
@@ -77,8 +77,8 @@ the cause: a damaged clone that doesn't borrow is listed the same way.
 The command it gives moves a branch to the default branch's last fetched
 commit and leaves your files alone. When the clone has no readable copy of the
 default branch, as when its last fetched commit was lost too, the command names
-the id of the commit that branch is at on the remote, which niwa has fetched
-into the clone. If niwa can't get that either, the command says `COMMIT` where
+the id of the commit that branch is at on the remote, or the remote's `HEAD`
+when it has no such branch, which niwa has fetched into the clone. If niwa can't get that either, the command says `COMMIT` where
 you put one the clone can read. A branch with unpushed commits of its own
 on top of the lost one doesn't block the fetch, and niwa doesn't mention it
 here. An `origin` ref is listed the same way when niwa can't prove its commit
