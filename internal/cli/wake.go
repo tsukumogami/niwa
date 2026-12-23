@@ -130,8 +130,9 @@ marks live under ~/.niwa/wake/alerts/, and a pass on a host whose files
 can't be locked sends no alert.
 
 A due wake is held, and nothing sent, when the session's unit is marked
-over (unit-over), a person stopped it with niwa stop and hasn't had a turn
-in it since (stopped-on-purpose), it has been woken 10 times since a person
+over (unit-over), somebody stopped it with niwa stop and nobody has taken it
+up again since (stopped-on-purpose), somebody stopped it that way and niwa
+can't tell whether anybody has (release-unknown), it has been woken 10 times since a person
 last typed in it (wake-limit), or a person typed in it within the last 15
 minutes (quiet-period). These are read before the switch, so turning the
 switch on releases none of them; niwa wake status says what does.
@@ -299,8 +300,9 @@ a terminal is attached and the turn is sent once it closes; attach-unknown says
 niwa can't tell whether one is, and what it read; their overdue forms say
 the same and that ending or retasking the session would lose anything typed
 into an attached terminal; quiet-period gives
-the time the quiet period ends; stopped-on-purpose and wake-limit are
-released by a person's next turn in the session; for unit-over the
+the time the quiet period ends; stopped-on-purpose and release-unknown are
+released by a turn a person types in the session, niwa retask or niwa resume;
+wake-limit is released by a person's next turn in the session; for unit-over the
 removal takes the unit; not-armed says the need the session's question
 dialog asks is settled, that the dialog can be answered or dismissed by
 hand, and that niwa observe arm lets the pass clear it; own-task names the
@@ -515,7 +517,9 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		}
 		return "; quiet until 15 minutes after a person's last turn in it"
 	case wakeReasonStoppedOnPurpose:
-		return "; a person stopped it with niwa stop, and their next turn in the session releases it"
+		return "; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it"
+	case wakeReasonReleaseUnknown:
+		return "; stopped with niwa stop, and niwa can't tell whether anybody has taken it up again since; a turn a person types in the session, niwa retask or niwa resume releases it"
 	case wakeReasonWakeLimit:
 		return fmt.Sprintf("; woken %d times since a person last typed in it, and their next turn in the session releases it", wakeLimit)
 	case wakeReasonUnitOver:

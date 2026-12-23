@@ -312,6 +312,11 @@ woken: when a PATH or plugin directory its launch record names no longer passes 
 | `restored` | `true` when niwa restored the instance before resuming |
 | `permission_mode` | The permission mode the resumed session runs under, left out when resume passes none and the agent's default applies |
 
+A resume that worked also ends a `niwa stop` of the session. When the session
+is running but the stop's note can't be removed, the command exits 1 and
+prints `niwa.refusal/v1`, whose `detail` says that the session was resumed and
+that niwa still won't wake it by itself.
+
 `restored` is `false` when the instance was already there. Under `--json` the
 lines resume prints about a restored instance go to standard error instead of
 standard output, so standard output holds the document alone.
@@ -605,7 +610,16 @@ A stop that doesn't take effect within the settle bound refuses with
 short id refuses with `state-unknown`: niwa can't tell whether the session it
 stopped is the one now listed, so it doesn't call that a success. A session
 Claude Code stops listing counts as stopped. A success always means the
-session is stopped.
+session is stopped, and that niwa doesn't wake it by itself until somebody
+takes it up again on purpose
+([what a niwa stop holds](session-watcher.md#what-a-niwa-stop-holds)). That
+goes for a session that was already stopped too.
+
+A `concurrency` refusal means another niwa command was acting on the session
+and nothing was stopped: run the command again once that is over. A
+`state-unknown` refusal whose `detail` says the session is down and its stop
+note couldn't be written means the stop took effect and may not hold: run
+`niwa stop` again.
 
 `niwa stop` stops a session whatever it's doing, including one in the middle
 of a turn, one waiting for an answer and one with a terminal attached, which
@@ -2711,7 +2725,7 @@ refusals that no later pass clears on its own, each held and alerted. A
 directory, so its turn is saved for its next start. The words in the table
 never appear in a `niwa.refusal/v1` document. `niwa wake status` shows the
 same word, and for `switch-off`, `running`, `running-overdue`, `kept-up`,
-`kept-up-overdue`, `quiet-period`, `stopped-on-purpose`, `wake-limit`,
+`kept-up-overdue`, `quiet-period`, `stopped-on-purpose`, `release-unknown`, `wake-limit`,
 `unit-over`, `head-moved`, `pull-closed`, `not-armed`, `own-task`,
 `stops-blocked`, `turn-unconfirmed`, `attached`, `attached-overdue`,
 `attach-unknown`, `attach-unknown-overdue` and those four what releases the hold or
@@ -2735,9 +2749,11 @@ guide](session-watcher.md) says more about each.
 | `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
 | `wait-changed` | Read again under the lock, the session's wait is no longer the one the pass read |
 | `not-met` | Read again under the lock, no item of the wait is met |
-| `cant-tell` | niwa can't tell something the wake needs: the wait, the stop note, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under |
+| `cant-tell` | niwa can't tell something the wake needs: the wait, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under |
 | `record-unreadable` | The session's wake record can't be read or written |
-| `stopped-on-purpose` | A person stopped the session with niwa stop; their next turn in it releases the hold |
+| `stopped-on-purpose` | Somebody stopped the session with niwa stop, and nobody has taken it up again since; a turn a person types in it, their answer to a permission prompt, niwa retask or niwa resume releases the hold |
+| `release-unknown` | Somebody stopped the session with niwa stop, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger can't be read or doesn't reach back to the stop. What releases stopped-on-purpose releases this hold too |
+| `stop-note-unreadable` | The session's stop note is there and can't be read, so niwa can't tell whether niwa stop stopped it; the wake is refused, nothing is held, and nothing is stopped or woken until the note can be read or is gone |
 | `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on |
 | `quiet-period` | A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn |
 | `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |

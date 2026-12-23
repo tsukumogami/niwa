@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"regexp"
 	"slices"
@@ -120,9 +119,16 @@ const (
 	wakeReasonNotMet       = "not-met"
 	wakeReasonCantTell     = "cant-tell"
 	wakeReasonRecord       = "record-unreadable"
-	// wakeReasonStoppedOnPurpose holds a session a person stopped with niwa
-	// stop, until a turn in the session is newer than the stop note.
+	// wakeReasonStoppedOnPurpose holds a session stopped with niwa stop until
+	// somebody takes it up again on purpose (stopStanding).
 	wakeReasonStoppedOnPurpose = "stopped-on-purpose"
+	// wakeReasonReleaseUnknown holds a session stopped with niwa stop when
+	// niwa can't tell whether somebody has.
+	wakeReasonReleaseUnknown = "release-unknown"
+	// wakeReasonStopNoteUnreadable refuses the wake of a session whose stop
+	// note is there and can't be read. It holds nothing: the note may not be
+	// niwa stop's.
+	wakeReasonStopNoteUnreadable = "stop-note-unreadable"
 	// wakeReasonWakeLimit holds a session woken wakeLimit times since a
 	// person last typed in it.
 	wakeReasonWakeLimit = "wake-limit"
@@ -170,11 +176,11 @@ const (
 
 // The limits' reads, variables so a test can answer them: the person's last
 // turn in the session, whether its instance carries a valid over mark, and
-// whether a person stopped it with niwa stop.
+// whether a niwa stop of it stands.
 var (
-	wakePersonTurn       = wakePersonTurnOf
-	wakeUnitOver         = wakeUnitOverOf
-	wakeStoppedOnPurpose = wakeStoppedOnPurposeOf
+	wakePersonTurn = wakePersonTurnOf
+	wakeUnitOver   = wakeUnitOverOf
+	wakeStanding   = wakeStandingOf
 )
 
 // wakeTarget is what the pass read about one session before calling
@@ -197,7 +203,7 @@ type wakeRun struct {
 	asks     func(m observe.Marker) wake.Answer
 	person   func(s workerSnapshot, now time.Time) activity.Activity
 	unitOver func(s workerSnapshot, now time.Time) bool
-	onPurp   func(s workerSnapshot) (bool, error)
+	standing func(s workerSnapshot, now time.Time) standingStop
 	// needs and owner are the dialog-clearing reads: the workspace's needs
 	// read, and whether a PermissionRequest hook owns the session's prompts.
 	needs func(m observe.Marker) observe.Needs
@@ -275,7 +281,7 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 		},
 		person:   wakePersonTurn,
 		unitOver: wakeUnitOver,
-		onPurp:   wakeStoppedOnPurpose,
+		standing: wakeStanding,
 		needs:    newAnswerGate(home, answerActBudget).needs,
 		owner:    observerPromptOwner,
 	}
@@ -492,7 +498,7 @@ func wakeCount(rec *wake.Record, person activity.Activity) count {
 }
 
 // limits are the limits PreStop reads, in order: a unit marked over, a
-// session stopped on purpose, the wake limit and the quiet period. It
+// standing niwa stop, the wake limit and the quiet period. It
 // returns the hold the first one that applies gives, nil when none does, or
 // a cant-tell refusal when a read the limit needs can't tell. The person's
 // last turn is read first, so every record the hooks write from here on,
@@ -503,12 +509,14 @@ func (w *wakeRun) limits(s workerSnapshot, rec *wake.Record, now time.Time) (*he
 	if w.unitOver(s, now) {
 		return &heldFor{reason: wakeReasonUnitOver, detail: "the session's unit is marked over; the removal takes it from here"}, nil
 	}
-	on, err := w.onPurp(s)
-	if err != nil {
-		return nil, wakeRefusal(wakeReasonCantTell, "the session's stop note can't be read (%v), so niwa can't tell whether a person stopped it", err)
-	}
-	if on {
-		return &heldFor{reason: wakeReasonStoppedOnPurpose, detail: "a person stopped the session with niwa stop; their next turn in it releases the hold"}, nil
+	switch stop := w.standing(s, now); stop.Word {
+	case "":
+	case retaskStopNoteUnreadable:
+		return nil, wakeRefusal(wakeReasonStopNoteUnreadable, "%s", stop.Detail)
+	case retaskReleaseUnknown:
+		return &heldFor{reason: wakeReasonReleaseUnknown, detail: stop.Detail}, nil
+	default:
+		return &heldFor{reason: wakeReasonStoppedOnPurpose, detail: stop.Detail}, nil
 	}
 	return w.turnLimits(person, now)
 }
@@ -1524,57 +1532,8 @@ func wakeUnitOverOf(s workerSnapshot, now time.Time) bool {
 	return removal.ReadMark(removal.NewLedgerStore(userHomeDir(), v.Root), v.InstancePath, now, nil).Kind == removal.MarkValid
 }
 
-// wakeStoppedOnPurposeOf reports whether a person stopped the session with
-// niwa stop: its stop note says niwa stop wrote it and is newer than the
-// transcript's last turn. A person's next turn, typed or sent through niwa
-// retask, is newer than the note and ends it. A session with no note, or a
-// note retask or an older niwa wrote, wasn't stopped on purpose. A note that
-// fails its strict read is an error, which refuses the wake as can't tell. A
-// transcript that can't be read beside a niwa stop note holds the session:
-// niwa can't see a turn that would release it.
-func wakeStoppedOnPurposeOf(s workerSnapshot) (bool, error) {
-	v := s.View
-	note, err := workspace.ReadStopNote(v.Root, v.SessionID)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return false, nil
-	case err != nil:
-		return false, err
-	}
-	if !note.StoppedOnPurpose() {
-		return false, nil
-	}
-	last, ok := lastTranscriptTurn(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
-	if !ok {
-		return true, nil
-	}
-	return note.WrittenAt.After(last), nil
-}
-
-// lastTranscriptTurn is the time of the transcript's last turn: its last
-// prompt-bearing entry or person's permission answer, whoever wrote it.
-// A transcript with no turn at all gives the zero time. ok is false when it
-// can't be told: the transcript can't be read, the last turn carries no
-// time, or the read didn't reach the start and found no turn.
-func lastTranscriptTurn(path string) (time.Time, bool) {
-	res, err := activity.Scan(path, activity.MaxRead)
-	if err != nil {
-		return time.Time{}, false
-	}
-	var last time.Time
-	if n := len(res.Turns); n > 0 {
-		t := res.Turns[n-1]
-		if !t.Readable {
-			return time.Time{}, false
-		}
-		last = t.At
-	} else if !res.Whole && len(res.Answers) == 0 {
-		return time.Time{}, false
-	}
-	for _, a := range res.Answers {
-		if a.After(last) {
-			last = a
-		}
-	}
-	return last, true
+// wakeStandingOf is stopStanding for the session s names: the check retask's
+// core makes too, so the hold and the core never disagree.
+func wakeStandingOf(s workerSnapshot, now time.Time) standingStop {
+	return stopStanding(s.View, now)
 }

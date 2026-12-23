@@ -797,6 +797,9 @@ own state word instead of a word listed here.
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
+| `stopped-on-purpose` | `leave` | somebody stopped the session with `niwa stop`, and nobody has taken it up again since with a turn typed in it, an answer to a permission prompt, `niwa retask` or `niwa resume`; it is neither stopped nor woken, and a wake it was owed is dropped |
+| `release-unknown` | `cant-tell` | somebody stopped the session with `niwa stop`, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger couldn't be read or doesn't reach back to the stop; it is neither stopped nor woken, and a wake it was owed is dropped |
+| `stop-note-unreadable` | `cant-tell` | the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
 | `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and decides again on the next pass, since authority can change in place |
 | `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
@@ -1013,7 +1016,10 @@ writes the act's decision line:
   and only while the session is still stopped on that same turn with its
   job entry. A session that went on, finished, is gone, or whose wake is a
   day old has its pending wake dropped with a `cant-tell` line, reason
-  `wake-stale`, and is left for a person.
+  `wake-stale`, and is left for a person. A session somebody stopped with
+  `niwa stop` in the meantime has it dropped too, with a `leave` line, reason
+  `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
+  `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
 
 After a stop, the dialog the act was for is forgotten: a dialog the session
 stands on later waits its own ten minutes.
@@ -1615,6 +1621,56 @@ on a read that said nothing.
 As with the mode adapter, the wrapper is the workspace's own code, and niwa
 never calls koto itself.
 
+## What a niwa stop holds
+
+A session stopped with `niwa stop` stays down as
+far as niwa is concerned. The watcher (a dialog it would act on, or a wake it
+owes), the wake pass and a `niwa watch` continuation all make the same check
+of the stop, under the session's instance lock, before they stop anything and
+again right before they send a wake. `niwa authority change` makes it too:
+it leaves the session down, and its notice waits for the next wake. A restart
+of the watcher, a reboot or a new session id changes nothing.
+
+These release the stop, when they come after it:
+
+- a turn a person types in the session, or their answer to a permission
+  prompt;
+- `niwa retask`;
+- `niwa resume`, with a prompt or without, once the session is running. One
+  that is refused or fails to launch releases nothing.
+
+A task notification, a scheduled self-wake, a message from another session and
+the harness's own turns don't, and neither does a turn from the watcher or
+from `niwa watch`. A wake niwa sent before the stop doesn't either, whenever
+its turn lands. Anything niwa can't name leaves the session down as
+`release-unknown`: a turn with no label, one that could be either niwa's or a
+person's, a resume made outside niwa, and a transcript or ledger that can't be
+read or doesn't reach back to the stop. A stop note that is there and can't be
+read refuses with `stop-note-unreadable`, holds nothing, and stops and wakes
+nothing.
+
+niwa controls only itself. Claude Code or a person can still start the
+session, by attaching to it, resuming it or sending it a message, and niwa
+doesn't stop it again. The stop stands until one of the releases above, so
+niwa neither stops nor wakes a session that was opened again and has had no
+turn yet, and leaves it down once it ends.
+
+**When niwa stop fails.** The stop holds only when the command succeeds. While
+another niwa command is acting on the session, `niwa stop` fails at once with
+`concurrency` and has stopped nothing: run it again once that is over. It
+fails with `state-unknown` when it can't write the stop note. Before the stop,
+nothing was stopped; after it, the session is down and the message says to run
+`niwa stop` again. Running it on a session that is already down is how to have
+that session left down.
+
+**The stop note.** `niwa stop` writes the session's stop note with
+`by: "niwa stop"`: before the stop, again once the process has gone, so a turn
+the session took while it was ending is older than the note, and for a session
+that is already down. That's what marks a stop as somebody's. A stop note
+retask writes for its own stop names its caller instead
+(`cli`, `watch`, `observe`, `authority-change` or `wake`), and one with no
+`by`, as an older niwa wrote, isn't somebody's stop either.
+
 ## Waking a session whose wait came true
 
 A dispatched worker that declared a koto wait (a time to wake at, a need to
@@ -1806,7 +1862,8 @@ keeps it. The limits are fixed, with no configuration key.
 | Reason | Holds a session when | Released by |
 |---|---|---|
 | `unit-over` | its instance carries a valid over mark ([over-command.md](over-command.md)) | nothing: the removal takes the unit |
-| `stopped-on-purpose` | a person stopped it with `niwa stop`, and no turn in it is newer than that stop | the person's next turn in the session, typed or sent with `niwa retask` |
+| `stopped-on-purpose` | somebody stopped it with `niwa stop`, and nobody has taken it up again since | a turn a person types in the session, their answer to a permission prompt, `niwa retask` or `niwa resume` |
+| `release-unknown` | somebody stopped it with `niwa stop`, and niwa can't tell whether anybody has taken it up again since | the same |
 | `wake-limit` | it has been woken 10 times since a person last typed in it | the person's next turn in the session |
 | `quiet-period` | a person typed in it within the last 15 minutes | the end of the 15 minutes |
 
@@ -1820,16 +1877,11 @@ doesn't. When niwa can't tell when a person last typed, the wake is refused
 `cant-tell`, nothing is held and the count is left as it stands. Just before
 the claim, the wake reads the wake limit and the quiet period once more.
 
-**niwa stop and claude stop.** `niwa stop` writes the session's stop note
-with `by: "niwa stop"`, and that's what marks a stop as a person's. The
-`claude stop` command, or a session that ends on its own, leaves no note,
-and niwa can't tell either from a clean end, so the session is woken as
-usual. A stop note retask writes for its own stop names its caller instead
-(`cli`, `watch`, `observe`, `authority-change` or `wake`), and one with no
-`by`, as an older niwa wrote, isn't a person's stop either. A note that
-fails its strict read refuses the wake as `cant-tell`. A transcript that
-can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
-a turn that would release it.
+**niwa stop and claude stop.** What releases a `niwa stop`, and what one that
+fails has done, is under [What a niwa stop holds](#what-a-niwa-stop-holds).
+The hold reads the same check the watcher makes. The `claude stop` command, or
+a session that ends on its own, leaves no stop note, and niwa can't tell
+either from a clean end, so the session is woken as usual.
 
 **A live idle session with nothing in flight.** Under the current terms of
 `niwa wake on`, the pass stops a live idle session whose wait is met and
@@ -2203,7 +2255,7 @@ past:
 
 ```text
 4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after a person's last turn in it
-4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; a person stopped it with niwa stop, and their next turn in the session releases it
+4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it
 4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it; alert sent at 2026-12-18T10:06:14Z
 4b1c0000-4444-4444-8444-444444444444: held (unit-over) for wait w-9f8e7d6c5b4a since 2026-12-18T10:06:12Z; its unit is marked over, and the removal takes the unit
 4b1c0000-5555-4555-8555-555555555555: deferred (pass-full) for wait w-1a2b3c4d5e6f at 2026-12-18T10:06:13Z

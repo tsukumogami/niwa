@@ -222,7 +222,8 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     When I dispatch the retask worker with "niwa dispatch --detach TASK-SECOND"
     Given the retask worker dispatched so far is kept as the second worker
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
-    And I run "niwa stop {instance}" on the worker under a pty
+    Given the worker's turns are dated and labelled as Claude Code writes them
+    When I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
     Given the second worker is stopped with its job entry kept
     And the workspace config gains:
@@ -258,7 +259,7 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     When I run "niwa wake status" from the workspace root
     Then the exit code is 0
     And the output contains "held (stopped-on-purpose) for wait w-3f9a1c2b7d4e"
-    And the output contains "a person stopped it with niwa stop, and their next turn in the session releases it"
+    And the output contains "stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it"
 
     # The second item comes true as well: the same wait gets nothing more,
     # and the held worker stays held.
@@ -271,6 +272,53 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     And the second worker's transcript holds 1 wake turn
     And the wake log holds 1 "delivered" line for wait "w-3f9a1c2b7d4e"
     And the wake log holds 1 "held" line for wait "w-3f9a1c2b7d4e"
+
+  # niwa stop on a worker the wake pass has a met wait for keeps it down: a
+  # task notification that lands in it afterwards is nobody taking it up
+  # again, so no pass wakes it. niwa retask does, once a person wants it.
+  @critical
+  Scenario: one niwa stop keeps a worker down until niwa retask wakes it
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the workspace config gains:
+      """
+      [session.answers.waits]
+      command = ".niwa/answers/waits.sh"
+      timeout = "5s"
+      """
+    And an executable ".niwa/answers/waits.sh" in the workspace root holds:
+      """
+      #!/bin/sh
+      req=$(cat)
+      sid=$(printf '%s' "$req" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')
+      printf '{"v":1,"session":"work-x","armed":true,"reason":"task","wait":{"id":"w-3f9a1c2b7d4e","source":"declared","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2026-01-01T00:00:00Z","met":true}],"ended_at":null,"ended_reason":null},"needs":[]}\n' "$sid"
+      """
+    When I run "niwa wake on" at a terminal, typing the code it shows
+    Then the exit code is 0
+    Given no koto is on PATH from here on
+    And the worker's turns are dated and labelled as Claude Code writes them
+    When I run "niwa stop {instance}" on the worker under a pty
+    Then the exit code is 0
+    Given a task notification lands in the worker's transcript
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 0 times
+    And niwa sessions --json shows the worker's wake state "held" with reason "stopped-on-purpose" for wait "w-3f9a1c2b7d4e"
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 0 times
+    And the worker's transcript holds 0 wake turns
+
+    When I retask the worker by instance name with "TASK-TWO"
+    Then the exit code is 0
+    And the worker's transcript ends with "TASK-TWO"
 
   # A worker still live and idle when its wait comes true is never stopped:
   # it's held running. Once that hold has stood six minutes it's marked

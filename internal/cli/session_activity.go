@@ -157,7 +157,11 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 func activityLedger(st workspace.SessionState) []activity.Entry {
 	entries := make([]activity.Entry, 0, len(st.Ledger)+1)
 	for _, e := range st.Ledger {
-		entries = append(entries, activity.Entry{At: e.At, OutsideResume: e.Kind == workspace.LedgerKindOutsideResume})
+		entries = append(entries, activity.Entry{
+			At:            e.At,
+			OutsideResume: e.Kind == workspace.LedgerKindOutsideResume,
+			Deliberate:    e.Kind == workspace.LedgerKindRetask || e.Kind == workspace.LedgerKindResume,
+		})
 	}
 	if w := st.HookEvictedThrough; w != nil {
 		entries = append(entries, activity.Entry{At: *w, EvictedThrough: true})

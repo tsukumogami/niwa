@@ -83,6 +83,15 @@ issued. A session whose agent isn't Claude, whose state can't be read, or
 whose short id Claude Code lists for another session is refused before any
 stop runs.
 
+A stop holds: no part of niwa that acts by itself (the session watcher, the
+wake pass, a niwa watch continuation) starts the session again until somebody
+takes it up on purpose, with a turn typed in it, an answer to a permission
+prompt, niwa retask or niwa resume. Claude Code or a person can still start
+the session, and niwa doesn't stop it again. Run niwa stop on a session that
+is already down to have it left down. A niwa stop that fails promises none of
+this. While another niwa command is acting on the session, stop fails at once
+and the session isn't stopped: run it again once that is over.
+
 A session that set a hold with niwa wait set keeps it: stop reports the hold
 and leaves it, since a stop answers nothing.
 
@@ -311,7 +320,10 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 // it stops a session in any activity, a busy one or one waiting for an answer
 // included. Before the stop it writes the session's stop note (noteStop),
 // which reads the transcript's unanswered calls, so a later retask can tell
-// the calls this stop cut from a prompt a person was asked.
+// the calls this stop cut from a prompt a person was asked. It writes the note
+// again once the process has gone, and one for a session already down: the
+// note is what keeps every part of niwa that acts by itself from waking the
+// session (stopStanding), so a stop that can't write it isn't a success.
 func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOutcome, error) {
 	spec, err := stoppableSession(c, target)
 	if err != nil {
@@ -322,7 +334,10 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	// directory, so it can be taken for an instance whose directory is gone.
 	release, err := tryInstanceLockFunc(c.InstancePath, instanceLockHolder(verbStop))
 	if err != nil {
-		return stopOutcome{}, workerRefuse(verbStop, target, retaskConcurrency, "%s", instanceLockReason(err))
+		// An act of niwa's own ends by itself, and may leave the session
+		// running: whoever asked for the stop has to know that it isn't
+		// stopped and what to do.
+		return stopOutcome{}, workerRefuse(verbStop, target, retaskConcurrency, "%s, so the session isn't stopped; run niwa stop again once that is over", instanceLockReason(err))
 	}
 	if release != nil {
 		defer release()
@@ -450,6 +465,17 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 		return nil
 	}
 
+	// noteDown ends a stop of a session that is already down. Its note says
+	// somebody wants it down, which is what keeps niwa from waking it: niwa may
+	// have stopped it itself and owe it a wake. It names no cut call, since
+	// this stop cut none, and it replaces the note that was there.
+	noteDown := func() (stopOutcome, error) {
+		if err := noteStopDown(c.WorkspaceRoot, c.SessionID); err != nil {
+			return refuse(retaskStateUnknown, "session %s is already down, but its stop note couldn't be written (%v), so niwa may still wake it; run niwa stop again", c.SessionID, err)
+		}
+		return stopOutcome{PriorState: stopPriorStopped}, nil
+	}
+
 	switch {
 	case obs.JobStopped:
 		// Claude Code recorded the job stopped. A row still running is a stop
@@ -459,12 +485,12 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 				return stopOutcome{}, err
 			}
 		}
-		return stopOutcome{PriorState: stopPriorStopped}, nil
+		return noteDown()
 	case !obs.LiveProcess:
 		// Listed with no process, or not listed and no job entry: nothing of
 		// the session is running.
 		if obs.Listed || obs.JobStateKind == jobStateMissing {
-			return stopOutcome{PriorState: stopPriorStopped}, nil
+			return noteDown()
 		}
 		return refuse(retaskStateUnknown, "Claude Code doesn't list session %s, yet its job state doesn't read stopped", c.SessionID)
 	}
@@ -485,11 +511,12 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 		return refuse(retaskStateUnknown, "Claude Code's listing and job state for session %s don't say what it is doing", c.SessionID)
 	}
 
-	// The stop note, before the stop: which calls niwa's own stop cuts, and
-	// what the session was doing, so a later retask can tell them from a
-	// prompt a person was asked.
+	// The stop note, before the stop: that somebody wants the session down,
+	// which calls niwa's own stop cuts, and what the session was doing, so a
+	// later retask can tell them from a prompt a person was asked.
 	transcript := sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, "")
-	if err := noteStop(c.WorkspaceRoot, transcript, c.SessionID, prior); err != nil {
+	note, err := noteStop(c.WorkspaceRoot, transcript, c.SessionID, prior)
+	if err != nil {
 		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
 	}
 	if err := stopSessionFunc(ctx, c.ShortID); err != nil {
@@ -497,6 +524,12 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 	}
 	if err := settle(); err != nil {
 		return stopOutcome{}, err
+	}
+	// The same note again, now that the process has gone. A prompt queued in
+	// the session can be taken up while it ends, and that turn is newer than
+	// the first note; it is older than this one, so it releases nothing.
+	if err := noteStopAgain(c.WorkspaceRoot, note); err != nil {
+		return refuse(retaskStateUnknown, "session %s is down, but its stop note couldn't be written again (%v), so a turn it took while it was ending may let niwa wake it; run niwa stop again", c.SessionID, err)
 	}
 	return stopOutcome{PriorState: prior, StopIssued: true}, nil
 }

@@ -483,6 +483,8 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// Whether a PermissionRequest hook among the session's recorded
 		// plugin directories owns its dialogs (observe_prompt_owner.go).
 		PromptOwner: observerPromptOwner,
+		// Whether a niwa stop of the session still stands (stop_standing.go).
+		StopStanding: observerStopStanding,
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed
 		// host.

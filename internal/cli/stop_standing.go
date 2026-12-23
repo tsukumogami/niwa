@@ -1,0 +1,107 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// A niwa stop stands until somebody takes the session up again on purpose.
+// stopStanding is the one read of whether it does. Retask's core asks it for
+// every caller that acts by itself, the wake pass asks it for its hold, and
+// the observer asks it about a wake it owes and a dialog it would act on, so
+// none of them can read a stop differently from another.
+
+// The words a standing stop refuses with. Like retaskNoticeDelivered they
+// aren't among retask's published state words (retaskStateWords): niwa retask
+// itself is never refused with one. The wake pass's hold reasons and the
+// observer's decision reasons spell them the same.
+const (
+	// retaskStoppedOnPurpose is a session niwa stop stopped, with nothing
+	// since that releases it.
+	retaskStoppedOnPurpose = "stopped-on-purpose"
+	// retaskReleaseUnknown is a session niwa stop stopped, with something
+	// since that niwa can't tell from a deliberate wake, or whose transcript
+	// or ledger can't be read.
+	retaskReleaseUnknown = "release-unknown"
+	// retaskStopNoteUnreadable is a session whose stop note is there and
+	// can't be read, so whether niwa stop wrote it is unknown.
+	retaskStopNoteUnreadable = "stop-note-unreadable"
+)
+
+// standingStop is what stopStanding found: Word is empty when no stop stands,
+// and otherwise one of the three words above, with Detail saying why.
+type standingStop struct {
+	Word   string
+	Detail string
+}
+
+// stands reports whether the session has to be left as it is.
+func (s standingStop) stands() bool { return s.Word != "" }
+
+// stopStanding reads, at now, whether a niwa stop of v's session still stands.
+// The note is looked up under the id niwa's records hold; the ledger and the
+// transcript are read under the id the session runs under now, which is where
+// a turn and a wake's entry land.
+//
+// No note, or one niwa wrote before a stop of its own, is no stop. A retask
+// entry newer than the note releases it by itself, before the transcript is
+// read, since the command is the deliberate wake whether or not its turn
+// landed. A resume entry is written before a launch that can still fail, so
+// it releases only through a turn it claims (activity.Released); niwa resume
+// removes the note once the session is running.
+//
+// The wake pass and niwa authority change write retask entries too, but never
+// one newer than a note that stands: the core asks this right before it
+// writes the entry, under the instance lock niwa stop needs to write a note.
+// One they wrote before the stop is older than the note and counts for
+// nothing, and neither does its turn, whenever that lands.
+func stopStanding(v workerView, now time.Time) standingStop {
+	note, err := workspace.ReadStopNote(v.Root, v.SessionID)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return standingStop{}
+	case err != nil:
+		return standingStop{retaskStopNoteUnreadable, fmt.Sprintf("the stop note of session %s can't be read (%v), so niwa can't tell whether niwa stop stopped it", v.SessionID, err)}
+	case !note.StoppedOnPurpose():
+		return standingStop{}
+	}
+	unknown := func(why string) standingStop {
+		return standingStop{retaskReleaseUnknown, fmt.Sprintf("niwa stop stopped session %s, and %s, so niwa can't tell whether somebody has taken it up again since", v.SessionID, why)}
+	}
+	st, err := workspace.ReadSessionState(v.Root, v.running())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return unknown(fmt.Sprintf("the record of who sent its turns can't be read (%v)", err))
+	}
+	for _, e := range st.Ledger {
+		if e.Kind == workspace.LedgerKindRetask && e.At.After(note.WrittenAt) {
+			return standingStop{}
+		}
+	}
+	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID), activity.MaxRead)
+	if err != nil {
+		return unknown(fmt.Sprintf("its transcript can't be read (%v)", err))
+	}
+	switch activity.Released(res, note.WrittenAt, now, activityLedger(st)...) {
+	case activity.WasReleased:
+		return standingStop{}
+	case activity.CantTell:
+		return unknown("its transcript holds something after the stop whose sender niwa can't name, or doesn't reach back to the stop")
+	}
+	return standingStop{retaskStoppedOnPurpose, fmt.Sprintf("niwa stop stopped session %s, and nobody has taken it up again since; a turn a person types in it, niwa retask or niwa resume releases it", v.SessionID)}
+}
+
+// observerStopStanding is stopStanding for the observer's pass: the decision
+// reason a standing stop of m's session gives, "" for none.
+func observerStopStanding(m observe.Marker, now time.Time) observe.DecisionReason {
+	v := workerView{Root: m.WorkspaceRoot, SessionID: m.SessionID, InstancePath: m.Instance}
+	if id := resumedRunningID(m.SessionID, m.Instance, m.WorkspaceRoot); id != m.SessionID {
+		v.RunningID = id
+	}
+	return observe.DecisionReason(stopStanding(v, now).Word)
+}

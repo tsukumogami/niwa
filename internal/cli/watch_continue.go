@@ -78,7 +78,8 @@ var watchHaltStates = map[string]bool{
 
 // watchCoreDeferReasons is watch's own text for each core refusal it defers
 // on, so a watch user never reads a retask message. Every core state word but
-// the halt words has an entry (TestWatchDeferReasonsCoverCoreStates). The
+// the halt words has an entry (TestWatchDeferReasonsCoverCoreStates), and so
+// has each word of a standing niwa stop (stop_standing.go). The
 // concurrency entry is replaced by the lock's own reason, which names the
 // holder.
 var watchCoreDeferReasons = map[string]string{
@@ -105,6 +106,10 @@ var watchCoreDeferReasons = map[string]string{
 		retaskMinClaudeVersion[0], retaskMinClaudeVersion[1], retaskMinClaudeVersion[2]),
 	retaskStopFailed:    "stopping the review session failed; a later pass tries again",
 	retaskSettleTimeout: "the review session's stop didn't settle in time; a later pass tries again",
+	// The words of a standing niwa stop, which aren't retask's state words.
+	retaskStoppedOnPurpose:   "somebody stopped the review session with niwa stop, and nobody has taken it up again since",
+	retaskReleaseUnknown:     "somebody stopped the review session with niwa stop, and niwa can't tell whether anybody has taken it up again since",
+	retaskStopNoteUnreadable: "the review session's stop note can't be read, so niwa can't tell whether somebody stopped it",
 }
 
 // watchContinuation is one continuation of a staged review: what continueReview

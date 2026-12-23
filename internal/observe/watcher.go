@@ -153,6 +153,13 @@ type Config struct {
 	// supplies it, since launch records aren't the watcher's to read. Nil, as
 	// in the observer's own tests, reads every session as having no owner.
 	PromptOwner func(m Marker) PromptOwner
+	// StopStanding reads whether a niwa stop of m's session still stands at
+	// now: WhyStoppedOnPurpose, WhyReleaseUnknown or WhyStopNoteUnreadable, or
+	// "" when none does. The pass asks it about a session it owes a wake, and
+	// about one the table would get moving. Package cli supplies it: it is the
+	// check the acting function makes again under the session's lock. Nil
+	// reads no stop, which leaves that check to the acting function alone.
+	StopStanding func(m Marker, now time.Time) DecisionReason
 	// Unstick is the acting function: it gets m's session moving through
 	// retask, as the observer, and reports what came of it. It is the
 	// watcher's only route to retask. A decision can be act only when it is
@@ -838,6 +845,15 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	decision, reason := Decide(in)
 	if mode.Configured && mode.Fail != "" {
 		decision, reason = DecisionCantTell, mode.Fail
+	}
+	// A session stopped with niwa stop and opened again stands on its dialog
+	// with the stop still in force. It starts no act, which the acting
+	// function would refuse on every pass at the cost of the host's hourly
+	// limit.
+	if decision == DecisionAct || decision == DecisionWouldAct {
+		if why := w.stopStanding(m, now); why != "" {
+			decision, reason = refusalDecision(why), why
+		}
 	}
 	// The answer gate is asked only about a session the table would get
 	// moving, and can only turn that into a leave.

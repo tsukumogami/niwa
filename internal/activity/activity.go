@@ -3,8 +3,9 @@
 // Claude Code writes on each transcript entry.
 //
 // The scan decodes each line into a struct that holds only the labels and the
-// timestamp, so message text (`message`, `origin.body`) is never decoded and
-// can't reach any output. It reads at most the last MaxRead bytes of a
+// timestamp, so message text (`message`, `origin.body`) is never kept and
+// can't reach any output: of `message` only the kind of its content is read
+// (shape). It reads at most the last MaxRead bytes of a
 // transcript, opens it without following a symlink and without blocking on a
 // FIFO, and refuses anything but a regular file: the scan runs inside
 // lock-free reads like niwa sessions, which must neither hang nor follow a
@@ -81,6 +82,13 @@ type Result struct {
 	// Start is the offset the read began at: 0 for a whole read, Size minus
 	// the read's limit otherwise. Every byte from Start to Size was read.
 	Start int64
+	// Doubts are the lines that might have been a person's turn or answer and
+	// that nothing on them settles (see Doubt), in file order. Only Released
+	// reads them.
+	Doubts []Doubt
+	// FirstAt is the time of the first dated line the read reached, whatever
+	// kind of line it is; zero when none is dated.
+	FirstAt time.Time
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
 	// turn and an empty result means no turn exists at all.
@@ -88,7 +96,8 @@ type Result struct {
 }
 
 // entry is the projection a transcript line is decoded into. It holds the
-// labels and the timestamp and nothing else.
+// labels, the timestamp and the kind of content the message holds, and nothing
+// else.
 type entry struct {
 	Type         string `json:"type"`
 	IsSidechain  bool   `json:"isSidechain"`
@@ -100,6 +109,7 @@ type entry struct {
 	PermissionDecision struct {
 		Source string `json:"source"`
 	} `json:"permissionDecision"`
+	Message   shape  `json:"message"`
 	Timestamp string `json:"timestamp"`
 }
 
@@ -152,12 +162,14 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	for {
 		line, tooLong, err := readLine(r)
 		if len(line) > 0 || tooLong {
-			switch t, kind := turnOf(line, tooLong); kind {
+			e, ok := decodeLine(line, tooLong)
+			switch t, kind := turnOf(e, ok); kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
 			case lineAnswer:
 				res.Answers = append(res.Answers, t.At)
 			}
+			res.noteDoubt(e, ok)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -216,19 +228,26 @@ const (
 	lineAnswer
 )
 
-// turnOf reads one line and says what it is. A line that can't be decoded,
+// decodeLine decodes one line. ok is false for a line that can't be decoded or
+// was too long to try; a blank line is an entry with nothing in it.
+func decodeLine(line []byte, tooLong bool) (e entry, ok bool) {
+	if tooLong {
+		return entry{}, false
+	}
+	if line = bytes.TrimSpace(line); len(line) == 0 {
+		return entry{}, true
+	}
+	if err := json.Unmarshal(line, &e); err != nil {
+		return entry{}, false
+	}
+	return e, true
+}
+
+// turnOf says what a decoded line is. A line that can't be decoded,
 // or was too long to try, is kept as an unreadable turn: it might have been a
 // prompt, and whatever it was it isn't counted as a person's.
-func turnOf(line []byte, tooLong bool) (Turn, int) {
-	if tooLong {
-		return Turn{}, lineTurn
-	}
-	line = bytes.TrimSpace(line)
-	if len(line) == 0 {
-		return Turn{}, lineOther
-	}
-	var e entry
-	if err := json.Unmarshal(line, &e); err != nil {
+func turnOf(e entry, ok bool) (Turn, int) {
+	if !ok {
 		return Turn{}, lineTurn
 	}
 	if e.Type != "user" || e.IsSidechain {
@@ -305,10 +324,15 @@ type Activity struct {
 // dropped without proof that no turn rested on them, the newest dated At:
 // it claims no turn of its own, and every turn no other entry claims, dated
 // at or before At plus ClaimWindow, reads unattributed.
+//
+// Deliberate marks an entry somebody's own command wrote (niwa retask, niwa
+// resume) rather than a program acting by itself. It changes no claim; only
+// Released reads it.
 type Entry struct {
 	At             time.Time
 	OutsideResume  bool
 	EvictedThrough bool
+	Deliberate     bool
 }
 
 // ProgramEntries is the entries of programs that put a prompt in at each of
@@ -559,12 +583,21 @@ func candidates(res Result, now time.Time) []candidate {
 // can't leave a turn unclaimed: each one past the first pairing claims a turn
 // of its own and marks it unattributed.
 func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed []bool) {
+	claimed, ambiguous, unattributed, _ = claimBy(turns, ledger)
+	return claimed, ambiguous, unattributed
+}
+
+// claimBy is claim with the entry that claimed each turn: the zero Entry for
+// an unclaimed one, and the outside-resume or evicted entry for a turn one of
+// those claimed on its own.
+func claimBy(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed []bool, by []Entry) {
 	sends := slices.Clone(ledger)
 	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
 
 	claimed = make([]bool, len(turns))
 	ambiguous = make([]bool, len(turns))
 	unattributed = make([]bool, len(turns))
+	by = make([]Entry, len(turns))
 	// claimOf is the turn each entry's claim landed on, through its partner
 	// for a paired entry, or -1. paired marks the niwa entries an
 	// outside-resume entry has already paired with.
@@ -595,6 +628,7 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 		for _, i := range in {
 			if !claimed[i] {
 				claimed[i] = true
+				by[i] = s
 				claimOf[k] = i
 				if s.OutsideResume {
 					unattributed[i] = true
@@ -618,11 +652,12 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 		for i, t := range turns {
 			if !claimed[i] && !t.at.After(end) {
 				claimed[i] = true
+				by[i] = s
 				unattributed[i] = true
 			}
 		}
 	}
-	return claimed, ambiguous, unattributed
+	return claimed, ambiguous, unattributed, by
 }
 
 // Spent reports, for each entry of ledger, whether it is an outside-resume

@@ -76,6 +76,11 @@ can run resume, and starting a session again says nothing about whether its
 question was answered. The session lifts its own hold with niwa wait clear, and
 a person lifts it with niwa wait clear --session.
 
+A resume that worked ends a niwa stop of the session: niwa wakes it by itself
+again. One that was refused, or whose launch failed, leaves the stop standing.
+When the session is running but the stop's note can't be removed, resume says
+so and exits non-zero.
+
 Resume refuses, before it restores or launches anything, when no record or
 more than one matches, when the session's transcript is gone or the session is
 still running, when something other than the instance occupies its path, and
@@ -113,6 +118,10 @@ var resumeLaunchFunc = realResumeLaunch
 // named the resumed session's id. A package variable so a test can fail that
 // one write and leave the one before the launch alone.
 var writeResumedMappingFunc = workspace.WriteSessionMapping
+
+// removeStopNoteFunc removes the stop note once the session is running. A
+// package variable so a test can fail it.
+var removeStopNoteFunc = workspace.RemoveStopNote
 
 // resumeCaptureTimeout bounds the wait for the resumed worker's session
 // record, as dispatchCaptureTimeout does for a dispatch.
@@ -939,6 +948,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// The session is running again because somebody asked for it, so a niwa
+	// stop of it is over. A resume with no prompt leaves nothing else that
+	// says so: it adds no turn and no ledger entry. The note is under the
+	// recorded id, and it goes only here, past every refusal and failed
+	// launch, which leave the stop standing. One that can't be removed is
+	// reported below, once the resume itself has been.
+	noteErr := removeStopNoteFunc(root, recordedID)
+
 	// A resume keeps the hold. It can be run by another session, and starting
 	// a session again says nothing about whether its question was answered, so
 	// the hold ends only when the session or a person lifts it. It is read
@@ -958,6 +975,19 @@ func runResume(cmd *cobra.Command, args []string) error {
 		refreshCtx = context.Background()
 	}
 	refreshActivityCheckpointByID(refreshCtx, root, sessionID, "resume", stderr)
+	// noteLeft is the error of a resume that worked and couldn't end the niwa
+	// stop: the session runs, but no part of niwa that acts by itself wakes it
+	// once it is down, so it isn't reported as a plain success.
+	noteLeft := func() error {
+		return &documentedError{
+			err: fmt.Errorf("niwa: error: session %s was resumed and is running, but the note niwa stop left for it couldn't be removed (%w), so niwa still treats it as stopped on purpose and won't wake it by itself; a turn a person types in it ends that, and so does removing %s",
+				sessionID, noteErr, filepath.Join(workspace.StopNoteDir(root), recordedID+".json")),
+			detail: fmt.Sprintf("session %s was resumed and is running, but the note niwa stop left for it couldn't be removed, so niwa still treats it as stopped on purpose and won't wake it by itself; a turn a person types in it ends that, and so does removing the note", sessionID),
+		}
+	}
+	if jsonOut && noteErr != nil {
+		return refuse(noteLeft())
+	}
 	if jsonOut {
 		doc := resumeDoc{
 			Schema: clidoc.KindResume,
@@ -991,6 +1021,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 	if hold != nil {
 		fmt.Fprintf(out, "  held for a person: %s. Resume kept the hold. %s\n",
 			holdPhrase(root, holdID, hold, time.Now()), holdLiftText(holdID))
+	}
+	if noteErr != nil {
+		return noteLeft()
 	}
 	return nil
 }
