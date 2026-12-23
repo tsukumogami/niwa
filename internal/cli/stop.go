@@ -321,9 +321,11 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 // included. Before the stop it writes the session's stop note (noteStop),
 // which reads the transcript's unanswered calls, so a later retask can tell
 // the calls this stop cut from a prompt a person was asked. It writes the note
-// again once the process has gone, and one for a session already down: the
-// note is what keeps every part of niwa that acts by itself from waking the
-// session (stopStanding), so a stop that can't write it isn't a success.
+// again once the process has gone. A session already down gets one too, and one
+// recorded stopped whose process still runs gets it before the wait and again
+// after. The note is what keeps every part of niwa that acts by itself from
+// waking the session (stopStanding), so a stop that can't write it isn't a
+// success.
 func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOutcome, error) {
 	spec, err := stoppableSession(c, target)
 	if err != nil {
@@ -479,8 +481,14 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 	switch {
 	case obs.JobStopped:
 		// Claude Code recorded the job stopped. A row still running is a stop
-		// in progress, waited for like one niwa issued.
+		// in progress, waited for like one niwa issued. Its note is written
+		// before the wait, so one that runs out leaves the stop standing, and
+		// again by noteDown, so a turn the process took while it was ending
+		// is older than the note.
 		if obs.LiveProcess {
+			if err := noteStopDown(c.WorkspaceRoot, c.SessionID); err != nil {
+				return refuse(retaskStateUnknown, "session %s is still ending, and its stop note couldn't be written (%v), so niwa may still wake it; run niwa stop again", c.SessionID, err)
+			}
 			if err := settle(); err != nil {
 				return stopOutcome{}, err
 			}

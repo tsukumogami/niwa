@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -811,5 +812,113 @@ func TestTheWakePassLeavesAStoppedSessionDown(t *testing.T) {
 	f.run(t)
 	if f.sent != 2 {
 		t.Errorf("%d turns sent after niwa retask, want 2; record %+v", f.sent, f.record(t))
+	}
+}
+
+// A job recorded stopped whose process hasn't gone gets its note before niwa
+// stop waits for it: a wait that runs out, or a command killed in it, still
+// leaves the stop standing. A note that can't be written fails the command.
+func TestStopNotesASessionStillEndingBeforeItWaits(t *testing.T) {
+	setup := func(t *testing.T) *stopFixture {
+		f := newStopFixture(t)
+		tgtSeed(t, f.root, tgtAlpha)
+		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
+		f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+		retaskSettleBound = 0
+		return f
+	}
+	// niwaStopNote reads the note and checks it is niwa stop's, with no call.
+	niwaStopNote := func(t *testing.T, root, sessionID string) workspace.StopNote {
+		t.Helper()
+		n, err := workspace.ReadStopNote(root, sessionID)
+		if err != nil || !n.StoppedOnPurpose() || n.PriorClass != stopPriorStopped || len(n.PendingCallIDs) != 0 {
+			t.Errorf("note = %+v, %v; want niwa stop's, stopped, with no call", n, err)
+		}
+		return n
+	}
+	t.Run("the wait runs out", func(t *testing.T) {
+		rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) { s.Session.State = "stopped" })
+		writeLabelledTranscript(t, rf, time.Now().UTC().Add(-time.Minute))
+		appendFile(t, sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID), tToolUse(guardModel, "toolu_open", "Bash")+"\n")
+		probeRegistry(t, probeEntry("ws", rf.root))
+		savedPlace := stopPlace
+		t.Cleanup(func() { stopPlace = savedPlace })
+		stopPlace = func(string) attribution.Attribution { return testPerson }
+		retaskSettleBound = 0
+		_, err := runStopCommand(t, "--workspace", rf.root, "--json", resumeTestInstance)
+		var wr *workerRefusal
+		if !errors.As(err, &wr) || wr.State != retaskSettleTimeout || !strings.Contains(wr.Detail, "as running") {
+			t.Fatalf("stop = %v, want a %s refusal saying the session still runs", err, retaskSettleTimeout)
+		}
+		niwaStopNote(t, rf.root, resumeTestSessionID)
+		before, err := os.ReadFile(rf.stopNoteFile(resumeTestSessionID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The process ends after the command gave up on it: from here on the
+		// note is all that keeps niwa from waking the session.
+		if err := rf.stub.SetAlive(retaskTestShort, false, ""); err != nil {
+			t.Fatal(err)
+		}
+		writeChangedRecord(t, rf) // what the authority-change caller wakes for
+		for kind, act := range selfActing(t, rf) {
+			t.Run(kind, func(t *testing.T) {
+				for range 3 {
+					res, err := act()
+					assertLeftDown(t, rf, res, err, retaskStoppedOnPurpose, before)
+				}
+			})
+		}
+	})
+	t.Run("the process goes", func(t *testing.T) {
+		f := setup(t)
+		retaskSettleBound = 5 * time.Second
+		var first workspace.StopNote
+		calls := 0
+		listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+			if calls++; calls == 1 {
+				return []claudeSessionRow{stopLiveRow(tgtAlpha)}, nil
+			}
+			if calls == 2 {
+				first = niwaStopNote(t, f.root, tgtAlpha.sessionID)
+			}
+			return []claudeSessionRow{stopDoneRow(tgtAlpha)}, nil
+		}
+		if _, err := f.run(t, tgtAlpha.instanceName); err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+		if second := niwaStopNote(t, f.root, tgtAlpha.sessionID); !second.WrittenAt.After(first.WrittenAt) {
+			t.Errorf("notes dated %v then %v, want the second newer", first.WrittenAt, second.WrittenAt)
+		}
+	})
+	t.Run("the note can't be written", func(t *testing.T) {
+		f := setup(t)
+		saved := writeStopNoteFunc
+		t.Cleanup(func() { writeStopNoteFunc = saved })
+		writeStopNoteFunc = func(string, workspace.StopNote) error { return errors.New("disk full") }
+		out, err := f.run(t, "--json", tgtAlpha.instanceName)
+		wr := assertStopRefused(t, f, out, err, tgtAlpha.instanceName, retaskStateUnknown)
+		if !strings.Contains(wr.Detail, "still ending") || !strings.Contains(wr.Detail, "run niwa stop again") {
+			t.Errorf("detail %q doesn't say the session is still ending and to run it again", wr.Detail)
+		}
+	})
+}
+
+// A stop holds against every caller but the two that are a person's niwa
+// retask, an empty kind and one nobody has named here yet included.
+func TestAStopHoldsUnlessTheCallerIsARetask(t *testing.T) {
+	for kind, want := range map[string]bool{
+		retaskCallerCLI:             false,
+		retaskCallerReviewFollowup:  false,
+		retaskCallerObserve:         true,
+		retaskCallerWake:            true,
+		retaskCallerWatch:           true,
+		retaskCallerAuthorityChange: true,
+		"a kind added later":        true,
+		"":                          true,
+	} {
+		if got := stopHolds(kind); got != want {
+			t.Errorf("stopHolds(%q) = %v, want %v", kind, got, want)
+		}
 	}
 }

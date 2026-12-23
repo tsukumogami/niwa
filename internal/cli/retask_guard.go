@@ -54,7 +54,8 @@ func noteStopAgain(root string, note workspace.StopNote) error {
 	return writeStopNoteFunc(root, note)
 }
 
-// noteStopDown writes niwa stop's note for a session that is already down.
+// noteStopDown writes niwa stop's note for a session that is already down, or
+// whose job is recorded stopped while its process ends. It names no cut call.
 func noteStopDown(root, sessionID string) error {
 	return writeStopNoteFunc(root, workspace.StopNote{
 		SessionID:  sessionID,
@@ -106,16 +107,17 @@ func pendingIDs(calls []sources.PendingCall) []string {
 	return out
 }
 
-// stopHolds reports whether a niwa stop holds against caller kind. It does
-// for each caller that acts by itself, and for niwa authority change, which
-// somebody runs to change a record and not to start the session. niwa retask,
-// to a session or to a review, is the deliberate wake.
+// stopHolds reports whether a niwa stop holds against caller kind. niwa
+// retask, to a session or to a review, is the deliberate wake, so those two
+// may wake a stopped session. It holds against everything else: each caller
+// that acts by itself, niwa authority change, which somebody runs to change a
+// record and not to start the session, and a kind not named here.
 func stopHolds(kind string) bool {
 	switch kind {
-	case retaskCallerObserve, retaskCallerWake, retaskCallerWatch, retaskCallerAuthorityChange:
-		return true
+	case retaskCallerCLI, retaskCallerReviewFollowup:
+		return false
 	}
-	return false
+	return true
 }
 
 // checkStanding refuses the run while a niwa stop stands against its caller.

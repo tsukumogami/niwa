@@ -3144,8 +3144,8 @@ workspace root (mode 0600, in directories of mode 0700). `niwa stop` writes it
 again once the process has gone. It names the tool calls the transcript left
 unanswered at that moment and what the worker was doing (`busy`, `idle`,
 `awaiting-input` or `attached`, or `stopped`, with no call named, for a
-session `niwa stop` found already down). Retask's note names
-only the calls its first read saw. A note counts only for its own session and
+session `niwa stop` found already down or recorded stopped). Retask's note
+names only the calls its first read saw. A note counts only for its own session and
 only for the calls it names, so a stale one names calls that are no longer
 pending and changes nothing. A note retask can't write refuses the stop with
 `state-unknown`. A confirmed wake removes it, and so does a `niwa resume` once

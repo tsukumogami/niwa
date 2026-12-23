@@ -1659,14 +1659,20 @@ turn yet, and leaves it down once it ends.
 another niwa command is acting on the session, `niwa stop` fails at once with
 `concurrency` and has stopped nothing: run it again once that is over. It
 fails with `state-unknown` when it can't write the stop note. If the message
-says to run `niwa stop` again, the session is down but niwa may still wake it;
-otherwise the write failed before the stop, and nothing was stopped. Running
-it on a session that is already down is how to have that session left down.
+says to run `niwa stop` again, the session is down or still ending, but niwa
+may still wake it; otherwise the write failed before the stop, and nothing was
+stopped. It fails with `settle-timeout` when the session's process is still
+running once the wait ends. The note it wrote before the wait stands, though a
+person's turn the session takes while it is ending can still release it: run
+`niwa stop` again. Running it on a session that is already down is how to have
+that session left down.
 
 **The stop note.** `niwa stop` writes the session's stop note with
 `by: "niwa stop"`: before the stop, again once the process has gone, so a turn
 the session took while it was ending is older than the note, and for a session
-that is already down. That's what marks a stop as somebody's. A stop note
+that is already down. For a session Claude Code records as stopped whose
+process still runs, it writes the note before it waits for the process and
+again once that has gone. That's what marks a stop as somebody's. A stop note
 retask writes for its own stop names its caller instead
 (`cli`, `watch`, `observe`, `authority-change`, `wake` or `review-followup`),
 and one with no `by`, as an older niwa wrote, isn't somebody's stop either.
