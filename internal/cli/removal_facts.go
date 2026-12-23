@@ -21,7 +21,9 @@ import (
 // session id and an instance path that, canonicalized, is the unit's. A
 // mapping whose session id or handle a niwa watch review record names is
 // skipped: niwa records no facts for a review session. A session store that
-// can't be read gives no sessions, as a unit with no mapping has none. The
+// can't be read gives no sessions, as a unit with no mapping has none, and a
+// damaged record gives none either: what keeps the instance then is not this
+// but its callers, which ask unownedWhy when they read the liveness. The
 // bool is false when ctx ended before every session was read; the caller then
 // leaves the unit unjudged rather than judge it on part of its facts.
 //

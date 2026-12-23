@@ -75,10 +75,11 @@ func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 }
 
 // resetRefused adds the way to force to a refusal of the check an unforced
-// reset runs. While the session records, or one that may name the instance,
-// can't be read, a forced reset refuses too, so the refusal is left as it is.
+// reset runs. While the session records can't be read, or one that may name the
+// instance can't be read or placed, a forced reset refuses too, so the refusal
+// is left as it is.
 func resetRefused(workspaceRoot, instanceDir string, err error) error {
-	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || unreadMayName(mappings, unread, instanceDir) != "" {
+	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || unownedWhy(mappings, unread, instanceDir) != "" {
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))
@@ -182,7 +183,7 @@ func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
 			return unread(p.PID, err)
 		}
 		if callerplace.RunsClaude(info) {
-			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance; wait for it to exit, or end it, then run this again", p.PID), clidoc.AnswerHeld)
+			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance; wait for it to exit, or end it", p.PID), clidoc.AnswerHeld)
 		}
 		if info.EnvUnreadable && info.Argv0 == "" {
 			return unread(p.PID, errors.New("its command line is unreadable"))
@@ -207,7 +208,7 @@ func sessionProcess(procs *removal.Listing, sessionsDir string, owners []workspa
 		}
 		for _, m := range owners {
 			if sid != "" && sid == m.SessionID {
-				return withAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running; wait for it to exit, or end it, then run this again", p.PID), clidoc.AnswerHeld)
+				return withAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running; wait for it to exit, or end it", p.PID), clidoc.AnswerHeld)
 			}
 		}
 	}

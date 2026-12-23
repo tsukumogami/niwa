@@ -42,7 +42,8 @@ func procStartMatches(text string, start uint64) bool {
 }
 
 // procStartKnown reports whether text is in a form procStartMatches compares
-// on this platform, so that not matching means another process's start.
+// on this platform. When it is, not matching means another process's start,
+// except where this machine's boot time couldn't be read (procStartWall).
 func procStartKnown(text string) bool {
 	text = strings.TrimSpace(text)
 	if _, err := strconv.ParseUint(text, 10, 64); err == nil {

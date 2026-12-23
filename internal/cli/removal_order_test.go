@@ -814,3 +814,26 @@ func TestResetRefused_NoForceLineWhileTheRecordsCantBeRead(t *testing.T) {
 		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
 	}
 }
+
+// Nor does one refused while a session record names an instance niwa can't
+// place: endResetSessions refuses a forced reset for that too.
+func TestResetRefused_NoForceLineWhileARecordCantBePlaced(t *testing.T) {
+	root := t.TempDir()
+	inst := filepath.Join(root, "ws+a")
+	// Two links that name each other resolve to nothing.
+	a, b := filepath.Join(root, "loop-a"), filepath.Join(root, "loop-b")
+	if err := os.Symlink(a, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(b, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+		SessionID: "11111111-2222-4333-8444-555555555555", InstancePath: filepath.Join(a, "ws+a"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := resetRefused(root, inst, errors.New("nothing was reset")).Error(); strings.Contains(got, "--force") {
+		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
+	}
+}

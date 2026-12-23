@@ -58,7 +58,8 @@ type preflightItem struct {
 // each instance that has a mapped session, since niwa can't then tell whether
 // that session is running. So is a mapping, or a running session's directory,
 // whose path can't be resolved and might be the instance's: an unplaced path
-// never reads as no session.
+// never reads as no session. And so is a session record that can't be read or
+// parsed, for an instance no readable record names (unreadMayName).
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {

@@ -201,7 +201,7 @@ a session record niwa can't read may name it; repair the file, or remove it from
 | `niwa watch discard` | Keeps the review whose own record is the damaged one. |
 
 `niwa watch` itself doesn't ask this question when it removes a finished
-review's instance: it goes by its own staged record, which names the session.
+review's instance: it goes by its own staged record, which names the instance.
 
 Repair the file if you can: restore its permissions, or fill in the fields in
 the table above, taking `session_id` from the file's name. For a session

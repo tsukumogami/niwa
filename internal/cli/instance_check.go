@@ -41,7 +41,8 @@ func refuseStillNeeded(w io.Writer, v instanceVerb, workspaceRoot, instanceDir s
 	answer := combineAnswers(answers...)
 	// A keep that holds nothing (the listing or the gate couldn't answer)
 	// points at running the command again, not at --force. Reset adds its own
-	// --force line, unless a forced reset would refuse too (resetRefused).
+	// --force line, except while the session records leave the instance's
+	// sessions unknown, when a forced reset refuses too (resetRefused).
 	if answer == clidoc.AnswerCouldNotCheck {
 		return withAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again", v.past, removal.ScrubEvidence(kept[0].Reasons[0], unitEvidenceMax), v.cmd), answer)
 	}
