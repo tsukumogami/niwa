@@ -393,7 +393,9 @@ launch admission.
   the first minor release after it, a launch that relies on the switch's launch
   entry still works, is recorded as it is today, and prints how to admit the
   program instead. From the second minor release after, the entry has no
-  effect. Its name stays recognised, so the list's other entries keep working
+  effect, and a scheduled job that relied on it is refused when it asks for
+  authority. The notice before that, the refusal after it and both releases'
+  notes say what to do: for a script, admit it and start it with niwa. Its name stays recognised, so the list's other entries keep working
   as they do now. A recognised program's launch uses its admission, whether or
   not the entry is set.
 - **R32. It's quick.** With 100 admissions on file, an app's launch is at most
@@ -670,7 +672,10 @@ builds: a test checks that the released program contains none of their code.
       a session's child are byte for byte what that release writes.
 - [ ] With the switch's launch entry set, an unadmitted program's launch works
       and prints how to admit it, and an admitted one's is recorded under its
-      name. With the release number set to the first minor release after, both
+      name. For a script, that text and the refusal once the entry has ended
+      both name the command that admits it and the one that starts it. The
+      refusal of an admitted app that doesn't say who asks names the flag to
+      add. With the release number set to the first minor release after, both
       still hold. Set to the second, the entry has no effect, and the list's
       other entries still work.
 - [ ] With 100 admissions on file, the app's own the last of them, the median

@@ -517,7 +517,7 @@ host sessions is needed for this.
 | `program-unrecorded` | tsuku's record for the calling version is missing or can't be read | install it again, or update niwa |
 | `program-restart` | niwa can't tell which file is running, or the app runs from a removed version or from the trash | restart the app |
 | `programs-unusable` | the admissions file, one admission in it, or the home isn't what it should be | the message says what to repair, and names `HOME` or `XDG_CONFIG_HOME` when that's the cause |
-| `asker-not-named` | an admitted app asks for authority, or changes one, and doesn't say who asks | the program has to say |
+| `asker-not-named` | an admitted app asks for authority, or changes one, and doesn't say who asks | add `--own-request`, or pass the session's key; the message names both |
 | `asker-conflict` | no agent is above, and the request carries a session's key and says it's the program's own | the program has to say one |
 | `agent-above` | an agent's process or marks are above the caller, and it isn't identified as a session | start the program outside the agent's session |
 | `caller-key-unknown` | a key that matches no session in this workspace | a person opens a new terminal; a program asks in the session's own workspace, or corrects the key |
@@ -932,6 +932,17 @@ version is compared with it, so nobody has to remember to remove it. The name
 stays in the accepted list, because one unknown name makes niwa ignore the
 whole list. `destroy`, `reset` and `watch decide` stay as they are.
 
+**A scheduled script that asks for authority today.** Without the switch it's
+refused today, and it still is, now with `program-not-admitted`. With the
+switch it goes on working until the entry ends, and is refused from then on.
+`asker-not-named` never reaches it, because niwa sees only its interpreter and
+no app's admission matches. The notice before the end and the refusal after it
+both name the two steps: admit the script, then change the job's line to
+`niwa program start <name>`. The release that brings admission and the one that
+ends the entry both say so in their notes. On macOS, where scripts can't be
+admitted, they say that such a job has to run from a terminal or call niwa from
+an admitted app.
+
 ### Data Flow
 
 **An app launches a session.** The app runs `niwa dispatch --own-request`. niwa
@@ -1033,6 +1044,8 @@ go.
 
 Deliverables:
 - the notice, and the release from which the `dispatch` entry has no effect
+- a release note that says which scheduled jobs stop working then, and the two
+  steps that keep them going
 - a guide for admitted programs, which tells a script's author what differs
   under niwa: `$0` isn't the script's own path, a lock on it no longer stops a
   second run, files found through `NIWA_SCRIPT` aren't checked, and PATH holds
