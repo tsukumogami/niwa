@@ -68,8 +68,9 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   `ANTHROPIC_API_KEY`, they make real, billed model calls (CI runs neither; the Claude one is
   hand-run with `make test-functional-claude-integration`). `@codex-discovery` is out only because it fails
   wherever Codex is installed: remove it from the list when tsukumogami/niwa#304 is fixed. The
-  hermetic `@codex-posture` still runs here, though CI's runners, having no Codex, skip it; its
-  resume scenario skips, saying so, when the Codex on PATH is older than codex-cli 0.147.0.)
+  hermetic `@codex-posture` isn't excluded, but it runs only where the Codex on PATH is codex-cli
+  0.147.0 or later; anywhere else, CI's runners included, its steps skip and it still reads as
+  passed. See **Settling a timeout on hosted CI** below.)
 - `go build -o niwa-test ./cmd/niwa && for shell in bash zsh; do output=$(./niwa-test shell-init "$shell") && [ -n "$output" ] && echo "$output" | grep -q "niwa()" && echo "$output" | grep -q "__complete" || exit 1; done && rm niwa-test`
   (copied as CI has it, including its gap: `niwa()` also matches the generated completion
   functions, so a renamed wrapper still passes this check; fix CI and this line together when
@@ -77,32 +78,46 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
 
 ### Settling a timeout on hosted CI
 
-`go-test-race` and `docs-cli-scan` in the JSON file carry `local_only: true` and a `hosted` entry
-naming the `Test (ubuntu-latest)` job of `.github/workflows/test.yml`. `local_only` keeps the check
-starting here, because a change can select either one without starting that workflow (a README, a
-file under `internal/` that isn't Go, most of `docs/`). `hosted` is for a check that timed out here:
-the run may settle it on that job at the same commit instead of ending. If the workflow never
-started, that wait ends in a refusal, not a pass. No other command has a `hosted` entry:
+`go-test-race`, `docs-cli-scan` and `functional` in the JSON file carry `local_only: true` and a
+`hosted` entry naming the `Test (ubuntu-latest)` job of `.github/workflows/test.yml`. `local_only`
+keeps the check starting here, because a change can select each one without starting that workflow
+(a README, a file under `internal/` that isn't Go, most of `docs/`). `hosted` is for a check that
+timed out here: the run may settle it on that job at the same commit instead of ending. If the
+workflow never starts, that wait ends in a refusal, not a pass. The route stays
+closed when a check failed, when one with no `hosted` entry timed out, or when the run's total time
+ran out before every command started. That last run ends blocked whatever these entries say, so
+start it again when the machine is less busy.
 
-- The functional suite doesn't, because the runners have no Codex, so `@codex-posture` skips there.
-- If anything else timed out or failed, or the run's total time ran out before every command
-  started, the hosted route is closed whatever these two say.
+The hosted job runs the same tests, with these differences:
 
-The hosted job runs the same tests with these differences: `-timeout 20m` where the local one has
-30, `umask 0002`, sentinel `HOME` and `XDG_*` directories, shells required rather than skipped when
-missing, the race detector for `docs-cli-scan` too, and Linux only (the macOS-only tests run in the
-macOS jobs, once the pull request leaves draft). It skips `TestFeatures` and
-`TestDispatchAuthorityRefusalExitsNonZeroDirect` by name and runs both in its functional step;
-locally they skip in `go test` and run in the functional suite. The runners have no koto, so four
-tests that run here with koto 0.56.0 or later skip there. **Whoever settles a timeout on hosted CI
-runs those here, at the same commit, and says so in the pull request.** Each command exits non-zero
-unless every test it names ran and passed; nothing enforces running it.
-
-- For `go-test-race`:
+- `go test` runs with `-timeout 20m` where the local commands have 30, under `umask 0002`, with
+  sentinel `HOME` and `XDG_*` directories, and fails rather than skips without zsh. For
+  `docs-cli-scan` it also has the race detector, and leaves out `-count=1`, so Go may reuse a
+  cached result. It skips `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by
+  name; both need the niwa binary, and the functional suite runs them, here and there.
+- The functional suite runs with no tag filter; the scenarios filtered out here skip there.
+- It is Linux. The macOS-only unit tests don't run there, and four scenarios that need `hdiutil`
+  skip: "a reap moves a named file into a kept set on another volume", "a kept set on a volume
+  attached read-only keeps the unit with nothing moved", "a move that would leave the kept set's
+  volume under the free-disk floor keeps the unit with nothing moved" and "niwa reap keeps a clean
+  unit whose listed session's job directory is on another device". **So a timeout of `go-test-race`,
+  `docs-cli-scan` or `functional` settled on that job isn't complete until the macOS jobs pass at
+  the same commit, before the merge.** They start when the pull request leaves draft. They aren't
+  required checks, so GitHub doesn't hold the merge for them: this is a rule people follow.
+- The runners have no koto, so four tests that run here with koto 0.56.0 or later skip there, and
+  `TestReviewClearByCallerKind` uses a fake one.
+  **Whoever settles a timeout on hosted CI runs those here, at the same commit, and says so in the
+  pull request**; nothing enforces it. Each command exits non-zero unless every test it names ran
+  and passed. For `go-test-race`:
   `[ "$(go test -count=1 -v -run '^(TestReviewNeedAgainstKoto|TestReviewFollowup_ClearAgainstKoto|TestNeedClientAgainstKoto|TestSharedWaitItemAgainstKoto)$' ./internal/cli/ ./internal/watch/ | tee /dev/stderr | grep -c '^--- PASS: ')" = 4 ]`
-- For `docs-cli-scan`:
+  and for `docs-cli-scan`:
   `[ "$(go test -count=1 -v -run '^(TestReviewNeedAgainstKoto|TestReviewFollowup_ClearAgainstKoto)$' ./internal/cli/ | tee /dev/stderr | grep -c '^--- PASS: ')" = 2 ]`
+- The runners have no Codex, so the unit test `TestListAgentMCPServers_RealCodexWritesNoConfig` and
+  the `@codex-posture` scenario "a dispatched Codex worker keeps its granted posture across a
+  resume" skip there, and here too without a Codex (recent enough, for the scenario). Don't count
+  either as covered unless its log shows it ran; say in the pull request where it ran, or that it
+  ran nowhere.
 
-`internal/verificationmap` tests the `hosted` entries against the workflow, and that these four
-tests exist. A change to the map alone doesn't start the workflow that runs it, so run
-`go test ./internal/verificationmap/` after editing either file.
+`internal/verificationmap` fails when the parts of the workflow that decide what this job runs
+change, and when a test named above no longer exists. A change to the map alone doesn't start the
+workflow that runs it, so run `go test ./internal/verificationmap/` after editing either file.

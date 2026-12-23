@@ -33,6 +33,14 @@
       "timeout_secs": 3600,
       "network": true,
       "unattended": true,
+      "local_only": true,
+      "hosted": [
+        {
+          "workflow": ".github/workflows/test.yml",
+          "job": "Test (ubuntu-latest)",
+          "runs": "make test-functional"
+        }
+      ],
       "max_procs": 1024
     },
     "shell-init": {
