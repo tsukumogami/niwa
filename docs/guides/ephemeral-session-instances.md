@@ -3700,7 +3700,7 @@ root, and the root config installs again.
 - The mapping store lives in `internal/workspace/session_map.go`. `session_id`
   is validated against the UUID pattern on every path construction; don't relax
   that check — it guards path traversal from untrusted hook input.
-- The job-state read (`internal/sessionlist/job_state.go`) is shared by three
+- The job-state read (`internal/jobstate/state.go`) is shared by three
   consumers (`internal/cli/job_state.go`): the SessionStart guard keys on
   `template == "bg"`; the reaper's mapping-keyed liveness rule (`sessionLive`)
   keys on the job entry being present (live) vs gone (deleted); and the reaper's

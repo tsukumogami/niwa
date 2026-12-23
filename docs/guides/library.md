@@ -71,7 +71,8 @@ Every error is a `*niwa.Error`. Its `Reason` is the reason value
 
 A workspace that is registered but can't be read isn't an error. It is in
 `Workspaces` with a `State` that says what is wrong. One whose path holds
-control characters is left out, as the command leaves it out.
+a control character, invalid UTF-8 or a character that changes the direction of
+text is left out, as the command leaves it out.
 
 The library never writes to your program's standard output or standard error
 and never ends the process. A warning the command prints to standard error

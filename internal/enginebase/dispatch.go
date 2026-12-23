@@ -18,10 +18,10 @@ var DispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
 }
 
 // HomeDir returns the developer's home directory, or "" when it cannot be
-// resolved. Every caller treats "" as "no session records", which is the
-// same fail-safe the jobs-directory resolution has always taken: without a home
-// there is no evidence either way, and a reader with no evidence must not
-// answer.
+// resolved. A reader of session records treats "" as "no session records",
+// which is the same fail-safe the jobs-directory resolution has always taken:
+// without a home there is no evidence either way, and a reader with no evidence
+// must not answer.
 // It is a package variable so a test can point every record-store lookup at a
 // fixture home, which is what keeps the reaper's guards from reading -- and
 // being slowed by -- whatever the developer running the suite happens to have
