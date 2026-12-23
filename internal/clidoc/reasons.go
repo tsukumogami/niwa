@@ -217,6 +217,7 @@ var reasons = []Reason{
 	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them."},
 	{ReasonWaitClearFailed, "A follow-up named a niwa watch review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued."},
 	{"stray-session", "Another session is rooted in the instance."},
+	{"open-elsewhere", "Another program has the session open; closing it in that program frees it."},
 	{"concurrency", "Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
 	{"build-forks", "The Claude Code build is too old to continue a session in place, or can't be read."},

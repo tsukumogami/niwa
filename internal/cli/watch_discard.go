@@ -85,6 +85,11 @@ asked again after the stop, and once more when the session is gone. If that
 last time keeps the instance, for a process still running in it, say, the
 review stays staged and discard exits 1.
 
+A review whose session another program has open is kept with its instance,
+and the reason begins open-elsewhere. Close the session in that program, then
+run discard again. While the review's own job still runs, the reason can
+instead be that Claude Code lists the session under another id.
+
 A review staged without its session id is discarded once Claude Code lists no
 session in its instance. Until then discard keeps it, since niwa can't prove
 which session is the review's, and names each session with its job directory
@@ -690,7 +695,16 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	if d.src.DiscardsSession {
 		// claude rm deletes the session's job directory, which the rule
 		// judges with the instance, so the rule is asked before the session
-		// is touched. A review it keeps is left whole.
+		// is touched. A review it keeps is left whole, and so is one another
+		// program has open. A listing that can't be read is the session
+		// step's to report, which comes after the review's needs, handled mark
+		// and wait are settled: a review kept there keeps its session and
+		// instance only.
+		if !unrecorded {
+			if rows, err := removalpass.ListClaudeSessionsFunc(d.ctx); err == nil && sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
+				return discardOpenElsewhere("")
+			}
+		}
 		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
 			return why
 		}
@@ -952,10 +966,17 @@ func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, cou
 // lists the session: one that left the listing on its own has nothing left to
 // stop or remove, and no claude rm runs for it. It returns why the session was
 // kept, or "".
+//
+// A session another program has open is kept, with its instance: the listing
+// is asked before the stop and again after it, since the program's row says
+// nothing on its own while the review's own job runs.
 func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 	rows, err := removalpass.ListClaudeSessionsFunc(d.ctx)
 	if err != nil {
 		return removalpass.FailedWhy("Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400))
+	}
+	if sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
+		return discardOpenElsewhere("")
 	}
 	row, listed := findSessionRow(rows, rec.SessionID)
 	if !listed {
@@ -968,13 +989,20 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 		if err := stopSessionFunc(d.ctx, rec.ShortID); err != nil {
 			return removalpass.FailedWhy("Claude Code's stop of " + rec.ShortID + " failed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
-		list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
-			return removalpass.ListClaudeSessionsFunc(ctx)
-		}
-		switch waitSessionStopped(d.ctx, list, rec.SessionID, rec.ShortID, retaskSettleBound, retaskSettlePoll) {
-		case waitTimedOut:
+		stopped := waitSessionStopped(d.ctx, listJobRow(rec.SessionID, rec.ShortID), rec.SessionID, rec.ShortID, retaskSettleBound, retaskSettlePoll)
+		if stopped == waitTimedOut {
 			return removalpass.HeldWhy("its session didn't stop after Claude Code's stop of " + rec.ShortID)
-		case waitGone:
+		}
+		rows, err := removalpass.ListClaudeSessionsFunc(d.ctx)
+		if err != nil {
+			d.noteLeftStopped(rec)
+			return removalpass.FailedWhy("Claude Code's sessions could not be listed again after the stop: " + removal.ScrubEvidence(err.Error(), 400))
+		}
+		if sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
+			d.noteLeftStopped(rec)
+			return discardOpenElsewhere("; niwa had already stopped the session's background job, and the session is still open in the other program")
+		}
+		if stopped == waitGone {
 			return removalpass.KeepWhy{}
 		}
 		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
@@ -1003,6 +1031,12 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 	}
 	// By hand: niwa cleanup refuses a review's session.
 	return removalpass.KeepWhy{Reason: reason + removalpass.RemedySentence(removal.VetRemedyByHand(err)), Answer: removalpass.VetAnswer(err)}
+}
+
+// discardOpenElsewhere is why discard keeps a review whose session another
+// program has open. after says what discard had already done to it.
+func discardOpenElsewhere(after string) removalpass.KeepWhy {
+	return removalpass.HeldWhy(retaskOpenElsewhere + ": another program has its session open" + after + "; close it in that program, then run discard again")
 }
 
 // noteLeftStopped records a session discard leaves stopped, for report.
