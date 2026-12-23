@@ -257,6 +257,9 @@ func TestLegacySessionCharacterization(t *testing.T) {
 		// mapping-kept assertions below carry this case.
 		{
 			ws := buildLegacySessionWorkspace(t, dir)
+			// runReap reads the jobs root from CLAUDE_CONFIG_DIR, which the
+			// dispatch fixture points elsewhere; read it where the entry is.
+			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(ws.home, ".claude"))
 			writeJobEntry(t, filepath.Join(ws.home, ".claude", "jobs"), legacySessionID)
 			destroyed := stubDestroyAll(t)
 			cmd, stdout, _ := newLegacyCmd()
@@ -276,10 +279,13 @@ func TestLegacySessionCharacterization(t *testing.T) {
 					legacySection("live: spared report (stderr)", stderr), ws))
 		}
 
-		// Dead: no job entry, so the instance is reclaimed and its mapping
-		// deleted.
+		// Dead: a jobs root with no job entry, so the instance is reclaimed
+		// and its mapping deleted. A missing root would keep it (#1409).
 		{
 			ws := buildLegacySessionWorkspace(t, dir)
+			if err := os.MkdirAll(filepath.Join(ws.home, ".claude", "jobs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			destroyed := stubDestroyAll(t)
 			var n int
 			var reapErr error

@@ -221,9 +221,8 @@ func TestWordListsStayLinear(t *testing.T) {
 		{"run-time words through env -S, full size", rewrittenInput("env -S", 150<<10, 30000, false)},
 		{"run-time words through ssh, full size", rewrittenInput("ssh h", 150<<10, 30000, false)},
 		{"run-time words through an alias, full size", rewrittenInput("", 150<<10, 30000, true)},
-		// Past about 1500 uses the walk stops at the budget having
-		// allocated about 55 MB; 1000 uses keep a quarter of the bound
-		// spare.
+		// From about 1000 uses on the walk stops at the budget, having
+		// allocated about 55 MB.
 		{"run-time words beside a large alias", largeAliasInput(1000, "$V")},
 		// An alias whose value ends in a blank expands the next word too:
 		// each word in the chain appends the alias's value again.
@@ -320,17 +319,146 @@ func TestLaterAssignmentsInLoopsAndFunctions(t *testing.T) {
 		{name: "function", cmd: `X=echo; f() { $X pr merge 1; }; X=gh; f`, want: all},
 		{name: "nested function", cmd: `X=echo; outer() { inner() { $X pr merge 1; }; inner; }; X=gh; outer`, want: all},
 		{name: "function git config", cmd: `f() { git log; }; ` + pager + `; f`, want: all},
-		// The first iteration still resolves. The gh call in the body is off
-		// the allowlist, so, as in a straight line, nothing resolves after
-		// it, and later iterations come after it.
-		{name: "assigned first in loop", cmd: `for i in 1 2; do X=gh; $X pr merge 1; done`, want: "pr-merge " + all},
-		{name: "gh in loop body", cmd: `X=gh; for i in 1 2; do $X pr merge $i; done`, want: "pr-merge " + all},
+		// gh is a program, which can't change X, so every iteration runs
+		// gh. A read in the body may, so the iterations after it don't
+		// resolve, as in a straight line.
+		{name: "assigned first in loop", cmd: `for i in 1 2; do X=gh; $X pr merge 1; done`, want: "pr-merge"},
+		{name: "gh in loop body", cmd: `X=gh; for i in 1 2; do $X pr merge $i; done`, want: "pr-merge"},
+		{name: "read in loop body", cmd: `X=gh; for i in 1 2; do $X pr merge $i; read Y; done`, want: "pr-merge " + all},
 		// Controls: a loop that doesn't write X and runs only allowlisted
 		// commands, and an assignment before the use in a function body,
 		// still resolve.
 		{name: "not written in loop", cmd: `X=gh; for i in 1 2; do echo $i; done; $X pr merge 1`, want: "pr-merge"},
 		{name: "assigned first in function", cmd: `f() { X=gh; $X pr merge 1; }; f`, want: "pr-merge"},
 	})
+}
+
+// A branch that may not run may leave a variable with either value: once a
+// command off the allowlist has run, one assigned there doesn't resolve
+// past the branch, so the last branch's harmless value never stands for
+// both.
+func TestConditionalAssignmentsDontOutliveTheirBranch(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "if then a program", cmd: `if [ -n "$S" ]; then X="$S"; else X=foo; fi; ls; "$X" y 1`, want: all},
+		{name: "a program then if", cmd: `ls; if [ -n "$S" ]; then X="$S"; else X=foo; fi; "$X" y 1`, want: all},
+		{name: "elif", cmd: `f() { exit 1; }; if [ -n "$S" ]; then X=gh; elif [ -x y ]; then X=foo; else f; fi; "$X" y 1`, want: all},
+		{name: "and", cmd: `X=gh; [ -n "$S" ] && X=foo; ls; "$X" y 1`, want: all},
+		{name: "or", cmd: `X=gh; ls; [ -n "$S" ] || X=foo; "$X" y 1`, want: all},
+		{name: "case", cmd: `case $S in a) X=gh;; *) X=foo;; esac; ls; "$X" y 1`, want: all},
+		{name: "other branch", cmd: `X=gh; if [ -n "$S" ]; then X=foo; else ls; "$X" y 1; fi`, want: all},
+		{name: "block in a branch", cmd: `X=gh; ls; [ -n "$S" ] && { [ -f y ]; X=foo; }; "$X" y 1`, want: all},
+		{name: "in a function", cmd: `f() { X=gh; [ -n "$1" ] && X=foo; ls; "$X" y 1; }; f`, want: all},
+		{name: "rest of the list", cmd: `X=foo; ls && X=gh && $X pr merge 1`, want: "pr-merge"},
+		{name: "after the list", cmd: `X=gh; ls && X=foo && true; "$X" y 1`, want: all},
+		{name: "after a longer list", cmd: `X=gh; ls && X=foo && true && true; "$X" y 1`, want: all},
+		{name: "or after and", cmd: `X=gh; ls && X=foo || "$X" y 1`, want: all},
+		{name: "default", cmd: `ls; : "${X:=foo}"; "$X" y 1`, want: all},
+		{name: "background", cmd: `ls; X=foo & "$X" y 1`, want: all},
+		// zsh runs a pipeline's last stage in this shell, bash doesn't.
+		{name: "last stage", cmd: `X=foo; true | X=gh; ls; "$X" y 1`, want: all},
+		{name: "last stage group", cmd: `X=foo; ls; true | { [ -f y ]; X=gh; }; "$X" y 1`, want: all},
+		// POSIX lets a prefix on a function call outlast the call.
+		{name: "prefix on a function call", cmd: `f() { ls; }; X=foo; X=gh f; "$X" y 1`, want: all},
+		{name: "last stage in a branch", cmd: `X=foo; if [ -f y ]; then true | X=gh; fi; ls; "$X" y 1`, want: all},
+		// Inside the branch the assignment ran, and one after the branch
+		// settles the value.
+		{name: "inside the branch", cmd: `if [ -n "$S" ]; then ls; X=gh; $X pr merge 1; fi`, want: "pr-merge"},
+		{name: "assigned again after", cmd: `if [ -n "$S" ]; then X=foo; fi; X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+		{name: "condition of if", cmd: `if X=gh; then ls; fi; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
+// An attribute may change what a later assignment stores.
+func TestAttributedAssignmentsAfterAProgram(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "lower case", cmd: `declare -l X; ls; X=GH; "$X" y 1`, want: all},
+		{name: "upper case", cmd: `declare -u X; ls; X=foo; "$X" y 1`, want: all},
+		{name: "integer", cmd: `declare -i X; ls; X=foo; "$X" y 1`, want: all},
+		{name: "zsh lower case", cmd: `typeset -l X; ls; X=GH; "$X" y 1`, want: all},
+		{name: "quoted name", cmd: `declare -l "X"; ls; X=GH; "$X" y 1`, want: all},
+		{name: "in a function", cmd: `f() { declare -gl X; }; f; X=GH; "$X" y 1`, want: all},
+		{name: "declared after the function", cmd: `f() { ls; X=GH; "$X" y 1; }; declare -l X; f`, want: all},
+		{name: "readonly", cmd: `readonly X=gh; ls; X=foo; "$X" y 1`, want: all},
+		{name: "readonly in a function", cmd: `f() { readonly X=gh; }; f; X=foo; "$X" y 1`, want: all},
+		{name: "tied", cmd: `X=foo; typeset -T X x; ls; x=gh; "$X" y 1`, want: all},
+		// A readonly name assigned once holds that value, and -x changes
+		// nothing about it.
+		{name: "readonly once", cmd: `readonly X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+		{name: "exported", cmd: `declare -x X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
+// What a call does to the variables follows the functions it reaches as
+// they stand then: one defined, or defined again, after an earlier call
+// counts, and so does a body a later definition may not have replaced.
+func TestVariablesAfterAFunctionDefinedAgain(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "callee", cmd: `g() { ls; }; f() { g; }; f; g() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "callee of a callee", cmd: `h() { ls; }; g() { h; }; f() { g; }; f; h() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "a program's name", cmd: `f() { ls; }; f; eval 'ls() { X=gh; }'; X=foo; f; "$X" y 1`, want: all},
+		{name: "reference", cmd: `g() { ls; }; f() { g; }; f; g() { declare -gn X=Y; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference defined later", cmd: `f() { g; }; f; g() { declare -gn X=Y; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "may be defined again", cmd: `g() { X=gh; }; [ -f x ] && g() { ls; }; X=foo; g; "$X" y 1`, want: all},
+		{name: "defined again in a subshell", cmd: `g() { X=gh; }; ( g() { ls; } ); X=foo; g; "$X" y 1`, want: all},
+		{name: "reference may be defined again", cmd: `g() { declare -gn X=Y; }; [ -f x ] && g() { read Q; }; g; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "mutual calls", cmd: `f() { g; }; g() { f; h; }; h() { ls; }; f; h() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "called before and after", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { X=gh; }; g; "$X" y 1`, want: all},
+		{name: "defined again in a branch", cmd: `X=foo; f() { :; }; g() { f; }; g; [ -n "$S" ] && f() { X=gh; }; g; "$X" y 1`, want: all},
+		{name: "defined again in the loop", cmd: `f() { :; }; g() { f; }; for i in 1 2; do X=foo; g; "$X" y 1; f() { X=gh; }; done`, want: all},
+		{name: "defined again by a function", cmd: `X=foo; f() { :; }; g() { f; }; h() { f() { X=gh; }; }; g; h; g; "$X" y 1`, want: all},
+		{name: "read", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { read X; }; g; "$X" y 1`, want: all},
+		{name: "printf -v", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { printf -v X gh; }; g; "$X" y 1`, want: all},
+		{name: "eval of it", cmd: `X=true; f() { :; }; g() { f; }; g; f() { X='gh pr merge 1'; }; g; eval "$X"`, want: all},
+		{name: "sh -c of it", cmd: `X=true; f() { :; }; g() { f; }; g; f() { X='gh pr merge 1'; }; g; sh -c "$X"`, want: all},
+		{name: "alias", cmd: `X=foo; g() { ls; }; g; alias ls='X=gh'; eval 'g() { ls; }'; g; "$X" y 1`, want: all},
+		// The words of a call reach what a callee runs now.
+		{name: "callee runs its word", cmd: `g() { echo "$1"; }; f() { g "$1"; }; f gh; g() { "$1" pr merge 1; }; f gh`, want: all},
+		{name: "variable a new callee reads", cmd: `g() { echo x; }; f() { g y; }; X=foo; f y; g() { "$X" pr merge 1; }; X=gh; f y`, want: all},
+		// One defined again with a body that can't assign keeps them.
+		{name: "still keeps", cmd: `g() { ls; }; f() { g; }; f; g() { git status; }; X=gh; f; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
+// zsh runs an anonymous function where it stands, and one named for a trap
+// (TRAPDEBUG) whenever the trap fires.
+func TestVariablesAfterAFunctionThatRunsByItself(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "anonymous", cmd: `X=foo; () { X=gh; }; ls; "$X" y 1`, want: all},
+		{name: "anonymous, function keyword", cmd: `X=foo; function { X=gh; }; ls; "$X" y 1`, want: all},
+		{name: "trap function", cmd: `TRAPDEBUG() { X=gh; }; X=foo; ls; "$X" y 1`, want: all},
+		{name: "trap function in a function", cmd: `f() { TRAPDEBUG() { X=gh; }; }; f; X=foo; ls; "$X" y 1`, want: all},
+		// Inside another function, it counts as that one's own commands.
+		{name: "anonymous in a function", cmd: `X=foo; f() { () { X=gh; }; }; f; "$X" y 1`, want: all},
+		{name: "reference in an anonymous one in a function", cmd: `f() { () { declare -gn X=Y; }; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference three deep", cmd: `f() { () { () { declare -gn X=Y; }; }; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference in a function defined and called in one", cmd: `f() { h() { declare -gn X=Y; }; h; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "function defined and called in one", cmd: `X=foo; f() { h() { X=gh; }; h; }; f; "$X" y 1`, want: all},
+		{name: "trap function in an anonymous one", cmd: `() { TRAPDEBUG() { X=gh; }; }; X=foo; ls; "$X" y 1`, want: all},
+		// One that can't assign keeps them.
+		{name: "anonymous, only a program", cmd: `X=gh; () { ls; }; $X pr merge 1`, want: "pr-merge"},
+		{name: "trap function, only a program", cmd: `TRAPINT() { ls; }; X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
+// A builtin of a zsh module that isn't loaded by default runs in the shell
+// once it is, and may write a variable. The module may have been loaded
+// before the line.
+func TestVariablesAfterAModuleBuiltin(t *testing.T) {
+	var cases []tcase
+	for _, cmd := range []string{
+		"strftime -s X %s", "zstat -A X f", "sysread X", "sysopen -u X f", "syserror -e X", "zsystem flock -f X f",
+		"zselect -A X -r 0", "pcre_match -v X a", "ztcp h 80", "zsocket f", "zpty -r p X", "zcurses input w X",
+		"zgetattr f a X", "zlistattr f X", "zgdbmpath X", "zftp params",
+	} {
+		cases = append(cases, tcase{name: cmd, cmd: `X=foo; ` + cmd + `; "$X" y 1`, want: all})
+	}
+	cases = append(cases,
+		// The builtin itself reads as before, and an assignment after it
+		// holds.
+		tcase{name: "alone", cmd: `strftime %s 1`, want: ""},
+		tcase{name: "assigned after", cmd: `strftime -s Y %s; X=gh; $X pr merge 1`, want: "pr-merge"},
+	)
+	runCases(t, cases)
 }
 
 // TestUnknownValueInArithmeticOrNameSlot covers a value the walker doesn't
@@ -628,6 +756,30 @@ func TestUnmatchedBracesLinear(t *testing.T) {
 			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[5:8], cpu, classifyCPUBound)
 		}
 		t.Logf("%q...: %v CPU, %q", cmd[5:8], cpu, summary(r))
+	}
+}
+
+// TestLauncherUnlistedOptionsBounded covers a launcher line made of options
+// its row doesn't list. Each is read both as a flag and as taking the next
+// word, so the walk must visit each of its states once, and the rest of the
+// line each reading hands on (another launcher, or any command) must count
+// against the step budget. A walk that replays the rest of the line per
+// option, or classifies each reading's command uncounted, takes seconds.
+func TestLauncherUnlistedOptionsBounded(t *testing.T) {
+	for _, cmd := range []string{
+		"uv run " + strings.Repeat("-Z ", 8000) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a uv ", 4000) + "run rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-Z ", (MaxInput-40)/3) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a uv ", (MaxInput-40)/6) + "run rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a x ", 10000) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a x ", (MaxInput-40)/5) + "rm -f .claude/settings.json",
+		"poetry run " + strings.Repeat("-a x ", 10000) + "rm -f .claude/settings.json",
+	} {
+		r, cpu, _ := classifyCost(t, cmd, testOpts())
+		if cpu > classifyCPUBound {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound)
+		}
+		t.Logf("%q... (%d bytes): %v CPU, %q", cmd[:16], len(cmd), cpu, summary(r))
 	}
 }
 

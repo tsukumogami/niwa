@@ -21,7 +21,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -299,18 +298,25 @@ func wakeCalls(calls [][]string) [][]string {
 	return out
 }
 
-// wakeTaskOf is a wake prompt without the authority block a Claude retask
-// wake puts at its head: what follows the block's blank line. The block holds
-// no blank line of its own. A prompt that doesn't start with the block is
-// returned whole.
+// wakeTaskOf is a wake prompt without the framing a retask wake puts at its
+// head: the authority block a Claude wake carries (what follows the block's
+// blank line; the block holds no blank line of its own), then the resume line
+// a message sent through niwa retask opens with. A prompt with neither is
+// returned whole (withoutAuthorityBlock is in
+// dispatch_wiring_keepalive_test.go). The block is pinned by retask_authority_block_test.go and
+// the resume line by retask_resume_line_test.go.
 func wakeTaskOf(prompt string) string {
-	if !strings.HasPrefix(prompt, authority.BlockHeader+"\n") {
-		return prompt
+	return withoutResumeLine(withoutAuthorityBlock(prompt))
+}
+
+// withoutResumeLine is task without a leading resume line.
+func withoutResumeLine(task string) string {
+	for _, line := range []string{resumeLineStopped, resumeLineWoken} {
+		if rest, ok := strings.CutPrefix(task, line); ok {
+			return rest
+		}
 	}
-	if _, task, ok := strings.Cut(prompt, "\n\n"); ok {
-		return task
-	}
-	return prompt
+	return task
 }
 
 func TestRetaskStubModelsCopyRule(t *testing.T) {
@@ -388,6 +394,25 @@ func TestRetaskStubModelsCopyRule(t *testing.T) {
 	})
 }
 
+// ownFlagNames lists the flags c defines itself, in the order its flag set
+// visits them. Executing a command through rootCmd changes that set for good:
+// cobra merges the root's persistent flags into it and adds its own --help.
+// So a test that executes c, run a second time in the same process (go test
+// -count=2), would see flags the first run left behind. A merged flag is the
+// root's own *pflag.Flag, and cobra marks the help flag it adds with
+// FlagSetByCobraAnnotation, so both are skipped by identity and mark, not by
+// name: a flag c defined under either name would still be listed.
+func ownFlagNames(c *cobra.Command) []string {
+	var names []string
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		if rootCmd.PersistentFlags().Lookup(f.Name) == f || len(f.Annotations[cobra.FlagSetByCobraAnnotation]) > 0 {
+			return
+		}
+		names = append(names, f.Name)
+	})
+	return names
+}
+
 func TestRetaskCommandSurface(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
 	found := false
@@ -399,8 +424,7 @@ func TestRetaskCommandSurface(t *testing.T) {
 	if !found {
 		t.Fatal("retask is not registered on the root command")
 	}
-	var flags []string
-	retaskCmd.Flags().VisitAll(func(f *pflag.Flag) { flags = append(flags, f.Name) })
+	flags := ownFlagNames(retaskCmd)
 	if !slices.Equal(flags, []string{retaskInterruptFlag, retaskJSONFlag}) {
 		t.Errorf("retask defines flags %q; it takes only --%s and --%s", flags, retaskInterruptFlag, retaskJSONFlag)
 	}

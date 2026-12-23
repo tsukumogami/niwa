@@ -364,8 +364,12 @@ type CheckRole struct {
 	Commands []string `json:"commands"`
 	// Writes are the role's writes entries the gate lets past gate-write,
 	// left out when it has none or is withheld.
-	Writes   []string `json:"writes,omitempty"`
-	Withheld bool     `json:"withheld,omitempty"`
+	Writes []string `json:"writes,omitempty"`
+	// GlobWrites are the role's glob_writes entries, under which the gate
+	// lets a glob removal past its expansion bounds, left out when it has
+	// none or is withheld.
+	GlobWrites []string `json:"glob_writes,omitempty"`
+	Withheld   bool     `json:"withheld,omitempty"`
 }
 
 // CheckMachine is what a machine config's [[instance_roles]] entry has to
@@ -425,6 +429,9 @@ func checkRoles(p Policy, roles []string, source string, withheld bool) []CheckR
 			}
 			for _, w := range RoleWritesFor(p, []string{name}, source) {
 				r.Writes = append(r.Writes, w.Pattern)
+			}
+			for _, w := range RoleGlobWritesFor(p, []string{name}, source) {
+				r.GlobWrites = append(r.GlobWrites, w.Pattern)
 			}
 		}
 		out = append(out, r)

@@ -34,12 +34,48 @@ type unitVerdict struct {
 	// Over is what the mode found of the unit's over question, nil for a
 	// unit it doesn't apply to.
 	Over *verdictOver
+	// OutOfTime names what ran out of time in a unit the pass started on and
+	// cut short: a check's name, or outOfTimeSessionFacts or
+	// outOfTimeAfterChecks, or outOfTimePass for a unit the pass's deadline
+	// left unstarted. Empty for a reached unit and for a gone one.
+	OutOfTime string
+	// Gone is true for a unit whose instance was removed between the pass
+	// listing it and its turn: there is nothing left to judge or keep.
+	Gone bool
 }
+
+// What a cut-short unit's OutOfTime names when no check of the rule ran out
+// of time: the read of its sessions' facts before the rule, or the steps
+// after the rule's checks.
+const (
+	outOfTimeSessionFacts = "session facts"
+	outOfTimeAfterChecks  = "after checks"
+	// outOfTimePass is a unit the pass's shared deadline ended before its
+	// turn: the pass never started on it.
+	outOfTimePass = "pass"
+)
+
+// notReachedUnrecorded is the label of an unreached unit that carries no
+// reason. No path through the pass builds one; a test fails if one prints.
+const notReachedUnrecorded = "not reached: no reason was recorded"
 
 // verdictLabel is what a unit's verdict prints as.
 func (u unitVerdict) verdictLabel() string {
 	if !u.Reached {
-		return "not reached"
+		if u.Gone {
+			return "not reached: the instance was removed after the pass listed it"
+		}
+		switch u.OutOfTime {
+		case "":
+			return notReachedUnrecorded
+		case outOfTimePass:
+			return "not reached: the pass's time ran out before its turn"
+		case outOfTimeSessionFacts:
+			return "not reached: reading its sessions' facts ran out of time"
+		case outOfTimeAfterChecks:
+			return "not reached: its time ran out after its checks"
+		}
+		return "not reached: the " + u.OutOfTime + " check ran out of time"
 	}
 	return u.Verdict.Kind.String()
 }
@@ -113,6 +149,11 @@ type verdictUnitJSON struct {
 	Trim     []string            `json:"trim"`
 	TrimKept []verdictTrimJSON   `json:"trim_kept"`
 	Over     *clidoc.VerdictOver `json:"over"`
+	// OutOfTime names what ran out of time in a unit the pass cut short.
+	OutOfTime string `json:"out_of_time,omitempty"`
+	// Gone is true for a unit whose instance was removed after the pass
+	// listed it; left out otherwise.
+	Gone bool `json:"gone,omitempty"`
 	// RemovalAnswer is removed when the rule would let the unit go, held
 	// when a check found an item, could-not-check when only checks that
 	// couldn't run kept it, and for a unit the pass didn't reach.
@@ -185,6 +226,8 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 		if !u.Reached {
 			// A unit the pass didn't finish judging is never removable.
 			out.RemovalAnswer = clidoc.AnswerCouldNotCheck
+			out.OutOfTime = u.OutOfTime
+			out.Gone = u.Gone
 		}
 		if u.Reached {
 			out.Verdict = u.Verdict.Kind.String()

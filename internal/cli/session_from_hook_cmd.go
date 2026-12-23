@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -270,9 +271,9 @@ var fingerprintWorktree = worktree.FingerprintWorktree
 //     nothing shows the worktree holds only niwa's files.
 //
 // A worktree the rule lets go is removed through the swept remover with
-// DestroySession unforced, so its `git status` guard still keeps a niwa file
+// DestroySessionProving, so its `git status` guard still keeps a niwa file
 // git doesn't ignore yet (a failure before niwa recorded its git excludes),
-// and a session branch with commits survives.
+// and the session branch goes only on worktreeBranchProver's proof.
 //
 // The returned error always names the original cause; the outcome is
 // appended as "(the worktree was kept: <reason>)" or "(the partially created
@@ -312,9 +313,15 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 		// worktreeVerdict has printed the kept line.
 		return fmt.Errorf("%w (the worktree was kept: %s)", base, removal.ScrubEvidence(reason, 400))
 	}
-	state, err = worktree.DestroySession(
-		context.Background(), instanceRoot, sessionID, false /* force */, swept, swept,
-	)
+	// The fresh branch goes only on worktreeBranchProver's proof, as in
+	// `niwa worktree destroy`: nothing is fetched, so a branch made at a
+	// clone's HEAD the live default has moved past stays, with the warning.
+	prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, state.Repo)
+	state, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
+	if err != nil || state.BranchWarning != "" {
+		prover.takeBack(stderr)
+	}
+	closeProver()
 	done()
 	if err != nil {
 		if errors.Is(err, worktree.ErrWorktreeDirty) {
@@ -332,10 +339,17 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 	// DestroySession reports a branch it declined to delete through
 	// BranchWarning rather than an error, so carry it: otherwise the message
 	// below asserts a clean rollback while a session branch survives.
-	if state.BranchWarning != "" {
-		return fmt.Errorf("%w (the partially created worktree was rolled back; %s)", base, state.BranchWarning)
-	}
+	return rolledBackError(base, state.BranchWarning, branchHint(state, prover))
+}
 
+// rolledBackError is the error a rolled-back create returns: the cause, and
+// the kept-branch warning when DestroySession left the branch. root.go prints
+// the error as it is, and the warning names a branch and path from a record,
+// so it is cleaned first. hint, from branchHint, follows it as it is.
+func rolledBackError(base error, branchWarning, hint string) error {
+	if branchWarning != "" {
+		return fmt.Errorf("%w (the partially created worktree was rolled back; %s%s)", base, stripControlChars(branchWarning), hint)
+	}
 	return fmt.Errorf("%w (the partially created worktree was rolled back)", base)
 }
 
@@ -434,8 +448,9 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 //     (worktreeVerdict). A kept worktree stays with its record active and a
 //     kept line on stderr. The removal itself goes through the swept
 //     worktree, so what the rule read is read again right before the delete.
-//  4. Destroy without force. The dirty guard stays armed, and an unmerged
-//     branch survives (`git branch -d`).
+//  4. Destroy without force. The dirty guard stays armed, and the branch is
+//     deleted only on worktreeBranchProver's proof; a kept branch gets a
+//     `niwa: kept branch` line.
 //  5. A dirty rejection means real uncommitted work: log and retain rather
 //     than force-delete. The developer reclaims it with `niwa worktree
 //     destroy --force`; the session record persists, so this is a surfaced
@@ -449,7 +464,7 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		// directory are left as they were, and no git call or DestroySession
 		// runs. The hook still succeeds.
 		fmt.Fprintf(stderr, "niwa: warning: keeping the worktree of session %s on %s: the session record can't be read: %v\n",
-			sessionID, event, removal.ScrubEvidence(readErr.Error(), 400))
+			stripControlChars(sessionID), event, removal.ScrubEvidence(readErr.Error(), 400))
 		return
 	}
 	releaseHookAttachLock(stderr, instanceRoot, sessionID, state)
@@ -471,8 +486,20 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		if swept == nil {
 			return
 		}
-		_, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, swept, swept)
+		// The branch goes only on worktreeBranchProver's proof, as in `niwa
+		// worktree destroy`; a kept branch gets a line saying why, and the
+		// hook still succeeds.
+		prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, state.Repo)
+		var ended worktree.SessionLifecycleState
+		ended, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
+		if err != nil || ended.BranchWarning != "" {
+			prover.takeBack(stderr)
+		}
+		closeProver()
 		done()
+		if err == nil {
+			printKeptBranch(stderr, state, ended.BranchWarning, branchHint(ended, prover))
+		}
 	} else {
 		// An already-terminal record: DestroySession
 		// answers it with no git call.
@@ -600,12 +627,20 @@ func runFromHookSubagentStop(cmd *cobra.Command, payload hookPayload) error {
 	}
 	unchanged, reason, err := worktree.WorktreeUnchanged(context.Background(), state, worktree.StdGitInvoker{})
 	if err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: keeping worktree %s: could not check it for changes: %v\n", state.WorktreePath, err)
+		fmt.Fprintf(stderr, "niwa: warning: keeping worktree %s: could not check it for changes: %s\n",
+			stripControlChars(state.WorktreePath), stripControlChars(err.Error()))
 		return nil
 	}
 	if !unchanged {
-		fmt.Fprintf(stderr, "niwa: notice: keeping worktree %s because %s. Remove it with `niwa worktree destroy %s` when it's no longer needed.\n",
-			state.WorktreePath, reason, state.SessionID)
+		// The record was found by its file name; its session_id field is
+		// what the command would name, so it is used only in the form niwa
+		// writes. The reason can name a file in the worktree.
+		remove := "Remove it with niwa worktree destroy when it's no longer needed; its record's session id isn't one niwa writes, so no command is printed."
+		if worktree.ValidSessionID(state.SessionID) {
+			remove = "Remove it with `niwa worktree destroy " + state.SessionID + "` when it's no longer needed."
+		}
+		fmt.Fprintf(stderr, "niwa: notice: keeping worktree %s because %s. %s\n",
+			stripControlChars(state.WorktreePath), stripControlChars(reason), remove)
 		return nil
 	}
 	teardownHookSession(stderr, instanceRoot, state.SessionID, hookEventSubagentStop)
@@ -697,38 +732,21 @@ func purposeFromHookName(name string) string {
 	return sanitized
 }
 
-// stripControlChars removes ASCII and Unicode control characters from s,
-// keeping printable runes (including normal whitespace such as spaces, which
-// are not control characters). It is the security sanitizer for the untrusted
-// hook `name`.
+// stripControlChars cleans an untrusted value for one line of terminal
+// output, through watch.CleanLine: it removes every escape sequence whole
+// (only the introducer of one that breaks off), every C0 and C1 control
+// character (tab, newline and carriage return too: a purpose is one line of
+// metadata), the line and paragraph separators, the bidi marks and the
+// zero-width and other default-ignorable characters, keeps at most 30
+// combining marks after each base character, shows a byte that isn't UTF-8
+// as U+FFFD, and keeps the rest, ordinary spaces included. It is the sanitizer for the
+// hook's `name` and for values from the session mapping store and worktree
+// lifecycle records that reach a terminal, including the kept-branch
+// warning, which carries a record-supplied branch name. The command a
+// kept-branch line ends with isn't cleaned here: pasteWord prints it only
+// when this cleaner would leave every word of it as it is.
 func stripControlChars(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		// Drop C0/C1 control characters and DEL. Tab/newline/CR are control
-		// characters too and are intentionally dropped: a purpose is a single
-		// freeform line of metadata.
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			continue
-		}
-		// Drop the line/paragraph separators and the bidi and zero-width
-		// formatting characters. These are not control characters by
-		// unicode.IsControl, so a Cc-only filter passes them through, and they
-		// are exactly what reorders or hides part of a rendered line. It
-		// matters because values from the session mapping store and from
-		// worktree lifecycle records reach a terminal here, including the
-		// kept-branch warning, which carries a record-supplied branch name into
-		// a copy-pasteable `git branch -D` line.
-		if r == '\u2028' || r == '\u2029' ||
-			(r >= '\u200b' && r <= '\u200f') ||
-			(r >= '\u202a' && r <= '\u202e') ||
-			(r >= '\u2066' && r <= '\u2069') ||
-			r == '\ufeff' {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
+	return watch.CleanLine(s)
 }
 
 // filepathJoinSessions returns the per-instance sessions directory. It is a

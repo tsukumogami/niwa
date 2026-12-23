@@ -339,7 +339,7 @@ func TestQuestionKeepsGateWithinTheDeadline(t *testing.T) {
 
 func questionOver(t *testing.T, root string) []unitVerdict {
 	t.Helper()
-	res, err := runPass(context.Background(), root, passVerdictOnly, passScope{JobsDir: t.TempDir(), Now: time.Now()})
+	res, err := runPass(context.Background(), root, passVerdictOnly, passScope{JobsDir: emptyJobsRoot(t), Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

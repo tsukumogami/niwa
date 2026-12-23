@@ -32,6 +32,10 @@ type destroyWorktrees struct {
 	removedAny bool
 }
 
+// findWorktreesFunc is removal.FindWorktrees, a walk of the whole instance,
+// swappable so a test can count the walks.
+var findWorktreesFunc = removal.FindWorktrees
+
 // newDestroyWorktrees finds the worktrees inside the instance. The removal
 // environment is made only for an unforced destroy of an instance that has
 // any, since only that destroy runs git in them.
@@ -39,7 +43,7 @@ func newDestroyWorktrees(ctx context.Context, workspaceRoot, instance string, fo
 	d := &destroyWorktrees{
 		instance: instance,
 		force:    force,
-		found:    removal.FindWorktrees(ctx, instance),
+		found:    findWorktreesFunc(ctx, instance),
 		listed:   map[string][]string{},
 		leave:    map[string]bool{},
 	}

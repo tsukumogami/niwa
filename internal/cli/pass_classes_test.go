@@ -103,7 +103,7 @@ func TestPass_HonorsDeclaredBuildTreesAndWorkspacePatterns(t *testing.T) {
 }
 
 func TestJobDirFor(t *testing.T) {
-	jobs := t.TempDir()
+	jobs := emptyJobsRoot(t)
 	id := "abcdef12-3456-7890-abcd-ef1234567890"
 	if got := jobDirFor(jobs, id); got != "" {
 		t.Fatalf("jobDirFor with no directory = %q", got)

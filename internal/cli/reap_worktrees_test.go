@@ -153,6 +153,7 @@ func TestSweepHookWorktrees_HeldWorkerKeptWhileJobListed(t *testing.T) {
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "24h")
 	jobs := scratchJobsDir(t)
 	entry := listJob(t, jobs, heldSessionID)
+	liveCreateFlowOrigin(t, f)
 
 	st := createHookWorktreeFor(t, f, "held", heldSessionID, idleTranscript(t, 48*time.Hour))
 	backdate(t, f, st, 48*time.Hour)
@@ -196,6 +197,7 @@ func TestSweepHookWorktrees_NoJobAndPreChangeFollowTranscript(t *testing.T) {
 			t.Setenv("NIWA_REAP_IDLE_GRACE", "24h")
 			jobs := scratchJobsDir(t)
 			shellLog := stubShellLogging(t)
+			liveCreateFlowOrigin(t, f)
 
 			noJob := createHookWorktreeFor(t, f, "no-job", otherSessionID, idleTranscript(t, tc.age))
 			if noJob.ClaudeJobListed == nil || *noJob.ClaudeJobListed {
@@ -328,6 +330,7 @@ func TestSweepHookWorktrees_MalformedSessionIDFollowsTranscript(t *testing.T) {
 	jobs := scratchJobsDir(t)
 	listJob(t, jobs, otherSessionID)
 	bad := strings.ToUpper(otherSessionID)
+	liveCreateFlowOrigin(t, f)
 
 	fresh := createHookWorktreeFor(t, f, "fresh", bad, idleTranscript(t, time.Minute))
 	idle := createHookWorktreeFor(t, f, "idle", bad, idleTranscript(t, 48*time.Hour))
@@ -356,6 +359,7 @@ func TestRemovalGate_WorktreeSweepRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "24h")
 	jobs := scratchJobsDir(t)
 	entry := listJob(t, jobs, heldSessionID)
+	liveCreateFlowOrigin(t, f)
 
 	st := createHookWorktreeFor(t, f, "held", heldSessionID, idleTranscript(t, 48*time.Hour))
 	backdate(t, f, st, 48*time.Hour)

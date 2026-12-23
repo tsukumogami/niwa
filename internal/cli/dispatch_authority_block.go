@@ -6,6 +6,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -72,7 +73,17 @@ func authorityWakePrompt(spec agentplan.LaunchSpec, root, instancePath, dispatch
 // failed on its size would fail after the worker was stopped. A task with no
 // room for the block goes alone, and leaves no marker, so the session's next
 // resume, clear or compact gets the block from the hook.
-func claudeWakePrompt(ctx context.Context, root, instancePath, sessionID, prompt string) string {
+//
+// The block goes only when it changed since the session last saw it. When
+// the session's transcript (the file at transcript, "" when it isn't known)
+// already holds this exact block in the session's context, after its last
+// compaction, the task goes alone: the session has the block, and sending it
+// again on every wake buries the task under text that says nothing new. The
+// wake still leaves the marker, so a build that fires the hook on the wake
+// doesn't hand the session the block either. A block that differs in any
+// line, a compaction since the session saw it, a transcript that can't be
+// read, and one that doesn't hold the block all send it.
+func claudeWakePrompt(ctx context.Context, root, instancePath, sessionID, transcript, prompt string) string {
 	if prompt == "" {
 		return prompt
 	}
@@ -81,6 +92,11 @@ func claudeWakePrompt(ctx context.Context, root, instancePath, sessionID, prompt
 		return prompt
 	}
 	_ = workspace.MarkWakeAuthority(ctx, root, sessionID, time.Now())
+	if transcript != "" {
+		if held, err := sources.ReadContextHolds(transcript, block); err == nil && held {
+			return prompt
+		}
+	}
 	return block + "\n" + prompt
 }
 

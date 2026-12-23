@@ -103,6 +103,13 @@ prompt byte for byte. The block takes up to 4096 bytes of the one argument the
 task travels in, so a prompt can be that much shorter. The result says how
 many calls were declined, by tool and label and never by input.
 
+The task opens with one line saying the turn resumes the session to deliver a
+new message, not a fresh start, ahead of the block; your prompt stays the
+exact end of the task, so the session gets it as an ordinary user message. A
+Claude worker's authority block goes ahead of everything only when the
+session's context doesn't already hold the same block since its last
+compaction.
+
 What retask can't read costs names, not the wake. A transcript that can't be
 read after the stop gets the worker woken with a line in the block saying calls
 it declined may not be named, a stop note that can't be read only drops one
@@ -606,6 +613,10 @@ type workerSnapshot struct {
 	// WakeDir is the directory the worker's transcript belongs to, where the
 	// wake starts. Empty means the instance root.
 	WakeDir string
+	// Transcript is the path of the worker's transcript, "" when it isn't
+	// known. The wake reads it to tell whether the session already holds its
+	// authority block (claudeWakePrompt).
+	Transcript string
 	// InFlight is the job state's inFlight as the last classification read
 	// it: what the worker still has running or queued.
 	InFlight jobstate.InFlight
@@ -620,8 +631,8 @@ func (s workerSnapshot) wakeDir() string {
 }
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
-// hook; watch sets PreStop, PreWake and PostCommit, the observer PreStop
-// and PreDeliver, a review follow-up PreStop and PreWake, and the wake pass
+// hook; watch and a review follow-up set PreStop, PreWake, PreDeliver and
+// PostCommit, the observer PreStop and PreDeliver, and the wake pass
 // PreStop, PreDeliver and PostCommit. Each hook runs under the instance's
 // lock. A hook that refuses with a *retaskHookRefusal ends the run with its
 // reason word.
@@ -1229,7 +1240,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		if res, err := r.relocateTranscript(); err != nil {
 			return res, err
 		}
-		snap.WakeDir = r.wakeDir
+		snap.WakeDir, snap.Transcript = r.wakeDir, r.transcript
 		// (5c) The stop's time and the turn it left the transcript on, for a
 		// caller that finishes the wake later. A transcript that can't be
 		// read leaves the turn id empty.
@@ -1324,10 +1335,15 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	// (8) The commit point. The deliverer sends the resume with the task and
 	// nothing else: nothing approves, denies or answers a call. A worker
 	// whose last turns ran in a niwa worktree is told which one, unless the
-	// wake brings it back there.
+	// wake brings it back there, and a message sent to a worker through niwa
+	// retask opens with the line that says the turn is a resume carrying a
+	// new message (withResumeLine).
 	task := composeTask(noticeTask(c.Kind, notice, c.Prompt), r.declined, r.namesLost)
 	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" && !pathWithin(workspace.CanonicalPath(snap.wakeDir()), workspace.CanonicalPath(wt)) {
 		task = worktreeNote(wt, v.InstancePath, snap.wakeDir()) + task
+	}
+	if retaskSendsResumeLine(c.Kind) {
+		task = withResumeLine(r.res.Stopped, task)
 	}
 	r.wakeOut = newWakeTail()
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)
@@ -1581,7 +1597,7 @@ func turnOf(obs workerObservation, pending []sources.PendingCall) (waiting, busy
 // check.
 func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskResult, error) {
 	v := r.v
-	snap := workerSnapshot{View: v, WakeDir: r.wakeDir}
+	snap := workerSnapshot{View: v, WakeDir: r.wakeDir, Transcript: r.transcript}
 	fail := func(state, format string, args ...any) (workerSnapshot, retaskResult, error) {
 		res, err := r.refuse(state, format, args...)
 		return snap, res, err
@@ -1717,7 +1733,7 @@ func (r *retaskRun) recheckBeforeStop(rows []claudeSessionRow, snap *workerSnaps
 		res, err := r.refuse(retaskStateUnknown, "session %s changed while retask was checking it, from %s to %s or to another process, so retask didn't stop it; run it again", r.v.SessionID, snap.State, now.State)
 		return nil, res, err
 	}
-	snap.Row, snap.Activity, snap.WakeDir, snap.InFlight = now.Row, now.Activity, now.WakeDir, now.InFlight
+	snap.Row, snap.Activity, snap.WakeDir, snap.Transcript, snap.InFlight = now.Row, now.Activity, now.WakeDir, now.Transcript, now.InFlight
 	return fresh, r.res, nil
 }
 

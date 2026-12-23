@@ -38,6 +38,11 @@ decision_provenance: inline-resolved
 
 Current
 
+The older-niwa guarantee below was built, but it is no longer required
+before general availability: niwa builds forward, and the change-in-place PRD no
+longer carries it. The passages on older readers record why the code is
+shaped as it is.
+
 ## Context and Problem Statement
 
 A dispatched session's authority lives in its authority record
@@ -62,16 +67,16 @@ The requirements (`docs/prds/PRD-authority-change-in-place.md`) lift the
 fixed-for-life rule. A person at a terminal, or the session that dispatched a
 target, adds or removes named authorities and moves the level; every change
 is bounded by the ceiling, by what a dispatcher changer holds, and by what the
-target's own dispatcher holds; no session changes itself, and a peer's
-launcher is not its dispatcher. Each change appends a history entry (when,
-who, how the caller was placed, what was added or removed, the level before
+target's own dispatcher holds; no session changes itself, and a parentless
+session's launcher is not its dispatcher. Each change appends a history entry
+(when, who, how the caller was placed, what was added or removed, the level before
 and after, an optional one-line reason), kept to 32 entries with a dropped
 count. The change takes effect on every reader's next call, a removal holds
 against every source including a role, and the session is retasked so its
 resume message names its roles, authorities, level and the changes since it
 was last told. When the session is busy, held for a person or otherwise not
 wakeable, the change stands and the notice waits, kept with the record so it
-survives destroy and resume, and the command exits 0 and reports the notice
+survives destroy and resume, and the command exits 9 and reports the notice
 as `pending` with retask's own reason.
 
 That turns into five technical problems:
@@ -97,8 +102,9 @@ That turns into five technical problems:
 3. **Placing the caller and deciding the bounds.** `niwa mode set` already
    places a caller (person, identified session through its caller key,
    unidentified agent, undecided) and checks the target is in the caller's
-   subtree. A change needs the narrower rule (direct child only, never a peer,
-   never itself) and three bounds read at the time of the change.
+   subtree. A change needs the narrower rule (direct child only, never a
+   parentless session, never itself) and three bounds read at the time of the
+   change.
 4. **Telling the session.** `niwa retask` refuses a busy session and doesn't
    queue; a hold (`niwa wait set`) blocks it until cleared; nothing in niwa
    holds a message for a later wake. The session-state ledger records who woke
@@ -117,7 +123,7 @@ That turns into five technical problems:
   inside a grant entry.
 - **One writer.** Every write goes through the rewrite helper the peer
   dispatch design specifies, so members owned by other features (tool
-  servers, the root share, and later the peer relation) survive byte for byte and two
+  servers, the root share, and later the parentless mark) survive byte for byte and two
   writers serialize on one lock.
 - **Decide before writing.** Every refusal is decided from reads taken before
   the lock's write step; a refusal leaves both copies, the history and the
@@ -242,14 +248,15 @@ Resolved inline.
 `niwa mode set` already places a caller as a person, an identified session
 (its caller key names a session), an unidentified agent or undecided. The
 change command needs a narrower target rule than mode set's subtree check
-(direct children only, never a peer, never itself) and three bounds read at
-the time of the change.
+(direct children only, never a parentless session, never itself) and three
+bounds read at the time of the change.
 
 Key assumptions:
 
 - A dispatched caller's launch record names its dispatch id.
-- No session is a peer until the peer dispatch build lands; that build adds
-  the peer check on top of this command.
+- Every session that another session starts is its child until the parentless
+  dispatch build lands; that build adds the check for a parentless session on
+  top of this command.
 
 #### Chosen: mode set's placement, a parent-id match, and every record check inside the rewrite
 
@@ -400,8 +407,9 @@ line containing "doesn't cancel an action the session already started"; then
 `changed` (`added`, `removed`, `level_from`, `level_to`; null for a no-op),
 the history `entry` appended, and `notice` (`state` of `delivered`,
 `pending` or `none`, and `reason` when pending). Exit 0 for a recorded change
-whatever the notice state and for a no-op, 1 for a refusal, 2 for a usage
-error, as `docs/guides/program-results.md` defines them.
+that was told and for a no-op, 9 for a recorded change whose notice is
+pending (the result is the only thing on standard output), 1 for a refusal,
+2 for a usage error, as `docs/guides/program-results.md` defines them.
 
 #### Alternatives Considered
 
@@ -537,7 +545,7 @@ The change, step by step:
    over 65,536 bytes (`target-unusable`).
 6. On a no-op, print `no change` and exit 0 with no retask.
 7. Run `retaskCore` with kind `authority-change`; its outcome decides
-   `notice delivered` or `notice pending: <reason>`. Exit 0.
+   `notice delivered` (exit 0) or `notice pending: <reason>` (exit 9).
 
 Reading paths: `niwa authority check` and the gate already bind through `CurrentGrant`; they
 need nothing beyond its new branch. The never-wider check reads a
@@ -668,8 +676,8 @@ person is a process with a controlling terminal and no agent variable,
 ancestor or caller key; an agent session can't pass as one without dropping
 its own markers, which is the same residual mode set already documents. A
 session is identified only by the caller key niwa minted for it, compared by
-its hash; a session without one can change nothing. Self-change and peer
-launchers are refused before any bound is read.
+its hash; a session without one can change nothing. Self-change and a
+parentless session's launcher are refused before any bound is read.
 
 **Retask stays unchecked.** The change command decides its caller before it
 writes; the retask that follows only carries a notice. A session able to
@@ -772,4 +780,8 @@ retask's own are involved.
 
 **Open items**
 
-- The peer dispatch build adds, on top of this feature's `RewriteAuthorityRecord`, the rule that a session which launched a peer can't change that peer's authority (`not-dispatcher`); until then no session is a peer.
+- The parentless dispatch build adds, on top of this feature's
+  `RewriteAuthorityRecord`, the rule that a session which started another
+  without a parent can't change that session's authority (`not-dispatcher`),
+  and stops reading the launcher as a bound on a change a person makes to it.
+  Until then every session that another session starts is its child.

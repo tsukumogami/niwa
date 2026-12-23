@@ -31,6 +31,7 @@ func registerWatchReviewPostSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no draft of "([^"]*)" is captured$`, noDraftIsCaptured)
 	ctx.Step(`^I run "([^"]*)" from the instance of the staged review of "([^"]*)"$`, iRunFromTheReviewInstance)
 	ctx.Step(`^I run "([^"]*)" as a staged session naming the staged review of "([^"]*)"$`, iRunAsAStagedSession)
+	registerWatchReviewEditSteps(ctx)
 }
 
 const (

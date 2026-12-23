@@ -80,13 +80,8 @@ func WriteStopNote(root string, note StopNote) error {
 	if note.PendingCallIDs == nil {
 		note.PendingCallIDs = []string{}
 	}
-	for _, dir := range []string{LaunchDir(root), StopNoteDir(root)} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("creating the stop note store: %w", err)
-		}
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return fmt.Errorf("securing the stop note store: %w", err)
-		}
+	if err := prepareLaunchStore(root, StopNoteDirName); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(note, "", "  ")
 	if err != nil {
@@ -125,6 +120,9 @@ func ReadStopNote(root, sessionID string) (StopNote, error) {
 	if err != nil {
 		return StopNote{}, err
 	}
+	if err := checkLaunchStore(root, StopNoteDirName); err != nil {
+		return StopNote{}, err
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return StopNote{}, err
@@ -161,10 +159,14 @@ func ReadStopNote(root, sessionID string) (StopNote, error) {
 }
 
 // RemoveStopNote removes the stop note for sessionID. A note that is already
-// gone is not an error.
+// gone is not an error; a stop note store that is a symlink, isn't a
+// directory or belongs to another user is.
 func RemoveStopNote(root, sessionID string) error {
 	path, err := stopNotePath(root, sessionID)
 	if err != nil {
+		return err
+	}
+	if err := checkLaunchStore(root, StopNoteDirName); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {

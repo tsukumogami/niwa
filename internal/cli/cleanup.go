@@ -128,7 +128,11 @@ status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
 nothing removed. When Claude Code is to remove the agent's entry, the
 session's job directory is then checked the way niwa destroy checks it, and
-one that fails the check refuses with nothing removed too.
+one that fails the check refuses with nothing removed too, listing every
+entry that blocks and what clears it. A named pipe, a socket or a symbolic
+link under tmp/ in that directory doesn't block when nothing else does:
+cleanup removes it itself right before Claude Code's removal, without opening
+or following it, and puts the links back when the entry is kept.
 
 Only once every check has passed does the removal run: the agent's entry
 through Claude Code's own removal (niwa runs it; the caller never does),
@@ -407,6 +411,10 @@ type cleanupPlan struct {
 	// might be in the instance: its working directory can't be resolved, so
 	// niwa can't place it inside or outside.
 	unplaced string
+	// clearJobDir is set when all the job-directory vet refused is pipes,
+	// sockets and symbolic links cleanup unlinks itself, right before
+	// Claude Code's removal.
+	clearJobDir bool
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
@@ -545,8 +553,8 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 
 	plan := cleanupPlan{onDisk: onDisk, discard: discard}
 	others := readCleanupSharing(c)
-	cleanupReadEntry(ctx, c, spec, others, &plan, b)
-	plan.sessionIDs = cleanupSharedCheck(c, others, b)
+	listing := cleanupReadEntry(ctx, c, spec, others, &plan, b)
+	plan.sessionIDs = cleanupSharedCheck(ctx, c, others, listing, b)
 	return cleanupInstance(ctx, cc, c, target, plan, b, errOut)
 }
 
@@ -600,8 +608,10 @@ func (s cleanupSharing) names(session string) bool {
 // state that can't be read is state-unknown, and a short id Claude Code lists
 // for another session too is short-id-shared, as for stop. The job directory
 // is checked only for an entry claude rm could be given, running or not, and
-// named as not checked otherwise.
-func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) {
+// named as not checked otherwise. It returns the session listing it read, so
+// the check of the other sessions recorded for the instance looks them up in
+// the same one; nil when it read none.
+func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
 	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	running := func(row claudeSessionRow) {
 		b.running = true
@@ -612,10 +622,11 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 	switch spec.Records.Liveness {
 	case agentplan.LivenessRecordPresence:
 		rows, err := listClaudeSessionsFunc(ctx)
+		listing = &cleanupListing{rows: rows, err: err}
 		if err != nil {
 			b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running; %s", c.SessionID, cleanupRunAgain)
 			b.skip("Claude Code's session listing couldn't be read", cleanupCheckListed, cleanupCheckJobDir)
-			return
+			return listing
 		}
 		plan.unplaced = unplacedRunningSession(rows, c.InstancePath)
 		js := jobStateRead{Err: errors.New("the home directory can't be resolved")}
@@ -686,6 +697,25 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 	default:
 		b.refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running; once nobody needs the session, a person runs niwa destroy %s", shellToken(c.InstanceName))
 	}
+	return listing
+}
+
+// cleanupListing is one read of Claude Code's session listing: its rows, or
+// the error that kept it from being read.
+type cleanupListing struct {
+	rows []claudeSessionRow
+	err  error
+}
+
+// lists reports whether the listing holds a row for the session with the
+// full id sessionID.
+func (l *cleanupListing) lists(sessionID string) bool {
+	for _, r := range l.rows {
+		if r.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 // cleanupSharedCheck adds to b each other session whose record names the
@@ -695,7 +725,13 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 // returns the session ids the gate is told map to the instance, the session's
 // own and every other one that is gone. With one that isn't, the gate isn't
 // asked.
-func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlockers) []string {
+//
+// A session of an agent whose records go with the session is looked up by
+// its full id in Claude Code's session listing first, as reap looks each
+// recorded session up: listed, it exists, so it is instance-shared whatever
+// directory the listing shows for it. The listing is the one cleanupReadEntry
+// read, or is read here once when it read none.
+func cleanupSharedCheck(ctx context.Context, c sessionCandidate, others cleanupSharing, listing *cleanupListing, b *cleanupBlockers) []string {
 	if others.err != nil {
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
@@ -709,6 +745,24 @@ func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlo
 		jobsDir := ""
 		if ag, err := agent.ParseAgent(m.Agent); err == nil {
 			if spec, ok := dispatchLaunchSpec(ag); ok {
+				if spec.Records.Liveness == agentplan.LivenessRecordPresence {
+					if listing == nil {
+						rows, err := listClaudeSessionsFunc(ctx)
+						listing = &cleanupListing{rows: rows, err: err}
+						if err != nil {
+							b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether another session uses instance %s; %s", c.InstanceName, cleanupRunAgain)
+						}
+					}
+					if listing.err != nil {
+						// Refused already, for this session or the first other
+						// one the listing was read for.
+						continue
+					}
+					if listing.lists(m.SessionID) {
+						b.refuse(cleanupInstanceShared, "Claude Code lists %s, which is recorded as using instance %s; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
+						continue
+					}
+				}
 				jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 				if jobsDir == "" {
 					// An empty root is a store niwa can't find, not an empty
@@ -723,12 +777,18 @@ func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlo
 				}
 			}
 		}
-		switch verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
+		switch verdict, reason := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
 		case sessionIsGone:
 			ids = append(ids, m.SessionID)
 		case sessionIsUnreadable:
 			// Nothing was found: the other session's state couldn't be read.
-			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, cleanupRunAgainPerson)
+			// The reading's reason says why, a bad jobs root included, and
+			// goes last: it ends with the directory it names.
+			why := cleanupRunAgainPerson
+			if reason != "" {
+				why = cleanupRunAgainPerson + "; " + reason
+			}
+			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, why)
 		default:
 			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
 		}
@@ -864,9 +924,15 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// directory it passed. One that fails is reported after every other check,
 	// so each check's own refusal word comes first. claude rm still lists the
 	// session and vets the directory again right before its call.
+	//
+	// Entries cleanup clears itself don't fail the check. They stay until
+	// every check has passed, so the judgment below reads the directory with
+	// them in it: a link a scratch clone holds untracked is still its work.
 	if p.removeEntry {
 		rows := []claudeSessionRow{{ID: c.ShortID, SessionID: c.SessionID}}
-		if vetErr = cleanupVetFunc(ctx, cc, rows); vetErr == nil {
+		vetErr = cleanupVetFunc(ctx, cc, rows)
+		p.clearJobDir = removal.VetClearable(vetErr)
+		if vetErr == nil || p.clearJobDir {
 			jobs, vetErr = vettedJobDirs(cc, rows)
 		}
 	}
@@ -1142,7 +1208,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 // (claude rm didn't run), a claude rm that kept the entry, a worktree that
 // couldn't be put back, or a journal that couldn't be removed. Nothing is
 // removed after any of them. records is the records the refusal lists, read
-// after entry and instance are set. jobLosses is the waived work in the
+// after entry and instance are set.
+//
+// When the plan says so, the pipes, sockets and symbolic links in the
+// session's job directory that its vet refuses are unlinked first. The links
+// are put back whenever the entry is kept. jobLosses is the waived work in the
 // session's job directory: a refusal after claude rm ran lists it, as gone
 // when the entry went and as possibly gone when it didn't.
 func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, worktrees *destroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
@@ -1172,6 +1242,37 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		}
 	}
 
+	// The pipes, sockets and links the check found clearable go right before
+	// claude rm, whose own vet refuses any of them. Unless claude rm removes
+	// the entry, the links go back: one that a scratch clone tracks would
+	// otherwise read as deleted there, which is unpushed work next time.
+	var cleared *removal.ClearedJobDir
+	if p.clearJobDir {
+		var clearErr error
+		cleared, clearErr = cleanupClearJobDir(ctx, c.SessionID, c.ShortID)
+		defer cleared.Close()
+		if clearErr != nil {
+			cause := clearErr.Error()
+			if ve := (*removal.VetError)(nil); errors.As(clearErr, &ve) {
+				cause = cleanupRmCause(clearErr, 0, nil, false)
+			}
+			detail := fmt.Sprintf("cleanup stopped before Claude Code's removal of session %s: %s, so it didn't run", c.ShortID, cause)
+			if put := cleared.PutBack(); put != "" {
+				detail += "; " + put
+			}
+			notBack, journalErr := aside.restore()
+			switch {
+			case len(notBack) > 0:
+				detail += fmt.Sprintf(". Some worktrees couldn't be put back: %s. The journal %s lists them; rename each back by hand, or run niwa cleanup again to put them back", asidePairsText(notBack), asideShow(aside.journal))
+			case journalErr != nil:
+				detail += fmt.Sprintf(". Every worktree is back in place, but the journal %s couldn't be removed. Delete it, then run niwa cleanup again", asideShow(aside.journal))
+			default:
+				detail += fmt.Sprintf(". Nothing else was removed. Run niwa cleanup %s again to retry", c.ShortID)
+			}
+			return refuse(detail)
+		}
+	}
+
 	_, rmErr := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
 	// A worker can leave read-only directories in its job directory (a Go
 	// module cache, a copied plugin cache), and claude rm then can't delete
@@ -1187,6 +1288,12 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 			_, rmErr = removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
 		}
 	}
+	putBack := ""
+	if rmErr != nil {
+		if putBack = cleared.PutBack(); putBack != "" {
+			putBack = ". In its job directory, " + putBack
+		}
+	}
 	notBack, journalErr := aside.restore()
 	if rmErr == nil {
 		entry.Outcome = cleanupRemoved
@@ -1198,13 +1305,14 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		failed := instance
 		if rmErr != nil {
 			failed = entry
-			reason = fmt.Sprintf("Claude Code's removal of session %s kept its entry, and %s", c.ShortID, reason)
+			reason = fmt.Sprintf("Claude Code's removal of session %s kept its entry, and %s", c.ShortID, reason) + putBack
 		}
 		failed.Outcome, failed.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", failed.Name, reason))
 	case journalErr != nil:
 		reason := fmt.Sprintf("every worktree is back in place after Claude Code's removal of session %s, but the journal %s couldn't be removed, so nothing else was removed. Delete it, then run niwa cleanup again", c.ShortID, asideShow(aside.journal))
 		if rmErr != nil {
+			reason += putBack
 			entry.Outcome, entry.Reason = cleanupFailed, reason
 		}
 		return refuse(reason)
@@ -1218,7 +1326,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		} else {
 			reason += ". " + cleanupRmCause(rmErr, made, writableErr, cleanupJobDirThere(ctx, c.SessionID))
 		}
-		reason += fmt.Sprintf(". Run niwa cleanup %s again to retry", c.ShortID)
+		reason += putBack + fmt.Sprintf(". Run niwa cleanup %s again to retry", c.ShortID)
 		entry.Outcome, entry.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", entry.Name, reason))
 	}
@@ -1242,6 +1350,20 @@ func cleanupOwnerWritable(ctx context.Context, id, rmID string) (int, error) {
 	return removal.OwnerWritableJobDir(ctx, cc.jobsRoot, cc.home, id, rmID)
 }
 
+// cleanupClearJobDir unlinks the pipes, sockets and links under tmp/ in
+// session id's job directory (removal.ClearJobDir). The result holds what was
+// unlinked, with an error too; it is nil when nothing could have been.
+func cleanupClearJobDir(ctx context.Context, id, rmID string) (*removal.ClearedJobDir, error) {
+	cc := claudeCallsFrom(ctx)
+	if cc == nil {
+		return nil, errors.New("the jobs root isn't known")
+	}
+	if cc.jobsErr != nil {
+		return nil, cc.jobsErr
+	}
+	return removal.ClearJobDir(ctx, cc.jobsRoot, cc.home, id, rmID, claudeVetTimeout)
+}
+
 // maxCleanupRmCauseBytes bounds the owner-writable pass's error a cleanup
 // refusal quotes.
 const maxCleanupRmCauseBytes = 400
@@ -1259,10 +1381,8 @@ func cleanupRmCause(rmErr error, made int, writableErr error, jobDirThere bool) 
 	var ve *removal.VetError
 	if errors.As(rmErr, &ve) {
 		cause := "niwa's check of its job directory refused it, so the removal didn't run: " + removal.ScrubEvidence(ve.Reason, maxCleanupRmCauseBytes)
-		if ve.Remedy != "" {
-			cause += ". " + strings.TrimSuffix(removal.ScrubEvidence(ve.Remedy, maxCleanupRmCauseBytes), ".")
-		}
-		return cause
+		// The way out isn't bounded: it lists every entry the vet refused.
+		return cause + strings.TrimSuffix(vetRemedy(ve), ".")
 	}
 	var rr *claudeRemovalRefusal
 	if errors.As(rmErr, &rr) {

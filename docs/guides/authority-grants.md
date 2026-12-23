@@ -1858,6 +1858,15 @@ wouldn't stop, and `niwa authority check` answers from the new authority at
 once. Under `--json` the document's `notice` carries `state` `pending` and the
 word as `reason`.
 
+A change whose notice is pending exits 9, not 0, so a program can tell a
+change that stands but wasn't told from one that was (0) and from a refusal
+that changed nothing (1). The output is printed as for a told change, and
+standard error gets one line saying the change stands, the word and why the
+session wasn't told, and what tells it. For `busy` that line also names
+`niwa retask --interrupt <session> <prompt>`, which tells the session at once.
+A program that reads any non-zero exit as a failed change should read 9 as
+the change having landed.
+
 When the root copy is written and the instance's copy can't be, the change
 still stands, because the root copy is the one every later change, wake,
 `niwa resume`, `niwa authority check` and the gate read. The session is still
@@ -1879,7 +1888,8 @@ session hasn't been told of, oldest first, naming what it holds after the
 last of them, ahead of its own prompt; a resume with no prompt sends the
 notice alone. A wake that doesn't deliver (a launch that fails, a wake
 retask can't confirm) leaves the notice pending, and a delivered notice is
-never sent again. A worker whose model was switched after launch is told
+never sent again. The end of a busy session's turn doesn't deliver it by
+itself: nothing wakes a session because a notice is pending. A worker whose model was switched after launch is told
 like any other: its saved `--model` isn't compared with the launch record.
 
 `niwa authority show` lists what a changed session holds now, the roles it
@@ -2669,7 +2679,7 @@ wins wherever the two differ.
 
 | Agent | At launch | In a `niwa resume` or `niwa retask` wake prompt | After a resume, clear or compact |
 |-------|-----------|-------------------------------------------------|----------------------------------|
-| Claude | at the top of the launch prompt | a `niwa retask` wake: ahead of the task, rendered again, with no read-back line. A `niwa resume` wake: never at the instance root; ahead of the prompt, the same way, when the session starts in a worktree | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)); nothing for a session running in a worktree |
+| Claude | at the top of the launch prompt | a `niwa retask` wake: ahead of the task, rendered again, with no read-back line, unless the session's context already holds the same block. A `niwa resume` wake: never at the instance root; ahead of the prompt, the same way, when the session starts in a worktree | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)); nothing for a session running in a worktree |
 | Codex | at the top of the launch prompt, followed by the read-back line | ahead of the wake's prompt, rendered again, with the read-back line; a wake that sends no prompt adds no turn and carries nothing | nothing: Codex has no session-start hook to hand it back |
 
 A `niwa resume` wake prompt to a Claude worker at the instance root carries no
@@ -2693,7 +2703,21 @@ block ahead of the task instead, rendered from the current check answer the
 way the hook renders it, followed by a blank line and the task byte for byte.
 A session the check answers `not-dispatched` for gets the task alone, and one
 it answers `record-unusable` for gets the block that says the grant couldn't
-be read. When the block and the task together wouldn't fit in the one
+be read.
+
+The wake sends the block only when it changed since the session last saw
+it. Before it adds the block, it reads the tail of the session's transcript
+(the last 32 MiB) for the same block, character for character, in the
+session's own context: in a prompt (the launch prompt or an earlier wake's) or
+in context a hook added. Lines from a subagent's conversation don't count, and
+a compaction does: the block has to appear after the session's last
+compaction, since a summary may not keep it. When the block is there, the task
+goes alone. When it isn't (the grant changed, the record can't be read now,
+the session compacted since, or the transcript can't be found or read), the
+block goes ahead of the task as above. The wake still writes the marker
+described under [A retask wake and the hook](#a-retask-wake-and-the-hook), so
+a Claude Code build that fires the hook on the wake doesn't add the block
+either. When the block and the task together wouldn't fit in the one
 argument the wake travels in, the task goes alone, and the session's next
 resume, clear or compact gets the block from the hook. How the hook avoids a
 second copy on a Claude Code build that does fire it on that wake is under

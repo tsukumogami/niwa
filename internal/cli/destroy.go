@@ -245,6 +245,17 @@ func runDestroy(cmd *cobra.Command, args []string) error {
 	return emitRefusalIfJSON(destroyJSON, cmd.OutOrStdout(), "destroy", request, destroyCommand(cmd, args))
 }
 
+// forceDestroyWaiver is the refusal's line naming --force for the instance
+// directory name: the command, or, when the name can't be pasted as it is,
+// the subcommand and a note that no command is printed.
+func forceDestroyWaiver(name string) string {
+	const lead = "--force destroys the instance anyway and deletes this work; from the workspace root: "
+	if cmd, ok := destroyPasteCommand(name, "--force"); ok {
+		return lead + cmd
+	}
+	return lead + "niwa destroy --force, naming the instance; " + noCommandNote
+}
+
 // destroyCommand is niwa destroy's body; runDestroy prints the refusal
 // document for the error it returns under --json.
 func destroyCommand(cmd *cobra.Command, args []string) error {
@@ -375,6 +386,16 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			workspace.WithGitCommand(gitCmd),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(fetch),
+			// A remote two instances share is asked once per pass: the Env
+			// is the pass's, and so is its cache.
+			workspace.WithRemoteReadCache(scanEnv.ScanRemoteReads(), func(_ context.Context, dir string, args []string) (string, bool) {
+				return scanEnv.ScanRemoteKey(ctx, dir, args)
+			}),
+			// Every git call of the scan ends with ctx, forced or not: a
+			// pass's unit whose budget ran out stops scanning there, rather
+			// than reading every repository to the end, and is kept with
+			// the scan named as what ran out of time.
+			workspace.WithContext(ctx),
 		}
 		scan, err := workspace.ScanInstance(instanceDir, append(scanOpts, extraScanOptions...)...)
 		res.scan = scan
@@ -383,11 +404,17 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			return res
 		}
 		res.findings, res.err = res.judging.scan(ctx)
-		if res.err == nil && force && ctx.Err() != nil {
+		if res.err == nil && ctx.Err() != nil {
 			// A call the deadline killed reads as a repository the scan
 			// couldn't read, not as an error: the scan as a whole still
-			// didn't finish.
-			res.err = fmt.Errorf("the scan hit its deadline of %s", destroyForceScanDeadline)
+			// didn't finish, and a walk cut short may have listed fewer
+			// repositories than there are. Forced or not, that is an
+			// error, which keeps.
+			if force {
+				res.err = fmt.Errorf("the scan hit its deadline of %s", destroyForceScanDeadline)
+			} else {
+				res.err = fmt.Errorf("the scan was cut short: %w", ctx.Err())
+			}
 		}
 		return res
 	}
@@ -606,7 +633,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 
 			refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 				withWorktrees(findings, judging.listed).
-				withWaiver(fmt.Sprintf("--force destroys the instance anyway and deletes this work; from the workspace root: niwa destroy --force %s", filepath.Base(instanceDir)))
+				withWaiver(forceDestroyWaiver(filepath.Base(instanceDir)))
 			if !refusal.empty() {
 				if force {
 					waived = refusal.waived()

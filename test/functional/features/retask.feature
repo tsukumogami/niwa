@@ -104,12 +104,14 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker is still one session under its dispatch handle
     And the worker's session_cron task is still listed
 
-  # Claude Code fires no SessionStart hook on a retask wake, so the wake's
-  # prompt carries the worker's authority block ahead of the task. If a build
-  # does fire the hook on that wake, the hook's first resume adds no second
-  # block; a later resume gets it from the hook as before.
+  # Claude Code fires no SessionStart hook on a retask wake, so a wake's
+  # prompt carries the worker's authority block when it changed. This worker
+  # still holds the block it was dispatched with, unchanged, so the wake
+  # sends the resume line and the task alone. If a build does fire the hook
+  # on that wake, the hook's first resume adds no second block; a later
+  # resume gets it from the hook as before.
   @critical
-  Scenario: a retask wake carries the worker's authority block once
+  Scenario: a retask wake leaves out an authority block the worker already holds
     Given a clean niwa environment
     And a local git server is set up
     And a config repo "myws" exists with authority fixture "r8a-example"
@@ -120,7 +122,7 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     When the retask worker is stopped with its job entry kept
     And I retask the worker by instance name with "FOLLOW-UP-ONE"
     Then the exit code is 0
-    And the worker's last prompt is the authority block once, then "FOLLOW-UP-ONE", with the line "Authority: merge-pr -- reason: not given"
+    And the worker's last prompt is the resume line and "FOLLOW-UP-ONE", with no authority block
     And the worker's transcript holds "TASK-ONE" then "FOLLOW-UP-ONE"
     And the worker is still one session under its dispatch handle
     And the worker's resume hook adds the authority block 0 times

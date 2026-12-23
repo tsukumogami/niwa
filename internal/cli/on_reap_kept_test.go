@@ -62,7 +62,7 @@ func TestRemoveOwningSessions_KeptSessionSaysWhenOnReapRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			captureReapStderr(t)
-			if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+			if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			if runs := onReapRuns(t, logPath); len(runs) != 1 {

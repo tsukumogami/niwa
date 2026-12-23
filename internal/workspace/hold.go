@@ -156,13 +156,8 @@ func writeHold(root, sessionID, reason string, by *attribution.Attribution, pers
 // writeHoldFile writes hold to target, atomically, as a 0600 file in 0700
 // directories.
 func writeHoldFile(root, target string, hold Hold) error {
-	for _, dir := range []string{LaunchDir(root), HoldDir(root)} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("creating the hold store: %w", err)
-		}
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return fmt.Errorf("securing the hold store: %w", err)
-		}
+	if err := prepareLaunchStore(root, HoldDirName); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(hold, "", "  ")
 	if err != nil {
@@ -263,6 +258,9 @@ func ReadHold(root, sessionID string) (Hold, error) {
 	if err != nil {
 		return Hold{}, err
 	}
+	if err := checkLaunchStore(root, HoldDirName); err != nil {
+		return Hold{}, err
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return Hold{}, err
@@ -320,10 +318,14 @@ func LockHold(ctx context.Context, root, sessionID, holder string) (func(), erro
 }
 
 // RemoveHold removes the hold for sessionID and reports whether there was
-// one. A hold that is already gone is not an error.
+// one. A hold that is already gone is not an error; a hold store that is a
+// symlink, isn't a directory or belongs to another user is.
 func RemoveHold(root, sessionID string) (bool, error) {
 	path, err := holdPath(root, sessionID)
 	if err != nil {
+		return false, err
+	}
+	if err := checkLaunchStore(root, HoldDirName); err != nil {
 		return false, err
 	}
 	if err := os.Remove(path); err != nil {

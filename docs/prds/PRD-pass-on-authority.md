@@ -12,9 +12,9 @@ goals: |
   A person gives a session the right to pass named authorities on to the
   sessions it dispatches, at dispatch or in place, without the session holding
   them. Its children hold what it passes on; it holds none of it. Only a person
-  gives the right, it reaches one hop, it stays inside the ceiling, taking it
+  gives the right, it reaches one hop to a child, it stays inside the ceiling, taking it
   away takes the authority from the children that got it through the right, and
-  no older niwa or existing reader counts it as held.
+  no existing reader counts it as held.
 absorbed:
   - docs/briefs/BRIEF-pass-on-authority.md
 ---
@@ -37,18 +37,19 @@ to say "this session may hand merging down but may not merge".
 The outcome wanted: a person gives a coordinator the right to pass a named
 authority on to the work it starts, at dispatch or in place, without the
 coordinator holding it. Its workers merge; it can't. Only a person gives the
-right, it reaches one hop, it stays inside the ceiling, taking it away takes
+right, it reaches one hop to a child, it stays inside the ceiling, taking it away takes
 the authority from the workers that got it through the right, and nothing that
-reads a record today, an older niwa included, counts it as held.
+reads a record today counts it as held.
 
 Five journeys frame it: the operator dispatching a coordinator that can hand
 merging down; the operator giving the right to a coordinator already running;
 the operator taking it away and seeing the workers lose it; a session trying
 to widen the right, by passing it further or giving it to a child, and being
-refused; and a reviewer or an older niwa reading the record and seeing nothing
-held. The boundary holds out peer dispatch, giving a running session a caller
-key, a session giving the right, passing on the level, roles and the root
-share carrying the right, and changes to the workflow skills.
+refused; and a reviewer reading the record and seeing nothing
+held. The boundary holds out parentless dispatch, giving a running session a
+caller key, a session giving the right (apart from the parentless launch
+exception in R6), passing on the level, roles and the
+root share carrying the right, and changes to the workflow skills.
 
 ## Problem Statement
 
@@ -71,7 +72,7 @@ The requirements for changing a running session's authority in place
 changer gives only what it holds, and a right to hand an authority on without
 holding it was recorded as later work. The owner has accepted that right with
 four limits already settled: only a person gives it, it covers named
-authorities only, it is good for one hop, and it stays inside the workspace
+authorities only, it is good for one hop to a child, and it stays inside the workspace
 ceiling.
 
 ## Goals
@@ -85,8 +86,7 @@ ceiling.
 - The right never grows past what a person meant: no session can give it, it
   doesn't travel past the first child, it never leaves the ceiling, and taking
   it away takes the authority from the children that got it through the right.
-- Nothing that exists today counts the right as held: not an older niwa, not a
-  gate, not `niwa authority check`, and not a session that edits its own copy
+- Nothing that exists today counts the right as held: not a gate, not `niwa authority check`, and not a session that edits its own copy
   of its record.
 
 ## User Stories
@@ -107,12 +107,12 @@ ceiling.
   holding it on its next check, without my finding and changing each worker.
 - **A session trying to widen the right.** As a coordinator holding the right,
   I expect to be refused when I ask for a worker that may itself pass
-  `merge-pr` on, or try to give the right to a session I dispatched, so that
-  the right stays one hop and stays a person's to give. As a session never
+  `merge-pr` on, or try to give the right to a session I dispatched, as
+  today's build does, so that the right reaches one hop to a child. As a session never
   given the right, I expect `--grant merge-pr` to be refused as wider than my
   dispatcher, as it is today.
-- **A reviewer reading what a session may do.** As a reviewer, or an older
-  niwa on the same host, reading the coordinator's record, I want the right
+- **A reviewer reading what a session may do.** As a reviewer reading the
+  coordinator's record, I want the right
   shown apart from what the session holds, so that nothing reads it as held,
   and a review session `niwa watch` stages carries no such right.
 
@@ -152,13 +152,17 @@ these requirements fix its behaviour.
 - **R5. In place, by a person.** `niwa authority change` can add and remove the
   right on a running dispatched session when the caller is placed as a person.
   Adding or removing only the right is a valid change on its own.
-- **R6. Only a person gives it.** A request for the right from a caller placed
-  as an identified session is refused, at dispatch and in place, with the new
-  refusal reason `person-only`. This covers a session asking for a child that may pass an authority
+- **R6. A person gives it.** As built, a request for the right from a caller
+  placed as an identified session is refused, at dispatch and in place, with
+  the new refusal reason `person-only`. This covers a session asking for a child that may pass an authority
   on, and a session adding the right to a child it dispatched. A caller placed
   as an unidentified agent or undecided is refused with `caller-unplaced`, as
   for any other change. Nothing is written and no session is launched or
-  retasked.
+  retasked. One exception, set by parentless dispatch: a session launching a
+  parentless session with `niwa dispatch --no-parent` may give it the right
+  for an authority the launcher holds or may itself pass on. Parentless
+  dispatch neither requires nor relies on the refusal of a gift to a child:
+  it stays as built, and lifting it later would change nothing there.
 - **R7. No session gives it to itself.** A session naming itself in
   `niwa authority change` to add the right is refused with `self-change`, as for
   any other change.
@@ -184,7 +188,9 @@ these requirements fix its behaviour.
 - **R10. The session's own dispatcher.** When the session that would carry the
   right has a dispatcher, the right may be given only for an authority that
   dispatcher holds at the time, as the never-wider check reads it; otherwise
-  it is refused with `past-dispatcher`. A session with no dispatcher (one a
+  it is refused with `past-dispatcher`. The exception is a parentless launch
+  (R6): there the right may be given for an authority the launcher holds or
+  may pass on. A session with no dispatcher (one a
   person dispatched from a terminal) is bounded by the ceiling and, when the
   workspace declares a root share (the `[authority.root]` grant that caps
   sessions with no parent), by that share too: an authority outside it is
@@ -205,7 +211,9 @@ these requirements fix its behaviour.
   that authority to a direct child with `niwa authority change`, inside the
   existing bounds: the `past-changer` check counts an authority the changer
   carries the right for as one it may give.
-- **R14. One hop.** The right never passes on. A child that got an authority
+- **R14. One hop to a child.** The right never passes on, except that a launcher may
+  give it to a parentless session at launch (R6), and that session may do the
+  same for a parentless session it launches, down a line of successors. A child that got an authority
   through the right holds it as any child holds an authority, and nothing
   more: it has no right of its own unless a person gives it one. What that
   child may then give its own children is decided by the existing never-wider
@@ -268,14 +276,6 @@ these requirements fix its behaviour.
   either copy of the authority record goes through `RewriteAuthorityRecord`,
   and the existing test that fails when any other code writes the record
   covers it.
-- **R25. An older niwa reads nothing.** The latest niwa release before this
-  feature, reading the record of a session that carries the right and holds
-  nothing, reads it as valid (never malformed), holding no authority, and
-  passing nothing on. A child that got an authority through the right reads as
-  holding no more on that release than on this one. Rewriting the record with
-  that release keeps the right's data byte for byte. "That release" is the
-  latest niwa release tagged before this feature merges (v0.57.0 when this was
-  written).
 - **R26. No existing reader counts it as held.** The right is carried in a form
   that no reader in this release, other than the code that implements R11 to
   R17, treats as part of the grant: the gate, `niwa authority check`,
@@ -298,7 +298,8 @@ these requirements fix its behaviour.
 - **R30. Local and offline.** Giving, removing and reading the right reads and
   writes only local files and opens no network connection.
 - **R31. The guide.** `docs/guides/authority-grants.md` describes the right:
-  who gives it, its bounds, one hop, what removal does, how `show` and `check`
+  who gives it, its bounds, one hop to a child and the line of parentless
+  successors, what removal does, how `show` and `check`
   report it, and what a session editing its records can and can't gain.
 
 ## Acceptance Criteria
@@ -352,7 +353,8 @@ Using it:
   on, is refused with `past-changer`.
 - [ ] **One hop (R6, R14).** The coordinator asks for a child that may itself
   pass `merge-pr` on without holding it: refused with `person-only`, and no
-  child is launched.
+  child is launched. This checks today's build; parentless dispatch neither
+  requires the refusal nor asks for it to be lifted (R6).
 - [ ] **The child's own children (R14).** The child from "The child holds it"
   dispatches a grandchild with `--grant merge-pr`; it is accepted under the
   existing rule because the child holds `merge-pr`. `show` on the child lists
@@ -377,10 +379,10 @@ Refusals:
 - [ ] **Unplaced caller (R6).** From a shell with agent variables set and no
   caller key, adding the right for `merge-pr` to any session is refused with
   `caller-unplaced`; unchanged.
-- [ ] **Root share bounds a parentless carrier (R10).** In a workspace whose
-  root share holds `close-issue` only, a person dispatching a session from a
-  terminal with the right for `merge-pr` is refused with `past-dispatcher`,
-  and no session is launched.
+- [ ] **Root share bounds a carrier with no dispatcher (R10).** In a workspace
+  whose root share holds `close-issue` only, a person dispatching a session
+  from a terminal with the right for `merge-pr` is refused with
+  `past-dispatcher`, and no session is launched.
 - [ ] **Past the carrier's dispatcher (R10).** A person dispatches session A
   with no grant; A dispatches session B. A person then adds the right for
   `merge-pr` to B: refused with `past-dispatcher`; B unchanged.
@@ -418,11 +420,6 @@ Taking it away:
 
 Records and readers:
 
-- [ ] **Older niwa reads nothing (R25).** The latest niwa release before this
-  feature, reading the coordinator's record, reports it valid, holding no
-  authority, with no grant of `merge-pr`; reading the child's record reports
-  it holding no more than this release does. Rewriting the coordinator's
-  record with that release leaves the right's data byte for byte.
 - [ ] **One writer (R24).** The writer guard test passes, and a test writing
   the right through any path other than `RewriteAuthorityRecord` fails it.
 - [ ] **The instance copy can't widen it (R27).** In a session with no right,
@@ -436,23 +433,31 @@ Records and readers:
   refused by the config validator, and no `--role` gives a session the right.
 - [ ] **Offline and the guide (R30, R31).** Giving, removing and reading the
   right succeed with networking disabled; `docs/guides/authority-grants.md`
-  has a section covering who gives the right, its bounds, one hop, removal,
+  has a section covering who gives the right, its bounds, one hop to a child
+  and the line of parentless successors, removal,
   how `show` and `check` report it, and the instance-copy and root-copy
   limits.
 - [ ] **Unchanged sessions (R29).** For a session dispatched with `--grant
   merge-pr` and never given the right, the record's bytes and the output of
   `show`, `check`, `decide` and `niwa list --json` match what the release
-  named in R25 writes and prints.
+  tagged before this feature writes and prints.
 
 ## Out of Scope
 
-- **Peer dispatch.** How a peer's authority is capped belongs to that feature;
-  this right doesn't change it.
+- **Parentless dispatch.** How a session started with `niwa dispatch
+  --no-parent` is bounded belongs to that feature. There, this right counts
+  toward what the launcher may give at launch, an authority given from it
+  stays when the right is removed, and the launcher may give the right itself
+  to the parentless session (the exception in R6), which may do the same down
+  a line of parentless successors (R14).
 - **Giving a running session a caller key.** A session started without one
   still can't dispatch with authority from the workspace root; this right
   doesn't fix that.
-- **A session giving the right.** Only a person gives it (R6). Letting a
-  coordinator delegate it would make it more than one hop.
+- **A session giving the right.** As built, a person gives it (R6), apart from
+  a launcher giving it to a parentless session at launch and down a line of
+  parentless successors, which parentless dispatch owns. Whether a session may
+  give it to a child is left to whatever the simplest build gives; today's
+  build refuses it.
 - **Passing on the level.** A child's level stays capped by its dispatcher's, so
   a child that should merge needs a coordinator at `autonomous`.
 - **Roles and the root share carrying the right.** Not in this feature (R22);
@@ -485,8 +490,10 @@ Records and readers:
   child that got `merge-pr` holds it like any other holder, so the existing
   never-wider rule lets it give `merge-pr` to its own children. The
   alternative, marking passed authorities as not passable, would add a second
-  kind of holding that every reader would have to learn. The owner's limit is
-  met by refusing a child that may itself pass the authority on (R6, R14).
+  kind of holding that every reader would have to learn. Today's build meets
+  the owner's limit by refusing a child that may itself pass the authority on
+  (R6, R14); the owner later left that refusal to whatever the simplest build
+  gives, and allowed a line of parentless successors at launch.
 - **Bounded by the carrier's dispatcher as well as the ceiling (R10).** The
   live walk caps a grandchild by every dispatcher above it, so a right its
   carrier's dispatcher can't back would pass on an authority no reader then
@@ -502,8 +509,8 @@ Records and readers:
   remove. The right already lets it give the same authority at dispatch.
 - **No role and no root share for now (R22).** A dispatcher session can pass
   `--role`, so a role carrying the right would let a session give it, and the
-  root share would hand it to every review and every parentless dispatch. Both
-  break "only a person gives it" unless the design adds a guard.
+  root share would hand it to every review and every dispatch run from no
+  session. Both break "only a person gives it" unless the design adds a guard.
 - **No notice to affected children (R18).** Finding and retasking every child
   at removal time would make removal depend on reaching sessions that may be
   busy or gone; the live read already gives the narrowing effect.

@@ -187,12 +187,27 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		run.deadline = d
 	}
 	preflight = preflightChecks(preflightKept(run))
+	// What ran out of time, when the unit's time ends before the rule's
+	// checks start: the rule would otherwise name its first check. The
+	// preflight (the session listing and the before_remove command) is
+	// named by its gate, the scan by its own name.
+	var ranOut removal.CheckName
+	if a.ctx.Err() != nil {
+		ranOut = removal.CheckGate
+	}
 
 	var scanItems []removal.Check
-	policy := a.unitPolicy(dir)
+	policy := a.policy
+	// Empty rather than nil, which means a caller that judges no worktree:
+	// it stands when the time is already up and the walk below doesn't run.
+	policy.JudgedWorktrees = []string{}
 	if a.ctx.Err() == nil {
 		worktrees := newDestroyWorktrees(a.ctx, a.root, dir, false)
 		defer worktrees.close()
+		// The worktrees unitPolicy would name, from the walk just made for
+		// the scan rather than the same walk again: on an instance of a few
+		// hundred thousand files each one takes seconds.
+		policy.JudgedWorktrees = judgedWorktreePaths(worktrees.found)
 		res := runDestroyScan(a.ctx, a.env, a.root, dir, worktrees, unit.Releases, false)
 		if res.judging != nil && res.judging != worktrees {
 			defer res.judging.close()
@@ -209,7 +224,13 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		}
 	}
 
+	if ranOut == "" && a.ctx.Err() != nil {
+		ranOut = removal.CheckScan
+	}
 	verdict := evaluateFunc(a.ctx, unit, policy)
+	if ranOut != "" {
+		verdict.OutOfTime = ranOut
+	}
 	extra := append(preflight, scanItems...)
 	if len(extra) == 0 {
 		return verdict

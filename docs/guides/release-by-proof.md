@@ -52,6 +52,12 @@ A `--pr` value that is neither a pull request URL nor a number is refused with
 `release-proof-invalid`. Each of these refusals records nothing, whatever
 flags were given.
 
+`release add` asks the server `NIWA_GITHUB_API_URL` names when it is set, and
+records that server with the release. When it isn't GitHub's own API,
+`niwa release list` and the line a session destroy prints for a release
+follow the proof with `via <server>`, so a release checked somewhere else
+shows as such.
+
 ## When niwa can't check
 
 When niwa can't ask the forge at all, the release is refused with
@@ -92,6 +98,18 @@ refusal there is `release-not-authorized`, and nothing is recorded. This
 release ships an authorizer that allows every caller; it is the place a later
 policy plugs in.
 
+`release add` sends your GitHub token to the server `NIWA_GITHUB_API_URL`
+names, or to GitHub's own API when it's unset. A set value has to pass the
+same check `niwa watch` makes on that variable: an https URL that names a
+host, with no user or password, no query or fragment (a bare `?` or `#`
+included) and no control character, format character (a bidi control or any
+zero-width character, the joiners U+200C and U+200D included), line
+separator or byte that isn't valid UTF-8. Anything else is refused with
+`release-api-url-invalid` before the authorizer or the forge is asked, with
+`--unchecked` or without, and nothing is recorded. The refusal names the
+reason but not the value. niwa's own test build also accepts plain http on a
+loopback address, for its fake forge; a release build never does.
+
 ## When a release stops applying
 
 A release applies only while its item still points at the commit it was
@@ -112,11 +130,23 @@ refused with `release-item-unknown`.
 
 ## What a removal does with a release
 
-The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance and a
-forced `niwa worktree destroy` of a worktree whose directory is already gone
-all read the instance's releases. An item a release covers keeps nothing; it
-is listed as released, never as a loss. `niwa destroy --workspace` doesn't
-read releases yet, so it judges each instance as if it had none.
+The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance, a
+forced `niwa worktree destroy` of a worktree whose directory is already gone,
+and `niwa worktree destroy` without `--force` all read the instance's
+releases. An item a release covers keeps nothing; it is listed as released,
+never as a loss. `niwa destroy --workspace` doesn't read releases yet, so it
+judges each instance as if it had none.
+
+`niwa worktree destroy` without `--force`, the hook teardown, the failed-create
+rollback and the reap sweep delete a session branch only when deleting it
+loses nothing, and a release for the branch at its tip is one way to show
+that. Without one it can also ask GitHub itself, by the same check
+`niwa release add` makes, but it records no release when it does. A branch it
+keeps gets a warning naming the `niwa release add` command to run, from a
+person's shell outside the workspace's instances
+([worktree.md](worktree.md#the-worktree-branch-in-git)). Its names are printed
+bare or in single quotes; when one wouldn't show in a terminal as it is, the
+warning prints no command and gives the branch's name with escapes.
 
 Before it deletes anything, the removal writes a removal record naming every
 item a release let go. When that record can't be written, nothing is removed:

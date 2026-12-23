@@ -141,7 +141,7 @@ func TestWatchDiscard_WorkWrittenBeforeTheStopKeepsTheSession(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
 		t.Errorf("the work is gone: %v", err)
 	}
-	for _, want := range []string{"repository check: job:scratch: ", "left stopped, still listed in claude agents: " + rec.ShortID} {
+	for _, want := range []string{"repository check: job:scratch: ", "left stopped, still listed in Claude Code's agent view: " + rec.ShortID} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

@@ -30,6 +30,13 @@ func ValidSessionID(id string) bool {
 	return sessionIDRe.MatchString(id)
 }
 
+// BranchByHand names the clone and the branch a kept-branch warning asks a
+// person to delete by hand (SessionLifecycleState.BranchByHand).
+type BranchByHand struct {
+	RepoPath string
+	Branch   string
+}
+
 // SessionLifecycleState is the on-disk schema for a per-session lifecycle
 // state file at <instance>/.niwa/sessions/<session-id>.json.
 //
@@ -84,11 +91,18 @@ type SessionLifecycleState struct {
 	// means none was recorded, which never qualifies; a baseline with no files
 	// is still a recorded one, hence the pointer.
 	IgnoredFingerprints *IgnoredFingerprints `json:"ignored_fingerprints,omitempty"`
-	// BranchWarning is set in the destroy response when git branch -d fails
-	// (unmerged commits remain). Never written to disk; only present in the
+	// BranchWarning is set in the destroy response when an unforced destroy
+	// keeps the session branch, saying why. Never written to disk; only present in the
 	// CLI response for that call. The json tag is intentionally omitted
 	// so serialization cannot accidentally persist this field.
 	BranchWarning string `json:"-"`
+	// BranchByHand is set with BranchWarning when the warning asks a person
+	// to delete the branch by hand. It names the clone and the branch the
+	// command would take, and the caller prints the command: both come from a
+	// record, and only the caller can tell whether they show in a terminal as
+	// they are, so the warning holds no command of its own. Never written to
+	// disk, like BranchWarning.
+	BranchByHand *BranchByHand `json:"-"`
 	// BranchDeleteError is set in the destroy response when a forced git
 	// branch -D fails, with git's last line. DestroySession still returns no
 	// error for it; the caller decides whether to report it. Never written to

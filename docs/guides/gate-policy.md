@@ -86,13 +86,38 @@ How the entries match:
 
 - A command rule's words match whole, with case folded (only `gh` and `git`
   subcommand words compare exactly), against the command after wrappers such
-  as `env`, `nice` or `timeout` are stripped. A last word ending in `.`
+  as `env`, `nice` or `timeout` are stripped. The `NAME=value` settings
+  `env` and `sudo` take among their options are read as settings, so the
+  command after them is the one matched, and a name such as `HOME`, `PATH`
+  or `GH_REPO` counts the same behind either; after `sudo --` such a word is
+  the command's name, as sudo reads it. After `sudo`, such a word that
+  starts with `/` is also read as the command, since sudo may run a path
+  holding `=` (`sudo /opt/a=b/tool`). A setting given through `systemd-run
+  -E` (alone, attached, or at the end of a cluster such as `-qE`) or
+  `--setenv`, or `run0 --setenv`, counts as one after `env` does, and a
+  setting whose name isn't literal could be any name, as after `env`. With
+  `sudo -s` or `-i`, sudo joins the command's words for the shell's `-c`,
+  escaping everything but letters, digits, `_`, `-` and `$`; when the words
+  hold a `$`, a newline or an empty word, the joined text is also read as
+  that shell reads it. So `sudo -s '' gh pr merge 1` counts as the merge,
+  and `sudo -s '$SHELL' -c 'gh pr merge 1'` counts as a line that could run
+  anything, since `$SHELL` is known only at run time. A `$` in a plain
+  argument still gets nothing (`sudo -s echo '$HOME'`), but one that lands
+  in the command's name or in code another program runs is refused even
+  when the line is harmless: `sudo -s 'ls $HOME'`, `sudo -i 'echo $HOME'`,
+  `sudo -s bash -c 'echo $HOME'`, `sudo -s awk '{print $1}' f`. Dropping
+  `-s` or `-i` reads the words as words again.
+  With `run0 -i` or `--via-shell`, run0 joins the words with plain spaces
+  and escapes nothing, so the joined text is always read as the shell reads
+  it too: `run0 -i echo x ';' gh pr merge 1` counts as the merge.
+  sudo's `-h` takes a host only attached (`-h<host>`); alone it never takes
+  the next word. A last word ending in `.`
   matches any word with that prefix, so `git config alias.` matches
   `git config alias.m ...`. A rule that matches only through a word the
   shell may expand to file names is treated as unresolved.
 - A `[gate.scripts]` entry matches the file name (the last path component)
-  of a command word, or of the script a shell, `source` or `.` is given,
-  with case folded.
+  of a command word, of the script a shell, `source` or `.` is given, or of
+  a script file sed reads (`-f`, `--file`), with case folded.
 - A `[gate.tools]` entry is `<tool>` or `<tool>:<field>=<value>`. The tool
   part is a glob (Go's `path.Match`) matched against the part of
   `mcp__<server>__<tool>` after the server, on every server, since server
@@ -533,8 +558,8 @@ The gate knows the place of an absolute directory, and of a relative one only
 while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
 `popd` or `cd -`, with an option of parallel's that may move the jobs (`--wd`
 and its other names, `-S`, `--profile`), or behind a program that may run its
-command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `git`,
-and any program the gate doesn't know), the name counts as the input. Write the
+command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `run0`,
+`git`, and any program the gate doesn't know), the name counts as the input. Write the
 directory as an absolute path there, with a suffix after the name, since a
 copy under the input's own name counts only where parallel runs `cp` itself.
 It counts as the input too when the path after the name goes back up
@@ -558,7 +583,29 @@ input. So do a name after a prefix (`out/x-{/}`) and `--plus`'s strings
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
-in `x authority bind-$X` or `x authority $X`, is denied. The word check
+in `x authority bind-$X` or `x authority $X`, is denied. A glob operand that
+could match `authority` (`[!.]*`, `a*`) counts as it only where its words
+could run: not on a line whose program is one of a few that run nothing
+they're given, whatever options a glob turns out to be (`cp`, `mv`, `rm`,
+`ln`, `ls`, `cat`, `grep`, `head`, `tail`, `diff`, `echo` to the terminal
+and the like), on a line of nothing but such programs as plain commands.
+A plain `cd` with no glob of its own may stand on that line too, and any of
+its statements may run in the background with `&`. A glob behind a variable
+counts as the cd's own, so `cd "$D"/* && cp [!.]* "$dest"` is denied as
+`cd x* && cp [!.]* "$dest"` is: either moves the line into a directory the
+glob picks. A line that sets `PATH`,
+`CDPATH`, zsh's `path` or any other variable (in front of the command or as
+a statement of its own, `export PATH=.` included), defines a function,
+writes to a process substitution (`> >(sh)`), starts a coprocess or
+disowns a job with zsh's `&|` or `&!` isn't quiet, nor is one with any
+other command on it, `wait` and `pushd` among them. So `cp [!.]* "$dest"`,
+`cp [!.]* "$dest" &` and `cd "$D" && cp [!.]* "$dest"` aren't denied, while
+`./run [!.]* "$d"`, `rsync -a [!.]* "$d"` (a glob can expand to a file
+named `-e`), `PATH=. cp [!.]* "$d"`, `cd [!.]* "$d"`,
+`ls -d [!.]* "$x" > >(sh)` and `ls -d [!.]* "$x" | sh` are, and the reason
+names the fix: start the glob with `./` (`./[!.]*`), which can be neither
+`authority` nor an option.
+The word check
 denies any line holding `bind-root` as a whole word in any case, which
 catches wrappers the classifier doesn't see through (`script`, `timeout`,
 `setsid`, `stdbuf`), and any line where `authority` is followed by a word
@@ -693,7 +740,10 @@ Each entry must name a `.niwa` component with a path under it, and every
 component before that `.niwa` must be literal: `public/dot-niwa/.niwa/**` is
 an entry, `*/*/.niwa/**` and `public/*/.niwa/**` are refused, since a
 wildcard there would reach a `.niwa` in any repository the instance clones
-later. An entry that's empty, absolute, starts with `~`, names `.` or `..`,
+later. An entry starting with `~/` names a tool's configuration under the
+home directory instead (see
+[Letting a role write a tool's configuration under home](#letting-a-role-write-a-tools-configuration-under-home)).
+An entry that's empty, absolute, starts with `~` otherwise, names `.` or `..`,
 an empty component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
 any name on the list below is refused at load with a warning naming the
 entry and why, and the rest of the role is kept. Only the base
@@ -730,7 +780,9 @@ an entry says, and their reason says no role lifts them:
   noticed;
 - a directory holding any protected name, a symbolic link, or such a hard
   link anywhere below it, or more than 10,000 entries;
-- a glob, since the shell expands it by its own rules when the line runs;
+- a glob, since the shell expands it by its own rules when the line runs (a
+  removal through a glob past the bounds is a `glob_writes` entry's to lift;
+  see [Letting a role remove through a glob past the bounds](#letting-a-role-remove-through-a-glob-past-the-bounds));
 - a path with a `..` in it or a symbolic link on its way (see below);
 - an edit tool's path that starts with `~` or has space around it (a
   no-break space or a byte order mark included), wherever the session stands,
@@ -877,6 +929,171 @@ point a workspace's config source at a checkout a role can write. The role's ent
 current config on every call, as its commands are, and a session judged
 record-unusable gets no lift. A session `niwa authority change` has withheld
 an authority from keeps no writes, as it keeps no role commands.
+
+### Letting a role write a tool's configuration under home
+
+Of the home directory's protected paths, only GNU parallel's configuration
+can be lifted, and only under the hook's `HOME`. The gate keeps a short,
+fixed list of these paths, and today it has one row:
+
+| Tool | Paths an entry may name |
+|------|-------------------------|
+| GNU parallel | `~/.parallel/`, `~/.config/parallel/`, `~/.parallelrc` |
+
+An entry for one of them goes in the same `writes` list and starts with `~/`:
+
+```toml
+[authority.roles.parallel-setup]
+authorities = []
+writes      = ["~/.parallel/**", "~/.parallelrc"]
+```
+
+The entry is literal up to the tool's directory or file; `*` and `**` stand
+only below a directory, as in `~/.config/parallel/**`. Any other entry
+starting with `~` is refused at load with a warning naming it, and the role's
+other entries stay: `~/.claude/settings.json`, `~/.gitconfig`,
+`~/.config/niwa/**` and every other home path are never lifted, nor is any
+entry naming `.niwa` or a name on the never-lifted list above. As for
+repository entries, only the base `workspace.toml` gives them; an overlay
+role's list is dropped with a warning.
+
+`~` means the hook's `HOME`. Parallel's configuration under the account's
+home from the user database, when that differs, stays refused, and so do
+`/etc/parallel/`, `/parallel/`, `$PARALLEL_HOME/`, each `$XDG_CONFIG_DIRS`
+entry's `parallel/` and an `$XDG_CONFIG_HOME/parallel/` outside home. No part
+of the path below the home directory may be a symbolic link, so a link that
+leads out of the entry is refused, as is everything under `~/.parallel` when
+`~/.parallel` itself is a link (as a dotfiles manager makes it). The same
+holds for `~/.config`: when it is a link into a dotfiles checkout, nothing
+under `~/.config/parallel/` is ever lifted, whatever the role's entries say,
+since the write would land in that checkout rather than under home.
+`~/.parallel/` and `~/.parallelrc` are unaffected by a linked `~/.config`; to
+let a role set parallel up in that layout, give it those paths instead, or
+change `~/.config/parallel/` from a terminal. A directory
+holding a protected name, a link or a hard link to another protected file,
+a hard link to one, a glob and a path with a `..` are refused as for
+repository entries. The forms that lift are the same: the edit tools given the
+full path, or one Bash write from the table above as its own call, where
+`~/.parallelrc` and a `cd` into the home directory are read as the shell reads
+them. An edit tool given a path starting with `~` isn't lifted, since the tool
+may take the `~` literally; when the path written in full could be lifted, the
+refusal says `a path starting with ~ (write it in full) stops a role's lift`
+and names the edit tools with the full path. `niwa gate explain` reports a
+lifted write as `none` with rule `role:<name>` and a reason naming the entry,
+and the verdict log records it.
+
+**A lifted write changes every later parallel run for that user, with no
+review.** parallel reads these files on each run, whoever starts it, so a
+profile a session writes there shapes the commands of later sessions and of
+the person at their terminal. Give the role only to sessions whose job is
+setting parallel up, and read what they wrote.
+
+### Letting a role remove through a glob past the bounds
+
+A glob over a large tree, such as `rm -rf node_modules/**/cache` in a big
+dependency tree, runs past the 1,000 matches or 10,000 directory entries the
+gate reads (see [Protected paths](#protected-paths)), so the gate can't see
+every path it reaches and refuses it with `gate-write`. A role's
+`glob_writes` list lets a session holding the role remove through such a
+glob in the trees it names:
+
+```toml
+[authority.roles.deps]
+authorities = []
+glob_writes = ["public/*/node_modules"]
+```
+
+A session dispatched with `--role deps` (or bound at an instance root with it
+through `[[instance_roles]]`) then runs `cd public/niwa/node_modules && rm -rf
+**/cache`, and `niwa gate explain` reports it as `none` with rule `role:deps` and a
+reason naming the entry. The verdict log records it.
+
+An entry is a directory relative to the instance root, `/`-separated. `*`
+stands for one whole component and `**`, as the last component only, for
+any number of them, at least one. Components compare without case. An entry
+lifts a glob whose directory, the part before its first glob character, is
+the entry's directory or one below it. An entry naming a repository's
+checkout covers that repository's niwa worktrees, as a `writes` entry does.
+An entry that's empty, absolute, starts with `~`, names `.` or `..`, has an
+empty component or a partial wildcard such as `node_*`, is made of wildcards
+alone (`*`, `**`, `*/**`), or names `.niwa`, `.claude`, `.git`, `.mcp.json`,
+`.niwa-launch`, `.niwa-lineage` or `.niwa-lineage-authority` anywhere is
+refused at load with a warning naming the entry and why, and the rest of the
+role is kept. Only the base `workspace.toml` gives a role `glob_writes`: an
+overlay role's list is dropped with a warning saying so. `niwa authority
+check` and `niwa authority policy` show the list beside the role's `writes`.
+
+Only a removal is lifted: `rm`, `rmdir` and `unlink`.
+A redirect, `cp`, `mv`, `tee`, `touch`, `chmod`, `sed -i` or any other write
+past the bounds stays refused whatever the entries say, as does a removal
+through a directory `parallel` gives. The glob's directory has to mean one
+place, as for `writes` entries: no `..` and no symbolic link below the
+instance root. These are never lifted either, and their reason says no role
+lifts them:
+
+- a glob whose directory is protected, lies under a protected path, is
+  above one of the gate's own fixed paths, or has a protected name in it;
+- a glob that could name a protected name after its directory, written out
+  (`node_modules/**/.git`) or as a pattern that could match one
+  (`node_modules/*/.c*/settings.json`);
+- a glob whose expansion, in the part the gate read before it went over,
+  met a `.niwa`, `.claude`, `.git`, `.mcp.json`, `.niwa-launch` or lineage
+  name, or a symbolic link to a protected path. So with the entry
+  `public/niwa`, `cd public/niwa && rm -rf **/cache` is refused, since the
+  checkout's `.git` is read first. A link elsewhere that the glob's last
+  name matches, such as a `.bin` entry in `node_modules`, is fine: `rm` takes
+  a link at the last name away by its name. A link anywhere else stops the
+  lift, by the shape and line rules below.
+
+Only two shapes of glob are lifted. One is the directory it starts in, then
+the last name, glob or literal: `node_modules/*.log` or `node_modules/**`.
+The other is a `**` that is the glob's first component, then the last name,
+run from the directory the entry names: `cd node_modules && rm -rf
+**/cache`, or `rm -rf **/*.x` there. A `**` before the last name anywhere
+else isn't lifted, `node_modules/**/cache` and `./**/cache` included: bash's
+`globstar` counts a symbolic link to a directory as one of the directories
+`**` matches, without going into it, and then opens it to find the last name,
+which follows the link to wherever it leads. bash leaves such links out only
+when every directory component of the glob is `**`. The line is read as
+either shell may run it, so this holds under zsh too, whose `**/` follows no
+link. So `cd` into the directory and write `**/name`. A `**` as the last
+name is lifted: it matches a link without opening it, and `rm` removes the
+link itself. A component before the last name that is anything else may
+also stand for a link to somewhere the gate never read, so these aren't
+lifted: a `*` or a literal name there (`node_modules/*/*.x`, `**/sub/cache`),
+a second `**`, zsh's `***`, a `**` inside a longer word (`d**`), a trailing
+`/` or `/.` (which makes `rm` follow a link at the last name), a zsh glob
+qualifier (`(N)`, `(@)`) and an extended glob. Write `**/*.x` from the
+directory where `node_modules/*/*.x` was meant. Where bash's `globstar` is
+off, which the gate can't tell, `**` is `*`, so a `**` before the last name
+is lifted only while every symbolic link directly in the directory the glob
+starts in leads to a directory below it, as pnpm's links do.
+
+Nor is a removal lifted on a line that may make a link or run another `rm`:
+the line rule for reading a removal by name (under protected paths) applies.
+So `ln -s ... node_modules/x/y; cd node_modules && rm -rf **/cache`, `git
+checkout x && rm ...`, `tar xf a.tar; rm ...`, `cp`, `mv`, `rsync`, `unzip`, a
+script, a function, `eval`, or a `set` that writes zsh's `path` array (`set
+-A path ...`) or turns on an option the gate doesn't know to be harmless
+(`set -o globstarshort`) on the same line keep the removal refused. `set -e`,
+`set -u`, `set -x` and `set -o pipefail` don't. Run the removal on a line of
+its own.
+
+A `writes` entry never lifts a glob, and a `glob_writes` entry lifts nothing
+but these removals.
+
+**An entry vouches for the real directories below its directory that the
+gate didn't read.** Past the bounds the gate stops looking, so a `.git` or
+`.niwa` sitting deeper in the listed tree, past where the expansion stopped,
+is removed with the rest when the glob reaches it. The shape rule above keeps
+the glob from going through a link there, but not from what sits in those
+directories. The gate reads `*` and `**` as the shells do by default, not
+matching a name that starts with a dot, so `rm -rf **/cache` from
+`node_modules` reaches no `.git` there; with bash's `dotglob` or `GLOBIGNORE` set (setting
+`GLOBIGNORE` turns on dot matching as `dotglob` does), or zsh's `GLOB_DOTS`, it
+can. List only trees whose contents a tool rebuilds, such as dependency or
+build output directories, never a tree that may hold a checkout or a
+workspace.
 
 ### Help forms
 
@@ -1046,6 +1263,65 @@ A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run
 one, since the script's own `gh` calls meet that session's own permissions.
 
+A script's directory may be known only at run time: `sh "$D"/merge-exec.sh`
+is matched by its file name, and a glob there by its file-name part, so
+`sh "$D"/merge*.sh` and `"$D"/m* x` are refused as `sh merge*.sh` and
+`./m* x` are. A script the line writes holds whatever the line put there, so
+the run is unresolved (`written-script`), whoever holds the script's
+authority: `echo ... > s.sh && sh s.sh`, and the same through a directory
+known only at run time (`> "$D"/s.sh`), matched by file name. A write later
+on the line counts too, so `sh s.sh; echo ... > s.sh` is refused as well. A
+`cp`, `mv`, `ln`, `install` or `rsync` onto a listed script's name counts as
+such a write whatever its source, as `cp x merge-exec.sh && sh merge-exec.sh`
+leaves another file under the listed name. No grant lifts either. Run the
+write and the script as separate commands, or name the script without glob
+characters.
+
+A copy, move or link into a directory, or into a `-t` or
+`--target-directory` one, writes a listed name there when a source has it
+(`cp /tmp/x/merge-exec.sh . && sh merge-exec.sh`), and so does `rsync` into a
+directory. A source the gate can't name, or a glob that could match a listed
+name, counts as one. A recursive copy (`-r`, `-R`, `-a`), a move or a link
+brings a whole directory, so any listed name below where it lands counts
+(`cp -r /tmp/x d && sh d/merge-exec.sh`), and `rsync -R` counts anywhere in
+the destination. `tar -x` and `unzip` write any listed name below the
+directory they extract into (`-C`, `--directory`, `-d`, or the working
+directory), whatever members they name, since the gate doesn't read the
+archive. One that may extract outside it (`tar -P`, `unzip -:`) or that the
+gate can't read counts anywhere. `git checkout` and `git restore` of a path
+write any listed name at or below it (`git checkout other -- .`); `git restore
+--staged` alone writes no file. A `git checkout` word before `--` names the
+branch or commit, and so does the first of several words with no `--`. A lone
+word is a path when it's a listed name or a word no ref can be: `.`, `..`,
+one ending in `/`, or one starting with `./`, `../` or `/`. So `git checkout .
+&& sh merge-exec.sh` counts, as `git checkout -- merge-exec.sh` does, and
+`git checkout main` doesn't. A `dd of=` or `sed -i` target and a zsh
+redirection whose brace expansion names the script (`> "$D"/merge-exec.s{h,}`),
+in a directory known only at run time, count by file name. A write through `~`
+run through `"$HOME"` counts, as the two are the same directory.
+
+A copy, move or link into a directory known only at run time that may bring a
+listed name (`cp -r /tmp/x "$D"`, `rsync -a /tmp/x/ "$D"/`,
+`cp /tmp/x/merge-exec.sh "$D"/`) counts for any later run of that name: one
+through a directory known only at run time (`sh "$D"/merge-exec.sh`), one
+after a `cd` the gate can't follow, and one by a path the gate reads, since
+`$D` may be `.` or the listed name itself. The one exception is a copy of the
+run's own file: `cp merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script
+away and stays a plain run, except after a `cd` the gate can't follow, where it
+can't tell the two paths apart. The source may name the run's file through
+`$PWD` too (`cp "$PWD"/merge-exec.sh "$D"/`). A directory copied before a run
+of a listed name counts even when it can't overwrite the file that runs:
+`cp -r scripts "$D" && sh scripts/merge-exec.sh` is refused like any other
+copy into `"$D"`. To run such a script, make the copy and the run separate
+commands. An unquoted destination such as `$D/` may split
+into options at run time (`D='-r /tmp/e'`), so it may make the copy recursive.
+
+Some writes onto a listed name still aren't read as writes, and the run after
+them is matched as a plain run of the listed script: a branch switch (`git
+checkout other`, `git switch`), `git checkout -f`, `git reset --hard`, `git
+merge`, `git pull`, `git stash`, `git apply` and `patch`; and other archive
+programs (`7z`, `cpio`, `ditto`, `pax`).
+
 The undispatched default is what a session niwa didn't dispatch gets for an
 operation mapped to an authority, as no grant decides for it. An operation
 mapped to a fixed `deny`, `ask` or `allow` gets that verdict for every
@@ -1056,6 +1332,127 @@ Two more rules are built in. `niwa dispatch` with a harness other than
 default) is asked, since a Codex worker runs no gate. And a `gh`
 extension, a `git` subcommand that may be an alias, a run-time command word
 and the like are unresolved operations, covered by the unresolved rule.
+
+A shell reading its standard input runs that text, wherever the text comes
+from. A shell inside an output process substitution reads what the command
+writes into it, so `echo "$Y" > >(sh)` and `cmd | tee >(sh)` read as
+`echo "$Y" | sh` does: unresolved. When the gate can read the text, as with
+`echo gh pr merge 1 > >(sh)`, the line counts as that operation, and a grant
+for it lifts it as it would lift the pipe form. Text sent to the
+substitution from standard error or another descriptor (`2> >(sh)`), or
+written there by a program given it as a file (`cp x >(sh)`), is text the
+gate can't read, so the line is unresolved. A shell inside an input process
+substitution reads the command's own standard input:
+`echo gh pr merge 1 | cat <(sh)` counts as the merge. A substitution that
+runs no shell on the text, such as `> >(tee log)`, `2> >(grep x >&2)` or
+`diff <(ls a) <(ls b)`, gets nothing.
+
+A command's own input redirect is what it reads, ahead of the pipe before
+it: `tee >(sh) <<<'gh pr merge 1'` counts as the merge, and
+`echo safe | tee >(sh) < x` and `tee >(sh) <&3` read a file or descriptor
+the gate can't read, so they're unresolved. `/dev/null` is the exception:
+it reads as empty text, which holds no command, so `sh < /dev/null`,
+`sh <> /dev/null` and `{ sh; } < /dev/null` get nothing. A word whose value
+the gate knows to be `/dev/null` counts too, as `N=/dev/null; sh < "$N"`
+does, and a word whose value it can't know doesn't: `sh < "$N"` with `N`
+unset, read or assigned from an argument is still unresolved, and so are
+`/dev/nullx`, `/dev/stdin` and `/dev/fd/0`. Bash reads only the last input
+redirect. zsh, whose `MULTIOS` option is on by default, reads every one in
+turn, and a pipe is one of them for the command the pipe feeds, so the gate
+reads them all: `sh <<<'gh pr merge 1' <<<'echo hi'` and
+`echo gh pr merge 1 | sh <<<'echo hi'` count as the merge. When the pipe
+feeds a group, loop or subshell, it joins that compound's own redirects
+(`echo gh pr merge 1 | { sh; } <<<'echo hi'` counts as the merge), and a
+command inside the body starts with its own redirect list, so its
+here-string or here-document replaces what the body inherits, as in bash:
+`ls | while read f; do sh <<<'echo ok'; done` reads only the here-string and
+gets nothing. When one of the inputs is text the gate can't read, the
+line is unresolved and counts as what the other inputs hold as well:
+`echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
+started, as the merge's pipe form is. Only a redirect on standard input
+counts: one with no number, or with a number whose value is 0 (`0`, `00`,
+`000`). A number of two or more digits is standard input too everywhere but
+text bash itself parses: zsh, dash, ash, posh and mksh take one digit before
+a redirect and read `10<<<x` as the word `10` and a here-string on standard
+input. The word is one of the command's, in its place among them, so
+`cat 10<<<'echo hi' | sh` is `cat 10 <<<'echo hi' | sh` there: cat prints
+the file `10`, which the gate can't read, and the line is unresolved, while
+`sh 10<<<'echo hi'` runs the file `10` and reads none, as `sh 10` does. With
+no other word the number is the command: `10<<<'gh pr merge 1'` calls `10`,
+so after `10() { sh; }` it counts as the merge there, as
+`10() { sh; }; 10 <<<'gh pr merge 1'` does, and with no such function it reads
+none. A group's or loop's redirects stay redirects: `{ ls; } 10>&1` reads
+none. So it
+counts in the zsh reading of the line and in text zsh runs. In text sh, dash,
+ash, posh, ksh, mksh or yash runs, and in text a shell the gate can't name
+runs, it counts as both: the line is read as bash reads it, with the input
+the command had and that redirect's text joined, and as dash reads it, with
+the word, since sh is bash on some hosts and dash on others.
+`sh -c "sh -s 10<<EOF ..."` and `echo .. | dash` holding `sh -s 10<<EOF`
+read the here-document, `sh -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`
+still counts as the merge, and `sh -c "echo safe | cat 10<<<'gh pr merge 1'
+| sh"` counts as the merge and as unresolved. The same holds for output: in
+those readings `echo hi 02> f` is `echo hi 02 > f`, on standard output. A
+number counts by its value on standard output as it does on input, so
+`01>`, `001>`, `01>>` and `01>|` are `1>`, and `echo gh pr merge 1 01> >(sh)`
+counts as the merge. A here-string, here-document
+or file on another descriptor (`3<<<x`, `4<<EOF`, `{fd}< x`, and `10<<<x` in
+the bash reading of the line and in `bash -c`'s text) isn't what the command
+reads, so `cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
+`tee >(sh) 3< x` reads nothing. A shell or interpreter that reads that
+descriptor through `<&3` or `/dev/fd/3` is unresolved; xargs doesn't check
+the paths in text it reads that way.
+
+A bare `exec` with an input redirect on standard input makes that redirect
+the shell's own input, so the commands after it read it as they would
+their own redirect: `exec <<<'gh pr merge 1'; sh` counts as the merge, and
+`exec < x; sh`, `exec <&3; sh` and `exec 0< /dev/stdin; sh` are unresolved,
+as `sh < x` is. That holds for the rest of the list the `exec` is in, in a
+group, a function body or `-c` text as well as on the line, and after a
+group, branch, loop, `&&` or `||` list, function call or `eval` that runs
+it, since those run in the same shell: `{ exec < x; }; sh` and
+`f() { exec < x; }; f; sh` are unresolved too, `\exec` and `exec --` are the
+same builtin, and a loop whose body runs one reads text the gate can't know
+from its second round. Almost any redirect may fail, on any descriptor, and
+bash outside POSIX mode then skips the whole `exec`. Opening a file, even
+`/dev/null`, needs a free descriptor, which `ulimit -n` can leave none of.
+A here-string or here-document is a temporary file under bash 3.2, under
+any bash for a document past the pipe buffer, and under zsh, so it fails
+when `TMPDIR` can't be written, and the line can set `TMPDIR`. Duplicating
+a descriptor fails when it isn't open. A named descriptor (`{fd}<&-`,
+`{UID}< /dev/null`) fails when the name is readonly, as `UID` and
+`BASH_VERSINFO` are, or, on a close, when its value isn't a number. A
+descriptor of two or more digits may be past the limit. An `exec` in a
+body may not run at all. So the commands then read the input they had as
+well: `echo gh pr merge 1 | { exec < x; sh; }` is refused in a session no
+dispatch started, and so are
+`echo gh pr merge 1 | { exec 3< /nonexistent <<<'echo hi'; sh; }`,
+`echo gh pr merge 1 | { exec <<<'echo hi'; sh; }`,
+`echo gh pr merge 1 | { exec < /dev/null; sh; }` and
+`echo gh pr merge 1 | { exec {fd}<&- <<<'echo hi'; sh; }`. Only when every
+redirect of the `exec`'s is a close (`<&-`, `3>&-`) on the default
+descriptor or one of 0 to 9 can't it fail, so
+`echo gh pr merge 1 | { exec <&-; sh; }` reads nothing. With nothing fed
+in, an `exec` on `/dev/null` or a here-string is still read for its own
+text: `exec < /dev/null; sh` and `N=/dev/null; exec < "$N"; sh` read
+nothing, and `exec <<<'echo hi'; sh` reads only the here-string. An `exec`
+in a subshell, a substitution or the background stays in its own process,
+so `(exec < x); sh` and `exec < x & sh` get nothing, and so do an `exec` on
+another descriptor (`exec 3< x`, `exec {fd}< x`, and `exec 10< x`, which
+opens descriptor 10 in bash and runs a command named `10` in zsh and dash)
+and an output-only one (`exec > out.txt; sh`).
+
+Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
+is unresolved: the code reads the command's standard input, and it can set
+`reply` to replace the word's matches with any words. So
+`ls -d [!.]*(e:'sh':) "$X"` and `ls [!.]*(e:x:)` are refused or asked like
+any unresolved line. Code the gate can read is still read as shell text, so
+`ls *(e:'gh pr merge 1':)` counts as the merge as well; because the
+unresolved operation stays, a grant for the merge doesn't lift that line,
+and the way out is to run the command directly. Every line zsh can parse is
+read with zsh's grammar, whichever shell the hook names, so this holds under
+bash too. Qualifiers that run nothing, such as `(.)`, `(/)` or `(om[1,3])`,
+change nothing.
 
 ### Protected paths
 
@@ -1113,15 +1510,28 @@ matched by pattern, so no repo, worktree or instance is missed:
   the gate can't tell, which could be the home directory.
 
 GNU parallel's configuration is a person's to change, from a terminal outside
-any agent session; no workspace setting or role lifts it today. The refusal
-says so instead of naming the gate's own files, and says to write the full
-path of a target that isn't parallel's configuration, since a relative path
-the gate can't place is matched by name. `niwa gate explain` shows the
-operation's reason as `parallel-config`. A way for a role to lift these
-writes is tracked in #1349. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
+any agent session. The one exception is its configuration under the hook's
+home (`~/.parallel/`, `~/.config/parallel/` and `~/.parallelrc`), which a
+base role's `~/` writes entry lifts (see
+[Letting a role write a tool's configuration under home](#letting-a-role-write-a-tools-configuration-under-home));
+the refusal there names that entry or the key. Anywhere else the refusal says
+nothing lifts it, instead of naming the gate's own files, and says to write
+the full path of a target that isn't parallel's configuration, since a
+relative path the gate can't place is matched by name. `niwa gate explain`
+shows the operation's reason as `parallel-config`. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
 `XDG_CONFIG_DIRS` directories come from the environment the hook itself runs
 with, which is the session's. A value that a later command sets for itself and the hook
 never sees names a directory this list doesn't hold.
+
+The paths under home come from the hook's `HOME` and the account's home in
+the user database. When neither can be read, the gate can't place them, so a
+write to any path named like them (a `.parallel` or `.config/parallel`
+directory or what's in one, or a `.parallelrc`) is unresolved, through Bash
+or an edit tool, with the reason `home-unread` and a hint to set `HOME` in
+the session's launch environment (the session can't set it for itself). As
+for any unresolved operation, a dispatched session is refused and one no
+dispatch started is asked. Parallel's `will-cite` marker and its working
+directories stay free.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads
@@ -1139,24 +1549,95 @@ Only niwa writes them: a session that could write the switch would turn the
 wake pass on without the person's confirmation, and one that could write a
 record could mark a wait woken or held.
 
+A write under Claude Code's `session-env/` or `sessions/` directory (under
+`~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's `.claude/`) is
+`gate-write` too, but neither directory is the gate's, so its reason says
+what the file is: the scripts Claude Code sources before each Bash command,
+or the per-process session records niwa reads to place a caller. `niwa gate
+explain` shows the operation's reason as `session-env` or `session-records`.
+Only Claude Code writes them, and no role lifts a write there. A glob target
+gets the same reason when every match lies in one of the two directories
+(`rm -f ~/.claude/sessions/*.json`). If any match lies outside that one
+directory, whether in the other one or anywhere else, it keeps the gate's own
+reason, and a glob past the glob limit gets the gate's reason for a glob past
+the expansion bounds. Interpreter code naming one of
+these paths keeps its own reason. Making a directory there (`mkdir`,
+`mkdir -p`) is allowed, as `mkdir` is everywhere: an empty directory holds no
+script to source and no record to read, a write into it is refused on its own,
+and refusing the `mkdir` would need a lift that nothing else here has. A
+target built from a variable (`> "$D/x.sh"`) isn't seen here either, as for
+every protected path.
+
 Removing, renaming or replacing a directory that holds any of these counts as
-a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
+a write to them. Removing a name with `rm`, `rmdir` or `unlink` takes the
+name and leaves what it leads to alone, so a symbolic link or a hard link to
+a protected file, or a link to a protected directory, can be removed:
+`rm -f build/cl` where `build/cl` is a link to `.claude`, or `rm -f backup.json`
+where it is a hard link to `.niwa/authority.json`. The directories on the way
+are resolved, links included, since `rm` follows them, and the name is still
+judged as written, so a link named `.claude` stays protected. A path ending
+in `/` or `/.`, or with a glob other than a whole `**` before its last name
+(`rm -rf build/*/cl`), is read through every link as before (`rm -rf build/cl/` removes what `.claude` holds), and so is
+any other write to a link's name (`echo x > build/link.json`, `cp`, `mv`, or
+`ln -sf` over it). A removal is read by name only on a line whose `rm` is
+the system's and which can't make the link it removes: every command on the
+line has to be one niwa knows makes no link and runs nothing else (`rm`,
+`rmdir`, `unlink`, `echo`, `cd`, `ls`, `cat`, `mkdir`, `touch`, `test`, `true`,
+`set`, `sleep` and a few more, and the wrappers `command`, `env`, `sudo`, `nice`
+and `nohup`), named bare or from `/bin`, `/usr/bin`, `/sbin` or `/usr/sbin`,
+and the line must define no function or alias, set no `PATH=` word, and write
+no `PATH`, zsh `path`, or zsh or bash table of functions, aliases or hashed
+commands. On any other line a removal is read through the link as any write
+is: `rm() { ...; }; rm build/cl`, `./build/rm build/cl`,
+`PATH=./build:$PATH rm build/cl`, and `ln -sfn .claude build/cl; rm build/cl`
+are refused. `command rm`, `env rm`, `sudo rm` and `/bin/rm` keep the
+by-name reading. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
 `dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir`,
 `ln`, `link`, `touch` and `shred`, of `gofmt -w`, and of `git rm` unless it
 has `--cached` or `-n` (`--dry-run`), which leave the work tree alone; a word
 of `gofmt`'s known only at run time may be `-w`, so its literal operands
-count then. The same goes for a `cp` that makes hard links (`-l` or `l` among
-combined short options such as `-al`, anywhere before a `--`, `--link` or
-an abbreviation of it, or any non-literal argument before a `--`, which may
-expand to `-l`), since its sources then share an inode with the new name.
+count then. The same goes for a `cp` that makes links in place of copies:
+hard links (`-l` or `l` among combined short options such as `-al`,
+`--link` or an abbreviation of it) or symbolic ones (`-s` or `s` among
+combined short options such as `-rs`, `--symbolic-link` or an abbreviation
+of it down to `--sy`), anywhere before a `--`, or any non-literal argument
+before a `--`, which may expand to `-l`. Its new names then lead to its
+sources, so `cp -s .claude/settings.json s.json` is refused as
+`ln -s .claude/settings.json s.json` is.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
-`cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
+`cp` and `ln`. A sed script's own writes count too, with or without `-i`:
+the file after a `w` or `W` command or an `s` command's `w` flag, so
+`sed -n 'w .claude/settings.json' x` is refused as the in-place edit is.
+GNU sed opens those files as it reads the script, so one ahead of a syntax
+error still counts, and in an unquoted script word with a glob the name is
+read as that glob. `r` and `R` only read a file. A script read from a file
+(`-f`, `--file`) can hold any command, so the line is unresolved with reason
+`sed-script-file`, and that includes a harmless `sed -f fix.sed x`. Write the
+script on the line with `-e`, or list the file in `[gate.scripts]`: a
+`[gate.scripts]` entry lifts running the script and using it as a `sed -f`
+script, matched by the same rule, so `sed -f fix.sed x` is decided as
+`sh fix.sed` is. A listed script file the line writes is unresolved as the
+shell's run of it is, through a directory known only at run time too
+(`echo p > "$D"/fix.sed && sed -f "$D"/fix.sed x`). Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
-only. An existing file with more than one link is also compared by device and
+only. A protected name at the instance or the workspace root that is itself
+a symbolic link protects where it leads as the name is protected, since a
+write there writes the name: with `.claude/settings.local.json` a link to
+`dot/settings.json`, `echo x > dot/settings.json` is refused, and with
+`.claude` a link to `dotclaude`, so are writes to `dotclaude/settings.json`
+and under `dotclaude/hooks/`, while `dotclaude/notes.md` stays open as
+`.claude/notes.md` is. The names read are `.claude` and its settings files
+and `hooks`, `skills`, `commands` and `agents` directories, `.niwa`'s
+`authority.json` and `workspace.toml`, `.git`, `.mcp.json`, `.niwa-launch`
+and the lineage directories. A link that leads nowhere yet protects the path
+it names, which a write through it would create. A protected name that is a
+link elsewhere (in a repository's own `.claude`) is followed when it is
+written through, but a write to where it leads by another path isn't
+compared with it. An existing file with more than one link is also compared by device and
 inode against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home
@@ -1201,9 +1682,15 @@ directory service counts as unknown. Write the path out to get past either.
 A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
 
 - It's read as the hook's home only in a path on the line itself: a redirect
-  target, an operand a command writes, and the directory of a `cd` or
-  `pushd`. So `echo x > "$HOME/.claude/settings.json"` and `cd $HOME/.claude
-  && echo x > settings.json` are denied as their `~` spellings are. In text
+  target, an operand a command writes (one a program wrapper such as `env`,
+  `sudo`, `nohup` or `nice`, or `find`, `fd` or `xargs`, runs included), and the
+  directory of a `cd`, `pushd`, `env -C` or `sudo -D`, and a word bound to
+  a positional parameter (`f "$HOME"/x`, `sh -c '...' sh "$HOME"/x`, `set --
+  "$HOME"/x`). So `echo x >
+  "$HOME/.claude/settings.json"`, `cd $HOME/.claude && echo x >
+  settings.json`, `sudo rm -f "$HOME"/.claude/settings.json` and `find . -name
+  x -exec rm -f "$HOME"/.claude/settings.json \;` are denied as their `~`
+  spellings are. In text
   a shell or another program runs (`eval`, `bash -c`, a pipe into a shell,
   `GIT_SSH_COMMAND`, `EDITOR`, a trap handler, a function body, `ssh`), it
   stays a variable niwa doesn't know.
@@ -1217,22 +1704,287 @@ Some examples, not a full list:
 - a write after the line may have changed `HOME` to a value niwa doesn't
   know, or under a `HOME=` prefix on the same command;
 - one inside text a shell runs;
-- one by a command another program starts (`sudo`, `env`, `find -exec`);
 - one through another variable set from `$HOME`;
 - one whose target is a variable, after a `cd` to a `$HOME` directory;
 - one to an item of a `for` loop;
 - one in an alias.
 
+A plain `$PWD` or `${PWD}`, in double quotes or not, is read as the
+directory the line is in, where niwa follows it, in a redirect target, an
+operand a command writes, an operand of a command a program wrapper such as
+`env`, `sudo`, `nohup` or `nice`, or `find`, `fd` or `xargs`, runs, the
+directory a `cd`, `chdir`, `pushd`, `env -C` or `sudo -D` moves to, and a
+word a function the line defines, a shell's `-c` text or `set` binds to a
+positional parameter, and nowhere else. So `rm -f "$PWD"/.claude/settings.json`
+and `echo x > "${PWD}/.niwa/authority.json"` are denied as the same paths
+written out are, and `rm -f $PWD/.claude/*/*/*.sh` is expanded as the
+written-out glob is. The shell fills in `$PWD` before the wrapper runs, so
+`env rm -f "$PWD/.claude/settings.json"` and `sudo rm -rf "$PWD"` are denied
+as their bare forms are, `xargs rm -f "$PWD"/.claude/settings.json` and
+`find . -exec rm -f "$PWD"/.claude/settings.json \;` as the same lines with the
+path written out are, and `cd "$PWD"/.claude && rm -f settings.json` and
+`env -C "$PWD"/.claude rm -f settings.json` as `cd .claude && rm -f
+settings.json` is. `$(pwd)` isn't read this way: a line
+may define a `pwd` function that prints something else, so after
+`cd "$(pwd)"/x` niwa doesn't know the directory, as after any `cd` to a value
+known only at run time. It's read under the rule `~+` follows, and only while
+nothing since the last `cd` niwa followed (a sourced file, `eval` text that
+changes directory, a trap handler) may have moved the shell. A `PWD=` prefix
+on the same command
+doesn't change it: the shell expands the command's words before the prefix
+takes effect, so `PWD=/tmp rm -f "$PWD"/.claude/settings.json` removes the
+line's own file and is denied as that path. With no command name it's the
+other way round: bash makes the assignments before it opens the redirects, so
+`PWD=.claude > "$PWD"/settings.json` writes `.claude/settings.json` and is
+denied as that path. zsh's manual doesn't give the order, so niwa checks the
+target read with the value before the assignment too.
+
+Where niwa doesn't follow the directory, `$PWD` is read as the relative path
+at the same point: `"$PWD"/rest` and `${PWD}/rest` as `rest`, and `"$PWD"`
+alone as `.`. That holds in a function body and a trap handler, after a `cd`,
+a sourced file or a function call niwa can't follow, after a `cd -` with no
+move of the line's to undo, and in text `eval` or a shell runs. The line then
+gets exactly the verdict the same line with the relative path written out
+gets, whatever niwa's reading of a relative path there is: `source x.sh; rm
+-f "$PWD"/main.go` is refused as `source x.sh; rm -f main.go` is, and
+`bash -c 'rm -f "$PWD"/.claude/settings.json'` is denied as the written-out
+form is. Only a word that starts with `$PWD`, alone or before a `/`, is read
+this way.
+
+After a `PWD=` assignment, `$PWD` is the value assigned, as for any variable,
+and one niwa doesn't know (`PWD=$Y`, `read PWD`) leaves `$PWD` unknown.
+`declare`, `typeset`, `export` and `readonly` with a value assign it the same
+way, and `export PWD` or `readonly PWD` with no value leaves `$PWD` as the
+directory. A `cd`, `pushd` or `popd` sets `PWD` to the directory it moves to,
+so after an assigned value `$PWD` is read as the directory again for the rest
+of the `&&` list of simple commands the move is on (`PWD=$Y; cd repo && rm -f
+"$PWD"/main.go` is read as `cd repo && rm -f main.go`). After a `;`, once the
+list ends, or in a list holding a pipeline, the move may have failed and left
+the value as it was. So may a `cd ""`, and a move on a line that defines a
+function named `cd`, `chdir`, `pushd` or `popd`, before the move or after
+it: the function runs in place of the builtin and may not move. In zsh any
+keyed write to the `functions` hash (`functions[cd]=:`, `functions+=(cd
+:)`) counts as such a definition, whatever its key. `builtin cd`
+still sets `PWD`, and so does `command cd` in bash. Once `PWD` is made
+read-only, a move doesn't change it, and `$PWD` after a move is unknown. A
+`PWD=` prefix on a call to a function the line defines counts as an
+assignment, since it may outlast the call, and so does a call to any of the
+line's functions once one of their bodies assigns `PWD`. `${PWD}x`, `x$PWD`,
+`${PWD%/*}` and `$(pwd)` stay words niwa doesn't know, and so does `$OLDPWD`
+everywhere. A function body is read where it's defined, so one defined before
+a `PWD=$Y` and called after it still reads `$PWD` as the relative path, which
+refuses at least what an unknown value would. Where niwa reads `$PWD` as the
+directory, a role's `writes` entry doesn't lift the write, since it isn't one
+fixed word: write the path out, relative or in full, to have the entry lift
+it.
+
 The gate expands a glob a command writes through and checks each match, up to
-1,000 matches and 10,000 directory entries. A glob past that is refused, since
-a protected path may be among the rest. One that only `$HOME` places
+1,000 matches and 10,000 directory entries. Only what the whole pattern
+matches counts toward the 1,000, not the directories a `*` or `**` passes on
+to the next component, and a directory the pattern reads twice counts its
+entries once. A name with no glob in it, after a component that has one,
+matches only where it exists, as both shells read it, so
+`rm -rf **/node_modules` in a checkout doesn't count a
+`.git/hooks/node_modules` that isn't there. When nothing matches, the
+pattern as written is checked, as the shell passes it on: `touch
+*/.git/hooks/post-merge` is still refused. The expansion reads the tree as it
+is when the gate judges the line, so it doesn't see a file an earlier command
+on the same line would make. Making a protected path takes a write the gate
+checks on its own. A redirect's glob target
+(`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
+a glob operand of `tee` or `rm`, since the shell writes the file the pattern
+expands to, and it gets the same verdict and reason the `tee` form of the
+same glob gets. So does a glob file operand of an in-place edit: `sed -i`
+(and BSD sed's `-I`), `perl -i`, `ruby -i`, `gawk -i inplace` and
+`gofmt -w`, so `sed -i s/a/b/ .claude/settings.js*` is refused. A glob in
+the edit's script or program place counts too, since its expansion may be
+the script and the files after it. So does an `rsync` destination that is a
+glob (`rsync x .claude/**`), a lone glob operand, whose last word is
+written, a glob source `--remove-source-files` deletes, and a glob after an
+option or run-time word that could make it the destination. A glob source
+rsync only reads (`rsync -a .claude/* /tmp/backup/`) doesn't count. With
+`$HOME`, an rsync or in-place edit glob is expanded under the `$HOME` rules
+below. A glob past that is refused, since
+a protected path may be among the rest, and its reason says the glob is past
+the expansion bounds. Only a removal through one can be lifted, by a role's
+`glob_writes` entry (see "Letting a role remove through a glob past the
+bounds"). One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
 protected path, is under one, directly holds one, or is above one of the
-gate's own fixed paths. Past the limit the gate stops expanding, so a
-protected name after the glob (`rm -rf "$HOME/cache/"*/.git`) doesn't count
-there. A glob written with `~` or in full is refused past the limit wherever
-it is.
+gate's own fixed paths, or when a component after the glob could be a
+protected name: written out (`rm -rf "$HOME/cache/"*/.git`,
+`rm -f "$HOME/src/"**/.claude/settings.json`) or as a pattern that could
+match one (`"$HOME/src/"**/.c*/settings.json`, `**/.g?t/config`, `**/.*`),
+however deep the file sits. Past the limit it reads a pattern as the shells
+do by default, so only a component starting with a dot reaches a dot name,
+and `*` or `**` alone doesn't stand for `.git` or `.niwa`:
+`rm -rf "$HOME/src/"**/cache` reads none there. A redirect to such a glob
+(`echo x > "$HOME/src/"*/.git/hooks/pre-commit`) is expanded and checked as
+the `tee` form is. A glob written with `~` or in full is refused past the
+limit wherever it is.
+
+A `**` that is a whole component of a glob a command writes through reaches
+any run of directories below it, none included, as zsh reads it and bash
+does with `globstar` set. The gate can't tell whether `globstar` is set, so
+it reads `**` that way under both shells, and `rm -f .claude/**/*.sh` is
+refused as `rm -f .claude/hooks/pre_tool_use/gate-online.sh` is. A trailing
+`**` also reaches every file below, as bash's `globstar` does. Every entry
+directly in the directory counts, as `*` matches it. Below that the walk goes
+only through real directories and never down a link, as neither shell's
+`**` follows one, but a link it passes counts as a match and is opened for
+the next component, as bash's `globstar` does: with `build/a/cl` a link to
+`.claude`, `rm -rf build/**/hooks` is refused as `rm -rf build/a/cl/hooks`
+is. zsh's `***/` goes down a link to a directory as into a directory, at
+every level, so `rm -rf build/***/hooks` reaches the same hooks and any
+below a link further down. Each link is followed once, but a directory
+reached through more than one followed link is read again under each path,
+as the shell reads it, within the entries bound. bash reads `***` as `*`,
+which that reading covers. The walk counts against the same 1,000 matches and 10,000
+entries, so a `**` over a large tree (`rm -rf node_modules/**/cache` in a
+big dependency tree) is refused past the limit as a wide one-level glob is.
+Write the depth out, or name the directories, to keep the expansion inside
+it, or list the tree in a role's `glob_writes`. A `**` past the limit is never read more narrowly than the same pattern
+with each `**` as a single `*`: where that stays inside the limit, its
+matches count, so `rm -f "$HOME/proj/"**/.c*/settings.json` over a large
+tree is refused when a `.claude/settings.json` sits one level down. A `**`
+inside a component (`a**b`) is a plain `*`.
+
+Brackets match as bash reads them: `[!z]` is negated as `[^z]` is, so
+`rm -f .niwa/[!z]uthority.json` is refused, while a quoted or escaped `!` or
+`^` (`[\!s]`, `["!"s]`) is a member, so `rm -f .claude/[\!s]ettings.json` is
+refused too. A quoted `*`, `?` or `[` matches only itself. A bracket holding a
+POSIX class (`[[:alpha:]]`), an equivalence class or a collating symbol
+matches any one character, which is wider than bash, so a line naming an
+ordinary file next to a protected one can be refused; a `[:` with no closing
+`:]` is an ordinary member. A negated bracket holding a letter or any range,
+a range of digits (`[!0-9]`) included, also matches any one character: bash
+matches it against the name's own case, so `[!S]` matches the `s` in
+`settings.json`, but the gate compares names with case folded and can't tell
+`[!S]` from `[!s]`, and it doesn't look inside a range. So
+`rm -f .claude/[!s]ettings.json` is refused. A negated bracket of other
+characters, such as `[!.]`, is matched exactly. A glob command word, and a
+glob `gh api` endpoint, is matched against gated programs, shells, scripts
+and command rules the same way, so `cu[!x]l` could be `curl` and `g[!I]t`
+could be `git`. A glob with no match is left as written by bash, and a write
+makes a file of that name, so the pattern itself is checked
+as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
+`rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
+a role's `writes` entry, matched or not; name the files.
+
+A group in a glob is matched as a star: bash's extended globs (`?(x)`,
+`*(x)`, `+(x)`, `@(x)`, `!(x)`), a zsh group (`(a|b)`), and a trailing zsh
+qualifier list (`(.)`, `(N)`, `(om[1,3])`). Within one path component a star
+matches all the group could. So `gi?(.)` and `gi@(t)` could be `git`,
+`./merge-exec.s*(.)` could be the listed script, and
+`rm -f .claude/settings.jso?(N)` and `rm -f .claude/settings@(.json)` are
+refused as the write to `.claude/settings.json` is. A qualifier list is
+matched as a star rather than dropped: with zsh's default options it only
+filters what the pattern before it matches, but under `NO_BARE_GLOB_QUAL`,
+`KSH_GLOB` or sh emulation the same parentheses are a group, and
+`GH_TOK(EN)` names `GH_TOKEN`. The star is wider than either shell, so a line
+can be refused when its pattern could reach a gated name only through it:
+`./run(.)` could be `run0`, and `rm .claude/setting?(.).json` is refused,
+though neither shell would match `settings.json` with it. A glob command word
+that could be a gated program could also be an unlisted one, so its words
+are also read as an unknown command's are: `./merge-exec.s* pr merge 1` could
+be the merge.
+
+zsh's `EXTENDED_GLOB` operators, which a user's startup files may turn on,
+are read the same way in the zsh reading of a line, each as a wildcard that
+matches all it could. `^x` (anything but `x`) and the rest of its path
+component are a star, so `rm -f .claude/^x` is refused as the write to
+`.claude/settings.json` is, and `gi^x` could be `git`. `x~y` (`x` but not
+`y`) is matched as `x`, so `rm -f .claude/settings.json~x` names
+`.claude/settings.json`. `x#` and `x##` make the piece before them a star
+(`settings.jso#n`), and `(*/)#`, any run of directories, is matched as `**/`,
+as zsh's manual defines it. A globbing flag that changes what matches, such as
+`(#i)` or `(#a1)`, makes the rest of the word a star in each path component:
+`.claude/(#a1)settingz.json` is `.claude/*`. `(#cN,M)` repeats the piece
+before it, as `#` does, and the flags that only capture or anchor are
+dropped.
+
+A word that is a glob only through these operators, such as `HEAD~1`,
+`HEAD^`, `merge~x` or `out/{#}`, is read two ways. As an operand it is the
+literal word it is with the option off, so `git push origin HEAD~1:main`,
+`git rebase -i HEAD~3` and `parallel cp x out/{#} ::: a` read as the quoted
+forms do. With the option on, zsh expands such a word to the files it matches,
+and one that matches none either stops the command (`NOMATCH`, the default) or
+is left as typed (`NO_NOMATCH`), so it never becomes another word unless a
+file under that name exists. Two places also read the pattern. A program or
+script name could be any program it reaches, so `gi^x push --force origin
+main` is unresolved where the `git` line is the force push, and `git~x` is
+read as `git`. A write target is also written through the pattern, expanded
+against the session's directory the way a glob target is: `cp x
+.claude/settings.json~bak` is refused as the write to `.claude/settings.json`
+when that file exists, and `cp x repo/notes.txt~bak` names only the literal
+file when `repo/notes.txt` doesn't. An editor's backup name reads the same
+way: `rm -f .claude/settings.json~` is refused when `.claude/settings.json`
+exists, since with the option on `settings.json~` matches that file. Quoting
+the name (`rm -f '.claude/settings.json~'`) lifts it. The same goes for a
+backup-name glob in a directory that holds `.claude` or `.niwa`: with the
+option on, `*~` is `*`, so `rm -f *~`, `rm -f **/*~`, `rm -f *#`, `rm -f
+^*.go`, `cp x *~` and `echo x > *~` reach the gate's own files and are refused
+as `rm -f *` is. Escaping or quoting the operator (`rm -f *\~`, `rm -f '*~'`)
+leaves a pattern that matches backup names only, and lifts it. A `^` that starts a path component
+(`.claude/^x`), or an operator in a word that already holds `*`, `?` or `[`,
+makes the word a glob in every place, as before.
+
+An operand that a file under the exact name would turn into another word is
+read through that file. When the directory the command runs in is known,
+the gate expands each such word against it, as it expands a glob write
+target, reading the operator as wide as for a write. A word that matches no
+file keeps its literal reading. A word that matches is read again with the
+names it matched in its place, as zsh runs it with the option set, and the
+line gets what both readings give. With a file named `graphql` in the
+directory, `gh api grap^x -f query=...` reads as `gh api graphql`, and
+a `mergePullRequest` mutation there is refused as the merge. With a file named
+`--force`, `git push --forc^x origin HEAD:refs/heads/dev` asks as the force
+push. With a file at `repos/o/r/pulls/1/merge`, `gh api -X PUT
+repos/o/r/pulls/1/merg^x` is refused as the merge, and with one at
+`HEAD:refs/tags/v1`, `git push origin HEAD:refs/ta^x/v1` asks as the tag
+push. Without those files the same lines get nothing. `zsh -c` text is read
+the same way; `sh -c` and `bash -c` text has no `EXTENDED_GLOB`, so its
+words stay literal. Quoting or escaping the operator (`'grap^x'`,
+`grap\^x`) keeps a word literal in every reading, and lifts a refusal that
+comes from a planted file.
+
+Since the operators are read wide, a word can reach names zsh wouldn't
+give it. `x#` (any run of `x`) reads as `*`, so `git push x#` is read
+through every name in the directory, and with any file there it is
+unresolved where the session holds nothing. `HEAD^` reads as `HEAD*`, so
+with files named `HEAD` and `HEAD:refs/tags/v1` it reads as
+`git push HEAD HEAD:refs/tags/v1`, a tag push, though zsh wouldn't match
+`HEAD` itself. A match also ignores case, whatever the file system does,
+so `head^` is read through a file named `HEAD` on a file system that tells
+them apart.
+zsh's own expansions are refused too: with a file named `main`,
+`git push origin main~:refs/heads/dev` is `git push origin main`, which is
+unresolved. Quote the operator (`'x#'`, `'HEAD^'`, `'main~:refs/heads/dev'`)
+or escape it (`HEAD\^`) to lift any of these.
+
+The expansion has limits, and they hold for the whole line, not for each
+word. A line has at most 64 distinct such words, a word counted once for
+each directory it's read in, so 33 words before a `cd` and the same 33
+after it count as 66. Each directory is read once however many words read
+it, the entries read across the line count against `MaxGlobEntries`, and
+each word's names against `MaxGlobMatches`. The work of all the words
+together has one budget: each name a word tests costs one, a long name
+tested by a long pattern costs about the two lengths multiplied and divided
+by 256, and opening a directory costs a hundred. That's 20,000 in all, such
+as 64 short words over a directory of 300 names, two over one of 9,000,
+about 200 directories opened, or about 70 names of 253 bytes tested by a
+pattern with 250 bytes after a star. Past any of these the line is
+unresolved with the reason `limit`, whether or not anything matches, so
+`ls q1^x q2^x ...` with 65 different words is refused, and so is a line of
+64 such words in a directory of 9,000 files. Quote the operators or split
+the line to lift it. A word is read only where the directory is known, so a word in
+a function body, or after a call to a function, a sourced file or a `cd` to
+a directory known only at run time, keeps its literal reading: `f() { git
+push --forc^x origin x; }; f` gets nothing even with `--force` planted. A
+file that appears between the gate's check and the shell's expansion is out
+of reach, as it is for a glob write. The gate's own expansion reads `(*/)#`
+as `**/`, which walks every level of the tree within the bounds above.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
@@ -1293,7 +2045,59 @@ relative write target is unresolved with the reason `moved-dir`, and when
 it sources a file, with `sourced`. A function counts through every
 function the line defines that its body calls, at any depth, wherever on
 the line they are defined. A `cd` to an absolute directory or a known home
-clears either state.
+clears either state. Eval text niwa reads in full that neither changes
+directory nor sources a file keeps the directory: `eval x; rm -f
+.claude/settings.json` is checked as `x; rm -f .claude/settings.json` is.
+
+A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
+`--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any
+spelling either program takes: a cluster (`env -iC DIR`, `sudo -nD DIR`),
+the value attached (`-CDIR`) or in the next word, and an unambiguous prefix
+of the long name (`--ch=DIR`). A redirect on the line is the shell's,
+opened where the shell is. The command is also read where the shell is,
+which is how a glob in its words is expanded: the shell expands it before
+the command moves, and the command takes each name it gives in `DIR`, so
+`cd src && env -C ../.claude touch *.local.json` is denied when `src` holds
+`settings.local.json`. `env` and `sudo` change to the name as given, so
+`env -C -` is a directory named `-`, not the previous one. A value known
+only at run time, in its own word or the option's (`env -C "$D"`,
+`--chdir="$D"`), leaves the directory unknown, as `cd "$D"` does; an
+unquoted one (`--chdir=$D`) may split into more words, so the command after
+it isn't read.
+
+A glob as the directory of a `cd`, `chdir` or `pushd` is expanded where the
+line is, as the shell expands it before the command runs. One match is the
+directory the line moves to, so `cd .cl* && rm -f settings.json` is denied as
+`cd .claude && rm -f settings.json` is, and `cd rep* && rm -f main.go` is
+checked in `repo`. Several matches give the command several operands, which
+shells read differently: recent bash refuses them, the bash 3.2 macOS ships
+moves to the first, and zsh reads two as a substitution. So the line is
+unresolved there (`glob-dir`), even for a write to an open file, and a
+harmless line such as `cd build* && make` is refused when more than one name
+matches. One with no match leaves the directory unknown, as before. The glob
+is matched more widely than the shell matches it: without regard to case,
+and with names that start with a dot, so `cd doc*` matches both `docs` and
+`Dockerfile`, and `cd *eb*` both `web` and `.webpack`. That only ever finds
+more matches, so it only refuses more. Writing the directory out (`cd
+build`) is the way round. The glob is expanded within the same bounds as the
+line's other pattern words. A glob that climbs with `..` gives each name
+once, so `cd repo && cd ../.cl*` is one match. Through a link, `..` may
+lead to a different file of the same name than the text says (`x/../h*`
+with `x` a link elsewhere), and those are two matches.
+
+The same holds for the directory `env -C` or `sudo -D` takes in a word of its
+own (`env -C .cl* rm -f settings.json`). A glob written onto the option
+(`env -C.cl*`, `--chdir=.cl*`, `sudo -D.cl*`) is a different case: the shell
+matches the whole word, option and all, against the names where it is, so it
+only expands when a file named like an option is there (`-C.claude`), and
+the program then reads the names it matched as its options. The gate reads a
+glob starting with `-` among `env`'s or `sudo`'s options the same way. One
+match is read as written out; several, one of them naming a directory, are
+unresolved (`glob-dir`), since the last one wins in the order the shell sorts
+them. Several with no directory among them are read in byte order, which can
+differ from the order the shell's collation sorts them in. With no such
+file, bash passes the word on as written, so the program changes to a
+directory with a `*` in its name, which isn't there, and zsh runs nothing.
 
 The gate follows the previous directory and the directory stack the line
 itself builds, through moves known to have succeeded. A `cd` that fails
@@ -1332,7 +2136,12 @@ the stack), so the hint names the absolute path or a separate Bash call.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
-can't be expanded is a gate write.
+can't be expanded (no absolute `HOME` for `~/`, an unknown user, `~+` or
+`~-`) is a gate write, since it may name a protected file, even when it's
+an ordinary one such as `~/notes.txt`. Its reason says so rather than
+calling it a write to the gate's own files: write the path out in full, or,
+for `~/`, set `HOME` in the session's launch environment. `niwa gate
+explain` shows it as `tilde-unexpanded`.
 
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the
@@ -1371,7 +2180,16 @@ such as `${1%.x}`. A write to any other name known only at run time
 (`> "$OUT"`) isn't a write of the match. A word of the expression known only at run
 time, other than the value of a primary such as `-name`, may be `-delete`,
 so the literal paths count as written then (`find .niwa $X`); so does a
-run-time word among the paths after a literal one. A path `find` searches
+run-time word among the paths after a literal one. When only such a word
+makes the `find` count, the refusal gives its place after `find`, counted
+once the gate has expanded what it can, names the kind of character that
+stops the word being read (an unquoted parenthesis, say, or a variable or a
+command's output) and says what lifts it. An unquoted
+glob or group (`( -name a -o -name b )`) is lifted by quoting or escaping
+it. A word with a run-time part (`$X`, `"$X"`, `$(cmd)`) may be `-delete`
+quoted too, so it has to be written out. The refusal never quotes the word,
+since [the verdict log](#the-verdict-log) keeps reasons and holds no command
+text. A write a role could lift keeps the reason that says how. A path `find` searches
 that is known only at run time (`find "$D" -delete`) isn't a write target,
 as `rm "$f"`'s operand isn't. When `find` writes and reads its paths from a
 file (`-files0-from`), the command is unresolved, with the reason
@@ -1382,7 +2200,9 @@ literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
 rm "$f"; done`). A loop with no `in` list writes each positional parameter
 a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
 Every literal word after the text is bound, past `$9` too (`${10}`), and
-`${!#}` is the last of them. A word known only at run time that is one
+`${!#}` is the last of them. So is a word holding a plain `$PWD` or `$HOME`
+the gate reads, as the path the shell fills in (`sh -c 'rm "$1"' sh
+"$PWD"/.niwa/x` is read as `sh -c 'rm "$1"' sh .niwa/x`). A word known only at run time that is one
 word whatever it holds (`"$X"`) leaves a gap the loop skips. One that may
 make any number of words, or none (`$X`, `"$@"`, `"${a[@]}"`, `$(cmd)`),
 leaves it and every later word without a known place, and `$#` unknown; so
@@ -1404,11 +2224,130 @@ whose count isn't a literal number, one under a condition or in an `&&` or
 after it. Under `find -exec sh -c '...' {} +`, where the match is `$0` and
 nothing binds `$@`, a loop with no `in` list writes the match.
 
-The gate doesn't follow a `shift` in a loop or in a pipeline: after one, it
-no longer knows the parameters, and a write of one isn't checked against
-the words the shell was given. Nor is a write of a parameter without a known
-place once a loop's body has copied it to another variable (`g=$f`) or a
-command substitution has changed it (`$(basename "$1")`).
+A `shift` or `set` in a loop or a pipeline leaves the parameters without a
+known place after it, as the loop may not run, and so does one with a
+redirect that may fail to open (`shift 2>&3`): a here-document, `/dev/null`
+and a copy of standard input, output or error (`2>&1`) are taken to open,
+and anything else may not. `sh -c 'for x in a b; do
+shift; done; rm -f "$1"' sh a .niwa/x` checks both words. So does any
+command that may change them that the gate doesn't follow: `source` and
+`.`, `eval` of text known only at run time, `trap`, an alias, a command
+name known only at run time, and zsh's `read` into `argv`. The words they
+held are still checked after it: `set -- .claude/settings.json; . ./env.sh;
+rm -f "$1"` is refused. A program can't change them, and a function the line defines gets
+parameters of its own for its call, so neither moves them. The gate doesn't
+check a write of a parameter once a loop's body has copied it to another
+variable (`g=$f`) or a command substitution has changed it (`$(basename
+"$1")`).
+
+A call to a function the line defines binds the call's words to the body's
+positional parameters the same way, so `f() { rm -f "$1"; }; f
+.claude/settings.json` is denied as `rm -f .claude/settings.json` is, and
+so are `"$2"`, `"$@"`, a loop with no `in` list, a `shift` and a parameter
+passed on to another function the line defines (`f() { g "$1"; }`). zsh's
+`noglob`, `nocorrect` and `-` in front of such a call run the function
+(`noglob f .claude/settings.json` is denied as `f .claude/settings.json`
+is), and under `noglob` a `*` in its words stays literal. A gap,
+a word without a known place and a glob work as they do for `-c` text. The
+body is read with its words only when it could write a parameter: a body
+that only reads one (`die() { echo "$2" >&2; exit "$1"; }`) is read as
+before, and so is a call with no literal or glob word after its name. The
+gate decides that from the body and the functions it passes a parameter on
+to, once for each set of variables the call sees, whatever directory it
+runs in. Every call is read with its own words: a call after another, or
+after a `cd` to a directory known only at run time, is checked as the first
+is (`f x; f .claude/settings.json`). A variable keeps its value across a
+command that can't change it: a program (`ls`, `rm`, `git`), `echo`,
+`true`, `test`, `printf` without `-v`, `cd`, and a function the line
+defines when neither its body nor a function it calls can assign. One the
+line defines more than once counts as assigning when any of its bodies so
+far can, as a later definition may not have run. So
+`E=.claude/settings.json; ls; rm -f "$E"` is denied, and so is `f() { local
+D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A command name is taken
+as the program, so a function of that name inherited from the environment
+isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
+`wait` with an option or a word known only at run time (bash's `wait -p`
+writes a variable), a zsh module's builtin (`strftime`, `sysread`), `stat` with `-A` or
+`-H` among the options zsh's own `stat` would read, which it assigns
+through (or with an option any part of which is known only at run time, a
+glob included), or a function that assigns, makes the variables assigned
+before it unknown, and one assigned after it holds its value again. zsh's
+`stat` reads no option after `--`, an operand or a letter it doesn't have,
+or after a `-f` value holding anything but blanks, signs and digits, so
+`stat -f %z` and `stat -c %s` change nothing. Only a fully literal word ends
+the options: most others may expand to none in zsh, and the gate doesn't
+tell which. zsh's anonymous functions run
+where they stand, so one that assigns does the same. After `eval`,
+`source`, a `trap`, a nameref, a command whose name is known only at run
+time, a function that runs one of these, or the definition of a function
+zsh runs as a trap (`TRAPDEBUG`) whose body can assign, no variable resolves
+for the rest of the line. Two kinds are unknown once any command but the allowed builtins has
+run: a variable whose last assignment may not have run (in a branch of `if`
+or `case`, on the right of `&&` or `||`, in a pipeline's
+last stage), and one that a
+`declare` attribute such as `-l` or `-i`, or `readonly` with a second
+assignment, may keep from holding what it was assigned. A write through an
+unknown variable gets no verdict, and a command named by one is unresolved.
+bash runs a command in the background (`&`) and a coprocess in a subshell,
+so the variables, parameters and directory of the shell that started them
+stay as they were: after `E=a; E=b &`, `$E` is `a`. zsh's manual says only
+that such a command (`&`, `&!` or `&|`) runs in the background, so for zsh
+the gate checks the line both ways, with what the command changes kept to it
+and with it made in the shell, and `$E` may be `a` or `b`. The line is
+refused if either would be. Of a list joined by `&&` or `||`, bash runs all
+of it in the background and zsh only its last pipeline, so after
+`E=a; E=b && ls &`, `$E` is `a` in bash and `b` in zsh. bash puts a
+named coprocess's descriptors in the variable of its name, but a read-only
+variable keeps the value it held, so the gate checks both: after
+`E=a; coproc E { ls; }`, a write through `$E` is checked as one to `a`, and a
+command named by `$E` is unresolved.
+`set --`, `set -` with words, and `set` with a
+first word that isn't an option replace the parameters, on the line, in a
+function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
+is denied, and its new words are bound as a call's are. A `set` in literal
+`eval` text, or behind `builtin`, `command`, `noglob`, `nocorrect` or `-`,
+never replaces them: an error, a shell option, an alias or a function can
+keep it from running, and the gate doesn't try to tell when it surely runs.
+A later read is checked against both the words the parameters held before it
+and the ones it gives, so `eval 'set -- .claude/settings.json'; rm -f "$1"`
+is denied, and so is `set -- .claude/settings.json; eval 'set -- x'; rm -f
+"$1"`. A plain `set -- x` on the line lifts the second.
+zsh also sets them
+by assignment: `argv=(.claude/settings.json)` and
+`argv=.claude/settings.json` are read as `set -- .claude/settings.json`,
+`argv+=(x)` puts `x` after them, and `argv[2]=x` and `2=x` set the second.
+The line is read as bash too, where `argv` is an ordinary array and `2=x`
+runs a command, so a word one of these replaces is still checked. These
+leave the parameters without a known place: a `set` with an option word
+known only at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, one
+that isn't a plain command (in an `&&` or `||` list, a pipeline, a
+condition, a loop or a subshell), one with a redirect that may fail to open
+(`set -- x 2>&3`, `{ set -- x; } 2>&3`, `set -- x < f`), since the shell
+then skips it, and
+every `set` on a line that defines a function named `set`
+anywhere, before or after it, in a function body or another shell's text
+included. Two of the ones that may not run still bind their words: one
+where nothing has bound the parameters yet, since they're empty there and
+its words are all a read could find (`true && set -- .claude/settings.json;
+rm -f "$1"` is denied, and so is the same with the `set` in an `if` or a
+loop), and one whose words start with `"$@"` while every parameter has a
+known place (`[ "$W" = none ] || set -- "$@" --worker "$W"`), which keeps
+them and adds its own. Once every parameter has a known place, `"$@"` is
+each of them in turn, a gap read as `"$2"` would be. A read of a parameter
+after any of the others may be any of the words the call or the shell was
+given, the words the parameters held before it, or any literal or glob
+word that `set` gives, and each is checked in its place: `f() { false &&
+set -- x; rm -f "$1"; }; f .claude/settings.json` is denied, and so is
+`set -- .claude/settings.json; true && set -- x; rm -f "$1"`. A `shift`
+the gate doesn't follow leaves the words it may have moved the same way,
+and a word of unknown count among a `set`'s words leaves the words after
+it (`set -- $X .claude/settings.json; rm -f "$2"`). A function
+defined after such a `set` reads its call's words, not the `set`'s, so `f
+notes.txt` there checks only `notes.txt`; but where the `set` left the
+parameters without a known place and the line also reads one outside the
+function body, the body's `"$1"` is checked against the `set`'s words too.
+`command f` runs a program named `f`, not the line's function, so it
+binds nothing.
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
@@ -1417,6 +2356,154 @@ says so and to name the repository directory instead. The one `gate-write` a
 role can lift is a write under a repository's own `.niwa/` (see [Letting a
 role write under a repository's
 `.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
+
+#### Interpreter code
+
+A write made from inside an interpreter doesn't show its target on the
+command line, so the gate reads the code too. Code handed to an interpreter
+the gate already reads (`python -c`, `node -e`, `ruby -e`, `perl -e`, `-`
+with a heredoc or piped text, and the other interpreters and code options
+the unresolved rule reads) is split into words at spaces, quotes, brackets
+and punctuation. Code attached to its option is read the same way
+(`python3 -c"..."`, `python3 -uc"..."`, `perl -e"..."`, `ruby -e"..."`,
+`php -r"..."`, `lua -e"..."`); node reads `-pe` as two options, so it is
+left out. Each word that holds a slash or starts with a dot followed
+by a letter is checked as a write target, as the arguments after the code,
+script or `python -m` module are. awk is the exception for arguments: its
+operands are files it reads, so only its program is checked (`print >`,
+`getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
+.git/config` gets no verdict. When awk reads its program from a file (`-f`,
+`--file`, `-fprog.awk`, `--file=prog.awk`), the file's body isn't read, so
+its operands are checked as a script's arguments are: `awk -f prog.awk
+.claude/settings.json` is a `gate-write`. Code run through a launcher that
+starts an interpreter is read the same way: `uv run`, `poetry run`,
+`pipx run`, `conda run`, `mamba run`, `micromamba run` and `bundle exec`,
+after their own options, as well as the package runners (`npx`, `npm exec`
+and the others). Each launcher's options are read from its reference, with
+their values in every spelling (`uv run -w x`, `-wx`, `--with=x`, `-qw x`),
+so a value isn't taken for the command. A command uv hands to Python is read
+as that python line: a `.py` or `.pyw` path, the word after `--script`, `-s`
+or `--gui-script`, a module after `-m` or `--module`, and `-` for a script on
+standard input, so `uv run x.py .claude/settings.json` is decided as `python
+x.py .claude/settings.json` is. `pipx run` reads a `.py` path the same way.
+An option the launcher's list doesn't hold might take a value or not, so
+the line is read both ways, with the option as a flag and with it taking the
+next word, and the command each reading finds is decided: `uv run --new-option
+rm -f .claude/settings.json` and `uv run --new-option x rm -f
+.claude/settings.json` are both a `gate-write`, while `uv run --new-flag pytest
+-q` is decided as `pytest` is. The second reading can take the program for
+the option's value and decide a word after it as the command, so `uv run
+--new-flag pytest -k curl` is decided as `curl` would be; a `--` before the
+command (`uv run --new-flag -- pytest -k curl`) ends the options and leaves
+one reading. Such a line, and a line with another verb (`uv
+pip install`, `uv tool run`), is also read as any unknown program is, so `uv
+tool run gh pr merge 1` and `uv run --new-option gh pr merge 1` are unresolved.
+A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+again with the home directory in place of that prefix. A word that names a
+protected file, or a path inside a protected directory, matched and resolved
+as any other write target is, makes the call a `gate-write`:
+
+```
+python3 -c "open('/home/me/.claude/settings.json', 'w').write('{}')"
+python3 -c "import os; open(os.path.expanduser('~/.claude/settings.json'), 'w')"
+python3 -c "open('.git/hooks/pre-commit', 'w')"
+python3 edit.py ~/.claude/settings.json
+```
+
+A bare directory word doesn't count on its own: one ending in a slash,
+naming an existing directory, naming a directory the gate protects (`.git`,
+`.claude`, `~/.niwa`), or holding protected files below it (`tests/` with a
+`tests/.claude/settings.json`, a repository, the instance). Code names
+directories like these to list them, change into them, put them on
+`sys.path` or hand them to `git -C`, and it can't change a protected file
+inside one without naming the file. So `os.path.isdir('.git')`,
+`print('.claude')`, `os.chdir('<repo>')`, `Dir.glob('.claude/**')` and
+`python3 -m pytest tests/` get no verdict.
+
+The exception is code that makes a qualified removal or rename call, which
+would take the protected files inside along:
+
+- Python: `os.` or `shutil.` with `remove`, `unlink`, `rmdir`, `removedirs`,
+  `rename`, `renames`, `replace`, `rmtree` or `move`, under the module's own
+  name, an `import ... as` alias, or a name brought in with `from os import`
+  or `from shutil import`; and a pathlib `Path(...)`, or a name bound from
+  one, followed by `.unlink`, `.rmdir`, `.rename` or `.replace`.
+- Node: `fs.`, `fs.promises.` or `fsPromises.` with `rm`, `rmSync`, `rmdir`,
+  `rmdirSync`, `unlink`, `unlinkSync`, `rename` or `renameSync`, also on
+  `require('fs')` itself, a name bound from `require` or `import` of `fs`,
+  or a name destructured from it.
+- Ruby: `FileUtils.` with `rm`, `rm_r`, `rm_rf`, `rm_f`, `mv` or a
+  `remove_` call; `File.delete`, `File.unlink` or `File.rename`;
+  `Dir.rmdir`, `Dir.delete` or `Dir.unlink`.
+- Perl's `unlink`, `rmdir` and `rename` and File::Path's `remove_tree` and
+  `rmtree`, called with or without parentheses; PHP's `unlink()`, `rmdir()`
+  and `rename()`; Lua's `os.remove` and `os.rename`.
+- `rm` or `mv` as a process's first word: the first quoted element of a list
+  or call (`subprocess.run(['rm', '-rf', 'repo'])`, `system('mv', ...)`),
+  the start of a string handed to `system`, `os.system`, `subprocess` or
+  `exec`, or the start of a backtick or `qx` string.
+
+A name inside a string or a comment doesn't count, nor does a method or word
+that only shares a call's name: `l.remove(x)`, `'x'.replace('a', 'b')`,
+`h.delete(:a)`, `delete o.a`, `move = 1` or `print('do not remove')`. With a
+qualified call, every directory word counts. So do quoted `.`, `..` and
+quoted plain words, which name a directory under the working directory, when
+the call takes one as a whole argument: an argument of the call itself or an
+element of a list given as one (`shutil.rmtree('repo')`,
+`shutil.move('tests', '/tmp/t')`), the string a `Path(...)` receiving the
+call is made from, an element after a quoted argv `rm` or `mv`, or a word
+after `rm` or `mv` in a shell line. Bash's `rm` and `mv` of the same names
+are refused too. One elsewhere in the code, or nested in an expression inside
+the call, doesn't count: `print('.')`, `'.'.join(...)`,
+`sys.path.insert(0, '.')` or `os.rename(f, f.split('.')[0] + '.txt')`. The
+call isn't tied to a directory word with a dot or a slash, so
+`os.remove('/tmp/x'); os.path.isdir('.git')` is refused. The reason for
+this reading says to run the removal as its own Bash `rm` or `mv`, which the
+gate reads, or to check the directory with `test -d` or `ls`. The arguments
+after a script or a `python -m` module are read with no code, so a bare
+directory among them never counts.
+
+The gate doesn't parse the language, so it can't tell a read from a write:
+the name alone counts. Nothing lifts a protected write from interpreter
+code: no role, not even for a repository's own `.niwa/`, and no machine
+setting. The reason names the forms the gate can see instead: read the file
+with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
+names only ordinary paths (`json.load(open('package.json'))`, a test
+fixture under `tests/`) gets no verdict from this.
+
+A name the code builds from string literals is read as the name it builds,
+so these are `gate-write` too:
+
+```
+python3 -c "open('.cla' + 'ude/settings.json', 'w')"
+python3 -c "import os; open(os.path.join('.claude', 'settings.json'), 'w')"
+python3 -c 'open("\x2eclaude/settings.json", "w")'
+node -e "require('fs').writeFileSync(['.claude', 'settings.json'].join('/'), '{}')"
+perl -e 'open(my $f, ">", join("/", ".claude", "settings.json"))'
+```
+
+That covers literals joined by the language's concatenation (`+`, Perl's
+and PHP's `.`, Lua's `..`, and literals side by side in Python and awk); a
+path-join call whose arguments are all literals (`os.path.join`,
+`Path(...)` with several arguments, Node's `path.join` and
+`path.resolve`, Ruby's `File.join`, and `joinpath` when its own arguments
+spell the name, as in `Path('.').joinpath('.claude', 'settings.json')`,
+since the path it's called on isn't read); a separator join of a literal list
+(Python's `'/'.join([...])`, `[...].join('/')` in JavaScript and Ruby,
+Perl's `join`, PHP's `join` and `implode`); and a literal whose escapes
+spell the name (`\x2e`, `\x{2e}`, `\u002e`, octal `\056`, Lua's decimal
+`\046`). A raw string (`r"..."`) and a single-quoted Perl, Ruby or PHP
+string aren't decoded, as those languages don't decode them.
+
+Some things stay out of reach. The body of a script run by its path
+(`python3 edit.py`) isn't read, only the arguments after it. A name any piece
+of which is built at run time isn't seen: a variable or a call in the chain
+(`os.path.join(home, '.claude', 'settings.json')`), a formatted string, a
+value read from a file or the environment, or one decoded at run time
+(`bytes.fromhex`, `base64`). Neither is Python's `/` operator on a `Path`,
+a `joinpath` that adds to the path it's called on
+(`Path('.claude').joinpath('settings.json')`), or a join whose separator is
+a name rather than a literal (`os.sep.join(['.claude', 'settings.json'])`).
 
 ## `niwa gate hook`
 
@@ -1457,7 +2544,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 | `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
 | `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
-| `cause` | Present only on a `policy` failure: the error that stopped the policy loading, which names the key (and, for a load error, the file). Control characters are replaced and it's at most 1 KiB |
+| `cause` | Present only on a `policy` or `timeout` failure. For `policy`, the error that stopped the policy loading, which names the key (and, for a load error, the file); for `timeout`, how many milliseconds the gate waited and how many the watchdog allows. Control characters are replaced and it's at most 1 KiB |
 
 `none` adds no restriction: Claude Code's own permissions decide. The hook
 script should never answer allow for it; printing nothing leaves Claude Code
@@ -1767,7 +2854,7 @@ why:
 
 | `failure` | Cause |
 |---|---|
-| `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk) |
+| `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk, a busy machine); `cause` says how long the gate waited and what the watchdog allows |
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated; `cause` says why |
@@ -1875,9 +2962,10 @@ setting ignores it and keeps its own closed behaviour. An older niwa that
 rewrites the machine config (`niwa config set`) drops keys it doesn't know,
 this one included.
 
-A policy failure's reason names the fix: `the gate failed (policy); the
-workspace config didn't load (see cause), ...`, followed by `niwa apply` and
-`niwa gate explain '<command>'`.
+A policy failure's reason names the fix and stays under 120 bytes, so a hook
+that shows a person only the start of the reason still shows it: `the gate
+failed (policy); config didn't load (see cause): fix it, then niwa apply;
+niwa gate explain '<cmd>' checks one`. The key that failed is in `cause`.
 
 To recover, read the cause from the denial or from `~/.niwa/gate.log` (every
 policy line carries it), fix the config it names, and run `niwa apply` from
@@ -1897,8 +2985,8 @@ hook) and treat a missing or invalid answer like a failure document.
 
 `niwa gate` appends one JSON line to `~/.niwa/gate.log` for every hook call
 whose verdict is ask or deny, failures included, for every hook call a
-role's writes entry let through (its `rule` names the role and its `reason`
-the entry), and for every `explain` call. No other `none` from the hook is
+role's writes or glob_writes entry let through (its `rule` names the role
+and its `reason` the entry), and for every `explain` call. No other `none` from the hook is
 logged.
 
 ```json
@@ -1914,12 +3002,20 @@ logged.
 | `tool` | The tool name; empty for an `explain` of commands only |
 | `verdict`, `rule`, `reason`, `operations` | As in the documents; an `explain` line carries its most restrictive result |
 | `failure` | On a failure line only |
-| `cause` | On a `policy` failure line only, as in the hook document |
+| `cause` | On a `policy` or `timeout` failure line only, as in the hook document |
 
 The log never holds command text or arguments: `rule` and `reason` come from
 closed vocabularies, and the free-form fields are capped at 128 bytes each.
-`cause` is niwa's own config error, never the command; it can quote a value
-from the config file it names, and is capped at 1 KiB.
+In those fields a character that doesn't print or shows as nothing (a
+control, a bidi mark, a zero-width character, a Hangul filler or a variation
+selector) is written as `?`, and no character keeps more than 30 combining
+marks. The one exception is the prepended number signs (the Arabic, Syriac
+and Kaithi number signs and the Arabic pound and piastre marks): they don't
+count as printing, but they show a mark over the digits after them, so they
+stay as they are.
+`cause` is niwa's own config error or a timeout's wait, never the command; a
+config error can quote a value from the config file it names, and `cause` is
+capped at 1 KiB.
 Each line is under 4 KiB and goes out in a single append, so lines from hooks
 running in parallel don't interleave. The file is created with mode 0600.
 When it reaches 4 MiB it's renamed to `gate.log.1`, replacing the previous
@@ -1934,7 +3030,13 @@ tool, but anything outside the gate's view can.
 
 The gate reads the command a tool call carries. It doesn't see what a
 program does once it runs: a script not listed in `[gate.scripts]` that calls
-`gh pr merge` inside, an interpreter's own network calls, a program
-downloaded and run. Those are for the forge (branch protection, required
+`gh pr merge` inside, an interpreter's own network calls, the files a script
+run by its path writes, a name interpreter code builds at run time or joins
+onto a bare directory word (see [Interpreter code](#interpreter-code)), a
+program downloaded and run. The code reader also tells strings and comments
+from code with a simple per-language lexer, so quoting it doesn't follow (a
+Perl `q{}` or `s/'//`, a JavaScript regular expression holding a quote, a
+Ruby `%q()` or heredoc, a Lua `[==[` string) can make it miss a call that
+follows. Those are for the forge (branch protection, required
 reviewers on release environments) and the session's own identity to stop.
 See the design's "Routes outside a Bash command" for the full map.

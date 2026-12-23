@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -246,6 +247,13 @@ func validateRecordBranchName(branchName string) error {
 	return nil
 }
 
+// ValidRecordBranchName reports whether a session record's branch name passes
+// the check DestroySession makes before the name reaches git
+// (validateRecordBranchName).
+func ValidRecordBranchName(branchName string) bool {
+	return validateRecordBranchName(branchName) == nil
+}
+
 // worktreeHasUncommittedChanges reports whether worktreePath has uncommitted
 // git changes. Unlike reset's uncommitted-changes check, which runs through
 // the removal pass's git, this guard still runs bare `git status --porcelain`
@@ -452,10 +460,10 @@ func CreateSession(ctx context.Context, params CreateSessionParams) (sessionID, 
 // deletes no branch, forced or not. The record goes Ended only once the
 // removal has succeeded.
 //
-// When force is false the branch is deleted with `git branch -d` (only if
-// merged); unmerged branches are left in place and a BranchWarning is
-// returned on the state. When force is true `git branch -D` removes the
-// branch regardless of merge status.
+// When force is false the branch is kept, with a BranchWarning naming the
+// `git branch -D` that removes it: only DestroySessionProving deletes a
+// branch without force, on a proof. When force is true `git branch -D`
+// removes the branch regardless of merge status.
 //
 // DestroySession is idempotent: a session already in a terminal status is
 // returned unchanged with no git operations performed.
@@ -473,6 +481,12 @@ func CreateSession(ctx context.Context, params CreateSessionParams) (sessionID, 
 // attach-lock guard, then the dirty guard, then teardown. Both guards refuse
 // before remover is called.
 func DestroySession(ctx context.Context, instanceRoot, sessionID string, force bool, gitInvoker GitInvoker, remover WorktreeRemover) (SessionLifecycleState, error) {
+	return destroySession(ctx, instanceRoot, sessionID, force, gitInvoker, remover, nil)
+}
+
+// destroySession is DestroySession, with the branch deleted through
+// proveAndDeleteBranch when prover is set and force isn't.
+func destroySession(ctx context.Context, instanceRoot, sessionID string, force bool, gitInvoker GitInvoker, remover WorktreeRemover, prover BranchProver) (SessionLifecycleState, error) {
 	if gitInvoker == nil {
 		return SessionLifecycleState{}, errors.New("git invoker not configured")
 	}
@@ -507,12 +521,16 @@ func DestroySession(ctx context.Context, instanceRoot, sessionID string, force b
 	// genuinely live holder is never silently reaped. The message references
 	// the recovery command and the holder PID; callers pattern-match the
 	// ErrSessionAttached sentinel to surface the SESSION_ATTACHED error code.
+	//
+	// The session is named by the id this was called with, which reading the
+	// record already checked is 8 lowercase hex, not by the record's
+	// session_id field, which nothing checks.
 	if attachState, attachAvail, _ := ReadAttachState(worktreePath, false); attachAvail == AttachAttached && !force {
 		return state, fmt.Errorf(
 			"%w: session %s is currently attached (pid=%d, started=%s); "+
 				"run `niwa session detach %s --force` to release the attach lock first, "+
 				"or pass force=true to destroy regardless",
-			ErrSessionAttached, state.SessionID, attachState.OwnerPID, attachState.StartedAt, state.SessionID,
+			ErrSessionAttached, sessionID, attachState.OwnerPID, attachState.StartedAt, sessionID,
 		)
 	}
 
@@ -565,44 +583,228 @@ func DestroySession(ctx context.Context, instanceRoot, sessionID string, force b
 		haveRepo = false
 	}
 
-	if haveRepo {
-		// Delete the session branch. With force=false, use git branch -d which
-		// only succeeds when the branch is already merged; unmerged branches are
-		// left in place so unfinished work is not discarded. With force=true,
-		// git branch -D removes the branch regardless of merge status.
-		branchArg := "-d"
-		if force {
-			branchArg = "-D"
+	// Resolve the branch name from session state so bootstrap-created
+	// sessions and historic `session/<sid>` sessions both delete the correct
+	// ref. EffectiveBranchName falls back to `session/<sid>` for pre-v1.1
+	// state files that pre-date the BranchName field.
+	branchName := state.EffectiveBranchName()
+
+	if haveRepo && !force {
+		// Without force the branch goes only on a proof that loses nothing,
+		// never by `git branch -d`: that deletes a branch whose upstream
+		// holds its tip, which a branch pushed and never merged has, and one
+		// merged only into the clone's own HEAD. With no prover nothing is
+		// proved, so the branch stays.
+		if prover != nil {
+			state.BranchWarning = proveAndDeleteBranch(ctx, gitInvoker, repoPath, branchName, prover)
+		} else {
+			state.BranchWarning = fmt.Sprintf(
+				"branch %s was not deleted: nothing was asked to show its commits are merged; review it and delete it by hand",
+				branchName,
+			)
+			state.BranchByHand = &BranchByHand{RepoPath: repoPath, Branch: branchName}
 		}
-		// Resolve the branch name from session state so bootstrap-created
-		// sessions and historic `session/<sid>` sessions both delete the
-		// correct ref. EffectiveBranchName falls back to `session/<sid>` for
-		// pre-v1.1 state files that pre-date the BranchName field.
-		// The `--` terminator keeps git from reading the branch name as an
-		// option even if a future change relaxes the leading-dash rule in
-		// ValidateRecordFields.
-		branchName := state.EffectiveBranchName()
-		// git's standard error is kept, when the invoker left it unset, so a
-		// failing forced delete can be named; a forced failure is still no
-		// error here, and only the caller decides whether to report it.
-		branchCmd := gitInvoker.CommandContext(ctx, "-C", repoPath, "branch", branchArg, "--", branchName)
+		haveRepo = false
+	}
+
+	if haveRepo {
+		// Forced: git branch -D removes the branch regardless of merge
+		// status. The `--` terminator keeps git from reading the branch name
+		// as an option even if a future change relaxes the leading-dash rule
+		// in ValidateRecordFields. git's standard error is kept, when the
+		// invoker left it unset, so a failing delete can be named; a failure
+		// is still no error here, and only the caller decides whether to
+		// report it.
+		branchCmd := gitInvoker.CommandContext(ctx, "-C", repoPath, "branch", "-D", "--", branchName)
 		var branchStderr bytes.Buffer
 		if branchCmd.Stderr == nil {
 			branchCmd.Stderr = &branchStderr
 		}
 		if err := branchCmd.Run(); err != nil {
-			if !force {
-				state.BranchWarning = fmt.Sprintf(
-					"branch %s was not deleted (unmerged commits remain); review and delete manually: git -C %s branch -D -- %s",
-					branchName, repoPath, branchName,
-				)
-			} else {
-				state.BranchDeleteError = gitFailure(err, branchStderr.String())
-			}
+			state.BranchDeleteError = gitFailure(err, branchStderr.String())
 		}
 	}
 
 	return state, nil
+}
+
+// BranchProver decides, for DestroySessionProving, whether a session branch
+// may be deleted.
+type BranchProver interface {
+	// LiveDefault reads the repository's default branch, and the commit it
+	// is at, from the remote the workspace configuration names, never from
+	// the clone's own refs or remotes. When it can't, name or tip is "" and
+	// why says what failed.
+	LiveDefault(ctx context.Context, repoPath string) (name, tip, why string)
+	// ProveBranch reports whether branch, at tip, in the repository at
+	// repoPath may be deleted and, when it may not, the warning that says
+	// why.
+	ProveBranch(ctx context.Context, repoPath, branch, tip string) (ok bool, kept string)
+}
+
+// BranchProofDeadline bounds the whole proof DestroySessionProving makes
+// for one branch: the live read and ProveBranch's calls together. A proof
+// still running then keeps the branch, whatever it answers later. A
+// variable so tests can shorten it.
+var BranchProofDeadline = 30 * time.Second
+
+// DestroySessionProving is DestroySession without force, deleting the
+// session's branch only on a proof that loses nothing, never by `git branch
+// -d`: that deletes a branch whose upstream holds its tip, which a branch
+// pushed and never merged has. The branch is deleted, with `git update-ref
+// -d` naming the proven tip, when its tip is in the default branch's live
+// tip (prover's LiveDefault, which the clone must already hold: nothing is
+// fetched), or when prover proves it. Otherwise, or when the proof hasn't
+// finished within BranchProofDeadline, it is kept and BranchWarning says
+// why. The worktree is removed either way, as DestroySession removes it.
+func DestroySessionProving(ctx context.Context, instanceRoot, sessionID string, gitInvoker GitInvoker, remover WorktreeRemover, prover BranchProver) (SessionLifecycleState, error) {
+	if prover == nil {
+		return SessionLifecycleState{}, errors.New("branch prover not configured")
+	}
+	return destroySession(ctx, instanceRoot, sessionID, false, gitInvoker, remover, prover)
+}
+
+// proveAndDeleteBranch deletes branch in the repository at repoPath when
+// nothing is lost by it, and returns the warning for a branch it keeps or
+// fails to delete, or "".
+func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch string, prover BranchProver) string {
+	tip, err := gitLine(ctx, git, repoPath, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	if err != nil || !fullCommitID(tip) {
+		return fmt.Sprintf("branch %s was not deleted: its tip can't be read", branch)
+	}
+	if ok, kept := proveWithin(ctx, git, repoPath, branch, tip, prover, BranchProofDeadline); !ok {
+		return kept
+	}
+	// update-ref skips the check git branch -d makes for a branch another
+	// worktree has checked out, so it is made here: deleting such a branch
+	// would leave that checkout on a branch that no longer exists.
+	if where, ok := checkedOutAt(ctx, git, repoPath, branch); !ok {
+		return fmt.Sprintf("branch %s was not deleted: the worktrees that may have it checked out can't be read", branch)
+	} else if where != "" {
+		return fmt.Sprintf("branch %s was not deleted: it is checked out in %s", branch, where)
+	}
+	// The delete names the proven tip as the old value, so git refuses it
+	// when the branch moved after the proof, and a commit made since is kept.
+	cmd := git.CommandContext(ctx, "-C", repoPath, "update-ref", "-d", "refs/heads/"+branch, tip)
+	var stderr bytes.Buffer
+	if cmd.Stderr == nil {
+		cmd.Stderr = &stderr
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Sprintf("branch %s was not deleted: it moved after its commits were shown merged, or deleting it failed: %s", branch, gitFailure(err, stderr.String()))
+	}
+	return ""
+}
+
+// checkedOutAt returns the path of a worktree of repoPath, the main clone
+// included, that has branch checked out, or "" when none has. It reads
+// for-each-ref's worktreepath, not git worktree list: the removal sweep's
+// invoker refuses every git worktree call. false means the read failed, so
+// it can't be told.
+func checkedOutAt(ctx context.Context, git GitInvoker, repoPath, branch string) (string, bool) {
+	ref := "refs/heads/" + branch
+	out, err := git.CommandContext(ctx, "-C", repoPath, "for-each-ref", "--format=%(refname)%00%(worktreepath)", ref).Output()
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, path, ok := strings.Cut(line, "\x00"); ok && name == ref {
+			return path, true
+		}
+	}
+	return "", true
+}
+
+// proofAnswer is one proof's result.
+type proofAnswer struct {
+	ok   bool
+	kept string
+}
+
+// proveWithin runs proveBranch under deadline. The proof runs on its own
+// goroutine with a context that ends at the deadline, and the wait for it
+// ends there too, so a prover that ignores its context still can't hold the
+// caller (a hook, a reap pass) past it: the branch is kept, and whatever the
+// proof answers later is dropped.
+func proveWithin(ctx context.Context, git GitInvoker, repoPath, branch, tip string, prover BranchProver, deadline time.Duration) (bool, string) {
+	pctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	done := make(chan proofAnswer, 1)
+	go func() {
+		ok, kept := proveBranch(pctx, git, repoPath, branch, tip, prover)
+		done <- proofAnswer{ok: ok, kept: kept}
+	}()
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	select {
+	case a := <-done:
+		return a.ok, a.kept
+	case <-timer.C:
+		return false, fmt.Sprintf("branch %s was not deleted: the proof that its commits are merged didn't finish within %s", branch, deadline)
+	}
+}
+
+// proveBranch reports whether branch, at tip, may be deleted: its tip is in
+// the default branch's live tip, or prover proves it. When it may not, the
+// string says why.
+func proveBranch(ctx context.Context, git GitInvoker, repoPath, branch, tip string, prover BranchProver) (bool, string) {
+	name, live, why := prover.LiveDefault(ctx, repoPath)
+	if liveDefaultHolds(ctx, git, repoPath, branch, tip, name, live) {
+		return true, ""
+	}
+	ok, kept := prover.ProveBranch(ctx, repoPath, branch, tip)
+	if ok {
+		return true, ""
+	}
+	if kept == "" {
+		kept = fmt.Sprintf("branch %s was not deleted: nothing shows its commits are merged", branch)
+		if why != "" {
+			kept += "; the default branch couldn't be read: " + why
+		}
+	}
+	return false, kept
+}
+
+// liveDefaultHolds reports whether tip is in live, the commit the default
+// branch name is at on the remote. A session branch or the branch being
+// deleted is never the default, nor is a name git would read as an option or
+// one holding white space; live must be a full commit id, never a name the
+// clone's refs could answer for. The clone must hold live already: nothing is
+// fetched, and a commit it lacks shows nothing.
+func liveDefaultHolds(ctx context.Context, git GitInvoker, repoPath, branch, tip, name, live string) bool {
+	if name == "" || name == branch || strings.HasPrefix(name, "session/") ||
+		strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\r\n") || !fullCommitID(live) {
+		return false
+	}
+	return git.CommandContext(ctx, "-C", repoPath, "merge-base", "--is-ancestor", tip, live).Run() == nil
+}
+
+// gitLine runs git in dir through git and returns its output's first line.
+func gitLine(ctx context.Context, git GitInvoker, dir string, args ...string) (string, error) {
+	cmd := git.CommandContext(ctx, append([]string{"-C", dir}, args...)...)
+	var out bytes.Buffer
+	if cmd.Stdout == nil {
+		cmd.Stdout = &out
+	}
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\n")
+	return line, nil
+}
+
+// fullCommitID reports whether s is a full SHA-1 or SHA-256 commit id.
+func fullCommitID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // StdGitInvoker is the production GitInvoker. Sibling of

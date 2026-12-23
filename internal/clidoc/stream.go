@@ -56,6 +56,10 @@ const (
 // there but can't be read. 7 is workspace make's and retry's.
 const ExitDraftUnreadable = 8
 
+// ExitNoticePending is niwa authority change's alone: the change was written
+// and stands, but the session wasn't told of it. 7 and 8 are taken.
+const ExitNoticePending = 9
+
 // Steps returns every step word, in the order the reference page lists them.
 func Steps() []string {
 	return []string{StepConfig, StepRegister, StepClone, StepContent, StepState}
@@ -76,7 +80,7 @@ func CloneReasons() []string {
 // ExitStatuses returns every exit status the reference page's exit code table
 // lists, in its order.
 func ExitStatuses() []int {
-	return []int{ExitSuccess, ExitRefusal, ExitUsage, ExitIncomplete, ExitDraftUnreadable}
+	return []int{ExitSuccess, ExitRefusal, ExitUsage, ExitIncomplete, ExitDraftUnreadable, ExitNoticePending}
 }
 
 // Progress is one niwa.create.progress/v1 line. Event says which other

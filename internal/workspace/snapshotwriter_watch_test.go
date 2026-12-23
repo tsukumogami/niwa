@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -115,7 +116,7 @@ func TestEnsureConfigSnapshot_PreservesWatchStateAcrossRefresh(t *testing.T) {
 	if len(handles) != 1 || handles[0] != watchedHandle {
 		t.Fatalf("staged handles after refresh = %v, want [%s]", handles, watchedHandle)
 	}
-	if got, err := watch.LoadStagedRecord(root, watchedHandle); err != nil || got != staged {
+	if got, err := watch.LoadStagedRecord(root, watchedHandle); err != nil || !reflect.DeepEqual(got, staged) {
 		t.Fatalf("staged record after refresh = %+v, %v; want %+v", got, err, staged)
 	}
 

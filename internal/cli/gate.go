@@ -271,6 +271,7 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 	if watchdogWorkStarted != nil {
 		watchdogWorkStarted(finished)
 	}
+	start := time.Now()
 	timer := time.NewTimer(gateWatchdog)
 	defer timer.Stop()
 	go func() {
@@ -288,9 +289,9 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		switch {
 		case r.panicked:
 			fmt.Fprintln(cmd.ErrOrStderr(), gatePanicNotice)
-			return printGateFailure(cmd, call, gate.FailurePanic)
+			return printGateFailure(cmd, call, gate.FailurePanic, "")
 		case r.err != nil:
-			return printGateFailure(cmd, call, gate.FailureInternal)
+			return printGateFailure(cmd, call, gate.FailureInternal, "")
 		}
 		if _, err := cmd.OutOrStdout().Write(r.out); err != nil {
 			return readError("writing the verdict: %v", err)
@@ -298,19 +299,27 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		gateLog(r.entry)
 		return nil
 	case <-timer.C:
-		return printGateFailure(cmd, call, gate.FailureTimeout)
+		return printGateFailure(cmd, call, gate.FailureTimeout, timeoutCause(time.Since(start), gateWatchdog))
 	}
 }
 
-// printGateFailure prints the failure document for failure and logs it.
-func printGateFailure(cmd *cobra.Command, call, failure string) error {
-	doc := gate.FailureDoc(failure)
+// timeoutCause is a timeout's cause: how long the gate waited and what the
+// watchdog allows, so a busy machine reads apart from a broken policy.
+func timeoutCause(waited, limit time.Duration) string {
+	return fmt.Sprintf("no verdict after %d ms; the watchdog allows %d ms (a stalled read or a busy machine)",
+		waited.Milliseconds(), limit.Milliseconds())
+}
+
+// printGateFailure prints the failure document for failure, with cause when
+// it isn't empty, and logs it.
+func printGateFailure(cmd *cobra.Command, call, failure, cause string) error {
+	doc := gate.FailureDocCause(failure, cause)
 	b, err := json.Marshal(doc)
 	if err != nil {
 		return readError("encoding the failure verdict: %v", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s\n", b)
-	gateLog(gate.LogEntry{Call: call, Verdict: doc.Verdict, Reason: doc.Reason, Failure: failure})
+	gateLog(gate.LogEntry{Call: call, Verdict: doc.Verdict, Reason: doc.Reason, Failure: failure, Cause: doc.Cause})
 	return nil
 }
 
@@ -762,11 +771,13 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		// reaches the running session on its next call.
 		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 		g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 	}
 	if g.auth != nil && g.auth.err == nil {
-		// Every declared writes entry, so a refused write can name the role
-		// that would lift it.
+		// Every declared writes and glob_writes entry, so a refused write
+		// can name the role that would lift it.
 		g.binding.DeclaredWrites = authority.DeclaredRoleWrites(g.auth.policy)
+		g.binding.DeclaredGlobWrites = authority.DeclaredRoleGlobWrites(g.auth.policy)
 	}
 	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.err == nil {
 		// A session no dispatch started holds the machine config's roles
@@ -785,6 +796,7 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		if len(roles) > 0 {
 			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, roles, authority.SourceMachineSetting)
 			g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
+			g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
 		}
 	}
 	return g.binding, nil
@@ -827,6 +839,14 @@ func parallelConfigDirs() []string {
 	return out
 }
 
+// gatePathHomes returns the hook's home and the account's home from the
+// user database, "" for one that can't be read. It is a package variable so
+// a test can leave both unknown without changing where records are read.
+var gatePathHomes = func() (home, account string) {
+	account, _ = callerplace.AccountHome()
+	return userHomeDir(), account
+}
+
 // pathEnv is what the protected-path resolver needs about this host.
 func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	niwaBin, _ := os.Executable()
@@ -837,14 +857,14 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	if p, err := config.GlobalConfigPath(); err == nil {
 		niwaConfigDir = filepath.Dir(p)
 	}
-	accountHome, _ := callerplace.AccountHome()
+	home, accountHome := gatePathHomes()
 	return gate.PathEnv{
 		ParallelConfigDirs: parallelConfigDirs(),
 		AccountHome:        accountHome,
 		NiwaConfigDir:      niwaConfigDir,
 		WorkspaceRoot:      g.root,
 		Instance:           g.found.Instance,
-		Home:               userHomeDir(),
+		Home:               home,
 		ClaudeConfigDir:    os.Getenv("CLAUDE_CONFIG_DIR"),
 		PATH:               filepath.SplitList(os.Getenv("PATH")),
 		NiwaBin:            niwaBin,
@@ -918,8 +938,8 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		if opts.Shell == "" {
 			opts.Shell = os.Getenv("SHELL")
 		}
-		res := shellops.Classify(text, opts)
-		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
+		res := gate.ClassifyLine(text, opts)
+		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {
@@ -974,16 +994,29 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			}
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
 			switch {
-			case known && gate.WakeWrite(expanded, env):
+			case !known:
+				// The path may or may not be protected: say why it is
+				// refused rather than that it names the gate's files.
+				op.Reason = gate.ReasonTildeUnexpanded
+			case gate.WakeWrite(expanded, env):
 				op.Reason = gate.ReasonWakeFiles
-			case known && gate.ParallelConfigWrite(expanded, env):
-				op.Reason = gate.ReasonParallelConfig
 			default:
-				// No role lifts a path starting with ~: the tool writes
-				// under a home directory, and the lift is judged on the path
-				// as given. A path with space around it may be trimmed first.
+				// GNU parallel's configuration under the hook's home is
+				// lifted like a repository's .niwa, by a ~/ entry, when
+				// the path is given in full (gate.LiftPath).
+				if known && gate.ParallelConfigWrite(expanded, env) {
+					op.Reason = gate.ReasonParallelConfig
+				}
+				// No role lifts a path starting with ~: the tool may take
+				// it literally, and the lift is judged on the path as given.
+				// When the expanded path could be lifted, the reason says to
+				// write it in full. A path with space around it may be
+				// trimmed first.
 				q := trimEditPath(p)
 				if strings.HasPrefix(q, "~") {
+					if known && q == p && (gate.LiftPath(expanded, env) != "" || gate.FullLiftPath(expanded, env, false) != "") {
+						op.LiftStop = gate.StopTilde
+					}
 					break
 				}
 				lift := gate.LiftPath(q, env)
@@ -1000,7 +1033,21 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 					}
 				}
 			}
+			// Claude Code's session-env or sessions directory, which no role
+			// lifts: where nothing else set a reason or a lift, the reason
+			// names it.
+			if known && op.Reason == "" && op.LiftPaths == nil && op.LiftFull == nil {
+				op.Reason = gate.ClaudeSessionWrite(expanded, env)
+			}
 			in.Operations = []shellops.Operation{op}
+		} else if gate.HomeUnreadParallel(expanded, env) || expanded != p && gate.HomeUnreadParallel(p, env) {
+			// Neither home can be read, so parallel's configuration under
+			// one isn't protected by place: a path named like it is
+			// unresolved.
+			if g.policyErr != nil {
+				return g.policyFailure()
+			}
+			in.Operations = []shellops.Operation{{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.GateWrite}, Reason: gate.ReasonHomeUnread, Argv: []string{tool}}}
 		}
 	case strings.HasPrefix(tool, "mcp__"):
 		if g.policyErr != nil {

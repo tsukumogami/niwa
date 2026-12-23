@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -33,11 +34,16 @@ type verdictFixture struct {
 	*createFlowFixture
 	ws    string // the workspace root; the instance itself when single
 	multi bool
+	// bare is the local bare repository that is the clone's origin, and
+	// the configuration names it by file URL (liveOrigin).
+	bare string
 }
 
-// verdictConfig is the workspace configuration with removal appended.
-func verdictConfig(removal string) string {
-	return "[workspace]\nname = \"testws\"\n\n[repos.myrepo.claude]\nenabled = false\n\n" + removal
+// verdictConfig is the workspace configuration naming the repository at
+// url, with removal appended.
+func verdictConfig(url, removal string) string {
+	return "[workspace]\nname = \"testws\"\ndefault_branch = \"main\"\n\n[groups.public]\n\n[repos.myrepo]\nurl = \"" + url +
+		"\"\ngroup = \"public\"\n\n[repos.myrepo.claude]\nenabled = false\n\n" + removal
 }
 
 const removalUnique = "[session.removal]\nignored_files = \"unique\"\n"
@@ -78,13 +84,14 @@ func newVerdictFixture(t *testing.T, removal string) *verdictFixture {
 	}
 	passGit(t, repoPath, "init", "-q", "-b", "main")
 	passGit(t, repoPath, "commit", "-q", "--allow-empty", "-m", "init")
+	bare := liveOrigin(t, repoPath)
 	for _, d := range []string{filepath.Join(ws, ".niwa", "sessions"), filepath.Join(inst, ".niwa", "sessions")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	putFile(t, filepath.Join(inst, ".niwa", "instance.json"), `{"instance_name":"inst"}`)
-	putFile(t, workspaceConfigPath(ws), verdictConfig(removal))
+	putFile(t, workspaceConfigPath(ws), verdictConfig("file://"+bare, removal))
 	mapping, _ := json.Marshal(map[string]string{"session_id": verdictMappingID, "instance_path": inst})
 	putFile(t, filepath.Join(ws, ".niwa", "sessions", verdictMappingID+".json"), string(mapping))
 	t.Setenv("NIWA_INSTANCE_ROOT", inst)
@@ -95,6 +102,7 @@ func newVerdictFixture(t *testing.T, removal string) *verdictFixture {
 		},
 		ws:    ws,
 		multi: true,
+		bare:  bare,
 	}
 }
 
@@ -106,8 +114,41 @@ func newSingleVerdictFixture(t *testing.T, removal string) *verdictFixture {
 	resetSessionCreateFlags(t)
 	t.Cleanup(func() { resetSessionCreateFlags(t) })
 	isolateHome(t)
-	putFile(t, workspaceConfigPath(f.root), verdictConfig(removal))
-	return &verdictFixture{createFlowFixture: f, ws: f.root}
+	bare := liveOrigin(t, f.repoPath)
+	putFile(t, workspaceConfigPath(f.root), verdictConfig("file://"+bare, removal))
+	return &verdictFixture{createFlowFixture: f, ws: f.root, bare: bare}
+}
+
+// liveOrigin makes a local bare repository the clone's origin, holding the
+// clone's main, and has the removal environment admit file remotes, so the
+// branch proof reads the default branch from it: `niwa worktree destroy`
+// deletes a branch whose tip is in that live main, as an untouched session
+// branch's is. The clone has what the push leaves, refs/remotes/origin/main
+// and no origin/HEAD. It returns the bare repository's path.
+func liveOrigin(t *testing.T, repoPath string) string {
+	t.Helper()
+	bare := filepath.Join(canonicalTempDir(t), "myrepo.git")
+	passGit(t, repoPath, "init", "-q", "--bare", "-b", "main", bare)
+	passGit(t, repoPath, "remote", "add", "origin", "file://"+bare)
+	passGit(t, repoPath, "push", "-q", "origin", "main")
+	prev := newRemovalEnv
+	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
+	}
+	t.Cleanup(func() { newRemovalEnv = prev })
+	return bare
+}
+
+// liveCreateFlowOrigin gives a newCreateFlowFixture's repository a live
+// origin holding its main as it stands (liveOrigin), and rewrites the
+// fixture's configuration to name it, so a teardown's branch proof deletes a
+// session branch made at that main. Call it after the last commit to main
+// the test makes before its worktree.
+func liveCreateFlowOrigin(t *testing.T, f *createFlowFixture) {
+	t.Helper()
+	bare := liveOrigin(t, f.repoPath)
+	putFile(t, workspaceConfigPath(f.root), "[workspace]\nname = \"testws\"\n\n[groups."+f.group+"]\n\n[repos."+f.repo+
+		"]\nurl = \"file://"+bare+"\"\ngroup = \""+f.group+"\"\n\n[repos."+f.repo+".claude]\nenabled = false\n")
 }
 
 func putFile(t *testing.T, path, body string) {
@@ -549,7 +590,7 @@ func TestWorktreeDestroyVerdict_MultiInstanceLayoutReadsTheRootsConfiguration(t 
 	t.Run("a configuration planted in the instance is not read", func(t *testing.T) {
 		f := newVerdictFixture(t, removalUnique)
 		st := f.worktree(t, "planted")
-		putFile(t, workspaceConfigPath(f.root), verdictConfig(""))
+		putFile(t, workspaceConfigPath(f.root), verdictConfig("file://"+f.bare, ""))
 		f.exclude(t, "notes.secret")
 		putFile(t, filepath.Join(st.WorktreePath, "notes.secret"), "mine\n")
 		_, stderr, err := f.destroy(t, "worktree", st.SessionID)

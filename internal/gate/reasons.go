@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -54,12 +55,33 @@ const (
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
 	ReasonPathSpace = "path-space"
+	// ReasonHomeUnread: a write to a path named like GNU parallel's
+	// configuration when neither the hook's home nor the account's home can
+	// be read, so the gate can't tell whether it is parallel's own.
+	ReasonHomeUnread = "home-unread"
+	// ReasonTildeUnexpanded marks an edit tool's gate-write whose path
+	// starts with a ~ prefix the gate can't expand (no absolute HOME, an
+	// unknown user, ~+ or ~-), so its reason says the path may be
+	// protected rather than that it is.
+	ReasonTildeUnexpanded = "tilde-unexpanded"
+	// ReasonSessionEnv marks a gate-write whose target is in Claude Code's
+	// session-env directory, so its reason names those scripts.
+	ReasonSessionEnv = "session-env"
+	// ReasonSessionRecords marks a gate-write whose target is in Claude
+	// Code's sessions directory, so its reason names those records.
+	ReasonSessionRecords = "session-records"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files, which no role lifts"
 	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
+	// reasonSessionEnvWrite and reasonSessionRecordWrite are for a target in
+	// Claude Code's session-env or sessions directory, under home's .claude,
+	// the account home's or CLAUDE_CONFIG_DIR. Neither is the gate's own,
+	// and nothing lifts either.
+	reasonSessionEnvWrite    = "gate-write: a write to Claude Code's session-env directory, whose scripts Claude Code sources before each Bash command, so a write there would change how a later command runs after the gate decided it; only Claude Code writes there, and no role lifts it"
+	reasonSessionRecordWrite = "gate-write: a write to Claude Code's per-process session records (its sessions directory), which niwa reads to place a caller, so a planted record could name another session; only Claude Code writes them, and no role lifts it"
 	// reasonParallelConfig covers a target that is parallel's configuration
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
@@ -75,6 +97,18 @@ const (
 	// it could lift another way. With "gate-write: " and the longest stop it
 	// must fit MaxReason.
 	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, in the role's entries"
+	// reasonGateWriteInterpreter is for a protected path named in code
+	// handed to an interpreter or in an argument after it. The gate can't
+	// tell a read from a write there, and nothing lifts it, so it names the
+	// forms it can see.
+	reasonGateWriteInterpreter = "gate-write: interpreter code or an argument after it names the gate's own files, and the gate can't tell a read from a write there; nothing lifts that: read the file with cat, jq or git config, or write it with the edit tools so the gate sees the path"
+	// reasonGateWriteInterpreterRemoval is for code making a qualified
+	// removal or rename call that names a path which is or holds the gate's
+	// own files.
+	reasonGateWriteInterpreterRemoval = "gate-write: interpreter code makes a removal or rename call and names a path that is or holds the gate's own files; nothing lifts that: run the removal as its own Bash rm or mv, or check the directory with test -d or ls"
+	// reasonGateWriteTilde is for an edit tool's path whose ~ prefix the
+	// gate can't expand.
+	reasonGateWriteTilde = "gate-write: niwa can't expand this ~ prefix, so the path may name the gate's own files, and no role lifts that; write the path out in full, or, for ~/, set HOME in the session's launch environment"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
@@ -88,8 +122,29 @@ const (
 	// reasonGateWriteLiftable is that reason when no declared entry names
 	// the target: it names the key that would.
 	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
-	reasonDispatchHarness   = "niwa dispatch with a harness other than claude, which runs no gate"
-	reasonUnlistedScript    = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
+	// reasonGlobOver is for a write through a glob past the expansion bounds
+	// that no role lifts: anything but a removal, or a removal that starts
+	// somewhere protected, that could name a protected path, or whose read
+	// part shows one.
+	reasonGlobOver = "gate-write: a glob past the expansion bounds (1,000 matches or 10,000 directory entries read), so the gate can't see whether it reaches its own files, and no role lifts that; name the directories, or write the depth out"
+	// reasonGlobOverRemoval starts the reason of a removal through such a
+	// glob that a role's glob_writes entry could lift.
+	reasonGlobOverRemoval = "gate-write: a removal through a glob past the expansion bounds, so the gate can't see all it reaches"
+	// reasonGlobOverLiftable is that reason when no declared entry names the
+	// directory: it names the key that would.
+	reasonGlobOverLiftable = reasonGlobOverRemoval + "; a glob_writes entry naming the directory it starts in, in a base [authority.roles.<name>] glob_writes list, lifts it for a session holding that role"
+	// reasonParallelHome starts the reason of a write to GNU parallel's
+	// configuration under the hook's home that a role's ~/ entry could lift.
+	// reasonParallelConfig is the reason where nothing could.
+	reasonParallelHome = "gate-write: a write to GNU parallel's configuration under the home directory, which shapes every later parallel run for this user"
+	// reasonParallelLiftable is that reason when no declared entry names the
+	// target: it names the key that would.
+	reasonParallelLiftable = reasonParallelHome + "; a ~/ entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
+	// reasonParallelStopped follows reasonParallelHome and what stopped a
+	// role's lift of it. With the longest stop it must fit MaxReason.
+	reasonParallelStopped = " stops a role's lift; use the Write or Edit tool with the full path, or one Bash write as its own call"
+	reasonDispatchHarness = "niwa dispatch with a harness other than claude, which runs no gate"
+	reasonUnlistedScript  = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
 )
 
 // rewriteHints says what to write instead of an unresolved operation, by its
@@ -100,7 +155,9 @@ var rewriteHints = map[string]string{
 	shellops.ReasonDepth:             "run the inner command directly",
 	shellops.ReasonNonLiteralWord:    "write the command name literally",
 	shellops.ReasonGlobWord:          "write the command name without glob characters",
+	shellops.ReasonGlobDir:           "write the directory out, without glob characters",
 	shellops.ReasonRunTime:           "run the listed script by its path",
+	shellops.ReasonWrittenScript:     "the line writes this script, so its text isn't known; run the write and the script as separate commands",
 	shellops.ReasonNonLiteralText:    "pass the shell literal text, or run the command directly",
 	shellops.ReasonForeignShell:      "run the command in bash or zsh",
 	shellops.ReasonParseOption:       "drop the shell option change",
@@ -117,6 +174,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonRefspec:           "write the refspec literally",
 	shellops.ReasonDialect:           "use syntax bash and zsh both parse",
 	shellops.ReasonSedExec:           "drop sed's e command",
+	shellops.ReasonSedScriptFile:     "write the sed script on the line with -e, or list its file in [gate.scripts]",
 	shellops.ReasonFindPathsFromFile: "write the search path literally, not in a -files0-from file",
 	shellops.ReasonParallelOption:    "write parallel's options in full, with no PARALLEL variable or profile, or run the command without parallel",
 	shellops.ReasonTilde:             "niwa can't expand this ~ prefix; write the path out",
@@ -134,6 +192,7 @@ var rewriteHints = map[string]string{
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",
+	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME in the session's launch environment",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is
@@ -215,6 +274,27 @@ func undispatchedReason(k shellops.Kind, d Decision) string {
 func FixedReason(k shellops.Kind, d Decision) string {
 	return kindName(k) + " is mapped to " + string(d)
 }
+
+// findWordReason is for a find that counts as a write only because the gate
+// can't read one of its words (Operation.FindWord). It gives the word's
+// place and the kind of character that stops it being read, and not its
+// text, since the verdict log keeps reasons and never holds the command's.
+func findWordReason(op shellops.Operation) string {
+	word := "gate-write: word " + strconv.Itoa(op.FindWord) + " after find "
+	const path = ", and find searches a path that is or holds the gate's own files; "
+	if op.FindQuote {
+		holds := "is unquoted"
+		if name := globCharNames[op.FindChar]; name != "" {
+			holds = "holds an unquoted " + name
+		}
+		return word + holds + ", so the shell may expand it to -delete" + path + `quote or escape it (\( and \) around a group), or write it out`
+	}
+	return word + "holds a variable or a command's output, known only at run time, so it may be -delete" + path + "write it out (quoting doesn't lift this), or search a narrower directory"
+}
+
+// globCharNames says what a refusal calls each character that makes a word a
+// glob (Operation.FindChar).
+var globCharNames = map[byte]string{'(': "parenthesis", '{': "brace", '*': "*", '?': "?", '[': "[", '^': "^", '~': "~"}
 
 // commandReason names the matched rule. The rule text is a [gate.commands]
 // entry, never the command.

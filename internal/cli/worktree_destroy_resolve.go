@@ -432,16 +432,26 @@ func destroySessionWorktrees(cmd *cobra.Command, instanceDir string, m workspace
 			refused++
 			continue
 		}
-		state, destroyErr := worktree.DestroySession(cmd.Context(), instanceDir, st.SessionID, false, swept, swept)
+		prover, closeProver := newWorktreeBranchProver(cmd.Context(), instanceDir, st.Repo)
+		state, destroyErr := worktree.DestroySessionProving(cmd.Context(), instanceDir, st.SessionID, swept, swept, prover)
+		if destroyErr != nil || state.BranchWarning != "" {
+			prover.takeBack(cmd.ErrOrStderr())
+		}
+		// What a release let go, after takeBack, which forgets it for a
+		// branch that stayed. This form prints no document, so the line is
+		// the only place it says a release was used.
+		released := prover.releasedNow()
+		closeProver()
 		done()
 		if destroyErr != nil {
 			refused++
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: error: %s\n", stripControlChars(destroyErr.Error()))
 			continue
 		}
-		if state.BranchWarning != "" {
-			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", stripControlChars(state.BranchWarning))
+		for _, r := range released {
+			fmt.Fprintf(cmd.ErrOrStderr(), "session %s: %s\n", st.SessionID, releasedLine(r))
 		}
+		printBranchWarning(cmd.ErrOrStderr(), state.BranchWarning, branchHint(state, prover))
 		fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s (%s) at %s\n",
 			st.SessionID, stripControlChars(st.Repo), stripControlChars(st.WorktreePath))
 	}

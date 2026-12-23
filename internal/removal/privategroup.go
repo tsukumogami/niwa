@@ -34,6 +34,15 @@ const maxAccountFile = 1 << 20
 // Lower ids are system groups, which hold accounts a person didn't make.
 const firstUserGID = 1000
 
+// GroupIsPrivate reports whether gid is a group no account but the current
+// user's own can use, under groupIsPrivate's rule read from this host's
+// account files. Both checks of a group-writable directory under Claude
+// Code's jobs root use it: the vet before claude rm, and the presence read
+// that decides whether a session was deleted.
+func GroupIsPrivate(gid uint32) (bool, error) {
+	return systemAccountFiles.groupIsPrivate(uint32(os.Getuid()), gid)
+}
+
 // groupIsPrivate reports whether gid is a group no account but the person's
 // own can use, so a group-write bit on a directory of that group lets no
 // one else write. It is true only when all of these hold:

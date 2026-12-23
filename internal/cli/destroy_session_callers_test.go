@@ -20,9 +20,11 @@ import (
 )
 
 // destroyCallerSites are the calls, by file and enclosing function, with
-// how many times each calls DestroySession. Every non-forced caller asks the
-// removal rule first and passes the removal.SweptWorktree it returns as both
-// the git invoker and the remover; the two calls that skip the rule (a forced
+// how many times each calls DestroySession or DestroySessionProving. Every
+// non-forced caller asks the removal rule first, passes the
+// removal.SweptWorktree it returns as both the git invoker and the remover,
+// and proves the branch with DestroySessionProving: none deletes a branch by
+// `git branch -d`. The two calls that skip the rule (a forced
 // destroyOneWorktree, and teardownHookSession's answer for a record that can't
 // be read or is already terminal) keep worktree.StdGitInvoker and a remover
 // that discards a failed git worktree remove or knows a worktree is gone.
@@ -31,6 +33,16 @@ var destroyCallerSites = map[string]map[string]int{
 	"session_from_hook_cmd.go":    {"reconcileFailedHookCreate": 1, "teardownHookSession": 2},
 	"session_lifecycle_cmd.go":    {"destroyOneWorktree": 2},
 	"worktree_destroy_resolve.go": {"destroySessionWorktrees": 1},
+	"reap_worktrees.go":           {"sweepHookWorktreesIn": 1},
+}
+
+// provingCallers are the functions whose unforced destroy proves the branch.
+var provingCallers = map[string]bool{
+	"destroyOneWorktree":        true,
+	"destroySessionWorktrees":   true,
+	"reconcileFailedHookCreate": true,
+	"teardownHookSession":       true,
+	"sweepHookWorktreesIn":      true,
 }
 
 func isSelector(e ast.Expr, pkg, name string) bool {
@@ -110,6 +122,24 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 			name := fn.Name.Name
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
+				if ok && isSelector(call.Fun, "worktree", "DestroySessionProving") {
+					// Every unforced destroy: the swept call, with no force
+					// argument and a branch prover after the remover.
+					found[name]++
+					pos := fset.Position(call.Pos())
+					if !provingCallers[name] {
+						t.Errorf("%s: %s calls DestroySessionProving; it isn't a known destroy caller", pos, name)
+						return true
+					}
+					if len(call.Args) != 6 || !isIdent(call.Args[3], "swept") || !isIdent(call.Args[4], "swept") {
+						t.Errorf("%s: %s's DestroySessionProving call does not pass the swept worktree as git invoker and remover", pos, name)
+						return true
+					}
+					if name == "destroyOneWorktree" || name == "teardownHookSession" {
+						swept++
+					}
+					return true
+				}
 				if !ok || !isSelector(call.Fun, "worktree", "DestroySession") {
 					return true
 				}
@@ -119,25 +149,17 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 					t.Errorf("%s: %s calls DestroySession with %d arguments; want six, a remover after the git invoker", pos, name, len(call.Args))
 					return true
 				}
+				if isIdent(call.Args[4], "swept") && name != "destroyOneWorktree" {
+					// An unforced swept destroy deletes the branch only by
+					// `git branch -d`, which takes an upstream holding the
+					// tip as a merge.
+					t.Errorf("%s: %s calls DestroySession with the swept worktree; an unforced destroy proves the branch with DestroySessionProving", pos, name)
+					return true
+				}
 				switch name {
-				case "destroySessionWorktrees", "reconcileFailedHookCreate":
-					if !isIdent(call.Args[4], "swept") || !isIdent(call.Args[5], "swept") {
-						t.Errorf("%s: %s does not pass the swept worktree as git invoker and remover", pos, name)
-					}
-					if !isIdent(call.Args[3], "false") {
-						t.Errorf("%s: %s passes force %s; want false", pos, name, exprName(call.Args[3]))
-					}
+				case "destroySessionWorktrees", "reconcileFailedHookCreate", "sweepHookWorktreesIn":
+					t.Errorf("%s: %s calls DestroySession; its unforced destroy proves the branch with DestroySessionProving", pos, name)
 				case "teardownHookSession":
-					if isIdent(call.Args[4], "swept") {
-						swept++
-						if !isIdent(call.Args[5], "swept") {
-							t.Errorf("%s: teardownHookSession's swept call does not pass the swept worktree as its remover", pos)
-						}
-						if !isIdent(call.Args[3], "false") {
-							t.Errorf("%s: teardownHookSession's swept call passes force %s; want false", pos, exprName(call.Args[3]))
-						}
-						return true
-					}
 					forced++
 					checkOldContract(t, pos, name, call)
 				case "destroyOneWorktree":
@@ -292,8 +314,8 @@ var sweptCallers = []sweptCaller{
 	{
 		// The rollback always returns an error, the original cause with the
 		// outcome appended: a rollback that removed the worktree reads as the
-		// destroy functions' success line, and any other outcome is the
-		// error itself.
+		// destroy functions' success line, whether or not its branch stayed,
+		// and any other outcome is the error itself.
 		name: "reconcileFailedHookCreate",
 		run: func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (string, string, error) {
 			var stderr bytes.Buffer
@@ -301,7 +323,7 @@ var sweptCallers = []sweptCaller{
 			if err == nil || !errors.Is(err, errCallerCause) {
 				t.Fatalf("reconcileFailedHookCreate = %v; want the cause wrapped", err)
 			}
-			if strings.HasSuffix(err.Error(), "(the partially created worktree was rolled back)") {
+			if strings.Contains(err.Error(), "(the partially created worktree was rolled back") {
 				return "session: destroyed " + st.SessionID, stderr.String(), nil
 			}
 			return "", stderr.String(), err
