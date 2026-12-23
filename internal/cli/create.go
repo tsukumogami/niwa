@@ -216,7 +216,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	applier := newInteractiveApplier(gh)
 	configureDeveloperHome(applier)
 	// Rendered on every exit from here on, including the failure path where
-	// Create has already removed the instance directory.
+	// Create has already removed the instance directory it made.
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
 
 	// Reconcile before the config drives materialization (issue #227). Placed
@@ -329,6 +329,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	applier.ClaimedInstance = claimed
 	instancePath, err := applier.Create(cmd.Context(), cfg, configDir, workspaceRoot, instanceName)
 	if err != nil {
 		return err
