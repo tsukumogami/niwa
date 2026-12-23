@@ -2,39 +2,41 @@
 schema: design/v1
 status: Planned
 problem: |
-  The observer classes a stopped dispatched session from the listing, the
-  job record, the transcript tail and the daemon log, and records whether
-  acting work would bring it back, but it can't tell a usage limit's reset
-  time, a retryable failed request from one only a person can fix, or a
-  host restart from a crash, and nothing acts on its verdict. Bringing a
-  session back means choosing between retask's wake in place and resume's
-  relaunch, keeping the session's options and id, and sharing the
-  dialog-unstick work's gate, limits and record.
+  The observer classes a stopped dispatched session and records whether
+  acting work would bring it back, and nothing acts on that. The pieces a
+  bring-back needs have since landed beside it: an act path that clears
+  dialogs through retask's core, a per-host arm marker, a stop note that
+  names who stopped a session, an over mark, an instance lock that
+  serialises resume, retask and the wake pass, a wake pass with a count of
+  its own, and a resume that follows a session whose id or transcript
+  folder changed. What's missing is the cause of each stop and stall read
+  from structured fields, a decision per session, a second act that goes
+  through those same paths, and a way to start the observer at login.
 decision: |
-  Widen the observer's structured readers to keep the transcript's error
-  kind and reset time, the job record's queued count and the host's boot
-  time, and give `niwa stop`'s note a `by` field. A pure cause function
-  turns those and the observer's per-session store into one cause word,
-  checking a deliberate `niwa stop` before anything else, and a pure
-  decision function runs the ordered table, recording on every host and
-  build. On a host the shared marker arms, the dialog work's actor calls
-  `Config.BringBack`, which wakes the session in place through retask's
-  core or, when its entry is gone, relaunches it through a resume core
-  extracted from `niwa resume`, always with the recorded options. State
-  rides the dialog work's store under a per-session lock, start-at-login
-  is a user service or launch agent written by `niwa observe at-login`,
-  and recorded stops are captured from the observer's own record and
-  replayed through the production code.
+  Take each session's class from the observer's record, including the
+  stall classes and the restart-death class separate work adds, and add
+  three small structured readings: the usage-limit line's reset time and
+  limit type, the failed request's error kind, and the job record's queued
+  count. A pure cause function turns the class, those readings, the stop
+  note as main writes it and the over mark as the wake pass reads it into
+  one cause word, and a pure decision function runs the ordered table on
+  every host. On a host whose arm marker covers bring-backs, the pass
+  calls `Config.BringBack`, which goes through retask's core with the
+  `observe` caller, or through a resume core extracted from `niwa resume`
+  when the job entry is gone. Acts serialise on the instance lock, count
+  on the observer's own counters, and yield to the wake pass. A holder
+  read supplied by a separate design gates every act, and start-at-login
+  is a second job kind in `internal/watch/scheduler`.
 rationale: |
-  Each reader already exists and stays structured, so no text is read and
-  an unreadable value simply leaves the session alone. Letting retask
-  refuse before resume runs keeps one owner for the "is the entry still
-  listed" question and rules out copies. Sharing the dialog work's store,
-  actor, gate and decision line keeps one switch and one count for both
-  features. Writing login items as files avoids exec and works headless.
-  Capturing from `Sources` gives fixtures that hold no text by
-  construction. The cost is a dependency on the dialog work and on the
-  unit-lifecycle over mark before any host can act.
+  Everything a bring-back touches already has one owner on main, so the
+  design adds readers and callers and no second copy of anything: no new
+  lock, no new counter store, no second installer, no second launcher.
+  Reading the stop note and the over mark with the functions the wake
+  pass uses means the two programs can't disagree about one session.
+  Keeping cause and decision pure lets recorded stops replay through
+  production code, which is the only way to test a usage limit. The cost
+  is three outside dependencies before any host brings a session back:
+  the stall classes, the holder read, and a person arming again.
 upstream: docs/prds/PRD-session-resume-stopped.md
 decision_provenance: inline-resolved
 ---
@@ -47,763 +49,679 @@ Planned
 
 ## Context and Problem Statement
 
-The observer (`niwa observe run`, package `internal/observe`) runs a pass
-every 120 seconds over the sessions that hold a marker in
-`~/.niwa/observer/watched/`. For a session with no live process,
-`stopped()` in `internal/observe/classify.go` reads, in a fixed order, the
-listing row, removal's liveness verdict, the daemon log's last `bg` event
-for the job, the transcript tail's turn end, and the row's `state`, and
-returns one of the stopped classes: usage limit (`rate-limit-line`),
-failed request (`request-error-line`), process died (`settled-crashed`,
-`pid-gone`), retired by the runner (`retired-then-done`), stopped on
-purpose (`stopped-killed`), or can't tell. Three of those carry
-`would: bring-back`, and nothing acts on any of them.
+The observer (`niwa observe run`, `internal/observe`) makes a pass every
+120 seconds over the dispatched sessions it holds markers for. It classes
+each one, writes a session line when the class changes, and for three
+stopped classes records `would: bring-back`. The PRD asks for the next
+step: decide per session, by cause, whether and when to bring it back,
+and on an armed host do it.
 
-The PRD asks the observer to decide, for each stopped dispatched session on
-every pass, whether to bring it back and when, through a fixed ordered
-table, and to bring it back only as the same session with the options it
-was dispatched with. Several pieces of that are missing today:
+Since this design was first written, most of what it planned to build or
+wait for has landed on main in another shape. The design is therefore
+written against these, and repeats none of them:
 
-- **Cause evidence.** The transcript reader decodes only `type`,
-  `isSidechain`, `isApiErrorMessage`, `error` and `message.stop_reason`,
-  and folds `server_error`, `invalid_request` and `authentication_failed`
-  into one request-error value. The PRD needs those told apart: only a
-  server or connection error is retried with a 5, 15, then 45 minute
-  backoff; an authentication failure, a refused or rejected request, or an
-  unknown error kind is `needs-person` and never brought back. It needs a
-  usage limit's reset time, which the runner writes as a structured epoch
-  value beside the error and which nothing reads today; the session comes
-  back 2 minutes after it, and only when it lies after first seen and no
-  more than 8 days out. It needs a host restart told from a crash: a stop
-  whose boot time is later than the last pass that saw the session
-  live, with that pass's class deciding the cause. And it needs a session
-  retired while standing on a dialog kept as waiting on a person, though the classifier sets the dialog flag only
-  for live rows.
-- **Who acts and how.** Two existing paths bring a session back, and each
-  refuses the other's case. A session whose job entry the runner still
-  lists is `niwa retask`'s: its core wakes a `stoppedWithEntry` worker in
-  place with a flagless `claude --bg --resume <id> -- <task>`, and the
-  runner re-applies the options it saved for the job. A session whose
-  entry or instance is gone is `niwa resume`'s, which relaunches with the
-  launch record's flags and may move the session to a new id. Retask
-  accepts only the CLI and `niwa watch` callers today; the dialog-unstick
-  design adds an `observe` caller. Resume has no in-process caller, and
-  when it re-keys a session the observer's marker keeps the old id.
-- **Shared gate, limits and record.** The dialog-unstick work defines the
-  per-host arm marker, the record-only path (`Config.Unstick` nil), the
-  `decision` line kind, the per-session and host stores, and the 3
-  attempts, 6 delivered wakes a day and 12 acts an hour limits. The PRD
-  requires this feature to use the same switch, line kind and limits, with
-  the daily and host limits counting both features' wakes.
-- **Facts the unit-lifecycle work will own.** The over mark and the
-  handoff record don't exist yet. Until they do, the over fact is
-  unreadable, which blocks every act (`over-unreadable`), and a stop on
-  purpose with no `niwa stop` record is `cause-unknown`.
-- **Start at login.** niwa installs nothing that runs at login today, and
-  the session-watcher PRD said so on purpose. The PRD adds an opt-in
-  `[global] start_observer_at_login` setting, off by default, that installs
-  a per-user login item; with it off, every niwa command's existing
-  restart check starts the observer after a reboot.
-- **Acceptance without live causes.** A usage limit, a failed request, a
-  full context and a host restart can't be produced on demand, so the PRD
-  asks for recorded stops: captured structured inputs, with message text
-  removed, replayed through the same classification and decision code at a
-  clock the replay sets, never counted toward a host's accuracy record.
+- **The act path.** The dialog work is on main. The pass calls
+  `Config.Unstick`, which the CLI wires to retask's core with the caller
+  kind `observe`. Its per-session state is `UnstickState` in
+  `~/.niwa/observer/unstick/<session>.json`, its host counts are in
+  `unstick/host.json`, both written by atomic rename, and the pass is
+  their only writer under the observer's lifetime lock. Its limits are 3
+  attempts, 6 wakes a session in 24 hours, 12 acts a host in an hour, and
+  a 30-minute person window.
+- **The arm marker.** `niwa observe arm` writes `~/.niwa/observer/armed`
+  after the accuracy check passes; the daily re-check removes it.
+- **The stop note.** `niwa.stop-note/v1` under the instance root's
+  `.niwa-launch/stop-notes/`. Its `by` is `niwa stop` or the retask
+  caller kind (`cli`, `watch`, `observe`, `authority-change`, `wake`,
+  `review-followup`). `StoppedOnPurpose()` is true only for `niwa stop`.
+  A note with no `by`, from an older niwa, is not a person's stop. The
+  wake pass also requires the note to be newer than the transcript's last
+  turn. A delivered retask removes the note. The observer doesn't read
+  the note today.
+- **The over mark.** `<instance>/.niwa/retired.json`, written by
+  removal's over seam when the workspace's `[session.over]` command says
+  the unit is over, or by `niwa retire`. `removal.ReadMark` returns none,
+  valid or voided, and counts a mark only when niwa's ledger vouches for
+  it. The wake pass's `unit-over` hold is that read.
+- **The instance lock.** `~/.niwa/locks/i-<hash>.lock`, taken with one
+  non-blocking try by `niwa resume`, retask's core for every caller kind,
+  `niwa stop`, `niwa retire`, reap and the wake pass's settles. A held
+  lock gives the `concurrency` refusal.
+- **The wake pass.** `niwa wake run` wakes a session whose koto wait has
+  a met item. It has its own switch, its own record under
+  `~/.niwa/wake/sessions/`, and its own limit of 10 wakes, reset only by
+  a person's turn. It shares no counter with the observer.
+- **Resume and retask.** A session can run under an id other than the
+  one niwa recorded (`resumedRunningID` reads the runner's job record),
+  and its transcript's folder can move (`sessiontranscript.Find`).
+  Refusals now include `transcript-dir-gone`, `hooks-missing` and
+  `dir-not-trusted`. `niwa resume` is still one cobra function with no
+  core a second caller could use, and when policy forces a stricter
+  permission mode it downgrades and rewrites the launch record.
+- **The scheduler.** `internal/watch/scheduler` installs, inspects and
+  removes an OS timer (a systemd user service and timer, a launch agent,
+  or a marked crontab block) for `niwa watch --once --scheduled`. Its
+  `Spec` has no field for another command.
+- **The restart check.** Every niwa command starts a missing observer
+  (`restartWatcher`, `ensureWatcher`). Nothing runs at login.
 
-The observer's import guard forbids `internal/observe` from importing
-`internal/cli`, `internal/workspace` or `internal/watch`, and its runner may
-exec only the listing and `claude --version`. Every act therefore has to
-reach retask and resume through a function the CLI layer puts in
-`observe.Config`, the way the dialog-unstick design's `Config.Unstick`
-does.
+Three things are not on main and are not this design's to build. Each is
+a named dependency:
+
+- **The stall classes and the restart-death class.** A session whose
+  process is alive and idle after a usage-limit error or a failed request
+  is recorded today as a turn that ended normally, because the pass reads
+  how the last turn ended only for a session with no live process.
+  Separate work changes the classing, recording only. This design needs
+  from it two classes for a live idle session, one for a last turn that is
+  the runner's usage-limit error and one for a last turn that is a failed
+  request, each counted as a stop by `niwa observe summary`, and a class
+  for a session that died at a host restart. It reads them by the names
+  that work gives them.
+- **The handoff record.** Nothing in niwa writes a record that a stop was
+  a handover to a successor.
+- **The holder read.** niwa has no general way to tell that another
+  program holds a session. The wake pass checks for an attached terminal,
+  and the observer checks who owns a permission prompt; neither answers
+  the question for an app or another viewer.
+
+What stays to be designed here: where each cause's evidence comes from;
+how a bring-back is delivered and with which options; what serialises it
+against the commands a person runs; which counters it uses and who owns a
+session the wake pass could also wake; what arming covers; how the
+observer keeps watching a session whose id changed; how start-at-login is
+installed; and what a recorded stop is.
+
+One case is deliberately not designed. A session left idle because
+`niwa dispatch` refused it a worker under the free-disk launch floor
+(niwa#963) is out: the refused dispatch created no session, and the one
+sitting idle is the caller, whose turn ended normally. Admission gates
+new launches only, and a bring-back isn't one.
 
 ## Decision Drivers
 
-- **Never act on a guess.** An unreadable fact, unreadable cause evidence,
-  or a cause the observer can't establish gives `cant-tell` and no act
-  (PRD R2, R12). The design must make "unreadable" a value every reader
-  returns, not a zero value that reads as "not held" or "not over".
-- **Same session, same options, no copy.** A bring-back continues the
-  session through retask's wake in place or resume's relaunch, never
-  `--fork-session`, and never with an option that differs from the launch
-  record (PRD R13). A drift or a copy is a `cant-tell` outcome, not a
-  retry.
-- **One gate, one record, shared limits with the dialog work.** The
-  switch, the `decision` line kind, the act queue and the daily and host
-  counters must be the same objects the dialog-unstick design builds, so
-  that "6 wakes a day" and "12 acts an hour" hold across both features
-  (PRD R5 orders 7 and 8, R18, R21).
-- **Record-only before acting.** Every commit before the acting step
-  leaves a build that records and can't wake or resume anything (PRD R19).
-- **Restart-safe waits.** Backoffs, reset waits, attempt counts and the
-  last recorded decision survive the observer's own restarts, and a
-  restart can only lengthen a wait (PRD R3).
-- **No text read or written.** Causes come from structured fields only; no
-  line carries message text, error text or model-written text (PRD R6,
-  R23).
-- **Observer boundaries hold.** No new import of `internal/cli` from
-  `internal/observe`, no new exec in the observer, and a pass cost of at
-  most 50 ms for 50 sessions with nothing to act on (PRD R30).
-- **Testable without real limits or reboots.** The fake runner, a test
-  boot time and recorded stops cover every cause, and the replay path is
-  the production path, not a copy of it (PRD R26).
-- **Low cost to reach the dialog work's state.** The dialog-unstick work
-  isn't merged yet. This design should extend its objects where they
-  exist and name the minimum it needs from them where they don't, so the
-  two can land in either order.
+- **One owner for each thing.** Retask's core owns waking a listed
+  session, resume owns relaunching one, the instance lock owns
+  serialising, the scheduler owns OS timers, the classing owns classes.
+  A second copy of any of these drifts.
+- **Structured fields only.** No message text, error text or model text
+  is read or recorded. An unreadable value leaves the session alone.
+- **Agreement with the wake pass.** Two programs that can both wake a
+  session must read the stop note and the over mark the same way and
+  never both act.
+- **Record-only is the default.** A host that isn't armed for
+  bring-backs, and a build with no act path wired, must still record
+  every decision, since that record is what a person reviews before
+  arming.
+- **Testable without the cause.** A usage limit can't be produced on
+  demand, so cause and decision must run on captured inputs through the
+  production code.
+- **A failure leaves the session no worse.** No copy, no changed
+  options, no approved call.
+- **Public repository.** Nothing host-specific is written here.
 
 ## Considered Options
 
 ### Decision 1: Where each cause's evidence comes from
 
-Resolved inline.
+Resolved inline. The cause of a stop or stall has to come from somewhere the observer can
+read without parsing text. The question is how much of that this design
+builds and how much it takes from the record.
 
-The table needs to tell apart causes the observer's classes lump together
-or don't see: a retryable failed request from one only a person can fix, a
-usage limit with a reset time from one without, a host restart from a
-crash, a retirement while on a dialog from an idle one, a deliberate stop
-from a handover or a kill nobody recorded, and an idle-retired session
-with work waiting from one without. The PRD allows only structured fields:
-no message text, error text or model-written text.
+**Chosen: classes from the record, plus three structured readings.** The
+class is the observer's, including the stall and restart-death classes
+from the separate classing work. On top of it the pass reads:
 
-Key assumptions:
+- From the transcript's last main-chain line, when the class is a
+  usage-limit class: `apiErrorParams.rate_limit_info.resetsAt` and
+  `quotaLimits.resetsAt`, both whole numbers of seconds since the epoch,
+  the line's `timestamp`, and `rateLimitType`. The transcript reader
+  (`internal/observe/sources/transcript.go`) already decodes the last 64
+  KiB into a struct with `error` and `message.stop_reason`; it gains
+  these four fields. The reset time is the later of the two when both are
+  present, either one alone otherwise. It is readable only when it is
+  later than the line's `timestamp` and no more than 8 days after it.
+  `rateLimitType` changes nothing about whether or when the session comes
+  back. It is mapped to a closed word (`five_hour`, `seven_day`, `other`)
+  and carried on the decision line. A missing or unknown value maps to
+  `other` and doesn't affect the reset time.
+- From the same line, when the class is a failed-request class: the
+  `error` kind. `server_error` and `connection_failed` are retryable.
+  `authentication_failed`, `invalid_request`, `unknown`, any other value,
+  and a line whose `message.stop_reason` is `refusal` need a person. A
+  line whose kind can't be decoded gives `cause-unknown`.
+- From the runner's job record for the session: the queued count, for
+  the idle-retired cause.
 
-- The runner keeps writing a usage limit's reset time as a numeric epoch
-  value on the error line of the transcript.
-- The runner's job record counts work it holds for a retired job in
-  `inFlight.queued`. No recorded host has yet shown it above 0.
+Three more facts come from readers main already has, called from the CLI
+layer and handed to the pass as plain values: the stop note
+(`workspace`'s reader and `StoppedOnPurpose()`), the over mark
+(`removal.ReadMark`), and the wake pass's record for the session
+(`internal/wake`).
 
-#### Chosen: Extend the observer's existing structured readers
+A host restart is taken from the restart-death class. On a niwa where
+the classing work hasn't landed, the pass has no such class and the stop
+takes the cause its class gives. The PRD's boot-time rule is that work's
+to implement; this design doesn't add a second boot-time reader beside
+it.
 
-Each cause comes from a reader the observer already has, widened to keep
-one more structured value, or from state the observer keeps itself:
+*Alternative: build the stall classing here.* Rejected: it is being
+changed in its own pull request, recording only, and two changes to
+`classify.go`'s idle branch would conflict. This design names the classes
+it needs.
 
-- **Error kind.** `sources.ReadTurnEnd` keeps the transcript error line's
-  `error` value as a closed word: `rate_limit`, `server_error`,
-  `authentication_failed`, `invalid_request`, or `other`. An
-  `apiError` of `usage_limit_reached` also reads as `rate_limit`. Today
-  three of these fold into one request-error value; the class stays the
-  same, and the word rides beside it.
-- **Reset time.** On the same error line the reader decodes only the
-  numeric `resetsAt` under `apiErrorParams.rate_limit_info` and under
-  `quotaLimits`. When both are present it takes the later one. A missing
-  or non-numeric value is unreadable.
-- **Host restart.** The host's boot time, read without exec: the `btime`
-  line of `/proc/stat` on Linux, `kern.boottime` through
-  `golang.org/x/sys/unix` (already a dependency) on macOS. The observer's
-  per-session store keeps the session's last live class and the time it
-  was first seen in it.
-- **Retired on a dialog, idle at a restart.** The same stored last live
-  class says whether the session stood on a dialog or had ended its turn
-  before it stopped.
-- **Deliberate stop.** `niwa stop` already writes a stop note
-  (`niwa.stop-note/v1`), but so does retask before its own stop, so the
-  note alone means only "niwa stopped it at some point". The note gains a
-  `by` field, `stop` or `retask`. A note by `stop` written at or after
-  the session's last live class's start time marks the stop deliberate,
-  whatever class the stop has, and is checked before every other cause.
-  A note written before the field existed has no `by` and reads as `stop`,
-  so an old note never lets a session come back.
-- **Handover.** Read through an interface the unit-lifecycle work fills.
-  Until it does, the answer is "no handoff record", never "unreadable".
-- **Queued work.** The job record's `inFlight.queued`, which the observer
-  already reads job records for live rows to get; it now reads it for an
-  idle-retired row too.
+*Alternative: read the reset time from first seen plus a fixed wait.*
+Rejected: the five-hour and seven-day limits differ by a factor of 30,
+and the line already states the time.
 
-#### Alternatives Considered
+*Alternative: read one reset field.* Rejected: some lines carry only the
+one under the quota limits.
 
-**Corroborate a restart with the daemon log's adopt line.** The daemon
-writes `bg adopt: adopted=N respawned=N dead=N` after it restarts, and
-`dead` above 0 follows a reboot. It would need a second parser for a
-signal the boot time already decides, and the line also appears after a
-runner upgrade. Kept as a possible later check, not part of the rule.
+### Decision 2: How a bring-back is delivered
 
-**Read the job's detail text.** The runner writes a free-text detail that
-sometimes names a context limit. The PRD forbids reading text a model
-wrote, and its wording isn't stable.
+Resolved inline. **Chosen: `Config.BringBack` beside `Config.Unstick`, through retask's
+core and an extracted resume core.** The pass calls one function with the
+session and its cause. The CLI wires it to:
 
-**Treat any stop note as deliberate.** Retask writes a stop note before it
-stops a live worker, so a session retask woke and that later crashed
-would read as stopped on purpose and never come back.
+- retask's core with the caller kind `observe`, for a session whose job
+  entry the runner still lists. For a stalled session (retask's live idle
+  worker) the core stops it, lets it settle and wakes it. For a stopped
+  one it wakes it as it is. The core already refuses on drifted options,
+  a tightened policy, a moved or missing transcript folder and a held
+  lock, already removes a copy, and already writes its stop note with
+  `by: observe`.
+- a resume core, extracted from `runResume`, for a session whose job
+  entry is gone and whose instance is still there. The extraction is a
+  refactor with no change to what `niwa resume` does. The core takes two
+  options the observer sets and the command doesn't: never restore a
+  removed instance (refuse with `instance-gone`), and refuse with
+  `policy-tightened` where the command would downgrade the permission
+  mode and rewrite the launch record. It takes the instance lock as the
+  command does and enters the turn in the ledger as niwa's.
 
-### Decision 2: How the observer brings a session back
+When does each happen? A stalled session is woken at the time its cause
+gives, the same as a stopped one: a usage limit at the reset time plus 2
+minutes, a retryable failed request at 5, 15 and 45 minutes. It is
+stopped only at that moment, as part of the wake, and never earlier.
 
-Resolved inline.
+The message is fixed text with the cause word filled in. Neither path
+calls admission, as the hand-run commands don't.
 
-Retask and resume each own one case and refuse the other's: a session whose
-job entry the runner still lists is woken in place by retask's core, and
-resume refuses it because a resume would start a copy; a session whose
-entry or instance is gone is resume's, and retask refuses it with
-`job-entry-gone` or `instance-gone`. The observer package can't import the
-CLI and can't exec anything but the listing and `claude --version`.
+*Alternative: run `niwa retask` and `niwa resume` as child processes.*
+Rejected: the dialog work already calls the core in process, and a child
+process loses the typed outcome.
 
-Key assumptions:
+*Alternative: let the observer's resume restore a removed instance.*
+Rejected: the PRD keeps removal's verdict; a removed instance reads as
+gone.
 
-- The dialog-unstick work's `observe` retask caller, which accepts a
-  `stoppedWithEntry` worker, and its `PreDeliver` hook land first.
+*Alternative: always stop and relaunch.* Rejected: a wake in place keeps
+the job entry and is the path a person would use.
 
-#### Chosen: One `Config.BringBack` that tries retask's core and falls back to an extracted resume core
+### Decision 3: What serialises an act, and where state lives
 
-The CLI layer fills `observe.Config.BringBack`. It runs retask's core with
-the `observe` caller and the fixed message. On a retask refusal of
-`job-entry-gone` or `instance-gone`, and only then, it runs `resumeCore`,
-extracted from `runResume`, with an `observe` caller that:
+Resolved inline. The earlier version of this design added a lock file per session and one
+for the host file, on the expectation that a second program would write
+the observer's store. That expectation rested on a change that isn't on
+main. The decision is made again against what main has.
 
-- refuses with `policy-tightened` where a hand-run resume would downgrade
-  to the stricter permission mode a policy now forces, so the session
-  never comes back with options that differ from its launch record;
-- passes the fixed message as the prompt and appends ledger kind
-  `observe` instead of `resume`;
-- refuses a held session with `held-for-person`, as retask does.
+**Chosen: the instance lock and nothing new; the pass stays the store's
+only writer.** Both delivery paths take the instance lock with one
+non-blocking try. That is the same lock `niwa resume`, `niwa retask`,
+`niwa stop`, `niwa retire`, reap and the wake pass take, so an observer
+act and any of those on one instance can't overlap. A held lock gives
+`concurrency`: nothing was stopped or woken, no attempt is counted, the
+30-minute wait doesn't start, and the next pass decides again. A person's
+command that meets the observer's act is refused the same way and can be
+run again.
 
-Every resume, by hand or from the observer, that moves a session to a new
-id now also moves the observer's marker and its store entry to the new id,
-next to the session-state and hold moves resume already makes. That closes
-a gap that exists today: a hand-run resume leaves the marker on the old id.
+Bring-back state goes in the store the dialog work has:
+`UnstickState` gains the cause, the per-cause attempt counts, the times of
+undelivered tries, the reset time read, and the last decision and reason.
+`Wakes` and `InFlight` are used as they are, which is what makes the
+daily limit and the one-act-per-session rule shared with the dialog work.
+`host.json` is used as it is. Acts run off the pass loop as the dialog
+work's do; the act reports its outcome to the pass, and the pass writes
+it. `InFlight` is written before the act starts, so a restart mid-act is
+found at the next start and recorded as `outcome-lost` or decided again.
 
-#### Alternatives Considered
+*Alternative: per-session lock files and a host-file lock.* Rejected:
+there is no second writer on main to guard against. If one is added, that
+change brings the lock it needs.
 
-**The observer picks the path from the listing row.** It already has the
-row. But that copies retask's worker classification and can disagree with
-it under a race; letting retask refuse keeps one owner for the decision.
+*Alternative: a separate store for bring-backs.* Rejected: the wake
+window and the in-flight mark are shared limits, and two files for one
+count can disagree.
 
-**Exec `niwa resume` as a child process.** The observer's exec guard
-forbids it, and a child's exit code loses the typed state word the record
-needs.
+*Alternative: wait for the instance lock.* Rejected: every other taker
+uses one try, and a pass that waits stops recording.
 
-**Always resume.** Resume refuses a listed entry because a resume would
-start a copy, and the PRD forbids copies.
+### Decision 4: Which counter a bring-back uses, and who owns a shared session
 
-### Decision 3: Where state lives and how it's shared with the dialog work
+Resolved inline. **Chosen: the observer's counters only; the wake pass owns a session it
+has a wake waiting for.** A bring-back counts toward the observer's 3
+attempts for the cause, its 6 wakes a session in 24 hours and its 12 acts
+a host in an hour. The wake pass's own wakes are counted in the wake
+pass's record against its limit of 10. They do not count against the
+observer's limits, and a bring-back doesn't count against the wake
+pass's.
 
-Resolved inline.
+For ownership, the pass reads the wake pass's record for the session. An
+unsettled wake there (held, claimed, or sent and unconfirmed) means the
+wake pass owns the session: the decision is `leave` `wake-owned`, with
+the wake pass's switch on or off. A record that fails its read counts as
+unsettled. The observer never writes that record. Both programs take the
+instance lock, so even a race between the read and an act can't put two
+wakes into one session at once, and the retask core's own checks refuse
+the second.
 
-The daily limit counts a session's delivered wakes from both features, and
-the host limit counts both features' acts. The dialog-unstick design keeps
-`wakes` in `~/.niwa/observer/unstick/<session>.json` and `acts` in
-`~/.niwa/observer/unstick/host.json`, each written with an atomic rename,
-and runs one actor goroutine with one queue slot per session. The
-due-question-wake work (niwa#822) adds a second writer: its scheduled due
-pass appends to the same `acts` list from outside the observer, so no
-file here can assume the pass is its only writer.
+In practice the two rarely meet. The wake pass wakes sessions that ended
+a turn to wait for something; the observer brings back sessions whose
+turn was cut off. The overlap is an idle-retired session with a wait, and
+that is the wake pass's.
 
-Key assumptions:
+*Alternative: one shared count.* Rejected: the reasons differ, and a
+session that waits often would use up the budget meant for crashes. It
+would also make the observer a writer of the wake pass's record or the
+reverse.
 
-- Readers of the dialog work's files ignore fields they don't know, so the
-  schemas stay at v1 with fields added.
+*Alternative: the observer owns anything stopped.* Rejected: the wake
+pass's wake carries what the session was waiting for; the observer's
+message doesn't.
 
-#### Chosen: Extend the dialog work's files with a stop block; reuse its actor, arm marker and decision line
+### Decision 5: What arming covers
 
-The per-session file gains a `stop` object: `cause`, `first_seen`,
-`passes_seen`, `reset_at`, `attempts` (a count per cause word),
-`last_attempt`, `last_decision`, `last_reason`, `in_flight`, and
-`last_live` (`class`, `since`, `seen`). `host.json` gains `boot_time`.
-Wakes this feature delivers are appended to the same `wakes` list, and
-acts it begins to the same `acts` list, so both limits count both features
-without a second reader. The actor, its one-act-per-session rule, the arm
-marker and the `decision` line kind are used unchanged.
+Resolved inline. **Chosen: one marker that records what it arms.** `Armed` gains a list
+of the acts the person armed, written by `niwa observe arm` as dialogs
+and bring-backs on a niwa that has the bring-back path. A marker with no
+such list, from an earlier niwa, arms dialogs only. `niwa observe arm`
+prints both things it arms. The daily re-check and `niwa observe disarm`
+are unchanged and remove the one marker. The pass asks the marker whether
+it covers bring-backs at decision time and again in `BringBack`'s
+pre-act check.
 
-Every write to a session's file runs under a per-session lock,
-`unstick/<session>.lock` (an advisory `flock`), and every write to
-`host.json` runs under `unstick/host.lock`. Both locks are taken by
-callers in the CLI and the observer, never inside the retask core or
-`resumeCore`: the due-question-wake work's `observerDueWake` already
-holds the session lock around its core call, and a second `flock` on a
-new descriptor inside the core would block on that hold. The holders
-are:
+*Alternative: let an existing marker cover bring-backs.* Rejected: the
+person agreed to dialogs being cleared, not to sessions being restarted.
 
-- **The observer pass** takes each session's lock once per pass with a
-  try-lock, and reuses that one hold for every write it makes to the
-  session's state that pass (the drained outcome, the stop block,
-  `startAct`'s `in_flight` write, the finished-marker drop), never a
-  second descriptor or a lock per write. A session whose lock is held,
-  by a hand-run command or by a due act's retask run, is skipped for the
-  pass rather than waited on: the pass decides nothing for it, writes no
-  stop line and no stop-block update, and puts a drained outcome back
-  for the next pass, so its stop-block updates carry over to the first
-  pass that holds the lock. The one line the skip writes, `leave` with
-  `act-pending`, comes with the lock helper and is shared with the
-  due-question-wake work, not a second stop line. `startAct` takes
-  `host.lock` under the session's hold (session lock, then host lock,
-  the one order everywhere) and releases both before it enqueues the
-  act.
-- **The actor's `BringBack`** (in `internal/cli`) takes the session lock
-  with a try-lock before calling the retask core or `resumeCore`, and
-  holds it for the whole call. A lock taken in between, by a hand-run
-  command, ends the act with `leave` `act-pending`: nothing is woken and
-  no attempt is counted.
-- **A hand-run `niwa resume` or `niwa retask`** takes the session lock in
-  its CLI command, blocking, and holds it for its whole run, so it waits
-  out an observer act or a due act on the same session rather than
-  interleaving with it.
-- **Start-up recovery** takes each session's lock with the same try-lock
-  and leaves a held session's `in_flight` entry for the first pass that
-  holds the lock.
+*Alternative: a second marker file.* Rejected: two markers can disagree,
+and the re-check would have to remove both.
 
-Every `host.json` write, `boot_time` included, re-reads the file and
-writes it under `unstick/host.lock`, so the observer can't overwrite an
-`acts` entry the scheduled due pass appended between its read and its
-rename.
+### Decision 6: Sessions another program holds
 
-So a move never lands between a pass's read and its rename, two resumes
-of one gone entry can't both start a session, and the observer never
-stalls a pass waiting on another act.
+Resolved inline. The rule is the PRD's: nothing niwa does on its own starts or stops a
+session another program holds.
 
-This bring-back's own act in flight (`stop.in_flight`, set by
-`startAct` and cleared by the drain or by start-up recovery) counts as
-"another act in flight" for the due-question-wake work's `act-pending`
-check; that needs nothing beyond keeping `in_flight` set for as long as
-the act runs.
+**Chosen: a `Config.Holder` function the pass calls last, which a
+separate design supplies.** It returns one of three answers for a
+session: not held, held, or unreadable. With no function wired, the
+answer is unreadable. The decision function checks it after every other
+row, so the record shows the cause and the wait for every session, and
+shows `holder-unreadable` only where the holder read is all that stands
+in the way. `BringBack` asks again before its first change to the
+session, and for a stalled session again between its stop and its wake.
 
-The lock helper lives in `internal/observe`, exported for the
-`internal/cli` callers, and takes `unstick/<session>.lock` and
-`unstick/host.lock`. Whichever of this build and niwa#822's lock issue
-lands first adds it, with this path and these semantics (a try-lock for
-the observer, one hold per session per pass), along with
-`unstick/host.lock`, the observer's skip and its `act-pending` reason
-row; the other uses what landed and adds no second copy.
+How the answer is produced is not designed here. It is a dependency, and
+until it lands no host brings a session back.
 
-#### Alternatives Considered
+*Alternative: use the wake pass's attached-terminal check meanwhile.*
+Rejected: it answers for a terminal only, and treats "can't tell" in a
+way fitted to the wake pass.
 
-**A separate `resume/<session>.json`.** Two files would hold one counter,
-and the pass would have to read both and keep them in step.
+### Decision 7: Watching a session whose id changed
 
-**A second arm marker.** The PRD requires one switch for both features.
+Resolved inline. Markers are keyed by the id at dispatch. After a resume niwa can re-key
+its records to a new id, and the runner can continue a session under a
+new id while niwa's records keep the first. The acting path already
+follows both. The watching path doesn't.
 
-### Decision 4: How start-at-login is installed
+**Chosen: a `Config.CurrentID` function the pass calls for each marker.**
+The CLI wires it to the launch record for the marker's dispatch id (which
+names the id niwa's records moved to) and to `resumedRunningID` (which
+names the id the runner continued under). When the answer differs from
+the marker's session id, the pass rewrites the marker with the new id,
+keeping its dispatch id and dispatch time, renames the store entry, and
+writes the next line under the new id with the old one in a
+`previous_session` field. A lookup that fails leaves the marker as it is.
 
-Resolved inline.
+*Alternative: key everything by dispatch id.* Rejected: every existing
+line, alert and store entry is keyed by session id.
 
-The PRD's setting is `[global] start_observer_at_login`, off by default.
-Turning it on installs a per-user login item that starts the observer;
-turning it off removes it.
+### Decision 8: How start-at-login is installed
 
-Key assumptions:
+Resolved inline. **Chosen: a second job kind in `internal/watch/scheduler`.** `Spec`
+gains a job field with two values. The watch job is what exists. The
+observer job is a oneshot with no interval: a systemd user service
+enabled for the default target, a launch agent with `RunAtLoad`, or an
+`@reboot` line in the scheduler's marked crontab block. Its command is
+`niwa observe ensure`, a new subcommand that runs the restart check every
+niwa command already runs and exits. The observer job is keyed by host,
+with no workspace key, and its install record is
+`~/.niwa/observer/at-login.json`. The scheduler's drivers, its unit
+naming, its proof step and its removal are reused; `niwa watch schedule
+status` lists watch jobs only.
 
-- A user systemd instance starts at login on the Linux hosts in scope.
-  Where none runs, the item does nothing and the next-command restart
-  still applies.
+The CLI is `niwa observe at-login on|off|status`. `on` installs through
+the scheduler and writes the record; `off` removes both; a host that
+never ran `on` has neither. macOS is refused for the observer job for as
+long as the scheduler refuses it for the watch job, with the same
+message.
 
-#### Chosen: Write a systemd user unit or a LaunchAgent as files, from `niwa observe at-login on|off`
+A host with a watch schedule installed already gets the observer back
+after a restart, at its first scheduled pass, because that pass is a niwa
+command. The guide says so.
 
-`niwa observe at-login on` sets the key to `true` and writes the item;
-`off` sets it to `false` and removes the item; `niwa observe at-login`
-prints the key, the item's path and whether the two agree. On Linux the
-item is `~/.config/systemd/user/niwa-observer.service` plus its link in
-`default.target.wants/`. On macOS it's
-`~/Library/LaunchAgents/dev.tsuku.niwa.observer.plist` with `RunAtLoad`.
-Each runs the absolute path of the niwa binary that wrote it, with
-`observe run`. Writing the files needs no `systemctl` or `launchctl`
-call, and both take effect at the next login. The files are written to
-a temporary name and renamed into place, refusing a symlink at the
-target, with the binary path quoted for the unit or escaped for the plist.
-Every niwa command's restart check already reads the global config. It
-compares the key with the item (one stat): with the key off it removes an
-item niwa wrote; with the key on and the item missing, or naming a binary
-that no longer exists, it prints one notice naming `niwa observe at-login
-on`. Only that command writes the item, so running a development build
-never repoints it.
+*Alternative: a separate installer that writes unit files.* Rejected:
+it would be a second copy of driver selection, unit naming and removal.
 
-#### Alternatives Considered
+*Alternative: run the long-lived observer as the unit.* Rejected: the
+observer exits when it has no markers left and is restarted by the check;
+a oneshot that runs that check keeps one way of starting it.
 
-**An XDG autostart desktop file.** It runs for graphical logins only, so a
-headless host gets nothing.
+### Decision 9: What a recorded stop is
 
-**A cron `@reboot` entry.** It runs before login, outside the user's
-session environment, and needs a `crontab` exec to install.
+Resolved inline. **Chosen: unchanged from the earlier version.** `niwa observe capture
+<session>` writes the structured inputs the pass read for a session (the
+listing row, the job state fields, the transcript's decoded error fields,
+daemon log events, the clock) with ids replaced and no text fields, as a
+fixture. A replay test feeds fixtures through the production cause and
+decision functions at named clock times. Replayed stops never enter a
+host's record. The fixture gains the four new transcript fields and the
+queued count.
 
-**The key alone, with no command.** A hand edit would install nothing
-until some command noticed it, and the person gets no result to read.
-
-### Decision 5: What a recorded stop is
-
-Resolved inline.
-
-A usage limit, a failed request, a full context and a host restart can't be
-produced on demand. The PRD asks for stops captured from a real host, with
-ids replaced and message text removed, replayed through the same
-classification and decision code a live stop takes, and never counted
-toward a host's accuracy record.
-
-Key assumptions:
-
-- Every input that decides a class is a field of the session line's
-  `Sources`. The existing `TestClassifyKeepsTheDecisiveSources` holds
-  that.
-
-#### Chosen: The observer's own record is the capture
-
-The session line's `Sources` already holds every structured input the
-classifier reads, as words with no free text. This design adds the new
-readings to it (`error_kind`, `resets_at`, `queued`, `stop_by`) and adds
-`boot_time` to the pass line. `niwa observe capture <session> [--from
-<time>] [--to <time>]` writes a `niwa.observe.recorded-stop/v1` file from
-the record: the session's lines' `Sources` and times, the pass lines'
-boot times, and the store's `stop` block before the stop. The session and
-instance ids are replaced with fixed stand-ins. The stopped branch of the
-classifier is refactored to take the `Sources` it already builds, so a
-replay test feeds each fixture's `Sources` and a list of clock times
-through the same classifier and the same decision function and writes
-to a test record, never to the host's.
-
-#### Alternatives Considered
-
-**Capture raw transcript tails and daemon log lines.** They carry message
-text that must be scrubbed, and a scrubber is one more thing that can let
-text through.
-
-**Hand-written fixtures only.** Nothing would tie them to what a real
-host wrote. Hand-written fixtures are still used for causes nobody has
-captured yet, and are marked as such.
+*Alternative: hand-written fixtures.* Rejected: the point is the
+runner's real field shapes.
 
 ## Decision Outcome
 
-The observer gains one more decision function beside the dialog work's.
-On each pass, for each watched session classed as stopped (but not
-finished or gone), it works out the cause from the class, the widened
-`Sources` and its own store (Decision 1). It then runs the PRD's ordered
-table over the cause and the session's facts, and writes a `decision`
-line when the decision or reason changes. All of that happens on every
-build and every host, and acts on nothing.
-
-On a host the shared marker arms, in a build where `Config.BringBack` is
-set, an `act` decision goes to the dialog work's actor. The actor calls
-`BringBack`, which wakes the session in place through retask's core or,
-when its entry is gone, relaunches it through the extracted resume core,
-with the same options either way (Decision 2). The per-session and host
-files the dialog work keeps hold this feature's state too, so the daily
-and host limits count both features (Decision 3).
-
-Two smaller pieces sit beside the decision. Start-at-login is a pair of
-files written by one command and kept in line with its key by the restart
-check every command already runs (Decision 4). Recorded stops come from
-the observer's own record and replay through the production classifier
-and decision function (Decision 5).
-
-The pieces fit because each reads only structured words: the cause comes
-from `Sources` words and store fields, the decision from cause and facts,
-the record line from the decision, and the replay from recorded
-`Sources`. Nothing in the chain reads text.
+The observer's pass gains one step after classing. For each session whose
+class is a stopped or stalled one, it gathers the facts, computes a
+cause, runs the decision table, and writes a decision line when the
+decision or reason changed. Where the table gives `act` and the marker
+covers bring-backs, it starts `BringBack` off the loop and writes the
+outcome when it returns. Everything that changes a session goes through
+retask's core or the resume core, under the instance lock. The readings
+are structured, the functions are pure, and the three things this design
+doesn't own arrive through three seams: classes by name, the holder
+through `Config.Holder`, the handoff record through a fact that is absent
+until something writes it.
 
 ## Solution Architecture
 
 ### Overview
 
-The work sits in three places. `internal/observe` gets the cause, the
-decision for stopped sessions, the store fields and the replay.
-`internal/observe/sources` gets the widened readers. `internal/cli` gets
-`BringBack`, the resume core, the marker move, `niwa stop`'s note field,
-`niwa observe capture` and `niwa observe at-login`. No package gains an
-import it is forbidden today.
+```
+pass
+ ├─ classify (existing; stall and restart classes from separate work)
+ ├─ CurrentID ── move marker and store entry when the id changed
+ ├─ gather facts ── transcript fields, queued count, stop note,
+ │                  over mark, wake record, SessionFacts, store, Holder
+ ├─ cause(class, facts)           pure
+ ├─ decide(cause, facts, now)     pure, the ordered table
+ ├─ write decision line on change
+ └─ act ── BringBack (off the loop) ── retask core | resume core
+                                        └─ instance lock, one try
+```
 
 ### The cause table
 
-The cause is decided in this order, first match wins. `last_live` is the
-stored last live class with two times: `since`, the first pass that saw
-the session in that class, and `seen`, the last pass that saw it live at
-all, updated on every live pass. A session that kept running across a
-reboot has a `seen` after the boot time, so it never reads as stopped by
-it. `boot` is the host's boot time. The `Reading` the table takes is the
-classifier's existing per-session result: class, reason and `Sources`.
+Checked in this order; the first that applies is the cause.
 
-| Check | Cause | Brought back | When |
-|-------|-------|--------------|------|
-| stop note unreadable | `cause-unknown` | no (`cant-tell`) | |
-| a stop note `by: stop` written at or after `last_live.since`, whatever the class | `stopped-on-purpose` | no | |
-| boot readable, `last_live` readable, `last_live.seen` < `boot` < this stop's `first_seen`, and the class is process died, retired or can't tell | from `last_live.class`: working gives `host-restarted`; a dialog class gives `waiting-on-person`; a turn-ended class gives `idle-retired` (brought back only once `queued` > 0, as below) | `host-restarted` yes | first pass that sees it |
-| class usage limit, `resets_at` readable, after first seen, no later than 8 days after it | `usage-limit` | yes | `resets_at` + 2 minutes (`before-reset` until then) |
-| class usage limit, otherwise | `reset-unknown` | no (`cant-tell`) | |
-| class failed request, `error_kind` `server_error` | `request-failed` | yes | first seen + 5, 15 or 45 minutes by attempt count (`backing-off`) |
-| class failed request, `error_kind` `authentication_failed`, `invalid_request` or `other` | `needs-person` | no | |
-| class failed request, `error_kind` unreadable | `cause-unknown` | no (`cant-tell`) | |
-| class process died | `process-died` | yes | `passes_seen` 2 (`too-soon` on the first) |
-| class retired, `last_live.class` a dialog class | `waiting-on-person` | no | |
-| class retired, otherwise | `idle-retired` | when `queued` > 0 (`no-work`; `queue-unreadable` when unreadable) | |
-| class stopped on purpose, handover fact true | `handover` | no | |
-| class stopped on purpose, otherwise | `cause-unknown` | no (`cant-tell`) | |
-| class can't tell | `cause-unknown` | no (`cant-tell`) | |
+| Evidence | Cause | Brought back |
+|----------|-------|--------------|
+| Stop note with `StoppedOnPurpose()` true, written after the last turn | `stopped-on-purpose` | never |
+| Stop note naming a retask caller, written after the last turn, and not the observer's own for an act in its store | `retask-stopped` | never |
+| Stop note present and unreadable | `cause-unknown` | never (`cant-tell`) |
+| Usage-limit class, stopped or stalled, reset time readable | `usage-limit` | at reset time plus 2 minutes |
+| Usage-limit class, reset time not readable | `reset-unknown` | never (`cant-tell`) |
+| Failed-request class, stopped or stalled, kind `server_error` or `connection_failed` | `request-failed` | 5, 15, then 45 minutes after first seen |
+| Failed-request class, any other kind | `needs-person` | never |
+| Failed-request class, kind unreadable | `cause-unknown` | never (`cant-tell`) |
+| Restart-death class, last seen working | `host-restarted` | at the first pass |
+| Restart-death class, last seen with its turn ended; or retired by the runner while idle | `idle-retired` | when the queued count is above 0 |
+| Restart-death or retired class, last seen on a dialog | `waiting-on-person` | never |
+| Process-died class | `process-died` | at the second pass that sees it |
+| Full-context field present (detector not yet named) | `context-full` | never |
+| Stopped-on-purpose class with a handoff record naming the session | `handover` | never |
+| Stopped-on-purpose class otherwise; can't-tell class | `cause-unknown` | never (`cant-tell`) |
 
-A full-context row is added only when a captured sample names a structured
-field for it (PRD R11). Until then such a stop takes the row its class
-gives.
+A stop note with no `by`, and one older than the last turn, match none of
+the first three rows and fall through to the class.
 
 ### Components
 
-- **`internal/observe/sources/transcript.go`.** `TurnEnd` keeps its
-  values. A new `ErrorReading{Kind string; ResetsAt int64; ResetOK bool}`
-  comes back beside it from the same 64 KiB tail read, decoding only
-  `error`, `apiError` and the two numeric `resetsAt` paths.
-- **`internal/observe/sources/jobstate.go`.** The job record reader returns
-  `Queued Fact[int]` from `inFlight.queued`, for stopped rows as well as
-  live ones.
-- **`internal/observe/sources/boot.go`.** `BootTime() (time.Time, bool)`,
-  build-tagged per OS. Read once per pass.
-- **`internal/observe/classify.go`.** `Sources` gains `ErrorKind`,
-  `ResetsAt`, `Queued` and `StopBy`. The stopped branch becomes a function
-  of `Sources` alone, which the live path builds and the replay loads.
-- **`internal/observe/cause.go`.** `Cause(reading Reading, st StopState,
-  boot Fact[time.Time], now time.Time) CauseResult`, the table above, with
-  the cause word, whether it's ever brought back, the wait word, and the
-  time the wait ends.
-- **`internal/observe/decide_stop.go`.** The PRD's ordered table as a pure
-  function over the cause result, `SessionFacts`, `StopState`, the shared
-  wake and act lists, `now` and `canAct`. Its constants (3 attempts, 6
-  wakes, 12 acts, 30 minutes, the backoffs, 2 minutes, 8 days) are held
-  against the guide by a test.
-- **`internal/observe/unstick_store.go`** (the dialog work's). Gains the
-  `stop` block and `boot_time`, the per-session and host locks (the
-  lock helper, unless niwa#822 has already added it), and
-  `MoveSession(old, new)`, which refuses a new id that doesn't match the
-  session-id grammar the marker store already checks.
-- **`internal/observe/recover.go`.** At observer start, before the first
-  pass decides anything, reads every `stop.in_flight` left by an act whose
-  outcome was never drained and settles it as the data flow's step 0 says.
-- **`internal/observe/marker.go`.** Gains `MoveMarker(home, old, new)`.
-- **`internal/observe/replay.go`.** Loads a `niwa.observe.recorded-stop/v1`
-  file and runs it through the stopped classifier and `decide_stop` at
-  each listed clock time, into a record directory the caller names. It
-  refuses a directory under the host's `~/.niwa/observer/`.
-- **`internal/cli/observe_bringback.go`.** `BringBack`: retask's core with
-  the `observe` caller, falling back to `resumeCore` on `job-entry-gone`
-  or `instance-gone`. It takes the session lock with a try-lock before the
-  core call and holds it for the whole call; neither core takes an
-  `unstick/` lock.
-- **`internal/cli/resume.go`.** `runResume` splits into argument handling
-  and `resumeCore(ctx, rec, resumeCaller)`. The hand-run caller keeps
-  today's behavior; the `observe` caller refuses `policy-tightened` and
-  `held-for-person` and writes ledger kind `observe`. The re-key step calls
-  `observe.MoveMarker` and the store move. A hand-run `niwa resume` takes
-  the session lock, blocking, in `runResume`, not in `resumeCore`.
-- **`internal/cli/stop.go` and `retask.go`.** Write the stop note's `by`.
-  A hand-run `niwa retask` takes the session lock, blocking, in its
-  command, never inside the retask core.
-- **`internal/cli/observe_capture.go`.** `niwa observe capture`. It
-  copies fields by an allowlist of the recorded-stop schema, never by
-  copying a decoded object whole.
-- **`internal/cli/observe_login.go`.** `niwa observe at-login [on|off]`
-  and the restart check's reconcile step, with the two item writers
-  build-tagged per OS.
-- **`docs/guides/ephemeral-session-instances.md`.** Its list of places to
-  deny an agent writes to gains `~/.config/systemd/user/` and
-  `~/Library/LaunchAgents/`.
+- **`internal/observe/sources/transcript.go`.** The turn-end struct
+  gains the two reset fields, the limit type and the timestamp. No new
+  file read.
+- **`internal/observe/cause.go` (new).** `StopFacts`, `Cause`, and
+  `causeOf(class, facts) Cause`. Pure.
+- **`internal/observe/bringback.go` (new).** `decideBringBack(cause,
+  facts, state, host, now) Decision`, the ordered table, and the wait
+  arithmetic. Pure.
+- **`internal/observe/unstick_store.go`.** `UnstickState` gains the
+  bring-back fields. Schema word unchanged; missing fields read as zero.
+- **`internal/observe/armed.go`.** `Armed` gains the list of armed acts
+  and a `Covers(act)` method.
+- **`internal/observe/watcher.go`.** The pass step, `Config.BringBack`,
+  `Config.Holder`, `Config.CurrentID`, `Config.StopFacts`.
+- **`internal/observe/capture.go` (new).** Capture and the fixture
+  format.
+- **`internal/cli/observe_bringback.go` (new).** Wires the four Config
+  functions: retask core and resume core for `BringBack`, the launch
+  record and `resumedRunningID` for `CurrentID`, the stop note, over mark
+  and wake record readers for `StopFacts`. `Holder` is left nil.
+- **`internal/cli/resume.go`.** `runResume` becomes a thin caller of
+  `resumeCore(ctx, target, resumeCaller)`.
+- **`internal/watch/scheduler`.** The job field on `Spec`, the oneshot
+  unit shapes, the host-keyed record.
+- **`internal/cli/observe.go`.** `at-login`, `ensure`, `capture`, and
+  the arm command's new output.
+- **`internal/clidoc`, `docs/guides/session-watcher.md`.** The new
+  cause, decision and reason words, held together by the existing page
+  test.
 
 ### Key Interfaces
 
 ```go
-// Facts the stop decision reads beyond the dialog work's SessionFacts.
+// StopFacts is what the CLI layer reads for one session, as values.
 type StopFacts struct {
-    Over     Fact[bool]      // unit marked over; OK=false until the unit-lifecycle interface exists
-    Handover Fact[bool]      // a handoff record names this stop; absent reads Value=false, OK=true
-    StopNote Fact[StopNote]  // the newest niwa stop note for the session
+    StopNote   NoteFact   // none | person | retask(kind) | stale | unreadable
+    Over       OverFact   // not-over | over | unreadable
+    WakeRecord WakeFact   // none | unsettled | settled (unreadable reads unsettled)
+    Queued     QueueFact  // count, or unreadable
+    Handoff    HandoffFact // absent until a handoff record exists
 }
 
-type StopNote struct {
-    By        string    // "stop" or "retask"
-    WrittenAt time.Time
-}
+type Holder int // HolderUnreadable (zero value), HolderNone, HolderHeld
 
 type BringBackRequest struct {
-    Cause     string    // cause word, also used in the fixed message
-    FirstSeen time.Time
+    SessionID string
+    Cause     Cause
+    Message   string
 }
 
 type BringBackResult struct {
-    State        string // "delivered" or retask's/resume's state word
-    Path         string // "retask" or "resume"
-    NewSessionID string // set when resume moved the session
+    Outcome string // delivered, or retask's or resume's reason word
+    NewID   string // set when the session now runs under another id
 }
 
-// observe.Config additions
-StopFacts func(Marker) StopFacts
-BootTime  func() (time.Time, bool)
-BringBack func(ctx context.Context, m Marker, r BringBackRequest) BringBackResult // nil: record-only
+// On observe.Config:
+StopFacts func(Marker) (StopFacts, error)
+Holder    func(Marker) Holder                 // nil means unreadable
+CurrentID func(Marker) (string, bool)
+BringBack func(context.Context, BringBackRequest) BringBackResult
 ```
 
-The fixed message is a constant in `internal/cli`, checked by the same
-prompt check retask applies to any task.
+`OverFact` is built from `removal.ReadMark`: a valid mark is over; none
+and voided are not over; a mark or ledger entry that is present and fails
+its read (the read's reason set) is unreadable. `NoteFact` is built with
+the stop note's own reader, `StoppedOnPurpose()`, and the comparison with
+the transcript's last turn the wake pass makes.
+
+`BringBack`'s pre-act check, in the CLI layer, runs the dialog work's two
+checks (still armed, now also `Covers`; authority), reads the facts
+again, runs `decideBringBack` again, and asks `Holder`. For a stalled
+session it repeats the armed, authority, over, mode, wait-record,
+person-activity and holder checks between retask's stop and its wake,
+using the hook the dialog path already has at that point.
+
+The result's outcome words are retask's and resume's own, from the
+closed list `internal/clidoc` holds. A decision line with a non-delivered
+outcome carries that word as its reason, so `transcript-dir-gone`,
+`hooks-missing`, `dir-not-trusted`, `options-drift`, `policy-tightened`,
+`copy-started`, `wake-unconfirmed` and `concurrency` all appear in the
+observer's record as they would on a person's terminal.
 
 ### Data Flow
 
-0. At observer start, for each session with a `stop.in_flight` entry:
-   a session still stopped has the entry cleared and is decided again on
-   the first pass with no attempt counted; a running one (under its old
-   id, or the new id its launch record names after a resume) is recorded
-   as `cant-tell` with `outcome-lost`, counting no attempt. Either way the
-   act stays in `acts`, so the host limit still counts it. Recovery takes
-   each session's lock with a try-lock and leaves a held session's entry
-   for the first pass that holds the lock.
-1. The pass classifies each session as today and builds its `Sources`,
-   now with the error kind, reset time and queued count where they apply.
-   It writes `boot_time` to `host.json` by re-reading the file under
-   `unstick/host.lock`. Before deciding, it takes each session's lock once
-   with a try-lock and keeps the hold for every write below; a session
-   whose lock is held is skipped for the pass (`leave` `act-pending`), its
-   drained outcome put back and its stop block left for the next pass.
-2. For a live class, it sets `stop.last_live.seen` to this pass, sets
-   `class` and `since` when the class changed, and resets attempt counts
-   on a turn-ended class.
-3. For a stopped class (not finished or gone), it loads `StopState`,
-   reads `StopFacts` and the dialog work's `SessionFacts`, works out the
-   cause, and runs `decide_stop`. A decision or reason that differs from
-   `stop.last_decision`/`last_reason` writes a `decision` line and updates
-   the store.
-4. An `act` decision on an armed host has `startAct` write
-   `stop.in_flight` under the pass's hold and append to `acts` under
-   `unstick/host.lock`, releasing both before it enqueues; it then goes
-   to the shared actor, which reads every fact again, runs the table again, and calls `BringBack`
-   only if it still gives `act`.
-5. The next pass drains the outcome under its hold of the session's lock:
-   `delivered` writes an `act` line, counts an attempt, appends to
-   `wakes` (the act entered `acts` when it began), and, when resume moved
-   the session, finds the marker and store already moved. Any other state
-   writes a `cant-tell` line with that state word.
+A stalled session on a usage limit, on a host armed for bring-backs with
+a holder read wired:
+
+1. The pass classes it under the usage-limit stall class and reads the
+   reset time from the last line. First seen is stored.
+2. `causeOf` gives `usage-limit`. `decideBringBack` gives `leave`
+   `before-reset`; one line is written.
+3. Each pass reads the last line again. A newer error line moves the
+   reset time and writes a line. A turn that ended normally ends the
+   stall, and no more lines are written.
+4. At reset plus 2 minutes the table reaches the holder row, the holder
+   says not held, and the decision is `act`. The pass writes `InFlight`
+   and starts `BringBack`.
+5. `BringBack` re-checks, then calls retask's core. The core takes the
+   instance lock, stops the session, writes its stop note, re-checks at
+   the hook, wakes it with the fixed message, and confirms it running.
+6. The pass receives `delivered`, appends to `Wakes`, counts one
+   attempt, clears `InFlight`, and writes the `act` line.
+
+If the wake is refused at step 5, the session is left stopped with a
+note whose `by` is `observe`. The next pass classes it as stopped by a
+usage limit; the first cause row doesn't match, the second is skipped
+because the note is the observer's own for an act in its store, and the
+cause is `usage-limit` again, now waiting out `retry-wait`.
+
+A session stalled on a failed request follows the same steps with the
+error kind in place of the reset time: `backing-off` until 5 minutes
+after first seen, then `act`, and 15 and 45 minutes for the second and
+third attempts if it stalls again with no turn ended.
 
 ## Implementation Approach
 
-The build lands in one pull request after the dialog-unstick work, in six
-steps. Steps 1 to 4 leave a build that records and can't bring anything
-back.
+Each phase names what it takes from main and builds only the rest.
 
-### Phase 1: Cause readings
+### Phase 1: Cause readings and the decision, recording only
 
-Widen the transcript and job-record readers, add the boot time reader,
-add the stop note's `by`, and carry the new values in `Sources` and the
-pass line. Nothing decides yet. The session-watcher guide lists the new
-`Sources` fields.
+On main: the classes, the transcript reader, the decision line kind, the
+store, `SessionFacts`. Builds: the four transcript fields, the queued
+count reading, `StopFacts` and its wiring to the stop note, over mark and
+wake record readers, `causeOf`, `decideBringBack`, the pass step, the
+guide and `clidoc` words. With no `BringBack` wired, every `act` is
+written as `would-act`. Depends on the stall and restart classes for the
+stalled and restart rows; the stopped rows work without them.
 
-### Phase 2: Decide and record for stopped sessions
+### Phase 2: Recorded stops
 
-Add `cause.go`, `decide_stop.go`, the `stop` block and `boot_time` in the
-store, and the decision lines, with `canAct` false. The guide lists every
-cause, decision and reason word, held by a test. `niwa observe summary`
-counts stay the same.
+On main: nothing. Builds: `niwa observe capture`, the fixture format, the
+replay test and the first fixtures.
 
-### Phase 3: Recorded stops
+### Phase 3: Resume core and following an id
 
-Refactor the stopped classifier onto `Sources`, add `replay.go`, `niwa
-observe capture`, and the replay test over hand-written fixtures for each
-cause until real captures replace them.
+On main: `runResume`, `resumedRunningID`, `sessiontranscript.Find`, the
+re-key on a new id. Builds: the `resumeCore` extraction with its two
+options, `Config.CurrentID`, the marker and store move, the
+`previous_session` field.
 
-### Phase 4: Resume core and marker move
+### Phase 4: Acting
 
-Extract `resumeCore`, add the `observe` resume caller, move the marker and
-store on re-key for every resume, and add `BringBack` without wiring it
-into the observer.
+On main: `Config.Unstick` and its wiring, retask's core with the
+`observe` caller and its hook between stop and wake, the limits, the host
+file, the in-flight mark and the lost-outcome read at start, the instance
+lock. Builds: `Config.BringBack` and its wiring, the armed-acts list and
+the arm command's output, `Config.Holder` as a nil seam with a test
+stand-in, the retry wait and give-up, the outcome lines.
 
-### Phase 5: Acting
+### Phase 5: Start at login
 
-Set `Config.BringBack` in the CLI's observer config, so an armed host
-brings sessions back. The functional tests' fake runner logs wakes and
-resumes; the import guard proves `BringBack` is the only route from the
-observer to retask or resume.
-
-### Phase 6: Start at login
-
-Add `niwa observe at-login`, the two item writers and the restart check's
-reconcile step, with per-OS tests of the files written and removed.
+On main: the scheduler's drivers, records, proof and removal for the
+watch job, and the restart check. Builds: the job field, the oneshot unit
+shapes, `niwa observe ensure`, `niwa observe at-login`, the guide section.
 
 ## Security Considerations
 
-**Files other programs write.** The observer reads transcript error lines,
-the runner's job record, the daemon log, `/proc/stat`, and niwa's own stop
-notes. A value in any of them could steer a decision, such as a crafted
-reset time or a queued count. Anything that can write those files already
-runs as the user, so the risk is low. The readers decode only named
-numeric fields and closed words. Any other shape is unreadable, and an
-unreadable value never leads to an act. A reset time more than 8 days out
-is ignored, and no free text is decoded. `niwa observe capture` writes
-recorded-stop files and the replay tests read them; the live pass never
-reads one, and replay refuses to write under the host's observer
-directory. A boot time misread near a stop (a clock step, or `btime`
-moving by a second) can only turn a crash into a restart, both of which
-come back; it can't turn a deliberate stop into either, because the stop
-note is checked first.
+**What an act can do.** A bring-back puts one fixed-text turn into a
+session that was dispatched in auto mode and resumes it with the options
+in its launch record. It can't widen anything: drifted options and a
+tightened policy both refuse, the observer's resume refuses where a
+person's would downgrade, and no instance is restored. The message
+carries a cause word from a closed set and nothing read from the session.
 
-**Putting a turn into an unwatched session.** Acting wakes or relaunches a
-session that may run with `bypassPermissions`, and gives it a turn nobody
-watches. Nothing acts on an unarmed host, in a record-only build, or for a
-session that is interactive, held, or in a unit marked over. A `niwa stop`
-note newer than the session's last live class is checked before every
-cause, so a session a person stopped never comes back whatever its stop
-looks like afterwards, and a note that can't be read stops every act for
-that session. A session never comes back with
-options that differ from its launch record: where a hand-run resume would
-downgrade to a stricter permission mode, the observer refuses instead.
-The wake message approves and answers nothing, and the 3-attempt,
-6-wakes-a-day and 12-acts-an-hour limits bound a loop. Attempt counts
-reset when a session ends a turn, so a wake-then-crash loop that gets one
-turn done each time is bounded by the daily and hourly limits alone.
-After a reboot every working session reads `host-restarted` on the same
-pass; the 12-acts-an-hour limit spreads those wakes, and the rest are
-recorded as `host-limit` and taken in later hours. The per-session lock
-held by the actor and by hand-run `niwa resume` and `niwa retask` (each
-taking it in its CLI command) means
-two resumes of one gone entry can't both start a session, and a new
-session id is checked against the session-id grammar before it names a
-marker or store file. The remaining risk
-is a wrong cause. A session a person stopped with the runner's own stop
-command, rather than with `niwa stop`, is `cause-unknown` and left alone,
-so a wrong cause can bring back only a stop the observer read as a limit,
-a failed request, a crash or a restart.
+**Untrusted input.** The transcript, the job record, the stop note, the
+over mark and the wake record are all files a session's own process, or
+anything running as the user, can write. They are read as structured
+fields with bounded sizes, and none of their text reaches a line or the
+message. A forged usage-limit line can delay or bring forward one
+bring-back within the 8-day bound and the attempt limits. A forged stop
+note saying `niwa stop` can keep a session stopped, which is the safe
+direction. A forged over mark doesn't count, because the ledger doesn't
+vouch for it. The limit type is mapped to three words before it is
+written.
 
-**The login item.** Start-at-login writes a user service file on Linux or
-a launch agent on macOS. It needs no root and no `systemctl` or
-`launchctl` call. The item runs the absolute niwa path recorded when it
-was written. Only `niwa observe at-login on` writes it, atomically,
-refusing a symlink at the target, with the path quoted or escaped; the
-restart check only removes it or prints a notice, so a development build
-never repoints it. `niwa observe at-login off` removes it. A dispatched
-agent that could write the systemd user or LaunchAgents directory would
-get a command run at the next login, so both join the guide's list of
-places to deny an agent writes to. The remaining risk is that a different
-binary placed at the recorded path runs at login, the same exposure as a
-command in a shell profile. The setting is off by default.
+**Who can turn acting on.** Only `niwa observe arm`, run by a person,
+after the accuracy check. An older marker doesn't cover bring-backs. A
+session can't arm the host: the marker's attribution check is the dialog
+work's and is unchanged.
 
-**Data in the record.** Decision lines and recorded stops hold only closed
-words, numbers and times. `niwa observe capture` copies fields by an
-allowlist of its schema, since captured stops are committed to a public
-repo as fixtures, and replaces session and instance ids with stand-ins. A test puts a marker string in every text
-field of a recorded stop and checks that no line written for it contains
-the marker. The login item holds no secret and no environment beyond the
-binary path.
+**The holder rule fails closed.** With no holder read, nothing acts.
 
-**Dependencies.** None are added: `golang.org/x/sys` is already a
-dependency, and nothing is downloaded or run beyond the runner commands
-niwa already runs.
+**Loops.** Three attempts per cause until a turn ends normally, six wakes
+a session a day, twelve acts a host an hour, a 30-minute wait after any
+undelivered try and give-up after three. A bring-back's turn is ledgered
+as niwa's, so it never reads as a person's activity and can't reset the
+wake pass's limit.
+
+**Start at login.** The login item runs the user's own niwa as the user,
+with a fixed argument list and the captured environment the scheduler
+already validates. It is installed only by `niwa observe at-login on`.
+The command it runs starts the observer and nothing else; an observer
+that starts at login acts only if the host is armed.
+
+**Recorded stops.** Capture drops every text field and replaces ids, so a
+fixture committed to a public repository carries no session content. The
+fixture format has no free-text field to put any in.
+
+**Data exposure.** Decision lines carry ids, class, cause, reason,
+counts and times. They add no content to the record beyond what session
+lines already hold.
 
 ## Consequences
 
 ### Positive
 
-- Sessions stopped by a limit, a dropped request, a crash or a restart
-  come back without a person, through the paths a person would use, with
-  the same options.
-- The record names a cause for every stop, including the ones left alone,
-  so a person reads one line instead of a transcript.
-- A hand-run `niwa resume` stops leaving the observer watching a dead id.
-- Recorded stops give every cause a regression test, including causes
-  that can't be produced on demand.
+- A stalled or stopped auto session's cause is in the record on every
+  host, armed or not.
+- No new lock, counter store, launcher or installer.
+- The observer and the wake pass read the stop note and the over mark
+  with the same functions, and can't both wake one session.
+- `niwa resume` gains a core other callers can use.
+- A hand-resumed session stays watched.
 
 ### Negative
 
-- The feature can't act on any host until the unit-lifecycle over mark
-  exists, because an unreadable over mark blocks every act.
-- It depends on the dialog work's store, actor, gate and retask caller,
-  so it can't land first.
-- An idle-retired session comes back only if the runner's queued count
-  moves, which nobody has seen happen.
-- Start-at-login installs files that run at login, which niwa has avoided
-  until now.
+- No host brings a session back until the holder read exists, and no
+  stalled session is decided until the stall classes land.
+- A host armed for dialogs has to be armed again.
+- A unit that is over but not yet marked can be brought back once before
+  removal marks it.
+- One session can receive the observer's wakes and the wake pass's in
+  the same day.
+- A usage limit makes every stalled session on a host due at once, and
+  the hourly host limit spreads them over later hours.
+- A person's `niwa retask` or `niwa resume` can be refused with
+  `concurrency` while the observer acts.
 
 ### Mitigations
 
-- Steps 1 to 4 are useful before acting is possible: the record gains
-  causes and would-act lines, and hosts can collect evidence for the
-  accuracy check in the meantime.
-- The design names the minimum it needs from the dialog work (store
-  fields, actor, arm marker, `observe` retask caller) so a change there
-  shows up as a compile error here.
-- `niwa retask` still wakes an idle-retired session when a person or
-  coordinator hands it work.
-- Start-at-login is off by default, written by one command, removed by
-  the same command, and kept in line with its key by every niwa command.
+- Recording works without either dependency, so a host's record builds
+  toward the accuracy check meanwhile.
+- `niwa observe arm` says what it arms.
+- The over mark is read before every act and again before the wake.
+- The `concurrency` refusal names the lock, and the command can be run
+  again.
