@@ -12,7 +12,8 @@ goals: |
   terminal. What it starts can then hold what they could have given it by
   hand, inside the same limits, and every record names the program. No agent
   session or program can say it for them, and they can take it back.
-upstream: docs/briefs/BRIEF-host-program-admission.md
+absorbed:
+  - docs/briefs/BRIEF-host-program-admission.md
 motivating_context: |
   niwa is gaining a library, so programs other than its own command will start
   sessions. A desktop app is the first. Without this, the sessions its window
@@ -24,6 +25,38 @@ motivating_context: |
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-host-program-admission](docs/briefs/BRIEF-host-program-admission.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+**Why this exists.** niwa gives a session authority because a person started
+it, and only a terminal shows it that. A person who clicks a button in a
+desktop app, or schedules a job, stands behind the launch just as much, and
+their session stops at the first step that needs permission. The way round it
+trusts every program on the machine that has no terminal, and leaves no record
+of which one started what.
+
+**The outcome a user should get.** A person decides once that a program acts
+for them, even if they never open a terminal, and then stops thinking about
+it. What it starts can hold what they could have given it by hand, and no more.
+They can see which program started each session, and take their word back.
+
+**How it goes.** Someone with only a desktop app presses start, is shown the
+one step that's theirs, takes it, and is never asked again unless something
+about the app changes. A maintainer admits a morning script, and its session
+closes issues while they sleep. An agent that runs that script gets what its
+own session holds, and one that asks for another program to be admitted puts
+nothing on the person's screen. An app passes on a hosted session's request,
+and the helper is that session's child. Someone withdraws an app, and its next
+launch is refused while a running session finishes its work.
+
+**Where the edges are.** In: admitting and withdrawing, what makes a program
+the admitted one, what its requests count as, requests on a session's behalf,
+its read of its own state, the records and the log, and the machine-wide
+switch. Out: the library's launch call and its register of hosted sessions,
+forced removal, an app's own screens, an agent that has left its session, who
+published a program, and checking who resumes a session.
 
 ## Problem Statement
 
