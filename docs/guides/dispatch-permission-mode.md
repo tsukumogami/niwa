@@ -112,7 +112,7 @@ workspace posture gives a mode the dispatcher's doesn't allow, the worker gets
 the dispatcher's mode, and one line names both modes and the source:
 
 ```
-niwa dispatch: the worker launches with --permission-mode auto, not in bypassPermissions from [global] dispatch_permission_mode in /home/you/.config/niwa/config.toml, because a worker's mode is held within its dispatcher's: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root, with --permission-mode bypassPermissions
+niwa dispatch: the worker launches with --permission-mode auto, not in bypassPermissions from [global] dispatch_permission_mode in /home/you/.config/niwa/config.toml, because a worker's mode is held within its dispatcher's: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root, with --permission-mode bypassPermissions. niwa resume and niwa retask refuse a worker launched in auto, so continue its work with a new dispatch
 ```
 
 **A flag that's wider is refused**, before anything is created:
@@ -189,9 +189,7 @@ any source niwa passes none. Two cases still have one:
   niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: it is a background session, or runs under one, and nothing records which session started it
   ```
 
-  Issue #1681 stays open for these chats. The limit isn't a boundary against a
-  process of yours that sets out to pass for you either: see [What placement
-  leaves open](authority-grants.md#what-placement-leaves-open).
+  Issue #1681 stays open for these chats.
 - **A mode switched inside a session.** niwa compares the mode the dispatcher
   was last launched with, which `niwa resume` can lower. It doesn't see a mode
   a person switches to afterwards.

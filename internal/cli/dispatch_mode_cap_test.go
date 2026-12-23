@@ -436,6 +436,24 @@ func TestDispatchModeCap_DispatchLeavesItsDispatchersRecord(t *testing.T) {
 	}
 }
 
+// A worker narrowed to a mode resume and retask refuse hears so in the line
+// that narrows it. One narrowed to a mode they can order doesn't.
+func TestDispatchModeCap_SaysWhenTheWorkerCantBeResumed(t *testing.T) {
+	for mode, noted := range map[string]bool{"auto": true, "dontAsk": true, "acceptEdits": false, "default": false, "plan": false} {
+		t.Run(mode, func(t *testing.T) {
+			got := dispatchUnder(t, mode, "bypassPermissions", "", false)
+			lines := capLines(got.stderr)
+			if got.err != nil || got.mode != mode || len(lines) != 1 {
+				t.Fatalf("launched in %q, %v, want %s and one line\n%s", got.mode, got.err, mode, got.stderr)
+			}
+			note := "niwa resume and niwa retask refuse a worker launched in " + mode
+			if strings.Contains(lines[0], note) != noted {
+				t.Errorf("the line says %q: %v, want %v\n%s", note, !noted, noted, lines[0])
+			}
+		})
+	}
+}
+
 // Listing the command for unattended callers lifts only the limit a missing
 // terminal sets, so with an instance's dispatch above it the advice is the
 // usual one, which lifts both.

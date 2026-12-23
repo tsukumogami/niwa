@@ -236,9 +236,18 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 	if wanted == "" {
 		wanted = modeDefault
 	}
-	fmt.Fprintf(warn, "niwa dispatch: the worker launches with --permission-mode %s, %s, because a worker's mode is held within its dispatcher's: %s\n",
-		capped, from, c.why(wanted))
+	fmt.Fprintf(warn, "niwa dispatch: the worker launches with --permission-mode %s, %s, because a worker's mode is held within its dispatcher's: %s%s\n",
+		capped, from, c.why(wanted), wakeNote(capped))
 	return capped, permissionSourceNone
+}
+
+// wakeNote says what a worker narrowed to mode loses: resume and retask refuse
+// a recorded mode they can't order (validateLaunchRecord). "" for one they can.
+func wakeNote(mode string) string {
+	if mode == "" || slices.Contains(orderedModes, mode) {
+		return ""
+	}
+	return fmt.Sprintf(". niwa resume and niwa retask refuse a worker launched in %s, so continue its work with a new dispatch", mode)
 }
 
 // dispatcherModes finds the modes this dispatch is held to, from the same

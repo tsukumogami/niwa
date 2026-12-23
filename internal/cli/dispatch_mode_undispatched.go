@@ -148,10 +148,6 @@ const (
 // with, a caller key among them, and the folder it runs in. The thread it
 // names must be one no mapping and no launch record holds. Anything unread,
 // or another agent's session above it, counts as unknown.
-//
-// Codex is known by its program's name, so a process that sets out to pass for
-// one can, as one can pass for a person's: see "What placement leaves open"
-// in docs/guides/authority-grants.md.
 func placeCodexCaller(root string) callerOrigin {
 	roots, why := modeCapRoots(root)
 	if why != "" {
