@@ -263,11 +263,15 @@ else gets them back at the next niwa command run on the host.
   and a stopped session it can't tell about. The second is stalled: alive
   and idle, with a last turn that ended on the runner's usage-limit error
   or on a failed request. This feature needs the observer's record to
-  class a stalled session under a class of its own for each of the two
-  errors, never as a turn that ended normally, and to count a stall as a
-  stop under that class in `niwa observe summary`. That classing is
+  class a stalled session as stopped by a usage limit or stopped by a
+  failed request, with a reason that tells it from a session whose
+  process is gone, never as a turn that ended normally, and to count a
+  stall as a stop under that class in `niwa observe summary`. It also
+  needs the record to carry the error kind, the limit type and the reset
+  time for such a session. That classing is
   separate work, which records only and acts on nothing; this feature
-  reads the class from the record and builds none of the classing. On a
+  reads the class, the reason and those fields from the record and builds
+  none of the classing or the reading. On a
   niwa without it, a stalled session reads as a turn that ended normally
   and gets no decision.
 
@@ -343,8 +347,9 @@ else gets them back at the next niwa command run on the host.
   account's quota limits; some lines carry both and some only the second.
   The observer reads both. When both are there and differ it takes the
   later one; when one is there it takes that one. The reset time is
-  readable only when it is later than the error line's own timestamp and
-  no later than 8 days after it. Any other value, a value that isn't a
+  readable only when it is later than the error line's own timestamp, no
+  later than 8 days after it, and no later than 8 days after the time of
+  the pass that reads it. Any other value, a value that isn't a
   whole number, or a line with neither field gives `reset-unknown`. A
   reset time that has already passed when the observer first sees the
   session is still readable: the limit has lifted, and the 2 minutes are
@@ -450,7 +455,11 @@ else gets them back at the next niwa command run on the host.
   session isn't brought back, and where a hand-run `niwa resume` would
   start the session in the stricter mode, the observer's resume refuses
   with `policy-tightened` instead. A bring-back passes no admission check,
-  as a hand-run `niwa retask` or `niwa resume` passes none.
+  as a hand-run `niwa retask` or `niwa resume` passes none. A stalled
+  session with work of its own in flight (a background shell or a monitor
+  that keeps it listed busy) is not stopped: the read just before the
+  stop gives `leave` `work-in-flight`, or `cant-tell`
+  `in-flight-unreadable` when that can't be read.
 - **R16.** A session runs under a session id that can differ from the one
   it was dispatched under: `niwa resume` can move niwa's records to a new
   id, and the runner can continue a session under a new id while niwa's
@@ -555,8 +564,8 @@ else gets them back at the next niwa command run on the host.
   the decision, the reason word, the attempt count for the cause, the
   reset time and the limit type when the cause is `usage-limit`, and for
   an act its outcome. It writes one when a session's decision or reason
-  differs from the last one recorded for it (R3), and one for every act
-  outcome, and no other. An act writes its outcome line and no line
+  differs from the last one recorded for it (R3) or the reset time on it
+  changed, and one for every act outcome, and no other. An act writes its outcome line and no line
   before it. Decision lines don't change the stop, can't-tell
   and correction counts `niwa observe summary` reports.
 - **R25.** The classes, cause words, decision words and reason words this
@@ -570,7 +579,9 @@ else gets them back at the next niwa command run on the host.
 
 - **R27.** niwa offers a setting that starts the observer when the person
   logs in to the host. It is off by default, and the design names the
-  command that turns it on and off and where the setting is kept. Turning
+  command that turns it on and off and where the setting is kept. Only a
+  person at a terminal turns it on or off; the command refuses a caller
+  inside an agent session, as `niwa observe arm` does. Turning
   it on installs a per-user login item that starts the observer for
   sessions it already watches; turning it off removes that item; with it
   off, niwa has no login item for the observer installed. The item is
@@ -692,8 +703,8 @@ Stalled sessions:
 
 - [ ] Fake: a dispatched auto session whose process stays alive and idle
       after its last turn ended on a usage-limit error line with reset
-      time 05:00 has a session line under the usage-limit stall class,
-      not under a turn-ended class, and gives `leave` `before-reset`
+      time 05:00 has a session line classed stopped by a usage limit
+      with the stalled reason, not a turn-ended class, and gives `leave` `before-reset`
       until 05:02. On an armed host the pass at 05:02 gives `act`
       `usage-limit` with outcome `delivered`, and the fake logs one stop
       and one wake for the same session id and no other session.
@@ -709,9 +720,16 @@ Stalled sessions:
       stop and no wake for it.
 - [ ] Fake: a session alive and idle after a server-error line gives
       `leave` `backing-off` then `act` `request-failed` at the R6 times,
-      under the failed-request stall class; one alive and idle after an
+      classed stopped by a failed request with the stalled reason; one alive and idle after an
       authentication-failure line gives `leave` `needs-person` on every
       pass and is never stopped.
+- [ ] Fake: a stalled session that the fake lists with a background shell
+      running is not stopped at its reset time plus 2 minutes, and the
+      line is `leave` `work-in-flight`; with that read failing it is
+      `cant-tell` `in-flight-unreadable`.
+- [ ] Fake: a usage-limit line whose own timestamp is 30 days ahead of
+      the pass's clock, with a reset time a day after that, gives
+      `cant-tell` `reset-unknown`.
 - [ ] Fake: a session alive and idle whose last turn ended normally, and
       a session that is working while its transcript holds an older error
       line, each get no decision line.
@@ -727,7 +745,7 @@ Stalled sessions:
       whose mode the test switches to interactive between the observer's
       stop and its wake is left stopped and not woken.
 - [ ] `niwa observe summary` counts each stall once as a stop under its
-      stall class.
+      class.
 
 Host restart and start at login:
 
@@ -751,6 +769,8 @@ Host restart and start at login:
       item; a host that never turned it on has none. A test that installs
       a watch schedule and the login item on one host shows each removed
       without touching the other.
+- [ ] `niwa observe at-login on`, run from inside a dispatched session,
+      is refused and installs nothing.
 - [ ] Fake: with start-at-login off and a watch schedule installed, a
       scheduled `niwa watch` pass after a boot time change starts the
       observer.
