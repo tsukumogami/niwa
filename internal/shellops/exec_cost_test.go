@@ -66,13 +66,14 @@ func TestExecLineCostsWhatItsWalkCosts(t *testing.T) {
 		denseFunctionLine(160, "exec < x\n", ""),
 		denseFunctionLine(160, "f0() { exec < x; }\n", "f0; "),
 	} {
-		start := time.Now()
 		r, cpu, _ := classifyCost(t, line, testOpts())
 		if !r.Unresolved() {
 			t.Errorf("%d bytes of functions with an exec: not unresolved", len(line))
 		}
-		if d := time.Since(start); d > 1500*time.Millisecond {
-			t.Errorf("%d bytes of functions with an exec: %v (%v CPU), want within the 1.5 s watchdog", len(line), d, cpu)
+		// CPU time, as for classifyCPUBound: a loaded runner delays the walk
+		// without making it do more work.
+		if cpu > 1500*time.Millisecond {
+			t.Errorf("%d bytes of functions with an exec: %v of CPU time, want within the watchdog's 1.5 s", len(line), cpu)
 		}
 	}
 }
