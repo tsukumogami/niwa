@@ -5,7 +5,14 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-One call exists so far: `ListSessions`, the sessions listing.
+Three calls exist so far:
+
+- `ListSessions` lists sessions, as `niwa sessions` does.
+- `LockInstance` takes the lock niwa's commands take on an instance.
+- `RemovalVerdict` says whether anything still needs an instance, as
+  `niwa reap --verdict-only` does.
+
+Several goroutines may make any of these calls at once.
 
 ## The sessions listing
 
@@ -45,8 +52,6 @@ the registry itself, from `$XDG_CONFIG_HOME/niwa/config.toml` or
 Set `SessionsOptions.Workspace` to list one workspace, by the absolute path of
 its root. A root that isn't registered is refused, and so is a relative path.
 
-Several goroutines may call `ListSessions` at once.
-
 `WriteJSON` writes the listing as the document `niwa sessions --json` prints:
 
 - For a listing of every workspace, the document equals the command's, run by
@@ -59,16 +64,90 @@ The exported fields are a reading of that document, and a few members that only
 describe it have no field. Changing a field doesn't change what `WriteJSON`
 writes.
 
-### Errors and warnings
+## An instance's lock and removal verdict
 
-Every error is a `*niwa.Error`. Its `Reason` is the reason value
-`niwa sessions --json` gives for the same refusal:
+A program that is about to remove an instance, or do anything a niwa command
+mustn't interrupt, takes the instance's lock and then asks:
+
+```go
+lock, err := niwa.LockInstance(instanceRoot, "session-host")
+if errors.Is(err, niwa.ErrLockHeld) {
+	return err // another holder has it; try again later
+}
+if err != nil {
+	return err
+}
+defer lock.Release()
+
+v, err := niwa.RemovalVerdict(ctx, instanceRoot, niwa.VerdictOptions{Lock: lock})
+if err != nil {
+	return err
+}
+if v.RemovalAnswer != niwa.AnswerRemoved {
+	return fmt.Errorf("%s is still needed: %v", v.Instance, v.Reasons)
+}
+```
+
+Both calls take the absolute path of the instance's root, and refuse any other
+path before they read, lock or run anything.
+
+### The lock
+
+While your program holds the lock, `niwa resume`, `niwa destroy` and the other
+commands that change or remove the instance are refused, or leave it alone.
+Their messages show the name you gave and your process id. The name is 1 to 64
+printable ASCII characters and can't start with `niwa`.
+
+`LockInstance` tries once and doesn't wait. When another holder has the lock,
+the error matches `ErrLockHeld`, and it is a `*LockHeldError` whose `Holder` is
+the line the holder wrote, such as `niwa resume (pid 4242)`. Show that line to
+a person, but don't act on it: any program of the same account can write one.
+Your own process is refused too when it already holds the lock. On a platform
+niwa has no lock for, the error matches `ErrLockUnsupported`.
+
+The lock ends with `Release` or with your process. It keeps niwa's commands off
+the instance. It doesn't stop a session that is running in it.
+
+### The verdict
+
+`RemovalVerdict` removes nothing. It does run programs, as the command does:
+`git`, the agent, and the commands the workspace configures, with your
+program's environment. It can take minutes. End `ctx` to stop it, and the
+programs it started end first.
+
+An instance is safe to remove only when `RemovalAnswer` is `AnswerRemoved`.
+Otherwise it is `AnswerHeld` or `AnswerCouldNotCheck`, and `Reasons` names each
+check that keeps the instance. Don't read empty `Reasons` as a yes. An instance
+that was removed during the read, or whose time ran out, has none, and its
+`Reached` is false.
+
+A verdict says what was true when it was read. Hold the lock from before you
+ask until you have acted, or the answer can go stale. Without a lock the call
+still answers, and an instance another holder has locked gives
+`AnswerCouldNotCheck`.
+
+You can share one `*InstanceLock` between goroutines. Verdicts asked under it
+run one after another, and `Release` waits for the one that is running. A
+verdict still waiting then gets the reason `lock-released`.
+
+`WriteJSON` writes the document `niwa reap --verdict-only --json` prints for the
+instance.
+
+## Errors and warnings
+
+Every error is a `*niwa.Error`, but for the two the lock has of its own. Its
+`Reason` is the reason value `niwa sessions --json` gives for the same refusal,
+or one only the library has:
 
 | Reason | When |
 |--------|------|
 | `workspace-unknown` | `Workspace` isn't registered, or isn't an absolute path |
 | `global-config-unreadable` | the registry file can't be read |
 | `global-config-invalid` | the registry file doesn't parse |
+| `not-instance-root` | the path isn't the absolute path of an instance's root |
+| `holder-name-invalid` | `LockInstance` doesn't take the holder's name |
+| `lock-other-instance` | the lock given to `RemovalVerdict` is another instance's |
+| `lock-released` | the lock given to `RemovalVerdict` has been released |
 | `failed` | anything else, an ended context included |
 
 A workspace that is registered but can't be read isn't an error. It is in
@@ -80,8 +159,8 @@ The library never writes to your program's standard output or standard error
 and never ends the process. A warning the command prints to standard error
 comes back in `Warnings`. Error messages, warnings and names have credentials
 and terminal escapes removed and are cut to a fixed length. Paths and ids come
-back as they are, and so does everything in the document `WriteJSON` writes,
-which has to equal the command's.
+back as they are, and so does everything in the documents `WriteJSON`
+writes, which have to equal the commands'.
 
 A later release may add a field to any exported struct. Don't compare results
 with `==`, and name the fields when you write a struct literal.
@@ -153,12 +232,15 @@ exist yet: that a definition is unchanged since the last release.
   `TestEveryDocumentMemberIsProjectedOrListed` until it has an exported field
   or is on the `documentOnly` list in `sessions_test.go`. Give it a field when a
   program needs it to act on the answer correctly. List it, with the reason,
-  when it only describes the document.
+  when it only describes the document. `TestEveryVerdictMemberIsProjectedOrListed`
+  and `verdictOnlyInDocument` in `verdict_test.go` do the same for the verdict.
 - A new module in the library's build fails `TestOutsideProgramModules`, which
   names it. Add it to `compat/consumer/modules.txt` only when the library can't
   do without it: every caller compiles it.
 - The library's packages don't name the process's standard streams, exit or
   look for a niwa binary. An engine writes its warnings to a writer its caller
-  passes.
+  passes. A place in one of those packages that does so for a command, in code
+  the library doesn't run, is on the `notRunByTheLibrary` list in
+  `source_test.go` with its reason.
 - To change what niwa writes in a published format, add a version. Don't edit
   the definition of one a release has shipped.

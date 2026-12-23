@@ -1,8 +1,12 @@
 // Package niwa answers, for a program that hosts agent sessions, what niwa's
-// read commands answer, without running a niwa binary.
+// read commands answer, and takes the lock niwa's commands take on an
+// instance, without running a niwa binary.
 //
 // It reads what the commands read: niwa's registry and records under the
 // account's home directory, and the environment variables the commands read.
+// A removal verdict runs the programs niwa reap --verdict-only runs, and a lock
+// is a file niwa keeps under the home directory.
+//
 // It writes nothing to the calling program's standard output or standard
 // error and never ends the process. A warning a command would print to
 // standard error comes back in the result.

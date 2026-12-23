@@ -74,8 +74,8 @@ var removalCallers = map[string]removalCaller{
 
 // TestRemovalCallers_EveryCallerIsAccountedFor fails when a non-test function
 // in this package or in one of engineDirs calls a removal isRemovalCall
-// matches and isn't named in removalCallers, when a named one no longer does, or when one marked gated
-// no longer reaches the gate.
+// matches and isn't named in removalCallers, when a named one no longer does,
+// or when one marked gated no longer reaches the gate.
 func TestRemovalCallers_EveryCallerIsAccountedFor(t *testing.T) {
 	files := commandSources(t)
 	fset := token.NewFileSet()

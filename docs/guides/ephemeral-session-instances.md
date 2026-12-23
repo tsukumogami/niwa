@@ -3774,10 +3774,10 @@ root, and the root config installs again.
   is validated against the UUID pattern on every path construction; don't relax
   that check — it guards path traversal from untrusted hook input.
 - The job-state read (`internal/jobstate/state.go`) is shared by three
-  consumers (`internal/cli/job_state.go`): the SessionStart guard keys on
-  `template == "bg"`; the reaper's mapping-keyed liveness rule (`sessionLive`)
+  consumers (`job_state.go` in `internal/cli` and in `internal/removalpass`):
+  the SessionStart guard keys on `template == "bg"`; the reaper's mapping-keyed liveness rule (`sessionLive`)
   keys on the job entry being present (live) vs gone (deleted); and the reaper's
-  mapping-independent guard (`instanceHasLiveJob`) keys on any present job's
+  mapping-independent guard (`InstanceHasLiveJob`) keys on any present job's
   `cwd` resolving inside the instance, sparing an instance a live session is
   rooted in even when it has no usable mapping (the backstop's case). `state.json`
   is an undocumented Claude Code file, so absent fields decode to zero. Not
