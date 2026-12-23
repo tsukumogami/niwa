@@ -73,8 +73,9 @@ are and repeats none of them:
   A note with no `by`, from an older niwa, is not a person's stop. The
   wake pass also requires the note to be newer than the transcript's last
   turn. A delivered retask removes the note. The observer doesn't read
-  the note today. `niwa stop` writes no note for a session with no process:
-  it reports success and returns.
+  the note today, and neither does `niwa watch` when it continues a review.
+  `niwa stop` writes no note for a session with no process: it reports
+  success and returns.
 - **The over mark.** `<instance>/.niwa/retired.json`, written by
   removal's over seam when the workspace's `[session.over]` command says
   the unit is over, or by `niwa retire`. `removal.ReadMark` returns none,
@@ -470,8 +471,15 @@ stops and wakes dispatched sessions where its table ends in acting. When the
 arming would cover bring-backs, it says, before it asks for the code, what
 the two acts are, and this in plain words: a session that was cut off in the
 middle of a step may push, release, comment or call a service a second time
-when it comes back; niwa tells it to check first and can't make it. When the
-arming covers dialogs only it says that and leaves the repeat out.
+when it comes back; niwa tells it to check first and can't make it. It then
+names the two stops that may not hold (Decision 11): a session that is
+already down and is then stopped from Claude's own controls may come back,
+and so may one whose process was killed. It ends with the way to keep a
+session down, `niwa stop`, and with what that does: niwa won't bring the
+session back until somebody wakes it, though Claude or a person can still
+start it. It promises no more, because niwa controls neither. The guide's
+section on arming says the same. When the arming covers dialogs only the
+command says that and leaves the rest out.
 
 *Alternative: let an existing marker cover bring-backs.* Rejected: the
 person agreed to dialogs being cleared, not to sessions being restarted.
@@ -643,17 +651,12 @@ The runner's own stop, given to a session a bring-back had already stopped,
 has no process to end and may record nothing; the exception can't see it. The
 PRD lists it with the same gap for a crashed or retired session.
 
-**`niwa stop` on a session that is already down.** It writes no note today,
-so a person who runs it on a session waiting for a limit to lift, or between
-two tries, would be overridden at the next pass. It gains one write: for a
-listed session with no process it writes its stop note, naming no cut calls,
-before it reports success, and fails when it can't write it. That covers
-both ways the command returns early today: the job already recorded as
-stopped, which is what a bring-back's stop with a refused wake leaves, and
-no live process. The new note replaces the one that was there, so the
-observer's own note no longer stands and the session stays down. The wake
-pass reads the same note and holds the session `stopped-on-purpose`, which
-is what a person who ran the command meant.
+The exception has one more condition, which narrows the last gap. Retask
+writes its note just before it stops the session, so the runner's settle for
+that stop is dated at or after the note. A settle dated earlier is a stop
+somebody else made first, and row 5 leaves the session. That holds at the
+check right after the observer's own stop too, the one place where the two can
+meet.
 
 What the rule costs: the daemon also kills jobs by itself, some of them
 after a usage limit, and those stay down. No record on the machine tells
@@ -672,6 +675,123 @@ after it stalls.
 *Alternative: change the watcher's class order.* Rejected: the class is
 scored in the accuracy record and read by the dialog work and the alerts,
 and what it says, that a limit ended the last turn, is true.
+
+### Decision 11: How one `niwa stop` keeps a session down
+
+Resolved inline. `niwa stop` has to be the one command a person can rely on.
+On main it isn't, for four reasons:
+
+- the dialog work can owe a session a wake, and neither the read that rebuilds
+  that wake after a restart nor the one that finishes it looks at the stop
+  note;
+- any turn after the note ends it, whoever or whatever wrote the turn;
+- the note is stamped before the process has gone, so a turn that lands while
+  it ends is later than the note;
+- a session with no process gets no note at all.
+
+**Chosen: one check of the note, inside retask's core.** The check answers
+one of four: no stop, stopped on purpose, can't tell what came after, or the
+note can't be read. The core runs it for every
+caller that acts by itself (`observe`, `wake` and `watch`) and for
+`authority-change`, after it takes the instance lock and before a
+stop, and again as the last thing before it sends the wake. Any answer but
+the first refuses, with `stopped-on-purpose`, `release-unknown` or
+`stop-note-unreadable`, and stops and wakes nothing more. `niwa stop` takes
+the same lock to write the note, so none can land between that last check and
+the wake. A note written after the pass began is therefore seen on every
+path: a bring-back, the owed dialog wake, the wake pass, and a review `niwa
+watch` continues. `niwa retask` and `niwa resume` aren't checked:
+running one is the deliberate wake. `niwa authority change` is run by somebody
+too, but to change a record and not to start the session, so a refusal leaves
+its notice pending for the next wake, as a busy session does now.
+
+The cause function and the wake pass's holds call the same check, so the
+record and the act never disagree. In the pass, an owed dialog wake is
+dropped when the note stands, with a `leave` `stopped-on-purpose` line. The
+pass stays the store's only writer: `niwa stop` writes its note and the
+next pass drops the wake.
+
+**What releases a stop.** Only a deliberate wake dated after the note: a turn
+the activity read already gives a person, a person's answer to a permission
+prompt, or a `retask` or `resume` entry in the session's ledger. For an entry it's
+the entry's own time that counts, so a wake sent before the stop doesn't
+release it when its turn lands afterwards. A `niwa resume` with
+no prompt writes no entry, so `niwa resume` also removes the note once the
+session is running, as a delivered retask does. The wake pass and `niwa
+authority change` write `retask` entries too, but can't write one after a note
+that stands, since the check comes first. A turn labelled as a task notification, a
+schedule, a message from another session or the harness's own doesn't
+release, and neither does one the ledger gives the observer or `niwa watch`,
+even when a wake sent before the stop lands after it. Anything else is can't
+tell and stays down: a turn with no label, a resume made outside niwa, whose
+sender the activity read can't name, an ambiguous claim, a transcript that
+can't be read or doesn't reach back to the note, and a ledger that can't be
+read. The next turn a person types settles it.
+
+A restart changes none of this: the note is a file with a time, tied to no
+boot. A changed id doesn't either. The note is looked up under the id niwa's
+records hold, and the turns and the ledger are read under the id the session
+runs under now (Decision 7). Queued work is asked about only after the note's row.
+
+**The note is written twice.** `niwa stop` writes it before the stop, so a
+command that dies half way still leaves one, and again after the process has gone, the same note with a new time. A
+person's queued prompt can be taken up while the
+process is ending. It is a person's turn, so the release rule alone would let
+it through; the second time is later than any turn the ended process could
+write. If the second write fails, the command fails, says the session is down
+and says to run it again, which writes a note for a session already down. If
+the process hasn't gone when the wait ends, the command fails as it does now,
+and the first note stands. In either failure a person's turn taken up while
+the process was ending can still release the stop, which is why the command
+doesn't report success.
+
+*Alternative: only the second write.* Rejected: a command killed between the
+stop and the write would leave a stop nobody made.
+
+*Alternative: ignore turns within some seconds of the note.* Rejected: how
+long a process takes to end isn't bounded, and a person who types right after
+a stop means it.
+
+**A session that is already down gets a note.** For a listed session with no
+process, `niwa stop` writes its note, naming no cut calls, before it reports
+success, and fails when it can't. That covers both ways the command returns
+early today: the job already recorded as stopped, which is what the
+observer's own stop with a refused or owed wake leaves, and no live process.
+The new note replaces the one that was there.
+
+**When an act holds the lock.** `niwa stop` tries the lock once, as today. It
+fails with `concurrency`, exits non-zero, and says that the session isn't
+stopped, that niwa is acting on it, and to run the command again when the act
+is over. An act ends by itself, since each of its waits has a bound. Run
+again, `niwa stop` stops the session the act woke, or notes the one it left
+down, and no later pass wakes it. *Alternative: wait for the lock.* Rejected:
+it would hold a person at the terminal for as long as the act takes, with
+nothing stopped.
+
+**What it can't hold.** niwa doesn't control the runner or a person. Either
+can start the session, by attaching to it, resuming it or sending it a
+message. niwa doesn't stop it again. The note stands until a deliberate wake,
+so when that session goes down niwa leaves it down.
+
+**Why three other stops stay open.** Everything else niwa can't tell stays
+down, so each of these needs its reason.
+
+- *A process killed with a signal comes back.* A session whose process died
+  has to come back, and killing one is how that is checked. The runner's
+  records give a settle word and a time, and no signal or sender, so nothing
+  tells a person's kill from a crash. Leaving killed processes down would
+  leave every crash down.
+- *The runner's own stop on a session already down may not hold.* There is no
+  process to end, so the runner has nothing to settle, and what its listing
+  shows afterwards hasn't been captured. If it shows `stopped`, the listing
+  check in Decision 10 keeps the session down. If nothing is recorded, the
+  session looks like any other crashed or retired one, and leaving it down
+  would leave all of those down.
+- *The runner's own stop while the observer is stopping the same session may
+  not hold.* The settle's time tells the two apart when somebody's stop
+  settled first. When they overlap there is one settle for both, and the
+  runner has no lock niwa could take to keep them apart. Leaving down every
+  session the observer had stopped would mean no stalled session came back.
 
 ## Decision Outcome
 
@@ -719,7 +839,7 @@ them.
 
 | # | Evidence | Cause | Brought back |
 |---|----------|-------|--------------|
-| 1 | Stop note with `StoppedOnPurpose()` true, written after the last turn, or whose last turn can't be read | `stopped-on-purpose` | never |
+| 1 | Stop note with `StoppedOnPurpose()` true that no deliberate wake came after (Decision 11) | `stopped-on-purpose` | never; `cant-tell` (`release-unknown`) when what came after can't be told |
 | 2 | Stop note present and unreadable | `cause-unknown` (`stop-note-unreadable`) | never (`cant-tell`) |
 | 3 | No live process, and a stop note naming a retask caller, written after the last turn, with no bring-back in the store that the stop belongs to | `retask-stopped` | never |
 | 4 | A handoff record names the stop (no reader in this build) | `handover` | never |
@@ -746,8 +866,9 @@ what its stall was waiting for. The evidence is the transcript's last turn,
 which `Sources` carries for a session with no process too. A session stopped
 on a dropped connection is can't tell to main's reader and is row 6's.
 
-A stop note with no `by`, and one older than the last turn, match none of
-rows 1 to 3 and fall through to the rest, row 5 included.
+A stop note with no `by`, a `niwa stop` note a deliberate wake came after, and
+a retask's note older than the last turn match none of rows 1 to 3 and fall
+through to the rest, row 5 included.
 
 Rows 4 and 7 have no evidence this build can read: `handover` waits on the
 handoff record and `context-full` on a captured sample of the runner's
@@ -785,10 +906,11 @@ the table again.
   a host. Settling an undelivered act and reading a lost one at start check
   the act's kind, and make no pending wake for a bring-back. A delivered
   bring-back is looked up in the delivery ledger as a dialog act is, and a
-  missing entry disarms the host the same way.
+  missing entry disarms the host the same way. Finishing an owed dialog wake
+  drops it when the stop note stands.
 - **`internal/observe/sources/daemonlog.go`.** Whether a kill came since the
-  job's last claim. That and the claim time, which the reader has already,
-  go into `Sources`.
+  job's last claim, and the time of the last settle. Those and the claim
+  time, which the reader has already, go into `Sources`.
 - **`internal/observe/sources/jobstate.go`.** The job record reader
   gains the queued count, which `Sources` carries to `StopFacts.Queued`, and
   the pass reads the open question and block record for a session with no
@@ -807,9 +929,19 @@ the table again.
 - **`internal/removal`.** `ReadMark`'s answer tells a mark or ledger that
   couldn't be read from an absent one. Its other callers keep reading both
   as no mark.
-- **`internal/cli/retask.go`.** The `DiedMidTurn` admission.
-- **`internal/cli/stop.go`.** The stop note for a listed session with no
-  process.
+- **`internal/cli/retask.go`.** The `DiedMidTurn` admission, and the stop
+  note check for the callers that act by themselves, before a stop and before
+  the wake.
+- **`internal/cli/stop_standing.go` (new).** The shared check: the note, the
+  activity read's turns and the ledger in, one of four answers out. The core,
+  `StopFacts` and the wake pass's holds call it, and it replaces the wake
+  pass's own read of the note.
+- **`internal/cli/resume.go`.** Removes the stop note once the session is
+  running.
+- **`internal/cli/stop.go`.** The note's second write, the note for a listed
+  session with no process, and the text of a refusal while an act holds the
+  lock. A forced `niwa reset` ends its instance's sessions through the same
+  function with the lock already held, so its note gets the second write too.
 - **`internal/observe/watcher.go`.** The pass step, `Config.BringBack`,
   `Config.Holder`, `Config.CurrentID`, `Config.StopFacts`.
 - **`internal/observe/capture.go` (new).** Capture and the fixture
@@ -828,7 +960,7 @@ the table again.
 ```go
 // StopFacts is what the CLI layer reads for one session, as values.
 type StopFacts struct {
-    StopNote   NoteFact   // none | person | retask(kind, written at) | stale | unreadable
+    StopNote   NoteFact   // none | person | release-unknown | retask(kind, written at) | stale | unreadable
     Over       OverFact   // not-over | over | unreadable
     WakeRecord WakeFact   // none | claimed | held(reason) | settled | unreadable
     Queued     QueueFact  // count, or unreadable
@@ -851,8 +983,8 @@ type BringBackRequest struct {
     // or stalled, or due for another cause, is leave cause-changed. It
     // leaves this act out of the counts, so a session's sixth wake and a
     // host's twelfth act aren't refused by themselves. afterStop says retask has just
-    // stopped the session for this act, so the cause is the stall's; every
-    // row still runs.
+    // stopped the session for this act, so the cause is the stall's unless
+    // the settle is dated before retask's note; every row still runs.
     Recheck func(afterStop bool) Decision
 }
 
@@ -879,8 +1011,9 @@ BringBack func(context.Context, BringBackRequest) BringBackResult
 `OverFact` is built from `removal.ReadMark`: a valid mark is over; none
 and voided are not over; a mark or ledger entry that is present and fails
 its read is unreadable, by the typed answer `ReadMark` gains. `NoteFact` is
-built with the stop note's own reader, `StoppedOnPurpose()`, and the
-comparison with the transcript's last turn the wake pass makes.
+built with the stop note's own reader, `StoppedOnPurpose()` and the shared
+check of Decision 11; a retask's note is compared with the transcript's last
+turn.
 
 `BringBack`, in the CLI layer, hangs its checks on the two hooks retask's
 core already gives the observer, both of which run while the core holds the
@@ -955,34 +1088,44 @@ third attempts if it stalls again with no turn ended.
 
 Each phase names what it takes from main and builds only the rest.
 
-### Phase 1: Cause readings and the decision, recording only
+### Phase 1: One `niwa stop` keeps a session down
+
+On main: the stop note, `StoppedOnPurpose()`, the activity read, the ledger,
+retask's core and its instance lock, the dialog work's owed wake, the wake
+pass's hold. Builds: the shared check and its calls in the core, the wake
+pass and the owed wake; the note's second write; its removal by `niwa
+resume`; the note for a session
+already down; the refusal text; and the words these write, in `decide.go`,
+`clidoc` and the guide's rendered table. It needs nothing from a later phase and
+is worth having without them.
+
+### Phase 2: Cause readings and the decision, recording only
 
 On main: the classes with their stall and restart reasons, the error fields
 in `sources`, the settle, the decision line kind, the store,
-`SessionFacts`. Builds: the new words in `decide.go`, `clidoc` and the
-guide's rendered table, which come first because the package's own tests
-compare them; the queued count; `StopFacts` and its wiring to the stop note,
-over mark and wake record readers; the typed unreadable answer from
-`ReadMark`; the note `niwa stop` writes for a session already down;
-`causeOf`, `decideBringBack`, the store fields, the pass step, and the
-`Config.Holder` seam with a test stand-in. With no `BringBack` wired, every
+`SessionFacts`, and phase 1's check. Builds: the rest of the new words in
+`decide.go`, `clidoc` and the guide's rendered table, which come first because
+the package's own tests compare them; the queued count; `StopFacts` and
+its wiring to the stop note, over mark and wake record readers; the typed
+unreadable answer from `ReadMark`; `causeOf`, `decideBringBack`, the store
+fields, the pass step, and the `Config.Holder` seam with a test stand-in. With no `BringBack` wired, every
 `act` is written as `would-act`; with no holder wired, a session that passes
 every other row is written `cant-tell` `holder-unreadable`. The benchmark for
 the PRD's 50 millisecond bound on deciding is written here. After this phase
 a host's record names the cause of every stop.
 
-### Phase 2: Recorded stops
+### Phase 3: Recorded stops
 
 On main: nothing. Builds: `niwa observe capture`, the fixture format, the
 replay test and the first fixtures.
 
-### Phase 3: Following an id
+### Phase 4: Following an id
 
 On main: `resumedRunningID`, `sessiontranscript.Find`, the re-key on a new
 id. Builds: `Config.CurrentID`, the marker and store move, the
 `previous_session` field.
 
-### Phase 4: Acting
+### Phase 5: Acting
 
 On main: `Config.Unstick` and its wiring, retask's core with the
 `observe` caller and its hooks before the stop and before the wake, the
@@ -997,7 +1140,7 @@ none resumes, wakes or stops a real session, and none arms a host. After
 this phase a host with a holder read and a fresh arming brings sessions
 back.
 
-### Phase 5: Start at login
+### Phase 6: Start at login
 
 On main: the scheduler's drivers, records, proof and removal for the
 watch job, and the restart check. Builds: the job field, the oneshot unit
@@ -1030,8 +1173,8 @@ stop note doesn't bring the session back when there was a process to stop:
 and the cause is `cause-unknown`. An error line written into the transcript
 of a session settled `killed` changes nothing either, since the settle is
 asked before the line. Two cases rest on less. For a session that was
-already down when `niwa stop` ran, the note is the only record: removing it,
-or adding a later turn to the transcript, releases the session. And for a
+already down when `niwa stop` ran, the note is the only record: removing it, or adding a turn
+to the transcript labelled as a person's, releases the session. And for a
 crashed or retired session an error line does change the cause and the wait,
 within the same 8 days and attempt limits. The daemon log is a file of the
 user's too: something that can rewrite it could make a kill read as a crash.
@@ -1088,9 +1231,10 @@ its own security review. Three stops can still be missed, and all are listed
 under the PRD's Known Limitations: a process killed with a signal looks like
 a crash, and the runner's own stop on a session already down, a bring-back's
 own stop included, may record nothing. The third is the runner's own stop
-given in the moment between the last check and the observer's own stop, which
-looks like the observer's. `niwa stop` is recorded in the first two, and is
-refused in the third because the act holds the instance lock.
+while the observer is stopping the same session, which looks like the
+observer's. Decision 11 gives the reason each stays open. `niwa stop` is
+recorded in the first two, and is refused in the third because the act holds
+the instance lock.
 
 **Data exposure.** Decision lines carry ids, class, cause, reason,
 counts and times. They add no content to the record beyond what session
@@ -1107,11 +1251,15 @@ lines already hold.
   with the same functions, and can't both wake one session.
 - A session somebody stopped stays stopped, whichever stop they used and
   whatever had stalled it.
-- `niwa stop` leaves a record on a session that was already down, which the
-  wake pass honours too.
+- One `niwa stop` keeps a session down on every path niwa wakes sessions by,
+  the dialog work, the wake pass and `niwa watch` included.
 - A hand-resumed session stays watched.
 
 ### Negative
+
+- A session `niwa stop` stopped and a coordinator then starts with a message,
+  not through niwa, stays held: niwa won't bring it back or wake it until
+  somebody types in it or uses `niwa retask` or `niwa resume`.
 
 - No host brings a session back until the holder read exists.
 - A session the runner killed by itself after a limit stays down, because
@@ -1134,7 +1282,8 @@ lines already hold.
 - Recording works without the holder read, so a host's record builds
   toward the accuracy check meanwhile, and shows how many sessions the
   settle rule leaves down.
-- `niwa observe arm` says what it arms and what can repeat, before the code.
+- `niwa observe arm` says, before the code, what it arms, what can repeat, which
+  stops may not hold, and that `niwa stop` is the way to keep a session down.
 - Every fact, the over mark included, is read again under the lock before a
   stop and before a wake.
 - The `concurrency` refusal names the lock, and the command can be run
