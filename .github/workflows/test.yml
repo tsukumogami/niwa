@@ -254,7 +254,7 @@ jobs:
           fi
           echo "OK: HEAD unchanged and the working tree is as the suite found it"
 
-      # Everything from here down is Linux-only: the Claude and tsuku
+      # Everything from here down is Linux-only: the vault and tsuku
       # integration steps consume shared credentials and rate limits that
       # gain nothing from a second platform, and the shell-init check inspects
       # Go string output that does not vary by OS.
@@ -311,21 +311,6 @@ jobs:
           INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
           INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
           INFISICAL_TEST_PROJECT_ID: ${{ secrets.INFISICAL_TEST_PROJECT_ID }}
-
-      - name: Install Claude CLI
-        if: matrix.os == 'ubuntu-latest' && env.ANTHROPIC_API_KEY != ''
-        run: npm install -g @anthropic-ai/claude-code
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-
-      # NIWA_TEST_REQUIRE_CLAUDE makes the exempt Claude scenario fail the
-      # run when it skips here, so a missing claude CLI or key can't pass.
-      - name: Claude integration tests
-        if: matrix.os == 'ubuntu-latest' && env.ANTHROPIC_API_KEY != ''
-        run: make test-functional-claude-integration
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          NIWA_TEST_REQUIRE_CLAUDE: "1"
 
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Verify shell-init output

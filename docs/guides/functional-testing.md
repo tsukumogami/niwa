@@ -79,6 +79,30 @@ A run whose paths and tags select no scenario at all fails with `no scenario
 selected`. godog on its own passes such a run, so a misspelt tag or a line
 that holds no scenario would otherwise look like a green suite.
 
+### The live Claude scenario is hand-run
+
+One scenario in `workspace-imports.feature`, tagged `@claude-integration`,
+checks that a real Claude Code session loads the workspace context niwa
+writes. No CI job runs it, so a green check says nothing about it. Run it by
+hand when you change how the context files or their imports are written:
+
+```
+make test-functional-claude-integration
+```
+
+It needs the `claude` CLI on `PATH`, and either that CLI's own login or
+`ANTHROPIC_API_KEY` in your environment. It starts two real sessions, which are
+billed. If the CLI is missing the target fails with `required exempt scenario
+did not run`; if the CLI has no login and no key, the sessions give no answer
+and the scenario fails. The target also fails when `CI` or `GITHUB_ACTIONS` is
+set. A plain `make test-functional` also runs the scenario
+on a machine with `claude` on `PATH`, and skips it on one without.
+
+What CI does check is the part niwa controls. `TestApplyCharacterization` in
+`internal/workspace` creates an instance and pins the path and content of
+`.claude/rules/workspace-imports.md` and of each file it imports. It doesn't
+show that Claude Code loads them.
+
 ### What a run reports
 
 The suite runs godog in strict mode, so an undefined or pending step fails
@@ -94,8 +118,8 @@ feature, the scenario, what became of it (`ran`, `skipped`, `pending` or `not
 selected`) and the table's reason, which ends in `runs in:` and the CI job
 that runs it, or `none`. `TestExemptionsHoldExactlyFive` pins the table at
 five entries: adding one is a decision, not a way to make a run pass. An
-exempt scenario can be made mandatory for one job. The Claude integration
-job sets `NIWA_TEST_REQUIRE_CLAUDE=1`, and with it set the claude scenario
+exempt scenario can be made mandatory for one command. The hand-run Claude
+target sets `NIWA_TEST_REQUIRE_CLAUDE=1`, and with it set the claude scenario
 fails the run unless it ran.
 
 The skip record has one `skipped:` line for each reason any other scenario
