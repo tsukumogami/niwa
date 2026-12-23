@@ -1155,8 +1155,9 @@ func (e *Env) refusal(rc repoConfig) (key, why string) {
 // changedDuringThePass prefixes what a re-check found during the pass.
 const changedDuringThePass = "changed during the pass: "
 
-// configRefused is the error a status call returns when the configuration
-// read right before it keeps the repository: the call isn't started.
+// configRefused is the error for a configuration, read again beside a call,
+// that keeps the repository. Read before the call, the call isn't started;
+// read after it, the call may have run the program.
 type configRefused struct {
 	key, why string
 }
@@ -1164,8 +1165,8 @@ type configRefused struct {
 func (c *configRefused) Error() string { return changedDuringThePass + c.why }
 
 // recheckConfig runs the configuration read on a repository again, under
-// the same bound as the first, right before a call that could start a
-// program the configuration names. It returns what it read and nil when
+// the same bound as the first, right before or after a call that could
+// start a program the configuration names. It returns what it read and nil when
 // nothing keeps, a *configRefused naming the key when the configuration now
 // keeps the repository, and the read's own error when it fails, which keeps
 // too.

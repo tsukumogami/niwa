@@ -247,10 +247,11 @@ func WithCaseTwins(fn CaseTwinFunc) ScanOption {
 type RecheckFunc func(ctx context.Context, dir, call string) error
 
 // WithRecheck makes the scan run fn after every status and merge-tree it
-// starts, one that failed included. An error from fn takes the place of what
-// the call printed, and the scan treats it as it does a call the builder
-// refused, which lists the repository as at risk. A key written between the
-// builder's own check and the call is seen only by a read after it.
+// starts, one that failed included, unless it failed because the scan's
+// context ended. An error from fn takes the place of what the call printed,
+// and the scan treats it as it does a call the builder refused, which lists
+// the repository as at risk. A key written between the builder's own check
+// and the call is seen only by a read after it.
 func WithRecheck(fn RecheckFunc) ScanOption {
 	return func(c *scanConfig) { c.recheck = fn }
 }
@@ -553,8 +554,8 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		}
 	}
 
-	// 2. Landed by content. A merge-tree the builder refused lists the
-	// branch with the refusal, which names the key.
+	// 2. Landed by content. A merge-tree refused before it ran, or
+	// after by the second read, lists the branch with the refusal.
 	mergeTreeOK := cfg.mergeTreeSupported(dir)
 	if mergeTreeOK {
 		for _, r := range defaults {
@@ -585,8 +586,9 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 	v := branchVerdict{}
 	count := countUnlanded(cfg, dir, tip, defaults, mergeTreeOK)
 	if count.refused != nil {
-		// Not only an inexact count: the merge-tree may have run a program,
-		// and a release doesn't answer that.
+		// Not only an inexact count: the configuration names a program, or
+		// can't be read, and the merge-tree may have run it. A release answers
+		// for the commits, not for that.
 		return branchVerdict{kind: LossScanError, reason: fmt.Sprintf("counting the commits not on %s failed: %v", describeDefaults(defaults), count.refused)}
 	}
 	unlanded := count.text()
@@ -966,7 +968,7 @@ func contentCandidates(cfg scanConfig, dir, tip, def string) (cands []string, do
 // each, in order. ok is false when the batch couldn't answer (a tree that can't
 // be read, a merge git gave up on, output that doesn't parse): the caller then
 // asks one candidate at a time, which skips such a candidate and goes on. A
-// merge-tree the builder refused to start ends the check with that refusal,
+// merge-tree refused before or after it ran ends the check with that refusal,
 // as it does one candidate at a time.
 func landedByContentBatch(cfg scanConfig, dir, tip string, cands []string) (landed, ok bool, err error) {
 	res, ok, err := landedByContentMany(cfg, dir, []contentAsk{{tip: tip, cands: cands}})
