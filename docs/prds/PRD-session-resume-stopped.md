@@ -6,20 +6,20 @@ problem: |
   reason unrelated to its work (a usage limit, a failed request, a dead
   process, idle retirement, a host restart) stays that way until a person
   brings it back by hand. A usage limit or a failed request usually leaves
-  the process alive and idle, and the observer reads that session as a turn
-  that ended normally. For the stops it does class, it records that acting
-  work would bring three of them back and acts on nothing, and some stops (a
-  deliberate stop, a handover, a unit marked over, a full context, a cause
-  nobody can establish) must never be undone.
+  the process alive and idle, so nothing even looks stopped. The observer
+  classes these stops and stalls and acts on none of them, and some stops
+  must never be undone: one a person or a manager made, one nobody can rule
+  that out for, a handover, a unit marked over, a full context.
 goals: |
   The observer brings a stopped or stalled dispatched auto session back as
   the same session with its dispatched options, at the time its cause
-  allows, through niwa's existing wake-in-place and resume paths. It leaves
-  every stop it must not undo, or can't explain, with the cause recorded,
-  never starts or stops a session another program holds, acts on a host only
-  after that host's record has passed the accuracy check and a person armed
-  it, and offers starting the observer at login as a setting that is off by
-  default.
+  allows, through niwa's existing path for waking a session in place. A
+  session a person or a manager stopped is never brought back, and neither
+  is one niwa can't tell that about. Every stop it leaves has its cause
+  recorded. It never starts or stops a session another program holds, acts
+  on a host only after that host's record has passed the accuracy check and
+  a person armed it for bring-backs, and offers starting the observer at
+  login as a setting that is off by default.
 absorbed:
   - docs/briefs/BRIEF-session-resume-stopped.md
 ---
@@ -38,10 +38,9 @@ Absorbed [BRIEF-session-resume-stopped](docs/briefs/BRIEF-session-resume-stopped
 stop for a reason that has nothing to do with its work: a usage limit, a
 failed request, a dead process, idle retirement, a host restart. It stays
 stopped until a person notices and brings it back by hand. The observer
-already classes these stops and records that acting work would bring some of
-them back, but it acts on nothing, and some stops (a deliberate stop, a
-handover, a unit marked over, a full context, a cause nobody can establish)
-must never be undone.
+already classes these stops, but it acts on nothing, and some stops (a
+deliberate stop, a handover, a unit marked over, a full context, a cause
+nobody can establish) must never be undone.
 
 **The outcome a user should get.** A person who dispatches auto sessions and
 leaves, or the coordinator reading their results, comes back to find that
@@ -61,10 +60,11 @@ person reviewing a host's record before letting the observer act.
 **Where it ends.** In: the decision for each stopped dispatched session, by
 cause, including a session whose process is still alive and idle after a
 usage limit or a failed request; bringing sessions back through `niwa
-retask`'s and `niwa resume`'s existing paths with their recorded options;
+retask`'s existing path with their recorded options;
 the per-host switch and record-only path the dialog work already has;
 recording causes; reading the over mark niwa already writes; start-at-login
 as a setting off by default; recorded stops for acceptance. Out: sessions
+the runner no longer lists (a narrowing this PRD made; see R4), sessions
 standing on a dialog, review sessions `niwa watch` starts, idle sessions
 with open work and nothing set to wake them, alerting a person, a worker
 whose coordinator is gone, writing the over mark, and the handoff record
@@ -88,28 +88,31 @@ classes each stop: stopped by a usage limit, stopped by a failed request,
 process died, retired by the runner, stopped on purpose, can't tell. For
 the first three it records `would: bring-back`. Nothing acts on that.
 
-The usage-limit and failed-request classes also miss the common case. The
-observer reads how a session's last turn ended only for a session with no
-live process. A usage limit or a failed request usually doesn't end the
-process: the runner writes the error as the turn's reply and the session
-sits alive and idle. The observer records that session as a turn that
-ended normally with nobody asked, the same as a session that finished its
-work, and its record never says a limit was hit.
+A usage limit or a failed request usually doesn't end the process: the
+runner writes the error as the turn's reply and the session sits alive and
+idle. The observer's record names that case too, as stopped by a usage
+limit or by a failed request with a reason of its own, and names a death at
+a host restart. Both are recorded only. Everything in the observer that
+decides something (the dialog work, alerts, the idle workers' path) still
+treats those sessions as it did before the record named them.
 
 Bringing everything back would be wrong. A session a person or a
 coordinator stopped on purpose, or one a successor replaced at a handover,
-must stay stopped. So must a session whose unit has been marked over, one
+must stay stopped, and so must one that may have been stopped that way: the
+runner writes the same word when it kills a job itself and when someone
+tells it to, so a stalled session a coordinator then stopped can look like
+one the limit stopped. So must a session whose unit has been marked over, one
 that filled its context (a resume would fail the same way), and one whose
 request failed for a reason only a person can fix, such as a login that
 expired. A usage limit lifts at a named time, and a wake before then only
-fails again. A session another program holds (one a person has open in a
+fails again. A session cut off in the middle of a step may already have
+pushed, released or posted something whose result it never saw, and it can
+do that twice when it comes back. A session another program holds (one a person has open in a
 terminal or an app, for example) isn't niwa's to stop or start unasked.
 Some stops can't be explained from what niwa can read, and acting on a
 guess is worse than leaving the session for a person.
 
-Today the observer's record also loses information a person needs: the
-class "failed request" lumps a dropped connection together with an expired
-login, a host restart leaves sessions the observer can't explain, a
+Today the observer's record also loses information a person needs. A
 session the runner retired while it stood on a dialog reads as retired
 rather than as waiting on a person, a stop `niwa stop` made reads the same
 as one a retask or the runner made, and nothing tells a stop caused by a
@@ -130,8 +133,8 @@ program holds is never stopped or started by the observer.
 
 Acting is switched on per host, with the switch the dialog work already
 has, and only once the host's record passes the accuracy check and a
-person arms it knowing it arms bring-backs too; until then the record
-shows what would have been done. A person who wants sessions back after a
+person arms it for bring-backs, having been told what can go wrong; until
+then the record shows what would have been done. A person who wants sessions back after a
 restart without typing a niwa command turns on start-at-login; everyone
 else gets them back at the next niwa command run on the host.
 
@@ -151,7 +154,12 @@ else gets them back at the next niwa command run on the host.
 - As a coordinator handing a unit to a successor, I want the predecessor I
   stopped to stay stopped, so that two sessions never work the same unit.
 - As a person who stopped a session on purpose, I want it to stay stopped
-  until I bring it back, so that the observer never overrides me.
+  until I bring it back, however I stopped it and whatever else was wrong
+  with it, so that the observer never overrides me.
+- As a person arming a host, I want to be told before I confirm that a
+  session cut off mid-step may push, release or comment twice, so that I
+  choose that risk knowingly, and so that an upgrade never chooses it for
+  me.
 - As a person with a session open in a terminal or an app, I want the
   observer to leave that session alone, so that nothing stops or restarts
   it under me.
@@ -183,9 +191,9 @@ else gets them back at the next niwa command run on the host.
   as standing on a dialog, as a turn that ended, as finished or as gone.
 - **Stall**: a session whose process is alive and idle and whose last turn
   ended on an error the runner wrote in place of the model's reply: its
-  usage-limit error or a failed request. A stall lasts until a pass finds
-  the session working, standing on a dialog, stopped, or idle with a last
-  turn that isn't such an error.
+  usage-limit error or a failed request. A stall is never a turn that ended
+  normally. It lasts until a pass finds the session working, standing on a
+  dialog, stopped, or idle with a last turn that isn't such an error.
 - **First seen**: the host-clock time of the first pass that classed a
   stop or a stall. Every wait in this document is measured from it unless
   it says otherwise. A stop or stall that follows a delivered bring-back,
@@ -198,13 +206,23 @@ else gets them back at the next niwa command run on the host.
   read from message text or from text a model wrote.
 - **Bring back**: wake the session so it runs again as the same session
   with the launch options it was dispatched with (R15).
-- **Attempt**: one bring-back whose outcome is `delivered` (R19).
+- **Attempt**: one bring-back whose wake was sent, or may have been: its
+  outcome is `delivered`, or one of the words R19 lists for a wake that was
+  sent and not confirmed, or `outcome-lost`.
 - **Attempt count**: the number of attempts for one session and one
   cause. A pass that classes the session's turn as ended normally sets
   every count for that session to 0. Nothing else does: a stop or stall
   that follows a bring-back with no turn ending normally in between keeps
   every cause's count as it was, whatever its own cause.
 - **Pass**: one run of the observer, every 120 seconds.
+- **Last live class**: how the observer last classed the session while its
+  process ran (working, standing on a dialog, turn ended and somebody asked,
+  turn ended and nobody asked, stalled, can't tell), with the time of that
+  pass. A turn that ended with a need stated for a person counts as somebody
+  asked. A stall also keeps whether a person's answer was owed (R9a).
+- **Settle**: the line the runner's daemon writes in its own log when a
+  job's process ends. It has one word for how the process ended and says
+  neither who asked nor why.
 - **Acting on / off**: the per-host switch `niwa observe arm` and `niwa
   observe disarm` set, which the dialog work already uses. On a host
   where acting is off, the observer records what it would have done and
@@ -222,7 +240,8 @@ else gets them back at the next niwa command run on the host.
   person or an ancestor session runs `niwa retire`.
 - **Wake pass**: `niwa wake run`, the separate program that wakes a
   session whose wait has an item that was met. It has its own switch, its
-  own record and its own count of wakes.
+  own record and its own count of wakes, which holds a session after 10
+  wakes since a person last typed in it, however many days that takes.
 - **Held by another program**: a session that a program other than niwa
   has open or is driving, such as a terminal attached to it or an app
   showing it. How that is read is not defined here (R23).
@@ -251,37 +270,43 @@ else gets them back at the next niwa command run on the host.
   the session's last live class and its time, and the last decision and
   reason it recorded, in a store that survives its own restarts. After the
   observer restarts it takes these from the store, so a restart can
-  lengthen a wait but never shorten it and never resets a count. A store
-  that can't be read makes the attempt history unreadable.
+  lengthen a wait but never shorten it and never resets a count. For an act
+  the store also holds which kind it is, a dialog wake or a bring-back, and
+  for a bring-back that stopped a stalled session, that retask confirmed the
+  stop was the observer's. A store that can't be read makes the attempt
+  history unreadable. An entry an older niwa wrote, with no kind, is a
+  dialog wake.
 
 ### Which sessions
 
-- **R4.** The rule decides for dispatched sessions its current pass
-  classes in one of two ways. The first is stopped for a reason other than
-  finishing or being gone: the classes for a usage limit, a failed
-  request, a dead process, retirement by the runner, a stop on purpose,
-  and a stopped session it can't tell about. The second is stalled: alive
-  and idle, with a last turn that ended on the runner's usage-limit error
-  or on a failed request. This feature needs the observer's record to
-  class a stalled session as stopped by a usage limit or stopped by a
-  failed request, with a reason that tells it from a session whose
-  process is gone, never as a turn that ended normally, and to count a
-  stall as a stop under that class in `niwa observe summary`. It also
-  needs the record to carry the error kind, the limit type and the reset
-  time for such a session. That classing is
-  separate work, which records only and acts on nothing; this feature
-  reads the class, the reason and those fields from the record and builds
-  none of the classing or the reading. On a
-  niwa without it, a stalled session reads as a turn that ended normally
-  and gets no decision.
+- **R4.** The rule decides for dispatched sessions the runner still lists
+  and its current pass classes in one of two ways. The first is stopped for
+  a reason other than finishing: the classes for a usage limit, a failed
+  request, a dead process, retirement by the runner, a stop on purpose, and
+  a stopped session it can't tell about. The second is stalled: alive and
+  idle, with the class for a usage limit or a failed request and the reason
+  the observer's record gives that case (`idle-rate-limit-line`,
+  `idle-request-error-line`). The record also carries the error kind, the
+  limit type and the reset time for such a session, and names a death at a
+  host restart (`stopped-by-reboot`). This feature reads the class, the
+  reason and those fields as the observer first read them, and not the
+  older class the dialog work, the alerts and the idle workers' path map
+  them back to. Those three keep the mapped class and behave as they do
+  today.
+
+  A session the runner no longer lists is never brought back and gets no
+  decision. The observer has nothing to decide on: it classes such a session
+  as gone, or as can't tell when it can't rule out that the session still
+  runs, and never as stopped, so no cause can be read for it. `niwa retask`
+  can't wake it either and refuses with `job-entry-gone`. A person can still
+  bring one back with `niwa resume`.
 
   A session the current pass classes as standing on a dialog belongs to
   the dialog work and gets no decision here; a stopped session that last
   stood on a dialog does get one (`waiting-on-person`, R6). None of these
-  gets a decision: a working session, one whose turn ended normally, a
-  finished or gone session (a session whose instance was removed reads as
-  gone), a session the runner already relaunched by itself, and a session
-  that isn't a dispatched session.
+  gets a decision either: a working session, one whose turn ended normally,
+  a finished session, one the runner already relaunched by itself, and a
+  session that isn't a dispatched session.
 
 ### The decision
 
@@ -293,13 +318,13 @@ else gets them back at the next niwa command run on the host.
   | 1 | a fact is unreadable: over mark, mode, wait record, attempt history, person activity, in that order | `cant-tell` | `over-unreadable`, `mode-unreadable`, `hold-unreadable`, `attempts-unreadable` or `activity-unreadable` |
   | 2 | the session's unit is marked over | `leave` | `over` |
   | 3 | mode is `interactive` | `leave` | `interactive` |
-  | 4 | the cause is one that is never brought back (R6) | `leave` or `cant-tell` | the cause's word from R6 |
+  | 4 | the cause is one that is never brought back (R6) | `leave` or `cant-tell` | the word R6 gives |
   | 5 | the session holds a wait record | `leave` | `held` |
   | 6 | the wake pass has a wake waiting for the session (R12) | `leave` | `wake-owned` |
   | 7 | the session's attempt count for this cause is 3 | `leave` | `attempts-used` |
   | 8 | 3 bring-backs in a row ended without delivery (R19) | `leave` | `gave-up` |
   | 9 | a bring-back ended without delivery less than 30 minutes ago (R19) | `leave` | `retry-wait` |
-  | 10 | the session had 6 delivered wakes from the observer in the last 24 hours, counting the dialog work's wakes and an act still in flight (R11) | `leave` | `daily-limit` |
+  | 10 | the observer sent the session 6 wakes in the last 24 hours, counting the dialog work's wakes and an act still in flight (R11) | `leave` | `daily-limit` |
   | 11 | the host began 12 observer acts in the last hour, counting the dialog work's acts (R11) | `leave` | `host-limit` |
   | 12 | a person acted in the session within the last 30 minutes, or activity niwa can't attribute did | `leave` | `person-active` or `unattributed-active` |
   | 13 | the cause's time to bring back hasn't come (R6), or for `idle-retired` the queued count can't be read (R9) | `leave`, or `cant-tell` for the unreadable count | the cause's waiting word from R6, or `queue-unreadable` |
@@ -316,30 +341,51 @@ else gets them back at the next niwa command run on the host.
   between it and an act.
 
 - **R6.** The cause decides whether a stop or stall is ever brought back,
-  and when. A row that says "stopped or stalled" applies whether the
-  session's process is gone or alive and idle.
+  and when. The rows are checked in order and the first that applies is the
+  cause. Everything that could be somebody's own stop comes before every
+  cause that is brought back, so a usage limit or a failed request never
+  hides one. A row that says "stopped or stalled" applies whether the
+  session's process is gone or alive and idle; every other row is about a
+  session with no live process.
 
-  | Cause | Cause word | Brought back | When (order 13 waiting word) |
-  |-------|-----------|--------------|------------------------------|
-  | Stopped by `niwa stop` (R8) | `stopped-on-purpose` | no | |
-  | Stopped by a niwa retask, other than the observer's own, whose wake wasn't delivered (R8) | `retask-stopped` | no | |
-  | Usage limit, stopped or stalled, with a readable reset time (R7) | `usage-limit` | yes | at or after 2 minutes past the reset time (`before-reset`) |
-  | Usage limit with no readable reset time | `reset-unknown` | no; decision `cant-tell` | |
-  | Failed request a retry can fix (the runner's server or connection error kind), stopped or stalled | `request-failed` | yes | at or after 5 minutes past first seen when the attempt count is 0, 15 minutes when it is 1, 45 minutes when it is 2 (`backing-off`) |
-  | Failed request only a person can fix (an authentication failure, a request the model refused or the API rejected, an unknown error kind), stopped or stalled | `needs-person` | no | |
-  | Process died | `process-died` | yes | on the second consecutive pass that classes the stop, the first-seen pass being the first (`too-soon`) |
-  | Host restart (R10) | `host-restarted` | yes | on the first pass the observer makes after the boot time, with no wait |
-  | Retired by the runner while idle, or idle at a host restart | `idle-retired` | yes, once work arrives (R9) | until work is queued for it (`no-work`) |
-  | Retired by the runner, or stopped by a host restart, while standing on a dialog | `waiting-on-person` | no | |
-  | Full context (R13) | `context-full` | no | |
-  | Stopped on purpose, with a handoff record naming the stop (R22) | `handover` | no | |
-  | Stopped on purpose with no record of who stopped it | `cause-unknown` | no; decision `cant-tell` | |
-  | Any stop the observer can't tell about, or whose cause evidence can't be read | `cause-unknown` | no; decision `cant-tell` | |
+  | # | Cause | Cause word | Brought back | When (order 13 waiting word) |
+  |---|-------|-----------|--------------|------------------------------|
+  | 1 | Stopped by `niwa stop` (R8) | `stopped-on-purpose` | no | |
+  | 2 | A stop note that is there and fails its read | `cause-unknown`, reason `stop-note-unreadable` | no; decision `cant-tell` | |
+  | 3 | Stopped by a niwa retask, other than a bring-back's own confirmed stop, whose wake wasn't delivered (R8) | `retask-stopped` | no | |
+  | 4 | A handoff record names the stop (R22; nothing writes one yet) | `handover` | no | |
+  | 5 | Somebody may have stopped it: the runner's record doesn't rule that out (R8) | `cause-unknown`, reason `stop-not-ruled-out` | no; decision `cant-tell` | |
+  | 6 | The observer can't tell about the stop | `cause-unknown` | no; decision `cant-tell` | |
+  | 7 | Full context (R13) | `context-full` | no | |
+  | 8 | Stalled while a person's answer is owed (R9a), whether or not the process has gone since | `stalled-on-person` | no | |
+  | 9 | Retired by the runner, dead, or stopped by a host restart, and last seen alive on a dialog or with somebody asked | `waiting-on-person` | no | |
+  | 10 | Usage limit, stopped or stalled, with a readable reset time (R7) | `usage-limit` | yes | at or after 2 minutes past the reset time (`before-reset`) |
+  | 11 | Usage limit with no readable reset time | `reset-unknown` | no; decision `cant-tell` | |
+  | 12 | Failed request a retry can fix (the runner's server error kind), stopped or stalled | `request-failed` | yes | at or after 5 minutes past first seen when the attempt count is 0, 15 minutes when it is 1, 45 minutes when it is 2 (`backing-off`) |
+  | 13 | Failed request only a person can fix (an authentication failure, a request the model refused or the API rejected), stopped or stalled | `needs-person` | no | |
+  | 14 | A failed request whose error kind can't be read, or is one niwa doesn't know (a dropped connection today, see below) | `cause-unknown` | no; decision `cant-tell` | |
+  | 15 | Host restart, last seen working (R10) | `host-restarted` | yes | on the first pass the observer makes after the restart, with no wait |
+  | 16 | Host restart, with no last live class kept, or one that was can't tell (R10) | `cause-unknown` | no; decision `cant-tell` | |
+  | 17 | Retired by the runner while idle, or idle at a host restart | `idle-retired` | yes, once work arrives (R9) | until work is queued for it (`no-work`) |
+  | 18 | Process died, with no host restart | `process-died` | yes | on the second consecutive pass that classes the stop, the first-seen pass being the first (`too-soon`) |
+  | 19 | Anything else, or cause evidence that can't be read | `cause-unknown` | no; decision `cant-tell` | |
 
-  A cause marked "decision `cant-tell`" gives decision `cant-tell` at
-  order 4; every other never-brought-back cause gives `leave`. The two
-  stop-note rows are checked before every other cause, whatever class the
-  stop has.
+  A row marked "decision `cant-tell`" gives decision `cant-tell` at order 4,
+  with the cause word as the reason unless the row names another; every
+  other never-brought-back cause gives `leave`.
+
+  Rows 10 to 14 come before the deaths and the retirement on purpose. A
+  session that stalled and was then retired, crashed, or was cut off by a
+  host restart keeps the cause its stall had, with that cause's own wait, so
+  a restart or a crash never brings a session back before its limit lifts.
+  The transcript shows the stall: its last turn is the runner's error line.
+
+  A dropped connection has an error kind of its own that niwa's reader
+  doesn't know. A session stopped on one is can't tell and falls to row 14.
+  A session alive and idle on one keeps the turn-ended class it had, so it
+  gets no decision here. Both are left alone. Adding the kind to the reader
+  takes a captured sample of the line and is work of its own; once the
+  reader knows it, it belongs in row 12.
 - **R7.** A usage limit's reset time is read from the runner's
   usage-limit error line, the last turn of the session's transcript. The
   runner writes it as a number of seconds since the epoch in two places on
@@ -367,62 +413,117 @@ else gets them back at the next niwa command run on the host.
   A stalled session can write further error lines while it waits, as its
   own scheduled work runs into the limit again. Each pass reads the last
   turn as it stands, so the reset time is always the newest line's.
-- **R8.** A stop is `stopped-on-purpose` when the session's stop note
-  says `niwa stop` wrote it and the session has taken no turn since the
-  note was written. That is the rule niwa's wake pass already applies. A
-  note that names a retask caller, with no turn since, is a stop niwa made
-  in order to wake the session and then didn't deliver the wake for; the
-  command that made it has already reported that result to whoever ran
-  it, so it is `retask-stopped` and left. The one exception is a note the
-  observer's own retask wrote, for an act the observer's store records
-  against the session: that stop was the observer's, made to wake a
-  stalled session. The session keeps the cause its stall had and is
-  decided by the table as any stopped session with that cause, R19's
-  30-minute wait and give-up included. A note with
-  no `by`, as an older niwa wrote, is not a person's stop, and neither is a note older
-  than the session's last turn: in both cases the cause comes from the
-  rest of R6. A stop note that is there and fails its read gives
-  `cause-unknown`. This feature reads the note and never writes or removes
-  it.
+- **R8.** A session a person or a manager stopped is never brought back,
+  whatever else is true of it, and one niwa can't rule that out for is left
+  alone too, with the reason recorded. Three reads carry the rule.
+
+  *niwa's own stop.* A stop is `stopped-on-purpose` when the session's stop
+  note says `niwa stop` wrote it and the session has taken no turn since the
+  note was written. That is the rule niwa's wake pass already applies. When
+  a `niwa stop` note is there and the session's last turn can't be read, the
+  stop is `stopped-on-purpose` too. `niwa stop` writes that note today only
+  when there is a process to stop: on a session that is already down it
+  reports success and records nothing, so a person who runs it on a session
+  waiting for its limit to lift would be overridden. This feature has `niwa
+  stop` write the note for a listed session with no process as well.
+
+  *A stop niwa made in order to wake.* A note that names a retask caller,
+  with no turn since, is a stop niwa made in order to wake the session and
+  then didn't deliver the wake for; the command that made it has already
+  reported that to whoever ran it, so it is `retask-stopped` and left. The
+  one exception is the stop of a bring-back: the observer's own note,
+  written after the runner last started the session, for an act the
+  observer's store records against the session as a bring-back, with the
+  stop confirmed by retask. The session then keeps the cause its stall had
+  and is decided by the table as any stopped session with that cause, R19's
+  wait and give-up included. If any of that is missing, the most likely
+  being a confirmation the observer never got to store, somebody else may
+  have made the stop and row 5 applies. A stop the dialog work made is not a
+  bring-back's.
+
+  *The runner's own stop.* The runner's stop command leaves no note. The
+  runner's daemon settles a job `killed` when it kills a finished job, when
+  it kills a job a usage limit stopped, and when somebody told it to stop
+  one, and `done` when a person leaves the session themselves; nothing it
+  writes says which. So a stop is ruled out as somebody's only when the
+  daemon's log says one of these and the runner's listing doesn't show the
+  job as `stopped`:
+
+  - the process crashed;
+  - the daemon retired the job itself;
+  - the job was started and never settled, and its process is gone.
+
+  Every other stop is `cause-unknown` with `stop-not-ruled-out`: a job
+  settled `killed` or `done`, one with a settle niwa doesn't know, and one
+  the log says nothing about. A usage-limit or failed-request line at the
+  end of the transcript changes none of this. It says why the session
+  stalled, not who stopped it.
+
+  A note with no `by`, as an older niwa wrote, is not a person's stop, and
+  neither is a note older than the session's last turn: in both cases the
+  cause comes from the rest of R6, the runner's own stop included. The
+  observer reads the note and never writes or removes one itself; retask
+  writes its own note for a stop it makes, as it does today.
 - **R9.** Work has arrived for an idle-retired session when the runner's
   job record for the session shows a queued count above 0. Work handed to
   the session through `niwa retask` already wakes it and needs nothing
   here. When the runner's queued count can't be read, the decision at
   order 13 is `cant-tell` with `queue-unreadable`. When work has arrived, order 13
   passes and order 16 acts with cause `idle-retired`.
-- **R10.** A stop is caused by a host restart when the host's boot time
-  is later than the last pass that classed the session as live, no pass
-  between that one and the boot time classed it as stopped, and the
-  session isn't running now. A session that was already stopped when the
-  host restarted keeps the cause it had. A session whose last such pass showed it
-  working is `host-restarted`; one that showed it standing on a dialog is
-  `waiting-on-person`; one that showed its turn ended is `idle-retired`;
-  one that showed it stalled keeps the stall's cause. A session with no
-  pass before the boot time recorded isn't a host-restart stop and takes
-  the cause its class gives. The observer keeps the boot time it last saw
-  and each session's last live class and its time in the store (R3). A
-  boot time that can't be read skips this check, and the cause comes from
-  the class. Where the observer's record already classes a stop as a
-  death at a host restart, which the same separate work as in R4 adds,
-  this feature takes the restart from that class and doesn't read the
-  boot time a second time.
+- **R9a.** A person's answer is owed to a stalled session when the session
+  has an open question, when the runner holds a block record for it, or when
+  its last live class before the stall was a dialog or a turn that ended
+  with somebody asked. Such a stall
+  is `stalled-on-person`: the session isn't stopped and isn't woken, because
+  a wake would take the question away from the person it was put to. The
+  runner also writes a stated need into the job record of a session a usage
+  limit stalled, so a stated need by itself does not mean a person was
+  asked. With a stated need and no last live class from before the stall,
+  niwa can't tell which it is, and the cause is `cause-unknown`. An open
+  question or a block record that can't be read gives the same.
+- **R10.** A stop is caused by a host restart when the observer's record
+  gives it that reason (`stopped-by-reboot`): the runner started the session
+  before the host's boot time and never settled it, the session's last line
+  in the record before the boot shows it alive, and the observer hasn't seen
+  it alive since. This feature takes the restart from that reason and
+  doesn't work out the boot time a second time. A session that was already
+  stopped when the host restarted isn't one of these and keeps the cause it
+  had. What the session was doing comes from its last live class (R3):
+  working is `host-restarted`; stalled keeps the stall's cause; waiting on a
+  person, on a dialog or after asking a question, is `waiting-on-person`;
+  turn ended with nobody asked is `idle-retired`. With no last live class in
+  the store, or one that was itself can't tell, the cause is
+  `cause-unknown`: niwa doesn't guess that a session was working. A death
+  that isn't a host restart needs no last live class to be `process-died`.
 - **R11.** A bring-back counts against the observer's own limits and no
-  other: 3 attempts for a cause, 6 delivered wakes a session in 24 hours,
-  and 12 acts a host in an hour. The last two are the dialog work's
-  counters, and a dialog wake and a bring-back count in them alike. The
-  wake pass keeps its own count of the wakes it sends, in its own record.
-  Its wakes don't count against the observer's limits, and a bring-back
-  doesn't count against the wake pass's. A bring-back's turn is entered in
-  the session's ledger as niwa's, so neither the wake pass nor the read of
-  last person activity takes it for a person's turn.
-- **R12.** A session both the observer and the wake pass could wake is
-  the wake pass's. The wake pass has a wake waiting for a session when its
-  record for the session holds a wake that hasn't settled. The observer
-  reads that record and never writes it; a record that is there and fails
-  its read counts as a wake waiting. While one is waiting the observer
-  records `leave` `wake-owned`, whatever the wake pass's own switch says,
-  and decides the session again once the record shows the wake settled or
-  gone.
+  other: 3 attempts for a cause, 6 wakes a session in 24 hours, and 12 acts
+  a host in an hour. The last two are the dialog work's counters, and a
+  dialog wake and a bring-back count in them alike. A wake that was sent and
+  not confirmed counts in both the attempts and the 6. The wake pass keeps
+  its own count of the wakes it sends, in its own record. Its wakes don't
+  count against the observer's limits, and a bring-back doesn't count
+  against the wake pass's. A bring-back's turn is entered in the session's
+  ledger as niwa's, so neither the wake pass nor the read of last person
+  activity takes it for a person's turn.
+- **R12.** A session both the observer and the wake pass could wake is the
+  wake pass's, for as long as the wake pass is really going to wake it. That
+  is the case when its record for the session shows:
+
+  - a wake it has claimed and not settled; or
+  - a wake held for the quiet time after a person's turn; or
+  - a wake held because the session's process was still running, or a
+    terminal was attached to it, when the process is now gone.
+
+  A wake held for any other reason doesn't make the session the wake pass's.
+  Its own limit of 10 and its switch being off are two of them: neither
+  clears by itself, so waiting on them could keep the session down for good.
+  A wake that shows one of the three for 60 minutes with nothing changing
+  stops counting as well, since a wake pass that runs settles each of them
+  sooner. The observer reads that record and never writes it. A record that
+  is there and fails its read, or holds a reason word the observer doesn't
+  know, counts as a wake waiting for as long as it does. While one is
+  waiting the observer records `leave` `wake-owned`, and decides the session
+  again once it isn't.
 - **R13.** A stop is a full-context stop only when the runner wrote a
   structured field for it that the design names from a captured sample.
   Until that detector is present, such a stop takes the cause its class
@@ -434,32 +535,47 @@ else gets them back at the next niwa command run on the host.
 
 ### Bringing a session back
 
-- **R15.** An `act` decision brings the session back through niwa's
-  existing paths and no other. A stalled session, whose process is alive
-  and idle, is stopped and woken through `niwa retask`'s path for a live
-  idle session. A stopped session whose job entry the runner still lists
-  is woken in place through `niwa retask`'s path for a stopped session. A
-  stopped session whose job entry is gone and whose instance is still
-  there is brought back through `niwa resume`'s path with the session's
-  launch record. The observer never restores an instance that was
-  removed: such a session reads as gone and gets no decision (R4). The
-  wake carries a fixed message naming the cause: "niwa's observer brought
-  this session back after it stopped (<cause>). Nothing was approved or
-  answered for you. Carry on with the task you were working on." The
-  continued session has the launch options it was dispatched with
+- **R15.** An `act` decision brings the session back through `niwa retask`'s
+  existing path and no other. A stalled session, whose process is alive and
+  idle, is stopped and woken through that path's handling of a live idle
+  session. A stopped session is woken in place. A session the runner no
+  longer lists is never brought back, and an instance that was removed is
+  never restored (R4).
+
+  A session whose process died in the middle of a turn still reads as
+  working in the runner's job record, and retask refuses such a session as
+  `busy` today. For a bring-back, retask takes it as a stopped session when,
+  and only when, two reads made under the instance lock agree: the runner
+  shows no live process for it, and nothing is running in its instance.
+  Nothing is interrupted: a session with a process, or with anything running
+  in its instance, is still refused, and so is one where either read fails.
+  No other caller of retask gets this.
+
+  The wake carries a fixed message naming the cause: "niwa's observer
+  brought this session back after it stopped (<cause>). Nothing was approved
+  or answered for you. Your last steps may have finished without their
+  result being recorded. Before you repeat anything that reaches outside
+  this machine (a push, a release, a comment, a message, a call to a
+  service), check whether it already happened. If you can't tell, stop and
+  say so instead of repeating it. Otherwise carry on with the task you were
+  working on." Retask's own notice of the calls that were cut while running
+  goes with it, unchanged. niwa can ask the session to check and can't make
+  it (R21).
+
+  The continued session has the launch options it was dispatched with
   (permission mode, name, model, settings, plugin directories,
-  environment). The observer never asks for a copy and never resumes with
-  different options: when retask reports that a launch option would
-  differ from the launch record (its `options-drift` word) or that a
-  policy now forces a stricter permission mode (`policy-tightened`), the
-  session isn't brought back, and where a hand-run `niwa resume` would
-  start the session in the stricter mode, the observer's resume refuses
-  with `policy-tightened` instead. A bring-back passes no admission check,
-  as a hand-run `niwa retask` or `niwa resume` passes none. A stalled
-  session with work of its own in flight (a background shell or a monitor
-  that keeps it listed busy) is not stopped: the read just before the
-  stop gives `leave` `work-in-flight`, or `cant-tell`
-  `in-flight-unreadable` when that can't be read.
+  environment). The observer never asks for a copy and never wakes a session
+  with different options: when retask reports that a launch option would
+  differ from the launch record (its `options-drift` word) or that a policy
+  now forces a stricter permission mode (`policy-tightened`), the session
+  isn't brought back. A bring-back passes no admission check, as a hand-run
+  `niwa retask` passes none.
+
+  A stalled session with work of its own in flight (a background shell, a
+  monitor or any other task its job record counts) is not stopped. The read
+  just before the stop answers one of three things: none, some, or can't
+  tell. Some gives `leave` `work-in-flight`; can't tell, which a missing
+  count is, gives `cant-tell` `in-flight-unreadable`; only none goes ahead.
 - **R16.** A session runs under a session id that can differ from the one
   it was dispatched under: `niwa resume` can move niwa's records to a new
   id, and the runner can continue a session under a new id while niwa's
@@ -467,49 +583,62 @@ else gets them back at the next niwa command run on the host.
   under the id it runs under now and keeps its store entry (R3) with it.
   Lines written from the pass that finds the change carry the new id, and
   the first of them also carries the id it replaced, so a session brought
-  back by hand or by the observer isn't recorded as gone and then as a
-  stranger.
-- **R17.** Immediately before its first change to the session (the stop
-  of a stalled session, the wake or resume of a stopped one), the observer
-  reads every fact again and runs the whole table (R5) again; it goes
-  ahead only if the table still gives `act`. At the same point it runs the
-  two checks the dialog work runs before it acts, unchanged: that the host
-  is still armed, and the dialog work's authority check for the session.
-  Otherwise it records what the table or the check now gives, with the
+  back by a person's `niwa resume` or by the observer isn't recorded as gone
+  and then as a stranger.
+- **R17.** The observer reads every fact again and runs the whole table (R5)
+  again while its act holds the instance lock (R18), at two points: before
+  it stops a stalled session, and before it sends any wake. It goes ahead
+  only if the table still gives `act` for the same cause. A stopped session
+  has only the second point. Reading before the lock is taken isn't enough:
+  another niwa command could change the session between the read and the
+  lock.
+
+  The second read of a stalled session differs in two ways, because the
+  stop is now the observer's own: the cause is the stall's (R8), and the act
+  in progress doesn't count against its own limits. If it fails, the session
+  is left stopped (R31).
+
+  At both points the observer also runs the two checks the dialog work runs
+  before it acts, unchanged: that the host is still armed for this act
+  (R21), and the dialog work's authority check for the session. When the
+  table or a check says no, the observer records what it now gives, with the
   dialog work's words for the second (`disarmed`, `no-authority`,
-  `authority-unreadable`), and changes nothing. For a stalled session
-  there is a second read, between the observer's stop and its wake. It
-  covers the two dialog-work checks and R5's orders 1, 2, 3, 5, 12, 14 and
-  15 and nothing else, because the stop and the stop note are now the
-  observer's own. If it fails, the session is left stopped (R31).
+  `authority-unreadable`), and changes nothing more.
 - **R18.** An act runs under the instance lock niwa already takes for
   `niwa resume`, `niwa retask`, `niwa stop` and the wake pass, taken the
   way those take it: one try, with no wait. When another niwa command
-  holds it, the act ends with retask's or resume's `concurrency` word,
-  nothing is stopped or woken, and the session is decided again on the
-  next pass (this one outcome doesn't start the 30-minute wait of R19). A
+  holds it, the act ends with retask's `concurrency` word, nothing is
+  stopped or woken, and the session is decided again after a short wait
+  (this one outcome doesn't start the 30-minute wait of R19). The wait is
+  there so that one instance another command holds for long can't use up the
+  host's 12 acts an hour; how long it is belongs to the build. A
   hand-run `niwa resume` or `niwa retask` on a session the observer is
   acting on is refused the same way, as it is today for any two niwa
   commands on one instance. This feature adds no lock of its own.
-- **R19.** An act's outcome is `delivered` when retask or resume reports
-  the same session running again. A delivered act is recorded as one `act`
-  line with outcome `delivered` and counts one attempt. Any other outcome
-  counts no attempt and is recorded as one `cant-tell` line whose reason
-  is retask's or resume's reason word, from the list in
-  `docs/guides/program-results.md`. That list includes the words for a
-  session whose transcript or start directory can't be used
-  (`transcript-gone`, `transcript-dir-gone`, `hooks-missing`,
-  `dir-not-trusted`), `copy-started` when the runner started a copy, which
-  retask removes, and `wake-unconfirmed`. After an act that ended without
-  delivery for any reason but `concurrency`, the session isn't tried again
-  for 30 minutes (`retry-wait`), and after 3 such acts in a row it is left
-  (`gave-up`) until a pass classes it as working or as a turn that ended
-  normally. A `concurrency` outcome neither counts toward the 3 nor
-  starts the row again. An act the observer began but whose outcome it never recorded,
-  because it restarted mid-act, is read at the next start: a session that
-  still needs a decision is decided again with no attempt counted, and a
-  running one is recorded as `cant-tell` with `outcome-lost` and counts no
-  attempt.
+- **R19.** An act's outcome is `delivered` when retask reports the same
+  session running again. It is recorded as one `act` line with outcome
+  `delivered` and counts one attempt. Any other outcome is recorded as one
+  `cant-tell` line whose reason is retask's reason word, from the list in
+  `docs/guides/program-results.md`, or the word R17's reads gave.
+
+  Some of those outcomes come after the wake was sent: `copy-started`,
+  `copy-left`, `wake-unconfirmed` and `woke-with-drift`. The session may
+  have taken the turn, so each counts one attempt, as a delivered one does.
+  The rest, such as the words for a session whose transcript or start
+  directory can't be used (`transcript-gone`, `transcript-dir-gone`,
+  `hooks-missing`, `dir-not-trusted`), sent nothing and count none.
+
+  After an act that ended without delivery for any reason but `concurrency`,
+  the session isn't tried again for 30 minutes (`retry-wait`), and after 3
+  such acts in a row it is left (`gave-up`) until a pass classes it as
+  working or as a turn that ended normally. A `concurrency` outcome neither
+  counts toward the 3 nor starts the row again.
+
+  An act the observer began but whose outcome it never recorded, because it
+  restarted mid-act, is read at the next start and recorded as `cant-tell`
+  with `outcome-lost`. It counts one attempt, since the wake may have been
+  sent, and one act without delivery. The session is then decided again from
+  the start by the table (R31).
 - **R20.** The observer sends nothing about a session to any other
   session, and alerts nobody.
 
@@ -519,16 +648,34 @@ else gets them back at the next niwa command run on the host.
   observe arm` turns acting on after the host's record passes the accuracy
   check, the daily re-check turns it off when the record no longer
   passes, and the same `disarmed` line records it. There is no separate
-  switch per feature or per cause. A host armed by a niwa that couldn't
-  bring sessions back is armed for dialogs only: it brings nothing back
-  until a person runs `niwa observe arm` again with a niwa that says, at
-  that command, that arming covers bring-backs: its output names both
-  things it arms, dialogs and bring-backs. On a host where acting is
-  off, or armed for dialogs only, every decision this feature would act on
-  is recorded as `would-act` and nothing is stopped, woken or resumed. A
-  niwa whose observer has no bring-back path wired in records `would-act`
-  where a wired one would act, and brings nothing back, whatever the
-  switch says.
+  switch per feature or per cause. Arming stays a person's act: it refuses
+  any other caller, as it does today.
+
+  *What an arming covers.* The marker arming writes lists the acts the
+  person agreed to: dialogs, or dialogs and bring-backs. A marker with no
+  list, as every niwa before this one writes, covers dialogs only. What a
+  marker covers never grows by itself. Installing a niwa that can bring
+  sessions back doesn't add bring-backs to it, and neither does anything
+  else that changes in the build; a person runs `niwa observe arm` again.
+
+  *Bring-backs need the holder read.* While the build has no holder read
+  (R23), `niwa observe arm` refuses to cover bring-backs. It arms dialogs,
+  writes a marker that lists dialogs only, and says that bring-backs aren't
+  covered and why. The holder read arriving later doesn't widen that marker.
+
+  *What the person is told.* Before the person types the code that confirms
+  an arming that covers bring-backs, the command says in plain words that it
+  arms two things, clearing dialogs and bringing stopped sessions back, and
+  that a session cut off in the middle of a step may push, release, comment
+  or call a service a second time: niwa tells the session to check first and
+  can't make it. An arming that covers dialogs only doesn't mention the
+  repeat, and doesn't claim to cover bring-backs.
+
+  On a host where acting is off, or armed for dialogs only, every decision
+  this feature would act on is recorded as `would-act` and nothing is
+  stopped or woken. A niwa whose observer has no bring-back path wired in
+  records `would-act` where a wired one would act, and brings nothing back,
+  whatever the marker says.
 
 ### What this feature reads and doesn't own
 
@@ -536,7 +683,10 @@ else gets them back at the next niwa command run on the host.
   `unit-over` hold: a mark that niwa's ledger vouches for means the unit
   is over. No mark, or a mark that doesn't count (one niwa didn't write,
   or one for another instance), means not over. A mark or a ledger entry
-  that is there and can't be read is unreadable (R5, order 1). The
+  that is there and can't be read is unreadable (R5, order 1), and the
+  session is left alone. niwa's reader reports that case and an absent mark
+  alike as no mark today, with only the wording of its reason between them;
+  this feature needs an answer that tells the two apart. The
   observer never writes or clears the mark and never runs the workspace's
   over command; removal and `niwa retire` do both.
 
@@ -544,11 +694,11 @@ else gets them back at the next niwa command run on the host.
   names the stopped session. Nothing in niwa writes one today; it is
   other work's to add. Until it exists, the observer has no handover
   cause: a stop on purpose that `niwa stop` didn't record is
-  `cause-unknown` and is left alone. When it exists, the observer reads
-  it and never writes it.
+  `cause-unknown` with `stop-not-ruled-out` and is left alone. When it
+  exists, the observer reads it and never writes it.
 - **R23.** Nothing niwa does on its own starts or stops a session another
   program holds. For this feature that means the observer never stops a
-  stalled session, and never wakes or resumes a stopped one, while
+  stalled session, and never wakes a stopped one, while
   another program holds it (R5, orders 14 and 15). How niwa learns that a
   session is held is a separate design, and this feature depends on it:
   until that read is present in the build the fact is unreadable, and a
@@ -561,7 +711,8 @@ else gets them back at the next niwa command run on the host.
 
 - **R24.** The observer writes a decision line, in the line kind the
   dialog work defines, carrying the session, its class, the cause word,
-  the decision, the reason word, the attempt count for the cause, the
+  the decision, the reason word, the runner's settle word when the reason is
+  `stop-not-ruled-out`, the attempt count for the cause, the
   reset time and the limit type when the cause is `usage-limit`, and for
   an act its outcome. It writes one when a session's decision or reason
   differs from the last one recorded for it (R3) or the reset time on it
@@ -618,9 +769,15 @@ else gets them back at the next niwa command run on the host.
 - **R31.** A failure anywhere in acting (a refusal, a timeout, an
   unreadable fact) leaves a stopped session stopped. A stalled session
   the observer stopped and couldn't wake is left stopped with retask's
-  stop note, and the wake is finished by the dialog work's rule for a
-  wake the observer began and didn't finish (R8). A failure never leaves a copy running,
-  a session resumed with other options, or a call approved.
+  stop note. Later passes decide it again from the start by this feature's
+  table, with R19's wait and limits. An interrupted bring-back is decided
+  the same way. The dialog work's rule for finishing a wake it began never
+  applies to a bring-back, and a bring-back leaves nothing for that rule to
+  find. When the observer was interrupted after the stop and before retask's
+  confirmation of it was stored, the stop can't be told from somebody
+  else's, so the table gives `cause-unknown` and the session stays stopped
+  (R8). A failure never leaves a copy running, a session woken with other
+  options, or a call approved.
 - **R32.** Acting doesn't change which instances `niwa reap` removes.
 - **R33.** Deciding adds no more than 50 milliseconds, as the mean over
   100 passes in the package's Go benchmark, to a pass for 50 watched
@@ -632,11 +789,15 @@ Criteria marked replay run on recorded stops (R29) because the cause can't
 be produced on demand. Criteria marked fake run against the functional
 tests' fake runner, which writes the listing, job records and transcript
 fields a test sets and logs every stop, wake and resume call it receives
-and every message sent to a session.
+and every message sent to a session. No criterion that names the fake or a
+replay touches a real session: tests use a temporary home directory and
+stand-ins, and nothing they run stops or wakes a session of the host.
 An armed host is one where the switch is on and covers bring-backs (R21);
-a test arms it with a record that passes the accuracy check. Unless a
+a test makes it one by writing the marker and a passing record in its
+temporary home. No criterion asks a program to arm a real host. Unless a
 criterion says otherwise, the test's stand-in for the holder read (R23)
-answers that no other program holds the session.
+answers that no other program holds the session, and a killed session is
+one the fake's daemon log settles as crashed.
 
 Bringing back:
 
@@ -646,23 +807,37 @@ Bringing back:
       next; the fake logs one wake in place for the same session id, and
       the session's permission mode, name, model, settings, plugin
       directories and environment equal its launch record.
+- [ ] Fake: the same session killed while its job record reads working is
+      brought back the same way. With a process still running in its
+      instance, or appearing there after the decision and before the wake,
+      nothing is stopped or woken and the line is `cant-tell` with retask's
+      `busy` word; with either read failing, nothing is woken. A hand-run
+      `niwa retask` on such a session is refused as `busy`, as today.
 - [ ] Fake: the same session with its job entry removed and its instance
-      still there is brought back through resume (the fake logs a resume,
-      not a wake in place), with the same launch options compared field by
-      field. With its instance removed as well, the session gets no
-      decision line and the fake logs no resume.
+      still there gets no decision line, whether the observer classes it
+      as gone or as can't tell, and the fake logs no wake and no resume. The
+      same holds with its instance removed as well.
 - [ ] Fake: the wake message the fake receives is the fixed message from
-      R15 with the cause word filled in.
+      R15 with the cause word filled in, the check-before-repeating text
+      included; when the session was cut off with a call running, retask's
+      notice naming that call is in the same turn.
 - [ ] Fake: the same kill on a host where acting is off leaves the session
       stopped, logs no wake or resume, and records `would-act`
       `process-died`.
-- [ ] Fake: on a host armed by a marker that doesn't cover bring-backs,
-      the same kill records `would-act` `process-died` and logs no wake,
-      while a session on a permission prompt on the same host is still
-      acted on by the dialog work. After `niwa observe arm` is run again,
-      the next kill is acted on.
+- [ ] Fake: on a host armed for dialogs only, by a marker with no list and
+      by one that lists dialogs, the same kill records `would-act`
+      `process-died` and logs no wake, while a session on a permission
+      prompt on the same host is still acted on by the dialog work. The
+      result is the same after the observer is replaced by a newer build
+      with the bring-back path, and after it is replaced by one with the
+      holder read: the marker is byte-for-byte unchanged and nothing is
+      brought back. Once the marker lists bring-backs, the next kill is
+      acted on.
+- [ ] With no holder read in the build, arming writes a marker that lists
+      dialogs only and prints that bring-backs aren't covered and why. With
+      the stand-in present, it writes one that lists both.
 - [ ] Fake: an observer with no bring-back path wired in, on an armed
-      host, logs no stop, wake or resume for any cause.
+      host, logs no stop or wake for any cause.
 - [ ] Replay: a usage-limit stop whose reset time is 05:00 gives `leave`
       `before-reset` at 04:50, 05:01 and 05:01:59, and `act`
       `usage-limit` at 05:02; the line carries the reset time.
@@ -681,15 +856,17 @@ Bringing back:
       `five_hour` or `seven_day` as the line named it, and `other` for a
       value the observer doesn't know or a missing one; the decision and
       its times are the same for all three.
-- [ ] Replay: a server or connection error stop gives `leave`
+- [ ] Replay: a server error stop gives `leave`
       `backing-off` at 4 minutes after first seen and `act`
       `request-failed` at 5; after one delivered attempt and a new stop
       with no turn ended, `backing-off` at 14 minutes and `act` at 15;
       after two, `backing-off` at 44 and `act` at 45.
-- [ ] Replay: an authentication failure stop, a refused-request stop and
-      a stop with an error kind the rule doesn't know each give `leave`
-      `needs-person` on every pass; a failed-request stop whose error kind
-      can't be read gives `cant-tell` `cause-unknown`.
+- [ ] Replay: an authentication failure stop and a refused-request stop
+      each give `leave` `needs-person` on every pass; a failed-request stop
+      whose error kind can't be read, and a stop on an error kind niwa
+      doesn't know, a dropped connection among them, give `cant-tell`
+      `cause-unknown`. A session alive and idle on an unknown error kind
+      gets no decision line.
 - [ ] Fake: an idle-retired session whose job record shows a queued count
       of 0 gives `leave` `no-work`; when the fake sets the count to 1, the
       next pass gives `act` `idle-retired` and the fake logs one wake for
@@ -723,10 +900,30 @@ Stalled sessions:
       classed stopped by a failed request with the stalled reason; one alive and idle after an
       authentication-failure line gives `leave` `needs-person` on every
       pass and is never stopped.
-- [ ] Fake: a stalled session that the fake lists with a background shell
-      running is not stopped at its reset time plus 2 minutes, and the
-      line is `leave` `work-in-flight`; with that read failing it is
+- [ ] Fake: a stalled session whose job record counts a background shell is
+      not stopped at its reset time plus 2 minutes, and the line is `leave`
+      `work-in-flight`; with a task of any other kind it is the same; with
+      the job record unreadable, or with a count missing from it, it is
       `cant-tell` `in-flight-unreadable`.
+- [ ] Fake: a session stalled on a usage limit with an open question, one
+      with a block record, and one whose last pass before the stall was on a
+      question dialog are each `leave` `stalled-on-person` past the reset
+      time, and the fake logs no stop and no wake. One whose job record
+      states a need, with no question and no block record, and whose last
+      pass before the stall was working, is brought back; the same one with
+      no last live class in the store is `cant-tell` `cause-unknown`.
+- [ ] Fake: a session stalled on a usage limit that the fake then stops the
+      way the runner's own stop command does (settled `killed`, listed
+      `stopped`) is `cant-tell` with cause `cause-unknown` and reason
+      `stop-not-ruled-out` on every pass, past the reset time included, and
+      no wake is logged. The same holds for one stalled on a server error,
+      for one settled `killed` and listed `done`, for one settled `done`,
+      and for one the daemon log has no line for. This is what a handover
+      made with the runner's own stop looks like, and the line says why the
+      session was left.
+- [ ] Fake: a session stalled on a usage limit whose process then crashes,
+      and one the runner then retires, each keep cause `usage-limit` and are
+      not woken before 2 minutes past the reset time.
 - [ ] Fake: a usage-limit line whose own timestamp is 30 days ahead of
       the pass's clock, with a reset time a day after that, gives
       `cant-tell` `reset-unknown`.
@@ -740,10 +937,17 @@ Stalled sessions:
       pass 30 minutes after the refusal gives `act` `usage-limit` with the
       fake logging a wake and no stop. With the observer's store entry for
       the session removed, the same session is `leave` `retask-stopped`.
+- [ ] Fake: an observer killed after it stopped a stalled session and before
+      it stored retask's confirmation records `outcome-lost` at its next
+      start and then `cant-tell` `stop-not-ruled-out`; the dialog work's
+      finishing wake is never sent for it. With the confirmation stored, the
+      session is decided by its stall's cause after the 30-minute wait.
 - [ ] Fake: a stalled session that ends a turn normally between the
-      observer's decision and its stop is not stopped. A stalled session
-      whose mode the test switches to interactive between the observer's
-      stop and its wake is left stopped and not woken.
+      observer's decision and its stop is not stopped. For each of the table's
+      facts, changed by the test after the act takes the instance lock and
+      before its stop, the session isn't stopped; changed between the stop and
+      the wake, the session is left stopped and not woken, and the line has
+      the word the table gives for that fact.
 - [ ] `niwa observe summary` counts each stall once as a stop under its
       class.
 
@@ -756,12 +960,13 @@ Host restart and start at login:
       logs a wake for each. A session last seen with its turn ended is
       recorded `idle-retired`, one last seen on a dialog
       `waiting-on-person`, and one last seen stalled on a usage limit
-      `usage-limit`.
+      `usage-limit`, which isn't woken before 2 minutes past its reset
+      time. One with no last live class in the store is `cant-tell`
+      `cause-unknown` and isn't woken.
 - [ ] The same boot time change with the observer's store kept across an
       observer restart gives the same decisions. With the boot time made
-      unreadable, or for a session first seen after the boot time, no
-      `host-restarted` cause is recorded and the cause comes from the
-      class.
+      unreadable, or for a session the runner started after the boot time,
+      no `host-restarted` cause is recorded.
 - [ ] Turning start-at-login on installs one login item for the observer
       through the scheduler's driver for the host (the systemd user unit,
       the launch agent or the crontab entry) and `niwa watch schedule
@@ -788,41 +993,52 @@ Leaving alone:
       `stopped-on-purpose` on every pass, including when a boot time
       change follows the stop and when the row afterwards reads as a dead
       process.
+- [ ] Fake: a session a usage limit stopped, whose process has crashed and
+      which is waiting for its reset time, is `leave` `stopped-on-purpose`
+      from the pass after `niwa stop` is run on it, past the reset time
+      included, and the fake logs no wake.
 - [ ] Fake: a session whose stop note names a retask caller, with no turn
       since, written by a retask the observer didn't make, is recorded
       `leave` `retask-stopped`. A session with a
       `niwa stop` note older than its last turn, and one whose note has
-      no `by`, each take the cause their class gives: killed afterwards,
-      each is `process-died`. A session whose stop note is there and
-      fails its read is `cant-tell` `cause-unknown`.
+      no `by`, each take the cause the rest of R6 gives: crashed afterwards,
+      each is `process-died`; stopped afterwards with the runner's own stop,
+      each is `cause-unknown`. A session whose stop note is there and fails
+      its read is `cant-tell` with cause `cause-unknown` and reason
+      `stop-note-unreadable`.
 - [ ] Fake: a session stopped with the runner's own stop command, with no
-      stop note, is `cant-tell` `cause-unknown`.
+      stop note, is `cant-tell` with cause `cause-unknown` and reason
+      `stop-not-ruled-out`, and its line names the settle word.
 - [ ] Fake: a stopped session the observer classes as can't tell is
       recorded `cant-tell` `cause-unknown`.
 - [ ] Fake: a session whose unit is marked over with `niwa retire`'s mark
       and ledger entry, then whose process is killed, is recorded `leave`
       `over`. With a mark file the ledger doesn't vouch for, the session
       is decided as not over. With a mark file that can't be parsed, it
-      is `cant-tell` `over-unreadable`. With a valid mark and ledger
+      is `cant-tell` `over-unreadable`, and the same with a ledger that can't
+      be read beside a mark. With a valid mark and ledger
       entry for a different instance copied in, it is decided as not
-      over. Across all four cases the mark file and the ledger are
+      over. Across all these cases the mark file and the ledger are
       byte-for-byte unchanged and the test's over command logs no run.
 - [ ] Fake: a session the holder stand-in reports as held by another
       program, otherwise due, is recorded `leave` `held-elsewhere` and
-      the fake logs no stop, wake or resume, for a stopped session and
+      the fake logs no stop or wake, for a stopped session and
       for a stalled one; with the stand-in removed,
       as in a build without the holder read, the same session is
       `cant-tell` `holder-unreadable`, and a session still waiting for
       its reset time is recorded `leave` `before-reset` as before.
-- [ ] Fake: a killed session for which the wake pass's record holds an
-      unsettled wake is recorded `leave` `wake-owned` with the wake
-      pass's switch on and with it off; once the record shows the wake
-      settled, the next pass decides the session by its cause. With the
-      record unparseable it is `leave` `wake-owned`.
-- [ ] Fake: a session that got 10 wakes from the wake pass in the last 24
-      hours and none from the observer is not at `daily-limit`; after a
-      bring-back, the wake pass's count for the session is unchanged and
-      `niwa sessions` reports the same last person activity as before.
+- [ ] Fake: a killed session for which the wake pass's record holds a
+      claimed wake, one held for the quiet time, or one held because the
+      process was still running, is recorded `leave` `wake-owned`; once the
+      record shows the wake settled, or after 60 minutes of the same record,
+      the next pass decides the session by its cause. One held at the wake
+      pass's limit, or because its switch is off, is decided by its cause at
+      once. With the record unparseable, or with a reason word the observer
+      doesn't know, it is `leave` `wake-owned`.
+- [ ] Fake: a session that got 10 wakes from the wake pass since a person
+      last typed in it, and none from the observer, is not at `daily-limit`;
+      after a bring-back, the wake pass's count for the session is unchanged
+      and `niwa sessions` reports the same last person activity as before.
 - [ ] Fake: a stopped session the observer can't tell about, in a build
       with no full-context detector, gives `cant-tell` `cause-unknown`.
 - [ ] Fake: a killed session in interactive mode, one holding a wait
@@ -835,7 +1051,8 @@ Leaving alone:
       over and whose mode is interactive is `over`; one stopped with
       `niwa stop` that holds a wait record is `stopped-on-purpose`; one
       holding a wait record with an unsettled wake in the wake pass's
-      record is `held`; one at 3 attempts and at the daily limit is
+      record is `held`; one stopped with `niwa stop` after a usage limit
+      stalled it is `stopped-on-purpose`; one at 3 attempts and at the daily limit is
       `attempts-used`; one before its reset time that another program
       holds is `before-reset`.
 - [ ] Fake: with each of mode, wait record, attempt store and person
@@ -856,12 +1073,12 @@ Limits and failures:
       delivered `process-died` attempts that then stops on a server error,
       with no turn ended, is brought back for `request-failed` and still
       reads `attempts-used` at its next kill.
-- [ ] Fake: a session with 6 delivered wakes in the last 24 hours, made of
+- [ ] Fake: a session sent 6 wakes in the last 24 hours, made of
       this feature's and the dialog work's, is recorded `leave`
       `daily-limit`; with 12 acts begun on the host in the last hour, a
       different session is recorded `leave` `host-limit`. Each is acted on
       at the first pass after the oldest counted wake is 24 hours old, or
-      the oldest counted act an hour old. A session with 5 delivered wakes
+      the oldest counted act an hour old. A session sent 5 wakes
       and an act in flight is at `daily-limit`. A session the dialog work
       has an act in flight for gets no second act begun.
 - [ ] Fake: a session whose mode the test switches to interactive between
@@ -872,11 +1089,13 @@ Limits and failures:
       line records `no-authority` or `authority-unreadable` and nothing is
       woken.
 - [ ] Fake: when the fake starts a copy on wake, the copy is removed by
-      retask, no attempt is counted, and the line is `cant-tell`
-      `copy-started`; when the fake refuses the wake, the line is
-      `cant-tell` with retask's reason word and the session is still
-      stopped; when the fake accepts the wake and never shows the session
-      running, the line is `cant-tell` `wake-unconfirmed`.
+      retask, one attempt is counted, and the line is `cant-tell`
+      `copy-started`; when the fake accepts the wake and never shows the
+      session running, one attempt is counted and the line is `cant-tell`
+      `wake-unconfirmed`; when the fake refuses the wake, none is counted,
+      the line is `cant-tell` with retask's reason word and the session is
+      still stopped. After three wakes that were sent and not confirmed the
+      session is `attempts-used`.
 - [ ] Fake: a wake in place for a session whose settings differ from its
       launch record is not delivered, the line is `cant-tell`
       `options-drift`, and no copy is left running.
@@ -890,25 +1109,27 @@ Limits and failures:
       back. A try that ends `concurrency` between two undelivered tries
       leaves the count of tries in a row where it was.
 - [ ] Fake: when a policy would apply a stricter permission mode than the
-      launch record holds, no wake in place and no resume is logged and
-      the line is `cant-tell` `policy-tightened`, for a session with its
-      job entry and for one without.
+      launch record holds, no wake is logged and the line is `cant-tell`
+      `policy-tightened`.
 - [ ] Fake: with free disk under the launch floor, a killed session on an
       armed host is brought back as with free disk above it.
-- [ ] Fake: an observer killed mid-act and restarted records `cant-tell`
-      `outcome-lost` for a session that is running and decides again for
-      one still stopped; neither counts an attempt.
+- [ ] Fake: an observer killed while bringing back a session that was
+      already stopped, then restarted, records `cant-tell` `outcome-lost`
+      once and counts one attempt. If the session is running it gets nothing
+      more; if it is still stopped it is `retry-wait`, then decided by its
+      cause.
 - [ ] Fake: with a second process holding a session's instance lock, the
       observer's act on that session ends `cant-tell` `concurrency`, the
       fake logs no stop or wake, the pass finishes on schedule with every
-      other session decided, and the first pass after the lock is released
-      acts with no 30-minute wait. A hand-run `niwa resume` started while
+      other session decided, and once the lock is released the session is
+      acted on with no 30-minute wait. A lock held for an hour doesn't use
+      up the host's 12 acts: another due session is still brought back. A
+      hand-run `niwa resume` started while
       the observer's act holds the lock is refused and starts nothing.
 - [ ] Fake: after an observer restart, a request-failed session's
       backoff, its attempt count and the host's act counts read the same
       as before the restart.
-- [ ] Fake: a session the observer brought back through resume under a new
-      session id, one a person resumed by hand with `niwa resume` under a
+- [ ] Fake: a session a person resumed by hand with `niwa resume` under a
       new id, and one the fake continues under a new id on a wake in
       place, are each still watched on the next pass, with the attempt
       count carried, no `gone` line written for the old id, and the first
@@ -923,8 +1144,12 @@ Limits and failures:
       accuracy check turns acting off for dialogs and bring-backs alike
       and writes one `disarmed` line; the next kill is recorded
       `would-act`.
-- [ ] `niwa observe arm`, on a niwa with the bring-back path, prints that
-      it arms dialogs and bring-backs.
+- [ ] An arming that covers bring-backs prints, before it asks for the code,
+      that it arms dialogs and bring-backs, and that a session cut off
+      mid-step may push, release, comment or call a service twice and niwa
+      can ask it to check but can't make it. Refusing at that point writes no
+      marker. Run from inside a dispatched session, `niwa observe arm` is
+      refused and writes none, as today.
 
 Record:
 
@@ -968,11 +1193,15 @@ part of this feature being done:
   created nothing, so there is no stopped session to bring back, and the
   session that sits idle is the caller, which ended its turn normally.
   That is the case in the item above.
-- Classing a session that is alive and idle after a usage limit or a
-  failed request, and classing a death at a host restart, in the
-  observer's record. Separate work adds both, recording only; this
-  feature names the classes it needs (R4, R10) and decides what to do
-  about them.
+- A session the runner no longer lists. The observer never classes one as
+  stopped, so it has no cause to act on (R4). A person can use `niwa
+  resume`.
+- Teaching the observer's reader the error kind of a dropped connection
+  (R6), and telling the daemon's own kill from somebody's stop (R8). Each
+  needs a record niwa doesn't have today.
+- Changing what the dialog work, the alerts and the idle workers' path do
+  with a stalled session or one a restart stopped. They keep the class they
+  use today.
 - How niwa reads that another program holds a session. This feature
   states the rule and reads the answer (R23); the read is a separate
   design.
@@ -998,8 +1227,9 @@ A second switch would gate the same risk (niwa putting a turn into a
 session nobody is watching) behind the same accuracy record, and would
 let a host end up acting on one half and not the other with no record of
 why. But a host that was armed when the observer could only clear dialogs
-was armed for that, so its marker doesn't cover bring-backs until a
-person arms again. Alternative: one switch per cause, so a host could act
+was armed for that, so the marker lists what the person agreed to and only
+a person arming again adds to it. An upgrade doesn't, and neither does the
+holder read landing later. Alternative: one switch per cause, so a host could act
 on process deaths before usage limits. Rejected: the accuracy record
 counts all classes together, so a per-cause switch would claim a precision
 the record can't back. Alternative: let an existing marker cover
@@ -1013,6 +1243,44 @@ scheduled itself. The rule treats both alike and tells them apart only in
 how the wake is delivered. Alternative: leave stalled sessions to the work
 that wakes idle sessions. Rejected: that work is about turns that ended
 normally, and a limit has a reset time that only this rule reads.
+
+**A stop somebody may have made is never undone.** This beats every other
+cause. The runner's record can't tell a coordinator's stop of a stalled
+session from the runner's own kill of one, so the rule asks what the record
+rules out instead of what it suggests: only a crash, a retirement or a
+death the runner never settled is safe to undo. The cost is real. A
+session a usage limit stalled and the runner then killed on its own stays
+down until a person brings it back. Alternative: treat the error line at the
+end of the transcript as the cause, as the observer's class does. Rejected:
+that line says why the session stalled and not who stopped it, and a
+handover or a person's stop would be undone on the strength of it. The rule
+could loosen only if something recorded who asked for a kill.
+
+**An unlisted session is left to a person.** An earlier draft brought back a
+session whose job entry was gone through `niwa resume`'s path. The observer
+never classes such a session as stopped, only as gone or can't tell, so no
+cause could ever reach that path. Building it would have meant acting on
+"can't tell". `niwa resume` stays the way back, run by a person.
+
+**A session is told to check before it repeats anything.** A session cut off
+mid-step doesn't know whether its last call went through. niwa can't know
+either, so the wake says so and asks it to check, and to stop when it can't
+tell. That's a request to a model, not a guarantee, which is why the person
+who arms the host is told about the risk first. Alternative: bring back only
+sessions with no call open. Rejected: a call that finished without its
+result being recorded leaves nothing open, so the check would promise
+something it can't deliver.
+
+**An interrupted bring-back starts over.** The dialog work finishes a wake it
+stopped a session for. That rule is right for a dialog the observer just
+cleared and wrong here: hours can pass, and the facts that allowed the
+bring-back may no longer hold. So a bring-back never leaves a wake to finish
+and is decided again from the top.
+
+**A stated need isn't a question.** The runner writes a stated need into the
+job record of every session a usage limit stalls. Reading it as a person
+being asked would leave every one of them down. The rule goes by an open
+question, a block record and what the session was doing before it stalled.
 
 **A session that recovers is left alone.** A stalled session can take a
 turn of its own once the limit lifts, if it had scheduled work. Each pass
@@ -1049,14 +1317,18 @@ requests together. Only the first is helped by a retry; bringing back the
 others would loop until the attempt limit. The split is made on the
 runner's structured error kind.
 
+**A wake that was sent counts, confirmed or not.** A session that took the
+turn may have repeated a step, whether or not niwa saw it running. Counting
+only confirmed wakes would let one that never confirms be woken without end.
+
 **Attempts count until the work moves.** A bring-back that ends its stop
 doesn't reset the count; only a turn that ends normally does, because
 that is the first sign the session got past whatever stopped it. Counting
 per stop instead would let a session that dies a minute after every wake
 be brought back forever.
 
-**A try that fails waits before the next.** Most refusals from retask and
-resume (a removed worktree, a directory the runner won't start in,
+**A try that fails waits before the next.** Most refusals from retask
+(a removed worktree, a directory the runner won't start in,
 drifted options) need a person and don't change between passes. Trying
 every pass would spend the host's 12 acts an hour on one session. So a
 try that ends without delivery waits 30 minutes, and three in a row end
@@ -1073,11 +1345,10 @@ difference is only in what the record tells a person.
 a note as a person's stop only when `niwa stop` wrote it and no turn
 followed, and doesn't count a note with no `by`. This feature uses the
 same rule, so the two never disagree about one session. Alternative: read
-a note with no `by` as a person's stop, to be safe. Rejected: a stop that
-`niwa stop` made leaves the class "stopped on purpose", which is
-`cause-unknown` and left alone without the note, so the stricter reading
-protects nothing and would keep a session stopped on the strength of a
-note about some earlier stop.
+a note with no `by` as a person's stop, to be safe. Rejected: `niwa stop`
+goes through the runner's own stop, which is `cause-unknown` and left alone
+without the note, so the stricter reading protects nothing and would keep a
+session stopped on the strength of a note about some earlier stop.
 
 **The wake pass's wakes aren't counted here.** The two programs wake for
 different reasons: the wake pass because something the session itself
@@ -1087,7 +1358,10 @@ observer's daily limit would let a session that waits often use up the
 budget meant for crashes. The cost is that one session can get both
 programs' wakes in a day; see Known Limitations. A session both could
 wake goes to the wake pass, because its wake carries the reason the
-session is waiting for and the observer's doesn't.
+session is waiting for and the observer's doesn't. That holds only while
+the wake pass is going to wake it: a wake held at its limit or behind its
+switch would otherwise keep a stopped session down with neither program
+acting.
 
 **No new lock.** niwa already runs resume, retask, stop and the wake pass
 one at a time per instance, each with a single try at the instance lock.
@@ -1112,8 +1386,21 @@ every act outcome.
 
 ## Known Limitations
 
-- A stalled session gets a decision only on a niwa whose observer
-  classes it (R4).
+- A session the runner killed on its own after a usage limit or a failed
+  request is left down, because nothing records that nobody asked for it
+  (R8).
+- A person who kills a session's process with a signal, rather than
+  stopping it with `niwa stop` or the runner's own stop, leaves what looks
+  like a crash, and the session is brought back. The runner's own stop,
+  given to a session that is already down, may record nothing either: there
+  is no process to stop. `niwa stop` is recorded in both cases (R8).
+- A session that finished its work, sat idle and then crashed is brought
+  back as `process-died` and told to carry on, which costs a turn.
+- A session cut off mid-step can repeat what it was doing. The wake asks it
+  to check first and niwa can't make it (R15, R21).
+- A bring-back interrupted between its stop and the record of that stop
+  leaves the session down as `cause-unknown` (R31).
+- A session stopped by a dropped connection isn't brought back (R6).
 - Nothing is brought back on any host until the holder read (R23) exists.
   Everything before it, including every cause and wait in the record,
   works without it.
@@ -1124,7 +1411,8 @@ every act outcome.
   marks it at its next pass, and the mark then holds it.
 - The observer's limits and the wake pass's are separate, so one session
   can get up to the observer's 6 wakes in a day and the wake pass's own
-  on top.
+  on top. The wake pass's limit of 10 isn't a daily one: it counts since a
+  person last typed in the session.
 - R9 depends on the runner's queued count, which no recorded host has yet
   shown above 0. If the design finds it can't be relied on, an
   idle-retired session stays stopped until a person or a coordinator hands
