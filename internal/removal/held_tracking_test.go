@@ -513,8 +513,9 @@ func TestHeldKeepsATrackingRefOnceLogsAreTrimmed(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, why string
-		// clonedAgo is how many days old the clone is. Above zero, git's own
-		// expiry runs before the check; below, it doesn't.
+		// clonedAgo is how many days old the clone is. Above zero, git reflog
+		// expire drops every line over 30 days old before the check; below, it
+		// doesn't run.
 		clonedAgo int
 		do        func(t *testing.T, h heldFixture)
 	}{
@@ -653,7 +654,11 @@ func TestHeldKeepsATrackingRefOnceLogsAreTrimmed(t *testing.T) {
 			tc.do(t, h)
 			at(t, 0)
 			if tc.clonedAgo > 0 {
-				gitRun(t, h.clone, "reflog", "expire", "--all")
+				// The ages are given because git's defaults differ by version.
+				// Its documented ones are 90 days, and 30 for a commit the ref
+				// no longer reaches; from 2.50 until 2.98 they were swapped, so
+				// a line for a commit still reached went after 30 days too.
+				gitRun(t, h.clone, "reflog", "expire", "--expire=30.days.ago", "--expire-unreachable=30.days.ago", "--all")
 			}
 			h.gone(t, "theirs")
 			keepWith(t, h.judge(t), "refs/remotes/origin/theirs ("+tc.why+")")

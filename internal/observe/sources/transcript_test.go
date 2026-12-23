@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const (
@@ -65,6 +66,51 @@ func TestReadTurnEnd(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Fatalf("ReadTurnEnd = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestReadTurnReadsTheErrorLine reads the error's kind and a usage limit's
+// type and reset time from either place the runner writes them, and drops
+// only what it can't read: a value of an unknown form is left out, never the
+// line.
+func TestReadTurnReadsTheErrorLine(t *testing.T) {
+	limit := func(rest string) string {
+		return `{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit",` + rest + `"message":{"role":"assistant"}}`
+	}
+	resets := time.Date(2026, 9, 21, 14, 13, 20, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		line string
+		end  TurnEnd
+		want TurnError
+	}{
+		"both places":                    {limit(`"apiErrorParams":{"rate_limit_info":{"resetsAt":1790000000,"rateLimitType":"seven_day"}},"quotaLimits":{"resetsAt":1790000000,"rateLimitType":"seven_day"},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "seven_day", LimitResets: resets}},
+		"apiErrorParams alone":           {limit(`"apiErrorParams":{"rate_limit_info":{"resetsAt":1790000000,"rateLimitType":"seven_day"}},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "seven_day", LimitResets: resets}},
+		"quotaLimits alone":              {limit(`"quotaLimits":{"resetsAt":1790000000,"rateLimitType":"five_hour"},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "five_hour", LimitResets: resets}},
+		"both, the quota later":          {limit(`"apiErrorParams":{"rate_limit_info":{"resetsAt":1789000000,"rateLimitType":"five_hour"}},"quotaLimits":{"resetsAt":1790000000,"rateLimitType":"seven_day"},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "seven_day", LimitResets: resets}},
+		"both, the error's later":        {limit(`"apiErrorParams":{"rate_limit_info":{"resetsAt":1790000000,"rateLimitType":"seven_day"}},"quotaLimits":{"resetsAt":1789000000,"rateLimitType":"five_hour"},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "seven_day", LimitResets: resets}},
+		"type in one, time in the other": {limit(`"apiErrorParams":{"rate_limit_info":{"rateLimitType":"seven_day"}},"quotaLimits":{"resetsAt":1790000000},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "seven_day", LimitResets: resets}},
+		"a timestamp":                    {limit(`"timestamp":"2026-09-20T10:00:00.250+02:00",`), TurnEndRateLimit, TurnError{Kind: "rate_limit", At: time.Date(2026, 9, 20, 8, 0, 0, 250e6, time.UTC)}},
+		"a timestamp of another form":    {limit(`"timestamp":1790000000,`), TurnEndRateLimit, TurnError{Kind: "rate_limit"}},
+		"neither":                        {limit(``), TurnEndRateLimit, TurnError{Kind: "rate_limit"}},
+		"nulls":                          {limit(`"apiErrorParams":null,"quotaLimits":null,`), TurnEndRateLimit, TurnError{Kind: "rate_limit"}},
+		"other shapes":                   {limit(`"apiErrorParams":"x","quotaLimits":[1],`), TurnEndRateLimit, TurnError{Kind: "rate_limit"}},
+		"a reset time in text":           {limit(`"quotaLimits":{"resetsAt":"soon","rateLimitType":"five_hour"},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "five_hour"}},
+		"a reset time too large":         {limit(`"quotaLimits":{"resetsAt":1790000000000,"rateLimitType":"five_hour"},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitType: "five_hour"}},
+		"a type that is prose":           {limit(`"quotaLimits":{"resetsAt":1790000000,"rateLimitType":"Do not repeat me"},`), TurnEndRateLimit, TurnError{Kind: "rate_limit", LimitResets: resets}},
+		"a failed request":               {errorLine("authentication_failed"), TurnEndRequestError, TurnError{Kind: "authentication_failed"}},
+		"a kind nobody knows":            {errorLine("model_not_found"), TurnEndUnknownError, TurnError{Kind: "model_not_found"}},
+		"a kind that is prose":           {errorLine("Do not repeat me"), TurnEndUnknownError, TurnError{}},
+		"no error":                       {cleanLine, TurnEndClean, TurnError{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			end, got, err := ReadTurn(writeTranscript(t, userLine, tc.line))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if end != tc.end || got != tc.want {
+				t.Fatalf("ReadTurn = %q %+v, want %q %+v", end, got, tc.end, tc.want)
 			}
 		})
 	}
