@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
-	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 )
 
 // documentOnly lists the members of the sessions document that no exported
@@ -110,6 +108,9 @@ func fill(v reflect.Value, n *int) {
 		v.SetString(time.Unix(int64(*n)*3600, 0).UTC().Format(time.RFC3339))
 	case reflect.Bool:
 		v.SetBool(true)
+	case reflect.Int:
+		*n++
+		v.SetInt(int64(*n))
 	case reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))
 		fill(v.Elem(), n)
@@ -215,42 +216,6 @@ func TestAnEndedContextIsAnError(t *testing.T) {
 	if l, err := ListSessions(ctx, SessionsOptions{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("ListSessions returned %v and %v after its context ended", l, err)
 	}
-}
-
-// Calls made at the same time each give what a call alone gives.
-func TestCallsAtTheSameTime(t *testing.T) {
-	for _, kv := range fixturews.New(t).Env() {
-		name, value, _ := strings.Cut(kv, "=")
-		t.Setenv(name, value)
-	}
-	for _, name := range []string{"XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
-		t.Setenv(name, "")
-	}
-	list := func() string {
-		l, err := ListSessions(context.Background(), SessionsOptions{})
-		if err != nil {
-			t.Error(err)
-			return ""
-		}
-		var doc strings.Builder
-		if err := l.WriteJSON(&doc); err != nil {
-			t.Error(err)
-		}
-		return doc.String()
-	}
-	want := list()
-	if !strings.Contains(want, `"sessions":[{`) {
-		t.Fatalf("a call alone listed no session:\n%s", want)
-	}
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			if got := list(); got != want {
-				t.Errorf("a call among others gave\n%s\nand one alone gave\n%s", got, want)
-			}
-		})
-	}
-	wg.Wait()
 }
 
 // Changing an exported field doesn't change the document.

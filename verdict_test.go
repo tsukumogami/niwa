@@ -1,0 +1,397 @@
+package niwa
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
+)
+
+// verdictOnlyInDocument lists the members of the verdicts document that no
+// exported field has, each with the reason.
+var verdictOnlyInDocument = map[string]string{
+	"schema":   "names the document's format, which only a reader of the JSON needs",
+	"judgment": "names the groups of checks this niwa makes, the same for every instance",
+
+	"units.checks.paths":        "where in the instance the check looked; Evidence says what it found",
+	"units.checks.items.repo":   "what Evidence says, in parts",
+	"units.checks.items.kind":   "what Evidence says, in parts",
+	"units.checks.items.branch": "what Evidence says, in parts",
+	"units.checks.sessions":     "the sessions Evidence names",
+	"units.checks.review":       "when niwa says again that the instance is kept",
+	"units.checks.due":          "whether review has passed",
+
+	"units.paths.path":   "how the instance's files were classed; a file that keeps it is a check",
+	"units.paths.class":  "how the instance's files were classed; a file that keeps it is a check",
+	"units.paths.notice": "how the instance's files were classed; a file that keeps it is a check",
+
+	"units.trim":             "build trees niwa reap may delete from an instance it keeps",
+	"units.trim_kept.tree":   "a build tree niwa reap leaves in an instance it keeps",
+	"units.trim_kept.reason": "a build tree niwa reap leaves in an instance it keeps",
+}
+
+// overOnly and releasedOnly are the reasons for the members of two objects
+// that only describe how the answer came about.
+const (
+	overOnly     = "what the workspace's over command said; the answer already counts it"
+	releasedOnly = "work a person released, which so keeps nothing"
+)
+
+// answer is the members a caller acts on. None may be document only.
+var answer = []string{"units.verdict", "units.reached", "units.removal_answer", "units.gone", "units.out_of_time"}
+
+// Every member of the verdicts document has an exported field or is listed as
+// document only, and none of answer is listed.
+func TestEveryVerdictMemberIsProjectedOrListed(t *testing.T) {
+	n := 0
+	var doc removalpass.VerdictsDoc
+	fill(reflect.ValueOf(&doc).Elem(), &n)
+	fields := func() string {
+		v := *projectVerdict(doc)
+		v.doc = removalpass.VerdictsDoc{}
+		return fmt.Sprintf("%+v", v)
+	}
+	before := fields()
+	seen := map[string]bool{}
+	leaves(reflect.ValueOf(&doc).Elem(), "", func(name string, v reflect.Value) {
+		seen[name] = true
+		old := reflect.New(v.Type()).Elem()
+		old.Set(v)
+		if v.Kind() == reflect.Bool {
+			v.SetBool(!v.Bool())
+		} else {
+			fill(v, &n)
+		}
+		projected := fields() != before
+		v.Set(old)
+
+		reason := verdictOnlyInDocument[name]
+		switch {
+		case strings.HasPrefix(name, "units.over."):
+			reason = overOnly
+		case strings.HasPrefix(name, "units.released."):
+			reason = releasedOnly
+		}
+		if projected == (reason != "") {
+			t.Errorf("the document's member %s: has an exported field is %t, and the reason it has none is %q", name, projected, reason)
+		}
+	})
+	for name := range verdictOnlyInDocument {
+		if !seen[name] {
+			t.Errorf("verdictOnlyInDocument names %s, which the document doesn't have", name)
+		}
+	}
+	for _, name := range answer {
+		if _, listed := verdictOnlyInDocument[name]; listed || !seen[name] {
+			t.Errorf("%s has to be in the document and have an exported field", name)
+		}
+	}
+}
+
+// asked is RemovalVerdict's document and error for s's instance.
+func asked(ctx context.Context, s fixturews.Session, l *InstanceLock) (string, error) {
+	v, err := RemovalVerdict(ctx, s.Dir, VerdictOptions{Lock: l})
+	if err != nil {
+		if v != nil {
+			err = fmt.Errorf("a verdict came with the error %w", err)
+		}
+		return "", err
+	}
+	return document(v)
+}
+
+var markedAt = regexp.MustCompile(`"marked_at": "[^"]+"`)
+
+// document is v's document without the time an over answer was given.
+func document(v *Verdict) (string, error) {
+	var doc strings.Builder
+	err := v.WriteJSON(&doc)
+	return markedAt.ReplaceAllString(doc.String(), ""), err
+}
+
+// A lock on another instance, and a released one, are refused before the over
+// command runs.
+func TestVerdictUnderTheWrongLock(t *testing.T) {
+	w := inside(t)
+	ran := filepath.Join(filepath.Dir(w.Home), "ran")
+	w.SetOver(t, "touch '"+ran+"'")
+	other, released := lock(t, w.Running, "other"), lock(t, w.Stopped, "released")
+	released.Release()
+	for reason, l := range map[string]*InstanceLock{"lock-other-instance": other, "lock-released": released} {
+		if doc, err := asked(t.Context(), w.Stopped, l); reasonOf(err) != reason || doc != "" {
+			t.Errorf("got %q and %v, want the reason %s", doc, err, reason)
+		}
+	}
+	if _, err := os.Stat(ran); !os.IsNotExist(err) {
+		t.Errorf("the over command ran: %v", err)
+	}
+	if _, err := asked(t.Context(), w.Stopped, nil); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Errorf("a verdict without a lock didn't run the over command, so the test shows nothing: %v", err)
+	}
+}
+
+// Ending the context stops the over command and what it started.
+func TestVerdictWhoseContextEnds(t *testing.T) {
+	w := inside(t)
+	pids := filepath.Join(filepath.Dir(w.Home), "pids")
+	w.SetOver(t, "sleep 60 & echo $$ $! > '"+pids+".new'; mv '"+pids+".new' '"+pids+"'; wait")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		eventually(func() bool { _, err := os.Stat(pids); return err == nil })
+		cancel()
+	}()
+	if doc, err := asked(ctx, w.Stopped, nil); !errors.Is(err, context.Canceled) || doc != "" {
+		t.Errorf("got %q and %v, want the context's error", doc, err)
+	}
+	data, err := os.ReadFile(pids)
+	must(t, err)
+	ids := strings.Fields(string(data))
+	if len(ids) != 2 {
+		t.Fatalf("the over command wrote %q, want two process ids", data)
+	}
+	for _, id := range ids {
+		pid, err := strconv.Atoi(id)
+		must(t, err)
+		// The system takes a moment to forget an orphan it was told to end.
+		if !eventually(func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }) {
+			t.Errorf("process %d is still running", pid)
+		}
+	}
+}
+
+// eventually waits up to ten seconds for cond.
+func eventually(cond func() bool) bool {
+	for range 1000 {
+		if cond() {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
+}
+
+// One verdict and one listing can be read and written by several goroutines.
+func TestSharedAnswers(t *testing.T) {
+	w := inside(t)
+	v, err := RemovalVerdict(t.Context(), w.Running.Dir, VerdictOptions{})
+	must(t, err)
+	l, err := ListSessions(t.Context(), SessionsOptions{})
+	must(t, err)
+	write := func() string {
+		var b strings.Builder
+		if err := errors.Join(v.WriteJSON(&b), l.WriteJSON(&b)); err != nil {
+			t.Error(err)
+		}
+		return fmt.Sprintf("%s%+v%+v", b.String(), *v, *l)
+	}
+	want := write()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := write(); got != want {
+				t.Errorf("one goroutine among others wrote\n%s\nand one alone\n%s", got, want)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// waiting reports whether a goroutine is in the named method of InstanceLock.
+func waiting(method string) bool {
+	buf := make([]byte, 1<<20)
+	return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "(*InstanceLock)."+method+"(")
+}
+
+// Two verdicts under one lock that is released meanwhile: the one that is
+// being read is whole, and the other is whole or refused.
+func TestOneLockUnderTwoVerdictsAndARelease(t *testing.T) {
+	w := inside(t)
+	want, err := asked(t.Context(), w.Stopped, nil)
+	must(t, err)
+	l := lock(t, w.Stopped, "shared")
+
+	reading, proceed := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	pass := removalpass.VerdictPassFunc
+	swap(t, &removalpass.VerdictPassFunc, func(ctx context.Context, root string, mode removalpass.PassMode, scope removalpass.PassScope) (removalpass.PassResult, error) {
+		once.Do(func() { close(reading) })
+		<-proceed
+		return pass(ctx, root, mode, scope)
+	})
+	var wg sync.WaitGroup
+	ask := func(mayBeRefused bool) {
+		doc, err := asked(t.Context(), w.Stopped, l)
+		if refused := mayBeRefused && doc == "" && reasonOf(err) == "lock-released"; !refused && (err != nil || doc != want) {
+			t.Errorf("got %v and\n%s\nwant\n%s", err, doc, want)
+		}
+	}
+	wg.Go(func() { ask(false) })
+	<-reading
+	wg.Go(func() { ask(true) })
+	if !eventually(func() bool { return waiting("take") }) {
+		t.Error("the second verdict isn't waiting for the lock")
+	}
+	wg.Go(l.Release)
+	if !eventually(func() bool { return waiting("Release") }) {
+		t.Error("Release isn't waiting for the verdict")
+	}
+	close(proceed)
+	wg.Wait()
+	if _, err := asked(t.Context(), w.Stopped, l); reasonOf(err) != "lock-released" {
+		t.Errorf("after Release, got %v", err)
+	}
+}
+
+// Calls that overlap, each with itself and with each other one, on one
+// instance and on two, give what a call gives alone or beside another niwa
+// process.
+func TestCallsAtTheSameTime(t *testing.T) {
+	w := inside(t)
+
+	// meet holds each call where its work starts until the other is there.
+	var meet func()
+	at := func() { meet() }
+	list, pass, try := sessionlist.List, removalpass.VerdictPassFunc, instancelock.TryFunc
+	swap(t, &sessionlist.List, func(ctx context.Context, o sessionlist.Options) (sessionlist.Document, error) {
+		at()
+		return list(ctx, o)
+	})
+	swap(t, &removalpass.VerdictPassFunc, func(ctx context.Context, root string, mode removalpass.PassMode, scope removalpass.PassScope) (removalpass.PassResult, error) {
+		at()
+		return pass(ctx, root, mode, scope)
+	})
+	locks := func(s fixturews.Session) (*InstanceLock, error) {
+		at()
+		return LockInstance(s.Dir, "overlap")
+	}
+
+	sessions := func() string {
+		l, err := ListSessions(context.Background(), SessionsOptions{})
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		var doc strings.Builder
+		if err := l.WriteJSON(&doc); err != nil {
+			t.Error(err)
+		}
+		return doc.String()
+	}
+	// The holder of a lock is any of the calls, or a niwa command they stand
+	// for, so its name isn't compared.
+	holder := regexp.MustCompile(`[a-z][a-z -]*\(pid \d+\)`)
+	verdict := func(s fixturews.Session, l *InstanceLock) string {
+		doc, err := asked(context.Background(), s, l)
+		if err != nil {
+			t.Error(err)
+		}
+		return holder.ReplaceAllString(doc, "<holder>")
+	}
+
+	meet = func() {}
+	wantSessions := sessions()
+	if !strings.Contains(wantSessions, `"sessions":[{`) {
+		t.Fatalf("a call alone listed no session:\n%s", wantSessions)
+	}
+	alone, beside := map[string]string{}, map[string]string{}
+	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
+		alone[s.Dir] = verdict(s, nil)
+		release, err := try(s.Dir, "overlap (pid 1)")
+		must(t, err)
+		beside[s.Dir] = verdict(s, nil)
+		release()
+		if alone[s.Dir] == beside[s.Dir] || alone[s.Dir] == "" {
+			t.Fatalf("%s: the verdict beside a holder is\n%s\nand alone\n%s", s.Instance, beside[s.Dir], alone[s.Dir])
+		}
+	}
+
+	type call struct {
+		name string
+		do   func(s fixturews.Session, held *InstanceLock)
+	}
+	calls := []call{
+		{"ListSessions", func(fixturews.Session, *InstanceLock) {
+			if got := sessions(); got != wantSessions {
+				t.Errorf("ListSessions gave\n%s\nand alone\n%s", got, wantSessions)
+			}
+		}},
+		{"LockInstance", func(s fixturews.Session, _ *InstanceLock) {
+			l, err := locks(s)
+			if err != nil && !errors.Is(err, ErrLockHeld) {
+				t.Error(err)
+			}
+			l.Release()
+		}},
+		{"RemovalVerdict", func(s fixturews.Session, _ *InstanceLock) {
+			if got := verdict(s, nil); got != alone[s.Dir] && got != beside[s.Dir] {
+				t.Errorf("RemovalVerdict gave\n%s\nalone\n%s\nand beside a holder\n%s", got, alone[s.Dir], beside[s.Dir])
+			}
+		}},
+		{"RemovalVerdict with a lock", func(s fixturews.Session, held *InstanceLock) {
+			if got := verdict(s, held); got != alone[s.Dir] {
+				t.Errorf("RemovalVerdict with a lock gave\n%s\nand alone\n%s", got, alone[s.Dir])
+			}
+		}},
+	}
+	for i, a := range calls {
+		for _, b := range calls[i:] {
+			for _, second := range []fixturews.Session{w.Stopped, w.Running} {
+				locked := map[string]*InstanceLock{}
+				for _, c := range []struct {
+					call
+					s fixturews.Session
+				}{{a, w.Stopped}, {b, second}} {
+					if c.name == calls[3].name && locked[c.s.Dir] == nil {
+						l, err := LockInstance(c.s.Dir, "overlap")
+						must(t, err)
+						locked[c.s.Dir] = l
+					}
+				}
+				var both sync.WaitGroup
+				both.Add(2)
+				meet = func() { both.Done(); both.Wait() }
+				if a.name == calls[3].name && b.name == a.name && second == w.Stopped {
+					// Verdicts under one lock take turns. The first goes on
+					// once the second waits for it.
+					var once sync.Once
+					meet = func() {
+						once.Do(func() {
+							if !eventually(func() bool { return waiting("take") }) {
+								t.Error("no second verdict waited for the lock")
+							}
+						})
+					}
+				}
+				var wg sync.WaitGroup
+				wg.Go(func() { a.do(w.Stopped, locked[w.Stopped.Dir]) })
+				wg.Go(func() { b.do(second, locked[second.Dir]) })
+				wg.Wait()
+				if t.Failed() {
+					t.Fatalf("%s beside %s on %s failed", a.name, b.name, second.Instance)
+				}
+				for _, l := range locked {
+					l.Release()
+				}
+			}
+		}
+	}
+}

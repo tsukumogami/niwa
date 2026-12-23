@@ -126,7 +126,8 @@ printf 'p%d\000R%d\000\nfcwd\000n/\000\n' $$ $PPID
 `
 
 // launchScript is claudeScript that also takes a resume's launch and stays
-// running, for at most a minute, until a file named released is beside it.
+// running, for at most a minute, until a file named released is beside it. It
+// makes the session's job entry as Claude Code does.
 const launchScript = `#!/bin/sh
 here=$(dirname "$0")
 case "$*" in
@@ -134,7 +135,7 @@ case "$*" in
 *--resume*) ;;
 *) exit 1 ;;
 esac
-: > "$here/launched"
+mkdir -p "$(dirname '%[1]s')" && cp "$here/job.json" '%[1]s' && : > "$here/launched"
 n=0
 while [ ! -e "$here/released" ] && [ $n -lt 600 ]; do
 	sleep 0.1
@@ -142,11 +143,15 @@ while [ ! -e "$here/released" ] && [ $n -lt 600 ]; do
 done
 `
 
-// StayOnLaunch makes the fixture's claude take a resume's launch and stay
-// running. launched waits for that launch, and release ends it.
-func (w *Workspace) StayOnLaunch(t testing.TB) (launched, release func()) {
+// StayOnLaunch makes the fixture's claude take the launch that resumes s and
+// stay running. launched waits for that launch, and release ends it.
+func (w *Workspace) StayOnLaunch(t testing.TB, s Session) (launched, release func()) {
 	t.Helper()
-	write(t, filepath.Join(w.bin(), "claude"), launchScript, 0o755)
+	job := w.JobPath(s)
+	w.SetJob(t, s, "working")
+	must(t, os.Rename(job, filepath.Join(w.bin(), "job.json")))
+	must(t, os.Remove(filepath.Dir(job)))
+	write(t, filepath.Join(w.bin(), "claude"), fmt.Sprintf(launchScript, job), 0o755)
 	release = func() { write(t, filepath.Join(w.bin(), "released"), "", 0o600) }
 	t.Cleanup(release)
 	return func() {

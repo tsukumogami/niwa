@@ -267,7 +267,7 @@ func (h *holding) kill(t *testing.T) {
 func TestOutsideProgramIsRefusedWhileNiwaResumeHolds(t *testing.T) {
 	p := judged(t)
 	s := p.w.AddWorker(t)
-	launched, release := p.w.StayOnLaunch(t)
+	launched, release := p.w.StayOnLaunch(t, s)
 	resume := exec.Command(p.niwa, "resume", s.ID)
 	resume.Dir, resume.Env = p.w.Root, niwaEnv(p.w)
 	var out bytes.Buffer
@@ -308,7 +308,7 @@ func atTerminal(t *testing.T, w *fixturews.Workspace, bin string, args ...string
 func TestOutsideProgramHoldsAnInstance(t *testing.T) {
 	p := judged(t)
 	s := p.w.AddWorker(t)
-	_, release := p.w.StayOnLaunch(t)
+	_, release := p.w.StayOnLaunch(t, s)
 	release() // so a launch ends at once
 	niwa := func(args ...string) result { return atTerminal(t, p.w, p.niwa, args...) }
 	resume, destroy := []string{"resume", s.ID}, []string{"destroy", s.Instance}

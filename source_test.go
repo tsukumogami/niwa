@@ -1,6 +1,7 @@
 package niwa_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,17 +13,43 @@ import (
 	"testing"
 )
 
-// library is the packages the library is made of: the exported one and the
-// engines behind it. Each is a directory of this module.
-var library = []string{".", "internal/enginebase", "internal/sessionlist"}
+// library is the packages the library is made of, the exported one and every
+// package of this module it reaches on any platform or build tag. Each is a
+// directory of this module.
+func library(t *testing.T) []string {
+	t.Helper()
+	dirs := []string{"."}
+	for i := 0; i < len(dirs); i++ {
+		for _, f := range parseDir(t, dirs[i], false) {
+			for _, spec := range f.Imports {
+				p, err := strconv.Unquote(spec.Path.Value)
+				must(t, err)
+				if dir, ours := strings.CutPrefix(p, module+"/"); ours && !slices.Contains(dirs, dir) {
+					dirs = append(dirs, dir)
+				}
+			}
+		}
+	}
+	return dirs
+}
 
 // neverSkip is the packages whose tests report a check that can't run
 // through checkrun and never skip.
-var neverSkip = append([]string{"compat/check", "internal/checkrun", "internal/formatcheck", "internal/formatdef", "internal/modserve", "internal/testutil/fixturews"}, library...)
+var neverSkip = []string{
+	".", "compat/check", "internal/checkrun", "internal/enginebase", "internal/filelock", "internal/formatcheck", "internal/formatdef",
+	"internal/instancelock", "internal/modserve", "internal/removalpass", "internal/sessionlist", "internal/testutil/fixturews",
+}
+
+// parsed keeps what parseDir returned.
+var parsed = map[string]map[string]*ast.File{}
 
 // parseDir parses dir's Go files, the tests or the rest.
 func parseDir(t *testing.T, dir string, tests bool) map[string]*ast.File {
 	t.Helper()
+	key := fmt.Sprint(dir, " ", tests)
+	if files, done := parsed[key]; done {
+		return files
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	must(t, err)
 	files := map[string]*ast.File{}
@@ -34,86 +61,160 @@ func parseDir(t *testing.T, dir string, tests bool) map[string]*ast.File {
 		must(t, err)
 		files[p] = f
 	}
+	parsed[key] = files
 	return files
 }
 
 // processWide lists what in f belongs to the process a caller runs, and not
-// to a library in it.
+// to a library in it, each with the declaration that holds it.
 func processWide(f *ast.File) []string {
 	var found []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.SelectorExpr:
-			if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name == "os" && slices.Contains([]string{"Stdout", "Stderr", "Exit", "Executable"}, n.Sel.Name) {
-				found = append(found, "os."+n.Sel.Name)
-			}
-		case *ast.ImportSpec:
-			if n.Path.Value == `"os"` && n.Name != nil {
-				found = append(found, "os under another name")
-			}
-			// Its default logger prints to standard error.
-			if n.Path.Value == `"log"` {
-				found = append(found, "log")
-			}
-		case *ast.BasicLit:
-			if s, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(s, "NIWA_BIN") {
-				found = append(found, "NIWA_BIN")
-			}
+	for _, d := range f.Decls {
+		in := "var"
+		if fn, ok := d.(*ast.FuncDecl); ok {
+			in = fn.Name.Name
 		}
-		return true
-	})
+		ast.Inspect(d, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.SelectorExpr:
+				pkg, ok := n.X.(*ast.Ident)
+				if !ok {
+					break
+				}
+				if pkg.Name == "os" && slices.Contains([]string{"Stdout", "Stderr", "Exit", "Executable"}, n.Sel.Name) {
+					found = append(found, in+": os."+n.Sel.Name)
+				}
+				// Its default logger prints to standard error.
+				if pkg.Name == "log" {
+					found = append(found, in+": log."+n.Sel.Name)
+				}
+			case *ast.ImportSpec:
+				if p := n.Path.Value; n.Name != nil && (p == `"os"` || p == `"log"`) {
+					found = append(found, "import: "+strings.Trim(p, `"`)+" under another name")
+				}
+			case *ast.BasicLit:
+				if s, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(s, "NIWA_BIN") {
+					found = append(found, in+": NIWA_BIN")
+				}
+			}
+			return true
+		})
+	}
 	return found
 }
+
+// notRunByTheLibrary lists the places processWide finds in a package of the
+// library, each with the reason it is let be.
+var notRunByTheLibrary = func() map[string]string {
+	const (
+		apply    = "niwa apply and niwa create, which the library doesn't call"
+		worktree = "niwa's worktree commands, which the library doesn't call"
+		fallback = "the writer when a caller gives none, in code only apply and the worktree commands run"
+	)
+	return map[string]string{
+		"internal/config/swaprecover.go var: os.Stderr": "written to by the commands that restore a configuration snapshot",
+		// The library does call what may print here.
+		"internal/vault/infisical/bounds.go var: os.Stderr": "written to only after AllowTestTimeout, which only niwa's main calls",
+
+		"internal/watch/containment.go var: os.Executable":                                "names niwa to a review session's guard hook, which niwa watch installs",
+		"internal/workspace/apply.go NewApplier: os.Stderr":                               apply,
+		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                     apply,
+		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":       apply,
+		"internal/workspace/materialize.go emitReports: os.Stderr":                        fallback,
+		"internal/workspace/materialize.go stderr: os.Stderr":                             fallback,
+		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":              fallback,
+		"internal/workspace/materialize.go var: NIWA_BIN":                                 "the name apply writes niwa's path under in a settings document; it isn't read",
+		"internal/workspace/root_materializer.go MaterializeWorkspaceRoot: os.Executable": apply,
+		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":        apply,
+		"internal/workspace/worktree_content.go reporterFor: os.Stderr":                   fallback,
+		"internal/workspace/worktree_content.go reportWorktreeWarnings: os.Stderr":        fallback,
+		"internal/workspace/worktree_content.go runWorktreeHooks: os.Stderr":              worktree,
+		"internal/worktree/attach_state.go ReadAttachState: log.Printf":                   worktree,
+		"internal/worktree/session_discovery.go DiscoverClaudeSessionID: os.Stderr":       worktree,
+		"internal/worktree/session_lifecycle.go ListSessionLifecycleStates: log.Printf":   "niwa apply and the worktree hooks, which the library doesn't call",
+	}
+}()
 
 // The library never prints for its caller, ends its caller's process or
 // looks for a niwa binary.
 func TestTheLibraryLeavesTheProcessAlone(t *testing.T) {
-	for _, dir := range library {
+	seen := map[string]int{}
+	for _, dir := range library(t) {
 		files := parseDir(t, dir, false)
 		if len(files) == 0 {
 			t.Errorf("%s holds no Go file", dir)
 		}
 		for path, f := range files {
 			for _, name := range processWide(f) {
-				t.Errorf("%s names %s", path, name)
+				seen[filepath.ToSlash(path)+" "+name]++
 			}
 		}
 	}
-	const planted = "package p\n\nimport (\n\t\"log\"\n\t\"os\"\n)\n\nfunc f() {\n\tprint(os.Stdout, os.Stderr, os.Getenv(\"NIWA_BIN\"))\n\tos.Executable()\n\tos.Exit(1)\n\tlog.Print()\n}\n"
+	for place, n := range seen {
+		if why, listed := notRunByTheLibrary[place]; !listed || why == "" {
+			t.Errorf("%s, %d times, and notRunByTheLibrary doesn't say why it may", place, n)
+		}
+	}
+	for place := range notRunByTheLibrary {
+		if seen[place] == 0 {
+			t.Errorf("notRunByTheLibrary lists %s, which is gone", place)
+		}
+	}
+	const planted = "package p\n\nimport (\n\t\"log\"\n\tother \"os\"\n)\n\nfunc f() {\n\tprint(os.Stdout, os.Stderr, os.Getenv(\"NIWA_BIN\"))\n\tos.Executable()\n\tos.Exit(1)\n\tlog.Print()\n}\n"
 	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, 0)
 	must(t, err)
-	if got := processWide(f); len(got) != 6 {
-		t.Errorf("in a file that names all six, the test finds %v", got)
+	if got := processWide(f); len(got) != 7 {
+		t.Errorf("in a file that names all seven, the test finds %v", got)
 	}
 }
 
-// Each seam the listing shares with other commands is defined in the package
-// that owns it, and nowhere in the command package.
-func TestSharedSeamsHaveOneOwner(t *testing.T) {
-	owners := map[string]string{
-		"HomeDir":            "internal/enginebase",
-		"LoadRegistry":       "internal/enginebase",
-		"GroupRegistryRoots": "internal/enginebase",
-		"DispatchLaunchSpec": "internal/enginebase",
-		"State":              "internal/sessionlist",
-	}
-	// The names they had in the command package, where a second definition
-	// would come back.
-	before := []string{"userHomeDir", "loadRegistry", "groupRegistryRoots", "dispatchLaunchSpec", "sessionState", "recordStoreRoot"}
-	for name, owner := range owners {
-		if got := count(t, owner, name); got != 1 {
-			t.Errorf("%s defines %s %d times, want once", owner, name, got)
+// Each part that several of niwa's commands and the library share is defined
+// once, in the package that owns it, and nowhere in the command package.
+func TestSharedPartsHaveOneOwner(t *testing.T) {
+	// The second name is the one it had in the command package, where a second
+	// definition would come back.
+	for owner, parts := range map[string][][2]string{
+		"internal/enginebase": {
+			{"HomeDir", "userHomeDir"},
+			{"LoadRegistry", "loadRegistry"},
+			{"GroupRegistryRoots", "groupRegistryRoots"},
+			{"DispatchLaunchSpec", "dispatchLaunchSpec"},
+		},
+		"internal/sessionlist":  {{"State", "sessionState"}},
+		"internal/instancelock": {{"TryFunc", "tryInstanceLockFunc"}, {"Try", "tryInstanceLock"}},
+		"internal/removalpass": {
+			{"PreflightKept", "preflightKept"},
+			{"RunDestroyScan", "runDestroyScan"},
+			{"NewDestroyWorktrees", "newDestroyWorktrees"},
+			{".askQuestion", ".askQuestion"},
+			{"EvaluateFunc", "evaluateFunc"},
+			{"Verdicts", "verdicts"},
+			{"ListProcessesFunc", "listProcessesFunc"},
+			{"InstanceSessions", "instanceSessions"},
+			{"UnplacedMapping", "unplacedMapping"},
+			{"UnreadMayName", "unreadMayName"},
+			{"RepairRecordStep", "repairRecordStep"},
+			{"UnownedWhy", "unownedWhy"},
+		},
+	} {
+		for _, names := range parts {
+			if got := count(t, owner, names[0]); got != 1 {
+				t.Errorf("%s defines %s %d times, want once", owner, names[0], got)
+			}
+			for _, name := range names {
+				if got := count(t, "internal/cli", name); got != 0 {
+					t.Errorf("internal/cli defines %s, which %s owns", name, owner)
+				}
+			}
 		}
 	}
-	for _, name := range before {
-		if got := count(t, "internal/cli", name); got != 0 {
-			t.Errorf("internal/cli defines %s, which the listing's packages own now", name)
-		}
+	if count(t, "internal/cli", "recordStoreRoot") != 0 {
+		t.Error("internal/cli defines recordStoreRoot, which internal/sessionlist owns")
 	}
 }
 
 // count is how many times dir's files, tests left out, define name at
-// package level.
+// package level. A method's name starts with a dot.
 func count(t *testing.T, dir, name string) int {
 	t.Helper()
 	n := 0
@@ -127,7 +228,7 @@ func count(t *testing.T, dir, name string) int {
 	return n
 }
 
-// defined is the functions and variables f defines at package level.
+// defined is the functions, methods and variables f defines at package level.
 func defined(f *ast.File) []string {
 	var names []string
 	for _, d := range f.Decls {
@@ -135,6 +236,8 @@ func defined(f *ast.File) []string {
 		case *ast.FuncDecl:
 			if d.Recv == nil {
 				names = append(names, d.Name.Name)
+			} else {
+				names = append(names, "."+d.Name.Name)
 			}
 		case *ast.GenDecl:
 			for _, s := range d.Specs {
