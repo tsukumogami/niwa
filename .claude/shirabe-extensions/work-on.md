@@ -19,8 +19,9 @@ default, since halting every map edit would make the map painful to maintain. Th
 - `docs/**` -> all of:
   - `go test ./internal/agentplan/` (pins the generated gap list in `docs/guides/codex-agent.md`;
     the functional suite reads the same region)
-  - `go test -count=1 ./internal/cli/` (its repository scan reads every `.md` outside
-    `docs/prds` and `docs/designs`, so a guide can fail CI that the line above passes)
+  - `go test -count=1 -timeout 30m ./internal/cli/` (its repository scan reads every `.md` outside
+    `docs/prds` and `docs/designs`, so a guide can fail CI that the line above passes; see
+    **Settling a timeout on hosted CI** below)
   - `B=$(git merge-base origin/main HEAD) && git diff --name-only --diff-filter=ACMR "$B" -- :/docs/ | grep -vE "(^|/)(evals|tests)/fixtures/" | xargs -r shirabe validate --visibility=public` (fails when `origin/main` is missing; see below)
   - `shirabe validate --visibility=public --lifecycle . --mode=draft` (not `ready`: an in-flight `/execute` chain keeps its PLAN, which the ready posture rejects)
 - `.tsuku-recipes/**` -> `tsuku validate .tsuku-recipes/niwa.toml` (not in PR CI: CI's recipe step installs niwa from main over the network, so it never reads the changed recipe; this checks structure only, so a download or checksum change passes it)
@@ -50,8 +51,8 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   gitignored nested worktrees under `.claude/worktrees/`, where another session's unformatted file
   would fail this change; an empty list fails rather than passing over nothing)
 - `go vet ./...`
-- `go test -race -timeout 20m ./...`
-  (unlike CI's Linux "Test (sentinel HOME)" step, which runs this with `HOME` and
+- `go test -race -timeout 30m ./...`
+  (see **Settling a timeout on hosted CI** below; unlike CI's Linux "Test (sentinel HOME)" step, which runs this with `HOME` and
   `XDG_STATE_HOME` at two sentinel directories that must not exist afterwards: here they keep
   the developer's values, and the cli and workspace `TestMain`s keep those packages' tests out
   of them. CI also runs it under `umask 0002`; here it runs under the shell's umask.
@@ -67,9 +68,73 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   `ANTHROPIC_API_KEY`, they make real, billed model calls (CI runs neither; the Claude one is
   hand-run with `make test-functional-claude-integration`). `@codex-discovery` is out only because it fails
   wherever Codex is installed: remove it from the list when tsukumogami/niwa#304 is fixed. The
-  hermetic `@codex-posture` still runs here, though CI's runners, having no Codex, skip it; its
-  resume scenario skips, saying so, when the Codex on PATH is older than codex-cli 0.147.0.)
+  hermetic `@codex-posture` isn't excluded, but it runs only where the Codex on PATH is codex-cli
+  0.147.0 or later; anywhere else, CI's runners included, its steps skip and it still reads as
+  passed. See **Settling a timeout on hosted CI** below.)
 - `go build -o niwa-test ./cmd/niwa && for shell in bash zsh; do output=$(./niwa-test shell-init "$shell") && [ -n "$output" ] && echo "$output" | grep -q "niwa()" && echo "$output" | grep -q "__complete" || exit 1; done && rm niwa-test`
   (copied as CI has it, including its gap: `niwa()` also matches the generated completion
   functions, so a renamed wrapper still passes this check; fix CI and this line together when
   tsukumogami/niwa#309 is fixed)
+
+### Settling a timeout on hosted CI
+
+`go-test-race`, `docs-cli-scan` and `functional` name the `Test (ubuntu-latest)` job of
+`.github/workflows/test.yml` as `hosted`, so a run in which they timed out may settle them on that
+job at the same commit instead of ending: submit `verification_status: hosted_of_record`, with a
+public reason in `detail`. They're `local_only` too, because a change can select each one without
+starting that workflow (a README, most of `docs/`). So they start here unless the run has
+`--verification=hosted-ci` or its plan step can't decide. When the workflow won't start for a
+change, submit `rerun` instead, also with a reason in `detail` (at most two per commit and merge
+base): the hosted route would wait up to two hours and then end the run blocked.
+
+The route stays closed when a check is recorded as failed, when one with no `hosted` entry timed
+out, when the change touches `.github/` or the JSON file, or when the run's total time ran out
+before every command started. In that last case the run ends blocked whatever these entries say;
+start it again when the machine is less busy.
+
+People follow these rules; nothing enforces them. Whoever settles a timeout there:
+
+1. **Searches the timed-out check's log for a failure first**, since a check stopped at its limit is
+   recorded as timed out even when a test in it had failed:
+   `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: )' <log>`
+   A match is a failure, so don't settle it. The last pattern is the error godog prints under a
+   failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
+   passing `functional` logs contain it in step text. No match clears only what the log shows: the
+   scenarios `functional` finished, and for the other two the packages listed, as `go test` without
+   `-v` holds a package's output until it finishes. `docs-cli-scan` is one package, so its log
+   clears nothing. A failure in the rest that only macOS shows is caught only by rule 2.
+2. **Waits for the macOS jobs to pass at the same commit before the merge**: `Test (macOS unit,
+   ...)` and `Test (macOS functional, ... of 4)`. They start when the pull request leaves draft, and
+   they aren't required checks. The Linux job doesn't run the macOS-only unit tests, and skips the
+   unit tests that need `lsof`, a case-insensitive disk or a second spelling of a path. It also
+   skips four scenarios that need `hdiutil`: "a reap moves a named file into a kept set on another
+   volume", "a kept set on a volume attached read-only keeps the unit with nothing moved", "a move
+   that would leave the kept set's volume under the free-disk floor keeps the unit with nothing
+   moved" and "niwa reap keeps a clean unit whose listed session's job directory is on another
+   device".
+3. **Runs the koto tests here, at the same commit, and says so in the pull request.** The runners
+   have no koto, so these skip there. Each command needs koto 0.56.0 or later and exits non-zero
+   unless every test it names ran and passed. `functional` needs none. For `go-test-race`:
+   `[ "$(go test -count=1 -v -run '^(TestReviewNeedAgainstKoto|TestReviewFollowup_ClearAgainstKoto|TestNeedClientAgainstKoto|TestSharedWaitItemAgainstKoto)$' ./internal/cli/ ./internal/watch/ | tee /dev/stderr | grep -c '^--- PASS: ')" = 4 ]`
+   and for `docs-cli-scan`:
+   `[ "$(go test -count=1 -v -run '^(TestReviewNeedAgainstKoto|TestReviewFollowup_ClearAgainstKoto)$' ./internal/cli/ | tee /dev/stderr | grep -c '^--- PASS: ')" = 2 ]`
+4. **Says in the pull request where the two Codex tests ran, or that they ran nowhere.** The runners
+   have no Codex, so the unit test `TestListAgentMCPServers_RealCodexWritesNoConfig` and the
+   `@codex-posture` scenario "a dispatched Codex worker keeps its granted posture across a resume"
+   skip there. Either can skip here too, so only a log that shows it passed counts.
+
+The other differences: the hosted `go test` has `-timeout 20m`, not 30, and leaves out `-count=1`,
+so Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. It
+fails, rather than skips, without zsh, and uses sentinel `HOME` and `XDG_*` directories. It skips
+`TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
+suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.
+`TestReviewClearByCallerKind` uses a fake koto there.
+`TestKotoStore_SessionViewLetsInstalledKotoStatusRun` (koto 0.49.0 up to 0.51.0) and a few tests for
+an older git skip there.
+
+`internal/verificationmap` fails when the job, its trigger or the steps that run these suites
+change, and when a test named above as skipping there no longer exists. It doesn't read the Makefile
+or what the job's setup steps do, and can't notice a unit test that newly skips (the functional
+suite itself fails in CI on a skip it doesn't declare). A change to the JSON file alone doesn't
+start the workflow that runs it, so run `go test ./internal/verificationmap/` after editing either
+file.

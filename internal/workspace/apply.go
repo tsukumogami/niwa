@@ -454,6 +454,9 @@ type cloneJob struct {
 	// the repo: borrow from a host mirror, or clone in full with a reason
 	// (see cloneNew).
 	borrow borrowChoice
+	// gone is the host mirror's half of the proof that a stale ref in the
+	// clone can be dropped (clearStaleRefs); nil drops none.
+	gone goneFromMirror
 	// announce makes the worker send a started message before it clones,
 	// so the orchestrator can report the repository as started. Set only
 	// when a progress sink is. A repository whose host mirror was checked or
@@ -474,9 +477,13 @@ type cloneResult struct {
 	targetDir string // echoed from job so the orchestrator can call repoAlreadyCloned
 	cloned    bool
 	syncWarn  string // non-empty if sync produced a deferred warning
-	retries   int    // number of transient-failure retries before this clone succeeded
-	fallback  string // why a clone that was to borrow was made in full; "" otherwise
-	err       error  // non-nil on clone failure; does not include sync errors
+	// dropped are the stale refs the sync deleted, and blocked is set when
+	// refs it left keep the clone from ever being fetched.
+	dropped  []unreadableRef
+	blocked  *blockedClone
+	retries  int    // number of transient-failure retries before this clone succeeded
+	fallback string // why a clone that was to borrow was made in full; "" otherwise
+	err      error  // non-nil on clone failure; does not include sync errors
 	// started marks the message an announcing job sends before it clones;
 	// it carries only name, and the job's own result follows it.
 	started bool
@@ -552,6 +559,9 @@ type pipelineResult struct {
 	// --audit-auth` can render fully offline. nil/empty when no
 	// vault providers were referenced (e.g., single-org setups).
 	authSources map[string]AuthSourceRecord
+	// blocked are the clones that get no updates until a person deals with an
+	// unreadable ref in them. Apply fails for them once its state is saved.
+	blocked []blockedClone
 	// setupIncomplete names the repos whose setup scripts did not all
 	// finish, in classification order. A sibling of warnings: the pipeline
 	// carries the outcome out as data rather than as an error, so that
@@ -1168,6 +1178,10 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 
 	// Same posture as Create: the record reaches the state file first, then the
 	// failure reaches the user (R20).
+	if len(result.blocked) > 0 {
+		slices.SortFunc(result.blocked, func(x, y blockedClone) int { return strings.Compare(x.Dir, y.Dir) })
+		return errors.Join(result.procedureErr, &FetchBlockedError{clones: result.blocked})
+	}
 	return result.procedureErr
 }
 
@@ -2021,6 +2035,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// failed is what a keepGoing run records about each clone that failed;
 	// failedNames holds the same names for repoSteps below.
 	var failed []RepoFailure
+	var blocked []blockedClone
 	failedNames := map[string]bool{}
 	for _, cr := range classified {
 		groupDir := filepath.Join(instanceRoot, cr.Group)
@@ -2073,6 +2088,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				defaultBranch: DefaultBranch(effectiveCfg, cr.Repo.Name),
 				noPull:        a.NoPull,
 				borrow:        borrow,
+				gone:          a.goneFromMirrorOf(instanceRoot, cr.Repo.Name),
 				announce:      opts.progress != nil,
 				keepTarget:    keepTarget,
 			}
@@ -2172,6 +2188,11 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				cloneErr = fmt.Errorf("cloning repo %s: %w", r.name, r.err)
 				cancel()
 			}
+			// A deleted ref is named even when another repo's clone has failed
+			// the run by now.
+			for _, ref := range r.dropped {
+				a.Reporter.Log("%s", droppedRefLine(r.name, ref))
+			}
 			if cloneErr == nil {
 				if r.retries > 0 {
 					a.Reporter.DeferWarn("cloned %s after %d transient failure(s)", r.name, r.retries)
@@ -2182,6 +2203,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					if a.BorrowNotices != nil {
 						*a.BorrowNotices = append(*a.BorrowNotices, line)
 					}
+				}
+				if r.blocked != nil {
+					blocked = append(blocked, *r.blocked)
 				}
 				if r.syncWarn != "" {
 					a.Reporter.DeferWarn("%s", r.syncWarn)
@@ -2940,6 +2964,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		exemptPaths:        exemptPaths,
 		rootWorktreeHooks:  worktreeDelegation != nil,
 		failed:             failed,
+		blocked:            blocked,
 	}, nil
 }
 
@@ -4055,10 +4080,15 @@ func ReportMirrorResult(r *Reporter, res mirror.Result) {
 		}
 	}
 	for _, l := range res.Unrecoverable {
-		if l.RemoteTracking {
-			r.Log("mirror %s: %s in %s is stale: commit %s is gone from the remote and the mirror that kept it was lost; git fetch --prune in that clone clears it",
-				id, l.Ref, l.Instance, l.MissingCommit)
+		if !l.RemoteTracking {
+			continue
 		}
+		next := "if it stops that clone's fetch, niwa apply drops the ref once the commit is proven gone; if the remote deleted the branch, git fetch --prune there drops it too"
+		if !strings.HasPrefix(l.Ref, originRefs) {
+			next = "it isn't origin's, so niwa leaves the ref to you"
+		}
+		r.Log("mirror %s: %s in %s is stale: commit %s is gone from the remote and the mirror that kept it was lost; %s",
+			id, l.Ref, l.Instance, l.MissingCommit, next)
 	}
 	if res.LogErr != nil {
 		r.Warn("mirror %s: writing the mirror log failed: %s", id, mirror.CleanText(res.LogErr.Error()))
@@ -4116,8 +4146,17 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 			continue
 		}
 		var syncWarn string
+		var dropped []unreadableRef
+		var blocked *blockedClone
 		if !cloned && !job.noPull {
-			result, syncErr := SyncRepo(ctx, job.targetDir, job.defaultBranch, noop)
+			result, syncErr := SyncRepo(ctx, job.targetDir, job.defaultBranch, job.gone, noop)
+			dropped = result.Dropped
+			if len(result.Blocked) > 0 {
+				blocked = &blockedClone{
+					Repo: job.cr.Repo.Name, Dir: job.targetDir,
+					MoveTo: result.MoveTo, Refs: result.Blocked,
+				}
+			}
 			if result.Action == "fetch-failed" {
 				syncWarn = fmt.Sprintf("could not fetch %s: %s", job.cr.Repo.Name, result.Reason)
 			}
@@ -4136,6 +4175,8 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 			retries:   retries,
 			fallback:  fallback,
 			syncWarn:  syncWarn,
+			dropped:   dropped,
+			blocked:   blocked,
 		}
 	}
 }

@@ -117,6 +117,13 @@ pinned to. A branch that moved on or was deleted, or a worktree that went back
 to a branch, is judged as if it had no release, and `niwa release list` shows
 the release as not applying. Release the new commit again if it is merged too.
 
+`niwa release add`, and `niwa release list` when the instance has releases, read
+the branches or worktrees of the whole instance. A path niwa can't read, or a
+`.git` entry in another letter case such as `.GIT`, stops them, even in a
+repository the release doesn't name. The message names the path. Rename such an
+entry to `.git`, or remove it if it isn't a repository, and run the command
+again.
+
 A detached release lets go only the worktree it names. Another worktree whose
 HEAD is detached at the same commit is judged on its own, and keeps the
 instance unless something holds it.
@@ -130,11 +137,11 @@ refused with `release-item-unknown`.
 
 ## What a removal does with a release
 
-The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance, a
-forced `niwa worktree destroy` of a worktree whose directory is already gone,
-and `niwa worktree destroy` without `--force` all read the instance's
-releases. An item a release covers keeps nothing; it is listed as released,
-never as a loss. `niwa destroy --workspace` doesn't read releases yet, so it
+The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance, an
+unforced `niwa reset`, a forced `niwa worktree destroy` of a worktree whose
+directory is already gone, and `niwa worktree destroy` without `--force` all
+read the instance's releases. An item a release covers keeps nothing; it is
+listed as released, never as a loss. `niwa destroy --workspace` doesn't read releases yet, so it
 judges each instance as if it had none.
 
 `niwa worktree destroy` without `--force`, the hook teardown, the failed-create

@@ -135,6 +135,12 @@ every check of the removal rule: an unpushed commit, a dirty tree, a file only
 the instance holds, a live process or a session keep still keeps it, and the
 pre-removal command is still asked.
 
+The mark records the instance's branches, so niwa writes none when it can't read
+them all: a path it can't read, a repository that fails its configuration check,
+or a `.git` entry in another letter case, such as `.GIT`. The unit stays,
+`niwa list` shows it as `over, but not marked` with the reason, and it is asked
+again at the next pass.
+
 ## The mark is niwa's
 
 niwa writes `<instance>/.niwa/retired.json` itself, with an entry in its record

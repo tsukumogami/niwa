@@ -311,7 +311,10 @@ that kept them was lost and the remote no longer serves them. For a local
 branch it lists its unpushed commits, says their changes are intact, and
 names the files they inherit from the lost base, with whether the working
 tree still holds each. A stale remote-tracking ref is reported at lower
-severity; the user's `git fetch --prune` clears it.
+severity. The repair leaves it in place, and it stops every `git fetch` in the
+clone, so the sync step of `niwa apply` drops it once the remote and the
+mirror's stores are both shown not to have its commit
+(`docs/guides/reference-clones.md`).
 
 R3 and R10 hold as written, since the only writes go into the mirror, and
 more cases survive than a plain rebuild allows: squash-merged and

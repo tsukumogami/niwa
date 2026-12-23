@@ -126,7 +126,8 @@ type UnitRecord struct {
 	NotReached bool `json:"not_reached"`
 	// Answer, Exit, Reason, Note and AskedAt are the last over answer: the
 	// answer word, the command's exit status, its own reason line, niwa's
-	// note on an unknown answer, and when it was asked.
+	// note on an unknown answer or on an over answer that wrote no mark, and
+	// when it was asked.
 	Answer  string     `json:"answer"`
 	Exit    *int       `json:"exit"`
 	Reason  string     `json:"reason"`

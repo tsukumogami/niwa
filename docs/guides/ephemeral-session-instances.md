@@ -736,10 +736,10 @@ is a could-not-check item, never a removable instance. See
 `program-results.md` for the document.
 
 `niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
-a person's direct request, and removes or resets the instance whatever its
-sessions' facts say. To let the reap take a unit kept for a wait record,
-clear the record with `niwa wait clear --session <id>`. A unit kept for its
-mode goes once the session's mode changes or the session is deleted. A unit
+a person's direct request, and removes or resets the instance whatever these
+facts say; a running session still keeps it from an unforced destroy or
+reset. To let the reap take a unit kept for a wait record, clear the record
+with `niwa wait clear --session <id>`. A unit kept for its mode goes once the session's mode changes or the session is deleted. A unit
 kept for a koto wait goes once the waits command no longer reports a wait in
 effect: the wait ended in koto, or the session is deleted.
 
@@ -1214,10 +1214,10 @@ tree is idle, and the trim may remove it, only when all of these hold:
   This uses the pass's one process listing (`/proc` on Linux, `lsof` on
   macOS), and the trim takes a fresh listing again just before it removes
   the tree. If a listing fails, nothing is trimmed.
-- No repository is anywhere inside it: no `.git` directory or file, and no
-  directory that is a git directory by its structure (a `HEAD` beside
-  `objects/` and `refs/`). A tree holding one stays, and the verdict names
-  the repository's path.
+- No repository is anywhere inside it: no `.git` directory or file in any
+  letter case (`.GIT` too), and no directory that is a git directory by its
+  structure (a `HEAD` beside `objects/` and `refs/`). A tree holding one
+  stays, and the verdict names the repository's path.
 - Nothing in it, the tree's own directory included, was written within
   `trim_after` of the pass's start.
 
@@ -1227,8 +1227,9 @@ without waiting, then asks the pre-removal command, when there is one, with
 keeps the whole tree. The removal itself walks the tree from a descriptor for
 the instance, opening every directory `O_DIRECTORY|O_NOFOLLOW` and removing
 each entry relative to its parent, so a directory swapped for a link sends
-nothing outside the instance. If a `.git` entry or git directory appears in
-the tree after the checks, the walk stops there with the path named, and a
+nothing outside the instance. If a `.git` entry in any letter case or a git
+directory appears in the tree after the checks, the walk stops there with
+the path named, and a
 directory on another device stops it with `another filesystem at <path>`.
 What it removed stays removed and the rest of the tree stays; the unit stays
 too, and the pass carries on to the next unit.
@@ -1434,6 +1435,11 @@ before its `claude rm`. It lists a locked worktree, or one holding another
 repository, with its scan's findings, and once the instance name is confirmed
 that worktree goes with the instance directory.
 
+A `.git` entry in another letter case, such as `.GIT`, keeps the instance at a
+reap, and `niwa destroy` and `niwa reset` refuse it unless given `--force`. The
+reason names the entry's path: rename it to `.git`, or remove it if it isn't a
+repository.
+
 So a finished session you haven't looked at yet keeps its Agent View entry and
 its instance until you delete it. Another mapping naming the same instance
 doesn't change that: while Claude Code lists the session, the instance stays.
@@ -1482,9 +1488,8 @@ inside the instance, where the removal pass treats everything as the agent's:
 it keeps a unit whose repository configuration names a program, and its own git
 calls also override several of those settings and set the hooks directory
 aside. The reap's worktree sweep, `niwa destroy`'s scan and `niwa reset`'s
-check for uncommitted changes do the same: they run through that git, refuse
-or keep on a key that names a program, and run with hooks set aside. The
-worktree hook's teardowns, `niwa worktree destroy` and `niwa apply`'s worktree
+check do the same: they run through that git, refuse or keep on a key that
+names a program, and run with hooks set aside. The worktree hook's teardowns, `niwa worktree destroy` and `niwa apply`'s worktree
 check don't yet; the bullet on what the sweep, `niwa destroy` and `niwa reset`
 read below says more.
 Some of what the reap reads isn't inside the
@@ -1684,9 +1689,8 @@ Bash gets past it.
   runs, and the legacy `.config.json` in the resolved config directory,
   which Claude Code reads in place of `.claude.json` when it exists.
 - **What the reap's worktree sweep, `niwa destroy` and `niwa reset` read.**
-  The sweep, destroy's scan and reset's check for uncommitted changes make
-  every git call through the removal pass's git: the filtered `PATH`, no
-  global or system configuration, the overrides for keys that name a
+  The sweep and the scan destroy and reset share make every git call
+  through the removal pass's git: the filtered `PATH`, no global or system configuration, the overrides for keys that name a
   program, hooks set aside, and the configuration check before git runs.
   Before the sweep makes a git call at a worktree, it checks that the path
   the session record names is inside the instance. The check is textual,
@@ -1705,44 +1709,51 @@ Bash gets past it.
   filtered-`PATH` bullet above covers the `gh` program. A `gh` found only
   inside the workspace root doesn't run: the token is empty and the branch
   is listed as unverified.
-  Without `--force`, `niwa reset` resolves each repository name the
-  instance's state file records inside the instance before it reads
-  anything there, then walks the whole instance and checks every
-  repository's configuration before any other git call. It refuses while
-  any repository is dirty or couldn't be checked, and lists each one. A
-  repository couldn't be checked when:
-  - its recorded name leaves the instance or crosses a link (for example
-    `"../outside": the path has a ".." component` or
-    `"linked": linked is a symlink`), or is empty, absolute or on another
-    device;
-  - its recorded name's directory holds no git repository (reset used to
-    stop with an error there);
-  - the walk keeps it: an external git directory, a `.git` that's a link,
-    an unreadable git file, another filesystem, a worktree outside the
-    instance or a path it can't read;
-  - its configuration has a key that names a program (the key is named,
-    such as `core.fsmonitor`), can't be read, sets a work tree outside the
-    instance, or belongs to a partial clone on a git older than 2.45;
-  - it's a worktree whose working tree is gone, or a repository with no
-    work tree;
-  - a status, HEAD read, index listing or staged-submodule read fails; or
-  - it holds a submodule path the checks can't follow.
-
-  Because the walk covers the whole instance, a dirty repository the state
-  file doesn't list blocks reset too. Files changed inside a submodule list
-  the submodule under its own path (`app/sub`), where reset used to name only
-  the containing repository (`app`); a submodule checked out at another
-  commit, a staged submodule commit or a removed submodule work tree still
-  lists the containing repository. Reset's checks don't read a submodule's
-  `submodule.<name>.ignore` setting, so where that setting used to hide a
-  submodule's change from reset, reset now blocks.
-  A file that only your global excludes ignore now makes reset see its
-  repository as dirty. A `.DS_Store` matched by `~/.config/git/ignore` or by
-  a global `core.excludesFile` is the usual case: reset's git doesn't read
-  global configuration, so it doesn't read that file either. To clear it,
-  add the pattern to the repository's own `.git/info/exclude` (or its
-  `.gitignore`), delete the file, or run `niwa reset --force` once you've
-  checked nothing else is uncommitted. `--force` still skips the whole check.
+  Without `--force`, `niwa reset` runs the check `niwa destroy` runs, the
+  same code, and refuses whatever destroy would refuse: a session running in
+  the instance, the `[session.before_remove]` command keeping it, uncommitted
+  changes, commits no remote has, and any repository or path the check can't
+  read. It names each one, says nothing was reset and gives the
+  `niwa reset --force <name>` command. Before niwa shared the check, reset
+  looked for uncommitted changes only, so an instance with unpushed commits
+  and a clean work tree, or one with a session at work in it, was deleted.
+  Released work (`niwa release add`) is let go as destroy lets it go, with a
+  removal record written before anything is deleted. Three things differ from
+  destroy or from the old check. Reset also refuses while a process of one of
+  the instance's sessions is left, as described below. It keeps the session records, so work in a
+  session's job directory, which only destroy deletes, doesn't refuse it. And
+  a repository whose only change is the commit it records for a submodule that
+  isn't checked out no longer refuses: the check doesn't read that pointer, for
+  destroy either. A checked-out submodule is judged as a repository of its own,
+  and one whose git directory is under the parent's `.git/modules`, as git sets
+  it up, keeps the instance even when it is clean and pushed.
+  A file that only your global excludes ignore counts as untracked work. A
+  `.DS_Store` matched by `~/.config/git/ignore` or by a global
+  `core.excludesFile` is the usual case: the check's git doesn't read global
+  configuration, so it doesn't read that file either. To clear it, add the
+  pattern to the repository's own `.git/info/exclude` (or its `.gitignore`)
+  or delete the file.
+  The check runs before reset refreshes the workspace config, and the work is
+  judged again after the refresh, so a commit, a file or a worktree made
+  meanwhile keeps the instance too.
+  `niwa reset --force` skips the check and deletes what the instance holds.
+  Unlike `niwa destroy --force`, it keeps no record of the work it deletes.
+  Also unlike it, reset doesn't leave a running session in place: it first ends
+  each session the unforced check would name as running, as `niwa stop` does,
+  and deletes nothing until that session's process has exited. Those are the
+  Claude Code sessions niwa has recorded for the instance and, when it has
+  recorded one, any other rooted there. Claude Code can stop listing a session
+  before its process is gone, so for such an instance both forms of reset also
+  read the running processes, and refuse, naming the pid, while a `claude`
+  process has its working directory there or while one anywhere else is, by
+  Claude Code's own record of it, a session of the instance. A program a session
+  started and left running, such as a background shell or a search, doesn't
+  count.
+  `niwa reset --force` refuses, with the instance untouched, when a session
+  can't be ended, when Claude Code's sessions or the running processes can't be
+  listed, and when it's run from the instance's own session, which it would end
+  along with itself. A Codex session isn't seen by either form, as with
+  destroy.
   `niwa worktree from-hook` (its `WorktreeRemove` and `SubagentStop`
   teardowns, the cleanup after a failed create and the baseline it reads at
   create), `niwa worktree destroy` and `niwa apply`'s check that a clone
@@ -1909,6 +1920,12 @@ force flag and stops no process. Then it prints one of:
 A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
 another niwa command holds refuses and writes no mark; try again once it's
 done.
+
+An instance holding a `.git` entry in another letter case, such as `.GIT`,
+refuses too, naming the entry, and writes no mark. niwa doesn't read what is
+there, so it can't tell the instance's branches. Rename the entry to `.git`, or
+remove it if it isn't a repository, and run `niwa retire` again. The rename
+writes no mark, and the renamed clone is then checked like any other.
 
 A kept unit's session is over all the same: it's stopped and marked over, and
 only its files stay. So when the workspace declares
@@ -2266,7 +2283,8 @@ group, with stdin at `/dev/null` and this environment and nothing else:
 - `NIWA_REMOVE_STEP`, the step asking: `reap` for the mapped reap,
   `reap-backstop` for the reap's backstop removing an unmapped dispatch
   instance past its TTL (with `NIWA_SESSION_IDS` empty, since there is no
-  session to name), `destroy` for `niwa destroy` and `niwa cleanup`, `destroy-workspace` for
+  session to name), `destroy` for `niwa destroy`, `niwa cleanup` and an
+  unforced `niwa reset`, `destroy-workspace` for
   `niwa destroy --workspace`, `watch-discard` for `niwa watch` discarding a
   staged review (with the review's session id in `NIWA_SESSION_IDS` when it has
   a valid one) and `worktree-sweep` for the reap removing a worktree niwa's
@@ -2279,16 +2297,16 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   - The automatic reap sets it only when every mapped session is gone. A unit
     it takes on its mark, whose session is stopped and could be resumed, gets
     an empty value.
-  - `niwa retire`, `niwa cleanup` and `niwa destroy` name what to remove, so
-    they set it when every mapped session is stopped or gone and no process is
-    left in the instance. A shell sitting in the directory counts as a
+  - `niwa retire`, `niwa cleanup`, `niwa destroy` and `niwa reset` name what
+    to remove, so they set it when every mapped session is stopped or gone
+    and no process is left in the instance. A shell sitting in the directory counts as a
     process. `niwa reap --verdict-only` asks as `niwa destroy` does, so it can
     answer removable for a stopped unit on its mark that the automatic reap
     still keeps.
   - Every other step leaves it empty, and so does a path no session is mapped
     to, whatever made the mapping (dispatch or the SessionStart hook).
 
-  When a fact can't be read, the value is empty. For the three commands that
+  When a fact can't be read, the value is empty. For the four commands that
   includes any session record in the workspace niwa can't read or parse, since
   it may name any instance: repair or remove the file the refusal names. If
   the command then refuses, niwa adds why it wasn't told the sessions ended to

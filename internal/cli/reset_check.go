@@ -1,339 +1,286 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
-	"os/exec"
-	"path"
 	"path/filepath"
-	"sort"
-	"strings"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// resetEvidenceMax bounds each line reset's uncommitted-changes check prints.
-const resetEvidenceMax = 400
-
-// checkResetUncommitted is reset's uncommitted-changes check. It returns the
-// repositories with uncommitted changes, by the walk's label, and each thing
-// it couldn't check, as a line naming it and why. Reset refuses while either
-// list holds anything.
+// checkReset is an unforced reset's check of the instance, the one an
+// unforced destroy runs: a running session or the pre-removal command keeps
+// it (refuseStillNeeded), and so does work that isn't safe to lose or a check
+// that couldn't run (judgeInstanceWork). Reset keeps the session records and
+// passes nothing to claude rm, as destroy --keep-session does, so no
+// session's job directory is at stake.
 //
-// Every cloned repository's name in the state file is resolved inside the
-// instance with removal.ResolveRecorded before anything is read or run at
-// it: a name that leaves the instance, or that crosses a link or another
-// device on the way, is listed with the refusal and nothing at it is touched.
-// A repository whose directory is gone is skipped.
+// The check doesn't read which commit a repository records for a submodule. A
+// changed submodule pointer with nothing else to lose is let go, as destroy
+// lets it go; the submodule's own repository is judged like any other.
 //
-// Then the removal walk and the configuration check run over the whole
-// instance before any other git call (removal.Env.ScanRepositories). Every
-// walk keep and every repository the configuration check keeps is listed as
-// unchecked with the reason, and so is a cloned repository the walk found no
-// repository at. Every other work tree is read with its own status through
-// the scan's command builder, which checks the configuration again right
-// before it and reads every untracked file. That status ignores submodules,
-// whose own changes come back from their own walk entries, so each work tree
-// is also checked for gitlink changes: a submodule checked out at another
-// commit than the index records, a staged submodule commit, or a submodule
-// work tree that is gone.
-func checkResetUncommitted(ctx context.Context, workspaceRoot, instanceDir string) (dirty, unchecked []string, err error) {
-	state, err := workspace.LoadState(instanceDir)
-	if err != nil {
-		return nil, nil, fmt.Errorf("loading instance state: %w", err)
-	}
-
-	// A removal that stopped leaves staged remains this check doesn't read:
-	// the instance is kept, naming the command that finishes it.
+// It runs under the instance's lock, which the caller holds, before reset
+// refreshes the config, so an instance that must be kept is refused with
+// nothing changed. What the refresh gives time for is judged again after it
+// (judgeReset), so the work found here is not returned. The pre-removal
+// command is asked here only, since a command that acts must not run twice for
+// one reset: it is the one configured before the refresh, and a refresh that
+// adds or changes it counts from the next removal.
+func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, cc *claudeCalls) error {
+	// A removal that stopped leaves staged remains reset doesn't finish: the
+	// instance is kept, naming the command that does.
 	if reason := stagedRemainsReason(instanceDir); reason != "" {
-		return nil, []string{reason}, nil
+		return withAnswer(fmt.Errorf("nothing was reset: %s", reason), clidoc.AnswerCouldNotCheck)
 	}
-
-	var names []string
-	for name, repo := range state.Repos {
-		if repo.Cloned {
-			names = append(names, name)
-		}
+	if err := refuseStillNeeded(w, verbReset, workspaceRoot, instanceDir, listClaudeSessionsOnce(cc), false); err != nil {
+		return err
 	}
-	sort.Strings(names)
-	var expected []string
-	for _, name := range names {
-		if _, err := removal.ResolveRecorded(removal.Base{Instance: instanceDir}, name); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			unchecked = append(unchecked, err.Error())
-			continue
-		}
-		expected = append(expected, strings.TrimSuffix(name, "/"))
+	worktrees, _, err := judgeReset(ctx, w, workspaceRoot, instanceDir)
+	if err != nil {
+		return err
 	}
-
-	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
-	defer env.Close()
-	repos := env.ScanRepositories(ctx, instanceDir)
-	byRel := make(map[string]removal.ScanRepository, len(repos))
-	for _, r := range repos {
-		if _, ok := byRel[r.Rel]; !ok || r.Reason != "" {
-			byRel[r.Rel] = r
-		}
-	}
-
-	for _, name := range expected {
-		if !walkFound(repos, name) {
-			unchecked = append(unchecked, fmt.Sprintf("%q: no git repository was found there", name))
-		}
-	}
-
-	isDirty := map[string]bool{}
-	for _, r := range repos {
-		if r.Reason != "" {
-			unchecked = append(unchecked, labelled(r.Rel, r.Reason))
-			continue
-		}
-		changed, why := resetRepoChanged(ctx, env, r, byRel)
-		switch {
-		case why != "":
-			unchecked = append(unchecked, labelled(r.Rel, why))
-		case changed:
-			isDirty[r.Rel] = true
-		}
-	}
-	for rel := range isDirty {
-		dirty = append(dirty, rel)
-	}
-	sort.Strings(dirty)
-	for i, s := range dirty {
-		dirty[i] = removal.ScrubEvidence(s, resetEvidenceMax)
-	}
-	for i, s := range unchecked {
-		unchecked[i] = removal.ScrubEvidence(s, resetEvidenceMax)
-	}
-	return dirty, unchecked, nil
+	worktrees.close()
+	return nil
 }
 
-// walkFound reports whether the walk came back with the repository at name,
-// or with a keep inside it.
-func walkFound(repos []removal.ScanRepository, name string) bool {
-	for _, r := range repos {
-		if r.Rel == name || (r.Reason != "" && strings.HasPrefix(r.Rel, name+"/")) {
-			return true
-		}
+// judgeReset judges the work in the instance for an unforced reset, with a
+// fresh reading of its worktrees and repositories. The worktrees it returns
+// are the ones it judged, for the caller to read again right before it
+// deletes; the caller closes them.
+//
+// It first refuses while a Claude Code process of the instance is running. One
+// that is there now could commit after its repository is judged and exit before the
+// last read (recheckReset), and nothing would show it. For the same reason an
+// unforced reset never waits for a process: the judgment would age meanwhile.
+func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string) (*destroyWorktrees, instanceWork, error) {
+	if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, 0); err != nil {
+		return nil, instanceWork{}, answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
-	return false
+	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, false)
+	worktrees.verb = verbReset
+	work, err := judgeInstanceWork(ctx, w, verbReset, workspaceRoot, instanceDir, worktrees, nil, false)
+	if err != nil {
+		worktrees.close()
+		return nil, instanceWork{}, err
+	}
+	return worktrees, work, nil
 }
 
-// labelled is reason with rel in front, unless it starts with rel already.
-func labelled(rel, reason string) string {
-	if strings.HasPrefix(reason, rel+":") {
-		return reason
-	}
-	return rel + ": " + reason
+// resetRefused adds the way to force to a refusal of the check an unforced
+// reset runs.
+func resetRefused(instanceDir string, err error) error {
+	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))
 }
 
-// resetRepoChanged reads one work tree the walk returned. changed is whether
-// it holds uncommitted changes; why, when set, is why it couldn't be read.
-// The status comes first, so the configuration check runs again before any
-// of the gitlink reads, which are all reads of the index, the refs and the
-// object store: no filter, hook or diff driver runs for any of them.
-func resetRepoChanged(ctx context.Context, env *removal.Env, r removal.ScanRepository, byRel map[string]removal.ScanRepository) (changed bool, why string) {
-	out, err := scanOutput(ctx, env, r.WorkTree, "status", "--porcelain=v2", "-z")
-	if err != nil {
-		return false, "status: " + err.Error()
+// resetForceLine is the line naming --force for the instance directory name:
+// the command, or, when the name can't be pasted as it is, the subcommand and
+// a note that no command is printed.
+func resetForceLine(name string) string {
+	const lead = "--force resets the instance anyway: it ends the sessions running in it, refusing if it can't, then deletes what it holds; from the workspace root: "
+	if cmd, ok := instancePasteCommand("niwa reset", name, "--force"); ok {
+		return lead + cmd
 	}
-	if len(out) > 0 && !onlyCaseTwins(ctx, env, r.WorkTree, out) {
-		return true, ""
-	}
-
-	head, born, err := scanHead(ctx, env, r.WorkTree)
-	if err != nil {
-		return false, "reading HEAD: " + err.Error()
-	}
-	out, err = scanOutput(ctx, env, r.WorkTree, "ls-files", "-s", "-z")
-	if err != nil {
-		return false, "listing the index: " + err.Error()
-	}
-	links, err := parseGitlinks(out)
-	if err != nil {
-		return false, "listing the index: " + err.Error()
-	}
-	if born {
-		// The status listed no staged change, so anything this lists is a
-		// staged gitlink: a submodule commit added, changed or removed.
-		out, err = scanOutput(ctx, env, r.WorkTree, "diff-index", "--cached", "--raw", "-z",
-			"--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", head, "--")
-		if err != nil {
-			return false, "reading staged submodule changes: " + err.Error()
-		}
-		if len(out) > 0 {
-			return true, ""
-		}
-	} else if len(links) > 0 {
-		return true, ""
-	}
-
-	for _, l := range links {
-		if l.stage != "0" {
-			return true, ""
-		}
-		changed, why := gitlinkChanged(ctx, env, r, l, byRel)
-		if changed || why != "" {
-			return changed, why
-		}
-	}
-	return false, ""
+	return lead + "niwa reset --force, naming the instance; " + noCommandNote
 }
 
-// onlyCaseTwins reports whether every entry of a porcelain v2 status is an
-// untracked path that is a tracked file under a name whose case differs only
-// on disk. Anything else, an entry that doesn't parse or an index that can't
-// be read included, is a change.
-func onlyCaseTwins(ctx context.Context, env *removal.Env, workTree string, status []byte) bool {
-	var untracked []string
-	for _, rec := range strings.Split(strings.TrimSuffix(string(status), "\x00"), "\x00") {
-		p, ok := strings.CutPrefix(rec, "? ")
-		if !ok || p == "" {
-			return false
-		}
-		untracked = append(untracked, p)
-	}
-	idx, err := scanOutput(ctx, env, workTree, "ls-files", "-z")
-	if err != nil {
-		return false
-	}
-	return len(removal.DropCaseTwins(workTree, removal.ParseTrackedPaths(string(idx)), untracked)) == 0
+// sessionsRunningIn lists Claude Code's sessions now and reads which run in the
+// instance, as the preflight does (instanceSessions).
+func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]runningSession, []preflightItem) {
+	mappings, _, err := workspace.ReadSessionStore(workspaceRoot)
+	return instanceSessions(mappings, err, filepath.Clean(instanceDir), func() ([]claudeSessionRow, error) {
+		return listClaudeSessionsFunc(ctx)
+	})
 }
 
-// gitlinkChanged compares one gitlink the index records with the submodule
-// checked out at its path, the way git status does with submodules not
-// ignored: a submodule at another commit and a path that's gone are changes,
-// and an empty directory is a submodule never initialized. git runs only in a
-// submodule the walk returned and the configuration check let through.
-func gitlinkChanged(ctx context.Context, env *removal.Env, super removal.ScanRepository, l gitlink, byRel map[string]removal.ScanRepository) (changed bool, why string) {
-	rel := path.Join(super.Rel, l.path)
-	if sub, ok := byRel[rel]; ok {
-		if sub.Reason != "" {
-			// Listed as unchecked on its own.
-			return false, ""
-		}
-		head, born, err := scanHead(ctx, env, sub.WorkTree)
-		if err != nil {
-			return false, "reading the HEAD of submodule " + l.path + ": " + err.Error()
-		}
-		return !born || head != l.id, ""
+// recheckReset is what an unforced reset reads again after the flip to
+// removing and before its first removal: the worktrees it judged, whether a
+// session runs in the instance now, and whether a stopped one's process still
+// does.
+func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *destroyWorktrees) error {
+	if err := worktrees.recheck(ctx); err != nil {
+		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
-	p, err := removal.ResolveRecorded(removal.Base{Instance: super.WorkTree}, l.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return true, ""
+	if _, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir); len(items) > 0 {
+		return withAnswer(fmt.Errorf("nothing was reset: %s", items[0].Reason), items[0].Answer)
 	}
-	if err != nil {
-		return false, "submodule " + err.Error()
-	}
-	info, err := os.Lstat(p)
-	if err != nil {
-		return false, "submodule " + l.path + ": " + err.Error()
-	}
-	if !info.IsDir() {
-		return true, ""
-	}
-	if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
-		return false, "submodule " + l.path + ": a repository the walk did not read"
-	} else if !os.IsNotExist(err) {
-		return false, "submodule " + l.path + ": " + err.Error()
-	}
-	return false, ""
-}
-
-// gitlink is one gitlink entry of an index: the submodule commit it records,
-// its merge stage and its path.
-type gitlink struct {
-	id, stage, path string
-}
-
-// parseGitlinks reads git ls-files -s -z output, "<mode> <id> <stage>\t<path>"
-// per NUL-terminated entry, and returns the gitlinks, mode 160000.
-func parseGitlinks(out []byte) ([]gitlink, error) {
-	var links []gitlink
-	for _, rec := range strings.Split(string(out), "\x00") {
-		if rec == "" {
-			continue
-		}
-		meta, p, ok := strings.Cut(rec, "\t")
-		f := strings.Fields(meta)
-		if !ok || len(f) != 3 || p == "" {
-			return nil, fmt.Errorf("unexpected ls-files entry %q", rec)
-		}
-		if f[0] == "160000" {
-			links = append(links, gitlink{id: f[1], stage: f[2], path: p})
-		}
-	}
-	return links, nil
-}
-
-// scanHead reads the commit HEAD names in the work tree at dir. born is false
-// for a HEAD that names no commit yet.
-func scanHead(ctx context.Context, env *removal.Env, dir string) (head string, born bool, err error) {
-	cmd, err := env.ScanCommand(ctx, dir, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if err != nil {
-		return "", false, err
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(out) == 0 && stderr.Len() == 0 {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, errors.New(firstLine(stderr.String(), err))
-	}
-	return strings.TrimSpace(string(out)), true, nil
-}
-
-// scanOutput runs one git call the scan's command builder makes in the work
-// tree at dir and returns its output. A call that fails returns the first
-// line it printed on stderr.
-func scanOutput(ctx context.Context, env *removal.Env, dir string, args ...string) ([]byte, error) {
-	cmd, err := env.ScanCommand(ctx, dir, nil, args...)
-	if err != nil {
-		return nil, err
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, errors.New(firstLine(stderr.String(), err))
-	}
-	return out, nil
-}
-
-// reportResetCheck prints the check's lists to w and returns the refusal, or
-// nil when both are empty.
-func reportResetCheck(w io.Writer, dirty, unchecked []string) error {
-	if len(dirty) > 0 {
-		fmt.Fprintf(w, "Repos with uncommitted changes:\n")
-		for _, name := range dirty {
-			fmt.Fprintf(w, "  %s\n", name)
-		}
-	}
-	if len(unchecked) > 0 {
-		fmt.Fprintf(w, "Repos that could not be checked for uncommitted changes:\n")
-		for _, line := range unchecked {
-			fmt.Fprintf(w, "  %s\n", line)
-		}
-	}
-	switch {
-	case len(dirty) > 0 && len(unchecked) > 0:
-		return fmt.Errorf("instance has uncommitted changes in %d repo(s) and %d that could not be checked; use --force to override", len(dirty), len(unchecked))
-	case len(dirty) > 0:
-		return fmt.Errorf("instance has uncommitted changes in %d repo(s); use --force to override", len(dirty))
-	case len(unchecked) > 0:
-		return fmt.Errorf("instance has %d repo(s) or path(s) that could not be checked for uncommitted changes; use --force to override", len(unchecked))
+	if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, 0); err != nil {
+		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	return nil
+}
+
+// checkClaudeExited is an error when a Claude Code process of one of the
+// instance's sessions is running, or when that can't be read. It looks again
+// every retaskSettlePoll until wait has passed; with no wait it looks once.
+//
+// Claude Code's session listing drops a stopped session's pid and status while
+// its process may still be writing, so the listing alone can't say that
+// nothing of a session is left: a reset run again after a stop that didn't
+// settle would find no running session. So the processes themselves are read:
+// one that runs Claude Code with its working directory in the instance
+// (claudeProcessIn), and one anywhere else whose Claude Code record names a
+// session of the instance (sessionProcess). A process the session started and
+// left behind, such as a background shell, isn't one.
+//
+// Like the listing of running sessions (instanceSessions), it reads nothing
+// for an instance no Claude session is mapped to.
+func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, wait time.Duration) error {
+	mappings, _, err := workspace.ReadSessionStore(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("could not read the session store (%w)", err)
+	}
+	owners := claudeOwners(mappings, []string{filepath.Clean(instanceDir)})
+	if len(owners) == 0 {
+		return nil
+	}
+	env := removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot)
+	deadline := time.Now().Add(wait)
+	for {
+		procs := listProcessesFunc(ctx, env)
+		if procs == nil {
+			return errors.New("could not list the running processes to check that no session's process is left")
+		}
+		if procs.Err != nil {
+			return fmt.Errorf("could not list the running processes to check that no session's process is left (%w)", procs.Err)
+		}
+		err := claudeProcessIn(procs, instanceDir)
+		if err == nil {
+			err = sessionProcess(procs, statusRecordsDirFor(userHomeDir()), owners)
+		}
+		if err == nil || !time.Now().Before(deadline) || retaskSleep(ctx, retaskSettlePoll) != nil {
+			return err
+		}
+	}
+}
+
+// claudeProcessIn is an error naming the first listed process that runs Claude
+// Code with its working directory in the instance. A process there that can't
+// be read counts, since it can't be told from a session's.
+func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
+	unread := func(pid int, err error) error {
+		return withAnswer(fmt.Errorf("could not read what process %d, working in the instance, runs (%w)", pid, err), clidoc.AnswerCouldNotCheck)
+	}
+	for _, p := range procs.CwdWithin(instanceDir) {
+		info, err := callerplace.ReadProc(p.PID)
+		if err != nil {
+			return unread(p.PID, err)
+		}
+		if callerplace.RunsClaude(info) {
+			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance", p.PID), clidoc.AnswerHeld)
+		}
+		if info.EnvUnreadable && info.Argv0 == "" {
+			return unread(p.PID, errors.New("its command line is unreadable"))
+		}
+	}
+	return nil
+}
+
+// sessionProcess is an error naming the first listed process whose Claude Code
+// record, in sessionsDir, names one of owners. It finds a session that works
+// outside its instance: one the SessionStart hook provisioned for runs from
+// the workspace root. A live process whose record can't be read counts, since
+// it can't be told from a session's; one with no record is no session's.
+func sessionProcess(procs *removal.Listing, sessionsDir string, owners []workspace.SessionMapping) error {
+	if sessionsDir == "" {
+		return withAnswer(errors.New("could not find Claude Code's session records to check that no session's process is left"), clidoc.AnswerCouldNotCheck)
+	}
+	for _, p := range procs.Procs {
+		sid, err := callerplace.ProcessSession(sessionsDir, p.PID)
+		if err != nil {
+			return withAnswer(fmt.Errorf("could not read which Claude Code session process %d runs (%w)", p.PID, err), clidoc.AnswerCouldNotCheck)
+		}
+		for _, m := range owners {
+			if sid != "" && sid == m.SessionID {
+				return withAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running", p.PID), clidoc.AnswerHeld)
+			}
+		}
+	}
+	return nil
+}
+
+// endResetSessions ends every session the preflight would find running in the
+// instance (instanceSessions, so none when no Claude session is mapped to it),
+// for a forced reset that is about to delete it: a session left running would
+// work on in a directory that is gone. Each is stopped as niwa stop stops one, and the stop
+// counts once Claude Code's listing shows it and the session's process has
+// exited. Whether or not one was listed as running, no Claude Code process may
+// be left of the instance's sessions (checkClaudeExited). The caller holds the
+// instance's lock.
+//
+// Any reading or stop that fails is an error, and the caller deletes nothing.
+// So is a running session that is the caller's own, since ending it would end
+// this reset with it.
+func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, place attribution.Attribution) error {
+	name := filepath.Base(instanceDir)
+	refuse := func(err error) error {
+		return fmt.Errorf("nothing was reset: --force ends the sessions running in an instance before it deletes anything, and that couldn't be done: %w; run it again once that is dealt with", err)
+	}
+
+	running, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
+	for _, it := range items {
+		if it.Answer == clidoc.AnswerCouldNotCheck {
+			return refuse(errors.New(it.Reason))
+		}
+	}
+	left := func() error {
+		if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, retaskSettleBound); err != nil {
+			return refuse(err)
+		}
+		return nil
+	}
+	if len(running) == 0 {
+		return left()
+	}
+	own, err := resetCallerInside(workspaceRoot, instanceDir, running, place)
+	if err != nil {
+		return refuse(err)
+	}
+	if own {
+		return fmt.Errorf("nothing was reset: this runs in a session of instance %s, and --force would end that session, and this command with it, before the instance is recreated; run it from outside the instance's sessions", sanitizeRemovalGateText(name, 80))
+	}
+
+	for _, r := range running {
+		c := r.candidate(workspaceRoot, instanceDir)
+		spec, err := stoppableSession(c, name)
+		if err != nil {
+			return refuse(err)
+		}
+		if _, err := stopSessionLocked(ctx, c, spec, name); err != nil {
+			return refuse(err)
+		}
+		fmt.Fprintf(w, "niwa: --force ended session %s (short id %s), which was running in %s\n", c.SessionID, c.ShortID, sanitizeRemovalGateText(name, 80))
+	}
+	return left()
+}
+
+// resetCallerInside reports whether the caller is one of the instance's
+// sessions: one running in it, or one a mapping names for it, since a session
+// resumed under a new id is still placed by the id its mapping records.
+func resetCallerInside(workspaceRoot, instanceDir string, running []runningSession, place attribution.Attribution) (bool, error) {
+	if !place.Identified() {
+		return false, nil
+	}
+	for _, r := range running {
+		if r.Row.SessionID == place.Session {
+			return true, nil
+		}
+	}
+	mappings, _, err := workspace.ReadSessionStore(workspaceRoot)
+	if err != nil {
+		return false, fmt.Errorf("could not read the session store (%w)", err)
+	}
+	for _, m := range claudeOwners(mappings, []string{instanceDir}) {
+		if m.SessionID == place.Session {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -72,7 +72,9 @@ const sshCommand = "ssh -o BatchMode=yes -o ForwardAgent=no"
 // Env is what one pass resolves once and every external program the rule
 // runs is started from: the filtered PATH, the absolute paths of git, lsof,
 // claude and gh found on it, the home directory and the pass's scratch
-// directory.
+// directory. A verdict-only pass reads a unit's repositories for the scan and
+// for the rule at the same time, through one Env, so anything it caches has to
+// be safe for both at once.
 type Env struct {
 	// Root is the workspace root, with symlinks resolved.
 	Root string

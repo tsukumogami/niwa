@@ -94,7 +94,7 @@ var ErrSessionAttached = errors.New("session attached")
 
 // ErrWorktreeDirty is returned by DestroySession when the session's worktree
 // holds uncommitted changes and force is false. It is the worktree analog of
-// reset's uncommitted-changes check: removing a worktree with
+// the dirty-tree part of destroy and reset's check: removing a worktree with
 // uncommitted work would discard that work irrecoverably (the worktree dir is
 // deleted by `git worktree remove --force`). Callers map this to an
 // actionable message instructing the operator to commit/stash or pass --force.
@@ -255,7 +255,7 @@ func ValidRecordBranchName(branchName string) bool {
 }
 
 // worktreeHasUncommittedChanges reports whether worktreePath has uncommitted
-// git changes. Unlike reset's uncommitted-changes check, which runs through
+// git changes. Unlike the check destroy and reset share, which runs through
 // the removal pass's git, this guard still runs bare `git status --porcelain`
 // in the worktree, with the repository's own configuration and hooks, and
 // treats any non-empty output as dirty. All git access flows through
@@ -475,7 +475,7 @@ func CreateSession(ctx context.Context, params CreateSessionParams) (sessionID, 
 //
 // When the worktree holds uncommitted changes and force is false,
 // DestroySession performs no teardown and returns ErrWorktreeDirty (the
-// worktree analog of reset's uncommitted-changes check) so unsaved
+// worktree analog of the dirty-tree part of destroy and reset's check) so unsaved
 // work is not discarded. force=true bypasses this guard. The guard order for
 // a live (non-terminal) session is: idempotent-terminal early-return, then the
 // attach-lock guard, then the dirty guard, then teardown. Both guards refuse
@@ -535,7 +535,7 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 	}
 
 	// Reject when the worktree holds uncommitted changes and force is not set.
-	// Like reset's uncommitted-changes check, it refuses a dirty tree, though
+	// Like the check destroy and reset share, it refuses a dirty tree, though
 	// it still runs bare git status (see worktreeHasUncommittedChanges): the
 	// removal deletes the worktree directory, so destroying a dirty worktree
 	// would discard unsaved work. The check runs BEFORE any teardown (before
