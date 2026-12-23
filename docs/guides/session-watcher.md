@@ -950,11 +950,20 @@ above.
 holds](#what-a-niwa-stop-holds) describes. The runner's own stop leaves no such
 note, so the observer reads the runner's record instead. It rules out a stop
 by somebody only when the listing doesn't show the session as `stopped`, the
-part of the daemon log it reads, the last 4 MiB, holds the job's last start
-and no kill since, and the log's last word is that the process crashed, that
-the daemon retired it and then settled it done, or that it started and never
-settled. Anything else is `cant-tell` with `stop-not-ruled-out` until the
-session runs again, whatever the transcript ends on.
+part of the daemon log it reads, the last 4 MiB, holds the job's last start,
+and the log's last word is that the process crashed, that the daemon retired it
+and then settled it done, or that it started and never settled. A retirement or
+a crash counts only if the log shows no other end since that start: a kill, a
+settle niwa doesn't know, or done with no retirement before it. A line that
+retires a job already settled changes nothing. Anything else is `cant-tell`
+with `stop-not-ruled-out` until the session runs again, whatever the transcript
+ends on, and the line's settle word names the end niwa couldn't rule out.
+
+The observer reads the stop note twice, once for a retask's note and once for a
+`niwa stop` that stands. A note the first read can't read, or one that is
+written, changed or removed between the two, is `cant-tell` with
+`stop-note-unreadable` for that pass, unless the second finds a stop that
+stands.
 
 **A usage limit.** The session is due 2 minutes after the reset time its error
 line gives. The error can carry the time in two places; when they differ, the

@@ -500,9 +500,15 @@ everyone else gets them back at the next niwa command run on the host.
   listing doesn't show the job as `stopped`:
 
   - the process crashed;
-  - the daemon retired the job itself and then settled it `done`, with no kill
-    since it last started the job;
+  - the daemon retired the job itself and then settled it `done`;
   - the job was started and never settled, and its process is gone.
+
+  A retirement or a crash rules out somebody's stop only if the log shows no
+  other end since the runner last started the job. An unknown reason, or
+  `done` with no retirement before it, counts as such an end, as a kill does.
+  A `retire: settled` line, which the daemon writes about a job that has
+  already settled, changes nothing. The decision line's settle word names the
+  end that isn't ruled out, `killed` when there was a kill.
 
   Every other stop is `cause-unknown` with `stop-not-ruled-out`: a job
   settled `killed`, one settled `done` with no retirement before it, one
@@ -1045,7 +1051,12 @@ Stalled sessions:
       session was left. It holds as well when the log's last word is crashed,
       retired or started, each with the listing showing `stopped`; when the
       log shows a crash, a new start and then a kill; and when the log can't
-      be read.
+      be read. A job settled `killed`, settled with a word niwa doesn't know,
+      or settled `done` with no retirement before it, and then retired or
+      crashed, reads the same in every one of those orders, and the line's
+      settle word names the earlier end. A new start after such an end clears
+      it, and a `retire: settled` line after a crash leaves the crash ruling
+      out a stop.
 - [ ] Fake: a session stalled on a usage limit whose process then crashes,
       and one the runner then retires, each keep cause `usage-limit` and are
       not woken before 2 minutes past the reset time.

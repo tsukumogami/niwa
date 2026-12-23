@@ -615,14 +615,19 @@ last thing the log says about the job, and only when the listing doesn't
 show the job as `stopped`:
 
 - the settle is `crashed` (`DaemonCrashed`);
-- the daemon retired the job itself (`DaemonRetired`), with no kill in the
-  log since the job's last claim;
+- the daemon retired the job itself (`DaemonRetired`);
 - the daemon claimed the job and never settled it (`DaemonRunning`), and its
   process is gone.
 
+A retirement or a crash rules out somebody's stop only if the log shows no
+other end since the runner last started the job. An unknown reason, or `done`
+with no retirement before it, counts as such an end, as a kill does. A
+`retire: settled` line still changes nothing.
+
 The log reader folds a job's lines to the last event, and a retirement after
-a kill would read as a retirement, so it also keeps whether a kill came since
-the last claim.
+a kill would read as a retirement, so it also keeps the last such end since
+the last claim, a kill before the others. The decision line's settle word is
+that end's when there is one.
 
 Everything else gives `cause-unknown` with reason `stop-not-ruled-out`:
 `killed`, `done`, an unknown settle, a retirement not yet settled, no line in
@@ -913,8 +918,10 @@ the table again.
   bring-back is looked up in the delivery ledger as a dialog act is, and a
   missing entry disarms the host the same way. Finishing an owed dialog wake
   drops it when the stop note stands.
-- **`internal/observe/sources/daemonlog.go`.** Whether a kill came since the
-  job's last claim, and the time of the last settle. Those and the claim
+- **`internal/observe/sources/daemonlog.go`.** The end since the job's last
+  claim that a later retirement or crash doesn't rule out (a kill, an unknown
+  settle, or `done` with no retirement before it), and the time of the last
+  settle. Those and the claim
   time, which the reader has already, go into `Sources`.
 - **`internal/observe/sources/jobstate.go`.** The job record reader
   gains the queued count, which `Sources` carries to `StopFacts.Queued`, and
