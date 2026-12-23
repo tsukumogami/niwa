@@ -324,6 +324,13 @@ type classifier struct {
 	// pipeline isn't read again from its first stage at every |.
 	pipeKeepsOf *syntax.BinaryCmd
 	pipeKeeps   bool
+	// bgChanged: a background command in zsh's reading changed a scope of
+	// its own, so run walks the line again with bgHere set, where such a
+	// command changes the shell's (bgShared). nameTaken: a named coprocess
+	// took a variable the walk knew, so run walks the line again with
+	// nameKept set.
+	bgChanged, nameTaken bool
+	reading
 }
 
 func newClassifier(opts Options) *classifier {
@@ -871,6 +878,10 @@ type scope struct {
 	// physical: the line set the shell's physical option, so a cd goes up
 	// from where a link leads without -P too.
 	physical bool
+	// apart: the scope is a background command's or one in it, or a function
+	// body's, which such a command may call, so what a declaration in the
+	// background does to later assignments counts here (lineFacts.apart).
+	apart bool
 	// varsShared: another scope holds the same vars and maybe, so a change
 	// to either copies them first (ownVars), charged to meter.
 	varsShared bool
@@ -1139,6 +1150,7 @@ func (s *scope) remoteScope() *scope {
 		exported:      map[string]bool{},
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
+		apart:         s.apart,
 		up:            s,
 	}
 	for k, v := range s.gitCfg {
@@ -1217,6 +1229,7 @@ func (s *scope) clone() *scope {
 		parallelSet:  s.parallelSet,
 		elsewhere:    s.elsewhere,
 		physical:     s.physical,
+		apart:        s.apart,
 		up:           s,
 	}
 	for k := range s.exported {
@@ -1399,7 +1412,7 @@ func (s *scope) unsettled(name string) bool {
 	if isPositionalVar(name) {
 		return false
 	}
-	return s.maybe[name] || s.facts != nil && (s.facts.alteredAny || s.facts.altered[name])
+	return s.maybe[name] || s.facts != nil && (s.facts.alters(name) || s.apart && s.facts.apart.alters(name))
 }
 
 // assignedIn is the variables walk assigns or forgets in s.
@@ -1417,9 +1430,8 @@ func (s *scope) assignedIn(walk func()) map[string]bool {
 	return names
 }
 
-// mayRun is walk for commands that may not run, or run in a process of
-// their own: a branch of an if or a case, the right side of && or ||, a
-// command in the background. What they assign may not be what a variable
+// mayRun is walk for commands that may not run: a branch of an if or a case,
+// the right side of && or ||. What they assign may not be what a variable
 // holds after them (maybe).
 func (s *scope) mayRun(walk func()) {
 	s.unsettle(s.assignedIn(walk))
@@ -1529,7 +1541,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 	// both walks two readings of the text, first and then f, the one what
 	// follows the text sees.
-	both := func(first *syntax.File, firstZsh bool, f *syntax.File) {
+	both := func(first *syntax.File, firstZsh bool, f *syntax.File, zsh bool) {
 		// A write the first reading marks up the chain (HOME, PWD,
 		// OLDPWD, see noteWrite) reaches what follows the text, not the
 		// second reading's start, where a ~ or cd - before the write still
@@ -1545,7 +1557,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.funcBodies = bodies
 		zh, zp, zo, zs, zl := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater
 		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater = hw, pw, ow, sw, pl
-		walk(f, false, sc)
+		walk(f, zsh, sc)
 		sc.homeWritten = sc.homeWritten || zh
 		sc.pwdWritten = sc.pwdWritten || zp
 		sc.pwdLater = sc.pwdLater && zl
@@ -1567,7 +1579,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// one digit before a redirect (splitNumberWords): read the
 			// text as they do too.
 			if df, err := c.parsers.parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
-				both(df, false, f)
+				both(df, false, f, false)
 				return
 			}
 		}
@@ -1579,16 +1591,27 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			return
 		}
 		splitNumberWords(f)
+		backgroundLast(f, text)
 		walk(f, true, sc)
 	default:
 		zf, zerr := c.parsers.parse(text, syntax.LangZsh)
 		bf, berr := c.parsers.parse(text, syntax.LangBash)
 		if zerr == nil {
 			splitNumberWords(zf)
+			backgroundLast(zf, text)
 		}
 		switch {
+		case zerr == nil && c.bgHere && (c.zsh || depth == 0):
+			// The first walk read it as bash does, which this one changes
+			// nothing in.
+			walk(zf, true, sc)
+		case zerr == nil && berr == nil && c.zsh:
+			// Text the shell around it runs, in that shell's zsh reading:
+			// what follows sees what zsh leaves, which differs after a
+			// background command (backgroundLast, bgShared).
+			both(bf, false, zf, true)
 		case zerr == nil && berr == nil:
-			both(zf, true, bf)
+			both(zf, true, bf, false)
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -1600,6 +1623,29 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 		}
 	}
+}
+
+// backgroundLast moves the & (or &! or &|) that ends a list joined by && or
+// || in f, zsh's reading of text, onto the list's last pipeline: zsh runs
+// only that in the background, and the rest in the shell itself. bash runs
+// the whole list in a subshell, which is what the parser's own tree says.
+func backgroundLast(f *syntax.File, text string) {
+	if !strings.Contains(text, "&") {
+		return
+	}
+	syntax.Walk(f, func(n syntax.Node) bool {
+		s, ok := n.(*syntax.Stmt)
+		if !ok || !s.Background && !s.Disown {
+			return true
+		}
+		// The walk visits the last pipeline after this, and finds the mark
+		// already on it.
+		if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && b.Y != nil && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
+			b.Y.Background, b.Y.Disown = s.Background, s.Disown
+			s.Background, s.Disown = false, false
+		}
+		return true
+	})
 }
 
 func parse(text string, lang syntax.LangVariant) (*syntax.File, error) {
@@ -1825,7 +1871,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	}
 	// The leading segment holds plain calls and && or || lists of them,
 	// with no redirection; anything else ends it (classifier.lead).
-	if len(s.Redirs) > 0 || s.Negated || s.Background || s.Coprocess {
+	if len(s.Redirs) > 0 || s.Negated || runsApart(s) {
 		c.lead = false
 	}
 	switch cmd := s.Cmd.(type) {
@@ -1836,6 +1882,12 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	default:
 		c.lead = false
+	}
+	if runsApart(s) && !c.bgShared() {
+		// Its words are expanded in the subshell too.
+		shell := sc
+		sc = c.apartScope(sc)
+		defer c.noteApart(shell, sc)
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
@@ -1851,12 +1903,57 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.captured++
 		defer func() { c.captured-- }()
 	}
-	if call, ok := s.Cmd.(*syntax.CallExpr); s.Background || s.Coprocess || ok && len(call.Args) == 0 && len(s.Redirs) > 0 {
+	if call, ok := s.Cmd.(*syntax.CallExpr); ok && len(call.Args) == 0 && len(s.Redirs) > 0 {
 		// Assignments with a redirect that fails may not be made.
 		sc.mayRun(func() { c.walkStmtBody(s, sc, depth, via, in) })
 		return
 	}
 	c.walkStmtBody(s, sc, depth, via, in)
+}
+
+// runsApart reports a statement the shell runs without waiting for it, in a
+// subshell of its own: one ended by &, by zsh's &| or &!, or by mksh's |&.
+// In zsh's reading a list ended by one isn't such a statement, only its last
+// pipeline is (backgroundLast).
+func runsApart(s *syntax.Stmt) bool {
+	return s.Background || s.Disown || s.Coprocess
+}
+
+// apartScope is the scope of such a statement, or of a coprocess: nothing
+// it assigns, sets or moves to reaches the shell that started it.
+func (c *classifier) apartScope(sc *scope) *scope {
+	n := c.copy(sc)
+	n.apart = true
+	n.written = map[string]bool{}
+	return n
+}
+
+// bgShared reports a walk that reads a background command as running in the
+// shell itself. zsh's manual says such a command runs in the background, not
+// that it runs in a subshell, so what it assigns, sets or moves to may hold
+// in the shell after it. run walks a line where that matters both ways, and
+// what either walk finds counts. bash's manual does say it: a subshell.
+func (c *classifier) bgShared() bool { return c.zsh && c.bgHere }
+
+// noteApart records that a background command zsh runs left n, its scope,
+// other than sc, the scope of the shell that started it, so the line needs
+// the other walk (bgShared).
+func (c *classifier) noteApart(sc, n *scope) {
+	c.bgChanged = c.bgChanged || c.zsh && n.differs(sc)
+}
+
+// differs reports a scope copied from sc whose walk changed anything a later
+// command could tell by. That a program ran (broken) is no change.
+func (s *scope) differs(sc *scope) bool {
+	return len(s.written) > 0 || s.drops != sc.drops || s.sealed != sc.sealed ||
+		s.posFrom != sc.posFrom || !slices.Equal(s.posMay, sc.posMay) ||
+		s.moved || s.movedWhy != "" || s.dir != sc.dir || s.dirKnown != sc.dirKnown || s.homeAt != sc.homeAt ||
+		s.sourced != sc.sourced || s.sourcedEver != sc.sourcedEver ||
+		s.old != sc.old || s.oldSet != sc.oldSet || s.stackBroken != sc.stackBroken || !slices.Equal(s.stack, sc.stack) ||
+		s.elsewhere != sc.elsewhere || s.physical != sc.physical || s.allexport != sc.allexport ||
+		s.lookupUnknown != sc.lookupUnknown || s.cfgUnknown != sc.cfgUnknown ||
+		!s.varsShared && (!maps.Equal(s.vars, sc.vars) || !maps.Equal(s.maybe, sc.maybe)) ||
+		!maps.Equal(s.exported, sc.exported) || !maps.Equal(s.gitCfg, sc.gitCfg) || !maps.Equal(s.aliases, sc.aliases)
 }
 
 // walkRedirects reads the write targets of a statement's redirects.
@@ -1945,7 +2042,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 	// may not run, or runs elsewhere (see probeRead). So may one with a
 	// redirect that fails to open: the shell skips the command, a set or
 	// shift included.
-	plain := !s.Negated && !s.Background && !s.Coprocess && !redirectsMayFail(s.Redirs)
+	plain := !s.Negated && (!runsApart(s) || c.bgShared()) && !redirectsMayFail(s.Redirs)
 	switch s.Cmd.(type) {
 	case nil, *syntax.CallExpr, *syntax.Block:
 	default:
@@ -1991,7 +2088,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			c.funcEmits[c.curFunc] = c.joinEmits(c.funcEmits[c.curFunc], e)
 		}
 	case *syntax.BinaryCmd:
-		if c.chain == nil && c.cond == 0 && !s.Background && !s.Coprocess && plainAndList(cmd) {
+		if c.chain == nil && c.cond == 0 && !runsApart(s) && plainAndList(cmd) {
 			// A move before the list isn't one the list's cd - or popd may
 			// go back through: only the list's own moves count.
 			c.chain = cmd
@@ -2166,7 +2263,25 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 	case *syntax.CoprocClause:
 		if cmd.Stmt != nil {
-			sc.mayRun(func() { c.walkStmt(cmd.Stmt, sc, depth, via, in) })
+			n := sc
+			if !c.bgShared() {
+				n = c.apartScope(sc)
+			}
+			c.walkStmt(cmd.Stmt, n, depth, via, in)
+			if n != sc {
+				c.noteApart(sc, n)
+			}
+		}
+		// bash puts the coprocess's descriptors in a variable of its name,
+		// but leaves a read-only one as it was. An attribute may be given
+		// where the walk doesn't see it, so either may hold for any name:
+		// one walk forgets the value and another keeps it (nameKept).
+		if cmd.Name != nil && !c.nameKept {
+			name := cmd.Name.Lit()
+			if _, ok := sc.lookup(name); ok {
+				c.nameTaken = true
+			}
+			sc.unsetVar(name)
 		}
 	case *syntax.DeclClause:
 		c.walkDecl(cmd, sc, depth, via)
@@ -2469,6 +2584,7 @@ func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.resetVars(map[string]string{})
 	n.broken, n.sealed = false, false
+	n.apart = true
 	// A call binds the body's own positional parameters, so the words a
 	// set before the definition may have bound aren't what the body reads.
 	n.posMay = nil

@@ -122,6 +122,11 @@ type Config struct {
 	// settled. Empty means the runner keeps none, the same as a log that
 	// doesn't exist: no job has an event.
 	DaemonLog string
+	// BootTime is when the machine last started. A pass asks it only about a
+	// session with no live process whose job the daemon log still counts as
+	// running. Package cli supplies it, through removal's reading. Nil, or an
+	// error, explains no stop by a reboot.
+	BootTime func() (time.Time, error)
 	// RecordBound is the most the record directory may hold;
 	// DefaultRecordBound when zero.
 	RecordBound int64
@@ -282,7 +287,11 @@ type Watcher struct {
 	// row since its job's last settle (Snapshot.SeenLive). Like sizes, it
 	// moves only once a pass is recorded.
 	seenLive map[string]bool
-	reported map[string]bool
+	// liveAtBoot holds the sessions the record last showed live before the
+	// machine started, read from it once, the first time a pass needs it
+	// (rebooted); nil until then.
+	liveAtBoot map[string]bool
+	reported   map[string]bool
 	// sessionReported holds reportSession's messages by session, pruned to
 	// the sessions the last recorded pass read, so it never outgrows them.
 	sessionReported map[string]map[string]bool
@@ -499,9 +508,12 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				if err == nil {
 					e.transcript = path
 				}
+				if err == nil {
+					snaps[i].TurnEnd, snaps[i].TurnError = w.readTurn(m, path)
+				}
 				prev := nextSizes[m.SessionID]
 				snaps[i].Growth = w.readGrowth(m, path, err, nextSizes)
-				if snaps[i].Growth == GrowthGrew && w.last[m.SessionID].Class != ClassProcessDied {
+				if snaps[i].Growth == GrowthGrew && relaunchUnread(w.last[m.SessionID]) {
 					snaps[i].Relaunched = w.readRelaunch(m, path, prev)
 				}
 				if NeedsPending(rows) {
@@ -526,13 +538,18 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			w.reportFault("process", kind, fmt.Sprintf("the process listing couldn't be read (%s)", kind))
 		}
 		if NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
-			snaps[i].TurnEnd = w.readTurnEnd(m)
+			snaps[i].TurnEnd = sources.TurnEndUnreadable
+			if w.cfg.Transcript != nil {
+				if path := w.cfg.Transcript(m); path != "" {
+					snaps[i].TurnEnd, snaps[i].TurnError = w.readTurn(m, path)
+				}
+			}
 			if id := snaps[i].Rows[0].ID; id != "" {
 				jobs[id] = true
 			}
 		}
 	}
-	events, daemonErr := w.readDaemonEvents(jobs)
+	daemonJobs, daemonErr := w.readDaemonJobs(jobs)
 	for i := range entries {
 		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			continue
@@ -541,7 +558,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			snaps[i].Daemon = sources.DaemonUnreadable
 			continue
 		}
-		snaps[i].Daemon = events[snaps[i].Rows[0].ID]
+		job := daemonJobs[snaps[i].Rows[0].ID]
+		snaps[i].Daemon = job.Event
+		if job.Event == sources.DaemonRunning {
+			snaps[i].Rebooted = w.rebooted(entries[i].m.SessionID, job.Claimed)
+		}
 	}
 
 	var values []any
@@ -634,7 +655,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	for _, i := range decideOrder(markers, first) {
 		m := markers[i]
 		r := next[m.SessionID]
-		endedFree := r.Class.State() == StateIdle && !r.WaitingOnPerson
+		// Decided as before the record named what an error or a reboot
+		// stopped (DecidedClass): those readings change nothing here.
+		class := DecidedClass(r)
+		endedFree := class.State() == StateIdle && !r.WaitingOnPerson
 		if DecidesFromRecordAlone(r) {
 			// Recorded as waiting on a person, but decided like the
 			// transcript's can't tell: no table, no kept state touched.
@@ -644,10 +668,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			}
 			continue
 		}
-		for _, d := range w.decide(m, r.Class, endedFree, questions[i], callIDs[i], &host, canAct, now) {
+		for _, d := range w.decide(m, class, endedFree, questions[i], callIDs[i], &host, canAct, now) {
 			values = append(values, d)
 		}
-		if r.Class == ClassTurnEndedIdle {
+		if class == ClassTurnEndedIdle {
 			idle = append(idle, m)
 		}
 	}
@@ -1166,42 +1190,80 @@ func answered(r TreeReading, rows []runner.Row) TreeReading {
 	return r
 }
 
-// readDaemonEvents reads the daemon log once for the jobs a pass needs, or
+// readDaemonJobs reads the daemon log once for the jobs a pass needs, or
 // not at all when none does. With no log configured every job has no event.
-func (w *Watcher) readDaemonEvents(jobs map[string]bool) (map[string]sources.DaemonEvent, error) {
+func (w *Watcher) readDaemonJobs(jobs map[string]bool) (map[string]sources.DaemonJob, error) {
 	if len(jobs) == 0 || w.cfg.DaemonLog == "" {
 		return nil, nil
 	}
-	events, err := sources.ReadDaemonEvents(w.cfg.DaemonLog, jobs)
+	read, err := sources.ReadDaemonJobs(w.cfg.DaemonLog, jobs)
 	if err != nil {
 		if msg := fmt.Sprintf("the daemon log couldn't be read: %v", err); !w.reported[msg] {
 			w.reported[msg] = true
 			fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
 		}
 	}
-	return events, err
+	return read, err
 }
 
-// readTurnEnd reads how m's session's last turn ended, refusing a transcript
-// inside its instance.
-func (w *Watcher) readTurnEnd(m Marker) sources.TurnEnd {
-	path := ""
-	if w.cfg.Transcript != nil {
-		path = w.cfg.Transcript(m)
+// rebooted reports whether a reboot explains why session, whose job the
+// daemon log last claimed at claimed and never settled, has no live process:
+// the claim is from before the machine started, and so is the session's last
+// live line on the record. The record is read once per watcher, since what it
+// says from before the start doesn't change after it. Anything that can't be
+// read is reported once and explains nothing.
+func (w *Watcher) rebooted(session string, claimed time.Time) bool {
+	if w.cfg.BootTime == nil || claimed.IsZero() {
+		return false
 	}
-	if path == "" {
-		return sources.TurnEndUnreadable
+	boot, err := w.cfg.BootTime()
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("when the machine started couldn't be read: %v", err))
+		return false
 	}
-	te, err := sources.ReadTurnEnd(path, m.Instance)
+	if !claimed.Before(boot) {
+		return false
+	}
+	if w.liveAtBoot == nil {
+		lines, err := readHostRecord(w.cfg.Home)
+		if err != nil {
+			w.reportOnce(fmt.Sprintf("the record couldn't be read for what ran before the machine started: %v", err))
+			return false
+		}
+		w.liveAtBoot = liveBefore(lines, boot)
+	}
+	return w.liveAtBoot[session]
+}
+
+// liveBefore is the watched sessions whose last line before t shows a live
+// process. A listing-unreadable line says nothing of the session, so the one
+// before it stands.
+func liveBefore(lines []recordLine, t time.Time) map[string]bool {
+	live := map[string]bool{}
+	for _, l := range lines {
+		s := l.session
+		if s == nil || !s.Watched || s.Reason == ReasonListingUnreadable || !s.T.Before(t) {
+			continue
+		}
+		live[s.Session] = s.Sources.PID > 0 && s.Sources.Status != ""
+	}
+	return live
+}
+
+// readTurn reads how the last turn of m's session's transcript at path ended,
+// and what its error line says when it ended on one, refusing a transcript
+// inside the session's instance.
+func (w *Watcher) readTurn(m Marker, path string) (sources.TurnEnd, sources.TurnError) {
+	end, turnErr, err := sources.ReadTurn(path, m.Instance)
 	if err != nil {
 		w.reportSession(m.SessionID, fmt.Sprintf("the transcript of session %s couldn't be read: %v", m.SessionID, err))
 	}
-	return te
+	return end, turnErr
 }
 
 // transcriptPath is the path of m's session's transcript, refused when niwa
 // can name none or it lies inside the session's instance, the same refusal
-// readTurnEnd makes, so the watcher never opens a file inside an instance.
+// readTurn makes, so the watcher never opens a file inside an instance.
 func (w *Watcher) transcriptPath(m Marker) (string, error) {
 	path := ""
 	if w.cfg.Transcript != nil {
@@ -1264,6 +1326,13 @@ func seenLiveAfter(s Snapshot, r Reading) bool {
 	}
 	return s.SeenLive
 }
+
+// relaunchUnread reports whether the runner's relaunch note is still to be
+// read after last, the session's reading at the pass before: not when that
+// one already recorded the death. A reboot reading counts as the can't tell
+// it is decided as (DecidedClass), so the pass that finds the session back
+// decides about it as it would have without that reading.
+func relaunchUnread(last Reading) bool { return DecidedClass(last) != ClassProcessDied }
 
 // readRelaunch reports whether m's session's transcript at path gained the
 // runner's relaunch note past from, its size at the last recorded pass. It is

@@ -2266,7 +2266,8 @@ far can, as a later definition may not have run. So
 D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A command name is taken
 as the program, so a function of that name inherited from the environment
 isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
-`wait`, a zsh module's builtin (`strftime`, `sysread`), `stat` with `-A` or
+`wait` with an option or a word known only at run time (bash's `wait -p`
+writes a variable), a zsh module's builtin (`strftime`, `sysread`), `stat` with `-A` or
 `-H` among the options zsh's own `stat` would read, which it assigns
 through (or with an option any part of which is known only at run time, a
 glob included), or a function that assigns, makes the variables assigned
@@ -2282,11 +2283,24 @@ time, a function that runs one of these, or the definition of a function
 zsh runs as a trap (`TRAPDEBUG`) whose body can assign, no variable resolves
 for the rest of the line. Two kinds are unknown once any command but the allowed builtins has
 run: a variable whose last assignment may not have run (in a branch of `if`
-or `case`, on the right of `&&` or `||`, in the background, in a pipeline's
+or `case`, on the right of `&&` or `||`, in a pipeline's
 last stage), and one that a
 `declare` attribute such as `-l` or `-i`, or `readonly` with a second
 assignment, may keep from holding what it was assigned. A write through an
 unknown variable gets no verdict, and a command named by one is unresolved.
+bash runs a command in the background (`&`) and a coprocess in a subshell,
+so the variables, parameters and directory of the shell that started them
+stay as they were: after `E=a; E=b &`, `$E` is `a`. zsh's manual says only
+that such a command (`&`, `&!` or `&|`) runs in the background, so for zsh
+the gate checks the line both ways, with what the command changes kept to it
+and with it made in the shell, and `$E` may be `a` or `b`. The line is
+refused if either would be. Of a list joined by `&&` or `||`, bash runs all
+of it in the background and zsh only its last pipeline, so after
+`E=a; E=b && ls &`, `$E` is `a` in bash and `b` in zsh. bash puts a
+named coprocess's descriptors in the variable of its name, but a read-only
+variable keeps the value it held, so the gate checks both: after
+`E=a; coproc E { ls; }`, a write through `$E` is checked as one to `a`, and a
+command named by `$E` is unresolved.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
