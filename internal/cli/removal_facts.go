@@ -63,7 +63,8 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	// The workspace's mode command, when one is configured, answers for
 	// each session's mode in place of niwa's own record; one gate for the
 	// unit, so the configuration is read once and every ask shares a budget.
-	gate := newAnswerGateTo(enginebase.HomeDir(), answerActBudget, warn)
+	// It has no own-facts read: each ask below brings the facts just read.
+	gate := newAnswerGateTo(enginebase.HomeDir(), answerActBudget, warn, nil)
 	var facts []removal.SessionFacts
 	for _, c := range sessionlist.JoinCandidates(workspace.CanonicalPath(root), mine, sessionlist.CheckedLaunchRecords(root)) {
 		if ctx.Err() != nil {

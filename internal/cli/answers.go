@@ -127,6 +127,9 @@ type answerGate struct {
 	// question: resolved once per gate (one pass or one act check), on the
 	// first run that lists them, out of the gate's budget.
 	secrets map[string]*stepSecrets
+	// own reads niwa's own mode fact and activity for a session, for the
+	// asks that don't bring theirs. It is nil for a gate that makes none.
+	own func(observe.Marker, time.Time) (clidoc.ModeFact, clidoc.Activity)
 	// warn prints the line that names a secret that didn't resolve; never
 	// a value.
 	warn func(string)
@@ -145,14 +148,17 @@ type answersLoad struct {
 	ws *config.WorkspaceConfig
 }
 
-// newAnswerGate is the gate of a command: its warnings go to standard error.
+// newAnswerGate is the gate of a command: its warnings go to standard error,
+// and it reads niwa's own facts as the commands do.
 func newAnswerGate(home string, budget time.Duration) *answerGate {
-	return newAnswerGateTo(home, budget, os.Stderr)
+	return newAnswerGateTo(home, budget, os.Stderr, func(m observe.Marker, now time.Time) (clidoc.ModeFact, clidoc.Activity) {
+		return modeOwnFacts(m, now)
+	})
 }
 
-// newAnswerGateTo is a gate whose warnings go to warn.
-func newAnswerGateTo(home string, budget time.Duration, warn io.Writer) *answerGate {
-	return &answerGate{home: home, budget: budget, configs: map[string]answersLoad{}, secrets: map[string]*stepSecrets{},
+// newAnswerGateTo is a gate whose warnings go to warn, and whose own is own.
+func newAnswerGateTo(home string, budget time.Duration, warn io.Writer, own func(observe.Marker, time.Time) (clidoc.ModeFact, clidoc.Activity)) *answerGate {
+	return &answerGate{home: home, budget: budget, own: own, configs: map[string]answersLoad{}, secrets: map[string]*stepSecrets{},
 		warn: func(line string) { fmt.Fprintln(warn, line) }}
 }
 
@@ -269,7 +275,7 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 		// table: its answer only holds a session back. interactive holds
 		// it, auto and own-record let it go on. With final_say it was
 		// asked before niwa's own mode row instead (mode).
-		mode, mv := g.modeVerdict(m, &d, now, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
+		mode, mv := g.modeVerdict(m, &d, now, func() (clidoc.ModeFact, clidoc.Activity) { return g.own(m, now) })
 		v = mv
 		v.Mode = mode.Note(now)
 		if mode.Fail != "" {

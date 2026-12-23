@@ -267,7 +267,7 @@ var modeOwnFacts = func(m observe.Marker, now time.Time) (clidoc.ModeFact, clido
 // sessionMode asks the gate's mode command about m's session standing on d,
 // with niwa's own facts read as of now.
 func (g *answerGate) sessionMode(m observe.Marker, d *observe.Dialog, now time.Time) observe.ModeAnswer {
-	a, _ := g.modeVerdict(m, d, now, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
+	a, _ := g.modeVerdict(m, d, now, func() (clidoc.ModeFact, clidoc.Activity) { return g.own(m, now) })
 	return a
 }
 
