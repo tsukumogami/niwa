@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,12 +50,31 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 		// It records a handed parent dispatch beside a stripped parent
 		// session, which stop doesn't follow, so it still warns.
 		parentFrom bool
-		// recordFails makes the launch record's write fail, which dispatch
-		// warns about itself, so the unlinked warning stays out.
+		// recordFails makes the launch record's write fail, and with it the
+		// only link a keyless manager's worker has.
 		recordFails bool
-		warns       bool
+		// inside is the session whose instance the dispatch runs in, "" for
+		// the workspace root. The worker is linked to that instance's
+		// dispatch, whoever the caller is.
+		inside string
+		// noTerminal makes the caller a process with no agent mark and no
+		// terminal.
+		noTerminal bool
+		warns      bool
+		// placed says niwa can place the caller, so the warning gives the
+		// advice for such a session.
+		placed bool
 	}{
-		{name: "control: keyless manager after clear, launch record unwritten", runs: unlinkedClearedSession, recordFails: true},
+		{name: "keyless manager after clear, launch record unwritten", runs: unlinkedClearedSession, recordFails: true, warns: true},
+		{name: "keyless manager its session record names, launch record unwritten", runs: lineageManagerA, recordFails: true, warns: true, placed: true},
+		{name: "control: keyed manager, launch record unwritten", key: lineageManagerBKey, runs: lineageManagerA, recordFails: true},
+		{name: "keyless manager after clear, inside its own instance", runs: unlinkedClearedSession, inside: lineageManagerA, warns: true},
+		{name: "a session a person started, inside a manager's instance", runs: unlinkedClearedSession, inside: lineageManagerB, personStarted: true, warns: true},
+		{name: "keyed manager inside another manager's instance", key: lineageManagerBKey, runs: lineageManagerA, inside: lineageManagerB, warns: true, placed: true},
+		{name: "keyed manager inside its own instance, with --parent-from", key: lineageManagerBKey, runs: lineageManagerA, inside: lineageManagerA, parentFrom: true, warns: true, placed: true},
+		{name: "control: keyed manager inside its own instance", key: lineageManagerBKey, runs: lineageManagerA, inside: lineageManagerA},
+		{name: "control: keyless manager its session record names, inside its own instance", runs: lineageManagerA, inside: lineageManagerA},
+		{name: "control: no agent mark and no terminal", noTerminal: true},
 		{name: "keyless manager after clear", runs: unlinkedClearedSession, warns: true},
 		{name: "keyless manager after clear, with --parent-from", runs: unlinkedClearedSession, parentFrom: true, warns: true},
 		{name: "keyless manager, configuration outside .claude", runs: lineageManagerA, configElsewhere: true, warns: true},
@@ -81,8 +101,18 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 			spec, _ := dispatchLaunchSpec(agent.AgentClaude)
 			f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
 
-			if !tc.personStarted && !tc.terminal {
+			if !tc.personStarted && !tc.terminal && !tc.noTerminal {
 				seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, callerplace.KeyHash(tc.key))
+			}
+			if tc.inside != "" {
+				dispatch := lineageManagerADispatch
+				if tc.inside == lineageManagerB {
+					dispatch = lineageManagerBDispatch
+					seedLineageManager(t, root, lineageManagerB, lineageManagerBDispatch, "")
+				}
+				inst := filepath.Join(root, "mgr-"+tc.inside[:8])
+				writeShowRecord(t, inst, showRecord(dispatch, authority.Autonomous, authority.LayerWorkspace))
+				chdir(t, inst)
 			}
 			if tc.parentFrom {
 				inst := filepath.Join(root, "mgr-"+lineageManagerA[:8])
@@ -95,7 +125,10 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 			f.before = []claudeSessionRow{managerRow, workerRow}
 			f.after = []claudeSessionRow{managerRow, {ID: dispatchTestShortID, SessionID: dispatchTestSessionID}}
 
-			if tc.terminal {
+			if tc.terminal || tc.noTerminal {
+				prev := callerHasTerminal
+				callerHasTerminal = func() bool { return tc.terminal }
+				t.Cleanup(func() { callerHasTerminal = prev })
 				t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 					return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
 				}))
@@ -138,7 +171,29 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 			line := unlinkedWarningLine(stderr)
 			if !tc.warns {
 				if line != "" {
-					t.Errorf("dispatch warned about a worker its caller can stop:\n%s", line)
+					t.Errorf("dispatch gave this caller the unlinked-worker warning:\n%s", line)
+				}
+				return
+			}
+			// The warning is true: stop, which places the caller and reads
+			// the links itself, refuses it the worker.
+			links, err := callerplace.ReadLinks(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			place := callerplace.PlaceWithSessionRecord(root)
+			if place.Identified() != tc.placed {
+				t.Errorf("niwa places the caller as %+v, want placed %v", place, tc.placed)
+			}
+			if place.IsPerson() || (place.Identified() && links.Subtree(place.Session)[dispatchTestSessionID]) {
+				t.Errorf("dispatch warned about a worker its caller, placed as %+v, can stop:\n%s", place, line)
+			}
+			if tc.placed {
+				// The advice for a session niwa can place: another dispatch
+				// of it would change nothing.
+				if !strings.Contains(line, "from the workspace root or from its own instance, without --parent-from") ||
+					strings.Contains(line, "dispatching the calling session again") {
+					t.Errorf("the warning gives a session niwa can place the wrong advice:\n%s", line)
 				}
 				return
 			}
@@ -171,27 +226,35 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 // of the warning uses.
 const unlinkedGuideInstance = "tidy-logs-3f2a9c1e"
 
-// The authority guide quotes the warning; it has to quote what dispatch
-// prints.
+// unlinkedWarnings is both forms of the warning: for a caller niwa can't
+// place, and for one it can.
+var unlinkedWarnings = []func(io.Writer, string){printUnlinkedWorkerWarning, printPlacedUnlinkedWorkerWarning}
+
+// The authority guide quotes both forms of the warning; it has to quote what
+// dispatch prints.
 func TestUnlinkedWorkerWarningMatchesTheGuide(t *testing.T) {
 	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "authority-grants.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var printed strings.Builder
-	printUnlinkedWorkerWarning(&printed, unlinkedGuideInstance)
-	want := printed.String()
-	if !strings.Contains(string(guide), "\n"+want) {
-		t.Errorf("docs/guides/authority-grants.md doesn't quote the warning dispatch prints:\n%s", want)
+	for _, warning := range unlinkedWarnings {
+		var printed strings.Builder
+		warning(&printed, unlinkedGuideInstance)
+		want := printed.String()
+		if !strings.Contains(string(guide), "\n"+want) {
+			t.Errorf("docs/guides/authority-grants.md doesn't quote the warning dispatch prints:\n%s", want)
+		}
 	}
 }
 
 // The warning reaches a terminal, so the instance name in it is scrubbed.
 func TestUnlinkedWorkerWarningScrubsTheInstanceName(t *testing.T) {
-	var printed strings.Builder
-	printUnlinkedWorkerWarning(&printed, "tidy\x1b[2K\nlogs")
-	if got := printed.String(); strings.Contains(got, "\x1b") || strings.Count(got, "\n") != 1 {
-		t.Errorf("the warning passes the instance name's control characters on:\n%q", got)
+	for _, warning := range unlinkedWarnings {
+		var printed strings.Builder
+		warning(&printed, "tidy\x1b[2K\nlogs")
+		if got := printed.String(); strings.Contains(got, "\x1b") || strings.Count(got, "\n") != 1 {
+			t.Errorf("the warning passes the instance name's control characters on:\n%q", got)
+		}
 	}
 }
 

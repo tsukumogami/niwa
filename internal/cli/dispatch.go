@@ -1673,17 +1673,15 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		}
 		launchRecord.Environment = recorded
 	}
-	launchRecorded := true
 	if err := writeLaunchRecordFunc(workspaceRoot, launchRecord); err != nil {
-		launchRecorded = false
 		fmt.Fprintf(cmd.ErrOrStderr(),
 			"niwa: warning: could not write the launch record %s: %v\n",
 			filepath.Join(workspace.LaunchDir(workspaceRoot), dispatchID+".json"), err)
 	}
-	// (11b) The lineage entry, the mapping and the launch record are all
-	// written, so the links niwa stop, cleanup and retire follow can be read
-	// as they will be.
-	warnUnlinkedWorker(cmd.ErrOrStderr(), workspaceRoot, dispatchID, res.Name, auth.callerAgent, launchRecorded)
+	// (11b) Every record niwa stop, cleanup and retire read their links from
+	// has been written, or failed to be, so the links can be read as they
+	// will be.
+	warnUnlinkedWorker(cmd.ErrOrStderr(), workspaceRoot, dispatchID, res.Name, auth.callerAgent, launchRecord.Attribution)
 
 	// (12) The mapping is durable. Close the capture window (the mapping binds
 	// the session from now on, and an attach below can hold this process open

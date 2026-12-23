@@ -168,7 +168,9 @@ func launchRecordParentDispatch(root, self string, a *attribution.Attribution) s
 
 // printUnlinkedWorkerWarning prints what dispatch says, with the worker's
 // instance name, when no link niwa stop, cleanup and retire follow ties the
-// worker to its calling session. It has to fit both callers that get it: a
+// worker to its calling session and niwa can't place that session
+// (printPlacedUnlinkedWorkerWarning is for one it can). It has to fit both
+// callers that get it: a
 // manager niwa dispatched before caller keys, which can't dispatch itself
 // again and so is told who can, and a Claude Code session a person started.
 // It names no flag and no variable to set: --parent-from records a link
@@ -185,23 +187,40 @@ func printUnlinkedWorkerWarning(stderr io.Writer, instance string) {
 		removal.ScrubEvidence(instance, verdictNameMax))
 }
 
-// warnUnlinkedWorker prints the unlinked-worker warning, naming instance,
-// when the caller is an agent session (callerAgent) and the links
-// callerplace.ReadLinks reads, the ones niwa stop, cleanup and retire follow,
-// place dispatch under no dispatcher. It runs once the worker's lineage
-// entry, mapping and launch record are written, so it reads the same links
-// those commands will. A person at a terminal gets nothing: a person can stop
-// the worker anyway. Links that can't be read print nothing, since niwa can't
-// tell, and so does a dispatch whose launch record wasn't written
-// (recorded false): the link it may hold is missing for that reason, which
-// dispatch has already said.
-func warnUnlinkedWorker(stderr io.Writer, root, dispatch, instance string, callerAgent, recorded bool) {
-	if !callerAgent || !recorded {
+// printPlacedUnlinkedWorkerWarning is printUnlinkedWorkerWarning for a
+// calling session niwa can place. Dispatching that session again would change
+// nothing, so it says which dispatches do link a worker to it: this one named
+// another parent with --parent-from, or ran inside an instance that isn't the
+// session's own.
+func printPlacedUnlinkedWorkerWarning(stderr io.Writer, instance string) {
+	fmt.Fprintf(stderr, "niwa dispatch: warning: the worker in %s is launched, but no link niwa trusts ties it to the calling session, "+
+		"so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); "+
+		"a person can, from a terminal outside any agent session. "+
+		"The calling session can stop and clean up the workers it dispatches from the workspace root or from its own instance, without --parent-from\n",
+		removal.ScrubEvidence(instance, verdictNameMax))
+}
+
+// warnUnlinkedWorker prints an unlinked-worker warning, naming instance, when
+// the caller is an agent session (callerAgent) that niwa stop, cleanup and
+// retire would refuse this worker. It asks what those commands ask: is the
+// worker's dispatch in the subtree of the session they place the caller as
+// (place). That the worker has some dispatcher isn't enough, since a dispatch
+// inside an instance is linked to that instance's dispatch whoever ran it.
+// It runs once the worker's lineage entry and mapping are written and its
+// launch record was tried, so it reads the links those commands will. A
+// person at a terminal gets nothing, since a person can stop the worker
+// anyway, and links that can't be read print nothing, since niwa can't tell.
+func warnUnlinkedWorker(stderr io.Writer, root, dispatch, instance string, callerAgent bool, place *attribution.Attribution) {
+	if !callerAgent {
+		return
+	}
+	if place == nil || !place.Identified() {
+		printUnlinkedWorkerWarning(stderr, instance)
 		return
 	}
 	links, err := callerplace.ReadLinks(root)
-	if err != nil || links.DispatchHasDispatcher(dispatch) {
+	if err != nil || links.SubtreeDispatches(place.Session)[dispatch] {
 		return
 	}
-	printUnlinkedWorkerWarning(stderr, instance)
+	printPlacedUnlinkedWorkerWarning(stderr, instance)
 }

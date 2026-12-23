@@ -126,8 +126,9 @@ type dispatchAuthority struct {
 	// callerAgent is true when the caller is held as an agent session with
 	// a mark of its own (an agent variable, a caller key or an agent
 	// ancestor), not a person at a terminal and not a caller whose only
-	// mark is a missing terminal. warnUnlinkedWorker reads it: only such a
-	// session is left unable to stop a worker no link ties to it.
+	// mark is a missing terminal, which niwa can't tell from a scheduled job
+	// or an app. warnUnlinkedWorker reads it: its warning speaks to an agent
+	// session, so it goes only to a caller known to be one.
 	callerAgent bool
 }
 
