@@ -171,7 +171,7 @@ func checkHosted(id string, c command, workflow string) error {
 		return fmt.Errorf("%s: the local command is now %q: compare it with the hosted one, then update `compared`", id, got)
 	}
 	if want := []hostedJob{{testsYML, testJob, p.runs}}; !reflect.DeepEqual(c.Hosted, want) {
-		return fmt.Errorf("%s: hosted is %+v, want %+v", id, c.Hosted, want)
+		return fmt.Errorf("%s: the hosted entry is %+v, and the one compared with the local command is %+v: compare the two commands again, then update `compared`", id, c.Hosted, want)
 	}
 	// A path can select the command without starting the workflow, which has a
 	// path filter. A command left to the job from the start would then pass
@@ -270,7 +270,7 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		want string
 	}{
 		{"the local command changes", func(c *command) { c.Run = append(c.Run, "-tags=x") }, "the local command is now"},
-		{"the row names another job", func(c *command) { c.Hosted[0].Job = "Test (macos-latest)" }, "hosted is"},
+		{"the row names another job", func(c *command) { c.Hosted[0].Job = "Test (macos-latest)" }, "the hosted entry is"},
 		{"the row is no longer local_only", func(c *command) { c.LocalOnly = false }, "has to be local_only"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,9 +293,8 @@ func wantError(t *testing.T, err error, want string) {
 	t.Log(first)
 }
 
-// skippedThere are the tests and scenarios that can run locally and skip on
-// the Linux runner. The prose names each one and says what covers it. Nothing
-// here notices a new one.
+// skippedThere are the tests and scenarios the prose names as skipping on the
+// Linux runner. Nothing here notices a new one.
 var skippedThere = map[string][]string{
 	"internal/cli/*_test.go": {
 		"TestReviewNeedAgainstKoto", "TestReviewFollowup_ClearAgainstKoto",
