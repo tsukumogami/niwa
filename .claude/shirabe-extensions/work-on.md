@@ -82,10 +82,10 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
 `.github/workflows/test.yml` as `hosted`, so a run in which they timed out may settle them on that
 job at the same commit instead of ending. They're `local_only` too, so they always start here: a
 change can select each one without starting that workflow (a README, most of `docs/`), and settling
-one on a workflow that never starts is refused, not passed. The route stays closed when a check failed, when one with no `hosted` entry timed out, when the change touches
-`.github/` or the JSON file, or when the run's total time ran out before every command started. In
-that last case the run ends blocked whatever these entries say; start it again when the machine is
-less busy.
+one on a workflow that never starts is refused, not passed. The route stays closed when a check
+failed, when one with no `hosted` entry timed out, when the change touches `.github/` or the JSON
+file, or when the run's total time ran out before every command started. In that last case the run
+ends blocked whatever these entries say; start it again when the machine is less busy.
 
 People follow these rules; nothing enforces them. Whoever settles a timeout there:
 
@@ -109,13 +109,15 @@ People follow these rules; nothing enforces them. Whoever settles a timeout ther
 
 The other differences: the hosted `go test` has `-timeout 20m`, not 30, and leaves out `-count=1`,
 so Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. It
-fails, rather than skips, without zsh, and uses sentinel `HOME` and `XDG_*` directories. It skips `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the
-functional suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.
-`TestReviewClearByCallerKind` uses a fake koto there. `TestKotoStore_SessionViewLetsInstalledKotoStatusRun`
-(koto 0.49.0 up to 0.51.0) and a few tests for an older git skip there.
+fails, rather than skips, without zsh, and uses sentinel `HOME` and `XDG_*` directories. It skips
+`TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
+suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.
+`TestReviewClearByCallerKind` uses a fake koto there.
+`TestKotoStore_SessionViewLetsInstalledKotoStatusRun` (koto 0.49.0 up to 0.51.0) and a few tests for
+an older git skip there.
 
 `internal/verificationmap` fails when the job, its trigger or the steps that run these suites
-change, and when a test named above as skipping there no longer exists. It doesn't read the
-Makefile or what the job's setup steps do, and can't notice a new skip. A change to the JSON file alone doesn't
-start the workflow that runs it, so run `go test ./internal/verificationmap/` after editing either
-file.
+change, and when a test named above as skipping there no longer exists. It doesn't read the Makefile
+or what the job's setup steps do, and can't notice a new skip. A change to the JSON file alone
+doesn't start the workflow that runs it, so run `go test ./internal/verificationmap/` after editing
+either file.
