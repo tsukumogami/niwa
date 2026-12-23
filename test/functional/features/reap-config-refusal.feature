@@ -272,3 +272,163 @@ Feature: niwa reap refuses repository configuration that names a program
     And the dispatch instance still exists
     And the error output contains "detected dubious ownership"
     And no output contains "safe.directory"
+
+  Scenario Outline: temporary repeat <n> of a filter planted before the rule's status, on a busy host
+    Given a fake claude for dispatch with session "<session>"
+    When I run "niwa dispatch config-repeat --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When repo "tools/myapp" of the dispatch instance selects filter x for every path and has a stat-dirty tracked file
+    And the dispatch session "<session>" is deleted from the Agent View
+    And a marker-writing filter x is planted between the rule's configuration read and its status
+    And the host is kept busy
+    And I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output gives the dispatch instance the verdict "keep"
+    And the output contains "tools/myapp: changed during the pass: repository configuration names a program: filter.x.clean"
+    And no marker-writing script ran
+    When the planted filter is removed from repo "tools/myapp" of the dispatch instance
+    And I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output contains "tools/myapp: changed during the pass: repository configuration names a program: filter.x.clean"
+    And no marker-writing script ran
+
+    Examples:
+      | n   | session                              |
+      | 001 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0001 |
+      | 002 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0002 |
+      | 003 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0003 |
+      | 004 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0004 |
+      | 005 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0005 |
+      | 006 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0006 |
+      | 007 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0007 |
+      | 008 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0008 |
+      | 009 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0009 |
+      | 010 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0010 |
+      | 011 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0011 |
+      | 012 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0012 |
+      | 013 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0013 |
+      | 014 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0014 |
+      | 015 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0015 |
+      | 016 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0016 |
+      | 017 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0017 |
+      | 018 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0018 |
+      | 019 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0019 |
+      | 020 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0020 |
+      | 021 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0021 |
+      | 022 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0022 |
+      | 023 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0023 |
+      | 024 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0024 |
+      | 025 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0025 |
+      | 026 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0026 |
+      | 027 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0027 |
+      | 028 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0028 |
+      | 029 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0029 |
+      | 030 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0030 |
+      | 031 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0031 |
+      | 032 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0032 |
+      | 033 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0033 |
+      | 034 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0034 |
+      | 035 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0035 |
+      | 036 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0036 |
+      | 037 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0037 |
+      | 038 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0038 |
+      | 039 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0039 |
+      | 040 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0040 |
+      | 041 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0041 |
+      | 042 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0042 |
+      | 043 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0043 |
+      | 044 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0044 |
+      | 045 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0045 |
+      | 046 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0046 |
+      | 047 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0047 |
+      | 048 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0048 |
+      | 049 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0049 |
+      | 050 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0050 |
+      | 051 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0051 |
+      | 052 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0052 |
+      | 053 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0053 |
+      | 054 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0054 |
+      | 055 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0055 |
+      | 056 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0056 |
+      | 057 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0057 |
+      | 058 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0058 |
+      | 059 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0059 |
+      | 060 | c7c7c7c7-c7c7-4c7c-8c7c-aaaaaaaa0060 |
+
+  Scenario Outline: temporary repeat <n> of the same unit with no filter planted, on a busy host
+    Given a fake claude for dispatch with session "<session>"
+    When I run "niwa dispatch config-repeat --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When repo "tools/myapp" of the dispatch instance selects filter x for every path and has a stat-dirty tracked file
+    And the dispatch session "<session>" is deleted from the Agent View
+    And the host is kept busy
+    And I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output gives the dispatch instance the verdict "reap"
+    And no marker-writing script ran
+
+    Examples:
+      | n   | session                              |
+      | 001 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0001 |
+      | 002 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0002 |
+      | 003 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0003 |
+      | 004 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0004 |
+      | 005 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0005 |
+      | 006 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0006 |
+      | 007 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0007 |
+      | 008 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0008 |
+      | 009 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0009 |
+      | 010 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0010 |
+      | 011 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0011 |
+      | 012 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0012 |
+      | 013 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0013 |
+      | 014 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0014 |
+      | 015 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0015 |
+      | 016 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0016 |
+      | 017 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0017 |
+      | 018 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0018 |
+      | 019 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0019 |
+      | 020 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0020 |
+      | 021 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0021 |
+      | 022 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0022 |
+      | 023 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0023 |
+      | 024 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0024 |
+      | 025 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0025 |
+      | 026 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0026 |
+      | 027 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0027 |
+      | 028 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0028 |
+      | 029 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0029 |
+      | 030 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0030 |
+      | 031 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0031 |
+      | 032 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0032 |
+      | 033 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0033 |
+      | 034 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0034 |
+      | 035 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0035 |
+      | 036 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0036 |
+      | 037 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0037 |
+      | 038 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0038 |
+      | 039 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0039 |
+      | 040 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0040 |
+      | 041 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0041 |
+      | 042 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0042 |
+      | 043 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0043 |
+      | 044 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0044 |
+      | 045 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0045 |
+      | 046 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0046 |
+      | 047 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0047 |
+      | 048 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0048 |
+      | 049 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0049 |
+      | 050 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0050 |
+      | 051 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0051 |
+      | 052 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0052 |
+      | 053 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0053 |
+      | 054 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0054 |
+      | 055 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0055 |
+      | 056 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0056 |
+      | 057 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0057 |
+      | 058 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0058 |
+      | 059 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0059 |
+      | 060 | c7c7c7c7-c7c7-4c7c-8c7c-bbbbbbbb0060 |
