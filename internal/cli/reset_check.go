@@ -182,7 +182,7 @@ func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
 			return unread(p.PID, err)
 		}
 		if callerplace.RunsClaude(info) {
-			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance", p.PID), clidoc.AnswerHeld)
+			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance; wait for it to exit, or end it, then run this again", p.PID), clidoc.AnswerHeld)
 		}
 		if info.EnvUnreadable && info.Argv0 == "" {
 			return unread(p.PID, errors.New("its command line is unreadable"))
@@ -207,7 +207,7 @@ func sessionProcess(procs *removal.Listing, sessionsDir string, owners []workspa
 		}
 		for _, m := range owners {
 			if sid != "" && sid == m.SessionID {
-				return withAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running", p.PID), clidoc.AnswerHeld)
+				return withAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running; wait for it to exit, or end it, then run this again", p.PID), clidoc.AnswerHeld)
 			}
 		}
 	}

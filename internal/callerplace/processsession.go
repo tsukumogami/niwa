@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -18,8 +17,8 @@ import (
 //
 // It asks whether a running process belongs to a session, for a caller that
 // keeps something while one does, so a record whose process can't be compared
-// (no procStart, or a process that has just exited) is taken at its word. The
-// other readers of this file ask something else: readSessionRecord asks who is
+// (no procStart, one in a form niwa doesn't know, or a process that has just
+// exited) is taken at its word. The other readers of this file ask something else: readSessionRecord asks who is
 // calling, so it refuses such a record, and the session watcher's
 // (internal/observe/sources) asks for the status of a session it already knows.
 func ProcessSession(sessionsDir string, pid int) (string, error) {
@@ -48,7 +47,7 @@ func ProcessSession(sessionsDir string, pid int) (string, error) {
 	if len(data) > MaxSessionRecordBytes || json.Unmarshal(data, &r) != nil || r.SessionID == "" {
 		return "", fmt.Errorf("%s is not a valid session record", path)
 	}
-	if strings.TrimSpace(r.ProcStart) == "" {
+	if !procStartKnown(r.ProcStart) {
 		return r.SessionID, nil
 	}
 	if info, err := ReadProc(pid); err == nil && !procStartMatches(r.ProcStart, info.Start) {

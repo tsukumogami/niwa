@@ -102,7 +102,7 @@ func TestResetClaudeProcessHelper(t *testing.T) {
 	if os.Getenv("NIWA_TEST_CLAUDE_PROCESS") != "1" {
 		t.Skip("runs only as a helper process")
 	}
-	time.Sleep(time.Minute)
+	time.Sleep(time.Hour) // far past any test; the test that started it ends it
 }
 
 // startClaudeProcess starts a real process named claude working in dir, and
