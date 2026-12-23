@@ -329,17 +329,36 @@ func (s *Snapshot) Of(ids []string, instance string) Answer
 func (s *Snapshot) NotOurs(pid int, ids []string) bool
 ```
 
-`ids` starts with the session's own id. Most sessions have it in a session mapping. A
-session `niwa watch` staged for a document has none, and its id is only in its staged
-record. So the ids of an instance are those of every mapping that names it and of every
-staged record whose `InstancePath` is that instance, and every caller takes this one set,
-from a function in `internal/removalpass` beside `ReadReviewKeeps`, which reads the same
-records. An instance named by a staged record with no session id is can't tell. When a
-staged record can't be read, so is every instance that no mapping names and whose name is
-one a dispatch or a `niwa watch` pass gives. Both have the cause `staged-record-unusable`.
+`Of` answers for one session. Its `ids` are the session's own id and, when it differs,
+the id it runs under now. A folder can have several sessions, and each is asked about
+alone, because a running one answers `no` and would hide a held one beside it. For the
+folder a `yes` from any of them wins, then `unknown`. `NotOurs` takes the ids of all of
+them together.
 
-Each of those ids is joined by the id its session runs under now, when that differs.
-Today's lookup of the second, `ResumedRunningID`, can't be used for this: it returns
+A command that acts on a folder has to know its sessions. Most have a session mapping. A
+session `niwa watch` staged for a document has none, and only its staged record names it.
+So a function in `internal/removalpass`, beside `ReadReviewKeeps` and comparing paths as
+it does, returns the Claude Code sessions of every mapping and every staged record that
+name the folder. The removals and decide use it. The listing, the library and commands
+that take one session ask about that session.
+
+Some staged records don't give an id:
+
+- A document record whose session never started (`Launched` unset and no job entry in its
+  folder) has no session, so nothing is asked and the next pass clears it up as today.
+- A record whose folder is gone isn't asked about.
+- Any other record with no session id makes its folder can't tell.
+- A record that can't be read or decoded, or whose instance path is missing, relative or
+  can't be resolved, may name any folder. So may one in a record folder that can't be
+  listed. Each folder is then can't tell when no mapping and no good record names it, and
+  its name is one a dispatch or a `niwa watch` pass gives.
+
+The last two have the cause `staged-record-unusable`. The text names the record's
+handle, or says that the staged records can't be listed. It says that `niwa destroy
+--force` removes the folder when nothing works in it, after which `niwa watch discard`
+removes a review's record.
+
+Today's lookup of a session's second id, `ResumedRunningID`, can't be used for this: it returns
 the first id when a read fails, when two records disagree and when the tie to the
 instance fails, and it ignores `CLAUDE_CONFIG_DIR`. The new read takes
 `resumeSessionId` from the session's own job entry under `Config.JobsDir` and asks
@@ -372,8 +391,8 @@ that names no session.
 ```
 
 `cause` appears with `unknown` and is one of `records-missing`,
-`records-unreadable`, `record-unusable`, `job-entry-unreadable`, `staged-record-unusable` and
-`system-unsupported`. For `record-unusable`, `record_pid` names the process, so a
+`records-unreadable`, `record-unusable`, `job-entry-unreadable`,
+`staged-record-unusable` and `system-unsupported`. For `record-unusable`, `record_pid` names the process, so a
 person knows where to look. That number may belong to an unrelated process by now, so
 the text calls it a Claude Code process only when `callerplace.RunsClaude` says it is
 one. Otherwise it says to check what the process is before ending it. The guide says
@@ -443,7 +462,7 @@ One read goes like this.
 1. List `sessions/`. If it's missing, look at `jobs/`. When that is there, readable
    and empty, nothing runs and every answer is `no`. When it has entries or is missing
    too, every answer is `unknown` (`records-missing`): niwa asks only about sessions
-   it has a mapping for, so Claude Code has run here, and two missing folders more
+   it started or recorded, so Claude Code has run here, and two missing folders more
    likely mean a different `CLAUDE_CONFIG_DIR`. Any other failure, or a folder niwa
    can't work out, is `records-unreadable`. On a system whose processes niwa can't
    read, an empty `jobs/` gives `no` and the rest `unknown` (`system-unsupported`).
@@ -567,8 +586,8 @@ Some of these need care.
   reads, and that reap asks.
 - **What doesn't ask, and why.** The cleanup of dispatch leftovers
   (`SelectBackstopTargets`) takes instances no session mapping names. When a staged record
-  names one, or can't be read, the pass's read decides as for any other. Otherwise there is
-  no session to ask about, and it keeps its own checks. Destroying a workspace that has no
+  names one, or one that can't be used may, the pass's read decides as for any other.
+  Otherwise there is no session to ask about, and it keeps its own checks. Destroying a workspace that has no
   instance has no session either. Settling a mapping whose folder is already gone deletes
   no folder. When `niwa resume` can't finish restoring a destroyed instance, it removes only
   what it had just restored. `niwa worktree attach` would resume a conversation, but nothing in niwa
@@ -593,7 +612,7 @@ that `cleanup` and `reset` already use.
   `could-not-check`, as reset's `claudeProcessIn` does today.
 - What belongs to niwa doesn't count. `kind` being `bg` isn't enough, because a person can
   start a background session in that folder too. A process is niwa's own worker when its
-  live `bg` record names one of this instance's `ids`. Any other `bg` record refuses. A Claude
+  live `bg` record names one of this instance's sessions. Any other `bg` record refuses. A Claude
   Code process with no record that is the worker's parent or descends from it is that
   worker's too. One check stays stricter: `claudeProcessIn`, which reset runs after its
   stop, still counts a worker that hasn't exited. A helper registered with `niwa helper`,

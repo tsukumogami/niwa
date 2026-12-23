@@ -112,8 +112,8 @@ People who move between niwa and a desktop program are affected now.
 
 ### Telling a hold
 
-- **R1. One answer.** For a Claude Code session niwa has a mapping for, niwa
-  answers not held, held or can't tell. Every command and pass below uses that
+- **R1. One answer.** For a Claude Code session that a session mapping or a
+  `niwa watch` staged record names, niwa answers not held, held or can't tell. Every command and pass below uses that
   one answer. A session of another agent isn't asked about.
 - **R2. What counts.** Any live process other than niwa's own background worker
   that has the conversation open is a holder, whether a host program or a plain
@@ -137,7 +137,8 @@ People who move between niwa and a desktop program are affected now.
   that has ended affects none. A record file whose name isn't a process id can't be
   tied to a process, so it counts as one niwa can't use for as long as it's there:
   it makes undecided the session it names, or every Claude Code session when it names
-  none.
+  none. A staged record that niwa can't use makes undecided each instance that nothing
+  else names and that a dispatch or `niwa watch` could have made.
 - **R6. What niwa says about a holder.** It gives the process id, whether it
   looks like a terminal or a host program, the entry point Claude Code recorded,
   when the process started, and the name of the program that started it. A part
@@ -284,8 +285,7 @@ decided.
 - [ ] **AC4.** The state is `unknown`, with the cause, when the records folder is
   unreadable, when it is missing beside existing Claude Code job entries, and
   when a live process's record for the session lacks what tells a holder from a
-  background worker, when the session's own job entry can't be read, when the staged
-  record that would name the session can't be, and when a
+  background worker, when the session's own job entry can't be read, and when a
   `.json` file in the records folder has a name that isn't a process id. (R4, R5)
 - [ ] **AC5.** With Claude Code's job folder there and empty, and no records folder,
   the state is `no`, and `niwa reap` removes a finished session. (R4)
@@ -295,6 +295,11 @@ decided.
   process ends, both are `no`. A `.json` file whose name isn't a process id makes only
   the session it names `unknown`, and every Claude Code session when it names none. Once
   it's gone, they are `no`. (R5)
+- [ ] **AC36.** A staged record that can't be decoded, or has no usable instance path,
+  makes `niwa reap` and `niwa destroy` keep an instance only it could name, and changes
+  nothing for an instance a mapping or a good record names. A document staging cut short
+  before its session started is still cleared by the next `niwa watch` pass. In an
+  instance with one running session and one held one, the instance is kept. (R1, R5, R10)
 - [ ] **AC7.** A record whose process id now belongs to a different process is
   ignored when the record is older than that process. When the record is newer, or
   the system can't say when the process started, the state is `unknown`. (R4, R5)
@@ -343,7 +348,7 @@ decided.
   can't be listed and the session is free, destroy warns and goes ahead, and reset
   refuses as it does today. Both refuse when niwa can't tell what a process working in
   the folder is, and when a background session that isn't this instance's own, or a
-  terminal attached to one, works there. Both go ahead when only an ordinary program
+  terminal attached to this instance's own session, works there. Both go ahead when only an ordinary program
   works there, and on niwa's own running session with no holder, one `niwa watch` staged
   for a document included. (R12)
 - [ ] **AC34.** When either command goes ahead on an undecided session, its output
