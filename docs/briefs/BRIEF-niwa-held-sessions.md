@@ -34,13 +34,17 @@ niwa starts Claude Code sessions in the background, each in its own folder with
 its own clones. A person often wants to pick one up by hand: stop it, then open
 the same conversation in Claude Desktop or another program that hosts Claude
 Code. Claude Code allows this once the session is stopped, and the conversation
-continues in the same folder with its history.
+continues in the same folder with its history. For as long as that program has
+the session open, this document calls the session held.
 
 From niwa's side nothing has changed. The session it started is stopped, and a
 stopped session is one niwa may clean up. Removal passes run without anyone
 asking for them, including one before each new launch in the workspace. So a
 person can be typing in a session while an unrelated launch decides that the
-folder under it is finished with. Work that was never pushed goes with it.
+folder under it is finished with. niwa has checks that keep a folder holding unpushed work or a
+running process, but none of them knows about this case, so whether the folder
+survives depends on where the other program happens to be working and on what it
+has changed.
 
 Deleting files is the worst case, not the only one. When niwa hands the session
 a new task or tells it about a changed grant, it tries to wake a conversation
@@ -50,7 +54,7 @@ person who asks niwa about the session is told it's stopped, with a last
 activity time that doesn't move while they work, so the one place they'd look
 for the truth misleads them.
 
-The same blindness has an opposite failure. If niwa can't read what it needs to
+Guessing makes it worse. If niwa can't read what it needs to
 tell whether a session is open elsewhere, "nobody has it" is the dangerous
 guess, because a wrong guess deletes work.
 
@@ -90,8 +94,8 @@ including what was said in the other program.
 
 An operator wants a session's folder gone and asks niwa to remove it. niwa
 declines because the session is open elsewhere. The operator reads who has it,
-decides the work isn't needed, and uses the way past that the refusal named.
-Nothing is deleted from under a program that's still running.
+decides the work isn't needed, and uses the way past that the refusal named. The
+folder goes only once no program is running in it.
 
 ### Meeting a machine niwa can't read
 
