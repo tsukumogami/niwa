@@ -109,7 +109,7 @@ outside program or the definitions.
   command then calls.
 - **Equal documents.** For the same workspace, the JSON the library writes
   for sessions, the verdict and authority equals what the command prints.
-  The commands' output and exit status don't change.
+  The three read commands' output and exit status don't change.
 - **A small surface that can keep its promise.** Every exported name in a
   covered package is a name niwa must keep or declare breaking. Exporting
   `workspace` or `removal` as they are would put hundreds of names under the
@@ -658,6 +658,9 @@ same engines. Neither imports the other.
   `niwa authority check --json` document.
 - `internal/removalpass`: the whole removal pass, unsplit, with the verdict
   document's types and its encoder. Its scope gains an optional held lock.
+  It already takes a context; the programs it starts are started under it
+  and killed when it ends, and it drops the response-file variable from
+  their environment as the command's start-up does.
   The pass's warnings go to a writer: the command's standard error for the
   command, a buffer for the library. The niwa version the pass stamps comes
   from one function in `internal/enginebase`: the command's build version
@@ -759,6 +762,18 @@ type Error struct {
     Err    error
 }
 ```
+
+Text leaves the two packages through one function in `internal/enginebase`,
+which applies the scrubbing `niwa reap` applies to its own errors
+(credentials redacted, terminal escapes removed) and a length limit. It
+covers every error message, every warning, and every string that came from
+a file or a child process: record names, holder lines, version labels,
+evidence. A result struct may gain a slice or map field later, so the
+documentation tells callers not to compare results with `==`.
+
+Import direction is fixed: `internal/instancelock` imports `filelock` and
+nothing of niwa's above it, `internal/enginebase` imports neither
+`internal/workspace` nor an engine, and the engines import both.
 
 `SessionAuthority` takes what the command takes: a directory in the instance
 to check the session against (the command's `-C`), the session id, and the
@@ -896,8 +911,10 @@ Deliverables:
 ### Phase 4: The compatibility check and the release gate
 
 `compat/consumer`, `internal/apisurface`, the `compatibility` subcommand,
-the ledger and the covered list (the root package only, at this point). The
-workflow's job lines join the required-checks list.
+the ledger and the covered list (the root package only, at this point), with
+`modules.txt` and the test that holds the consumer's build to it, and the
+consumer's build under the `niwa_functional` tag. The workflow's job lines
+join the required-checks list.
 `scripts/check-release-notes.sh`, its test, and the notes job in
 `prepare-release.yml`. Tests that inject each kind of break, each compatible
 change (an added struct field among them), a declared break, and each
@@ -913,7 +930,8 @@ Deliverables:
 and its frozen-reader test, the later-version rule for the mapping and the
 lineage entry in the commands, `internal/formatdef`, the definitions, the
 index, the samples, `internal/formatcheck` with its scenario table, and the
-`formats-frozen` subcommand. `formats` joins the covered list.
+`formats-frozen` subcommand, which joins the workflow and the
+required-checks list. `formats` joins the covered list.
 
 Deliverables:
 - `formats/` (readers, definitions, index, samples)
@@ -958,8 +976,8 @@ niwa's reading, not proof.
 and removal on that instance for as long as it lives. That is the feature,
 and any process of the account could already take the same advisory lock
 directly, so the library grants nothing new. What it must not do is mislead:
-the holder name is refused when it begins with `niwa`, is empty, is longer
-than 64 bytes or holds a control character, so a refusal message can't be
+the holder name is refused when it begins with `niwa` in any letter case,
+is empty, is longer than 64 bytes or holds anything but printable ASCII, so a refusal message can't be
 made to look like a niwa command or carry terminal escapes, and the process
 id in the holder line is written by the library. The holder line read back from another holder's file is cut to 256 bytes
 and has control characters replaced before it is returned. The lock file's
@@ -973,13 +991,14 @@ released by the kernel when the process ends.
 
 **The verdict runs things.** Asking the verdict runs git and the other
 programs the command's read runs, and the commands the workspace's own
-configuration names for the read, with the host's environment, forge token
-variables included. A host that asks the verdict for a workspace it doesn't
+configuration names for the read, with the host's whole environment, forge
+token variables included. A host that asks the verdict for a workspace it doesn't
 trust is running that workspace's configured commands, exactly as a person
 running `niwa reap --verdict-only` there would be. The library adds no path
 that skips a check the command makes before running them, because it calls
 the same pass, and the pass's git calls keep the hardening they have today
-(repository hooks and the file-system monitor disabled). The documentation states what the call runs and reads, so a
+(repository hooks and the file-system monitor disabled). Ending the
+call's context kills what it started. The documentation states what the call runs and reads, so a
 host's author can decide where to call it. The pass may make a scratch
 directory under the home directory and remove a mark, as the command does.
 The other reads write nothing, and a test holds that by comparing the
@@ -1002,7 +1021,19 @@ mebibyte, returns the unreadable outcome on anything that doesn't parse or
 doesn't match, and never panics. Session ids and instance names are
 validated before they are used in a path. Reasons for unread records are
 fixed words, so a parser's error text can't carry a file's contents, the
-caller key included, out to a caller. Beyond that, fuzz
+caller key included, out to a caller. Everything else that reaches the
+caller as text (error messages, warnings, record names, version labels,
+evidence) passes through the scrubbing the removal command applies to its
+own errors, which redacts credentials and removes terminal escapes, and is
+cut to a fixed length. A test plants a token and an escape sequence in a
+record, a holder file and a child's error output, and requires that neither
+comes back from any call. The regular-file and size limits are checked on
+the opened file, and the internal readers the engines use get the same
+limits.
+
+The session a standing names is looked up under the workspace root the host
+passed, so it is only as trustworthy as that root; the kind can't be
+widened by it. Beyond that, fuzz
 tests over the three readers and over the schema-subset validator hold that.
 A later-version file is reported and left alone, so a file crafted with a
 high version can make niwa refuse a write but not overwrite or move
@@ -1032,7 +1063,13 @@ a line from the covered list or the index isn't a quiet way out: both are
 compared with their copies at the last release tag, and a package or
 definition that was there and is gone fails. The first-release case can't
 be brought back by deleting the consumer in a later release, because the
-condition is raised only when no earlier release ever held it.
+condition is raised only when no earlier release ever held it. A pull
+request can still edit the checker or the workflow itself; review is the
+control there, as for any workflow. A status moved from `written` to `read`
+passes the frozen comparison, but the produce step fails if niwa still
+writes that version. The consumer builds run with `GOTOOLCHAIN=local`, and
+the scripts take the tag from the environment and match ledger names as
+fixed strings.
 Resolving the last release from tags means someone who can push a tag can
 change what the checks compare against; pushing tags already requires write
 access to the repository.
@@ -1059,7 +1096,7 @@ data.
   release tag.
 - A format change now fails until its definition and reader exist, which is
   the order that failed twice by hand.
-- `internal/cli` loses about 10,000 lines of logic that never belonged
+- `internal/cli` loses several thousand lines of logic that never belonged
   beside the commands, and the engines become testable without cobra.
 
 ### Negative
