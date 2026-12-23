@@ -454,8 +454,9 @@ and records the new hash, size and time in one of two cases:
 
 The second case frees an instance that lost its record to an earlier apply:
 run `niwa apply` in it, and the rule stops keeping it on the file. An apply
-that skips the pre-warm (`--no-install-plugins`) doesn't. What the workspace
-declares is taken from the run itself, never from a file in the instance.
+that skips the pre-warm (`--no-install-plugins`, or a workspace that sets
+`leave_user_config`) doesn't. What the workspace declares is taken from the
+run itself, never from a file in the instance.
 
 A setting of anyone else's that is still in the file keeps the instance,
 whether it was written before the pre-warm or while it ran. An edit can be
@@ -473,7 +474,8 @@ file keeps the instance, and `niwa apply` doesn't free it:
 - a marketplace that is served from a clone inside the instance rather than
   from the workspace's managed copy, since a session could have changed the
   name it gives itself;
-- a GitHub marketplace under a name other than its repository's.
+- a GitHub marketplace under a name other than its repository's (a new
+  version of one also drops a record that is still there).
 
 So does a declared plugin or GitHub marketplace that is missing from the file
 because its install or clone failed, until an apply installs it.
