@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 // The tests in this file run whole passes over a session that stopped or
@@ -318,6 +319,8 @@ func TestAStopNobodyCanRuleOutStaysDown(t *testing.T) {
 		"retired then done, listed stopped":  {"stopped", []string{claim, rest, done}, "retired"},
 		"never settled, listed stopped":      {"stopped", []string{claim}, "running"},
 		"retired and not settled yet":        {"done", []string{claim, rest}, "retiring"},
+		"crashed, its start not in the log":  {"failed", []string{crash}, "crashed"},
+		"retired, its start not in the log":  {"done", []string{rest, done}, "retired"},
 		"a daemon log that can't be read":    {"failed", nil, "unreadable"},
 		"unreadable, and the listing agrees": {"stopped", nil, "unreadable"},
 	} {
@@ -346,6 +349,19 @@ func TestAStopNobodyCanRuleOutStaysDown(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a kill that has left the part of the log read", func(t *testing.T) {
+		r := newStopRig(t)
+		r.holder = func(Marker) Holder { return HolderNone }
+		other := daemonLine(claimedAt, "claimed-spare bbbbbbbb (shell)")
+		r.write(r.daemon, daemonLine(claimedAt, claim)+daemonLine(claimedAt, kill)+
+			strings.Repeat(other, sources.DaemonLogBytes/len(other)+1)+
+			daemonLine(claimedAt.Add(time.Hour), rest)+daemonLine(claimedAt.Add(time.Hour), done))
+		row := stopRow
+		row.State = "done"
+		r.rows(row)
+		r.at(limitResets.Add(48 * time.Hour))
+		r.want("cause-unknown/cant-tell/stop-not-ruled-out")
+	})
 	t.Run("a kill before the last start doesn't count", func(t *testing.T) {
 		r := newStopRig(t)
 		r.log(claim, kill, claim, crash)

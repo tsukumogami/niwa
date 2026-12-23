@@ -842,7 +842,7 @@ own state word instead of a word listed here.
 | `state-unreadable` | `cant-tell` | an idle worker's kept state couldn't be read; written once per observer run, and the file is left as it is |
 | `over-unreadable` | `cant-tell` | whether a stopped or stalled session's unit is marked over couldn't be read: its mark, the ledger beside it, its `.niwa` directory or the instance's creation time couldn't be |
 | `over` | `leave` | a stopped or stalled session's unit is marked over, so its work is done and the removal pass takes it from there |
-| `retask-stopped` | `leave` | a `niwa retask` stopped the session to wake it, and no turn has come since; the command has already said the wake didn't go through, and whoever ran it decides what's next |
+| `retask-stopped` | `leave` | a `niwa retask` stopped the session to wake it, and no turn is known to have come since; the command has already said the wake didn't go through, and whoever ran it decides what's next |
 | `stop-not-ruled-out` | `cant-tell` | the session has no live process, and the runner's record of the stop doesn't rule out that somebody made it; the line's `settle` is the runner's word for how the job ended |
 | `handover` | `leave` | the stop handed the session's work to a successor; no line carries it yet |
 | `context-full` | `leave` | the session ran out of context, which a wake can't fix; no line carries it yet |
@@ -914,7 +914,7 @@ back, so a usage limit at the end of a transcript never hides a stop:
 | Cause | Brought back | Meaning |
 |-------|--------------|---------|
 | `stopped-on-purpose` | no | somebody stopped the session with `niwa stop`, and nobody is known to have taken it up again since |
-| `retask-stopped` | no | a niwa retask stopped the session in order to wake it, and no turn has come since; the command that did it has already said the wake didn't go through |
+| `retask-stopped` | no | a niwa retask stopped the session in order to wake it, and no turn is known to have come since; the command that did it has already said the wake didn't go through |
 | `handover` | no | a handoff record says the stop handed the work to a successor; nothing writes such a record yet, so no line carries this word |
 | `context-full` | no | the session ran out of context; niwa has no way to read that yet, so no line carries this word |
 | `stalled-on-person` | no | the session ended a turn on an error while a person's answer was owed to it; not recorded yet |
@@ -934,17 +934,19 @@ back, so a usage limit at the end of a transcript never hides a stop:
 holds](#what-a-niwa-stop-holds) describes. The runner's own stop leaves no such
 note, so the observer reads the runner's record instead. It rules out a stop
 by somebody only when the listing doesn't show the session as `stopped`, the
-daemon log shows no kill since the job last started, and the log's last word
-is that the process crashed, that the daemon retired it and then settled it
-done, or that it started and never settled. Anything else is `cant-tell` with
-`stop-not-ruled-out` until the session runs again, whatever the transcript
-ends on.
+part of the daemon log it reads, the last 4 MiB, holds the job's last start
+and no kill since, and the log's last word is that the process crashed, that
+the daemon retired it and then settled it done, or that it started and never
+settled. Anything else is `cant-tell` with `stop-not-ruled-out` until the
+session runs again, whatever the transcript ends on.
 
 **A usage limit.** The session is due 2 minutes after the reset time its error
 line gives. The error can carry the time in two places; when they differ, the
 later one counts. A reset time counts only when it's later than the error and
 no more than 8 days after both the error and the pass's clock. Without one
-the session is `cant-tell` with `reset-unknown`.
+the session is `cant-tell` with `reset-unknown`. Whether a person's answer is
+owed to the session isn't read yet, so one that hit its limit with a question
+open is recorded as `usage-limit` too.
 
 **Listed twice.** A stopped session that is also open in another program shows
 as two rows with one id. niwa can't tell whether it runs, so it is `cant-tell`

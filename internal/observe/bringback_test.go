@@ -3,7 +3,6 @@ package observe
 import (
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -112,14 +111,66 @@ func TestOnlyThreeSettlesRuleOutAStop(t *testing.T) {
 		sources.DaemonUnknownSettle: false, sources.DaemonNone: false, sources.DaemonUnreadable: false,
 		"a word this niwa doesn't know": false,
 	} {
-		if got := nobodyStopped("failed", sources.DaemonJob{Event: word}); got != want {
+		if got := nobodyStopped("failed", sources.DaemonJob{Event: word, Claimed: claimedAt}); got != want {
 			t.Errorf("settle %q rules out a stop: %v, want %v", word, got, want)
 		}
-		if nobodyStopped("failed", sources.DaemonJob{Event: word, KilledSinceClaim: true}) {
+		if nobodyStopped("failed", sources.DaemonJob{Event: word, Claimed: claimedAt, KilledSinceClaim: true}) {
 			t.Errorf("settle %q after a kill rules out a stop", word)
 		}
-		if nobodyStopped("stopped", sources.DaemonJob{Event: word}) {
+		if nobodyStopped("stopped", sources.DaemonJob{Event: word, Claimed: claimedAt}) {
 			t.Errorf("settle %q of a job listed stopped rules out a stop", word)
+		}
+		if nobodyStopped("failed", sources.DaemonJob{Event: word}) {
+			t.Errorf("settle %q of a job whose start wasn't read rules out a stop", word)
+		}
+	}
+}
+
+// TestACantTellStopIsNeverALimit takes a stop niwa can't tell about whose
+// transcript ends on a usage limit, with every row above letting it through.
+func TestACantTellStopIsNeverALimit(t *testing.T) {
+	r := stopReading{
+		Reading: Reading{Class: ClassCantTell, Reason: ReasonNoCleanTurnEnd, Sources: Sources{State: "failed", TurnEnd: sources.TurnEndRateLimit, ErrorAt: limitAt, LimitResets: limitResets}},
+		Job:     sources.DaemonJob{Event: sources.DaemonCrashed, Claimed: claimedAt},
+		Now:     limitResets,
+	}
+	facts := StopFacts{StopNote: NoteFact{Kind: NoteNone}, Over: OverNo}
+	if c := causeOf(r, facts, BringBackState{}); !c.Never || c.Cause != CauseUnknown || c.Reason != WhyCauseUnknown {
+		t.Errorf("cause = %+v, want one niwa can't tell", c)
+	}
+	r.Reading.Class = ClassUsageLimit
+	if c := causeOf(r, facts, BringBackState{}); c.Cause != CauseUsageLimit {
+		t.Errorf("the same stop, told: %+v", c)
+	}
+}
+
+// TestWhichReadingsAreStops sorts readings with and without a live process.
+// One the runner relaunched, one that may still be running and one with no row
+// are neither a stop nor a live session.
+func TestWhichReadingsAreStops(t *testing.T) {
+	live := Sources{PID: 7, Status: "idle"}
+	for name, tc := range map[string]struct {
+		r    Reading
+		want stopKind
+	}{
+		"working":                       {Reading{Class: ClassWorking, Sources: live}, stopLive},
+		"live, can't tell":              {Reading{Class: ClassCantTell, Reason: ReasonTranscriptUnreadable, Sources: live}, stopLive},
+		"live, on a usage limit":        {Reading{Class: ClassUsageLimit, Sources: live}, stopStalled},
+		"live, on a failed request":     {Reading{Class: ClassFailedRequest, Sources: live}, stopStalled},
+		"relaunched by the runner":      {Reading{Class: ClassCantTell, Reason: ReasonRunnerRelaunched, Sources: live}, stopNeither},
+		"died":                          {Reading{Class: ClassProcessDied}, stopDown},
+		"no live process, can't tell":   {Reading{Class: ClassCantTell, Reason: ReasonNoLiveProcess}, stopDown},
+		"its process may still run":     {Reading{Class: ClassCantTell, Reason: ReasonPIDLive}, stopNeither},
+		"its process can't be read":     {Reading{Class: ClassCantTell, Reason: ReasonProcessUnreadable}, stopNeither},
+		"work of its own still runs":    {Reading{Class: ClassCantTell, Reason: ReasonTreeBusy}, stopNeither},
+		"no row, but something runs":    {Reading{Class: ClassCantTell, Reason: ReasonNoRowLive}, stopNeither},
+		"no longer listed":              {Reading{Class: ClassGone, Reason: ReasonRemovalGone}, stopNeither},
+		"finished":                      {Reading{Class: ClassFinished}, stopNeither},
+		"listed twice":                  {Reading{Class: ClassCantTell, Reason: ReasonDuplicateRows}, stopTwice},
+		"listed twice, one row running": {Reading{Class: ClassCantTell, Reason: ReasonDuplicateRows, Sources: live}, stopTwice},
+	} {
+		if got := stopKindOf(tc.r); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
 		}
 	}
 }
@@ -187,9 +238,21 @@ func TestCauseTableNamesEveryConstant(t *testing.T) {
 	}
 }
 
+// otherLineReasons are the reasons only a dialog's, an idle worker's or a
+// disarmed host's line carries.
+var otherLineReasons = []DecisionReason{
+	WhyPromptOwned, WhyPromptOwnerUnreadable, WhyAgeUnknown, WhyNeedsUnreadable, WhyBlockingNeed,
+	WhyNobodyThere, WhyOutcomeLost, WhyWakeStale, WhyDisarmed, WhyNoAuthority, WhyAuthorityUnreadable,
+	WhyTranscriptUndecided, WhyWorkspaceHeld, WhyAnswerFailed, WhyAnswerTimeout, WhyAnswerUndecided,
+	WhyAnswerUnreadable, WhyModeChanged, WhyCaseChanged, WhyAnswersConfigUnreadable, WhyLineageUnreadable,
+	WhyParentUnknown, WhyParentLive, WhyParentCantTell, WhyParentGoneWaiting, WhyQuestionOwnerUnconfigured,
+	WhyNoOpenQuestion, WhyOwnerLive, WhyAncestorLive, WhyAncestorCantTell, WhyOrphaned, WhyStateUnreadable,
+}
+
 // TestTheReferenceListsTheWords holds internal/clidoc's copies to the code:
-// the same causes in the same order, and for the reasons a stop's line can
-// carry, every word the two tables can give and no word the code lacks.
+// the same causes in the same order, and every reason of the code's but those
+// in otherLineReasons, whether or not a row gives it yet. A new reason fails
+// here until it is in one list or the other.
 func TestTheReferenceListsTheWords(t *testing.T) {
 	var causes, documented []string
 	for _, r := range causeTable {
@@ -209,14 +272,14 @@ func TestTheReferenceListsTheWords(t *testing.T) {
 		}
 		reasons[r.Word] = true
 	}
-	known := map[string]bool{}
+	want := map[string]bool{}
 	for _, r := range decisionReasons {
-		known[string(r.reason)] = true
-	}
-	for w := range reasons {
-		if !known[w] {
-			t.Errorf("internal/clidoc lists the reason %q, which the code doesn't have", w)
+		if !slices.Contains(otherLineReasons, r.reason) {
+			want[string(r.reason)] = true
 		}
+	}
+	if !maps.Equal(reasons, want) {
+		t.Errorf("internal/clidoc lists the reasons %v, the code %v", slices.Sorted(maps.Keys(reasons)), slices.Sorted(maps.Keys(want)))
 	}
 	given := []DecisionReason{WhyReleaseUnknown, WhyStopNoteUnreadable, WhyStopNotRuledOut}
 	for _, row := range bringBackRows {
@@ -231,12 +294,6 @@ func TestTheReferenceListsTheWords(t *testing.T) {
 	for _, c := range causes {
 		if !reasons[c] {
 			t.Errorf("internal/clidoc doesn't list the cause %q as a reason", c)
-		}
-	}
-	// Words whose rows aren't in the table yet are listed as such.
-	for _, r := range causeTable {
-		if strings.Contains(r.meaning, "not recorded yet") && known[string(r.cause)] != reasons[string(r.cause)] {
-			t.Errorf("the cause %q is a reason in one list alone", r.cause)
 		}
 	}
 }

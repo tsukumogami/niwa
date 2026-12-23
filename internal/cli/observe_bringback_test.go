@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -121,6 +123,31 @@ func TestObserverOverReadsARetiredUnit(t *testing.T) {
 	if after, err := os.ReadFile(mark); err != nil || string(after) != string(vouched) || f.mark().Kind != removal.MarkValid {
 		t.Errorf("the mark or its ledger changed (%v)", err)
 	}
+	// A ledger from an earlier instance of the same name vouches for nothing.
+	// A removal pass deletes it; the observer leaves it where it is.
+	ledger := hostdir.LedgerPath(f.home, f.root, filepath.Base(f.inst))
+	own, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l removal.Ledger
+	if err := json.Unmarshal(own, &l); err != nil {
+		t.Fatal(err)
+	}
+	l.InstanceCreated = l.InstanceCreated.Add(-time.Hour)
+	stale, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, ledger, string(stale))
+	if got := observerOver(m, time.Now()); got != observe.OverNo {
+		t.Errorf("with an earlier instance's ledger: %v, want not over", got)
+	}
+	if after, err := os.ReadFile(ledger); err != nil || string(after) != string(stale) {
+		t.Errorf("the observer changed or removed an earlier instance's ledger (%v)", err)
+	}
+	writeTestFile(t, ledger, string(own))
+
 	writeTestFile(t, mark, "{")
 	if got := observerOver(m, time.Now()); got != observe.OverUnreadable {
 		t.Errorf("with a broken mark: %v, want unreadable", got)

@@ -19,6 +19,7 @@ func registerObserveStopsSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the runner lists session "([^"]*)" as failed with no process$`, theRunnerListsSessionAsFailed)
 	ctx.Step(`^session "([^"]*)" left a transcript whose last turn is a usage limit that resets in an hour$`, sessionHitALimitResettingInAnHour)
 	ctx.Step(`^session "([^"]*)" left a transcript whose last turn is a usage limit that reset an hour ago$`, sessionHitALimitResetAnHourAgo)
+	ctx.Step(`^the daemon log shows session "([^"]*)" being given a process$`, theDaemonLogStartsSession)
 	ctx.Step(`^the runner's own stop is run on session "([^"]*)"$`, theRunnersOwnStopIsRun)
 	ctx.Step(`^the session watcher's next pass decides "([^"]*)" with reason "([^"]*)" for session "([^"]*)", stopped by "([^"]*)"$`, theNextPassDecidesAboutTheStop)
 	ctx.Step(`^that line about session "([^"]*)" carries limit type "([^"]*)" and its reset time$`, theLineCarriesTheLimit)
@@ -59,6 +60,24 @@ func sessionHitALimitResettingInAnHour(ctx context.Context, sessionID string) er
 
 func sessionHitALimitResetAnHourAgo(ctx context.Context, sessionID string) error {
 	return limitTranscript(ctx, sessionID, time.Now().Add(-time.Hour))
+}
+
+// theDaemonLogStartsSession appends the line the runner writes when it gives
+// the session's job a process, which the fake doesn't write. Without one a
+// stop can't be ruled out, whatever the settle after it says. The time is
+// now, so the start is never before the machine's own.
+func theDaemonLogStartsSession(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(daemonLogPath(s), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "[%s] [bg] bg claimed-spare %s (shell)\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), sessionID[:8])
+	return err
 }
 
 // theRunnersOwnStopIsRun runs the fake's `claude stop` on the session, as a

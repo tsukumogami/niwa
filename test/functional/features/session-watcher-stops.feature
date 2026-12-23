@@ -38,6 +38,7 @@ Feature: the session watcher records why a session stopped, and leaves alone one
     When the dispatch session "e3e3e3e3-0000-4000-8000-000000000001" has exited
     And session "e3e3e3e3-0000-4000-8000-000000000001" left a transcript whose last turn is a usage limit that resets in an hour
     And the runner lists session "e3e3e3e3-0000-4000-8000-000000000001" as failed with no process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000001" being given a process
     And the daemon log settles session "e3e3e3e3-0000-4000-8000-000000000001" as "crashed"
     And the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "before-reset" for session "e3e3e3e3-0000-4000-8000-000000000001", stopped by "usage-limit"
@@ -57,6 +58,7 @@ Feature: the session watcher records why a session stopped, and leaves alone one
     And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000002" shows class "working" and runner "2.1.332 (Claude Code)"
     When session "e3e3e3e3-0000-4000-8000-000000000002" left a transcript whose last turn is a usage limit that reset an hour ago
     And the runner lists session "e3e3e3e3-0000-4000-8000-000000000002" as failed with no process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000002" being given a process
     And the runner's own stop is run on session "e3e3e3e3-0000-4000-8000-000000000002"
     And the session watcher is restarted
     Then the session watcher's next pass decides "cant-tell" with reason "stop-not-ruled-out" for session "e3e3e3e3-0000-4000-8000-000000000002", stopped by "cause-unknown"
@@ -74,6 +76,7 @@ Feature: the session watcher records why a session stopped, and leaves alone one
     When the dispatch session "e3e3e3e3-0000-4000-8000-000000000003" has exited
     And session "e3e3e3e3-0000-4000-8000-000000000003" left a transcript whose last turn is a usage limit that reset an hour ago
     And the runner lists session "e3e3e3e3-0000-4000-8000-000000000003" as failed with no process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000003" being given a process
     And the daemon log settles session "e3e3e3e3-0000-4000-8000-000000000003" as "crashed"
     And the session watcher is restarted
     Then the session watcher's next pass decides "cant-tell" with reason "holder-unreadable" for session "e3e3e3e3-0000-4000-8000-000000000003", stopped by "usage-limit"

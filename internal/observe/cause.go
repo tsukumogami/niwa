@@ -51,7 +51,7 @@ type causeRow struct {
 // Cause constant is missing here.
 var causeTable = []causeRow{
 	{CauseStoppedOnPurpose, "no", "somebody stopped the session with `niwa stop`, and nobody is known to have taken it up again since"},
-	{CauseRetaskStopped, "no", "a niwa retask stopped the session in order to wake it, and no turn has come since; the command that did it has already said the wake didn't go through"},
+	{CauseRetaskStopped, "no", "a niwa retask stopped the session in order to wake it, and no turn is known to have come since; the command that did it has already said the wake didn't go through"},
 	{CauseHandover, "no", "a handoff record says the stop handed the work to a successor; nothing writes such a record yet, so no line carries this word"},
 	{CauseContextFull, "no", "the session ran out of context; niwa has no way to read that yet, so no line carries this word"},
 	{CauseStalledOnPerson, "no", "the session ended a turn on an error while a person's answer was owed to it; not recorded yet"},
@@ -213,7 +213,9 @@ func causeOf(r stopReading, stop StopFacts, kept BringBackState) stopCause {
 		return never(CauseUnknown, DecisionCantTell, WhyCauseUnknown)
 	}
 	// The error line decides whatever took the process afterwards: a session
-	// that hit its limit and then crashed still waits for the limit.
+	// that hit its limit and then crashed still waits for the limit. Whether a
+	// person's answer is owed to it isn't read yet; the rows for that belong
+	// above this one, and have to be here before anything is brought back.
 	if src.TurnEnd == sources.TurnEndRateLimit {
 		if !resetReadable(src, r.Now) {
 			return never(CauseResetUnknown, DecisionCantTell, WhyResetUnknown)
@@ -233,9 +235,13 @@ func causeOf(r stopReading, stop StopFacts, kept BringBackState) stopCause {
 // crashed, that the daemon retired it and then settled it done, or that it
 // was started and never settled. Every other word could be somebody's stop,
 // or is one niwa can't read, and so could a kill since the job last started,
-// whatever the log says after it.
+// whatever the log says after it. That covers a crash too: a kill the daemon
+// settled and a crash settled after it are still somebody's kill.
+//
+// The read starts part way into a long log. With no start of the job in it, a
+// kill may lie before it, so no kill seen isn't no kill.
 func nobodyStopped(state string, job sources.DaemonJob) bool {
-	if state == stateStopped || job.KilledSinceClaim {
+	if state == stateStopped || job.KilledSinceClaim || job.Claimed.IsZero() {
 		return false
 	}
 	switch job.Event {

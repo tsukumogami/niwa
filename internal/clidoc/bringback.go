@@ -9,7 +9,7 @@ package clidoc
 
 var stopCauses = []Reason{
 	{"stopped-on-purpose", "Somebody stopped the session with niwa stop, and nobody is known to have taken it up again since"},
-	{"retask-stopped", "A niwa retask stopped the session to wake it, and no turn has come since"},
+	{"retask-stopped", "A niwa retask stopped the session to wake it, and no turn is known to have come since"},
 	{"handover", "The stop handed the session's work to a successor; no line carries it yet"},
 	{"context-full", "The session ran out of context; no line carries it yet"},
 	{"stalled-on-person", "A turn ended on an error while a person's answer was owed to the session; no line carries it yet"},
@@ -42,7 +42,7 @@ var stopReasons = []Reason{
 	{"stopped-on-purpose", "Somebody stopped the session with niwa stop, and nobody has taken it up again since"},
 	{"release-unknown", "Somebody stopped the session with niwa stop, and niwa can't tell whether anybody has taken it up again since"},
 	{"stop-note-unreadable", "The session's stop note is there and can't be read"},
-	{"retask-stopped", "A niwa retask stopped the session to wake it, and no turn has come since"},
+	{"retask-stopped", "A niwa retask stopped the session to wake it, and no turn is known to have come since"},
 	{"stop-not-ruled-out", "The runner's record doesn't rule out that somebody stopped the session; the line's settle is its word for how the job ended"},
 	{"cause-unknown", "niwa can't tell what stopped the session, or the listing holds more than one row for it"},
 	{"handover", "The cause of the same name; no line carries it yet"},

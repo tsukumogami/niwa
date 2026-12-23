@@ -453,7 +453,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyStateUnreadable, DecisionCantTell, "an idle worker's kept state couldn't be read; written once per observer run, and the file is left as it is"},
 	{WhyOverUnreadable, DecisionCantTell, "whether a stopped or stalled session's unit is marked over couldn't be read: its mark, the ledger beside it, its `.niwa` directory or the instance's creation time couldn't be"},
 	{WhyOver, DecisionLeave, "a stopped or stalled session's unit is marked over, so its work is done and the removal pass takes it from there"},
-	{WhyRetaskStopped, DecisionLeave, "a `niwa retask` stopped the session to wake it, and no turn has come since; the command has already said the wake didn't go through, and whoever ran it decides what's next"},
+	{WhyRetaskStopped, DecisionLeave, "a `niwa retask` stopped the session to wake it, and no turn is known to have come since; the command has already said the wake didn't go through, and whoever ran it decides what's next"},
 	{WhyStopNotRuledOut, DecisionCantTell, "the session has no live process, and the runner's record of the stop doesn't rule out that somebody made it; the line's `settle` is the runner's word for how the job ended"},
 	{WhyHandover, DecisionLeave, "the stop handed the session's work to a successor; no line carries it yet"},
 	{WhyContextFull, DecisionLeave, "the session ran out of context, which a wake can't fix; no line carries it yet"},
