@@ -317,7 +317,7 @@ func TestUnitStateLines(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	stopped := now.Add(-(3*24*time.Hour + 4*time.Hour))
 	size := int64(2254857830) // 2.1 GiB
-	exit3 := 3
+	exit0, exit3 := 0, 3
 	voided := "the mark was voided: a session was active after it"
 	for _, tc := range []struct {
 		name string
@@ -330,6 +330,9 @@ func TestUnitStateLines(t *testing.T) {
 			[]string{"stopped 3d 4h, 2.1 GiB, unknown: ci pending"}},
 		{"unknown with an exit", removal.UnitRecord{State: removal.UnitUnknown, StoppedSince: &stopped, SizeBytes: &size, Exit: &exit3},
 			[]string{"stopped 3d 4h, 2.1 GiB, unknown (exit 3)"}},
+		{"over with no mark", removal.UnitRecord{State: removal.UnitUnknown, StoppedSince: &stopped, SizeBytes: &size,
+			Answer: removal.UnitAnswerOver, Exit: &exit0, Reason: "all merged", Note: "the branches could not be read: why"},
+			[]string{"stopped 3d 4h, 2.1 GiB, over, but not marked: the branches could not be read: why"}},
 		{"no command", removal.UnitRecord{State: removal.UnitNoCommand, StoppedSince: &stopped},
 			[]string{"stopped 3d 4h, size unknown, no over command configured"}},
 		{"not asked", removal.UnitRecord{State: removal.UnitNotAsked, StoppedSince: &stopped, SizeBytes: &size, Skipped: "held by the dispatch-retain marker"},

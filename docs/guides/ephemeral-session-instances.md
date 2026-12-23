@@ -1916,7 +1916,7 @@ An instance holding a `.git` entry in another letter case, such as `.GIT`,
 refuses too, naming the entry, and writes no mark. niwa doesn't read what is
 there, so it can't tell the instance's branches. Rename the entry to `.git`, or
 remove it if it isn't a repository, and run `niwa retire` again. The rename
-alone retires nothing, and the renamed clone is then checked like any other.
+writes no mark, and the renamed clone is then checked like any other.
 
 A kept unit's session is over all the same: it's stopped and marked over, and
 only its files stay. So when the workspace declares

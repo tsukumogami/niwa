@@ -521,6 +521,10 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 		}
 	case removal.UnitUnknown:
 		switch {
+		case u.Answer == removal.UnitAnswerOver && u.Note != "":
+			// The command did answer, so what stopped the mark comes first:
+			// its own reason or exit would say nothing about it.
+			lines = append(lines, stopped("over, but not marked: "+removal.ScrubEvidence(u.Note, unitEvidenceMax)))
 		case u.Reason != "":
 			lines = append(lines, stopped("unknown: "+removal.ScrubEvidence(u.Reason, unitReasonMax)))
 		case u.Exit != nil:

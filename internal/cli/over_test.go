@@ -585,4 +585,10 @@ func TestPassOver_AGitEntryInAnotherCaseGetsNoMark(t *testing.T) {
 		t.Errorf("result = %+v; want it over with no mark and the note %q", o, want)
 	}
 	f.noMark(t)
+	// niwa list's line for the unit names the entry too.
+	rec := buildUnitRecord(unitOutcome{Kind: outcomeKept, Over: &o}, nil, time.Time{}, nil, time.Now())
+	lines := unitStateLines(removal.UnitRead{Kind: removal.UnitValid, Record: &rec}, time.Now())
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], "over, but not marked: "+want) {
+		t.Errorf("list lines = %q; want one ending in the note", lines)
+	}
 }

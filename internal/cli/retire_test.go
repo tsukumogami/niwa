@@ -656,13 +656,11 @@ func TestRetire_AGitEntryInAnotherCaseRefusesAndWritesNoMark(t *testing.T) {
 	if doc.Reason != clidoc.ReasonFailed || !strings.Contains(doc.Detail, "tools/app/.GIT") {
 		t.Errorf("refusal %+v; want failed, naming the entry", doc)
 	}
+	f.unmarked(t)
 
-	// Renamed, it is retired like any other.
+	// Renamed, it is retired like any other once retire runs again.
 	if err := os.Rename(filepath.Join(f.inst, "tools", "app", ".GIT"), filepath.Join(f.inst, "tools", "app", ".git")); err != nil {
 		t.Fatal(err)
-	}
-	if st := f.mark(); st.Kind != removal.MarkNone {
-		t.Errorf("mark after the rename = %s; want none until retire runs again", st.Kind)
 	}
 	if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
 		t.Fatalf("retire after the rename = %v, output %q; want the unit removed", err, out)

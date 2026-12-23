@@ -137,8 +137,9 @@ pre-removal command is still asked.
 
 The mark records the instance's branches, so niwa writes none when it can't read
 them all: a path it can't read, a repository that fails its configuration check,
-or a `.git` entry in another letter case, such as `.GIT`. The unit stays, its
-record says why, and it is asked again at the next pass.
+or a `.git` entry in another letter case, such as `.GIT`. The unit stays,
+`niwa list` shows it as `over, but not marked` with the reason, and it is asked
+again at the next pass.
 
 ## The mark is niwa's
 
