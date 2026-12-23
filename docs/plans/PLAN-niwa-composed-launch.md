@@ -88,7 +88,7 @@ before it is done.
 
 **Dependencies**: None
 
-**Files**: `prepare.go`, `register.go`, `compose.go`, `errors.go`, `source_test.go`, `compat/consumer/`, `internal/provision/`, `internal/launchplan/`, `internal/launchreg/`, `internal/admission/`, `internal/workspace/`, `internal/removal/`, `internal/cli/`, `docs/guides/library.md`
+**Files**: `prepare.go`, `register.go`, `compose.go`, `errors.go`, `source_test.go`, `compat/consumer/`, `internal/provision/`, `internal/launchplan/`, `internal/launchreg/`, `internal/admission/`, `internal/workspace/`, `internal/removal/`, `internal/removalpass/`, `internal/cli/`, `docs/guides/library.md`
 
 ### Step 2: the outside program, restarted, gets the session's launch again and resumes it
 
@@ -119,7 +119,7 @@ An apply, a clone and a new worktree of a prepared instance find it by the desig
 
 ### Step 4: every value a person can give `niwa dispatch` about a launch reaches the composed session by the same rules
 
-Profile, purpose, skill, brief, interactive and message acceptance each equal what a dispatch given the same inputs hands the stand-in, from the request, the machine and the workspace in turn; the program's plugin folders come after niwa's; the environment's attributes merge the person's settings, the caller's and niwa's own with `niwa.host.name` last, while the settings file's hold none of the caller's; and a resume keeps them all, but takes the program's plugin folders from the call when it names them and refuses when a recorded one is gone.
+Profile, purpose, skill, brief, interactive and message acceptance each equal what a dispatch given the same inputs hands the stand-in, from the request, the machine and the workspace in turn; the program's plugin folders come after niwa's; the environment's attributes merge the person's settings, the caller's and niwa's own with `niwa.host.name` last, while the settings file's hold none of the caller's; and a resume keeps them all, but takes the program's plugin folders from the call when it names them, refuses when a recorded one is gone, and, killed or failed after each of its writes, gives the right launch when the same call is made again.
 
 ### Step 5: a removal pass clears a registration cut short once the wait is over
 
@@ -131,7 +131,7 @@ A finished unit is gone after prepare, by the pass the commands run, and a pass 
 
 ### Step 7: a prepared instance's hooks run the niwa the program named
 
-The named niwa runs even with another on the PATH, the PATH's runs once the named one is gone, both still hold after `niwa apply`, in a new worktree and after a resume that names a new path, niwa's gate protects the file the link leads to as well as the link, and a dispatched instance's hook files are unchanged.
+The named niwa runs even with another on the PATH, the PATH's runs once the named one is gone, both still hold after `niwa apply`, in a new worktree and after a resume that names a new path, niwa's gate refuses a write to the link and to the file it leads to, a niwa run through the link writes its resolved path into any other instance's files, and a dispatched instance's hook files are unchanged.
 
 ### Step 8: git, setup scripts and the secret store's command run with the caller's variables and nothing of the program's
 
@@ -286,8 +286,9 @@ without one waiting to merge.
 | `compose.go`, `errors.go`, `compat/consumer/`, `docs/guides/library.md` | all |
 | `internal/cli/dispatch.go` | 1, 4, 9, 10, and the library's plan |
 | `internal/cli/resume.go` | 2, 4, 7, and the library's plan |
-| `internal/removalpass/` | 2, 5, 6, 8, and the library's plan |
+| `internal/removalpass/` | 1, 2, 5, 6, 8, and the library's plan |
 | `internal/cli/instance_resumed_hook.go` | 1, 2, 3, 7 |
+| `internal/cli/session_lifecycle_cmd.go` | 3, 7 |
 | `internal/workspace/` | 1, 3, 7, 8, and the library's plan |
 | `internal/launchplan/` | 1, 2, 3, 4, 7, 9, 10 |
 | `internal/launchreg/` | 1, 2, 5, 9 |

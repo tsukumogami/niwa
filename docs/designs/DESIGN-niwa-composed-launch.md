@@ -508,15 +508,19 @@ recorded settings; and the wake watcher's names are left out.
 - *A program that moved.* An update can give a program a new folder and delete the old
   one. A `NiwaPath` given here passes the same checks as in `PrepareInstance` and takes
   the old one's place, for every hook of the instance and its worktrees. `PluginDirs`
-  replaces the program's own folders and leaves niwa's, in the launch and in both
-  records. An empty list that isn't nil means none. A path that fails its checks is
-  refused, and the records and the link stay as they were. All of these are written
-  last, under the instance lock, once nothing else can refuse the call. With
-  `NiwaPath` empty and the last one gone, the call succeeds with a warning and the
-  hooks run the PATH's niwa. With `PluginDirs` nil and a recorded folder gone, the
-  call is refused with `request-invalid`, which names the folder: a session without
-  the program's hooks would start with no sign of it. A program that can move passes
-  both every time.
+  replaces the program's own folders and leaves niwa's. An empty list that isn't nil
+  means none. With `NiwaPath` empty and the last one gone, the call succeeds with a
+  warning and the hooks run the PATH's niwa. With `PluginDirs` nil and a recorded
+  folder gone, the call is refused with `request-invalid`, which names the folder: a
+  session without the program's hooks would start with no sign of it. A program that
+  can move passes both every time.
+- *What it writes, and when.* Up to three things, last, under the instance lock, once
+  nothing else can refuse the call: a narrower mode in the launch record, the program's
+  folders in the holder record, and the link. Each is in one place only and is replaced
+  by one rename. The launch record lists niwa's folders and never the program's, so the
+  two records can't disagree about whose a folder is. A call that's killed or fails
+  between two of them leaves each one old or new, and the same call made again finishes
+  the work. A refused call writes nothing.
 - *Authority changes.* It doesn't deliver a pending authority change notice or mark
   one as delivered. The hook gives the current text. No session registered this way
   can have such a notice until programs can be admitted.
@@ -581,7 +585,7 @@ folder.
 | `program`, `copy_id` | `Holder`, as given |
 | `session_id`, `dispatch_id` | the session |
 | `instance` | the instance's absolute path |
-| `plugin_dirs` | the program's own plugin folders, so a resume can tell them from niwa's |
+| `plugin_dirs` | the program's own plugin folders. They're in no other record |
 | `prepared_at` | when the wait began |
 | `registered_at` | absent until registering finished |
 
@@ -654,10 +658,12 @@ rule accepts niwa's own files in an instance when all of this holds: its lifecyc
 that marker; the wait is over; no session mapping or holder record names it; and the
 pass, which holds its lock while it judges, found the lock free.
 
-Niwa's own files are those with the names it generates, two fixed lists the code already
-has (`provisionedNamesFromConfig` in `internal/cli` and `provisionedClaudeFiles` in
-`internal/removal`). Any other file outside the repositories keeps the folder, one a
-setup script left included. What can be lost is a person's edit to a generated file in
+Niwa's own files are those with the names it generates for this workspace's
+configuration, by two lists the code already has (`provisionedNamesFromConfig`, which
+moves from `internal/cli` to `internal/removalpass`, and `provisionedClaudeFiles` in
+`internal/removal`). Today the first list is set aside once the instance has recorded
+its files; here it still counts. Any other file outside the repositories keeps the
+folder, one a setup script left included. What can be lost is a person's edit to a generated file in
 a folder no program was ever given. The rule's other checks still apply, a live process
 and unpushed commits among them. A dispatch's leftovers are judged as today, and an
 older niwa keeps such a folder.
@@ -689,7 +695,7 @@ older niwa keeps such a folder.
 | `NIWA_RESUMED_FROM` | on a resume with a prompt | not set: a resume here has no prompt. An inherited one is dropped |
 | `ENABLE_CLAUDEAI_MCP_SERVERS`, from a profile | both | both |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, from a profile | settings only | settings only |
-| PATH with a declared environment's folders | both | not offered: PATH is the caller's. The record's `environment` object holds plugin folders only, and its base path is empty |
+| PATH with a declared environment's folders | both | not offered: PATH is the caller's. The record's `environment` object holds niwa's plugin folders only, and its base path is empty |
 | `KOTO_DISPATCHER_ANCHOR`, `KOTO_DISPATCHER_PREFIX` | both, with a dispatching session | not set: there's none. Inherited ones are dropped |
 | `KOTO_WAKE_WATCHER`, `KOTO_WAKE_WATCHER_ON` | both, with niwa's watcher on | not set: the watcher can't wake a held session, so the promise would be false |
 | staged-session mark, `KOTO_HOME`, removal of credentials | the watcher's sessions only | not needed |
@@ -788,23 +794,29 @@ link to `NiwaPath`, and `prepared.json`, with the time the instance was created.
 hooks and `NIWA_BIN` name the link, in the instance, in its worktrees and in the settings
 document. So a resume that names another niwa replaces one link, by a rename, and
 rewrites no hook. A session whose program was updated while it ran falls back to the
-PATH until its next resume.
+PATH until its next resume. With no niwa there either, its hooks fail, which Claude
+Code doesn't treat as a refusal, and nothing tells the program. So the documentation
+tells a program to keep an old folder until the sessions started from it have ended.
 
 The folder counts only while that time is the instance's, so a later instance of the
 same name doesn't take it up. It's also how an apply, a clone or a new worktree knows
 that its instance is a prepared one, uses the link and adds the start hook.
-`PrepareInstance`'s checks are made on the path given, one of which refuses a path
-inside the instance. Each command tests that the link leads to a runnable file and runs
+`PrepareInstance`'s checks are made on the path given and on what it resolves to. They
+refuse one inside the instance and one in a folder everyone can write to. Before a link
+is made or replaced, each folder on the way to it is checked to be a real one. Each command tests that the link leads to a runnable file and runs
 it, else runs `niwa` from the PATH. In every other instance the command is today's.
 
 The hook that runs on a resume is in the settings document, and `niwa resume`
 compares its text exactly. That check gains the second form and the wider matcher, for
-a session with a finished holder record only. The text holds the link's path, which
-never changes, so an update that moves the named niwa doesn't end the session.
+a session with a finished holder record only. The text has to hold this
+instance's link, worked out from the root and the instance's name, and no other path.
+That never changes, so an update that moves the named niwa doesn't end the session.
 `ConfirmHooks` says whether the hooks ran.
 
-niwa's gate protects the file `NIWA_BIN` names from being written. In a prepared
-instance it protects the link and the file it leads to.
+niwa's gate protects the file `NIWA_BIN` names from being written, and what that
+resolves to, so it covers both the link and the file it leads to with no change. A niwa
+run through the link uses its resolved path wherever it writes its own path for another
+instance or the workspace's root, since this link goes when this instance does.
 
 **Nothing else niwa records is a path inside the program.** The shell and the PATH come
 with each call. Claude Code is looked up again in that PATH. niwa's own plugin and the
