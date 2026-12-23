@@ -562,6 +562,12 @@ launch record is missing or can't be read, its mode counts as `default`.
 niwa sees only an interpreter when a script is run directly, so it can't tell
 an admitted script from another program there. The message names both steps.
 
+*Until scripts are released,* the message names only the step for an app, and
+keeps today's words on the switch and on running from a terminal. `admit`
+refuses a script with `program-kind`. It says that a later release brings
+scripts, and that until then the job runs from a terminal, or through the
+switch on a machine that has it set. `niwa program start` doesn't exist yet.
+
 Below an agent, a launch's own messages stay as they are today; `agent-above`
 is what `status`, `ask`, `admit` and `withdraw` answer there.
 
@@ -973,8 +979,10 @@ question:
 It's the same for apps and scripts, and it doesn't depend on any workspace's
 setting at that moment, because an admission holds in all of them.
 
-**The machine-wide switch.** Today's code for the `dispatch` entry stays for
-one more minor release and prints the command that admits the caller. A
+**The machine-wide switch.** In the apps release, today's code for the
+`dispatch` entry stays as it is and prints nothing new. In the release that
+brings scripts and the first minor release after it, the entry still works, and
+prints the command that admits the caller. From the second it has no effect. A
 constant names the release from which the entry has no effect, and the running
 version is compared with it, so nobody has to remember to remove it. The name
 stays in the accepted list, because one unknown name makes niwa ignore the
@@ -986,7 +994,7 @@ switch it goes on working until the entry ends, and is refused from then on.
 `asker-not-named` never reaches it, because niwa sees only its interpreter and
 no app's admission matches. The notice before the end and the refusal after it
 both name the two steps: admit the script, then change the job's line to
-`niwa program start <name>`. The release that brings admission and the one that
+`niwa program start <name>`. The release that brings scripts and the one that
 ends the entry both say so in their notes. On macOS, where scripts can't be
 admitted, they say that such a job has to run from a terminal or call niwa from
 an admitted app.
@@ -1014,10 +1022,18 @@ agent above, finds the marked niwa, and matches the mark to the admission for
 ## Implementation Approach
 
 Each phase is one pull request with its own tests, and nothing before phase 4
-changes what a caller gets. Phases 3 to 7 belong to one minor release, which
-waits for the last of them. That way no released niwa has admissions without
-the gate's protection, or tells a scheduled job to leave the switch before
-scripts can be admitted.
+changes what a caller gets. They ship in two steps:
+
+- **Apps first:** phases 1 to 4 and phase 6, in one minor release.
+- **Scripts later:** phases 5 and 7, in a later minor release. The feature is
+  complete only then.
+
+Phase 8 can go in either. The apps release waits for the last of its phases, so
+no released niwa has admissions without the gate's protection. A test in phase 3
+fails if a program can be admitted without it, and phases 5 and 6 add their own
+way of admitting to that test. The switch's end is counted from the scripts
+release. Before that, nothing tells a scheduled job to leave the switch, because
+it would have nowhere to go.
 
 ### Phase 1: The store and the log
 
@@ -1050,6 +1066,12 @@ Deliverables:
 - their reason words and `--json` answers in `internal/clidoc` and its guide
 - the gate's protected paths, their lines in the gate guide, and the timing
   test at the largest file
+- the test that fails if a program can be admitted and the gate leaves its
+  admission unprotected: it admits one each way niwa offers, then asks the gate
+  about a session's write to the admissions file, the log and the program's
+  file. For an app whose contents are checked, it asks for the recognition to
+  end after a change instead
+- the refusal of a script, with what to do meanwhile
 - the admissions file's path on the documented list of places to deny agents,
   with the test that it's there
 
@@ -1077,7 +1099,7 @@ Deliverables:
 
 ### Phase 5: Scripts
 
-Depends on phase 4.
+Depends on phase 4, and ships in the later release.
 
 Deliverables:
 - `script.go` and `niwa program start`; `admit` accepts a script
@@ -1086,30 +1108,33 @@ Deliverables:
 
 ### Phase 6: The window
 
-Depends on phase 3; can go beside phases 4 and 5.
+Depends on phase 3; can go beside phase 4, and ships in the apps release. The
+guide's text on launches waits for phase 4.
 
 Deliverables:
 - `ask.go` and `niwa program ask`
 - tests against a stand-in dialog program; no test opens a real window
 - a check a person starts on each system, with a real window
+- a guide for admitted programs, its part on apps:
+  - the list of interpreters is fixed, and one it misses can be admitted as an
+    app and then vouches for every script it runs
+  - inside a dispatched instance an admitted program's sessions are held to that
+    instance's permission mode
+  - how an app checks `accepts` before it passes `--own-request`, and that it
+    ends `niwa program ask` with a stop signal, not a kill
+  - scripts come in a later release, and what to do meanwhile
 
 ### Phase 7: The switch and the guide
 
 Depends on phases 4 and 5, so every caller the switch serves has somewhere to
-go.
+go. It ships in the same release as phase 5.
 
 Deliverables:
 - the notice, and the release from which the `dispatch` entry has no effect
-- a guide for admitted programs, which tells a script's author what differs
+- the guide's part on scripts, which tells a script's author what differs
   under niwa: `$0` isn't the script's own path, a lock on it no longer stops a
   second run, files found through `NIWA_SCRIPT` aren't checked, and PATH holds
   only niwa's folder and the system's
-- in that guide, that the list of interpreters is fixed, and that one it misses
-  can be admitted as an app and then vouches for every script it runs
-- in that guide, that inside a dispatched instance an admitted program's
-  sessions are held to that instance's permission mode
-- in that guide, how an app checks `accepts` before it passes `--own-request`,
-  and that it ends `niwa program ask` with a stop signal, not a kill
 - a release note that says which scheduled jobs stop working then, and the two
   steps that keep them going
 - the switch's own text in the other guides,
@@ -1249,6 +1274,6 @@ today.
 
 - The new code sits in one package with one entry point.
 - `status` and every refusal say what to do next, in words a person can follow.
-- The switch keeps working for one more minor release, and its notice prints
-  the command that replaces it.
+- The switch keeps working until scripts can be admitted and for one minor
+  release after that, and its notice prints the command that replaces it.
 - A failure of the macOS call ends in no admission, never in a wrong one.

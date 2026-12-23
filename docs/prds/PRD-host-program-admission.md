@@ -356,9 +356,9 @@ launch admission.
   caller supplies is cut to a fixed length in a line, so refused requests can't
   fill the log quickly.
 - **R26. One rule.** niwa's command and its library give the same answer and
-  the same reason for the same caller and the same request, apart from a call
-  below a script (R13). What's built here
-  is the one decision both use, the library's read of R23 and its request for
+  the same reason for the same caller and the same request, with two exceptions:
+  a call below a script (R13), and a request that names nobody, from a terminal
+  or under the machine-wide switch (R22). What's built here is the one decision both use, the library's read of R23 and its request for
   the window, and the command's launches and changes. The library's launch call
   uses the decision when it's built.
 
@@ -397,15 +397,24 @@ launch admission.
   recognised program started with the same authority or less. The records of
   every other launch are what they are today, byte for byte apart from times
   and ids.
-- **R31. The machine-wide switch.** In the release that brings admission and
-  the first minor release after it, a launch that relies on the switch's launch
-  entry still works, is recorded as it is today, and prints how to admit the
-  program instead. From the second minor release after, the entry has no
-  effect, and a scheduled job that relied on it is refused when it asks for
-  authority. The notice before that, the refusal after it and both releases'
-  notes say what to do: for a script, admit it and start it with niwa. Its name stays recognised, so the list's other entries keep working
-  as they do now. A recognised program's launch uses its admission, whether or
-  not the entry is set.
+- **R31. The machine-wide switch.** Until the release that brings scripts, a
+  launch that relies on the switch's launch entry works and is recorded as it
+  is today, and nothing tells anyone to leave the switch. In that release and
+  the first minor release after it, such a launch still works, and prints how
+  to admit the program instead. From the second minor release after, the entry
+  has no effect, and a scheduled job that relied on it is refused when it asks
+  for authority. The notice before that, the refusal after it and both
+  releases' notes say what to do: for a script, admit it and start it with
+  niwa. The entry's name stays recognised, so the list's other entries keep
+  working as they do now. A recognised program's launch uses its admission,
+  whether or not the entry is set.
+- **R35. Apps first, then scripts.** Apps may be released before scripts. The
+  first release then holds everything these requirements say about apps, the
+  protection R27 asks for included. A person who tries to admit a script there
+  is refused, and told that scripts come in a later release and that until then
+  the job runs from a terminal, or through the machine-wide switch where it's
+  set. The feature is complete only when scripts are released too. In no
+  release can a program be admitted without that protection.
 - **R32. It's quick.** With 100 admissions on file, an app's launch is at most
   50 ms slower than with none. For an app tsuku installed it's at most 150 ms,
   because niwa reads tsuku's records. An app whose contents are checked also
@@ -645,7 +654,9 @@ builds: a test checks that the released program contains none of their code.
       newest 4 MiB of lines.
 - [ ] For each case under "Recognising a program" and for each doubtful
       admissions file, the library's read of a program's own state and niwa's
-      command give the same answer and reason. Below a script the library
+      command give the same answer and reason, apart from a request that names
+      nobody from a terminal or under the switch, as above. Below a script the
+      library
       answers that the program isn't admitted, and says to use niwa's command.
       A review of the code confirms
       that every launch and authority change by the command goes through the
@@ -685,14 +696,23 @@ builds: a test checks that the released program contains none of their code.
       was. With times and ids replaced by fixed words before comparing, the
       records of a launch at a terminal, of one by an unadmitted program and of
       a session's child are byte for byte what that release writes.
-- [ ] With the switch's launch entry set, an unadmitted program's launch works
-      and prints how to admit it, and an admitted one's is recorded under its
-      name. For a script, that text and the refusal once the entry has ended
-      both name the command that admits it and the one that starts it. The
-      refusal of an admitted app that doesn't say who asks names the flag to
-      add. With the release number set to the first minor release after, both
-      still hold. Set to the second, the entry has no effect, and the list's
-      other entries still work.
+- [ ] In a release without scripts, admitting one is refused at a terminal, the
+      answer says that scripts come later and what to do meanwhile, and nothing
+      is recorded. With the switch's launch entry set, a launch there works and
+      prints nothing about leaving the switch.
+- [ ] In every release that can admit a program, a test admits one each way that
+      release offers. It then fails unless the gate denies a session's write to
+      the admissions file, to the log and to the program's file, or, for a file
+      the gate leaves open, unless a change to it ends the recognition.
+- [ ] From the release that brings scripts, with the switch's launch entry set,
+      an unadmitted program's launch works and prints how to admit it, and an
+      admitted one's is recorded under its name. For a script, that text and
+      the refusal once the entry has ended both name the command that admits it
+      and the one that starts it. The refusal of an admitted app that doesn't
+      say who asks names the flag to add. With the release number set to the
+      first minor release after the one that brings scripts, both still hold.
+      Set to the second, the entry has no effect, and the list's other entries
+      still work.
 - [ ] With 100 admissions on file, the app's own the last of them, the median
       time niwa takes to decide who is asking, over 20 launches, is at most
       50 ms above the median with none, on the continuous integration machine.
