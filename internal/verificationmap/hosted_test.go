@@ -44,6 +44,7 @@ const (
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'install.sh'
       - 'test/functional/**'
       - '.github/workflows/test.yml'
       - '.github/actions/ci-download/**'
