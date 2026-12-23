@@ -61,8 +61,9 @@ command for its koto wait. A stopped session whose wait is in effect with a
 met item gets one turn through niwa retask's path, once per wait: the
 session's wake record, under ~/.niwa/wake/sessions/, says which wait was
 woken, and a later pass sends nothing more for it. A session whose
-instance lock another niwa command holds, and one whose wait can't be read,
-are left as they are; a later pass tries again.
+instance lock another niwa command holds, one whose wait can't be read, and
+one another program has open (open-elsewhere) are left as they are; a later
+pass tries again.
 
 The pass never stops a live idle or busy session. One live and idle with a
 met item is held, with reason running, and sent nothing; once its process

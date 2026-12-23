@@ -2767,7 +2767,8 @@ when a resume passes flags of its own, so resume refuses such a worker
 instead of starting a copy, and names `niwa retask`. A worker that is still
 running is refused too, with a pointer to `niwa retask` once its turn ends
 and to `niwa sessions <target> --last-message`, which prints what it said
-last.
+last. One that another program has open is refused `open-elsewhere`; close it
+in that program, then resume again.
 
 When the instance was destroyed, resume restores it under its original name
 and path, through the same provisioning `niwa dispatch` uses, so a workspace
@@ -3503,6 +3504,7 @@ so a script can act on them.
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. |
+| `open-elsewhere` | Another program, one that hosts Claude Code itself, has the session open, so a wake would start a copy beside it. If retask had already stopped the worker's job when it saw this, the error says so. | Close the session in that program, then retask again. |
 | `concurrency` | Another niwa command holds the instance's lock (it is named), or the platform has no file locking. | Retry once it finishes. |
 | `agent-unsupported` | The worker's agent declares no way to hand it a task in place. | `niwa resume` once its job is gone. |
 | `build-forks` | The Claude Code build is older than 2.1.314, or can't be read. | Upgrade, or use the escape below. |
