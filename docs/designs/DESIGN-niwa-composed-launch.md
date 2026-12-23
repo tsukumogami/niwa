@@ -57,8 +57,8 @@ start of the session in the middle. Four facts about it shape the design.
 The library this builds on is specified in
 [tsukumogami/niwa#1653](https://github.com/tsukumogami/niwa/pull/1653). Its
 session listing, error type and base package are built on that pull request's
-branch. Its instance lock and removal verdict are the next step there, and its
-authority check the one after. This design adds to that layout and follows its
+branch, where the instance lock and the removal pass have moved to packages of their
+own. Its removal verdict is the next step there, and its authority check the one after. This design adds to that layout and follows its
 conventions.
 
 ## Decision Drivers
@@ -195,13 +195,16 @@ that. It may not know a guard's subcommand and can answer in a way that reads as
 "allow".
 
 **Chosen: in prepared instances only, the named niwa first if its file is there,
-then the PATH.** The choice is kept outside the instance, so a later apply keeps
-it and the session doesn't find it among its own files. PATH itself isn't changed.
+then the PATH.** The hooks name it through a link kept outside the instance, so a later
+apply keeps it, a program whose folder moved can repoint it, and the session doesn't
+find it among its own files. PATH itself isn't changed.
 
 **Alternatives considered**
 
 - *Leave the order alone.* The session's guards would depend on what a person
   installed separately.
+- *Write the path itself into the hooks.* An update that moves the program would mean
+  rewriting the hooks of the instance and every worktree, or losing the named niwa.
 - *Put the named niwa's folder first on PATH.* It would change what the person's
   own commands run in the session.
 - *Change the order everywhere.* Dispatched sessions would stop following upgrades.
@@ -349,7 +352,7 @@ type RegisterOptions struct {
 
 type Holder struct {
     Program string // becomes the telemetry attribute niwa.host.name
-    CopyID  string // one installed copy, the same across restarts
+    CopyID  string // one installed copy, the same across restarts and updates; not a path
 }
 
 type Registration struct {
@@ -361,6 +364,8 @@ type ResumeOptions struct {
     InstancePath, SessionID string
     Env                     []string
     Shell                   string
+    NiwaPath                string   // the niwa to run from now on; empty keeps the last one
+    PluginDirs              []string // the program's own, from now on; nil keeps the last ones
     NotStarted              bool   // registered, and its process never ran
     Task                    string // with NotStarted only; refused without it
 }
@@ -407,7 +412,7 @@ safe to overlap.
 3. Reads the disk check.
 4. Creates the instance under the instance lock, with a name of the shape a dispatch
    gives, which the removal rules and the launch record both require. The pending
-   marker and the hook order (Decision 6) are written inside the create, before any
+   marker and the link to the named niwa (Decision 6) are written inside the create, before any
    hook is. When the create fails, the call leaves no folder. Today's create removes
    its own folder on most failures, but keeps it when saving its state fails or when a
    delivery outside the folder does, such as a plugin's. An option that only
@@ -500,6 +505,18 @@ recorded settings; and the wake watcher's names are left out.
   aside with a warning.
 - *Not started.* With `NotStarted` it returns the task, the authority text and
   `--session-id`, exactly as `ComposeLaunch` would.
+- *A program that moved.* An update can give a program a new folder and delete the old
+  one. A `NiwaPath` given here passes the same checks as in `PrepareInstance` and takes
+  the old one's place, for every hook of the instance and its worktrees. `PluginDirs`
+  replaces the program's own folders and leaves niwa's, in the launch and in both
+  records. An empty list that isn't nil means none. A path that fails its checks is
+  refused, and the records and the link stay as they were. All of these are written
+  last, under the instance lock, once nothing else can refuse the call. With
+  `NiwaPath` empty and the last one gone, the call succeeds with a warning and the
+  hooks run the PATH's niwa. With `PluginDirs` nil and a recorded folder gone, the
+  call is refused with `request-invalid`, which names the folder: a session without
+  the program's hooks would start with no sign of it. A program that can move passes
+  both every time.
 - *Authority changes.* It doesn't deliver a pending authority change notice or mark
   one as delivered. The hook gives the current text. No session registered this way
   can have such a notice until programs can be admitted.
@@ -564,6 +581,7 @@ folder.
 | `program`, `copy_id` | `Holder`, as given |
 | `session_id`, `dispatch_id` | the session |
 | `instance` | the instance's absolute path |
+| `plugin_dirs` | the program's own plugin folders, so a resume can tell them from niwa's |
 | `prepared_at` | when the wait began |
 | `registered_at` | absent until registering finished |
 
@@ -585,7 +603,7 @@ The existing `held` folder beside it is about waking sessions and isn't related.
 | The program was removed for good | the same. The holder record tells the person which folders were its |
 
 When a pass removes an instance, it removes that instance's holder record, hook
-order and marks too. It also drops a finished holder record whose folder is gone,
+folder and marks too. It also drops a finished holder record whose folder is gone,
 which another route or an older niwa can leave.
 
 niwa trims idle build trees in units that stay. It skips a held one, because a
@@ -631,10 +649,18 @@ name and keeps such a folder once its hold is gone.
 A create writes the list of files it made when it ends. A prepare killed late in the
 create has none, so the rule would count niwa's own files as somebody's work and keep
 the folder for good. The pending marker therefore says that prepare wrote it, and the
-rule takes the generated files of an instance as niwa's own when its lifecycle is still
-`provisioning`, it carries that marker, the wait is over and its lock is free. The
-rule's other checks still apply, a live process and unpushed commits among them. A
-dispatch's leftovers are judged as today, and an older niwa keeps such a folder.
+rule accepts niwa's own files in an instance when all of this holds: its lifecycle is
+`provisioning`, or `removing` after a removal that stopped part of the way; it carries
+that marker; the wait is over; no session mapping or holder record names it; and the
+pass, which holds its lock while it judges, found the lock free.
+
+Niwa's own files are those with the names it generates, two fixed lists the code already
+has (`provisionedNamesFromConfig` in `internal/cli` and `provisionedClaudeFiles` in
+`internal/removal`). Any other file outside the repositories keeps the folder, one a
+setup script left included. What can be lost is a person's edit to a generated file in
+a folder no program was ever given. The rule's other checks still apply, a live process
+and unpushed commits among them. A dispatch's leftovers are judged as today, and an
+older niwa keeps such a folder.
 
 ### Every value a dispatch works out
 
@@ -668,7 +694,7 @@ dispatch's leftovers are judged as today, and an older niwa keeps such a folder.
 | `KOTO_WAKE_WATCHER`, `KOTO_WAKE_WATCHER_ON` | both, with niwa's watcher on | not set: the watcher can't wake a held session, so the promise would be false |
 | staged-session mark, `KOTO_HOME`, removal of credentials | the watcher's sessions only | not needed |
 | `SHELL` | inherited | Env: the program's `Shell`. `CLAUDE_CODE_SHELL` too, if `Env` holds one |
-| `NIWA_BIN` | the instance's own settings | the same place, holding `NiwaPath` |
+| `NIWA_BIN` | the instance's own settings | the same place, holding the link to `NiwaPath` |
 | `remoteControlAtStartup` | settings | not needed: the program is the way in |
 | accepting messages | settings | Settings, `AcceptMessages` |
 | enabled and disabled tool servers | settings | Settings: the approved ones enabled |
@@ -712,7 +738,7 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | Reason | Prepare | Register | Compose | Resume | Refused |
 |--------|:-:|:-:|:-:|:-:|---------|
 | **`niwa-path-missing`** | x | | | | no `NiwaPath` |
-| **`niwa-path-invalid`** | x | | | | not an absolute path to a runnable `niwa` |
+| **`niwa-path-invalid`** | x | | | x | not an absolute path to a runnable `niwa` |
 | `not-workspace-root` | x | | | | no niwa configuration there |
 | `config-*` | x | | | | a configuration niwa can't use, by the commands' words |
 | `disk-floor` | x | | | | too little room. `*LowDiskError` has both amounts |
@@ -756,23 +782,35 @@ resume` refuses that session later. That stays.
 
 ### Hooks in a prepared instance
 
-`PrepareInstance` writes `NiwaPath` to `<root>/.niwa-launch/hook-niwa/<instance name>`,
-with the time the instance was created. The code that writes hook commands reads it,
-in an apply and a worktree creation too. It counts only while that time is the
-instance's, so a later instance of the same name doesn't take it up. The file is also
-how an apply, a clone or a new worktree knows that its instance is a prepared one and
-gets the start hook. The path is used only if the
-path still passes `PrepareInstance`'s checks, one of which refuses a path inside the
-instance. Then each command tests that the path
-is a runnable file and runs it, else runs `niwa` from the PATH. In every other case
-the command is today's.
+No hook names `NiwaPath` itself. `PrepareInstance` makes a folder,
+`<root>/.niwa-launch/hook-niwa/<instance name>/`, with two entries: `niwa`, a symbolic
+link to `NiwaPath`, and `prepared.json`, with the time the instance was created. The
+hooks and `NIWA_BIN` name the link, in the instance, in its worktrees and in the settings
+document. So a resume that names another niwa replaces one link, by a rename, and
+rewrites no hook. A session whose program was updated while it ran falls back to the
+PATH until its next resume.
+
+The folder counts only while that time is the instance's, so a later instance of the
+same name doesn't take it up. It's also how an apply, a clone or a new worktree knows
+that its instance is a prepared one, uses the link and adds the start hook.
+`PrepareInstance`'s checks are made on the path given, one of which refuses a path
+inside the instance. Each command tests that the link leads to a runnable file and runs
+it, else runs `niwa` from the PATH. In every other instance the command is today's.
 
 The hook that runs on a resume is in the settings document, and `niwa resume`
 compares its text exactly. That check gains the second form and the wider matcher, for
-a session with a finished holder record only. It compares the path in the recorded
-text with the one in the same file and doesn't ask that the path still runs, so an
-update that moves the named niwa doesn't end the session: its hooks fall back to the
-PATH, and `ConfirmHooks` says whether they ran.
+a session with a finished holder record only. The text holds the link's path, which
+never changes, so an update that moves the named niwa doesn't end the session.
+`ConfirmHooks` says whether the hooks ran.
+
+niwa's gate protects the file `NIWA_BIN` names from being written. In a prepared
+instance it protects the link and the file it leads to.
+
+**Nothing else niwa records is a path inside the program.** The shell and the PATH come
+with each call. Claude Code is looked up again in that PATH. niwa's own plugin and the
+workspace's are copies in the instance or in niwa's own store. `CopyID` is text the
+program chooses, and the documentation says not to use a path. What a repository's
+setup script does with the PATH it's given is that script's own.
 
 A tool outside niwa that recognizes niwa's hook commands by their exact text won't
 recognize this form, and reads such a session's posture as unknown, the cautious
@@ -838,8 +876,8 @@ None of the three packages writes to the standard streams or ends the process: e
 returns warnings or takes a writer, and the command prints. Tests run a stand-in for
 Claude Code, which also runs the start hooks, and need no key.
 
-`internal/instancelock`, `internal/removalpass` and `internal/authcheck` come from
-the library's own next steps. `launchplan` takes the environment, the niwa path and
+`internal/instancelock` and `internal/removalpass` are on the library's branch, and
+`internal/authcheck` comes from its third step. `launchplan` takes the environment, the niwa path and
 the home folder as arguments and reads no process state. The library's source test
 lists the three new packages, and its one-owner test names each moved function.
 
@@ -888,11 +926,9 @@ each show one behaviour, and moves a part only when a step needs it.
 7. **After the trial:** clearing before each pass and the removal pass in prepare; the hook order; running everything with the caller's variables; the
    authority text; `--print-launch`; the documentation.
 
-Steps 1 to 6 can start on the library's branch as it stands. The lock they need is
-two functions already there (`TryFileLock` and `InstanceLockPath` in
-`internal/workspace`), passed in, and the library's own lock package replaces them
-later. In step 7 the removal pass waits for that package and the removal verdict, and
-the authority text waits for the authority check.
+Steps 1 to 6 can start on the library's branch as it stands, and take the lock from its
+`internal/instancelock`. In step 7 the removal pass waits for the library's second
+step to finish, and the authority text waits for the authority check.
 
 What only a dispatch uses stays in the command: `--environment`, the koto values,
 keep-alive, remote control, the first-read guard, parents and their authority, and
@@ -973,10 +1009,11 @@ in `Env`, so a repository's own `claude` can't be picked.
 
 **The named niwa** runs in the session's hooks with the person's rights. The program
 names it, and a program that can start sessions can already run anything as that
-person. The session can write the file that holds the path unless the workspace's own hooks
+person. The session can write the link unless the workspace's own hooks
 stop it, as it can the hook files themselves, so keeping it outside the instance is
-tidiness and not a barrier. The path must be absolute and free of quotes and control characters, so it
-can't change the hook's command.
+tidiness and not a barrier. The path must be absolute and free of quotes and control characters. So must
+the workspace's root, which is part of the link's path, or prepare gives
+`request-invalid`: neither can change the hook's command.
 
 **The program's plugin folders** carry hooks and tool servers. They're passed on
 unread, which is the same trust.

@@ -252,7 +252,9 @@ of the environment and the settings document Claude Code prefers.
 
 **R22. Hooks in a prepared instance run the named niwa first** and fall back to
 the one on the PATH when the named one is gone. That holds after a later
-`niwa apply` too. Hooks in every other instance keep today's order.
+`niwa apply` too. A program's folder can move when it's updated, so a later start can
+name the niwa to run from then on, checked as at prepare. A start that names none keeps
+the last one. Hooks in every other instance keep today's order.
 
 **R23. Nothing secret is on the command line.** Settings are passed as the path
 of a file only its owner can read. The arguments hold none of the caller's
@@ -260,7 +262,8 @@ variables, no key niwa makes, and not the task.
 
 **R24. A program's own plugin folders come with niwa's.** A program adds hooks
 and tool servers only through a plugin folder. It can't supply a settings
-document.
+document. A later start can name the folders again, in place of the ones before, and
+one that names none gets the last ones.
 
 **R25. No Claude Code on the caller's PATH is a refusal with its own reason,**
 given by prepare before anything is created, and by compose for a resume.
@@ -274,7 +277,7 @@ program that restarted and kept nothing else.
 **R27. A resume gets what the first launch got, except the task.** No first
 message is sent, and the authority text isn't in the arguments again, because
 niwa's own hook tells a resumed session. The model, profile, plugins, settings, messages and dispatch id
-are those of the first launch, and the caller's variables are the ones passed
+are those of the first launch, unless the program names its own plugin folders again (R24), and the caller's variables are the ones passed
 now.
 
 **R28. The permission mode on a resume is the stricter of the recorded and the
@@ -480,11 +483,16 @@ Composing
   one. The settings document's merged value holds the first and niwa's own. (R21)
 - [ ] In a prepared instance, a hook run with two different niwas in the named
   place and on the PATH runs the named one, runs the other once the named one is
-  removed, and still does both after a `niwa apply`. Hook files in a dispatched
+  removed, and still does both after a `niwa apply`. After the named one's folder is
+  renamed and a resume names the new path, hooks in the instance and in a worktree of
+  it run that one, and no hook file has changed. A resume that names a bad path is
+  refused and changes nothing. Hook files in a dispatched
   instance are unchanged from before this feature. (R22)
 - [ ] The settings file's mode admits only its owner. The arguments
   hold neither the marker, the caller key nor the task. (R23)
-- [ ] A program's plugin folder is in the arguments after niwa's. No field of any
+- [ ] A program's plugin folder is in the arguments after niwa's. A resume that names
+  its new place has that one and not the old, and so does the next resume, which names
+  none. With the folder gone and none named, the resume is refused. No field of any
   call takes a settings document. (R24)
 - [ ] With no Claude Code on the caller's PATH and one on the process's, prepare
   gives the no-Claude-Code reason and creates nothing. (R25)
