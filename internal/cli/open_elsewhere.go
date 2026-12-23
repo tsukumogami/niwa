@@ -80,6 +80,11 @@ func listJobRow(sessionID, shortID string) func(context.Context) ([]claudeSessio
 	}
 }
 
+// refuseBesideJob refuses a worker runsBesideJob found, before any stop.
+func (r *retaskRun) refuseBesideJob() (retaskResult, error) {
+	return r.refuse(retaskOpenElsewhere, "%s. niwa didn't stop the session's background job", openElsewhereReason(r.v.running()))
+}
+
 // refuseOpenElsewhere refuses a worker another program has open. After a stop
 // it says so, so nobody takes the refusal for nothing having happened.
 func (r *retaskRun) refuseOpenElsewhere(rows []claudeSessionRow) (retaskResult, error) {

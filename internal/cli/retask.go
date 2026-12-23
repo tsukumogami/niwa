@@ -1174,7 +1174,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		// stops, while waiting for a later pass costs nothing. A person's
 		// retask stops the job and says so.
 		if (c.Kind == retaskCallerWake || c.Kind == retaskCallerObserve) && runsBesideJob(rows, v.running(), v.ShortID) {
-			return r.refuse(retaskOpenElsewhere, "%s. niwa didn't stop the session's background job", openElsewhereReason(v.running()))
+			return r.refuseBesideJob()
 		}
 		// The wake's stop of a live idle worker: the guard again on the fresh
 		// read, both counts included, then the pass's own last read, and the
@@ -1659,7 +1659,8 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		// With a row of the job's own listed too, the mismatch is only
 		// another program's row listed first.
 		if jobListed(rows, v.running(), v.ShortID) && runsBesideJob(rows, v.running(), v.ShortID) {
-			return fail(retaskOpenElsewhere, "%s. niwa didn't stop the session's background job", openElsewhereReason(v.running()))
+			res, err := r.refuseBesideJob()
+			return snap, res, err
 		}
 		return fail(retaskStateUnknown, "Claude Code lists session %s under a short id other than the mapped %s", v.SessionID, v.ShortID)
 	}
@@ -1869,9 +1870,10 @@ func (r *retaskRun) waitJobSettled() (string, bool) {
 	}
 }
 
-// finalReread is step 7: the worker is still listed and stopped, nothing else
-// is rooted at the instance, and its job state is there. It returns the
-// session ids rooted at the instance just before the wake.
+// finalReread is step 7: no other program has the session open, the worker is
+// still listed and stopped, nothing else is rooted at the instance, and its
+// job state is there. It returns the session ids rooted at the instance just
+// before the wake.
 func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	v := r.v
 	fail := func(state, format string, args ...any) (map[string]bool, retaskResult, error) {

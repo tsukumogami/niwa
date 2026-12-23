@@ -1705,7 +1705,7 @@ Each entry of `reviews`:
 | `outcome` | `discarded` or `kept` |
 | `step` | Only for a kept review: the step that kept it (below) |
 | `answer` | Only for a kept review: `held` when something was found that keeps it, `could-not-check` when a check or a step couldn't finish |
-| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open |
+| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
 | `left` | Only for a kept review: what wasn't removed, of `session`, `instance`, `mapping` and `record` |
 
 The steps run in this order, and a review stops at the first one that keeps

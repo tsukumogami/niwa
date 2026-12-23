@@ -84,7 +84,8 @@ review stays staged and discard exits 1.
 
 A review whose session another program has open is kept with its instance,
 and the reason begins open-elsewhere. Close the session in that program, then
-run discard again.
+run discard again. While the review's own job still runs, the reason can
+instead be that Claude Code lists the session under another id.
 
 A review staged without its session id is discarded once Claude Code lists no
 session in its instance. Until then discard keeps it, since niwa can't prove

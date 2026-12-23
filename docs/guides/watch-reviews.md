@@ -740,7 +740,9 @@ it touches anything and again once the review's own session is gone.
 A review whose session another program has open is kept too, with its
 instance, and the reason begins `open-elsewhere`. Close the session in that
 program, then run discard again. If discard had already stopped the review's
-own job when it saw this, the reason says so.
+own job when it saw this, the reason says so. While the review's own job still
+runs, the reason can instead be that Claude Code lists the session under
+another id; the review is kept either way.
 
 The staged record goes last, so a review keeps its handle until nothing else
 is left of it. When a later step fails, say because the instance can't be
