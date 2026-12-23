@@ -177,9 +177,12 @@ launch admission.
 
 - **R8. An app is recognised where its installer put it.** The calling program
   is an admitted app only when the file it's running from is the one at the
-  admitted path, or meets R9. A copy anywhere else isn't, under any name.
+  admitted path, or in a version folder that meets R9. For an app tsuku
+  installed, R9 applies to the admitted version too. A copy anywhere else isn't
+  recognised, under any name.
   Nothing the caller says about itself, in arguments, environment or the
-  request, makes it admitted. An app updated at the same path stays admitted.
+  request, makes it admitted. An app that tsuku didn't install, updated at the
+  same path, stays admitted.
   One that was open during the update stays recognised on Linux, and on macOS
   when the new file was moved over the old one. On macOS, when the old file was
   deleted first, the system can't say where the app was started from, and the
@@ -187,9 +190,10 @@ launch admission.
 - **R9. Every version tsuku installed.** tsuku gives each version of an app its
   own folder. When a person admits an app that tsuku's records say it
   installed, niwa keeps with the admission what tsuku recorded about that
-  version. Another version counts as the same app if tsuku's records hold it,
-  the calling program runs from the same place inside that version's own
-  folder, and its record matches what niwa kept. These must match: the tool's
+  version. A version, the admitted one included, is recognised only while
+  tsuku's records hold it, the calling program runs from the same place inside
+  that version's own folder, and its record matches what niwa kept. Its number
+  must start with a digit. These must match: the tool's
   name, every install step in order with all its settings, the check tsuku runs
   after installing, the dependencies with their steps, and each download's
   address. Before comparing, niwa puts a fixed word for the version's own
@@ -197,12 +201,16 @@ launch admission.
   out checksums and sizes. Times and tsuku's own name for the recipe's source
   aren't compared. A version still counts after tsuku removes the admitted one.
   If anything differs, the version isn't recognised until a person admits it.
-  If the records can't be read or understood, only the version admitted counts,
-  and the answer says why. An app from another installer that makes a folder
-  for each version is admitted again after an update.
+  If the records can't be read or understood, no version is recognised, and the
+  answer says why. A program inside one of tsuku's version folders that has no
+  complete record can't be admitted, and the answer says to install it again.
+  An app from another installer that makes a folder for each version is
+  admitted again after an update.
 - **R10. An app agents work on must be unchanged.** When the app's file is
-  inside a niwa workspace or a git working tree at the time of a launch or
-  change, its contents must also be exactly the admitted ones. This holds for a
+  inside a niwa workspace or a git working tree, at its admission or at the
+  time of a launch or change, its contents must also be exactly the admitted
+  ones. One that was in such a place when admitted stays under this rule until
+  it's admitted again, wherever the place goes. This holds for a
   version under R9 too, so there each new version must be admitted again, which
   replaces the one before (R7). For an app in such a place, when niwa can't
   tell that the file at the path is the one running, the app isn't recognised,
@@ -305,16 +313,22 @@ launch admission.
 
 - **R27. Agents can't write admissions.** Admissions are kept in the account's
   own home, as the system's user database gives it. niwa's gate refuses an
-  agent session's write to the admissions file, to an admitted program's file,
-  and for an app under R9 to its version folders and to tsuku's records, by the
-  file tools and by the shell writes it can read. An agent can still install
+  agent session's write to the admissions file, to the file of an admitted app
+  whose contents aren't checked, and for such an app under R9 to its version
+  folders and to tsuku's records, by the file tools and by the shell writes it
+  can read. Moving or removing a folder that holds one of these is refused too.
+  No grant or role lifts these refusals, and their message says that only the
+  person can make the change. A script, and an app that was admitted under R10,
+  can be edited: the change ends the recognition. An agent can still install
   and upgrade tools with tsuku, admitted apps included. The admissions file's
   path is on the documented list of places to deny agents.
 - **R28. A doubtful record admits nothing.** When the admissions file has the
   wrong owner or mode, is a symbolic link, has a second hard link, can't be
   parsed or is of a newer version, no admission is used. When one admission
   holds a field this niwa doesn't know, that one isn't used. The answer says
-  which it was.
+  which it was. A person's next admission at a terminal sets a file that can't
+  be used aside and starts a new one, so each program is admitted again. A file
+  of a newer version is left as it is, and the answer says to update niwa.
 - **R29. A changed home isn't followed.** When the caller's `HOME` or
   `XDG_CONFIG_HOME` puts niwa's configuration anywhere other than where it
   would be with `HOME` set to the account's home and `XDG_CONFIG_HOME` unset,
@@ -418,7 +432,8 @@ builds: a test checks that the released program contains none of their code.
       deleted, it's refused with an answer that says to restart it.
 - [ ] An app in a git working tree, and one in a niwa workspace without git,
       are recognised while unchanged, and aren't after their file changes. The
-      list shows the change. With tsuku's folders inside a git working tree,
+      list shows the change. One admitted in a working tree and changed after
+      the tree's git folder is gone isn't recognised either. With tsuku's folders inside a git working tree,
       another version isn't recognised until it's admitted, and then the
       earlier one isn't. An app there whose running file niwa can't match to
       its path is told to restart.
@@ -432,8 +447,12 @@ builds: a test checks that the released program contains none of their code.
       another setting, one with another check or dependency, nor a program
       elsewhere in a recorded version's folder.
 - [ ] With tsuku's records missing, cut short, or of a form niwa doesn't know,
-      the admitted version is recognised, another isn't, and the answer says
+      no version is recognised, the admitted one included, and the answer says
       why. A caller that points tsuku's home elsewhere changes none of this.
+- [ ] The admitted version isn't recognised once tsuku's records no longer hold
+      it, or hold it with a record that differs from the one niwa kept.
+      Admitting a program in a version folder without a complete record is
+      refused.
 - [ ] By hand, before release: a real tsuku upgrade of an admitted app, run by
       an agent session, succeeds, and the new version is recognised with
       nothing from the person.
@@ -527,15 +546,23 @@ builds: a test checks that the released program contains none of their code.
 ### Keeping it safe
 
 - [ ] The gate denies a stand-in session's write to the admissions file, to the
-      log, to an
-      admitted program's file, to a new or existing version folder of an app
-      tsuku installed, and to tsuku's records, by the file tools and by a shell
-      redirect. It allows the tsuku commands that install and upgrade a tool.
+      log, to the file of an app outside every workspace and working tree, to a
+      new or existing version folder of an app tsuku installed, and to tsuku's
+      records, by the file tools and by a shell redirect, and through a
+      symbolic link. It denies moving or removing a folder above them. It does
+      so for a session that holds every grant and role, and the message says
+      that only the person can make the change.
+- [ ] The gate allows a write to an admitted script, to an app admitted in a
+      working tree, to the version folder of another tool whose name starts
+      with the app's, and the tsuku commands that install and upgrade a tool.
 - [ ] The guide's list of places to deny agents holds the admissions file's
       path, and a test fails when it doesn't.
 - [ ] With the admissions file of another owner (through a stand-in),
       group-writable, a symbolic link, given a second hard link, cut short, or
       of a newer version, no program is admitted, and the text says which.
+- [ ] Admitting a program at a terminal while the admissions file can't be
+      parsed sets that file aside, and only the new program is then admitted.
+      With a file of a newer version it's refused, and the file is unchanged.
 - [ ] An admission with an unknown field isn't used, and the others are.
 - [ ] With `HOME` or `XDG_CONFIG_HOME` pointing elsewhere, no admission is
       used.
@@ -598,8 +625,8 @@ builds: a test checks that the released program contains none of their code.
   It takes tsuku's records at their word, so an agent that set out to fake an
   install could put another program in the app's place.
 - The gate runs in a session's hooks. A session started without them can write
-  what the gate would have refused. The check of a script's contents doesn't
-  depend on the gate, and the protection of an app's file does.
+  what the gate would have refused. The checks of contents and of tsuku's
+  records don't depend on the gate, and the protection of an app's file does.
 - A script's contents are checked, and the modules and files it loads aren't.
 - A program that can control the desktop could answer the window. Opening it
   only for callers with no agent above narrows that, and doesn't end it.
