@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -333,5 +334,24 @@ func TestLaunchPermission_AutoAndDontAskReachTheGate(t *testing.T) {
 	recordLaunchMode(t, root, parentDispatchID, "yolo")
 	if got := launchPermission(root, parentDispatchID); got != (authority.LaunchPermission{DispatchedAt: got.DispatchedAt}) {
 		t.Errorf("an unknown mode reads as %+v", got)
+	}
+}
+
+// The deny itself: a release this session doesn't hold asks a person while the launch record
+// holds a prompting mode, and is denied once it holds auto or dontAsk, even
+// though the session now runs in default.
+func TestGateHook_AskIsDeniedAfterAnAutoLaunch(t *testing.T) {
+	gateTestEnv(t)
+	w, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	for mode, want := range map[string]string{
+		"acceptEdits": gate.VerdictAsk,
+		"auto":        gate.VerdictDeny,
+		"dontAsk":     gate.VerdictDeny,
+	} {
+		rec := workspace.LaunchRecord{Agent: "claude", PermissionMode: mode, DispatchID: showDispatchA, SessionID: showSessionA, InstanceName: "ws-1"}
+		if err := workspace.WriteLaunchRecord(w.root, rec); err != nil {
+			t.Fatal(err)
+		}
+		wantVerdict(t, "launched in "+mode, bash(t, inst, showSessionA, "gh release create v1", "default"), want)
 	}
 }
