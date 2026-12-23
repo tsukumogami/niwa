@@ -7,6 +7,8 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +182,27 @@ func TestProjectorMatchesDecoder(t *testing.T) {
 	}
 	for _, l := range fixtureLines(t) {
 		wantSame(t, &p, l)
+	}
+}
+
+// A field added to entry but not to trackedNames would be dropped before the
+// decoder saw it, and read as missing on every line.
+func TestTrackedNamesAreEntrysFields(t *testing.T) {
+	var want, got []string
+	for f := range reflect.TypeFor[entry]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" {
+			name = f.Name
+		}
+		want = append(want, name)
+	}
+	for _, n := range trackedNames {
+		got = append(got, string(n))
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("trackedNames = %q, entry's fields are %q", got, want)
 	}
 }
 

@@ -35,7 +35,8 @@ type projector struct {
 // is decoded in full, so it only has to be under encoding/json's own limit.
 const maxProjectDepth = 64
 
-// trackedNames are entry's member names, compared in any letter case.
+// trackedNames are entry's member names, compared in any letter case. A test
+// holds the two together.
 var trackedNames = [][]byte{
 	[]byte("type"),
 	[]byte("isSidechain"),
