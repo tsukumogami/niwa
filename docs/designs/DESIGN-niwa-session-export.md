@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   Every niwa package sits under internal/, and the four answers a program
   outside niwa wants (sessions and launch records, the removal verdict, a
@@ -46,7 +46,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
@@ -505,8 +505,9 @@ binary's path, so no parameter for it exists.
 
 `LockInstance(instancePath, holderName)` writes the holder line as
 `<name> (pid <N>)`, the form the commands' lines have. A name is refused
-when it is empty, longer than 64 bytes, holds a control character, or begins
-with `niwa`, so a program can't present itself as a niwa command.
+when it is empty, longer than 64 bytes, holds anything but printable ASCII,
+or begins with `niwa` in any letter case, so a program can't present itself
+as a niwa command.
 
 `CallerStanding(workspaceRoot, claim)` returns a struct with a kind (person,
 identified agent, unidentified agent, unknown) and, for an identified agent,
