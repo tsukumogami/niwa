@@ -310,8 +310,7 @@ type markedVetRefusal struct {
 // markedSessions is the unit's mapped Claude sessions the pass's listing
 // holds, none of them running, or the reason the unit keeps: a store or
 // listing that can't be read, a damaged record that may name the unit, or a
-// session running in the instance under a
-// mapped id or any other.
+// session running in the instance under a mapped id or any other.
 func (a *passActor) markedSessions(t passUnit) ([]claudeSessionRow, keepWhy) {
 	owners, why := a.unitOwners(t, "the session store can't be read, so its sessions can't be told")
 	if len(owners) == 0 || why.Reason != "" {

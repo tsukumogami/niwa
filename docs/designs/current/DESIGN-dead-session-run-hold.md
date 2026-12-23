@@ -308,8 +308,9 @@ parsed may name any instance, so for the three commands it withholds the bit
 for every instance in the workspace. `workspace.ReadSessionStore` returns
 those records beside the mappings. While one exists, every command that removes
 an instance, the automatic reap included, also keeps one that no readable record
-names. A `niwa watch` pass removing a finished review goes by its own staged
-record instead. `ListSessionMappings` still skips the records it can't read.
+names. Two don't: `niwa destroy --force` warns and removes it, and a
+`niwa watch` pass removing a finished review goes by its own staged record.
+`ListSessionMappings` still skips the records it can't read.
 
 **What a withheld bit says.** A reading that can't say the sessions ended
 doesn't keep the instance by itself. When the gate then refuses, cleanup and

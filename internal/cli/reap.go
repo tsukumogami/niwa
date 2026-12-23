@@ -188,8 +188,9 @@ other reap holding it.
 
 The same care applies to a dispatch instance with no mapping at all, which reap
 otherwise reclaims on age: it goes through the same checks, so one holding
-work, one marked to be kept (.niwa/dispatch-retain) or one an agent's
-records say a worker is still writing in is left alone.
+work, one a damaged session record may name, one marked to be kept
+(.niwa/dispatch-retain) or one an agent's records say a worker is still
+writing in is left alone.
 
 reap also removes worktrees niwa's WorktreeCreate hook made that are
 unchanged since they were created and whose Claude Code session has ended:

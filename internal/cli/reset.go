@@ -43,8 +43,8 @@ destroy would refuse, with the instance left as it was: a session running in
 the instance, the workspace's [session.before_remove] command exiting
 non-zero for it, uncommitted changes, commits no remote has, stashes and the
 other items the removal rule keeps an instance for, and any check that
-couldn't run. The refusal names each one and the command that forces, when
-forcing would go on.
+couldn't run. The refusal names each one and the command that forces, which
+it leaves out when the session records can't say whose the instance is.
 
 --force skips that check and deletes what the instance holds. It first ends
 each session the check would name as running, as niwa stop does, and deletes
@@ -52,10 +52,10 @@ nothing until they have exited: when one can't be ended, or Claude Code's
 sessions can't be listed to find them, it refuses. It also refuses in a
 session running in the instance, which it would end along with itself.
 
-With or without --force, reset refuses while no session record niwa can read
-names the instance and a damaged one, which can't be read or parsed, may: its
-session can't be told, so it can't be ended. That refusal names the file and
-what to do about it, and no command that forces.
+With or without --force, reset refuses when the session records can't be
+read, or when no record niwa can read names the instance and a damaged one,
+which can't be read or parsed, may: its session can't be told, so it can't be
+ended. For a damaged record the refusal names the file and what to do about it.
 
 With or without --force, reset refuses while a Claude Code process of one of
 the instance's sessions is still running, which can outlast the session's

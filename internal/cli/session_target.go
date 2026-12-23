@@ -90,9 +90,9 @@ type sessionCandidate struct {
 // class that matches: when the argument names different sessions in two
 // classes (one session's name is another's short id, say) it refuses with
 // ambiguous-target, because the verbs that use it act without a person
-// confirming the target. No match refuses with unknown-target, or with
-// state-unknown while a session record can't be read, since that one may be
-// the target's.
+// confirming the target. No match refuses with unknown-target. For cleanup and
+// retire it refuses with state-unknown instead while a session record can't be
+// read, since that one may be the target's.
 //
 // An empty argument, or one that starts with '-', is a usage error, refused
 // before either store is read. A launch store that fails its checks, or a

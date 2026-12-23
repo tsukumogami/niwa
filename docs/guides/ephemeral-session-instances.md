@@ -193,7 +193,7 @@ a damaged record may name it; repair the file, or remove it from <workspace root
 
 | Command | What it does with such an instance |
 |---------|------------------------------------|
-| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and nothing for any other. `--verdict-only` answers `could-not-check` for all of them. |
+| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and for one whose record is damaged while the reap is judging it. It prints nothing for any other. `--verdict-only` answers `could-not-check` for each, or `held` where another check holds it. |
 | `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. So does a target no readable record names: the damaged one may name it. |
 | `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
 | `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |
@@ -1765,10 +1765,12 @@ Bash gets past it.
   the instance, the `[session.before_remove]` command keeping it, uncommitted
   changes, commits no remote has, and any repository or path the check can't
   read. It names each one, says nothing was reset and gives the
-  `niwa reset --force <name>` command, except when a damaged session record may
-  name the instance, which `--force` refuses too. Before niwa shared the check, reset
-  looked for uncommitted changes only, so an instance with unpushed commits
-  and a clean work tree, or one with a session at work in it, was deleted.
+  `niwa reset --force <name>` command. It leaves that command out when the
+  session records can't say whose the instance is, a damaged one that may name
+  it included, since `--force` refuses then too. Before niwa shared the check,
+  reset looked for uncommitted changes only, so an instance with unpushed
+  commits and a clean work tree, or one with a session at work in it, was
+  deleted.
   Released work (`niwa release add`) is let go as destroy lets it go, with a
   removal record written before anything is deleted. Three things differ from
   destroy or from the old check. Reset also refuses while a process of one of

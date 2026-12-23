@@ -995,10 +995,10 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 // the session store read again and a fresh claude agents listing. It keeps
 // the unit when Claude Code now lists one of its mapped Claude sessions, when
 // the store or the listing can't be read, or when a damaged record may name
-// it. It starts no git. A unit
-// with no mapped Claude session asks for no listing. A session mapped after
-// this read is harmless: claudeOwners keeps only mappings at the unit's
-// original path, which is where the unit stays until it is gone.
+// it. It starts no git. A unit with no mapped Claude session asks for no
+// listing. A session mapped after this read is harmless: claudeOwners keeps
+// only mappings at the unit's original path, which is where the unit stays
+// until it is gone.
 func (a *passActor) lastSessionCheck(t passUnit) keepWhy {
 	owners, why := a.unitOwners(t, "the session store can't be read again before the first removal")
 	if len(owners) == 0 || why.Reason != "" {
@@ -1155,10 +1155,10 @@ func (a *passActor) unitOwners(t passUnit, failed string) ([]workspace.SessionMa
 // sessions, read from the session store now, against the pass's one claude
 // agents listing. It returns the reason the unit keeps: a store or listing
 // that can't be read, a damaged record that may name the unit, or a mapped
-// session Claude Code still lists. A
-// session Claude Code lists still exists, stopped or running, and the reap
-// takes an instance only once its session is deleted; it never removes a
-// session itself. A unit with no mapped Claude session asks for no listing.
+// session Claude Code still lists. A session Claude Code lists still exists,
+// stopped or running, and the reap takes an instance only once its session is
+// deleted; it never removes a session itself. A unit with no mapped Claude
+// session asks for no listing.
 func (a *passActor) sessionStep(t passUnit) keepWhy {
 	owners, why := a.unitOwners(t, "the session store can't be read, so whether its sessions still exist is unknown")
 	if len(owners) == 0 || why.Reason != "" {
