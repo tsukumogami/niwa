@@ -105,9 +105,11 @@ The hosted job runs the same tests, with these differences:
   the same commit, before the merge.** They start when the pull request leaves draft. They aren't
   required checks, so GitHub doesn't hold the merge for them: this is a rule people follow.
 - The runners have no koto, so four tests that run here with koto 0.56.0 or later skip there, and
-  `TestReviewClearByCallerKind` uses a fake one.
-  **Whoever settles a timeout on hosted CI runs those here, at the same commit, and says so in the
-  pull request**; nothing enforces it. Each command exits non-zero unless every test it names ran
+  `TestReviewClearByCallerKind` uses a fake one. (`TestKotoStore_SessionViewLetsInstalledKotoStatusRun`
+  also skips there; it runs here only with koto 0.49.0 up to 0.51.0. A few tests for a git older
+  than the runners' skip there too.)
+  **Whoever settles a timeout on hosted CI runs those four here, at the same commit, and says so in
+  the pull request**; nothing enforces it. Each command exits non-zero unless every test it names ran
   and passed. For `go-test-race`:
   `[ "$(go test -count=1 -v -run '^(TestReviewNeedAgainstKoto|TestReviewFollowup_ClearAgainstKoto|TestNeedClientAgainstKoto|TestSharedWaitItemAgainstKoto)$' ./internal/cli/ ./internal/watch/ | tee /dev/stderr | grep -c '^--- PASS: ')" = 4 ]`
   and for `docs-cli-scan`:
@@ -119,5 +121,6 @@ The hosted job runs the same tests, with these differences:
   ran nowhere.
 
 `internal/verificationmap` fails when the parts of the workflow that decide what this job runs
-change, and when a test named above no longer exists. A change to the map alone doesn't start the
-workflow that runs it, so run `go test ./internal/verificationmap/` after editing either file.
+change, and when a test named above as skipping there no longer exists; it can't notice a new skip.
+A change to the map alone doesn't start the workflow that runs it, so run
+`go test ./internal/verificationmap/` after editing either file.

@@ -32,8 +32,9 @@ const (
 )
 
 // The parts of the Tests workflow that decide whether the job runs and what it
-// tests, without their comments. They don't cover a variable an earlier step
-// writes to $GITHUB_ENV, or what `make test-functional` itself runs.
+// tests, without their comments. They don't cover what another step does to the
+// checkout or the environment first, or what `make test-functional` itself
+// runs.
 const (
 	pullRequestText = `  pull_request:
     branches: [main]
@@ -64,6 +65,12 @@ const (
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
+`
+
+	checkoutStep = `      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
 `
 
 	unitStep = `      - name: Test (sentinel HOME)
@@ -189,7 +196,7 @@ func checkHosted(id string, c command, workflow string) error {
 			return changed(id, part.what, part.got, part.want)
 		}
 	}
-	for _, want := range p.steps {
+	for _, want := range append([]string{checkoutStep}, p.steps...) {
 		name, _, _ := strings.Cut(want, "\n")
 		if got := block(strings.SplitAfter(job, "\n"), name+"\n"); got != want {
 			return changed(id, strings.TrimSpace(name), got, want)
@@ -246,8 +253,8 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		{"the command runs one package", "go-test-race", "NonZeroDirect)$' ./...", "NonZeroDirect)$' ./internal/watch", "Test (sentinel HOME)"},
 		{"the command skips another test", "docs-cli-scan", "-skip '^(TestFeatures|", "-skip '^(TestApply|TestFeatures|", "Test (sentinel HOME)"},
 		{"the script can exit before the command", "docs-cli-scan", "          umask 0002", "          if git diff --quiet; then exit 0; fi\n          umask 0002", "Test (sentinel HOME)"},
-		{"the functional step runs part of the suite", "functional", "make test-functional\n", "make test-functional-critical\n", "Functional tests"},
 		{"nothing runs the two tests skipped by name", "go-test-race", "make test-functional\n", "make test-functional-critical\n", "Functional tests"},
+		{"the job checks out another commit", "functional", "persist-credentials: false\n", "persist-credentials: false\n          ref: main\n", "name: Checkout"},
 		{"every step's shell changes", "functional", "\njobs:\n", "\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n", "`defaults`"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -287,13 +294,15 @@ func wantError(t *testing.T, err error, want string) {
 }
 
 // skippedThere are the tests and scenarios that can run locally and skip on
-// the Linux runner. The prose names each one and says what covers it.
+// the Linux runner. The prose names each one and says what covers it. Nothing
+// here notices a new one.
 var skippedThere = map[string][]string{
 	"internal/cli/*_test.go": {
 		"TestReviewNeedAgainstKoto", "TestReviewFollowup_ClearAgainstKoto",
 		"TestListAgentMCPServers_RealCodexWritesNoConfig",
 	},
-	"internal/watch/*_test.go": {"TestNeedClientAgainstKoto", "TestSharedWaitItemAgainstKoto"},
+	"internal/watch/*_test.go": {"TestNeedClientAgainstKoto", "TestSharedWaitItemAgainstKoto",
+		"TestKotoStore_SessionViewLetsInstalledKotoStatusRun"},
 	"test/functional/features/*.feature": {
 		"a dispatched Codex worker keeps its granted posture across a resume",
 		"a reap moves a named file into a kept set on another volume",
