@@ -121,9 +121,9 @@ func TestDurable_ContentBatchAgreesWithEach(t *testing.T) {
 // The slow case: an unmerged branch whose file main changed forty times
 // since. One candidate at a time, its check starts a rev-parse and a
 // merge-tree for each of the forty-one candidates; the batch starts one
-// rev-parse for the whole check and a merge-tree for each mergeChunk of them,
-// and a second name for a tip already asked about starts none, unless both
-// names are asked at once.
+// rev-parse for the whole check and six merge-trees, and a second name for a
+// tip already asked about starts none, unless both names are asked at once.
+// The limits are plain numbers, so a mergeChunk of six or less fails here.
 func TestDurable_ContentCheckStartsFewProcesses(t *testing.T) {
 	f := newDurableFixture(t)
 	gitRun(t, f.repo, "checkout", "-q", "-b", "unmerged")
@@ -139,9 +139,8 @@ func TestDurable_ContentCheckStartsFewProcesses(t *testing.T) {
 	s := f.scan(g.option())
 	requireBranchLoss(t, s, "unmerged", LossLocalOnlyBranch)
 	requireBranchLoss(t, s, "unmerged-copy", LossLocalOnlyBranch)
-	chunks := (41 + mergeChunk - 1) / mergeChunk
-	if g.mergeTree > 2*chunks || g.treeReads > 2 {
-		t.Fatalf("the content check started %d merge-tree and %d tree reads; want at most %d and 2", g.mergeTree, g.treeReads, 2*chunks)
+	if g.mergeTree > 12 || g.treeReads > 2 {
+		t.Fatalf("the content check started %d merge-tree and %d tree reads; want at most 12 and 2", g.mergeTree, g.treeReads)
 	}
 }
 
@@ -220,8 +219,8 @@ func TestRunMergesAgreesWithOneProcess(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("held %d: the results differ from one process's:\ngot:  %+v\nwant: %+v", held, got, want)
 		}
-		if chunks := (len(merges) + mergeChunk - 1) / mergeChunk; g.mergeTree != chunks {
-			t.Errorf("held %d: %d merge-tree processes for %d chunks", held, g.mergeTree, chunks)
+		if g.mergeTree != 6 {
+			t.Errorf("held %d: %d merge-tree processes for %d merges; want 6", held, g.mergeTree, len(merges))
 		}
 		if free := repoScanWorkers - 1 - held; free > 0 && int(peak.Load()) <= 1+held {
 			t.Errorf("held %d: no merge ran in the %d idle slots", held, free)

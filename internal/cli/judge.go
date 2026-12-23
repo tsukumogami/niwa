@@ -26,10 +26,10 @@ import (
 // TestQuestionDestroyAndCleanupAgreeOnTheSameFixtures pins that they agree.
 //
 // The stages run in this order, except in niwa reap --verdict-only
-// (askQuestion): there the walk that finds the linked worktrees runs first,
-// since the rule needs their paths, and stage 5 then runs beside the rest of
-// stages 3 and 4. The items print in the order the answer gathers them, which
-// is not the same:
+// (askQuestion): there the walk that finds the linked worktrees follows stage
+// 2, since the rule needs their paths, and stage 5 then runs beside the rest
+// of stages 3 and 4. The items print in the order the answer gathers them,
+// which is not the same:
 //
 //  1. the running-session listing;
 //  2. the workspace's before_remove command (the gate), asked once, and told
@@ -165,14 +165,15 @@ func readInstanceLock(instancePath string) (held bool, holder string, err error)
 
 // askQuestion runs the question's stages 1 to 5 on one unit of a verdict-only
 // pass and returns the rule's verdict with every item the other stages found
-// added to its checks. A verdict that keeps for any item is a keep. The walk
-// for linked worktrees runs first and gives the rule their paths. Then the
-// scan and the rule run at once: neither uses what the other finds, both only
-// read the instance, and one after the other they don't fit in the time of a
-// large instance on a busy host. What they share, a.env and its caches, has to
-// be safe for both at once. The deadline of the pass's context ends a stage the
-// way it ends the rule: the caller reads ctx's error after, and a unit it cut
-// short is never answered removed.
+// added to its checks. A verdict that keeps for any item is a keep. The
+// preflight, stages 1 and 2, runs first. The walk for linked worktrees follows
+// and gives the rule their paths. Then the scan and the rule run at once:
+// neither uses what the other finds, both only read the instance, and one after
+// the other they don't fit in the time of a large instance on a busy host. What
+// they share, a.env and its caches, has to be safe for both at once. The
+// deadline of the pass's context ends a stage the way it ends the rule: the
+// caller reads ctx's error after, and a unit it cut short is never answered
+// removed.
 func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 	dir := t.InstancePath
 	var preflight []removal.Check
