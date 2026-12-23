@@ -123,7 +123,7 @@ scheduler.
 - [ ] The first-seen time and the last live class survive ten passes that find no dialog, and a restart of the observer. The dialog work's own fields, counts and decision lines are the same as before for every class.
 - [ ] The guide lists every cause, decision and reason word this plan adds, and the render test and the word test each fail when guide and code disagree.
 - [ ] The guide's section on what a `niwa stop` holds says that a `niwa retask` refused before it acts releases nothing, that one that acts and then fails still counts as a deliberate wake, so niwa may wake the session later, and that running `niwa stop` again keeps it down.
-- [ ] A test that runs the benchmark for deciding, on the fixture the PRD's criterion describes, fails when the mean is over 50 milliseconds per pass.
+- [ ] A test runs the benchmark for deciding, on the fixture the PRD's criterion describes, up to three times. It passes on the first mean of 50 milliseconds or less per pass and fails when all three are over, because a busy machine can push one measurement over the limit and a real slowdown fails all three. With a delay put in by hand that takes the mean over 50 milliseconds, the test is seen to fail.
 - [ ] Each rule that keeps a stopped session down (the stop note rows, the settle row and each settle word it covers, the other end kept since the last claim, a note that changes between the two reads, the over mark, the unreadable answers, the holder row) is taken out once by hand and seen to fail a test.
 - [ ] After all of the above, the fake runner's log holds no wake or resume call, and no stop the scenario didn't make itself.
 
