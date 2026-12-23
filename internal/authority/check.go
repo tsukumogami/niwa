@@ -275,7 +275,7 @@ type CheckDoc struct {
 	Parent     *CheckParent    `json:"parent,omitempty"`
 	Grant      []checkGrantDoc `json:"grant"`
 	// PassOn is a bound session's live passable set (SetPassOn): what it
-	// may pass on to the sessions it dispatches without holding it. It is
+	// may pass on to the sessions it dispatches, held or not. It is
 	// written only when the record carries a pass_on member or the set is
 	// not empty, so a session with no right reads as before.
 	PassOn      *[]string `json:"pass_on,omitempty"`
@@ -743,7 +743,7 @@ func sinceLineText(since string, atOrBefore bool) string {
 }
 
 // SetPassOn records a bound answer's live passable set: the authorities the
-// session may pass on to the sessions it dispatches without holding them, as
+// session may pass on to the sessions it dispatches, held or not, as
 // the resolver reads them from the workspace-root copy, never the record's
 // stored pass_on member. The set is written as pass_on when the record
 // carries a pass_on member or the set is not empty, and each point whose

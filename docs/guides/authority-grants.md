@@ -698,9 +698,10 @@ only while the level above does. The one-hop limit is on the right, not on
 the authority. A worker given the authority
 in place by its carrier holds it the same way.
 
-The carrier holds nothing it passes on. Its own `niwa authority check`
-answers a point covered by a passed authority with decider `person`, as for
-any authority a session doesn't hold, so a carrier of `merge-pr` can't merge.
+The right alone gives the carrier nothing to use. Its own `niwa authority
+check` answers a point covered by an authority it only passes on with decider
+`person`, as for any authority a session doesn't hold, so a carrier of
+`merge-pr` that doesn't hold it too can't merge.
 
 The right is read only from the workspace-root copy of the carrier's record,
 under `.niwa-lineage-authority/`, the copy the change command reads and the

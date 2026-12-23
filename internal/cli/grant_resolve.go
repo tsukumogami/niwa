@@ -205,7 +205,7 @@ func (r grantResolver) held(id string, seen map[string]bool) (*authority.Dispatc
 		// No root copy: a dispatch an older niwa made. While its instance
 		// exists its record there is within its session's reach, so it
 		// holds nothing; once the instance is gone it is passed over to its
-		// own dispatchers, and what they pass on without holding never
+		// own dispatchers, and what they may pass on never
 		// reaches past it, so it is no longer passable.
 		if _, lerr := os.Lstat(filepath.Join(r.root, entry.Instance)); !errors.Is(lerr, fs.ErrNotExist) {
 			return nil, false
@@ -321,7 +321,8 @@ func (r grantResolver) levelOf(id string) authority.Level {
 // allows it: its live grant, read the way the never-wider check reads a
 // dispatcher's, what it may pass on to target, and its recorded level. What
 // it passes on counts only when target's root-copy parent link and lineage
-// entry both name it (parentLinkNames), as on the lineage walk. A dispatch whose grant can't be read holds none, at strict.
+// entry both name it (parentLinkNames), as on the lineage walk. A dispatch
+// whose grant can't be read holds none, at strict.
 func (r grantResolver) changerShare(sessionID, dispatchID string, target authority.Record) authority.ShareBound {
 	who := fmt.Sprintf("the changing session %s (dispatch %s)", sessionID, dispatchID)
 	cap, ok := r.childShare(dispatchID, map[string]bool{})
