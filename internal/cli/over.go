@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -103,7 +103,7 @@ func newOverSeam(workspaceRoot string, cfg config.SessionOverConfig, ledger remo
 		cfg:           cfg,
 		ledger:        ledger,
 		branches:      env.ReadBranches,
-		version:       buildinfo.Version(),
+		version:       enginebase.Version(),
 	}
 }
 
