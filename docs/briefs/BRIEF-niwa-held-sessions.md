@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A person can stop a niwa session and carry on with it in another program that
   hosts Claude Code. niwa doesn't notice. It keeps treating the session as
@@ -22,7 +22,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 The brief stops at the problem, the outcome and the boundary. What niwa reads
 to see that another program has a session, the word it prints for it, and what
