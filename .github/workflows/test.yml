@@ -8,6 +8,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'install.sh'
       - 'test/functional/**'
       - '.github/workflows/test.yml'
       - '.github/actions/ci-download/**'
@@ -28,7 +29,6 @@ on:
     paths:
       - '**'
       - '!.github/**'
-      - '!install.sh'
       - '!scripts/**'
       - '!.goreleaser.yaml'
       - '!test/live/**'
