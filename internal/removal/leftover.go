@@ -42,8 +42,8 @@ import (
 //
 // Anything else is lost work and keeps, and so does a case the logs leave in
 // doubt. What gets past the rules: an amend that dropped a file, something
-// written in one commit and taken out in a later one that also does something
-// else, when the end result is held, a commit changed while a rebase conflict
+// written in one commit and taken out in a later one that isn't its plain
+// revert, when the end result is held, a commit changed while a rebase conflict
 // was resolved or settled by a rebase's own options, a stash that was dropped,
 // a commit made with git commit-tree that was only checked out or reset onto,
 // and a commit whose only log went with git worktree remove.
@@ -125,6 +125,9 @@ type leftoverJudge struct {
 	// tree (readPast).
 	past      map[string]pastCommit
 	treeCount map[string]int
+	// change is the fingerprint of each leftover's own change and undo that
+	// of the change that takes it back, both read once (readChanges).
+	change, undo map[string]string
 }
 
 type pastCommit struct {
@@ -603,7 +606,9 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 			own[id] = true
 		}
 		if slices.ContainsFunc(same, func(id string) bool { return !own[id] }) {
-			j.lineGoes(c, goSameFiles)
+			if err := j.lineGoes(ctx, c, goSameFiles); err != nil {
+				return err
+			}
 		}
 	}
 	j.followAmends()
@@ -615,8 +620,7 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 	if err != nil {
 		return err
 	}
-	mine, err := j.patches(ctx, j.left)
-	if err != nil {
+	if err := j.readChanges(ctx); err != nil {
 		return err
 	}
 	heldPatch := map[string]bool{}
@@ -624,7 +628,7 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 		heldPatch[p] = true
 	}
 	for _, c := range j.left {
-		if p := mine[c]; p != "" && heldPatch[p] {
+		if p := j.change[c]; p != "" && heldPatch[p] {
 			j.goes(c, goSameChange)
 		}
 	}
@@ -642,7 +646,9 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 			return err
 		}
 		if wholes[c] != "" && heldPatch[wholes[c]] {
-			j.lineGoes(c, goWholeOne)
+			if err := j.lineGoes(ctx, c, goWholeOne); err != nil {
+				return err
+			}
 		}
 	}
 	j.followAmends()
@@ -689,7 +695,9 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 	}
 	for _, c := range j.left {
 		if j.why[c] == "" && wholes[c] != "" && heldWhole[wholes[c]] {
-			j.lineGoes(c, goWholeLine)
+			if err := j.lineGoes(ctx, c, goWholeLine); err != nil {
+				return err
+			}
 		}
 	}
 	j.followAmends()
@@ -719,11 +727,19 @@ func (j *leftoverJudge) goes(c, reason string) {
 // lineGoes lets c go with the leftovers in its history: the whole line's
 // result is what is held. A commit with exactly the files of an earlier one
 // undid all that lies between, as a revert does, or a merge that took nothing
-// from one side. What was undone isn't in the result, so it stays to be judged
-// on its own, but for the commits that themselves only put earlier files back.
-// What a later commit took out while it did something else goes unnoticed, as
-// it would in a squash merge.
-func (j *leftoverJudge) lineGoes(c, reason string) {
+// from one side, and a revert with other work before it undid the one commit.
+// What was undone isn't in the result, so it stays to be judged on its own, but
+// for the commits that themselves only put earlier files back. What a later
+// commit took out while it did something else goes unnoticed, as it would in a
+// squash merge.
+func (j *leftoverJudge) lineGoes(ctx context.Context, c, reason string) error {
+	line := j.line(c)
+	if len(line) > 1 {
+		if err := j.readChanges(ctx); err != nil {
+			return err
+		}
+	}
+	undone := j.undone(line)
 	seen, trees := map[string]bool{}, map[string]bool{}
 	todo := []string{c}
 	for len(todo) > 0 {
@@ -737,18 +753,77 @@ func (j *leftoverJudge) lineGoes(c, reason string) {
 		if !j.isMy[id] {
 			continue
 		}
-		j.goes(id, reason)
+		if !undone[id] {
+			j.goes(id, reason)
+		}
 		if back := j.sameFilesBefore(id); back != "" {
 			todo = append(todo, back)
 		} else {
 			todo = append(todo, j.facts[id].parents...)
 		}
 	}
-	for _, id := range j.line(c) {
+	for _, id := range line {
 		if !seen[id] && trees[j.facts[id].tree] {
 			j.goes(id, reason)
 		}
 	}
+	return nil
+}
+
+// undone are the commits of line that a later one of it takes back whole and
+// none after that makes again. One that itself takes back an earlier commit
+// isn't among them: it has only what was there before.
+func (j *leftoverJudge) undone(line []string) map[string]bool {
+	in := map[string]bool{}
+	for _, id := range line {
+		in[id] = true
+	}
+	out := map[string]bool{}
+	// Newest first: later says for a change whether the newest commit seen
+	// that has to do with it makes it (true) or takes it back.
+	later := map[string]bool{}
+	var order []string
+	for _, id := range j.left {
+		if in[id] && j.change[id] != "" {
+			order = append(order, id)
+		}
+	}
+	for _, id := range order {
+		made, seen := later[j.change[id]]
+		if seen && !made {
+			out[id] = true
+		}
+		if !seen {
+			later[j.change[id]] = true
+		}
+		if _, seen := later[j.undo[id]]; !seen {
+			later[j.undo[id]] = false
+		}
+	}
+	earlier := map[string]bool{}
+	for _, id := range slices.Backward(order) {
+		if earlier[j.undo[id]] {
+			delete(out, id)
+		}
+		earlier[j.change[id]] = true
+	}
+	return out
+}
+
+// readChanges reads change and undo for every leftover, once.
+func (j *leftoverJudge) readChanges(ctx context.Context) (err error) {
+	if j.change != nil {
+		return nil
+	}
+	change, err := j.patches(ctx, j.left)
+	if err != nil {
+		return err
+	}
+	if j.undo, err = j.patches(ctx, j.left, "-R"); err != nil {
+		return err
+	}
+	j.change = change
+	return nil
 }
 
 // sameFilesBefore is the nearest commit in c's history with exactly c's
@@ -883,7 +958,9 @@ func (j *leftoverJudge) heldRemotely(ctx context.Context, refs []ref, held map[s
 	}
 	for _, c := range j.lost() {
 		if held[c] {
-			j.lineGoes(c, goRemote)
+			if err := j.lineGoes(ctx, c, goRemote); err != nil {
+				return err
+			}
 		}
 	}
 	j.followAmends()
@@ -1198,17 +1275,19 @@ func (j *leftoverJudge) read(ctx context.Context, commits []string) (map[string]
 }
 
 // diffFlags make a diff depend on nothing the repository's configuration
-// says: no program runs, and a changed submodule is shown.
-var diffFlags = []string{"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+// says: no program runs, and a changed submodule is shown. Without the a/ and
+// b/ before a name, a change and the reverse of its revert read the same.
+var diffFlags = []string{"--no-prefix", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
 	"--full-index", "--ignore-submodules=none", "--submodule=short"}
 
 // patches is the fingerprint of each commit's own change. A merge has none,
 // and neither has a commit that changes nothing.
-func (j *leftoverJudge) patches(ctx context.Context, commits []string) (map[string]string, error) {
+func (j *leftoverJudge) patches(ctx context.Context, commits []string, extra ...string) (map[string]string, error) {
 	if len(commits) == 0 {
 		return map[string]string{}, nil
 	}
 	args := append([]string{"log", "--no-walk=unsorted", "--stdin", "--no-merges", "-p", "--format=commit %H"}, diffFlags...)
+	args = append(args, extra...)
 	return j.prints(ctx, strings.Join(commits, "\n")+"\n", args...)
 }
 

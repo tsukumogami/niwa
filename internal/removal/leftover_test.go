@@ -114,6 +114,7 @@ put README both; git rebase --continue >/dev/null 2>&1; save`},
 put README both; git rebase --continue >/dev/null 2>&1; git push -q origin HEAD:refs/heads/topic; git checkout -q main`},
 		{name: "a merge with nothing added, rebased with its merges", script: mergedByHand("")},
 		{name: "a revert that was itself reverted, squashed", script: `put a.txt a; git commit -qm one; git revert --no-edit HEAD >/dev/null; git revert --no-edit HEAD >/dev/null; put b.txt b; git commit -qm two; git reset -q --soft main; git commit -qm both; save`},
+		{name: "a revert reverted after other work, squashed", script: `put a.txt a; git commit -qm one; put b.txt b; git commit -qm b; git revert --no-edit HEAD~1 >/dev/null; put c.txt c; git commit -qm c; git revert --no-edit HEAD~1 >/dev/null; git reset -q --soft main; git commit -qm all; save`},
 		{name: "the default branch merged in before a squash merge", script: `two; advance m.txt; git merge -q --no-edit main; put c.txt c; git commit -qm three; squash; drop`},
 
 		// Work nothing carries on.
@@ -145,6 +146,9 @@ git checkout -q main; put m.txt m; git commit -qm m; git push -q origin main; gi
 		{name: "tried, reverted and reset on a pushed branch", script: pushed + `put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git reset -q --hard origin/topic`, lost: []string{"mine"}},
 		{name: "tried and reverted on two pushed commits", script: pushed + `put q.txt q; git commit -qm q; save; put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git reset -q --hard origin/topic`, lost: []string{"mine"}},
 		{name: "tried and reverted, then squashed with more", script: `put p.txt p; git commit -qm p; put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; put b.txt b; git commit -qm b; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "reverted after other work, then squashed", script: `put a.txt a; git commit -qm mine; put b.txt b; git commit -qm b; git revert --no-edit HEAD~1 >/dev/null; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "reverted twice over, then squashed", script: `put a.txt a; git commit -qm mine; put b.txt b; git commit -qm b; git revert --no-edit HEAD~1 >/dev/null; put c.txt c; git commit -qm c; git revert --no-edit HEAD~1 >/dev/null; put d.txt d; git commit -qm d
+git revert --no-edit HEAD~1 >/dev/null; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
 		{name: "a branch merged with our side kept", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; git reset -q --hard origin/topic; git branch -q -D s`, lost: []string{"mine"}},
 		{name: "a branch merged with our side kept, message amended", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; git commit -q --amend -m again; git reset -q --hard origin/topic; git branch -q -D s`, lost: []string{"mine"}},
 		{name: "a branch merged with our side kept, then more", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; put c.txt c; git commit -qm c; c=$(git rev-parse HEAD)

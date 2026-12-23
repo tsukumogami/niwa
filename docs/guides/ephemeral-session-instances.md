@@ -643,8 +643,9 @@ Some lost work gets past this check:
 - An amend that drops a file or a change. niwa trusts an amend, so what the
   new commit left out goes with the old one.
 - Something written in one commit and taken out in a later one of the same
-  line that also changes something else, when the line's end result is held. The
-  same goes for a merge that takes only part of a side.
+  line that isn't its plain revert, when the line's end result is held: an edit,
+  or a revert that had conflicts. The same goes for a merge that takes only part
+  of a side.
 - A stash that was dropped. Only the stashes still listed are looked at.
 - A change dropped or altered while resolving a conflict in a rebase, or by a
   rebase option that settles conflicts, such as `-X ours`. The rebased commit
