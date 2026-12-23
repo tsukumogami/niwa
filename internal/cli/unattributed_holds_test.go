@@ -11,7 +11,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -270,8 +269,8 @@ func TestObserverLeavesASessionWithAnUnattributedTurn(t *testing.T) {
 		setConfigDir(t, set)
 		if set {
 			// The job entry under the jobs root the variable gives.
-			spec, _ := enginebase.DispatchLaunchSpec(agent.AgentClaude)
-			sessionsJob(t, removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv), modeTestSession, `{"state":"idle","options":{"settings":"x"}}`)
+			spec, _ := dispatchLaunchSpec(agent.AgentClaude)
+			sessionsJob(t, recordStoreRoot(spec.Records, userHomeDir(), os.Getenv), modeTestSession, `{"state":"idle","options":{"settings":"x"}}`)
 		}
 		turn := f.resumedTranscript(t)
 

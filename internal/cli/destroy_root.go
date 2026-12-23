@@ -16,7 +16,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -194,7 +193,7 @@ func errText(err error) string {
 // record to say what niwa wrote. It has no job directory to judge: destroy
 // removes only the sessions mapped to a listed instance.
 func handVerdictUnlisted(ctx context.Context, env *removal.Env, workspaceRoot, name, dir string, judged []string) removal.Verdict {
-	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
 	policy := removalPolicy(cfg, env)
 	policy.ConfigError = cfgErr
 	policy.Now = time.Now()

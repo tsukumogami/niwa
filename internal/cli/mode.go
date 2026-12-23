@@ -14,7 +14,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -294,7 +293,7 @@ func modePersonAsked(m *workspace.ModeFact, launch *workspace.LaunchRecord) bool
 // leaving the state file as it was. A person's change arrives via outside. An
 // agent's change to its own session (own) arrives via in-session-turn when
 // the turn the call runs in is a person's and no ledger entry claims it.
-func recordMode(ctx context.Context, out io.Writer, jsonOut bool, root string, c sessionlist.Candidate, target, value string, by attribution.Attribution, own bool) error {
+func recordMode(ctx context.Context, out io.Writer, jsonOut bool, root string, c sessionCandidate, target, value string, by attribution.Attribution, own bool) error {
 	// fallback is the launch record's mode, kept for the one case the
 	// returned state can't describe: a no-change switch on a session with no
 	// recorded mode, where UpdateSessionState writes nothing and returns a
@@ -306,13 +305,13 @@ func recordMode(ctx context.Context, out io.Writer, jsonOut bool, root string, c
 		setBy, via = workspace.ModeSetByAgent, ""
 	}
 	st, err := workspace.UpdateSessionState(ctx, root, c.SessionID, "niwa mode set", func(st *workspace.SessionState) error {
-		current := sessionlist.LaunchModeFact(c.Launch).Value
+		current := launchModeFact(c.Launch).Value
 		if st.Mode != nil {
 			current = st.Mode.Value
 		}
 		if current == value {
 			if st.Mode == nil {
-				fallback = sessionlist.LaunchModeFact(c.Launch)
+				fallback = launchModeFact(c.Launch)
 			}
 			return workspace.ErrSessionStateNoChange
 		}
@@ -347,11 +346,11 @@ func recordMode(ctx context.Context, out io.Writer, jsonOut bool, root string, c
 	}
 	fact := fallback
 	if st.Mode != nil {
-		fact = sessionlist.StateModeFact(st.Mode)
+		fact = stateModeFact(st.Mode)
 	}
 	refreshActivityCheckpoint(ctx, c, os.Stderr)
 
-	session := sessionlist.Identity(c)
+	session := sessionIdentity(c)
 	if jsonOut {
 		return clidoc.Encode(out, modeDoc{
 			Schema:      clidoc.KindMode,

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
@@ -96,14 +95,14 @@ func TestWakeLaunchVarsWithoutAPath(t *testing.T) {
 // TestWakeWatcherOnPathFollowsHome: the path every launch is given is the
 // switch marker under the home niwa resolves, and none without a home.
 func TestWakeWatcherOnPathFollowsHome(t *testing.T) {
-	prev := enginebase.HomeDir
-	t.Cleanup(func() { enginebase.HomeDir = prev })
+	prev := userHomeDir
+	t.Cleanup(func() { userHomeDir = prev })
 
-	enginebase.HomeDir = func() string { return "/home/dev" }
+	userHomeDir = func() string { return "/home/dev" }
 	if got := wakeWatcherOnPath(); got != "/home/dev/.niwa/wake/on" {
 		t.Errorf("wakeWatcherOnPath() = %q", got)
 	}
-	enginebase.HomeDir = func() string { return "" }
+	userHomeDir = func() string { return "" }
 	if got := wakeWatcherOnPath(); got != "" {
 		t.Errorf("wakeWatcherOnPath() with no home = %q, want empty", got)
 	}
@@ -113,9 +112,9 @@ func TestWakeWatcherOnPathFollowsHome(t *testing.T) {
 // variables, with the switch under the reviewer's home.
 func TestWakeLaunchVarsWatchReview(t *testing.T) {
 	home := canonicalTempDir(t)
-	prev := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prev })
+	prev := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prev })
 	t.Setenv(config.KotoWakeWatcherEnv, "other")
 
 	proc, env := shapeLaunchEnv(os.Environ(), watchLaunchEnv(canonicalTempDir(t), "abababab-abab-4bab-abab-abababababab"))
@@ -132,9 +131,9 @@ func TestWakeLaunchVarsWatchReview(t *testing.T) {
 // record written before the variables existed gets the current host's.
 func TestWakeLaunchVarsResumeEnv(t *testing.T) {
 	home := canonicalTempDir(t)
-	prev := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prev })
+	prev := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prev })
 	base := []string{"HOME=" + home, config.KotoWakeWatcherEnv + "=other"}
 	current := filepath.Join(home, ".niwa", "wake", "on")
 

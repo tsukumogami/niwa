@@ -11,9 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -55,7 +53,7 @@ func worktreeVerdict(w io.Writer, instanceRoot string, st worktree.SessionLifecy
 	if !ok {
 		return keep("the instance's workspace root can't be found")
 	}
-	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(root)
+	cfg, cfgErr := loadWorkspaceConfig(root)
 	var settingsErr *config.RemovalSettingsError
 	if errors.As(cfgErr, &settingsErr) {
 		return keep("the workspace's removal settings are invalid")
@@ -64,7 +62,7 @@ func worktreeVerdict(w io.Writer, instanceRoot string, st worktree.SessionLifecy
 		return keep("the workspace configuration can't be read: " + cfgErr.Error())
 	}
 
-	env := newRemovalEnv(root, enginebase.HomeDir(), os.Getenv("PATH"))
+	env := newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
 	policy := removalPolicy(cfg, env)
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()

@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -15,7 +14,7 @@ import (
 // jobStateRead is one read of a session's job state: what
 // readJobStateChecked returned for it.
 type jobStateRead struct {
-	State sessionlist.JobState
+	State jobState
 	Err   error
 }
 

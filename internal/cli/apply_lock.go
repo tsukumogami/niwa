@@ -7,7 +7,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -36,7 +35,7 @@ func takeApplyLock(ctx context.Context, root string, errOut io.Writer) (func(), 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	if home == "" {
 		fmt.Fprintln(errOut, "warning: the home directory can't be resolved, so the apply lock wasn't taken")
 		return noop, nil

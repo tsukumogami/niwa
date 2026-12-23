@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,13 +12,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -175,10 +173,10 @@ func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.
 	}
 	var stopped []string
 	for _, m := range mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)] {
-		switch v, reason := sessionlist.State(m.Agent, m.SessionID, jobsDir, t.InstancePath, at, idleGraceWarning); v {
-		case sessionlist.IsGone:
+		switch v, reason := sessionState(m.Agent, m.SessionID, jobsDir, t.InstancePath, at); v {
+		case sessionIsGone:
 			continue
-		case sessionlist.IsUnreadable:
+		case sessionIsUnreadable:
 			return removal.LivenessUnreadable, reason
 		}
 		if !observedAgentMapping(m.Agent) {
@@ -196,7 +194,7 @@ func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.
 	if removal.InstanceHasJobBesides(jobsDir, t.InstancePath, stopped) {
 		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if reason, recorded := removal.InstanceHasRecordedSessionBesides(enginebase.HomeDir(), os.Getenv, sessionlist.ReapIdleGrace(idleGraceWarning), t.InstancePath, at, stopped); recorded {
+	if reason, recorded := removal.InstanceHasRecordedSessionBesides(userHomeDir(), os.Getenv, reapIdleGrace(), t.InstancePath, at, stopped); recorded {
 		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessStopped, "its session is stopped"
@@ -227,14 +225,14 @@ func markLooksValid(ledger removal.LedgerStore, instancePath string, now time.Ti
 // session activity after it (the sessions' facts, or else the job state and
 // transcript times) and by a basis branch that moved or is gone.
 func (a *passActor) readUnitMark(t passUnit, sessions []removal.SessionFacts) removal.MarkState {
-	activity := lastActivity(sessions, stoppedActivity(a.jobsDir, enginebase.HomeDir(), t.InstancePath, t.SessionID))
+	activity := lastActivity(sessions, stoppedActivity(a.jobsDir, userHomeDir(), t.InstancePath, t.SessionID))
 	void := &removal.VoidInput{
 		LastActivity: activity,
 		Branches: func() ([]removal.BasisBranch, error) {
 			return a.env.ReadBranches(a.ctx, t.InstancePath)
 		},
 	}
-	return removal.ReadMark(removal.NewLedgerStore(enginebase.HomeDir(), a.root), t.InstancePath, time.Now(), void)
+	return removal.ReadMark(removal.NewLedgerStore(userHomeDir(), a.root), t.InstancePath, time.Now(), void)
 }
 
 // unitLaunchRecord looks up the launch record of the unit at instancePath in
@@ -414,7 +412,7 @@ func (a *passActor) removeMarkedSessions(chosen []claudeSessionRow) (int, *remov
 func (a *passActor) recordDisagreement(instancePath string, d removal.Disagreement) *removal.Disagreement {
 	d.At = time.Now().UTC()
 	if _, err := os.Lstat(instancePath); err == nil {
-		_ = removal.RecordMarkDisagreement(removal.NewLedgerStore(enginebase.HomeDir(), a.root), instancePath, d.Step, d.Message, d.At)
+		_ = removal.RecordMarkDisagreement(removal.NewLedgerStore(userHomeDir(), a.root), instancePath, d.Step, d.Message, d.At)
 	}
 	return &d
 }
@@ -456,7 +454,7 @@ type retireResult struct {
 // one reapOneUnit and niwa retire check liveness against. A test points it
 // at its own directory.
 var oneUnitJobsRoot = func() (string, error) {
-	return removal.ResolveJobsRoot(os.LookupEnv, enginebase.HomeDir())
+	return removal.ResolveJobsRoot(os.LookupEnv, userHomeDir())
 }
 
 // reapOneUnit takes one instance through the pass's acting path outside an
@@ -470,7 +468,7 @@ var oneUnitJobsRoot = func() (string, error) {
 // lock already and it isn't taken again.
 func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, lockHeld bool) (retireResult, error) {
 	var res retireResult
-	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
 	var settingsErr *config.RemovalSettingsError
 	if errors.As(cfgErr, &settingsErr) {
 		return res, fmt.Errorf("the workspace's removal settings are invalid: %s", removal.ScrubEvidence(cfgErr.Error(), 400))

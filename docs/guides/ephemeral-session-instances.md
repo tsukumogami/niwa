@@ -3773,8 +3773,8 @@ root, and the root config installs again.
 - The mapping store lives in `internal/workspace/session_map.go`. `session_id`
   is validated against the UUID pattern on every path construction; don't relax
   that check — it guards path traversal from untrusted hook input.
-- The job-state read (`internal/jobstate/state.go`) is shared by three
-  consumers (`internal/cli/job_state.go`): the SessionStart guard keys on
+- The job-state read is shared by three consumers
+  (`internal/cli/job_state.go`): the SessionStart guard keys on
   `template == "bg"`; the reaper's mapping-keyed liveness rule (`sessionLive`)
   keys on the job entry being present (live) vs gone (deleted); and the reaper's
   mapping-independent guard (`instanceHasLiveJob`) keys on any present job's
@@ -3789,7 +3789,7 @@ root, and the root config installs again.
   SessionStart hook use, still reads a missing entry, one that won't decode and one that
   names another session alike as not live, and `instanceHasLiveJob` skips an
   entry that won't decode, so it spares nothing on that entry's account; the
-  removal rule's own checks still run after it. `JobEntryGone`, the worktree sweep's read, does fail toward
+  removal rule's own checks still run after it. `jobEntryGone`, the worktree sweep's read, does fail toward
   keeping: an unset or unreadable jobs directory, or an entry that won't
   decode, is never gone.
 - `niwa reap` doesn't remove through `niwa destroy --force`: each unit goes

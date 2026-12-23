@@ -16,7 +16,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -252,7 +251,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 
 	// A record already there that doesn't count confirmed nothing, so its
 	// paths aren't carried over.
-	ledger := removal.NewLedgerStore(enginebase.HomeDir(), root)
+	ledger := removal.NewLedgerStore(userHomeDir(), root)
 	now := time.Now()
 	var next removal.DiscardRecord
 	if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
@@ -322,7 +321,7 @@ unchanged tracked files, is deleted with the instance.
 // sets it on its policy.
 func discardPolicy(workspaceRoot string, cfg *config.WorkspaceConfig) *removal.DiscardPolicy {
 	return &removal.DiscardPolicy{
-		Ledger: removal.NewLedgerStore(enginebase.HomeDir(), workspaceRoot),
+		Ledger: removal.NewLedgerStore(userHomeDir(), workspaceRoot),
 		PatchHeld: func(u removal.Unit, patch removal.DiscardPatch) bool {
 			created, err := removal.InstanceCreated(u.InstancePath)
 			if err != nil {

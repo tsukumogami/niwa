@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -52,13 +51,13 @@ func newHelperFixture(t *testing.T) helperFixture {
 		t.Fatal(err)
 	}
 
-	prevHome, prevWd, prevParent := enginebase.HomeDir, helperGetwd, helperParentPID
-	enginebase.HomeDir = func() string { return f.home }
+	prevHome, prevWd, prevParent := userHomeDir, helperGetwd, helperParentPID
+	userHomeDir = func() string { return f.home }
 	helperGetwd = func() (string, error) { return filepath.Join(f.inst, "tools"), nil }
 	// The test process is the caller: the processes it starts are its
 	// children, as a program's are when it runs niwa helper.
 	helperParentPID = os.Getpid
-	t.Cleanup(func() { enginebase.HomeDir, helperGetwd, helperParentPID = prevHome, prevWd, prevParent })
+	t.Cleanup(func() { userHomeDir, helperGetwd, helperParentPID = prevHome, prevWd, prevParent })
 
 	f.fake = &fakeClaudeSessions{}
 	installFakeClaudeSessions(t, f.fake)

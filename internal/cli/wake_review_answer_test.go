@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/observe"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -326,7 +325,7 @@ func TestWakeReviewMismatchNeverGetsThrough(t *testing.T) {
 			if n := staged.AnswerNote; n == nil || n.Cause != watch.AnswerCauseMismatch || n.WaitID != a.wid || n.Need != a.ids[0] {
 				t.Fatalf("answer note = %+v", staged.AnswerNote)
 			}
-			if text := sessionlist.ReviewAnswerNoteText(staged); !strings.Contains(text, "niwa retask -- watch_acme_widget_7 <text>") || strings.Contains(text, "post") {
+			if text := reviewAnswerNoteText(staged); !strings.Contains(text, "niwa retask -- watch_acme_widget_7 <text>") || strings.Contains(text, "post") {
 				t.Fatalf("sessions note = %q", text)
 			}
 			sent := alerts.sent()
@@ -379,7 +378,7 @@ func TestWakeReviewOwnWordsAlone(t *testing.T) {
 		!strings.Contains(sent[0].Body, "niwa retask -- watch_acme_widget_7 <text>") {
 		t.Fatalf("alerts = %+v", sent)
 	}
-	if text := sessionlist.ReviewAnswerNoteText(a.loadRecord(t)); !strings.Contains(text, "own words") {
+	if text := reviewAnswerNoteText(a.loadRecord(t)); !strings.Contains(text, "own words") {
 		t.Fatalf("sessions note = %q", text)
 	}
 	a.pass(t)
@@ -398,7 +397,7 @@ func TestWakeReviewOwnWordsAlone(t *testing.T) {
 	if staged.AnswerNote != nil || staged.NeedNote != nil || a.k.wait != nil {
 		t.Fatalf("after the follow-up: answer note %+v, need note %+v, koto wait %v", staged.AnswerNote, staged.NeedNote, a.k.wait)
 	}
-	if text := sessionlist.ReviewAnswerNoteText(staged); text != "" {
+	if text := reviewAnswerNoteText(staged); text != "" {
 		t.Fatalf("sessions still says %q", text)
 	}
 	a.writeNoWait(t)

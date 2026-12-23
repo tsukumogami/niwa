@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -101,9 +100,9 @@ func TestCleanupRefusalEndsWithTheDiscardLineASessionAboveOrAPersonRuns(t *testi
 // the instance in place and writes no removal record.
 func TestRunDestroy_ForceRefusesAJobDirectoryWithALinkAndWritesNoRecord(t *testing.T) {
 	home, _, jobDir := vetHome(t, ownerSID[:8])
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 	if err := os.Symlink(".", filepath.Join(jobDir, "scratch", "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +136,7 @@ func TestCleanupDiscardRefusesAFailedJobDirectoryVetAndWritesNoRecord(t *testing
 	writeTestFile(t, filepath.Join(f.inst, "notes.txt"), "mine\n")
 	vetErr, _ := longLinkVetFailure(t)
 	f.vetErr = vetErr
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 
 	_, _, err := f.run(t, "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
 	if err == nil {

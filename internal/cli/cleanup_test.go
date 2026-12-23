@@ -18,7 +18,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -56,23 +55,23 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
 	for _, ag := range []agent.Agent{agent.AgentClaude, agent.AgentCodex} {
-		if spec, ok := enginebase.DispatchLaunchSpec(ag); ok && spec.Records.HomeEnv != "" {
+		if spec, ok := dispatchLaunchSpec(ag); ok && spec.Records.HomeEnv != "" {
 			t.Setenv(spec.Records.HomeEnv, "")
 		}
 	}
-	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
+	spec, ok := dispatchLaunchSpec(agent.AgentClaude)
 	if !ok {
 		t.Fatal("no launch spec for the Claude agent")
 	}
-	f.jobs = removal.RecordStoreRoot(spec.Records, home, os.Getenv)
+	f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
 	if f.jobs == "" {
 		t.Fatal("no job store under the temporary home")
 	}
 
-	savedHome, savedList, savedRm := enginebase.HomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc
+	savedHome, savedList, savedRm := userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc
 	savedLock, savedProcs, savedVet, savedPlace := tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace
 	t.Cleanup(func() {
-		enginebase.HomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
+		userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
 		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
 	})
 	// No process is above niwa, so a listed pid never happens to be one of the
@@ -82,7 +81,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	helperParentPID = func() int { return 1 }
 	// A person at a terminal unless a test places the caller otherwise.
 	cleanupPlace = func(string) attribution.Attribution { return testPerson }
-	enginebase.HomeDir = func() string { return home }
+	userHomeDir = func() string { return home }
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
 		if f.listErr != nil {
 			return nil, f.listErr
@@ -417,7 +416,7 @@ func TestSessionCommandsOutsideAWorkspaceRefuseNotInWorkspace(t *testing.T) {
 			if err == nil {
 				t.Fatalf("niwa %s outside a workspace succeeded: %s", verb, out)
 			}
-			var wr *enginebase.Refusal
+			var wr *workspaceRefusal
 			if !errors.As(err, &wr) || wr.RefusalReason() != clidoc.ReasonNotInWorkspace {
 				t.Fatalf("error %v (%T), want a not-in-workspace refusal", err, err)
 			}
@@ -763,7 +762,7 @@ func TestCleanupInstanceSharedLeavesAnUncheckedSessionIDOut(t *testing.T) {
 }
 
 // A session of an agent that keeps its records is read through reap's
-// sessionlist.State: one whose records can't be read refuses state-unknown.
+// sessionState: one whose records can't be read refuses state-unknown.
 func TestCleanupReadsAnActivityAgentThroughReapsRule(t *testing.T) {
 	f := newCleanupFixture(t)
 	if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{

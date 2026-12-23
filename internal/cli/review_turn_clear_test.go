@@ -11,7 +11,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -161,7 +160,7 @@ func TestReviewWaitClear_NoteBeforeClear(t *testing.T) {
 	if noteAtClear == nil || noteAtClear.Cause != watch.NoteCauseClear || noteAtClear.Need != id || noteAtClear.WaitID != waitID {
 		t.Fatalf("note on disk at the clear = %+v", noteAtClear)
 	}
-	if text := sessionlist.ReviewNeedNoteText(got); !strings.Contains(text, "hasn't been told") || !strings.Contains(text, "follow-up") {
+	if text := reviewNeedNoteText(got); !strings.Contains(text, "hasn't been told") || !strings.Contains(text, "follow-up") {
 		t.Fatalf("note text = %q", text)
 	}
 }

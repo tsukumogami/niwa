@@ -7,7 +7,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // admitLaunch runs the admission check for a launch that creates a new
@@ -68,7 +67,7 @@ func readAdmission(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) (
 		Disabled:            !gc.AdmissionEnabled(),
 	}
 	if !settings.Disabled {
-		if cfg, err := sessionlist.LoadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
+		if cfg, err := loadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
 			settings.WorkspaceDiskFloorGiB = cfg.Session.Admission.DiskFloorGiB
 		}
 	}

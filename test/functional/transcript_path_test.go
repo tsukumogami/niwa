@@ -3,7 +3,7 @@ package functional
 import (
 	"path/filepath"
 
-	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 )
 
 // transcriptPath is where the niwa binary a scenario runs looks for a
@@ -17,5 +17,5 @@ func (s *testState) transcriptPath(cwd, sessionID string) string {
 	if v := s.envOverrides["CLAUDE_CONFIG_DIR"]; v != "" {
 		dir = v
 	}
-	return claudeconfig.TranscriptPath(dir, cwd, sessionID)
+	return sessionattach.TranscriptPathIn(dir, cwd, sessionID)
 }

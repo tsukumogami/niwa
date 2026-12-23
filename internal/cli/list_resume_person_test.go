@@ -6,7 +6,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -17,8 +16,8 @@ import (
 func TestList_ResumeLineMarksAttachForAPerson(t *testing.T) {
 	reached := listPlainSpec
 	reached.NiwaReaches = true
-	prev := enginebase.DispatchLaunchSpec
-	enginebase.DispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
+	prev := dispatchLaunchSpec
+	dispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
 		switch ag {
 		case agent.AgentCodex:
 			return listGrantSpec, true
@@ -27,7 +26,7 @@ func TestList_ResumeLineMarksAttachForAPerson(t *testing.T) {
 		}
 		return agentplan.LaunchSpec{}, false
 	}
-	t.Cleanup(func() { enginebase.DispatchLaunchSpec = prev })
+	t.Cleanup(func() { dispatchLaunchSpec = prev })
 
 	t.Setenv("HOME", t.TempDir())
 	root := setupDispatchWorkspace(t)

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -74,7 +73,7 @@ func TestPass_AnInstanceFileNamedLikeAJobPathIsNotTheKeepRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	places := []string{filepath.Dir(f.root), enginebase.HomeDir()}
+	places := []string{filepath.Dir(f.root), userHomeDir()}
 	t.Logf("reaped %d, removed %v, kept %+v", res.Reaped, *removed, res.Kept)
 	t.Logf("instance still there: %v", exists(f.inst))
 	t.Logf("copies of the job directory's file: %v", filesHolding(t, jobContent, places...))

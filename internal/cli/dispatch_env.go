@@ -15,10 +15,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/lineage"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -158,7 +156,7 @@ type launchEnvShape struct {
 // marker under the developer's home, or "" when the home can't be found, in
 // which case a launch sets neither wake variable.
 func wakeWatcherOnPath() string {
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	if home == "" {
 		return ""
 	}
@@ -170,7 +168,7 @@ func wakeWatcherOnPath() string {
 // is a warning only: the stamp is a hint for starting the daemon, and the
 // launch has already happened.
 func touchWakeNeeded(w io.Writer, cmdName string) {
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	if home == "" {
 		return
 	}
@@ -316,7 +314,7 @@ func dispatchEnvLists(cfg *config.WorkspaceConfig) (passthrough, unset []string)
 // is gone, and a silent "nothing declared" would skip a close nobody could
 // repeat.
 func loadDispatchEnvLists(workspaceRoot string) (passthrough, unset []string) {
-	cfg, _ := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	cfg, _ := loadWorkspaceConfig(workspaceRoot)
 	return dispatchEnvLists(cfg)
 }
 

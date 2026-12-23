@@ -9,9 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -50,6 +48,35 @@ func workspaceUnknown(value, format string, args ...any) error {
 	return &workspaceUnknownError{Value: value, Detail: fmt.Sprintf(format, args...)}
 }
 
+// sessionCandidate is one session in a workspace as the session target
+// resolver sees it: its session record and its launch record joined, either
+// of which may be missing. The identity fields take the session record's
+// value and fall back to the launch record's.
+type sessionCandidate struct {
+	SessionID   string
+	DispatchID  string
+	SessionName string
+	// ShortID is the handle the session record holds for the session, the
+	// string the agent's own verbs accept. A session with no session record
+	// has none.
+	ShortID      string
+	InstanceName string
+	// InstancePath is the canonical workspace root joined with InstanceName.
+	// It is never copied from a record, and it is empty when InstanceName
+	// isn't a single path element.
+	InstancePath string
+	// WorkspaceRoot is the canonical workspace root.
+	WorkspaceRoot string
+	Agent         string
+
+	// Mapping is the session record, nil when there is none.
+	Mapping *workspace.SessionMapping
+	// Launch is the launch record, nil when there is none. For the candidate
+	// resolveSessionTarget returns, it has been read a second time, strictly
+	// (ReadLaunchRecordChecked).
+	Launch *workspace.LaunchRecord
+}
+
 // resolveSessionTarget finds the one session arg names in the workspace at
 // root, for verb. Its candidates are the session records
 // (workspace.ReadSessionStore) joined to the launch records
@@ -80,12 +107,12 @@ func workspaceUnknown(value, format string, args ...any) error {
 // failing record may be the one that session record would join. No verb
 // goes on from a session record alone while a launch record it may join is
 // unsafe to read.
-func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error) {
+func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	if arg == "" {
-		return sessionlist.Candidate{}, &usageRefusal{err: usageError("niwa: error: %s needs a target", verb)}
+		return sessionCandidate{}, &usageRefusal{err: usageError("niwa: error: %s needs a target", verb)}
 	}
 	if strings.HasPrefix(arg, "-") {
-		return sessionlist.Candidate{}, &usageRefusal{err: usageError("niwa: error: cannot %s %q: a target can't start with '-'", verb, arg)}
+		return sessionCandidate{}, &usageRefusal{err: usageError("niwa: error: cannot %s %q: a target can't start with '-'", verb, arg)}
 	}
 
 	var records []workspace.LaunchRecord
@@ -94,7 +121,7 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 	case err == nil:
 		entries, err := workspace.ListLaunchRecords(root)
 		if err != nil {
-			return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "reading the launch store %s: %v", workspace.LaunchDir(root), err)
+			return sessionCandidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "reading the launch store %s: %v", workspace.LaunchDir(root), err)
 		}
 		for _, e := range entries {
 			if e.Err == nil {
@@ -105,11 +132,11 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 	case errors.Is(err, fs.ErrNotExist):
 		// No launch store: sessions come from their session records alone.
 	default:
-		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "%v", err)
+		return sessionCandidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "%v", err)
 	}
 	mappings, unread, err := workspace.ReadSessionStore(root)
 	if err != nil {
-		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "reading the session store: %v", err)
+		return sessionCandidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "reading the session store: %v", err)
 	}
 
 	// A record that fails its file checks is never read, so the only thing
@@ -121,30 +148,30 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 	// not have meant.
 	for _, b := range unchecked {
 		if b.id == arg {
-			return sessionlist.Candidate{}, uncheckedRecordRefusal(verb, arg, b)
+			return sessionCandidate{}, uncheckedRecordRefusal(verb, arg, b)
 		}
 	}
 
 	canonRoot := workspace.CanonicalPath(root)
-	candidates := sessionlist.JoinCandidates(canonRoot, mappings, records)
+	candidates := joinSessionCandidates(canonRoot, mappings, records)
 	matched := matchSessionCandidates(canonRoot, candidates, arg)
 	switch len(matched) {
 	case 0:
 		if err := uncheckedRecordsRefusal(verb, arg, unchecked); err != nil {
-			return sessionlist.Candidate{}, err
+			return sessionCandidate{}, err
 		}
 		if len(unread) > 0 && (verb == verbCleanup || verb == verbRetire) {
-			return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskStateUnknown, "no session record or launch record niwa can read names it, and one it can't read may; %s", removal.ScrubEvidence(repairRecordStep(unread), unitEvidenceMax))
+			return sessionCandidate{}, workerRefuse(verb, arg, retaskStateUnknown, "no session record or launch record niwa can read names it, and one it can't read may; %s", removal.ScrubEvidence(repairRecordStep(unread), unitEvidenceMax))
 		}
-		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskUnknownTarget, "no session record or launch record names it")
+		return sessionCandidate{}, workerRefuse(verb, arg, retaskUnknownTarget, "no session record or launch record names it")
 	case 1:
 	default:
-		matches := make([]sessionlist.Candidate, 0, len(matched))
+		matches := make([]sessionCandidate, 0, len(matched))
 		for _, i := range matched {
 			matches = append(matches, candidates[i])
 		}
 		lines := ambiguousMatchLines(fmt.Sprintf("%d sessions match it:", len(matched)), matches)
-		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskAmbiguousTarget, "%s", lines)
+		return sessionCandidate{}, workerRefuse(verb, arg, retaskAmbiguousTarget, "%s", lines)
 	}
 
 	c := candidates[matched[0]]
@@ -157,15 +184,15 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 		// refusal names them all.
 		for _, b := range unchecked {
 			if b.id == c.DispatchID {
-				return sessionlist.Candidate{}, uncheckedRecordRefusal(verb, arg, b)
+				return sessionCandidate{}, uncheckedRecordRefusal(verb, arg, b)
 			}
 		}
-		return sessionlist.Candidate{}, uncheckedRecordsRefusal(verb, arg, unchecked)
+		return sessionCandidate{}, uncheckedRecordsRefusal(verb, arg, unchecked)
 	}
 	if c.Launch != nil {
 		rec, err := workspace.ReadLaunchRecordChecked(root, c.Launch.DispatchID)
 		if err != nil {
-			return sessionlist.Candidate{}, strictReadRefusal(verb, arg, c.Launch.DispatchID, err)
+			return sessionCandidate{}, strictReadRefusal(verb, arg, c.Launch.DispatchID, err)
 		}
 		c.Launch = &rec
 	}
@@ -179,13 +206,13 @@ const unreadableValue = "(unreadable)"
 // ambiguousMatchLines is the ambiguous-target detail: header, then one line
 // per match naming its session id and instance name, and its dispatch id and
 // session name when the records hold them. Each value is the one
-// sessionlist.Identity passes, so a record value that fails clidoc.Clean or its
+// sessionIdentity passes, so a record value that fails clidoc.Clean or its
 // field's format check shows as unreadableValue and is never quoted.
-func ambiguousMatchLines(header string, matches []sessionlist.Candidate) string {
+func ambiguousMatchLines(header string, matches []sessionCandidate) string {
 	var b strings.Builder
 	b.WriteString(header)
 	for _, c := range matches {
-		s := sessionlist.Identity(c)
+		s := sessionIdentity(c)
 		fmt.Fprintf(&b, "\n  session %s: instance %s", checkedValue(c.SessionID, s.SessionID), checkedValue(c.InstanceName, s.InstanceName))
 		if c.DispatchID != "" {
 			fmt.Fprintf(&b, ", dispatch %s", checkedValue(c.DispatchID, s.DispatchID))
@@ -209,10 +236,84 @@ func checkedValue(raw, checked string) string {
 	return unreadableValue
 }
 
+// joinSessionCandidates builds one candidate per session record, each joined
+// to the first launch record not yet taken with the same session id, else the
+// same dispatch id, and one more candidate for every launch record no session
+// record took. canonRoot is the canonical workspace root.
+func joinSessionCandidates(canonRoot string, mappings []workspace.SessionMapping, records []workspace.LaunchRecord) []sessionCandidate {
+	taken := make([]bool, len(records))
+	find := func(match func(workspace.LaunchRecord) bool) int {
+		for i, r := range records {
+			if !taken[i] && match(r) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	var out []sessionCandidate
+	for i := range mappings {
+		m := mappings[i]
+		j := -1
+		if m.SessionID != "" {
+			j = find(func(r workspace.LaunchRecord) bool { return r.SessionID == m.SessionID })
+		}
+		if j < 0 && m.DispatchID != "" {
+			j = find(func(r workspace.LaunchRecord) bool { return r.DispatchID == m.DispatchID })
+		}
+		var rec *workspace.LaunchRecord
+		if j >= 0 {
+			taken[j] = true
+			r := records[j]
+			rec = &r
+		}
+		out = append(out, newSessionCandidate(canonRoot, &m, rec))
+	}
+	for i := range records {
+		if !taken[i] {
+			r := records[i]
+			out = append(out, newSessionCandidate(canonRoot, nil, &r))
+		}
+	}
+	return out
+}
+
+// newSessionCandidate fills a candidate's identity from its records, the
+// session record's value first.
+func newSessionCandidate(canonRoot string, m *workspace.SessionMapping, rec *workspace.LaunchRecord) sessionCandidate {
+	c := sessionCandidate{WorkspaceRoot: canonRoot, Mapping: m, Launch: rec}
+	if m != nil {
+		c.SessionID = m.SessionID
+		c.DispatchID = m.DispatchID
+		c.SessionName = m.SessionName
+		c.ShortID = m.Handle
+		c.InstanceName = m.InstanceName
+		c.Agent = m.Agent
+	}
+	if rec != nil {
+		c.SessionID = firstNonEmpty(c.SessionID, rec.SessionID)
+		c.DispatchID = firstNonEmpty(c.DispatchID, rec.DispatchID)
+		c.SessionName = firstNonEmpty(c.SessionName, rec.SessionName)
+		c.InstanceName = firstNonEmpty(c.InstanceName, rec.InstanceName)
+		c.Agent = firstNonEmpty(c.Agent, rec.Agent)
+	}
+	if validInstanceName(c.InstanceName) {
+		c.InstancePath = filepath.Join(canonRoot, c.InstanceName)
+	}
+	return c
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
 // matchSessionCandidates returns the indexes of every candidate arg names in
 // any of the six identifier classes, each candidate once, in candidate order.
 // arg must not be empty.
-func matchSessionCandidates(canonRoot string, candidates []sessionlist.Candidate, arg string) []int {
+func matchSessionCandidates(canonRoot string, candidates []sessionCandidate, arg string) []int {
 	// A full instance path names the instance only when its parent is the
 	// workspace root, so a path inside an instance, or one outside the
 	// workspace that ends in an instance's name, names nothing.
@@ -223,15 +324,15 @@ func matchSessionCandidates(canonRoot string, candidates []sessionlist.Candidate
 			pathName = filepath.Base(clean)
 		}
 	}
-	classes := []func(sessionlist.Candidate) bool{
-		func(c sessionlist.Candidate) bool { return c.InstancePath != "" && c.InstanceName == arg },
-		func(c sessionlist.Candidate) bool {
+	classes := []func(sessionCandidate) bool{
+		func(c sessionCandidate) bool { return c.InstancePath != "" && c.InstanceName == arg },
+		func(c sessionCandidate) bool {
 			return c.InstancePath != "" && pathName != "" && c.InstanceName == pathName
 		},
-		func(c sessionlist.Candidate) bool { return c.SessionID == arg },
-		func(c sessionlist.Candidate) bool { return c.SessionName == arg },
-		func(c sessionlist.Candidate) bool { return c.ShortID == arg },
-		func(c sessionlist.Candidate) bool { return c.DispatchID == arg },
+		func(c sessionCandidate) bool { return c.SessionID == arg },
+		func(c sessionCandidate) bool { return c.SessionName == arg },
+		func(c sessionCandidate) bool { return c.ShortID == arg },
+		func(c sessionCandidate) bool { return c.DispatchID == arg },
 	}
 	var matched []int
 	for i, c := range candidates {
@@ -264,7 +365,7 @@ func sessionWorkspaceRoot(verb, flag string, wsSet bool, wsValue string) (string
 		return "", fmt.Errorf("niwa: error: classifying working directory: %w", err)
 	}
 	if class.WorkspaceRoot == "" {
-		return "", enginebase.Refuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace or pass --%s", verb, flag)
+		return "", workspaceRefuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace or pass --%s", verb, flag)
 	}
 	return class.WorkspaceRoot, nil
 }
@@ -274,7 +375,7 @@ func sessionWorkspaceRoot(verb, flag string, wsSet bool, wsValue string) (string
 // (workspace.CanonicalPath) and must equal the canonical Root of some registry
 // entry; any other value is a registry name, looked up with LookupWorkspace,
 // whose Root is made canonical. The root must then probe ok
-// (sessionlist.ProbeWorkspaceRoot).
+// (probeWorkspaceRoot).
 //
 // A value the registry doesn't hold, a global config that can't be read or
 // doesn't parse, and a root whose probe isn't ok all refuse with
@@ -311,7 +412,7 @@ func resolveWorkspaceFlag(value string) (string, error) {
 		root = workspace.CanonicalPath(e.Root)
 	}
 
-	if state := sessionlist.ProbeWorkspaceRoot(root); state != clidoc.RowOK {
+	if state := probeWorkspaceRoot(root); state != clidoc.RowOK {
 		return "", workspaceUnknown(value, "the workspace root %s is %s", root, state)
 	}
 	return root, nil

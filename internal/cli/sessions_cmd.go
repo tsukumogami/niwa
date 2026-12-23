@@ -1,16 +1,21 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const (
@@ -21,6 +26,13 @@ const (
 	sessionsWorkspaceFlag = "workspace"
 	sessionsLastMsgFlag   = "last-message"
 	sessionsRoleFlag      = "session-role"
+)
+
+// The words a niwa.session.list/v1 row's exists member takes.
+const (
+	sessionExistsYes     = "yes"
+	sessionExistsNo      = "no"
+	sessionExistsUnknown = "unknown"
 )
 
 func init() {
@@ -140,6 +152,45 @@ niwa.session.message/v1 document, or a niwa.refusal/v1 document on a refusal.`,
 	return cmd
 }
 
+// sessionListDoc is the niwa.session.list/v1 document.
+type sessionListDoc struct {
+	Schema     string                 `json:"schema"`
+	Workspaces []sessionListWorkspace `json:"workspaces"`
+	Sessions   []sessionListRow       `json:"sessions"`
+}
+
+// sessionListWorkspace is one canonical root with every name bound to it.
+type sessionListWorkspace struct {
+	Root  string   `json:"root"`
+	Names []string `json:"names"`
+	State string   `json:"state"`
+}
+
+// sessionListRow is one session record.
+type sessionListRow struct {
+	Session     clidoc.Session `json:"session"`
+	Exists      string         `json:"exists"`
+	HasInstance bool           `json:"has_instance"`
+	Created     string         `json:"created,omitempty"`
+	// DispatchRole is the role the session was dispatched in, one of
+	// clidoc.DispatchRoles(), on every row: none when dispatch recorded no
+	// role (sessionDispatchRole).
+	DispatchRole string `json:"dispatch_role"`
+	// SessionRole is one of clidoc.SessionRoles() on every row: pr-reviewer
+	// for a review niwa watch staged, none for every other row.
+	SessionRole string `json:"session_role"`
+	// Mode and Activity are a dispatched session's, the values niwa sessions
+	// <target> --json reports for it. A review row has the mode its staged
+	// record holds and no activity. Every other row has neither.
+	Mode     *clidoc.ModeFact `json:"mode,omitempty"`
+	Activity *clidoc.Activity `json:"activity,omitempty"`
+	// Wake is a dispatched session's wake record (sessionWakeFact), left
+	// out when the session has none.
+	Wake *clidoc.WakeFact `json:"wake,omitempty"`
+	// Review is a review row's review object; every other row has none.
+	Review *clidoc.Review `json:"review,omitempty"`
+}
+
 func runSessions(cmd *cobra.Command, args []string) error {
 	jsonOut, _ := cmd.Flags().GetBool(sessionsJSONFlag)
 	wsValue, _ := cmd.Flags().GetString(sessionsWorkspaceFlag)
@@ -162,7 +213,7 @@ func runSessions(cmd *cobra.Command, args []string) error {
 	if roleSet {
 		request["session_role"] = strings.Join(roles, ",")
 	}
-	err := sessionsCommand(cmd.Context(), out, cmd.ErrOrStderr(), jsonOut, lastMsg, args, wsSet, wsValue, roleSet, roles)
+	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, lastMsg, args, wsSet, wsValue, roleSet, roles)
 	return emitRefusalIfJSON(jsonOut, out, verbSessions, request, err)
 }
 
@@ -170,7 +221,7 @@ func runSessions(cmd *cobra.Command, args []string) error {
 // warnings going to errOut, or with a target that session's facts. roleSet
 // says --session-role was given, and roles holds every value it was given.
 // Every error it returns is the refusal runSessions reports.
-func sessionsCommand(ctx context.Context, out, errOut io.Writer, jsonOut, lastMsg bool, args []string, wsSet bool, wsValue string, roleSet bool, roles []string) error {
+func sessionsCommand(out, errOut io.Writer, jsonOut, lastMsg bool, args []string, wsSet bool, wsValue string, roleSet bool, roles []string) error {
 	switch {
 	case len(args) > 1:
 		return &usageRefusal{err: usageError("niwa: error: %s takes at most one target, got %d arguments", verbSessions, len(args))}
@@ -187,15 +238,16 @@ func sessionsCommand(ctx context.Context, out, errOut io.Writer, jsonOut, lastMs
 	if err != nil {
 		return err
 	}
-	doc, err := sessionlist.List(ctx, sessionlist.Options{Warnings: errOut})
+	gc, err := loadRegistry()
 	if err != nil {
 		return err
 	}
+	doc := listSessions(groupRegistryRoots(gc), errOut, time.Now())
 	if keep != nil {
 		doc.Sessions = filterSessionRows(doc.Sessions, keep)
 	}
 	if jsonOut {
-		return sessionlist.Encode(out, doc)
+		return clidoc.Encode(out, doc)
 	}
 	printSessions(out, doc)
 	return nil
@@ -233,8 +285,8 @@ func sessionRoleFilter(roleSet bool, roles []string) (map[string]bool, error) {
 }
 
 // filterSessionRows keeps the rows whose session_role is in keep, in order.
-func filterSessionRows(rows []sessionlist.Row, keep map[string]bool) []sessionlist.Row {
-	kept := []sessionlist.Row{}
+func filterSessionRows(rows []sessionListRow, keep map[string]bool) []sessionListRow {
+	kept := []sessionListRow{}
 	for _, r := range rows {
 		if keep[r.SessionRole] {
 			kept = append(kept, r)
@@ -243,9 +295,222 @@ func filterSessionRows(rows []sessionlist.Row, keep map[string]bool) []sessionli
 	return kept
 }
 
+// listSessions builds the document from the registry's canonical roots. Each
+// root is probed once; a root that holds a workspace has its session records
+// read, and a store that can't be read marks the root sessions-unreadable
+// with a warning on errOut. A root that can't be printed safely is left out
+// with its sessions.
+func listSessions(roots []registryRoot, errOut io.Writer, now time.Time) sessionListDoc {
+	doc := sessionListDoc{
+		Schema:     clidoc.KindSessionList,
+		Workspaces: []sessionListWorkspace{},
+		Sessions:   []sessionListRow{},
+	}
+	for _, g := range roots {
+		root, ok := clidoc.Clean(g.Root)
+		if !ok {
+			continue
+		}
+		entry := sessionListWorkspace{Root: root, Names: []string{}, State: probeWorkspaceRoot(g.Root)}
+		for _, name := range g.Names {
+			if cleaned, ok := clidoc.Clean(name); ok {
+				entry.Names = append(entry.Names, cleaned)
+			}
+		}
+		if entry.State == clidoc.RowOK {
+			rows, err := listWorkspaceSessions(g.Root, now)
+			if err != nil {
+				entry.State = clidoc.RowSessionsUnreadable
+				fmt.Fprintf(errOut, "niwa: warning: the session records of the workspace at %s can't be read; its sessions are left out\n", root)
+			}
+			doc.Sessions = append(doc.Sessions, rows...)
+		}
+		doc.Workspaces = append(doc.Workspaces, entry)
+	}
+	return doc
+}
+
+// listWorkspaceSessions builds one row per session record under the
+// canonical root, ordered by session id. A session record is joined to a
+// launch record by session id, then by dispatch id, and the launch record
+// only fills identity fields the session record lacks. A launch store that
+// fails its owner and mode check, and a record that fails the strict read,
+// contribute nothing. The error is the session store's, when it can't be
+// read.
+func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error) {
+	modeCmd := workspaceModeCommand(root)
+	mappings, err := workspace.ListSessionMappings(root)
+	if err != nil {
+		return nil, err
+	}
+	// Each review niwa watch staged is one row, built from its staged record.
+	// A mapping with no origin, as the SessionStart hook writes, that stands
+	// for the same session is left out, so a review never lists twice: one
+	// naming a review's session id, and, for a review whose session id wasn't
+	// captured, one whose instance is the review's instance. A review
+	// instance holds only that review's session.
+	reviews := stagedReviewRecords(root)
+	if len(mappings) == 0 && len(reviews) == 0 {
+		return nil, nil
+	}
+	reviewIDs := map[string]bool{}
+	reviewInstances := map[string]bool{}
+	for _, rec := range reviews {
+		if workspace.ValidSessionID(rec.SessionID) {
+			reviewIDs[rec.SessionID] = true
+		} else if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) {
+			// A review with no session id is matched by its instance instead.
+			reviewInstances[filepath.Clean(rec.InstancePath)] = true
+		}
+	}
+	var kept []workspace.SessionMapping
+	for _, m := range mappings {
+		// A watch mapping is a review's: its row comes from the staged
+		// record, never from the mapping.
+		if m.Origin == workspace.MappingOriginWatch {
+			continue
+		}
+		if m.Origin == "" && (reviewIDs[m.SessionID] || (m.InstancePath != "" && reviewInstances[filepath.Clean(m.InstancePath)])) {
+			continue
+		}
+		kept = append(kept, m)
+	}
+	var candidates []sessionCandidate
+	if len(kept) > 0 {
+		candidates = joinSessionCandidates(root, kept, checkedLaunchRecords(root))
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].SessionID < candidates[j].SessionID })
+
+	var rows []sessionListRow
+	for _, c := range candidates {
+		if c.Mapping == nil {
+			// A launch record no session record took names no session record,
+			// so it is no row.
+			continue
+		}
+		row := sessionListRow{
+			Session:      sessionIdentity(c),
+			Exists:       sessionExists(*c.Mapping, now),
+			DispatchRole: sessionDispatchRole(*c.Mapping),
+			SessionRole:  clidoc.SessionRoleNone,
+		}
+		row.Session.CurrentName = sessionCurrentName(*c.Mapping)
+		row.Session.HeldForPerson = sessionHold(root, c.SessionID)
+		if c.Mapping.Origin == workspace.MappingOriginDispatch && workspace.ValidSessionID(c.SessionID) {
+			// The same reads niwa sessions <target> makes, so the two agree.
+			// Each reads only this row's files, and a failure is this row's.
+			mode := sessionModeFact(c.WorkspaceRoot, c)
+			mode.Answered = modeAnswered(userHomeDir(), modeCmd, c.SessionID)
+			act := sessionActivity(c, now)
+			row.Mode, row.Activity = &mode, &act
+			row.Wake = sessionWakeFact(userHomeDir(), c.SessionID)
+		}
+		if c.InstancePath != "" {
+			if _, err := os.Lstat(c.InstancePath); err == nil {
+				row.HasInstance = true
+			}
+		}
+		if !c.Mapping.Created.IsZero() {
+			row.Created = c.Mapping.Created.UTC().Format(time.RFC3339)
+		}
+		rows = append(rows, row)
+	}
+	for _, rec := range reviews {
+		rows = append(rows, reviewSessionRow(root, rec, now))
+	}
+	return rows, nil
+}
+
+// checkedLaunchRecords returns the launch records under root that pass the
+// store's owner and mode check and the strict per-record read. A store that
+// is missing, fails its check or can't be listed gives none; a record that
+// fails is left out. Nothing here is reported: a launch record only ever
+// fills in identity a session record lacks.
+func checkedLaunchRecords(root string) []workspace.LaunchRecord {
+	if err := workspace.CheckLaunchStore(root); err != nil {
+		return nil
+	}
+	entries, err := workspace.ListLaunchRecords(root)
+	if err != nil {
+		return nil
+	}
+	var records []workspace.LaunchRecord
+	for _, e := range entries {
+		if e.Err != nil {
+			continue
+		}
+		rec, err := workspace.ReadLaunchRecordChecked(root, e.Record.DispatchID)
+		if err != nil {
+			continue
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
+// sessionExists reads whether the session m records still exists through
+// sessionState, as reap reads it, with the agent's record store resolved the
+// way cleanup resolves it. For an agent whose entry is removed with the
+// session, a missing entry is only no when the store positively lists no
+// entry for it: a store that is unset, missing or can't be read, or an entry
+// whose state can't be read, is unknown, never no.
+func sessionExists(m workspace.SessionMapping, now time.Time) string {
+	if !workspace.ValidSessionID(m.SessionID) {
+		return sessionExistsUnknown
+	}
+	jobsDir, presence := sessionRecordStore(m)
+	verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now)
+	switch verdict {
+	case sessionIsLive:
+		return sessionExistsYes
+	case sessionIsGone:
+		if presence && !jobEntryGone(jobsDir, m.SessionID) {
+			return sessionExistsUnknown
+		}
+		return sessionExistsNo
+	}
+	return sessionExistsUnknown
+}
+
+// sessionRecordStore resolves the record store of the agent m records, the
+// way cleanup resolves it, and whether that agent's entry is removed with the
+// session. It is "" for an agent niwa doesn't know or can't launch.
+func sessionRecordStore(m workspace.SessionMapping) (root string, presence bool) {
+	ag, err := agent.ParseAgent(m.Agent)
+	if err != nil {
+		return "", false
+	}
+	spec, ok := dispatchLaunchSpec(ag)
+	if !ok {
+		return "", false
+	}
+	return recordStoreRoot(spec.Records, userHomeDir(), os.Getenv), spec.Records.Liveness == agentplan.LivenessRecordPresence
+}
+
+// sessionCurrentName is the name the session m records has now, read by
+// jobEntryName from the same job entry sessionExists reads, in the record
+// store resolved the same way, and passed through Clean. It is "" whenever
+// jobEntryName reads none or the name fails Clean. It is never filled from
+// the dispatch-time name.
+func sessionCurrentName(m workspace.SessionMapping) string {
+	if !workspace.ValidSessionID(m.SessionID) {
+		return ""
+	}
+	jobsDir, _ := sessionRecordStore(m)
+	name := jobEntryName(m.Agent, jobsDir, m.SessionID)
+	if name == "" {
+		return ""
+	}
+	cleaned, ok := clidoc.Clean(name)
+	if !ok {
+		return ""
+	}
+	return cleaned
+}
+
 // printSessions prints the listing for a person: the workspaces, then the
 // sessions, a dash for a field niwa doesn't know.
-func printSessions(out io.Writer, doc sessionlist.Document) {
+func printSessions(out io.Writer, doc sessionListDoc) {
 	if len(doc.Workspaces) == 0 {
 		fmt.Fprintln(out, "No workspaces are registered.")
 		return
@@ -297,7 +562,7 @@ func printSessions(out io.Writer, doc sessionlist.Document) {
 	}
 	fmt.Fprintln(tw, header)
 	for _, r := range doc.Sessions {
-		id := sessionlist.FirstNonEmpty(r.Session.ShortID, r.Session.SessionID)
+		id := firstNonEmpty(r.Session.ShortID, r.Session.SessionID)
 		onDisk := "no"
 		if r.HasInstance {
 			onDisk = "yes"
@@ -339,7 +604,7 @@ func printSessions(out io.Writer, doc sessionlist.Document) {
 
 // listRoleCell is the ROLE cell: pr-reviewer for a review row, the row's
 // dispatch_role for every other row, and a dash when that role is none.
-func listRoleCell(r sessionlist.Row) string {
+func listRoleCell(r sessionListRow) string {
 	if r.SessionRole == clidoc.SessionRolePRReviewer {
 		return clidoc.SessionRolePRReviewer
 	}
@@ -351,7 +616,7 @@ func listRoleCell(r sessionlist.Row) string {
 
 // listNameCell is the NAME cell: a review's request and title, or the
 // session's dispatch name.
-func listNameCell(r sessionlist.Row) string {
+func listNameCell(r sessionListRow) string {
 	if r.Review != nil {
 		if r.Review.Title == "" {
 			return r.Review.Request

@@ -19,7 +19,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 )
 
@@ -234,7 +233,7 @@ func cleanMessageText(s string) string {
 // lastMessageCommand prints the last message of the dispatched session c.
 // The caller is placed first, as niwa stop and niwa cleanup place theirs,
 // so a caller that may not read the session learns nothing more about it.
-func lastMessageCommand(out io.Writer, jsonOut bool, c sessionlist.Candidate, target string) error {
+func lastMessageCommand(out io.Writer, jsonOut bool, c sessionCandidate, target string) error {
 	run := verbSessions + " " + target + " --" + sessionsLastMsgFlag
 	if err := lineageRefusal(verbSessions, run, "reads", "nothing was read", c, target, sessionsPlace(c.WorkspaceRoot)); err != nil {
 		return err
@@ -249,7 +248,7 @@ func lastMessageCommand(out io.Writer, jsonOut bool, c sessionlist.Candidate, ta
 	if err != nil {
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoTranscript, "niwa reads a transcript only under the account's own home, and %s", err)
 	}
-	msg, err := readLastMessage(sessionlist.TranscriptPathFor(sessiontranscript.Query{ClaudeDir: claudeDir, Instance: c.InstancePath, SessionID: c.SessionID, Deep: true}))
+	msg, err := readLastMessage(transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeDir, Instance: c.InstancePath, SessionID: c.SessionID, Deep: true}))
 	switch {
 	case errors.Is(err, errNoMessage):
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoMessage, "its transcript holds no message from the session in the last %d MiB", activity.MaxRead>>20)
@@ -259,7 +258,7 @@ func lastMessageCommand(out io.Writer, jsonOut bool, c sessionlist.Candidate, ta
 	if jsonOut {
 		doc := clidoc.SessionMessage{
 			Schema:  clidoc.KindSessionMessage,
-			Session: sessionlist.Identity(c),
+			Session: sessionIdentity(c),
 			Text:    msg.Text,
 			Cut:     msg.Cut,
 		}

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -463,9 +462,9 @@ func TestDestroyRoot_UnderWorkspaceReleasesLetAnInstanceGo(t *testing.T) {
 	setup := func(t *testing.T, branches ...string) (root, clone string, tips map[string]string) {
 		t.Helper()
 		home := lockTestHome(t)
-		prevHome := enginebase.HomeDir
-		enginebase.HomeDir = func() string { return home }
-		t.Cleanup(func() { enginebase.HomeDir = prevHome })
+		prevHome := userHomeDir
+		userHomeDir = func() string { return home }
+		t.Cleanup(func() { userHomeDir = prevHome })
 		root, clone = destroyScanInstance(t, nil)
 		scanFileRemotes(t)
 		tips = map[string]string{}
@@ -490,7 +489,7 @@ func TestDestroyRoot_UnderWorkspaceReleasesLetAnInstanceGo(t *testing.T) {
 			Item: item, Commit: tip, Proof: stubPriorProof, Checked: true,
 			ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{}}, NiwaVersion: "dev", ReleasedAt: created,
 		}
-		if err := release.Put(enginebase.HomeDir(), root, "alpha", created, rel); err != nil {
+		if err := release.Put(userHomeDir(), root, "alpha", created, rel); err != nil {
 			t.Fatalf("release add: %v", err)
 		}
 	}
@@ -504,7 +503,7 @@ func TestDestroyRoot_UnderWorkspaceReleasesLetAnInstanceGo(t *testing.T) {
 		if exists(root) {
 			t.Error("the root survived")
 		}
-		recs, err := release.Removals(enginebase.HomeDir(), root, time.Now(), "")
+		recs, err := release.Removals(userHomeDir(), root, time.Now(), "")
 		if err != nil || len(recs) != 1 || recs[0].Instance != "alpha" || len(recs[0].Released) != 1 || recs[0].Released[0].Item.Name != "feature" {
 			t.Errorf("removal records %+v, %v; want one for alpha naming the feature release", recs, err)
 		}

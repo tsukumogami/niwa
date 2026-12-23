@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -34,7 +34,7 @@ func stageFactsReview(t *testing.T, f *modeFixture) watch.StagedRecord {
 // test home, ending with an assistant message holding text.
 func writeReviewTranscript(t *testing.T, inst, sessionID, text string) {
 	t.Helper()
-	path := claudeconfig.TranscriptPath(filepath.Join(os.Getenv("HOME"), ".claude"), inst, sessionID)
+	path := sessionattach.TranscriptPathIn(filepath.Join(os.Getenv("HOME"), ".claude"), inst, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}

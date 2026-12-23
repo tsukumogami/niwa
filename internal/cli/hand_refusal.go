@@ -11,7 +11,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -658,7 +657,7 @@ func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceD
 // handPolicy is the rule's policy for a hand removal in the workspace at
 // workspaceRoot: reap's, with an unreadable configuration kept as a keep.
 func handPolicy(workspaceRoot string, env *removal.Env) removal.Policy {
-	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
 	policy := removalPolicy(cfg, env)
 	policy.ConfigError = cfgErr
 	policy.Now = time.Now()

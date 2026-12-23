@@ -14,10 +14,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // workspaceKeptSet is the kept set of the workspace at root, with the size
@@ -27,7 +25,7 @@ func workspaceKeptSet(workspaceRoot string, cfg *config.WorkspaceConfig, holder 
 	if cfg != nil {
 		rc = cfg.Session.Removal
 	}
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	return removal.KeptSet{
 		Dir:      hostdir.KeptFilesDir(home, workspaceRoot),
 		LockPath: hostdir.KeptFilesLockPath(home, workspaceRoot),
@@ -62,7 +60,7 @@ func keptDiskFloor(cfg *config.WorkspaceConfig) (int64, string) {
 // cleanupPeriodDays from Claude Code's user settings, read in
 // removal.RestoreWindow.
 func keptRestoreWindow() time.Duration {
-	return removal.RestoreWindow(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), 0)
+	return removal.RestoreWindow(claudeconfig.Dir(userHomeDir(), os.Getenv), 0)
 }
 
 // moveKept moves the files the unit's keep record names, and the ones its
@@ -167,7 +165,7 @@ func expireKeptSet(ctx context.Context, workspaceRoot string, cfg *config.Worksp
 // keptSummary reads the kept set of the workspace at root for the listing
 // and the dispatch line. A store that can't be read counts as empty.
 func keptSummary(workspaceRoot string, now time.Time) removal.KeptSummary {
-	cfg, _ := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	cfg, _ := loadWorkspaceConfig(workspaceRoot)
 	s, _ := workspaceKeptSet(workspaceRoot, cfg, "list").Summary(now)
 	return s
 }
@@ -271,7 +269,7 @@ func keptEntryView(ks removal.KeptSet, e removal.KeptEntry, now time.Time) keptL
 // runListKept is niwa list --kept: every kept-set entry of the workspace by
 // instance, moved time and due state, with each file's path and size.
 func runListKept(w io.Writer, workspaceRoot string, asJSON bool, now time.Time) error {
-	cfg, _ := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	cfg, _ := loadWorkspaceConfig(workspaceRoot)
 	ks := workspaceKeptSet(workspaceRoot, cfg, "list")
 	entries, err := ks.List(now)
 	if err != nil {

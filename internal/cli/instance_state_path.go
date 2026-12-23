@@ -10,7 +10,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -88,7 +87,7 @@ func instanceStatePath(out, errOut io.Writer, jsonOut bool) error {
 		return fmt.Errorf("niwa: error: classifying working directory: %w", err)
 	}
 	if class.WorkspaceRoot == "" {
-		return enginebase.Refuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within the session's workspace", statePathCommand)
+		return workspaceRefuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within the session's workspace", statePathCommand)
 	}
 	name := waitSessionEnv()
 	own := os.Getenv(name)

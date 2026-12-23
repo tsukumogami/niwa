@@ -18,7 +18,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -75,7 +74,7 @@ func writeJobState(t *testing.T, jobsDir, dirName, sessionID, template string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	js := sessionlist.JobState{SessionID: sessionID, Template: template}
+	js := jobState{SessionID: sessionID, Template: template}
 	data, err := json.Marshal(js)
 	if err != nil {
 		t.Fatal(err)

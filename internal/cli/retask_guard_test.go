@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -346,7 +345,7 @@ func TestStopWritesTheStopNoteBeforeTheStop(t *testing.T) {
 			f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
 			inst := filepath.Join(f.root, tgtAlpha.instanceName)
 			if tc.lines != nil {
-				p := sessionattach.TranscriptPath(enginebase.HomeDir(), inst, tgtAlpha.sessionID)
+				p := sessionattach.TranscriptPath(userHomeDir(), inst, tgtAlpha.sessionID)
 				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 					t.Fatal(err)
 				}

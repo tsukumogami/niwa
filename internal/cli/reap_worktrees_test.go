@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -368,7 +367,7 @@ func TestRemovalGate_WorktreeSweepRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(f.root))
+	base, err := os.ReadFile(workspaceConfigPath(f.root))
 	if err != nil {
 		t.Fatal(err)
 	}

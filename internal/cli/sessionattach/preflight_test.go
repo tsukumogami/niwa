@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -42,8 +41,8 @@ func TestTranscriptPathIgnoresRelativeClaudeConfigDir(t *testing.T) {
 }
 
 func TestTranscriptPathInEmptyDir(t *testing.T) {
-	if got := claudeconfig.TranscriptPath("", "/tmp/wt", "abc"); got != "" {
-		t.Errorf("claudeconfig.TranscriptPath with no directory = %q, want empty", got)
+	if got := TranscriptPathIn("", "/tmp/wt", "abc"); got != "" {
+		t.Errorf("TranscriptPathIn with no directory = %q, want empty", got)
 	}
 }
 
@@ -65,7 +64,7 @@ func TestPreflightFindsTranscriptUnderClaudeConfigDir(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", "")
 		}
 		// Only the wrong directory holds it: Preflight reports it missing.
-		wrong := claudeconfig.TranscriptPath(other, cwd, conv)
+		wrong := TranscriptPathIn(other, cwd, conv)
 		if err := os.MkdirAll(filepath.Dir(wrong), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -77,10 +76,10 @@ func TestPreflightFindsTranscriptUnderClaudeConfigDir(t *testing.T) {
 		if !errors.As(err, &pe) || pe.Case != CaseB {
 			t.Fatalf("set=%v: want case B with the transcript only under %s, got %v", set, other, err)
 		}
-		if want := claudeconfig.TranscriptPath(where, cwd, conv); pe.Path != want {
+		if want := TranscriptPathIn(where, cwd, conv); pe.Path != want {
 			t.Errorf("set=%v: looked at %s, want %s", set, pe.Path, want)
 		}
-		right := claudeconfig.TranscriptPath(where, cwd, conv)
+		right := TranscriptPathIn(where, cwd, conv)
 		if err := os.MkdirAll(filepath.Dir(right), 0o700); err != nil {
 			t.Fatal(err)
 		}

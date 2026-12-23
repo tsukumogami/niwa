@@ -14,9 +14,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -61,9 +59,9 @@ func isolateHome(t *testing.T) string {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	prev := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prev })
+	prev := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prev })
 	return home
 }
 
@@ -93,7 +91,7 @@ func newVerdictFixture(t *testing.T, removal string) *verdictFixture {
 		}
 	}
 	putFile(t, filepath.Join(inst, ".niwa", "instance.json"), `{"instance_name":"inst"}`)
-	putFile(t, sessionlist.WorkspaceConfigPath(ws), verdictConfig("file://"+bare, removal))
+	putFile(t, workspaceConfigPath(ws), verdictConfig("file://"+bare, removal))
 	mapping, _ := json.Marshal(map[string]string{"session_id": verdictMappingID, "instance_path": inst})
 	putFile(t, filepath.Join(ws, ".niwa", "sessions", verdictMappingID+".json"), string(mapping))
 	t.Setenv("NIWA_INSTANCE_ROOT", inst)
@@ -117,7 +115,7 @@ func newSingleVerdictFixture(t *testing.T, removal string) *verdictFixture {
 	t.Cleanup(func() { resetSessionCreateFlags(t) })
 	isolateHome(t)
 	bare := liveOrigin(t, f.repoPath)
-	putFile(t, sessionlist.WorkspaceConfigPath(f.root), verdictConfig("file://"+bare, removal))
+	putFile(t, workspaceConfigPath(f.root), verdictConfig("file://"+bare, removal))
 	return &verdictFixture{createFlowFixture: f, ws: f.root, bare: bare}
 }
 
@@ -149,7 +147,7 @@ func liveOrigin(t *testing.T, repoPath string) string {
 func liveCreateFlowOrigin(t *testing.T, f *createFlowFixture) {
 	t.Helper()
 	bare := liveOrigin(t, f.repoPath)
-	putFile(t, sessionlist.WorkspaceConfigPath(f.root), "[workspace]\nname = \"testws\"\n\n[groups."+f.group+"]\n\n[repos."+f.repo+
+	putFile(t, workspaceConfigPath(f.root), "[workspace]\nname = \"testws\"\n\n[groups."+f.group+"]\n\n[repos."+f.repo+
 		"]\nurl = \"file://"+bare+"\"\ngroup = \""+f.group+"\"\n\n[repos."+f.repo+".claude]\nenabled = false\n")
 }
 
@@ -417,7 +415,7 @@ func TestWorktreeDestroyVerdict_AttachRuntimeFiles(t *testing.T) {
 		if err := worktree.WriteSessionLifecycleState(f.sessionsDir, rec); err != nil {
 			t.Fatal(err)
 		}
-		home := enginebase.HomeDir()
+		home := userHomeDir()
 		putFile(t, sessionattach.TranscriptPath(home, filepath.Join(rec.WorktreePath, rec.Repo), rec.ClaudeConversationID), `{"sessionId":"x"}`+"\n")
 		var errb bytes.Buffer
 		if err := sessionattach.AttachRun(context.Background(), sessionattach.Options{
@@ -592,7 +590,7 @@ func TestWorktreeDestroyVerdict_MultiInstanceLayoutReadsTheRootsConfiguration(t 
 	t.Run("a configuration planted in the instance is not read", func(t *testing.T) {
 		f := newVerdictFixture(t, removalUnique)
 		st := f.worktree(t, "planted")
-		putFile(t, sessionlist.WorkspaceConfigPath(f.root), verdictConfig("file://"+f.bare, ""))
+		putFile(t, workspaceConfigPath(f.root), verdictConfig("file://"+f.bare, ""))
 		f.exclude(t, "notes.secret")
 		putFile(t, filepath.Join(st.WorktreePath, "notes.secret"), "mine\n")
 		_, stderr, err := f.destroy(t, "worktree", st.SessionID)
@@ -601,7 +599,7 @@ func TestWorktreeDestroyVerdict_MultiInstanceLayoutReadsTheRootsConfiguration(t 
 	t.Run("no root keeps every worktree", func(t *testing.T) {
 		f := newVerdictFixture(t, removalUnique)
 		st := f.worktree(t, "rootless")
-		if err := os.Rename(sessionlist.WorkspaceConfigPath(f.ws), sessionlist.WorkspaceConfigPath(f.ws)+".moved"); err != nil {
+		if err := os.Rename(workspaceConfigPath(f.ws), workspaceConfigPath(f.ws)+".moved"); err != nil {
 			t.Fatal(err)
 		}
 		_, stderr, err := f.destroy(t, "worktree", st.SessionID)

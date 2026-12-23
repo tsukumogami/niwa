@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -178,7 +177,7 @@ func TestRemovalOrder_CleanupFlipsBeforeTheRemovalRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := release.Put(enginebase.HomeDir(), f.root, tgtAlpha.instanceName, created, release.Release{
+	if err := release.Put(userHomeDir(), f.root, tgtAlpha.instanceName, created, release.Release{
 		Item: release.Item{Repo: "app", Kind: release.KindDetached, Name: "app"}, Commit: head,
 		Proof: stubPriorProof, Checked: true,
 		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{}}, NiwaVersion: "dev", ReleasedAt: created,

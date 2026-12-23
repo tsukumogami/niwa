@@ -13,7 +13,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -115,7 +114,7 @@ func checkReviewQuiet(ctx context.Context, root, jobsDir, instance string, rec w
 //
 //   - no file: draft-missing;
 //   - a link at any part of the path, a hard link, anything but a regular
-//     file, another user's file or one over sessionlist.ReviewDraftReadLimit:
+//     file, another user's file or one over reviewDraftReadLimit:
 //     draft-unsafe-path;
 //   - a file that opened but can't be read: draft-unreadable, exit 8;
 //   - a document that isn't a draft, or one for another commit: draft-invalid;
@@ -130,11 +129,11 @@ func captureReviewDraft(instance string, rec watch.StagedRecord) (reviewdraft.Dr
 	}
 	defer f.Close()
 	// One byte past the cap tells a file that grew since the fstat.
-	data, err := io.ReadAll(io.LimitReader(sessionlist.ReviewDraftReader(f), sessionlist.ReviewDraftReadLimit+1))
+	data, err := io.ReadAll(io.LimitReader(reviewDraftReader(f), reviewDraftReadLimit+1))
 	if err != nil {
 		return fail(newDraftUnreadableRefusal(rec.Handle))
 	}
-	if len(data) > sessionlist.ReviewDraftReadLimit {
+	if len(data) > reviewDraftReadLimit {
 		return fail(draftTooLarge(rec.Handle))
 	}
 	d, err := reviewdraft.Parse(data)
@@ -148,13 +147,13 @@ func captureReviewDraft(instance string, rec watch.StagedRecord) (reviewdraft.Dr
 }
 
 func draftTooLarge(handle string) error {
-	return refuseReview(clidoc.ReasonDraftUnsafePath, "the draft of %s is larger than %d MiB; nothing was captured", handle, sessionlist.ReviewDraftReadLimit>>20)
+	return refuseReview(clidoc.ReasonDraftUnsafePath, "the draft of %s is larger than %d MiB; nothing was captured", handle, reviewDraftReadLimit>>20)
 }
 
 // openCapturableDraft opens the JSON draft in instance and refuses every file
 // niwa must not copy, judged on the open handle.
 func openCapturableDraft(instance, handle string) (*os.File, os.FileInfo, error) {
-	f, fi, err := sessionlist.OpenInstanceFile(instance, reviewdraft.DraftFileName)
+	f, fi, err := openInstanceFile(instance, reviewdraft.DraftFileName)
 	if err != nil {
 		return nil, nil, classifyDraftOpen(handle, err)
 	}
@@ -166,7 +165,7 @@ func openCapturableDraft(instance, handle string) (*os.File, os.FileInfo, error)
 		unsafe = "has more than one hard link"
 	case !reviewDraftOwned(fi):
 		unsafe = "belongs to another user"
-	case fi.Size() > sessionlist.ReviewDraftReadLimit:
+	case fi.Size() > reviewDraftReadLimit:
 		f.Close()
 		return nil, nil, draftTooLarge(handle)
 	}
@@ -177,22 +176,22 @@ func openCapturableDraft(instance, handle string) (*os.File, os.FileInfo, error)
 	return f, fi, nil
 }
 
-// classifyDraftOpen turns sessionlist.OpenInstanceFile's error into the capture's answer.
+// classifyDraftOpen turns openInstanceFile's error into the capture's answer.
 // Only a missing file is a missing draft: an instance that can't be opened,
 // and a cause niwa doesn't expect, such as a file it may not read or too many
 // open files, stay errors.
 func classifyDraftOpen(handle string, err error) error {
 	link := errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR)
 	switch {
-	case errors.Is(err, sessionlist.ErrDraftUnreadable):
+	case errors.Is(err, errDraftUnreadable):
 		return newDraftUnreadableRefusal(handle)
-	case errors.Is(err, sessionlist.ErrInstanceDir) && link:
+	case errors.Is(err, errInstanceDir) && link:
 		return refuseReview(clidoc.ReasonDraftUnsafePath, "the instance of %s is a link or isn't a directory; nothing was captured", handle)
-	case errors.Is(err, sessionlist.ErrInstanceDir):
+	case errors.Is(err, errInstanceDir):
 		return fmt.Errorf("niwa: error: the instance of %s can't be opened: %w", handle, err)
 	case errors.Is(err, fs.ErrNotExist):
 		return refuseReview(clidoc.ReasonDraftMissing, "the review %s has no %s yet", handle, reviewdraft.DraftFileName)
-	case link, errors.Is(err, unix.EXDEV), errors.Is(err, unix.ENXIO), errors.Is(err, sessionlist.ErrDraftNotBeneath):
+	case link, errors.Is(err, unix.EXDEV), errors.Is(err, unix.ENXIO), errors.Is(err, errDraftNotBeneath):
 		return refuseReview(clidoc.ReasonDraftUnsafePath, "the draft of %s is a link, or isn't a regular file inside its instance; nothing was captured", handle)
 	}
 	return fmt.Errorf("niwa: error: the draft of %s can't be opened: %w", handle, err)
@@ -201,9 +200,9 @@ func classifyDraftOpen(handle string, err error) error {
 // instanceDraftState says how the file in instance now compares with the one
 // captured, from fstat alone: the file isn't read again.
 func instanceDraftState(instance string, captured reviewdraft.Source) string {
-	f, fi, err := sessionlist.OpenInstanceFile(instance, reviewdraft.DraftFileName)
+	f, fi, err := openInstanceFile(instance, reviewdraft.DraftFileName)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, sessionlist.ErrInstanceDir):
+	case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errInstanceDir):
 		return clidoc.InstanceDraftGone
 	case err != nil:
 		return clidoc.InstanceDraftUnreadable

@@ -535,9 +535,6 @@ var excusedAgentNamingFiles = map[string]string{
 	"session_activity.go":     "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
 	"session_last_message.go": "reads a session's last message from the transcript one agent's harness writes, at the same path session_activity.go reads (DispatchLaunch, row 22); niwa knows no transcript for the other agent, so its sessions read agent-unsupported rather than being routed through a declaration",
 
-	"../sessionlist/job_state.go": "reads the same job-state file for the listing: the name a session has now, and whether its entry is gone, which only that agent's job entry records (DispatchLaunch, row 22); the other agent keeps no such name or entry, so its rows leave current_name out",
-	"../sessionlist/activity.go":  "reads the activity of a listed session from the same origin labels, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent's sessions read agent-unsupported",
-
 	// Kept to its own file so the excusal covers the hook check and not the
 	// rest of retask and resume.
 	"start_dir_hooks.go": "reads the settings files one agent's harness loads hooks from, in a directory a session is continued in because its transcript is kept there; only that agent's harness keeps transcripts by working directory, at the path its records make derivable (DispatchLaunch, row 22), so no other agent's session reaches the check",
@@ -568,16 +565,19 @@ var excusedAgentNamingFiles = map[string]string{
 // so, has somebody decided that it may? A file on the dispatch path may not
 // (the two scans above fail it). Any other file that does must be excused with
 // a reason. A new file naming an agent fails on arrival whatever it is called.
-//
-// The packages the session listing was moved to are held to the same rule.
 func TestNoUnreviewedAgentNamingInThisPackage(t *testing.T) {
-	files := sourceFiles(t, ".")
-	files = append(files, sourceFiles(t, "../sessionlist")...)
-	files = append(files, sourceFiles(t, "../enginebase")...)
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("reading package directory: %v", err)
+	}
 
 	var offenders []dispatchViolation
 	scanned := 0
-	for _, name := range files {
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
 		scanned++
 		// Files on the dispatch path are covered by the two scans above, which
 		// hold them to a stricter rule: they may not name an agent at all.
@@ -601,7 +601,7 @@ func TestNoUnreviewedAgentNamingInThisPackage(t *testing.T) {
 		t.Fatal("no files scanned; the guard would pass vacuously")
 	}
 	if len(offenders) > 0 {
-		t.Fatalf("%d site(s) name an agent in a file that is neither on the dispatch path nor excused:\n%s\nEither route the behavior through the launch declaration and add the file to dispatchPathFiles, or add it to excusedAgentNamingFiles naming the declaration that makes it one agent's.",
+		t.Fatalf("%d site(s) in this package name an agent in a file that is neither on the dispatch path nor excused:\n%s\nEither route the behavior through the launch declaration and add the file to dispatchPathFiles, or add it to excusedAgentNamingFiles naming the declaration that makes it one agent's.",
 			len(offenders), renderDispatchViolations(offenders))
 	}
 }

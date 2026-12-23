@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"os"
 	"path/filepath"
 	"strings"
@@ -464,7 +463,7 @@ func backstopUnit(t *testing.T, f passFixture, name string) (inst, clone string)
 // passConfigURL reads the clone URL of the fixture's repository.
 func passConfigURL(t *testing.T, f passFixture) string {
 	t.Helper()
-	cfg, err := sessionlist.LoadWorkspaceConfig(f.root)
+	cfg, err := loadWorkspaceConfig(f.root)
 	if err != nil {
 		t.Fatal(err)
 	}

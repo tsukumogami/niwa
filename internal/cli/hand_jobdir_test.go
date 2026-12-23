@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -93,7 +92,7 @@ func TestCleanupKeepsUnpushedWorkInTheJobDirectory(t *testing.T) {
 func discardJobPath(t *testing.T, f *cleanupFixture, p string) {
 	t.Helper()
 	now := time.Now()
-	err := removal.WriteDiscard(removal.NewLedgerStore(enginebase.HomeDir(), f.root), f.inst, removal.DiscardRecord{
+	err := removal.WriteDiscard(removal.NewLedgerStore(userHomeDir(), f.root), f.inst, removal.DiscardRecord{
 		Paths: []removal.DiscardPath{{Path: p, Owner: "dana", WrittenAt: now.UTC(), SessionID: tgtAlpha.sessionID}},
 	}, now)
 	if err != nil {

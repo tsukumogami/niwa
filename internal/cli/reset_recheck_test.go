@@ -16,7 +16,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -190,7 +189,7 @@ func writeSessionRecord(t *testing.T, pid int, session string) {
 	if runtime.GOOS == "darwin" {
 		start = time.UnixMicro(int64(info.Start)).UTC().Format("Mon Jan _2 15:04:05 2006")
 	}
-	dir := statusRecordsDirFor(enginebase.HomeDir())
+	dir := statusRecordsDirFor(userHomeDir())
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

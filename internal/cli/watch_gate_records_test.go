@@ -11,9 +11,9 @@ import (
 // fails when any of it names a path that writes a session mapping, a lineage
 // entry or an authority record (a dispatch, a resume, the from-hook
 // commands, a reap, or the stores themselves), or reaches the developer's
-// home: os.UserHomeDir, enginebase.HomeDir, the home-based jobs directory, or
-// .claude.json. The gates call the launch, capture, stop, gate and wake pieces
-// directly, and everything they touch lives in the run's temp root.
+// home: os.UserHomeDir, the home-based jobs directory, or .claude.json. The
+// gates call the launch, capture, stop, gate and wake pieces directly, and
+// everything they touch lives in the run's temp root.
 func TestLiveGatesReachNoRecordWriters(t *testing.T) {
 	forbidden := map[string]bool{
 		"runDispatch": true, "runDispatchCommand": true, "runResume": true,
@@ -21,7 +21,7 @@ func TestLiveGatesReachNoRecordWriters(t *testing.T) {
 		"runReap": true, "runReapVerdicts": true,
 		"WriteSessionMapping": true, "CreateLineageEntry": true, "CompleteLineageEntry": true,
 		"WriteAuthorityRecord": true, "WriteAuthorityCopy": true,
-		"UserHomeDir": true, "defaultJobsDir": true, "HomeDir": true, "preStubHome": true,
+		"UserHomeDir": true, "defaultJobsDir": true, "userHomeDir": true, "preStubHome": true,
 	}
 	fset := token.NewFileSet()
 	for _, file := range []string{"watch_continuation_live_test.go", "watch_mcp_deny_live_test.go"} {

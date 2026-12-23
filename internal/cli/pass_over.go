@@ -7,10 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -117,7 +115,7 @@ func selectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
 			ids[m.InstancePath] = append(ids[m.InstancePath], m.SessionID)
 		}
 	}
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	var units []stoppedUnit
 	for _, rec := range records {
 		if !rec.Ephemeral {
@@ -160,7 +158,7 @@ func stoppedActivity(jobsDir, home, instancePath, sessionID string) time.Time {
 		paths = append(paths, p)
 	}
 	if home != "" {
-		paths = append(paths, sessionlist.TranscriptPath(home, instancePath, sessionID, ""))
+		paths = append(paths, sessionTranscriptPath(home, instancePath, sessionID, ""))
 	}
 	for _, p := range paths {
 		if info, err := os.Stat(p); err == nil && info.ModTime().After(latest) {
@@ -231,7 +229,7 @@ func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 			return a.env.ReadBranches(a.ctx, u.InstancePath)
 		},
 	}
-	ledger := removal.NewLedgerStore(enginebase.HomeDir(), a.root)
+	ledger := removal.NewLedgerStore(userHomeDir(), a.root)
 	if seam != nil {
 		ledger = seam.ledger
 	}

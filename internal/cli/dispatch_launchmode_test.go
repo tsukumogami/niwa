@@ -9,7 +9,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
 // captureLaunchMode replaces the launch seam with one that records the process
@@ -30,9 +29,9 @@ func captureLaunchMode(t *testing.T, into *agentplan.LaunchMode) {
 // while everything else about the run stays real.
 func substituteLaunchSpec(t *testing.T, spec agentplan.LaunchSpec) {
 	t.Helper()
-	prev := enginebase.DispatchLaunchSpec
-	enginebase.DispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, true }
-	t.Cleanup(func() { enginebase.DispatchLaunchSpec = prev })
+	prev := dispatchLaunchSpec
+	dispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, true }
+	t.Cleanup(func() { dispatchLaunchSpec = prev })
 }
 
 // TestDispatchResolvesTheLaunchModeFromTheRunnerAndTheFlag is the command-level

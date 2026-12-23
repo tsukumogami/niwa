@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -21,15 +19,15 @@ import (
 // session records, and no caller that decides a removal, a stop mark or a
 // gone reading may read that as "no session here".
 
-// relHomeFixture points enginebase.HomeDir and HOME at a fresh home and sets
+// relHomeFixture points userHomeDir and HOME at a fresh home and sets
 // CLAUDE_CONFIG_DIR to claudeConfigDir ("" for unset). It returns the home and
 // the jobs directory production derives from it.
 func relHomeFixture(t *testing.T, claudeConfigDir string) (home, jobsDir string) {
 	t.Helper()
 	home = t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeConfigDir)
 	t.Setenv("CODEX_HOME", "")
@@ -213,7 +211,7 @@ func TestStoppedLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 // other session as gone.
 func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 	const other = "bbbbbbbb-2222-4222-8222-222222222222"
-	setup := func(t *testing.T, cfg string) sessionlist.Candidate {
+	setup := func(t *testing.T, cfg string) sessionCandidate {
 		relHomeFixture(t, cfg)
 		root := setupHookWorkspace(t, true)
 		inst := makeReapInstance(t, root, dispInstOld)
@@ -223,9 +221,9 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		return sessionlist.Candidate{SessionID: activitySessionID, InstanceName: filepath.Base(inst), InstancePath: inst, WorkspaceRoot: root}
+		return sessionCandidate{SessionID: activitySessionID, InstanceName: filepath.Base(inst), InstancePath: inst, WorkspaceRoot: root}
 	}
-	check := func(c sessionlist.Candidate) ([]string, error) {
+	check := func(c sessionCandidate) ([]string, error) {
 		b := newCleanupBlockers("target", c.InstanceName)
 		ids := cleanupSharedCheck(context.Background(), c, readCleanupSharing(c), &cleanupListing{}, b)
 		return ids, b.refusal()
@@ -259,7 +257,7 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 	}
 	t.Run("no home", func(t *testing.T) {
 		c := setup(t, "")
-		enginebase.HomeDir = func() string { return "" }
+		userHomeDir = func() string { return "" }
 		_, err := check(c)
 		var ref *workerRefusal
 		if !errors.As(err, &ref) || ref.State != retaskStateUnknown {
@@ -298,9 +296,9 @@ func TestDispatch_UnresolvedRecordStore_RefusesBeforeLaunch(t *testing.T) {
 			chdir(t, root)
 			f := installDispatchFakes(t, root)
 			home := t.TempDir()
-			prevHome := enginebase.HomeDir
-			enginebase.HomeDir = func() string { return home }
-			t.Cleanup(func() { enginebase.HomeDir = prevHome })
+			prevHome := userHomeDir
+			userHomeDir = func() string { return home }
+			t.Cleanup(func() { userHomeDir = prevHome })
 			t.Setenv("CODEX_HOME", "")
 			switch tc.value {
 			case "":

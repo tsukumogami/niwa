@@ -18,7 +18,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -682,7 +681,7 @@ func TestDispatch_Concurrent_DistinctMappings(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return "", "", err
 		}
-		body, err := json.Marshal(sessionlist.JobState{SessionID: sid, Template: bgJobTemplate})
+		body, err := json.Marshal(jobState{SessionID: sid, Template: bgJobTemplate})
 		if err != nil {
 			return "", "", err
 		}

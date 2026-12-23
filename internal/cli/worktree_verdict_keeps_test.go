@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -37,7 +36,7 @@ func unreadableConfig(t *testing.T, f *verdictFixture) {
 	if os.Geteuid() == 0 {
 		t.Skip("permissions don't bind root")
 	}
-	p := sessionlist.WorkspaceConfigPath(f.ws)
+	p := workspaceConfigPath(f.ws)
 	if err := os.Chmod(p, 0); err != nil {
 		t.Fatal(err)
 	}

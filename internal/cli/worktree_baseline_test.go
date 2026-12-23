@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -34,7 +33,7 @@ func baselineConfig(url, extra string) string {
 func newBaselineFixture(t *testing.T, extra string) *verdictFixture {
 	t.Helper()
 	f := newVerdictFixture(t, removalUnique)
-	putFile(t, sessionlist.WorkspaceConfigPath(f.ws), baselineConfig("file://"+f.bare, extra))
+	putFile(t, workspaceConfigPath(f.ws), baselineConfig("file://"+f.bare, extra))
 	f.setContent(t, "# myrepo\n\nfirst\n")
 	return f
 }

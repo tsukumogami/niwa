@@ -1,5 +1,0 @@
-github.com/BurntSushi/toml
-github.com/tsukumogami/niwa
-golang.org/x/sys
-golang.org/x/term
-mvdan.cc/sh/v3

@@ -12,9 +12,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/enginebase"
-	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -81,7 +78,7 @@ func ensureLockDir(t *testing.T, r agentplan.SessionRecords, home string) string
 func writeActivityRecord(t *testing.T, r agentplan.SessionRecords, home, cwd string, touched time.Time) string {
 	t.Helper()
 	ensureLockDir(t, r, home)
-	root := removal.RecordStoreRoot(r, home, func(string) string { return "" })
+	root := recordStoreRoot(r, home, func(string) string { return "" })
 	if root == "" {
 		t.Fatal("the session records resolve to no root under the fixture home")
 	}
@@ -157,12 +154,12 @@ func TestActivity_StaleRecordButLockHeld_Spared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-held")
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-24*time.Hour))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-24*time.Hour))
 	holdWriterLock(t, records, home)
 
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
@@ -206,12 +203,12 @@ func TestActivity_StaleRecordNoLock_Reclaimed(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-stale")
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Minute))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-time.Minute))
 
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
 		SessionID:    activitySessionID,
@@ -252,12 +249,12 @@ func TestActivity_AbandonedLockFile_Reclaimed(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-litter")
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Minute))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-time.Minute))
 
 	// The file, with no lock on it: exactly what is left when a worker is
 	// killed before it can unlink.
@@ -307,9 +304,9 @@ func TestActivity_RecentlyWorkedIn_Spared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-fresh")
 	writeActivityRecord(t, records, home, inst, now.Add(-time.Minute))
@@ -358,15 +355,15 @@ func TestActivity_FreshRecordIsNotProbed(t *testing.T) {
 	}
 
 	rec := sessionRecord{ID: activitySessionID, Cwd: t.TempDir(), Touched: now.Add(-time.Minute)}
-	live, known := recordActivityLive(records, rec, home, func(string) string { return "" }, now, sessionlist.DefaultReapIdleGrace)
+	live, known := recordActivityLive(records, rec, home, func(string) string { return "" }, now, defaultReapIdleGrace)
 	if !known || !live {
 		t.Fatalf("live=%v known=%v, want live and known: a record inside the grace period is answered without probing the lock", live, known)
 	}
 
 	// The control: the same store, the same unopenable lock path, a record just
 	// outside the grace period. Now the probe does run, and cannot answer.
-	stale := sessionRecord{ID: activitySessionID, Cwd: rec.Cwd, Touched: now.Add(-sessionlist.DefaultReapIdleGrace - time.Minute)}
-	if _, known := recordActivityLive(records, stale, home, func(string) string { return "" }, now, sessionlist.DefaultReapIdleGrace); known {
+	stale := sessionRecord{ID: activitySessionID, Cwd: rec.Cwd, Touched: now.Add(-defaultReapIdleGrace - time.Minute)}
+	if _, known := recordActivityLive(records, stale, home, func(string) string { return "" }, now, defaultReapIdleGrace); known {
 		t.Fatal("a stale record was answered without the lock being probed, so the check above proves nothing")
 	}
 }
@@ -383,12 +380,12 @@ func TestActivity_UnreadableLock_SparesAndReports(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-unreadable")
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Minute))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-time.Minute))
 
 	// A directory where the lock file belongs: the probe's open fails with
 	// something that is not "no such file", which is the unreadable case.
@@ -446,14 +443,14 @@ func TestActivity_BackstopSparesLiveQuietWorker(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 	t.Setenv("HOME", home)
 
 	inst := makeReapInstance(t, root, dispInstOld)
 	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-time.Hour))
 	holdWriterLock(t, records, home)
 
 	destroyed := stubDestroyAll(t)
@@ -472,7 +469,7 @@ func TestActivity_BackstopSparesLiveQuietWorker(t *testing.T) {
 func writeActivityRecordFor(t *testing.T, r agentplan.SessionRecords, home, cwd, sessionID string, touched time.Time) {
 	t.Helper()
 	ensureLockDir(t, r, home)
-	root := removal.RecordStoreRoot(r, home, func(string) string { return "" })
+	root := recordStoreRoot(r, home, func(string) string { return "" })
 	dir := root
 	for i := 0; i < r.Depth; i++ {
 		dir = filepath.Join(dir, fmt.Sprintf("d%d", i))
@@ -523,13 +520,13 @@ func TestActivity_AnotherSessionsRecordDoesNotAnswerForThisOne(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-stranger")
 	const otherSessionID = "01a00000-0000-7000-8000-0000000000cc"
-	writeActivityRecordFor(t, records, home, inst, otherSessionID, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
+	writeActivityRecordFor(t, records, home, inst, otherSessionID, now.Add(-defaultReapIdleGrace-time.Hour))
 
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
 		SessionID:    activitySessionID,
@@ -575,12 +572,12 @@ func TestActivity_SecondSessionInTheInstanceStaysReclaimable(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-two")
-	stale := now.Add(-sessionlist.DefaultReapIdleGrace - time.Hour)
+	stale := now.Add(-defaultReapIdleGrace - time.Hour)
 	writeActivityRecord(t, records, home, inst, stale)
 	writeActivityRecordFor(t, records, home, inst, "01a00000-0000-7000-8000-0000000000cc", stale)
 
@@ -620,14 +617,14 @@ func TestActivity_BackstopUnreadableProbe_SparesAndReports(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 	t.Setenv("HOME", home)
 
 	inst := makeReapInstance(t, root, dispInstOld)
 	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-time.Hour))
 
 	// A directory where the lock file belongs: the open fails with something
 	// that is not "no such file", so the probe cannot answer.
@@ -668,14 +665,14 @@ func TestActivity_BackstopReclaimsAbandonedWorker(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 	t.Setenv("HOME", home)
 
 	inst := makeReapInstance(t, root, dispInstOld)
 	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-time.Hour))
 
 	destroyed := stubDestroyAll(t)
 	n, err := reapBackstop(root, defaultJobsDir(), now)
@@ -700,15 +697,15 @@ func TestActivity_BackstopReclaimsAbandonedWorker(t *testing.T) {
 func TestReapIdleGrace_RejectsAValueThatWouldShortenIt(t *testing.T) {
 	for _, bad := range []string{"", "   ", "soon", "24", "-1h", "0s", "0"} {
 		t.Setenv("NIWA_REAP_IDLE_GRACE", bad)
-		if got := sessionlist.ReapIdleGrace(idleGraceWarning); got != sessionlist.DefaultReapIdleGrace {
-			t.Errorf("NIWA_REAP_IDLE_GRACE=%q gave %s, want the %s default", bad, got, sessionlist.DefaultReapIdleGrace)
+		if got := reapIdleGrace(); got != defaultReapIdleGrace {
+			t.Errorf("NIWA_REAP_IDLE_GRACE=%q gave %s, want the %s default", bad, got, defaultReapIdleGrace)
 		}
 	}
 	// 90m is under the 24h floor, so it's used only with the floor lowered,
 	// which the environment can't do.
 	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "90m")
-	if got := sessionlist.ReapIdleGrace(idleGraceWarning); got != 90*time.Minute {
+	if got := reapIdleGrace(); got != 90*time.Minute {
 		t.Errorf("NIWA_REAP_IDLE_GRACE=90m gave %s, want 90m", got)
 	}
 }
@@ -817,7 +814,7 @@ func TestWriterLockDir_FollowsTheAgentsOwnHomeOverride(t *testing.T) {
 	if got != want {
 		t.Errorf("writerLockDir with no override = %q, want %q", got, want)
 	}
-	if strings.HasPrefix(got, removal.RecordStoreRoot(records, "/home/someone", func(string) string { return "" })) {
+	if strings.HasPrefix(got, recordStoreRoot(records, "/home/someone", func(string) string { return "" })) {
 		t.Errorf("the lock directory %q sits inside the record store; it is a sibling of it", got)
 	}
 }
@@ -836,7 +833,7 @@ func TestActivity_RecordWithATraversingIDIsNotProbed(t *testing.T) {
 
 	home := t.TempDir()
 	now := time.Now()
-	stale := now.Add(-sessionlist.DefaultReapIdleGrace - time.Hour)
+	stale := now.Add(-defaultReapIdleGrace - time.Hour)
 
 	// A file outside the lock directory that a traversing id would reach. If
 	// the probe opened it, the test below would read it as an answer.
@@ -856,7 +853,7 @@ func TestActivity_RecordWithATraversingIDIsNotProbed(t *testing.T) {
 
 	for _, id := range []string{traversing, "../escape", "not-a-uuid", ""} {
 		rec := sessionRecord{ID: id, Cwd: t.TempDir(), Touched: stale}
-		live, known := recordActivityLive(records, rec, home, func(string) string { return "" }, now, sessionlist.DefaultReapIdleGrace)
+		live, known := recordActivityLive(records, rec, home, func(string) string { return "" }, now, defaultReapIdleGrace)
 		if live || known {
 			t.Errorf("record id %q: live=%v known=%v, want neither -- an id that is not a session id must not become a lock path", id, live, known)
 		}
@@ -866,7 +863,7 @@ func TestActivity_RecordWithATraversingIDIsNotProbed(t *testing.T) {
 	// does reach the probe, so the check above is rejecting the id rather than
 	// failing for some unrelated reason.
 	rec := sessionRecord{ID: activitySessionID, Cwd: t.TempDir(), Touched: stale}
-	if _, known := recordActivityLive(records, rec, home, func(string) string { return "" }, now, sessionlist.DefaultReapIdleGrace); !known {
+	if _, known := recordActivityLive(records, rec, home, func(string) string { return "" }, now, defaultReapIdleGrace); !known {
 		t.Fatal("a well-formed id did not reach the probe, so the rejections above prove nothing")
 	}
 }
@@ -885,12 +882,12 @@ func TestActivity_ReclamationOnIdlenessIsAnnounced(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, "test-ws-activity-announced")
-	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
+	writeActivityRecord(t, records, home, inst, now.Add(-defaultReapIdleGrace-time.Hour))
 
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
 		SessionID:    activitySessionID,
@@ -923,7 +920,7 @@ func TestActivity_ReclamationOnIdlenessIsAnnounced(t *testing.T) {
 	}
 	// How long it sat, so the reader knows which knob turns it. A reason that
 	// said only "idle" would not.
-	if !strings.Contains(notice.Reason, sessionlist.DefaultReapIdleGrace.String()) {
+	if !strings.Contains(notice.Reason, defaultReapIdleGrace.String()) {
 		t.Errorf("notice reason %q does not say how long the session went untouched", notice.Reason)
 	}
 }

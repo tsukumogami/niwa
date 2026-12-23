@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
@@ -289,10 +288,10 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// to that instance's creation time, so it never applies to this one;
 	// it is removed so the new instance starts with none. A file that can't
 	// be removed is only warned about.
-	if err := release.Remove(enginebase.HomeDir(), workspaceRoot, instanceName); err != nil {
+	if err := release.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the release file a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
-	if err := reviewhead.Remove(enginebase.HomeDir(), workspaceRoot, instanceName); err != nil {
+	if err := reviewhead.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the review-head record a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
 

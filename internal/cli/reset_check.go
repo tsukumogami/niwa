@@ -12,7 +12,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -163,7 +162,7 @@ func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, w
 		}
 		err := claudeProcessIn(procs, instanceDir)
 		if err == nil {
-			err = sessionProcess(procs, statusRecordsDirFor(enginebase.HomeDir()), owners)
+			err = sessionProcess(procs, statusRecordsDirFor(userHomeDir()), owners)
 		}
 		if err == nil || !time.Now().Before(deadline) || retaskSleep(ctx, retaskSettlePoll) != nil {
 			return err

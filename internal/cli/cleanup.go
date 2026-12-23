@@ -18,10 +18,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -287,7 +285,7 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 		return err
 	}
 
-	session := sessionlist.Identity(c)
+	session := sessionIdentity(c)
 	if jsonOut {
 		return clidoc.Encode(out, cleanupDoc{
 			Schema:   clidoc.KindCleanup,
@@ -457,7 +455,7 @@ var cleanupPlace = func(root string) attribution.Attribution { return callerplac
 // The checks under the lock report everything they find in one refusal
 // (cleanupBlockers). A refusal that comes before them names them all as not
 // made.
-func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string, discard, wsSet bool, errOut io.Writer) (cleanupResult, error) {
+func cleanupSession(ctx context.Context, c sessionCandidate, target string, discard, wsSet bool, errOut io.Writer) (cleanupResult, error) {
 	b := newCleanupBlockers(target, c.InstanceName)
 	if wsSet {
 		b.stopPrefix += " --" + stopWorkspaceFlag + " " + shellToken(c.WorkspaceRoot)
@@ -500,7 +498,7 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	if err != nil {
 		return badRecord(retaskAgentUnsupported, "the session's agent isn't one niwa knows, so its state can't be read")
 	}
-	spec, ok := enginebase.DispatchLaunchSpec(ag)
+	spec, ok := dispatchLaunchSpec(ag)
 	if !ok {
 		return badRecord(retaskAgentUnsupported, "niwa launches no background worker for the %s agent, so it has no state of that agent's to read", ag)
 	}
@@ -568,7 +566,7 @@ type cleanupSharing struct {
 	err      error
 }
 
-func readCleanupSharing(c sessionlist.Candidate) cleanupSharing {
+func readCleanupSharing(c sessionCandidate) cleanupSharing {
 	mappings, unread, err := workspace.ReadSessionStore(c.WorkspaceRoot)
 	if err != nil {
 		return cleanupSharing{err: fmt.Errorf("the workspace's session records can't be read, so niwa can't tell whether another session uses instance %s", c.InstanceName)}
@@ -612,7 +610,7 @@ func (s cleanupSharing) names(session string) bool {
 // says to and records in plan what happens to the agent's entry. An agent
 // whose entry is removed with the session (record presence) is read from the
 // listing and its job record; an agent that keeps its records (record
-// activity) through sessionlist.State, as reap reads it. Everything that blocks
+// activity) through sessionState, as reap reads it. Everything that blocks
 // the cleanup goes to b: a running session is session-running, suggesting the
 // stop command; another session listed in the instance is instance-shared; a
 // state that can't be read is state-unknown, and a short id Claude Code lists
@@ -621,8 +619,8 @@ func (s cleanupSharing) names(session string) bool {
 // named as not checked otherwise. It returns the session listing it read, so
 // the check of the other sessions recorded for the instance looks them up in
 // the same one; nil when it read none.
-func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
-	jobsDir := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
+func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
+	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	running := func(row claudeSessionRow) {
 		b.running = true
 		b.namesSession(row)
@@ -685,14 +683,14 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		}
 
 	case agentplan.LivenessRecordActivity:
-		verdict, why := sessionlist.State(c.Agent, c.SessionID, jobsDir, c.InstancePath, time.Now(), idleGraceWarning)
+		verdict, why := sessionState(c.Agent, c.SessionID, jobsDir, c.InstancePath, time.Now())
 		// The agent keeps its records whatever happens to the session, so
 		// there is no entry of its own to remove.
 		plan.entryOutcome = cleanupNotApplicable
 		switch verdict {
-		case sessionlist.IsLive:
+		case sessionIsLive:
 			running(claudeSessionRow{})
-		case sessionlist.IsGone:
+		case sessionIsGone:
 		default:
 			if why == "" {
 				why = "its state can't be read"
@@ -741,7 +739,7 @@ func (l *cleanupListing) lists(sessionID string) bool {
 // recorded session up: listed, it exists, so it is instance-shared whatever
 // directory the listing shows for it. The listing is the one cleanupReadEntry
 // read, or is read here once when it read none.
-func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cleanupSharing, listing *cleanupListing, b *cleanupBlockers) []string {
+func cleanupSharedCheck(ctx context.Context, c sessionCandidate, others cleanupSharing, listing *cleanupListing, b *cleanupBlockers) []string {
 	if others.err != nil {
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
@@ -754,7 +752,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 		}
 		jobsDir := ""
 		if ag, err := agent.ParseAgent(m.Agent); err == nil {
-			if spec, ok := enginebase.DispatchLaunchSpec(ag); ok {
+			if spec, ok := dispatchLaunchSpec(ag); ok {
 				if spec.Records.Liveness == agentplan.LivenessRecordPresence {
 					if listing == nil {
 						rows, err := listClaudeSessionsFunc(ctx)
@@ -773,12 +771,12 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 						continue
 					}
 				}
-				jobsDir = removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
+				jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 				if jobsDir == "" {
 					// An empty root is a store niwa can't find, not an empty
 					// one: read as empty, a session listed by presence would
 					// read gone and its instance would be removed under it.
-					why := removal.StoreRootUnresolved(spec.Records, enginebase.HomeDir(), os.Getenv)
+					why := removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv)
 					if why == "" {
 						why = "niwa can't find the agent's session records"
 					}
@@ -787,10 +785,10 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 				}
 			}
 		}
-		switch verdict, reason := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, idleGraceWarning); verdict {
-		case sessionlist.IsGone:
+		switch verdict, reason := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
+		case sessionIsGone:
 			ids = append(ids, m.SessionID)
-		case sessionlist.IsUnreadable:
+		case sessionIsUnreadable:
 			// Nothing was found: the other session's state couldn't be read.
 			// The reading's reason says why, a bad jobs root included, and
 			// goes last: it ends with the directory it names.
@@ -842,7 +840,7 @@ func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) end
 // record's outcome and, when --discard-unpushed was given and the removal of
 // the worktrees and the instance directory had started, the unpushed work the
 // scan found.
-func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candidate, target string, p cleanupPlan, b *cleanupBlockers, errOut io.Writer) (cleanupResult, error) {
+func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, b *cleanupBlockers, errOut io.Writer) (cleanupResult, error) {
 	root, dir := c.WorkspaceRoot, c.InstancePath
 
 	// reportProcesses reports a listing already taken: state-unknown when it
@@ -888,7 +886,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 		jobs         []doomedJobDir
 		vetErr       error
 	)
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	if p.onDisk || p.removeEntry {
 		env = newRemovalEnv(root, home, os.Getenv("PATH"))
 		defer env.Close()
@@ -1225,7 +1223,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 // are put back whenever the entry is kept. jobLosses is the waived work in the
 // session's job directory: a refusal after claude rm ran lists it, as gone
 // when the entry went and as possibly gone when it didn't.
-func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string, p cleanupPlan, worktrees *destroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
+func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, worktrees *destroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
 	refuse := func(detail string) error {
 		switch entry.Outcome {
 		case cleanupRemoved:

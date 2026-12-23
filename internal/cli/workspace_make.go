@@ -14,9 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -203,9 +201,9 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 	}
 
 	if strings.IndexFunc(folder, unicode.IsControl) >= 0 {
-		return enginebase.Refuse(clidoc.ReasonFolderInvalid, "the folder path holds a control character")
+		return workspaceRefuse(clidoc.ReasonFolderInvalid, "the folder path holds a control character")
 	}
-	globalCfg, err := enginebase.LoadRegistry()
+	globalCfg, err := loadRegistry()
 	if err != nil {
 		return err
 	}
@@ -217,7 +215,7 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		return err
 	}
 	if entry := globalCfg.LookupWorkspace(name); entry != nil && filepath.Clean(entry.Root) != root {
-		return enginebase.Refuse(clidoc.ReasonNameRegistered, "workspace name %q is registered at %s", name, entry.Root)
+		return workspaceRefuse(clidoc.ReasonNameRegistered, "workspace name %q is registered at %s", name, entry.Root)
 	}
 	rb, err := claimMakeFolder(root)
 	if err != nil {
@@ -444,10 +442,10 @@ func materializeMakeRoot(cmd *cobra.Command, cfg *config.WorkspaceConfig, root s
 // before any name is derived from it, so no refusal quotes a refused URL.
 func listedRepos(name string, specs []string) ([]workspace.ListedRepo, error) {
 	if !workspace.ValidListName(name) {
-		return nil, enginebase.Refuse(clidoc.ReasonNameInvalid, "workspace name %q breaks the name grammar (letters, digits, '.', '_' and '-', starting with a letter or digit, never .git or .niwa)", name)
+		return nil, workspaceRefuse(clidoc.ReasonNameInvalid, "workspace name %q breaks the name grammar (letters, digits, '.', '_' and '-', starting with a letter or digit, never .git or .niwa)", name)
 	}
 	if len(specs) == 0 {
-		return nil, enginebase.Refuse(clidoc.ReasonReposEmpty, "no --repo was given")
+		return nil, workspaceRefuse(clidoc.ReasonReposEmpty, "no --repo was given")
 	}
 	repos := make([]workspace.ListedRepo, 0, len(specs))
 	derived := map[string]bool{}
@@ -455,35 +453,35 @@ func listedRepos(name string, specs []string) ([]workspace.ListedRepo, error) {
 	for _, spec := range specs {
 		s := parseRepoSpec(spec)
 		if s.url == "" {
-			return nil, enginebase.Refuse(clidoc.ReasonURLEmpty, "--repo %q has an empty URL", spec)
+			return nil, workspaceRefuse(clidoc.ReasonURLEmpty, "--repo %q has an empty URL", spec)
 		}
 		switch repoURLReason(s.url) {
 		case clidoc.ReasonURLInvalid:
-			return nil, enginebase.Refuse(clidoc.ReasonURLInvalid, "the URL of repository %d has a shape that could make git run a command", len(repos)+1)
+			return nil, workspaceRefuse(clidoc.ReasonURLInvalid, "the URL of repository %d has a shape that could make git run a command", len(repos)+1)
 		case clidoc.ReasonURLCredentials:
-			return nil, enginebase.Refuse(clidoc.ReasonURLCredentials, "the URL of repository %d carries a password, user information or a query string; give it without them and let git's credential helper supply what the host needs", len(repos)+1)
+			return nil, workspaceRefuse(clidoc.ReasonURLCredentials, "the URL of repository %d carries a password, user information or a query string; give it without them and let git's credential helper supply what the host needs", len(repos)+1)
 		}
 		if s.hasName {
 			if !workspace.ValidListName(s.name) {
-				return nil, enginebase.Refuse(clidoc.ReasonRepoNameInvalid, "repository name %q breaks the name grammar", s.name)
+				return nil, workspaceRefuse(clidoc.ReasonRepoNameInvalid, "repository name %q breaks the name grammar", s.name)
 			}
 		} else {
 			s.name = deriveRepoName(s.url)
 			if !workspace.ValidListName(s.name) {
-				return nil, enginebase.Refuse(clidoc.ReasonDerivedNameInvalid, "the name %q derived from %q breaks the name grammar; give one with name=", s.name, s.url)
+				return nil, workspaceRefuse(clidoc.ReasonDerivedNameInvalid, "the name %q derived from %q breaks the name grammar; give one with name=", s.name, s.url)
 			}
 		}
 		if s.group == "" && !s.hasGroup {
 			s.group = defaultListGroup
 		}
 		if !workspace.ValidListName(s.group) {
-			return nil, enginebase.Refuse(clidoc.ReasonGroupNameInvalid, "group %q breaks the name grammar", s.group)
+			return nil, workspaceRefuse(clidoc.ReasonGroupNameInvalid, "group %q breaks the name grammar", s.group)
 		}
 		if i, ok := byName[s.name]; ok {
 			if derived[s.name] || !s.hasName {
-				return nil, enginebase.Refuse(clidoc.ReasonDerivedNameDuplicate, "repositories %d and %d are both named %q; give one a name with name=", i+1, len(repos)+1, s.name)
+				return nil, workspaceRefuse(clidoc.ReasonDerivedNameDuplicate, "repositories %d and %d are both named %q; give one a name with name=", i+1, len(repos)+1, s.name)
 			}
-			return nil, enginebase.Refuse(clidoc.ReasonRepoNameDuplicate, "repositories %d and %d are both named %q", i+1, len(repos)+1, s.name)
+			return nil, workspaceRefuse(clidoc.ReasonRepoNameDuplicate, "repositories %d and %d are both named %q", i+1, len(repos)+1, s.name)
 		}
 		byName[s.name] = len(repos)
 		derived[s.name] = !s.hasName
@@ -651,16 +649,16 @@ func checkMakeFolder(root string) error {
 func checkExistingMakeFolder(root string, fi fs.FileInfo) error {
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
-		return enginebase.Refuse(clidoc.ReasonFolderInvalid, "%s is a symlink", root)
+		return workspaceRefuse(clidoc.ReasonFolderInvalid, "%s is a symlink", root)
 	case !fi.IsDir():
-		return enginebase.Refuse(clidoc.ReasonFolderInvalid, "%s isn't a directory", root)
+		return workspaceRefuse(clidoc.ReasonFolderInvalid, "%s isn't a directory", root)
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", root, err)
 	}
 	if len(entries) > 0 {
-		return enginebase.Refuse(clidoc.ReasonFolderNotEmpty, "%s isn't empty", root)
+		return workspaceRefuse(clidoc.ReasonFolderNotEmpty, "%s isn't empty", root)
 	}
 	return nil
 }
@@ -673,13 +671,13 @@ func checkExistingMakeFolder(root string, fi fs.FileInfo) error {
 // that fails counts as nothing there.
 func checkMakeFolderPlace(root string) error {
 	for dir := filepath.Dir(root); ; {
-		ws, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile))
-		prev, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile))
+		ws, _ := probeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile))
+		prev, _ := probeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile))
 		if ws || prev {
-			return enginebase.Refuse(clidoc.ReasonFolderInWorkspace, "%s is inside the workspace at %s", root, dir)
+			return workspaceRefuse(clidoc.ReasonFolderInWorkspace, "%s is inside the workspace at %s", root, dir)
 		}
-		if inst, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, workspace.StateDir, workspace.StateFile)); inst {
-			return enginebase.Refuse(clidoc.ReasonFolderInInstance, "%s is inside the instance at %s", root, dir)
+		if inst, _ := probeConfigFile(filepath.Join(dir, workspace.StateDir, workspace.StateFile)); inst {
+			return workspaceRefuse(clidoc.ReasonFolderInInstance, "%s is inside the instance at %s", root, dir)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -701,7 +699,7 @@ func claimMakeFolder(root string) (*makeRollback, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		if err := os.Mkdir(root, 0o755); err != nil {
 			if errors.Is(err, fs.ErrExist) {
-				return nil, enginebase.Refuse(clidoc.ReasonFolderNotEmpty, "%s was made by something else while this run was claiming it", root)
+				return nil, workspaceRefuse(clidoc.ReasonFolderNotEmpty, "%s was made by something else while this run was claiming it", root)
 			}
 			return nil, fmt.Errorf("making %s: %w", root, err)
 		}
@@ -719,7 +717,7 @@ func claimMakeFolder(root string) (*makeRollback, error) {
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	if err := os.Mkdir(niwaDir, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return nil, enginebase.Refuse(clidoc.ReasonFolderNotEmpty, "another make claimed %s first", root)
+			return nil, workspaceRefuse(clidoc.ReasonFolderNotEmpty, "another make claimed %s first", root)
 		}
 		if made {
 			_ = os.Remove(root)

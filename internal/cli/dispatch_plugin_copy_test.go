@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/pluginstore"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -201,7 +200,7 @@ func TestMergeDeclaredPlugins_LaunchesTheListedPath(t *testing.T) {
 	}
 }
 
-// seamHomeStore points the enginebase.HomeDir seam at a fresh home and HOME at a
+// seamHomeStore points the userHomeDir seam at a fresh home and HOME at a
 // different fresh directory, so a lookup that skipped the seam would find the
 // other one. It returns both homes. Nothing here reaches the developer's own
 // home: both are temporary directories.
@@ -210,15 +209,15 @@ func seamHomeStore(t *testing.T) (seamHome, envHome string) {
 	seamHome = canonicalTempDir(t)
 	envHome = canonicalTempDir(t)
 	t.Setenv("HOME", envHome)
-	prev := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return seamHome }
-	t.Cleanup(func() { enginebase.HomeDir = prev })
+	prev := userHomeDir
+	userHomeDir = func() string { return seamHome }
+	t.Cleanup(func() { userHomeDir = prev })
 	return seamHome, envHome
 }
 
 // TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam checks the host
 // plugin store a link inside the instance may lead into is found through the
-// enginebase.HomeDir seam, so the rule can be tested entirely under a fixture home:
+// userHomeDir seam, so the rule can be tested entirely under a fixture home:
 // a link into the store under the seam's home is launched, and a link into
 // the same layout under HOME, when HOME names another directory, is refused
 // as outside the store. With no home from the seam there is no store, and
@@ -262,7 +261,7 @@ func TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam(t *testing.T) {
 
 	t.Run("no home from the seam", func(t *testing.T) {
 		_, envHome := seamHomeStore(t)
-		enginebase.HomeDir = func() string { return "" }
+		userHomeDir = func() string { return "" }
 		inst := copyTestInstance(t)
 		if got := hostPluginStoreDir(inst); got != "" {
 			t.Fatalf("hostPluginStoreDir = %q with no home from the seam, want none", got)

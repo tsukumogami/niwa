@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"path/filepath"
 	"testing"
 )
@@ -22,7 +21,7 @@ func TestDiscard_AnInstanceFileNamedLikeAJobPathKeepsTheUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := f.markedPass.run(t)
-	if copies := filesHolding(t, instContent, filepath.Dir(f.root), enginebase.HomeDir()); len(copies) == 0 {
+	if copies := filesHolding(t, instContent, filepath.Dir(f.root), userHomeDir()); len(copies) == 0 {
 		t.Errorf("the pass deleted %s and left no copy of it", own)
 	}
 	f.kept(t, res, "job:x")

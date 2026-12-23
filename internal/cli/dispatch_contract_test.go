@@ -9,7 +9,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -117,12 +116,12 @@ func TestDispatchUsesTheResolvedAgentsSpec(t *testing.T) {
 	}
 
 	var askedFor []agent.Agent
-	prevSpec := enginebase.DispatchLaunchSpec
-	enginebase.DispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
+	prevSpec := dispatchLaunchSpec
+	dispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
 		askedFor = append(askedFor, ag)
 		return invented, true
 	}
-	t.Cleanup(func() { enginebase.DispatchLaunchSpec = prevSpec })
+	t.Cleanup(func() { dispatchLaunchSpec = prevSpec })
 
 	var preflighted []string
 	prevLook := lookAgentBinary
@@ -227,9 +226,9 @@ func TestDispatchSharedHalfRunsForEveryAgent(t *testing.T) {
 			resumable := spec
 			resumable.ResumeDuringTurn = true
 			resumable.Runner = agentplan.RunnerSelfBackgrounding
-			prevSpec := enginebase.DispatchLaunchSpec
-			enginebase.DispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return resumable, true }
-			t.Cleanup(func() { enginebase.DispatchLaunchSpec = prevSpec })
+			prevSpec := dispatchLaunchSpec
+			dispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return resumable, true }
+			t.Cleanup(func() { dispatchLaunchSpec = prevSpec })
 
 			if _, _, err := runDispatchCmd(t, "do a thing"); err != nil {
 				t.Fatalf("dispatch: %v", err)
@@ -540,9 +539,9 @@ func TestDispatchDoesNotResumeAnAgentThatRefusesMidTurn(t *testing.T) {
 	}
 	refusing := base
 	refusing.ResumeDuringTurn = false
-	prevSpec := enginebase.DispatchLaunchSpec
-	enginebase.DispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return refusing, true }
-	t.Cleanup(func() { enginebase.DispatchLaunchSpec = prevSpec })
+	prevSpec := dispatchLaunchSpec
+	dispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return refusing, true }
+	t.Cleanup(func() { dispatchLaunchSpec = prevSpec })
 
 	_, stderr, err := runDispatchCmd(t, "do a thing")
 	if err != nil {
@@ -560,7 +559,7 @@ func TestDispatchDoesNotResumeAnAgentThatRefusesMidTurn(t *testing.T) {
 	attached = false
 	allowing := base
 	allowing.ResumeDuringTurn = true
-	enginebase.DispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return allowing, true }
+	dispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return allowing, true }
 	if _, _, err := runDispatchCmd(t, "do another thing"); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -601,9 +600,9 @@ func TestDispatchHintBlockCarriesTheGrant(t *testing.T) {
 	dispatchDetach = true
 
 	spec := grantingSpec()
-	prevSpec := enginebase.DispatchLaunchSpec
-	enginebase.DispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, true }
-	t.Cleanup(func() { enginebase.DispatchLaunchSpec = prevSpec })
+	prevSpec := dispatchLaunchSpec
+	dispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, true }
+	t.Cleanup(func() { dispatchLaunchSpec = prevSpec })
 
 	prevLook := lookAgentBinary
 	lookAgentBinary = func(name string) (string, error) { return "/usr/bin/" + name, nil }
@@ -686,9 +685,9 @@ func TestDispatchAttachFailureFallbackCarriesTheGrant(t *testing.T) {
 	dispatchDetach = false
 
 	spec := grantingSpec()
-	prevSpec := enginebase.DispatchLaunchSpec
-	enginebase.DispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, true }
-	t.Cleanup(func() { enginebase.DispatchLaunchSpec = prevSpec })
+	prevSpec := dispatchLaunchSpec
+	dispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, true }
+	t.Cleanup(func() { dispatchLaunchSpec = prevSpec })
 
 	prevLook := lookAgentBinary
 	lookAgentBinary = func(name string) (string, error) { return "/usr/bin/" + name, nil }
@@ -733,9 +732,9 @@ func TestSessionResumeCommandFailsClosed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec, ok := tc.spec, tc.ok
-			prev := enginebase.DispatchLaunchSpec
-			enginebase.DispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, ok }
-			t.Cleanup(func() { enginebase.DispatchLaunchSpec = prev })
+			prev := dispatchLaunchSpec
+			dispatchLaunchSpec = func(agent.Agent) (agentplan.LaunchSpec, bool) { return spec, ok }
+			t.Cleanup(func() { dispatchLaunchSpec = prev })
 
 			if got := sessionResumeCommand(tc.mapping); got != "" {
 				t.Errorf("sessionResumeCommand = %q, want \"\"", got)

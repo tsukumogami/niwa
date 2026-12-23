@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -182,7 +181,7 @@ func recordHelper(ctx context.Context, arg string, pid int, purpose string) erro
 		Purpose:   removal.ScrubEvidence(purpose, maxHelperPurpose),
 		WrittenAt: helperNow(),
 	}
-	if err := removal.WritePidRecord(removal.NewLedgerStore(enginebase.HomeDir(), root), instance, rec); err != nil {
+	if err := removal.WritePidRecord(removal.NewLedgerStore(userHomeDir(), root), instance, rec); err != nil {
 		return helperRefusal(arg, "the record could not be written: %v", err)
 	}
 	return nil

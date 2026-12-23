@@ -13,10 +13,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
-	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -210,13 +209,13 @@ func TestResumedHookPruningIgnoresHOME(t *testing.T) {
 			resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
 			turn := resume.Add(3 * time.Second)
 			f.writeTranscript(t, resumedTurnTranscript(resume, turn))
-			home := enginebase.HomeDir()
+			home := userHomeDir()
 			resumedHookHomeDir = func() (string, error) { return home, nil }
 			t.Cleanup(func() { resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil } })
 			forged := t.TempDir()
-			fake := claudeconfig.TranscriptPath(filepath.Join(forged, ".claude"), inst, modeTestSession)
+			fake := sessionattach.TranscriptPathIn(filepath.Join(forged, ".claude"), inst, modeTestSession)
 			if forge == "CLAUDE_CONFIG_DIR" {
-				fake = claudeconfig.TranscriptPath(forged, inst, modeTestSession)
+				fake = sessionattach.TranscriptPathIn(forged, inst, modeTestSession)
 			}
 			if err := os.MkdirAll(filepath.Dir(fake), 0o700); err != nil {
 				t.Fatal(err)

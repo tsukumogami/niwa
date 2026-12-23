@@ -15,7 +15,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -641,7 +640,7 @@ func appendAnswersConfig(t *testing.T, root, tables string) {
 	}
 	// The retask fixture points HOME and XDG_CONFIG_HOME at temporary
 	// directories, so this registers the root in the fixture's registry.
-	registerAnswerWorkspace(t, enginebase.HomeDir(), "ws", root)
+	registerAnswerWorkspace(t, userHomeDir(), "ws", root)
 }
 
 // countingScript answers leave-standing with go on its first run and leave
@@ -758,7 +757,7 @@ func TestActHooksEachHaveTheirOwnBudget(t *testing.T) {
 
 	// One gate shared by both hooks is what this guards against: its
 	// second ask can't fit once the first took the whole budget.
-	g := newActAnswerGate(enginebase.HomeDir(), false)
+	g := newActAnswerGate(userHomeDir(), false)
 	m := unstickMarker(rf)
 	req := observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act"}
 	if _, err := actAnswers(g, m, req, time.Now()); err != nil {

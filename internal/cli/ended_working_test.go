@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -49,7 +48,7 @@ func beforeListing(t *testing.T, n int, fn func()) {
 // decodeActivity is the activity niwa reads from a job state body.
 func decodeActivity(t *testing.T, fields string) watch.JobActivity {
 	t.Helper()
-	var js sessionlist.JobState
+	var js jobState
 	if err := json.Unmarshal([]byte(observeJobBody(fields)), &js); err != nil {
 		t.Fatal(err)
 	}

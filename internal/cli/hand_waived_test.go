@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 )
 
@@ -58,14 +57,14 @@ func TestPrintWaivedPrintsOneScrubbedLinePerItem(t *testing.T) {
 
 // waivedFixture is a destroy instance, alpha, with a clone whose HEAD is
 // pushed, a tag only the clone holds and a notes.txt at the instance's top
-// level: the repository and outside checks keep it. enginebase.HomeDir is a
+// level: the repository and outside checks keep it. userHomeDir is a
 // temporary directory, where the removal records go.
 func waivedFixture(t *testing.T) (root, home, clone string) {
 	t.Helper()
 	home = canonicalTempDir(t)
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	root, clone = destroyScanInstance(t, nil)
 	passGit(t, clone, "tag", "v1")
@@ -280,7 +279,7 @@ func TestCleanupDiscardListsAndRecordsWhatItWaives(t *testing.T) {
 	writeTestFile(t, filepath.Join(f.inst, "notes.txt"), "mine\n")
 	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
 
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	var seen []release.Removal
 	prev := worktreeRemover
 	worktreeRemover = failingRemover{read: func() {
@@ -321,7 +320,7 @@ func TestCleanupDiscardListsAndRecordsWhatItWaives(t *testing.T) {
 func TestCleanupDiscardWaivesNothingWhenNothingKeepsTheInstance(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 
 	_, errOut, err := f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
@@ -74,7 +73,7 @@ func TestWakeAttachedReadsTheRecordAndTheProcesses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", cfg)
-			dir := statusRecordsDirFor(enginebase.HomeDir())
+			dir := statusRecordsDirFor(userHomeDir())
 			if dir != filepath.Join(cfg, "sessions") {
 				t.Fatalf("status record directory = %q, want under CLAUDE_CONFIG_DIR", dir)
 			}

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -67,7 +66,7 @@ func (a *passActor) recordUnit(o unitOutcome) {
 	if _, err := os.Lstat(o.InstancePath); errors.Is(err, fs.ErrNotExist) {
 		return
 	}
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	ledger := removal.NewLedgerStore(home, a.root)
 	var prev *removal.UnitRecord
 	if r := removal.ReadUnit(ledger, o.InstancePath); r.Kind == removal.UnitValid {
@@ -358,7 +357,7 @@ func countStopped(workspaceRoot string) (int, int64) {
 	if err != nil {
 		return 0, 0
 	}
-	ledger := removal.NewLedgerStore(enginebase.HomeDir(), workspaceRoot)
+	ledger := removal.NewLedgerStore(userHomeDir(), workspaceRoot)
 	var n int
 	var size int64
 	for _, dir := range dirs {

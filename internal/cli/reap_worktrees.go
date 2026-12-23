@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -77,7 +75,7 @@ func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.
 
 // sweepHookWorktreesIn is sweepHookWorktrees over a given list of instances.
 func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir string, now time.Time, stderr io.Writer) int {
-	grace := sessionlist.ReapIdleGrace(idleGraceWarning)
+	grace := reapIdleGrace()
 	ctx := context.Background()
 	// One gate per sweep, so the whole sweep shares one time budget, as each
 	// reap pass does.
@@ -118,7 +116,7 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				continue
 			}
 			if env == nil {
-				env = newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+				env = newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 				defer env.Close()
 			}
 			// The walk and the configuration check on every repository
@@ -236,7 +234,7 @@ func hookSessionEnded(st worktree.SessionLifecycleState, jobsDir string, now tim
 	if err != nil || now.Sub(created) < grace {
 		return false
 	}
-	return sessionlist.JobEntryGone(jobsDir, st.ClaudeSessionID)
+	return jobEntryGone(jobsDir, st.ClaudeSessionID)
 }
 
 // claudeSessionEnded reports whether the Claude Code session that asked for

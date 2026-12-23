@@ -10,9 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -38,17 +36,17 @@ func newGoneHeldFixture(t *testing.T, name string) (*createFlowFixture, worktree
 	passGit(t, f.repoPath, "remote", "add", "origin", "file://"+bare)
 	passGit(t, f.repoPath, "push", "-q", "origin", "main")
 	cfg := "[workspace]\nname = \"testws\"\n\n[groups." + f.group + "]\n\n[repos." + f.repo + "]\nurl = \"file://" + bare + "\"\ngroup = \"" + f.group + "\"\n\n[repos." + f.repo + ".claude]\nenabled = false\n"
-	if err := os.WriteFile(sessionlist.WorkspaceConfigPath(f.root), []byte(cfg), 0o644); err != nil {
+	if err := os.WriteFile(workspaceConfigPath(f.root), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	home := canonicalTempDir(t)
-	prevHome, prevEnv := enginebase.HomeDir, newRemovalEnv
-	enginebase.HomeDir = func() string { return home }
+	prevHome, prevEnv := userHomeDir, newRemovalEnv
+	userHomeDir = func() string { return home }
 	newRemovalEnv = func(r, _, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { enginebase.HomeDir, newRemovalEnv = prevHome, prevEnv })
+	t.Cleanup(func() { userHomeDir, newRemovalEnv = prevHome, prevEnv })
 
 	st := createViaHook(t, f, name)
 	if st.CreatedBy != worktree.CreatedByWorktreeHook {

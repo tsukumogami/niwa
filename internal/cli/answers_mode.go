@@ -10,7 +10,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // The mode question: [session.answers.mode]. The removal rule's keep check
@@ -261,7 +260,7 @@ var modeOwnFacts = func(m observe.Marker, now time.Time) (clidoc.ModeFact, clido
 	if err != nil || c.SessionID != m.SessionID {
 		return clidoc.ModeFact{Unreadable: true}, clidoc.Activity{}
 	}
-	return sessionlist.ModeFact(c.WorkspaceRoot, c), sessionlist.Activity(c, now)
+	return sessionModeFact(c.WorkspaceRoot, c), sessionActivity(c, now)
 }
 
 // sessionMode asks the gate's mode command about m's session standing on d,
@@ -337,6 +336,32 @@ func removalModeAnswer(a observe.ModeAnswer, at time.Time) *removal.ModeAnswer {
 		}
 	}
 	return out
+}
+
+// workspaceModeCommand reports whether the workspace at root configures a
+// mode command. A configuration that can't be read configures none, as the
+// gate reads it.
+func workspaceModeCommand(root string) bool {
+	cfg, err := loadWorkspaceConfig(root)
+	return err == nil && cfg.Session.Answers.Mode.Configured()
+}
+
+// modeAnswered is the last answer the workspace's mode command gave about
+// sessionID, as the observer kept it under home: nil when configured is false
+// (the workspace has no mode command) or no answer is kept.
+func modeAnswered(home string, configured bool, sessionID string) *clidoc.ModeAnswered {
+	if !configured {
+		return nil
+	}
+	st, err := observe.ReadUnstickState(home, sessionID)
+	if err != nil || st.ModeAnswer == nil {
+		return nil
+	}
+	n := st.ModeAnswer
+	return &clidoc.ModeAnswered{
+		Answer: n.Answer, Basis: n.Basis, Holder: n.Holder, Source: n.Command,
+		At: n.At.UTC().Format(time.RFC3339), CantTell: string(n.CantTell), Detail: n.Detail,
+	}
 }
 
 // modeAnsweredLine says what a kept mode answer is, for a line of text.

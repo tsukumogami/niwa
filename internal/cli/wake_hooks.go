@@ -13,10 +13,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -732,7 +730,7 @@ var needTagPattern = regexp.MustCompile(`\[need ([^\]\s]+)\]`)
 // needs PreStop read are checked again; any call still pending is checked as
 // in PreStop.
 func (w *wakeRun) clearableDialog(s workerSnapshot, prior []string) ([]string, error) {
-	path := sessionlist.TranscriptPath(enginebase.HomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
+	path := sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
 	calls, err := readPendingCallsFunc(path)
 	if err != nil {
 		return nil, wakeRefusal(wakeReasonCantTell, "the session's open dialog can't be read from its transcript (%v)", err)
@@ -1504,14 +1502,14 @@ func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
 }
 
 // wakePersonTurnOf is the person's last turn in the session s names, at now,
-// by sessionlist.LastPersonTurn: the read the removal keep's activity window uses. The
+// by lastPersonTurn: the read the removal keep's activity window uses. The
 // transcript and the ledger read are the ones under the id the session runs
 // under now, where a person's turn and the wake's ledger entry land.
 func wakePersonTurnOf(s workerSnapshot, now time.Time) activity.Activity {
 	v := s.View
-	c := sessionlist.NewCandidate(workspace.CanonicalPath(v.Root), v.Mapping, v.Record)
+	c := newSessionCandidate(workspace.CanonicalPath(v.Root), v.Mapping, v.Record)
 	c.SessionID, c.InstancePath = v.running(), v.InstancePath
-	person, _ := sessionlist.LastPersonTurn(c, now)
+	person, _ := lastPersonTurn(c, now)
 	return person
 }
 
@@ -1523,7 +1521,7 @@ func wakeUnitOverOf(s workerSnapshot, now time.Time) bool {
 	if v.InstancePath == "" || v.Root == "" {
 		return false
 	}
-	return removal.ReadMark(removal.NewLedgerStore(enginebase.HomeDir(), v.Root), v.InstancePath, now, nil).Kind == removal.MarkValid
+	return removal.ReadMark(removal.NewLedgerStore(userHomeDir(), v.Root), v.InstancePath, now, nil).Kind == removal.MarkValid
 }
 
 // wakeStoppedOnPurposeOf reports whether a person stopped the session with
@@ -1546,7 +1544,7 @@ func wakeStoppedOnPurposeOf(s workerSnapshot) (bool, error) {
 	if !note.StoppedOnPurpose() {
 		return false, nil
 	}
-	last, ok := lastTranscriptTurn(sessionlist.TranscriptPath(enginebase.HomeDir(), v.InstancePath, v.running(), v.SessionID))
+	last, ok := lastTranscriptTurn(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if !ok {
 		return true, nil
 	}

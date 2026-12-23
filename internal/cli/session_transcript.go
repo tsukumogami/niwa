@@ -6,8 +6,38 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 )
+
+// sessionTranscriptPath is the path to read the transcript of the session
+// sessionID from, started at the instance at instancePath: the file
+// sessiontranscript.Find accepts, the one it can't read, or, with neither,
+// the path at the instance root, where the caller's own read reports it
+// missing. jobID is the id the session's job state is kept under, when it
+// isn't sessionID.
+func sessionTranscriptPath(home, instancePath, sessionID, jobID string) string {
+	return transcriptPathFor(sessiontranscript.Query{
+		ClaudeDir: claudeconfig.Dir(home, os.Getenv),
+		Instance:  instancePath,
+		SessionID: sessionID,
+		JobID:     jobID,
+		Deep:      true,
+	})
+}
+
+// transcriptPathFor is sessionTranscriptPath for a query the caller built.
+func transcriptPathFor(q sessiontranscript.Query) string {
+	found, err := sessiontranscript.Find(q)
+	if err == nil {
+		return found.Path
+	}
+	var unreadable *sessiontranscript.UnreadableError
+	if errors.As(err, &unreadable) {
+		return unreadable.Path
+	}
+	return sessionattach.TranscriptPathIn(q.ClaudeDir, q.Instance, q.SessionID)
+}
 
 // findWorkerTranscript is the transcript check retask and resume make before
 // they stop or launch anything. It returns where the session's transcript is

@@ -24,7 +24,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -256,23 +255,21 @@ func TestReviewOpenRefusesTheFile(t *testing.T) {
 			t.Cleanup(func() { reviewDraftOwned = prev })
 		}},
 		{"a draft over the cap", clidoc.ReasonDraftUnsafePath, func(t *testing.T, f *openFixture) {
-			f.draft(t, goodDraft(strings.Repeat("x", sessionlist.ReviewDraftReadLimit)))
+			f.draft(t, goodDraft(strings.Repeat("x", reviewDraftReadLimit)))
 		}},
 		{"a draft that grows past the cap after the open", clidoc.ReasonDraftUnsafePath, func(t *testing.T, f *openFixture) {
 			f.draft(t, goodDraft("x"))
-			prev := sessionlist.ReviewDraftReader
-			sessionlist.ReviewDraftReader = func(*os.File) io.Reader {
-				return strings.NewReader(strings.Repeat("x", sessionlist.ReviewDraftReadLimit+10))
-			}
-			t.Cleanup(func() { sessionlist.ReviewDraftReader = prev })
+			prev := reviewDraftReader
+			reviewDraftReader = func(*os.File) io.Reader { return strings.NewReader(strings.Repeat("x", reviewDraftReadLimit+10)) }
+			t.Cleanup(func() { reviewDraftReader = prev })
 		}},
 		{"a read that fails after the open", clidoc.ReasonDraftUnreadable, func(t *testing.T, f *openFixture) {
 			f.draft(t, goodDraft("x"))
-			prev := sessionlist.ReviewDraftReader
-			sessionlist.ReviewDraftReader = func(*os.File) io.Reader {
+			prev := reviewDraftReader
+			reviewDraftReader = func(*os.File) io.Reader {
 				return io.MultiReader(strings.NewReader("{"), errReader{syscall.EIO})
 			}
-			t.Cleanup(func() { sessionlist.ReviewDraftReader = prev })
+			t.Cleanup(func() { reviewDraftReader = prev })
 		}},
 		{"an empty file", clidoc.ReasonDraftInvalid, func(t *testing.T, f *openFixture) { f.draft(t, "") }},
 		{"a Markdown draft", clidoc.ReasonDraftInvalid, func(t *testing.T, f *openFixture) { f.draft(t, "Looks good.") }},
@@ -333,10 +330,10 @@ func TestClassifyDraftOpen(t *testing.T) {
 		{unix.ENOTDIR, clidoc.ReasonDraftUnsafePath},
 		{unix.EXDEV, clidoc.ReasonDraftUnsafePath},
 		{unix.ENXIO, clidoc.ReasonDraftUnsafePath},
-		{sessionlist.ErrDraftNotBeneath, clidoc.ReasonDraftUnsafePath},
-		{fmt.Errorf("%w: %w", sessionlist.ErrInstanceDir, unix.ELOOP), clidoc.ReasonDraftUnsafePath},
-		{fmt.Errorf("%w: %w", sessionlist.ErrDraftUnreadable, unix.EIO), clidoc.ReasonDraftUnreadable},
-		{fmt.Errorf("%w: %w", sessionlist.ErrInstanceDir, unix.ENOENT), ""},
+		{errDraftNotBeneath, clidoc.ReasonDraftUnsafePath},
+		{fmt.Errorf("%w: %w", errInstanceDir, unix.ELOOP), clidoc.ReasonDraftUnsafePath},
+		{fmt.Errorf("%w: %w", errDraftUnreadable, unix.EIO), clidoc.ReasonDraftUnreadable},
+		{fmt.Errorf("%w: %w", errInstanceDir, unix.ENOENT), ""},
 		{unix.EACCES, ""},
 		{unix.EMFILE, ""},
 		{unix.ENFILE, ""},

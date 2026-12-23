@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -160,7 +159,7 @@ func TestOnlyAClaudeSessionIsWatched(t *testing.T) {
 	home := t.TempDir()
 	var stderr strings.Builder
 	m := observerMarker(dispatchTestSessionID, "d-1", "/ws", "/ws/inst", time.Now())
-	codex, _ := enginebase.DispatchLaunchSpec(agent.AgentCodex)
+	codex, _ := dispatchLaunchSpec(agent.AgentCodex)
 	watchDispatchedSession(&stderr, home, codex, m)
 	if stderr.Len() != 0 || observerSpawnsFor(home) != 0 {
 		t.Fatalf("a Codex session was handed to the watcher: stderr %q, spawns %d", stderr.String(), observerSpawnsFor(home))

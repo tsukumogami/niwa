@@ -14,7 +14,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -120,7 +119,7 @@ func (g *removalGate) load() {
 		return
 	}
 	g.loaded = true
-	cfg, err := sessionlist.LoadWorkspaceConfig(g.workspaceRoot)
+	cfg, err := loadWorkspaceConfig(g.workspaceRoot)
 	switch {
 	case err == nil:
 		g.cfg = cfg.Session.BeforeRemove
@@ -161,7 +160,7 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 	if g.cfgErr != nil {
 		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("could not read [session.before_remove] from %s: %s",
-			scrubGateText(sessionlist.WorkspaceConfigPath(g.workspaceRoot), 400), scrubGateText(g.cfgErr.Error(), 400))
+			scrubGateText(workspaceConfigPath(g.workspaceRoot), 400), scrubGateText(g.cfgErr.Error(), 400))
 	}
 
 	if g.started.IsZero() {

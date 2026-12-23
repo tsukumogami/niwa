@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/gitexclude"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -241,7 +240,7 @@ func TestFailedCreateRollback_AFingerprintFailureKeeps(t *testing.T) {
 	})
 	t.Run("the rollback-time baseline after a step two failure", func(t *testing.T) {
 		f := newHookVerdictFixture(t, "")
-		putFile(t, sessionlist.WorkspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\ncontent_dir = \"claude\"\n\n"+
+		putFile(t, workspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\ncontent_dir = \"claude\"\n\n"+
 			"[content.repos."+f.repo+"]\nsource = \"repos/does-not-exist.md\"\n")
 		calls := failFingerprintAfter(t, 1)
 		stdout, stderr, err, st := rollbackCreate(t, f, "doomed")
@@ -284,7 +283,7 @@ func rollbackBreakInstall(t *testing.T, f *verdictFixture, removal string) {
 	// Claude content stays on, so niwa installs into .claude. The live
 	// origin holds the new main, so the rollback's branch proof finds the
 	// fresh branch in it.
-	putFile(t, sessionlist.WorkspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n\n[groups.public]\n\n[repos.myrepo]\nurl = \"file://"+
+	putFile(t, workspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n\n[groups.public]\n\n[repos.myrepo]\nurl = \"file://"+
 		f.bare+"\"\ngroup = \"public\"\n\n"+removal)
 	putFile(t, filepath.Join(f.repoPath, ".claude"), "a file where niwa needs a directory\n")
 	passGit(t, f.repoPath, "add", ".claude")
@@ -318,7 +317,7 @@ func TestFailedCreateRollback_AnUnexcludedNiwaFileKeeps(t *testing.T) {
 		t.Skip("a read-only file doesn't stop root")
 	}
 	f := newSingleVerdictFixture(t, "")
-	putFile(t, sessionlist.WorkspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n")
+	putFile(t, workspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n")
 	if err := gitexclude.EnsureRepoExclude(f.repoPath); err != nil {
 		t.Fatal(err)
 	}

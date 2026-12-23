@@ -16,8 +16,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -49,23 +47,23 @@ func newStopFixture(t *testing.T) *stopFixture {
 	probeRegistry(t, probeEntry("ws", f.root))
 
 	home := canonicalTempDir(t)
-	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
+	spec, ok := dispatchLaunchSpec(agent.AgentClaude)
 	if !ok {
 		t.Fatal("no launch spec for the Claude agent")
 	}
 	if spec.Records.HomeEnv != "" {
 		t.Setenv(spec.Records.HomeEnv, "")
 	}
-	f.jobs = removal.RecordStoreRoot(spec.Records, home, os.Getenv)
+	f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
 	if f.jobs == "" {
 		t.Fatal("no job store under the temporary home")
 	}
 
-	savedHome, savedList, savedStop, savedLock := enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc
+	savedHome, savedList, savedStop, savedLock := userHomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc
 	savedBound, savedPoll, savedAlive := retaskSettleBound, retaskSettlePoll, workerProcessAlive
 	savedPlace := stopPlace
 	t.Cleanup(func() {
-		enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc = savedHome, savedList, savedStop, savedLock
+		userHomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc = savedHome, savedList, savedStop, savedLock
 		retaskSettleBound, retaskSettlePoll, workerProcessAlive = savedBound, savedPoll, savedAlive
 		stopPlace = savedPlace
 	})
@@ -74,7 +72,7 @@ func newStopFixture(t *testing.T) *stopFixture {
 	workerProcessAlive = func(int, int64) bool { return false }
 	// A person at a terminal unless a test places the caller otherwise.
 	stopPlace = func(string) attribution.Attribution { return testPerson }
-	enginebase.HomeDir = func() string { return home }
+	userHomeDir = func() string { return home }
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
 		if f.listErr != nil {
 			return nil, f.listErr

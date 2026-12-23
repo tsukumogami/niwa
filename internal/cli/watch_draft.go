@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -105,7 +104,7 @@ func watchDraftCommand(out, errOut io.Writer, jsonOut bool, roots []string, name
 		return unknownReviewRefusal(verbWatchDraft, name)
 	}
 	doc, err := buildWatchDraft(m, now)
-	if errors.Is(err, sessionlist.ErrDraftUnreadable) {
+	if errors.Is(err, errDraftUnreadable) {
 		return newDraftUnreadableRefusal(m.Record.Handle)
 	}
 	if err != nil {
@@ -131,7 +130,7 @@ func watchDraftCommand(out, errOut io.Writer, jsonOut bool, roots []string, name
 			commitOrUnknown(doc.DraftedCommit), commitOrUnknown(doc.HeadCommit))
 	}
 	if doc.Cut {
-		fmt.Fprintf(errOut, "niwa: the draft of %s is larger than %d MiB; only its first %d MiB is printed\n", handle, sessionlist.ReviewDraftReadLimit>>20, sessionlist.ReviewDraftReadLimit>>20)
+		fmt.Fprintf(errOut, "niwa: the draft of %s is larger than %d MiB; only its first %d MiB is printed\n", handle, reviewDraftReadLimit>>20, reviewDraftReadLimit>>20)
 	}
 	text := doc.Text
 	if !strings.HasSuffix(text, "\n") {
@@ -145,9 +144,9 @@ func watchDraftCommand(out, errOut io.Writer, jsonOut bool, roots []string, name
 // Every fact but the text is the review's listing row, built the same way, so
 // the two never disagree; has_draft and the text come from one open of the
 // draft. A draft that is there but can't be read is an error wrapping
-// sessionlist.ErrDraftUnreadable and no document.
+// errDraftUnreadable and no document.
 func buildWatchDraft(m reviewMatch, now time.Time) (clidoc.WatchDraft, error) {
-	row := sessionlist.ReviewSessionRow(m.Root, m.Record, now, idleGraceWarning)
+	row := reviewSessionRow(m.Root, m.Record, now)
 	r := row.Review
 	doc := clidoc.WatchDraft{
 		Schema:        clidoc.KindWatchDraft,
@@ -158,7 +157,7 @@ func buildWatchDraft(m reviewMatch, now time.Time) (clidoc.WatchDraft, error) {
 		HeadCommit:    r.HeadCommit,
 		State:         r.State,
 	}
-	d, err := sessionlist.OpenReviewDraft(m.Record, true)
+	d, err := openReviewDraft(m.Record, true)
 	if err != nil {
 		return clidoc.WatchDraft{}, err
 	}

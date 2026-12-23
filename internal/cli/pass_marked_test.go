@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -36,9 +35,9 @@ func newMarkedPass(t *testing.T, overExit int, withRecord bool) markedPass {
 	t.Helper()
 	f := markedPass{passFixture: newPassFixture(t)}
 	f.home = lockTestHome(t)
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return f.home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return f.home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	// A mark records the instance's creation time.
 	st, err := workspace.LoadState(f.inst)

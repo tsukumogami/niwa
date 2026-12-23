@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -34,7 +33,7 @@ func TestApplyLockKeepsTheTrimOut(t *testing.T) {
 		t.Fatalf("the trim's try after apply released = %v", err)
 	}
 	trimRelease()
-	if got, want := workspace.ApplyLockPath(home, root), workspace.ApplyLockPath(enginebase.HomeDir(), root); got != want {
+	if got, want := workspace.ApplyLockPath(home, root), workspace.ApplyLockPath(userHomeDir(), root); got != want {
 		t.Errorf("lock path %s, want %s", got, want)
 	}
 }

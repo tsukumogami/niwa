@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -52,7 +51,7 @@ type trimStep struct {
 // the apply's wait on the instance lock is bounded. Don't make either a
 // blocking take.
 var tryApplyLockFunc = func(workspaceRoot string) (func(), error) {
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	if home == "" {
 		return nil, errors.New("the home directory can't be resolved")
 	}

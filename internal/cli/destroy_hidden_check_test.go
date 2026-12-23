@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +31,7 @@ func TestRunDestroy_RefusalNamesAFailedHiddenCheck(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	noSystemGitConfig(t)
 	inst, _, wt := noUpstreamFixture(t)
-	writeFileForCLITest(t, filepath.Join(enginebase.HomeDir(), ".gitconfig"), "[core]\n\texcludesFile = my-ignores\n")
+	writeFileForCLITest(t, filepath.Join(userHomeDir(), ".gitconfig"), "[core]\n\texcludesFile = my-ignores\n")
 	writeFileForCLITest(t, filepath.Join(wt, "notes.local"), "scratch\n")
 
 	err, _ := runDestroyQuiet(t, []string{"alpha"})
@@ -61,7 +60,7 @@ func TestRunDestroy_PromptNamesAFailedHiddenCheck(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	noSystemGitConfig(t)
 	inst, _, wt := noUpstreamFixture(t)
-	writeFileForCLITest(t, filepath.Join(enginebase.HomeDir(), ".gitconfig"), "[core]\n\texcludesFile = my-ignores\n")
+	writeFileForCLITest(t, filepath.Join(userHomeDir(), ".gitconfig"), "[core]\n\texcludesFile = my-ignores\n")
 	writeFileForCLITest(t, filepath.Join(wt, "notes.local"), "scratch\n")
 	confirmDestroyAt(t, "alpha")
 
@@ -109,7 +108,7 @@ func TestRunDestroy_HiddenCheckFollowsIncludesAndSystemConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", "")
 			inst, _, wt := noUpstreamFixture(t)
-			tc.setup(t, enginebase.HomeDir())
+			tc.setup(t, userHomeDir())
 			writeFileForCLITest(t, filepath.Join(wt, "notes.local"), "scratch\n")
 
 			err, _ := runDestroyQuiet(t, []string{"alpha"})

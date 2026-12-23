@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -104,7 +103,7 @@ func unpushedWork(t *testing.T, root, jobDir string) {
 	scanFileRemotes(t)
 	remote := filepath.Join(canonicalTempDir(t), "scratch.git")
 	passGit(t, filepath.Dir(remote), "init", "-q", "--bare", remote)
-	path := sessionlist.WorkspaceConfigPath(root)
+	path := workspaceConfigPath(root)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

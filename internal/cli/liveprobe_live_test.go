@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
@@ -91,7 +90,7 @@ func startLiveProbe(t *testing.T, budget time.Duration, permissionMode string) *
 	t.Logf("Claude Code version: %s; %s", strings.TrimSpace(string(out)), run.Mode)
 	// livegate put the process on the run's environment, so this is the
 	// run's CLAUDE_CONFIG_DIR.
-	p.jobsDir = removal.RecordStoreRoot(claudeLaunchSpec().Records, p.home, os.Getenv)
+	p.jobsDir = recordStoreRoot(claudeLaunchSpec().Records, p.home, os.Getenv)
 	if !run.Root.Contains(p.jobsDir) {
 		t.Fatalf("refusing to start: Claude Code's jobs directory resolves to %q, outside the probe's own root; no session was started", p.jobsDir)
 	}

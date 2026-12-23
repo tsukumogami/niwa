@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -49,7 +48,7 @@ func wakeAttached(v workerView, s workerSnapshot) attachRead {
 	case found:
 		return attachRead{reason: wakeReasonAttached, read: "a claude attach process for the session is running"}
 	}
-	if err := sources.ReadUnwatched(statusRecordsDirFor(enginebase.HomeDir()), s.Row.PID, v.running()); err != nil {
+	if err := sources.ReadUnwatched(statusRecordsDirFor(userHomeDir()), s.Row.PID, v.running()); err != nil {
 		return attachRead{reason: wakeReasonAttachUnknown, read: err.Error()}
 	}
 	return attachRead{}

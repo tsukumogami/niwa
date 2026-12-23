@@ -5,11 +5,10 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -20,9 +19,9 @@ import (
 // warning goes nowhere meanwhile.
 func lowerIdleGraceFloor(t *testing.T, floor time.Duration) {
 	t.Helper()
-	prevFloor := sessionlist.ReapIdleGraceFloor
-	sessionlist.ReapIdleGraceFloor = floor
-	t.Cleanup(func() { sessionlist.ReapIdleGraceFloor = prevFloor })
+	prevFloor := reapIdleGraceFloor
+	reapIdleGraceFloor = floor
+	t.Cleanup(func() { reapIdleGraceFloor = prevFloor })
 	captureIdleGraceWarning(t, io.Discard)
 }
 
@@ -30,9 +29,9 @@ func lowerIdleGraceFloor(t *testing.T, floor time.Duration) {
 // its own once, so a warning an earlier test printed doesn't hide this one's.
 func captureIdleGraceWarning(t *testing.T, w io.Writer) {
 	t.Helper()
-	prev := idleGraceWarning
-	idleGraceWarning = &sessionlist.GraceWarning{Out: w}
-	t.Cleanup(func() { idleGraceWarning = prev })
+	prevOut, prevOnce := idleGraceWarnOut, idleGraceFloorWarning
+	idleGraceWarnOut, idleGraceFloorWarning = w, &sync.Once{}
+	t.Cleanup(func() { idleGraceWarnOut, idleGraceFloorWarning = prevOut, prevOnce })
 }
 
 // TestReapIdleGrace_Floor pins what each kind of value resolves to: a value
@@ -40,8 +39,8 @@ func captureIdleGraceWarning(t *testing.T, w io.Writer) {
 // given, and one that won't parse or isn't positive is the default with no
 // warning.
 func TestReapIdleGrace_Floor(t *testing.T) {
-	if sessionlist.ReapIdleGraceFloor != sessionlist.DefaultReapIdleGrace {
-		t.Fatalf("ReapIdleGraceFloor = %s, want the %s default", sessionlist.ReapIdleGraceFloor, sessionlist.DefaultReapIdleGrace)
+	if reapIdleGraceFloor != defaultReapIdleGrace {
+		t.Fatalf("reapIdleGraceFloor = %s, want the %s default", reapIdleGraceFloor, defaultReapIdleGrace)
 	}
 	warning := func(given string) string {
 		return "niwa: warning: NIWA_REAP_IDLE_GRACE=" + given + " is below the 24h0m0s floor; using 24h0m0s\n"
@@ -59,20 +58,20 @@ func TestReapIdleGrace_Floor(t *testing.T) {
 		{"1440m", 24 * time.Hour, ""},
 		{"25h", 25 * time.Hour, ""},
 		{"72h", 72 * time.Hour, ""},
-		{"", sessionlist.DefaultReapIdleGrace, ""},
-		{"   ", sessionlist.DefaultReapIdleGrace, ""},
-		{"soon", sessionlist.DefaultReapIdleGrace, ""},
-		{"24", sessionlist.DefaultReapIdleGrace, ""},
-		{"0", sessionlist.DefaultReapIdleGrace, ""},
-		{"0s", sessionlist.DefaultReapIdleGrace, ""},
-		{"-1h", sessionlist.DefaultReapIdleGrace, ""},
-		{"-48h", sessionlist.DefaultReapIdleGrace, ""},
+		{"", defaultReapIdleGrace, ""},
+		{"   ", defaultReapIdleGrace, ""},
+		{"soon", defaultReapIdleGrace, ""},
+		{"24", defaultReapIdleGrace, ""},
+		{"0", defaultReapIdleGrace, ""},
+		{"0s", defaultReapIdleGrace, ""},
+		{"-1h", defaultReapIdleGrace, ""},
+		{"-48h", defaultReapIdleGrace, ""},
 	} {
 		t.Run(tc.env, func(t *testing.T) {
 			var out bytes.Buffer
 			captureIdleGraceWarning(t, &out)
 			t.Setenv("NIWA_REAP_IDLE_GRACE", tc.env)
-			if got := sessionlist.ReapIdleGrace(idleGraceWarning); got != tc.want {
+			if got := reapIdleGrace(); got != tc.want {
 				t.Errorf("NIWA_REAP_IDLE_GRACE=%q gave %s, want %s", tc.env, got, tc.want)
 			}
 			if out.String() != tc.warn {
@@ -90,12 +89,12 @@ func TestReapIdleGrace_WarnsOncePerProcess(t *testing.T) {
 	captureIdleGraceWarning(t, &out)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 	for i := 0; i < 5; i++ {
-		if got := sessionlist.ReapIdleGrace(idleGraceWarning); got != 24*time.Hour {
+		if got := reapIdleGrace(); got != 24*time.Hour {
 			t.Fatalf("read %d gave %s, want 24h0m0s", i, got)
 		}
 	}
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "2h")
-	sessionlist.ReapIdleGrace(idleGraceWarning)
+	reapIdleGrace()
 	want := "niwa: warning: NIWA_REAP_IDLE_GRACE=1h is below the 24h0m0s floor; using 24h0m0s\n"
 	if out.String() != want {
 		t.Errorf("printed %q, want exactly one line %q", out.String(), want)
@@ -111,9 +110,9 @@ func reapActivityInstance(t *testing.T, name string, age time.Duration) (int, []
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	home := t.TempDir()
-	prevHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
 
 	inst := makeReapInstance(t, root, name)
 	writeActivityRecord(t, records, home, inst, now.Add(-age))

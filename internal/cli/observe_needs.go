@@ -3,10 +3,8 @@ package cli
 import (
 	"fmt"
 
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // The act's side of the needs read (answers_needs.go): the same sources the
@@ -32,7 +30,7 @@ func newActDialog(g *answerGate, m observe.Marker, v workerView, req observe.Uns
 		m:          m,
 		class:      req.Class,
 		want:       req.Case,
-		transcript: sessionlist.TranscriptPath(enginebase.HomeDir(), v.InstancePath, v.running(), v.SessionID),
+		transcript: sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID),
 	}
 }
 
@@ -94,7 +92,7 @@ func caseWord(c observe.NeedsCase) string {
 // dialogs stand.
 func observerAdmitHeld(m observe.Marker, req observe.UnstickRequest) func([]sources.PendingCall, error) holdVerdict {
 	return func(open []sources.PendingCall, readErr error) holdVerdict {
-		g := newActAnswerGate(enginebase.HomeDir(), req.Finish)
+		g := newActAnswerGate(userHomeDir(), req.Finish)
 		if req.Finish || !g.needsConnected(m.WorkspaceRoot) {
 			if req.Class == observe.ClassPermissionPrompt {
 				return admitNoQuestion(open, readErr)

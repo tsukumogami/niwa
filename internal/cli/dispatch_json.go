@@ -9,7 +9,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/firstread"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // dispatchJSONFlag is the flag that makes dispatch print a niwa.dispatch/v1
@@ -165,12 +164,12 @@ func (e *sessionUnknownError) RefusalReason() string { return clidoc.ReasonSessi
 // in, each field that passes its check, and nothing else: the session's own
 // ids are what the capture failed to learn.
 func (e *sessionUnknownError) RefusalSession() *clidoc.Session {
-	s := sessionlist.Identity(sessionlist.Candidate{
+	s := sessionIdentity(sessionCandidate{
 		DispatchID:   e.dispatchID,
 		InstanceName: e.instanceName,
 		InstancePath: e.instancePath,
 	})
-	// sessionlist.Identity reads an empty agent as the default one; this member
+	// sessionIdentity reads an empty agent as the default one; this member
 	// carries only the three fields above.
 	s.Agent = ""
 	return &s
@@ -184,8 +183,8 @@ type dispatchDoc struct {
 
 // writeDispatchDoc prints the niwa.dispatch/v1 document for the session c
 // names, in place of the report a dispatch prints without --json.
-func writeDispatchDoc(w io.Writer, c sessionlist.Candidate) error {
-	if err := clidoc.Encode(w, dispatchDoc{Schema: clidoc.KindDispatch, Session: sessionlist.Identity(c)}); err != nil {
+func writeDispatchDoc(w io.Writer, c sessionCandidate) error {
+	if err := clidoc.Encode(w, dispatchDoc{Schema: clidoc.KindDispatch, Session: sessionIdentity(c)}); err != nil {
 		return fmt.Errorf("niwa: error: writing the niwa.dispatch/v1 document: %w", err)
 	}
 	return nil

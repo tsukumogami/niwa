@@ -16,7 +16,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/pluginstore"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -237,10 +236,10 @@ func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string
 // ~/.niwa/w-<key>/plugins, where apply holds a shared marketplace's release
 // and links each instance to it. It is empty when the home can't be found,
 // and then no link inside the instance is accepted. The home comes from the
-// enginebase.HomeDir seam, so a test that points it at a fixture home finds the
+// userHomeDir seam, so a test that points it at a fixture home finds the
 // store there.
 func hostPluginStoreDir(instancePath string) string {
-	home := enginebase.HomeDir()
+	home := userHomeDir()
 	if home == "" {
 		return ""
 	}

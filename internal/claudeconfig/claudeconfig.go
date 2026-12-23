@@ -102,13 +102,3 @@ func ProjectDir(claudeDir, cwd string) string {
 	}
 	return filepath.Join(claudeDir, "projects", EncodeProjectDir(cwd))
 }
-
-// TranscriptPath is where Claude Code writes the transcript of the session
-// sessionID started in cwd: <sessionID>.jsonl under ProjectDir. It is "" when
-// claudeDir is.
-func TranscriptPath(claudeDir, cwd, sessionID string) string {
-	if claudeDir == "" {
-		return ""
-	}
-	return filepath.Join(ProjectDir(claudeDir, cwd), sessionID+".jsonl")
-}

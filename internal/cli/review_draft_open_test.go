@@ -17,7 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -127,12 +126,12 @@ func TestOpenReviewDraftReadsOnlyARegularFileBeneath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := tc.setup(t, t.TempDir())
 			type result struct {
-				d   sessionlist.ReviewDraft
+				d   reviewDraft
 				err error
 			}
 			done := make(chan result, 1)
 			go func() {
-				d, err := sessionlist.OpenReviewDraft(rec, true)
+				d, err := openReviewDraft(rec, true)
 				done <- result{d, err}
 			}()
 			var r result
@@ -159,25 +158,25 @@ func TestOpenReviewDraftReadsOnlyARegularFileBeneath(t *testing.T) {
 // the file would after a successful open, until the test ends.
 func failDraftReads(t *testing.T) {
 	t.Helper()
-	prev := sessionlist.ReviewDraftReader
-	sessionlist.ReviewDraftReader = func(*os.File) io.Reader { return iotest.ErrReader(syscall.EIO) }
-	t.Cleanup(func() { sessionlist.ReviewDraftReader = prev })
+	prev := reviewDraftReader
+	reviewDraftReader = func(*os.File) io.Reader { return iotest.ErrReader(syscall.EIO) }
+	t.Cleanup(func() { reviewDraftReader = prev })
 }
 
-func mustOpenReviewDraft(t *testing.T, rec watch.StagedRecord) sessionlist.ReviewDraft {
+func mustOpenReviewDraft(t *testing.T, rec watch.StagedRecord) reviewDraft {
 	t.Helper()
-	d, err := sessionlist.OpenReviewDraft(rec, true)
+	d, err := openReviewDraft(rec, true)
 	if err != nil {
-		t.Fatalf("OpenReviewDraft: %v", err)
+		t.Fatalf("openReviewDraft: %v", err)
 	}
 	return d
 }
 
-func mustReadReviewDraft(t *testing.T, rec watch.StagedRecord) sessionlist.ReviewDraftInfo {
+func mustReadReviewDraft(t *testing.T, rec watch.StagedRecord) reviewDraftInfo {
 	t.Helper()
-	d, err := sessionlist.ReadReviewDraft(rec)
+	d, err := readReviewDraft(rec)
 	if err != nil {
-		t.Fatalf("ReadReviewDraft: %v", err)
+		t.Fatalf("readReviewDraft: %v", err)
 	}
 	return d
 }
@@ -192,7 +191,7 @@ func mustReviewDraftDigest(t *testing.T, rec watch.StagedRecord) string {
 }
 
 // TestOpenReviewDraftFailedReadIsUnreadable: a read that fails after the open
-// is sessionlist.ErrDraftUnreadable, never a present draft with empty text, for the
+// is errDraftUnreadable, never a present draft with empty text, for the
 // command's read, the listing's look and the pass's digest alike. With no
 // draft the failing reader is never reached and the answer is still no draft.
 func TestOpenReviewDraftFailedReadIsUnreadable(t *testing.T) {
@@ -200,7 +199,7 @@ func TestOpenReviewDraftFailedReadIsUnreadable(t *testing.T) {
 	rec := reviewRowRecord(inst)
 	failDraftReads(t)
 
-	if d, err := sessionlist.OpenReviewDraft(rec, true); err != nil || d.Present {
+	if d, err := openReviewDraft(rec, true); err != nil || d.Present {
 		t.Fatalf("no draft: present %v err %v, want no draft and no error", d.Present, err)
 	}
 	if d, err := reviewDraftDigest(rec); err != nil || d != "" {
@@ -209,9 +208,9 @@ func TestOpenReviewDraftFailedReadIsUnreadable(t *testing.T) {
 
 	writeReviewDraft(t, inst, "Looks good.\n", time.Now())
 	for _, read := range []bool{true, false} {
-		d, err := sessionlist.OpenReviewDraft(rec, read)
-		if !errors.Is(err, sessionlist.ErrDraftUnreadable) {
-			t.Fatalf("read %v: err = %v, want ErrDraftUnreadable", read, err)
+		d, err := openReviewDraft(rec, read)
+		if !errors.Is(err, errDraftUnreadable) {
+			t.Fatalf("read %v: err = %v, want errDraftUnreadable", read, err)
 		}
 		if !errors.Is(err, syscall.EIO) {
 			t.Errorf("read %v: err = %v doesn't wrap the read's cause", read, err)
@@ -220,11 +219,11 @@ func TestOpenReviewDraftFailedReadIsUnreadable(t *testing.T) {
 			t.Fatalf("read %v: draft = present %v text %q cut %v, want nothing", read, d.Present, d.Text, d.Cut)
 		}
 	}
-	if info, err := sessionlist.ReadReviewDraft(rec); !errors.Is(err, sessionlist.ErrDraftUnreadable) || info.Present {
-		t.Fatalf("ReadReviewDraft = present %v err %v, want ErrDraftUnreadable", info.Present, err)
+	if info, err := readReviewDraft(rec); !errors.Is(err, errDraftUnreadable) || info.Present {
+		t.Fatalf("readReviewDraft = present %v err %v, want errDraftUnreadable", info.Present, err)
 	}
-	if d, err := reviewDraftDigest(rec); !errors.Is(err, sessionlist.ErrDraftUnreadable) || d != "" {
-		t.Fatalf("reviewDraftDigest = %q, %v; want \"\" and ErrDraftUnreadable", d, err)
+	if d, err := reviewDraftDigest(rec); !errors.Is(err, errDraftUnreadable) || d != "" {
+		t.Fatalf("reviewDraftDigest = %q, %v; want \"\" and errDraftUnreadable", d, err)
 	}
 }
 
@@ -236,7 +235,7 @@ func TestReviewRowReportsAnUnreadableDraft(t *testing.T) {
 	rec := reviewRowRecord(inst)
 	writeReviewDraft(t, inst, "Looks good.\n", time.Now())
 
-	row := sessionlist.ReviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
+	row := reviewSessionRow(t.TempDir(), rec, time.Now())
 	if !row.Review.HasDraft || row.Review.DraftUnreadable {
 		t.Fatalf("readable: has_draft %v draft_unreadable %v", row.Review.HasDraft, row.Review.DraftUnreadable)
 	}
@@ -245,7 +244,7 @@ func TestReviewRowReportsAnUnreadableDraft(t *testing.T) {
 	}
 
 	failDraftReads(t)
-	row = sessionlist.ReviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
+	row = reviewSessionRow(t.TempDir(), rec, time.Now())
 	if row.Review.HasDraft || !row.Review.DraftUnreadable {
 		t.Fatalf("unreadable: has_draft %v draft_unreadable %v, want false and true", row.Review.HasDraft, row.Review.DraftUnreadable)
 	}
@@ -317,7 +316,7 @@ func TestDraftWrittenSinceDeliveryFallsToTheClock(t *testing.T) {
 		{delivered, false},
 		{delivered.Add(-time.Second), false},
 	} {
-		if got := draftWrittenSinceDelivery(rec, sessionlist.ReviewDraftInfo{Present: true, ModTime: tc.mtime}); got != tc.want {
+		if got := draftWrittenSinceDelivery(rec, reviewDraftInfo{Present: true, ModTime: tc.mtime}); got != tc.want {
 			t.Errorf("mtime %v: written since delivery = %v, want %v", tc.mtime, got, tc.want)
 		}
 	}
@@ -327,14 +326,14 @@ func TestDraftWrittenSinceDeliveryFallsToTheClock(t *testing.T) {
 // is read to the limit and marked cut.
 func TestOpenReviewDraftReadsAtMostTheLimit(t *testing.T) {
 	inst := t.TempDir()
-	writeReviewDraft(t, inst, strings.Repeat("x", sessionlist.ReviewDraftReadLimit+10), time.Now())
+	writeReviewDraft(t, inst, strings.Repeat("x", reviewDraftReadLimit+10), time.Now())
 	d := mustOpenReviewDraft(t, reviewRowRecord(inst))
-	if !d.Present || len(d.Text) != sessionlist.ReviewDraftReadLimit || !d.Cut {
-		t.Fatalf("draft = present %v, %d bytes, cut %v; want %d bytes, cut", d.Present, len(d.Text), d.Cut, sessionlist.ReviewDraftReadLimit)
+	if !d.Present || len(d.Text) != reviewDraftReadLimit || !d.Cut {
+		t.Fatalf("draft = present %v, %d bytes, cut %v; want %d bytes, cut", d.Present, len(d.Text), d.Cut, reviewDraftReadLimit)
 	}
-	writeReviewDraft(t, inst, strings.Repeat("x", sessionlist.ReviewDraftReadLimit), time.Now())
+	writeReviewDraft(t, inst, strings.Repeat("x", reviewDraftReadLimit), time.Now())
 	d = mustOpenReviewDraft(t, reviewRowRecord(inst))
-	if len(d.Text) != sessionlist.ReviewDraftReadLimit || d.Cut {
+	if len(d.Text) != reviewDraftReadLimit || d.Cut {
 		t.Fatalf("a draft of exactly the limit: %d bytes, cut %v", len(d.Text), d.Cut)
 	}
 }
@@ -358,7 +357,7 @@ func TestOpenDraftWalkRefusesALinkAtAnyComponent(t *testing.T) {
 	}
 	defer unix.Close(dirfd)
 
-	fd, err := sessionlist.OpenDraftWalk(dirfd, filepath.Join("a", "b", "draft.md"))
+	fd, err := openDraftWalk(dirfd, filepath.Join("a", "b", "draft.md"))
 	if err != nil {
 		t.Fatalf("a plain nested file: %v", err)
 	}
@@ -375,7 +374,7 @@ func TestOpenDraftWalkRefusesALinkAtAnyComponent(t *testing.T) {
 		filepath.Join("a", "b", "ld.md"),
 		climb,
 	} {
-		if fd, err := sessionlist.OpenDraftWalk(dirfd, rel); err == nil {
+		if fd, err := openDraftWalk(dirfd, rel); err == nil {
 			unix.Close(fd)
 			t.Errorf("the walk opened %s", rel)
 		} else if rel != climb && !isLinkRefusal(err) {

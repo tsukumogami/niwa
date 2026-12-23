@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
 // A not-workspace-root refusal carries the enclosing root, found through a
 // wrap as the reason is.
 func TestEmitRefusalIfJSONCarriesANotWorkspaceRootRefusalsRoot(t *testing.T) {
-	inner := &enginebase.Refusal{Reason: clidoc.ReasonNotWorkspaceRoot, Detail: "/ws/app is inside the workspace at /ws but isn't its root", Root: "/ws"}
+	inner := &workspaceRefusal{reason: clidoc.ReasonNotWorkspaceRoot, detail: "/ws/app is inside the workspace at /ws but isn't its root", root: "/ws"}
 	for _, in := range []error{inner, fmt.Errorf("checking: %w", inner)} {
 		var out bytes.Buffer
 		got := emitRefusalIfJSON(true, &out, verbWorkspaceCheck, map[string]string{"folder": "/ws/app"}, in)
@@ -34,7 +33,7 @@ func TestEmitRefusalIfJSONCarriesANotWorkspaceRootRefusalsRoot(t *testing.T) {
 // no root member.
 func TestEmitRefusalIfJSONPrintsNoRootWithoutOne(t *testing.T) {
 	for _, in := range []error{
-		&enginebase.Refusal{Reason: clidoc.ReasonNotInWorkspace, Detail: "/tmp/x isn't in a niwa workspace"},
+		&workspaceRefusal{reason: clidoc.ReasonNotInWorkspace, detail: "/tmp/x isn't in a niwa workspace"},
 		workerRefuse(verbStop, "t", retaskStateUnknown, "no state"),
 		&usageRefusal{err: usageError("niwa: error: %s needs a folder", verbWorkspaceCheck)},
 	} {
@@ -48,7 +47,7 @@ func TestEmitRefusalIfJSONPrintsNoRootWithoutOne(t *testing.T) {
 
 // A root that can't be printed safely is left out, not repaired.
 func TestEmitRefusalIfJSONLeavesOutARootItCantPrint(t *testing.T) {
-	in := &enginebase.Refusal{Reason: clidoc.ReasonNotWorkspaceRoot, Detail: "inside", Root: "/ws‮"}
+	in := &workspaceRefusal{reason: clidoc.ReasonNotWorkspaceRoot, detail: "inside", root: "/ws‮"}
 	var out bytes.Buffer
 	_ = emitRefusalIfJSON(true, &out, verbWorkspaceCheck, map[string]string{}, in)
 	if doc := decodeRefusal(t, out.Bytes()); doc.Root != "" {

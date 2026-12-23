@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -179,9 +178,9 @@ func TestDestroyByNameRemovesAnInstanceReapKeepsForAMissingJobsRoot(t *testing.T
 
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
-	savedHome := enginebase.HomeDir
-	enginebase.HomeDir = func() string { return home }
-	t.Cleanup(func() { enginebase.HomeDir = savedHome })
+	savedHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = savedHome })
 	jobs := filepath.Join(home, ".claude", "jobs")
 	if _, err := os.Lstat(jobs); !os.IsNotExist(err) {
 		t.Fatalf("the jobs directory should be missing: %v", err)

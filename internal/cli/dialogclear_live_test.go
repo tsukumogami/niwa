@@ -54,6 +54,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -645,7 +646,7 @@ func (p *dcProbe) classify(w *dcWorker, rows []claudeSessionRow) string {
 }
 
 func (p *dcProbe) transcriptPath(w *dcWorker, sessionID string) string {
-	return claudeconfig.TranscriptPath(claudeconfig.Dir(p.home, os.Getenv), w.instancePath, sessionID)
+	return sessionattach.TranscriptPathIn(claudeconfig.Dir(p.home, os.Getenv), w.instancePath, sessionID)
 }
 
 // waitForDialog waits until w is live waiting with one open AskUserQuestion

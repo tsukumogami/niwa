@@ -13,7 +13,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -66,8 +65,8 @@ var (
 // the RECORDED agent while asserting against values this file owns.
 func useInventedSpecs(t *testing.T) {
 	t.Helper()
-	prev := enginebase.DispatchLaunchSpec
-	enginebase.DispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
+	prev := dispatchLaunchSpec
+	dispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
 		switch ag {
 		case agent.AgentCodex:
 			return listGrantSpec, true
@@ -76,7 +75,7 @@ func useInventedSpecs(t *testing.T) {
 		}
 		return agentplan.LaunchSpec{}, false
 	}
-	t.Cleanup(func() { enginebase.DispatchLaunchSpec = prev })
+	t.Cleanup(func() { dispatchLaunchSpec = prev })
 }
 
 // wantGrantedResume is the literal command a granting declaration produces for a

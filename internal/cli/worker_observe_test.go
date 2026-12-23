@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -41,7 +40,7 @@ func observeTestMapping(instance string) workspace.SessionMapping {
 
 // observeIdleJob is a job state read that reads detached and idle.
 func observeIdleJob() jobStateRead {
-	return jobStateRead{State: sessionlist.JobState{SessionID: observeTestSID, State: "done", Tempo: "idle"}}
+	return jobStateRead{State: jobState{SessionID: observeTestSID, State: "done", Tempo: "idle"}}
 }
 
 func TestObserveWorkerListing(t *testing.T) {
@@ -98,17 +97,17 @@ func TestObserveWorkerActivity(t *testing.T) {
 	cases := []struct {
 		name   string
 		status string
-		job    sessionlist.JobState
+		job    jobState
 		want   workerActivity
 	}{
-		{"idle", "", sessionlist.JobState{State: "done", Tempo: "idle"}, activityIdle},
-		{"idle with an idle status", "idle", sessionlist.JobState{State: "done", Tempo: "idle"}, activityIdle},
-		{"busy by the job state", "", sessionlist.JobState{State: "working", Tempo: "active"}, activityBusy},
-		{"busy by the listing status over an idle job state", "busy", sessionlist.JobState{State: "done", Tempo: "idle"}, activityBusy},
-		{"awaiting input before the listing status", "busy", sessionlist.JobState{State: "done", Tempo: "idle", Needs: "an answer"}, activityAwaitingInput},
-		{"attached", "", sessionlist.JobState{State: "blocked", Tempo: "idle"}, activityAttached},
-		{"a status that is neither busy nor idle", "compacting", sessionlist.JobState{State: "working", Tempo: "active"}, activityUnknownStatus},
-		{"a job state that reads as nothing known", "", sessionlist.JobState{State: "done"}, activityUnrecognized},
+		{"idle", "", jobState{State: "done", Tempo: "idle"}, activityIdle},
+		{"idle with an idle status", "idle", jobState{State: "done", Tempo: "idle"}, activityIdle},
+		{"busy by the job state", "", jobState{State: "working", Tempo: "active"}, activityBusy},
+		{"busy by the listing status over an idle job state", "busy", jobState{State: "done", Tempo: "idle"}, activityBusy},
+		{"awaiting input before the listing status", "busy", jobState{State: "done", Tempo: "idle", Needs: "an answer"}, activityAwaitingInput},
+		{"attached", "", jobState{State: "blocked", Tempo: "idle"}, activityAttached},
+		{"a status that is neither busy nor idle", "compacting", jobState{State: "working", Tempo: "active"}, activityUnknownStatus},
+		{"a job state that reads as nothing known", "", jobState{State: "done"}, activityUnrecognized},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,7 +146,7 @@ func TestObserveWorkerJobState(t *testing.T) {
 		}
 	})
 	t.Run("stopped", func(t *testing.T) {
-		obs := observeWorker(rows, jobStateRead{State: sessionlist.JobState{SessionID: observeTestSID, State: "stopped"}}, m)
+		obs := observeWorker(rows, jobStateRead{State: jobState{SessionID: observeTestSID, State: "stopped"}}, m)
 		if obs.JobStateKind != jobStateReadable || !obs.JobStopped {
 			t.Errorf("observation = %+v, want a readable job state that reads stopped", obs)
 		}

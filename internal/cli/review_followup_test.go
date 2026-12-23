@@ -18,7 +18,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -96,7 +95,7 @@ func (f *watchContinueFixture) assertFollowupRefused(t *testing.T, err error, wo
 		t.Errorf("a draft appeared at %s", f.loadRecord(t).DraftPath)
 	}
 	// The review is still listed, by the same record.
-	if recs := sessionlist.StagedReviewRecords(f.root); len(recs) != 1 || recs[0].Handle != watchContinueHandle {
+	if recs := stagedReviewRecords(f.root); len(recs) != 1 || recs[0].Handle != watchContinueHandle {
 		t.Errorf("staged reviews = %+v, want the one review still listed", recs)
 	}
 }
@@ -151,7 +150,7 @@ func TestReviewFollowup_DeliversTheTextExactly(t *testing.T) {
 			if sess["session_id"] != watchCharSessionID {
 				t.Errorf("session = %v, want the review's session id", doc["session"])
 			}
-			if row := sessionlist.ReviewSessionRow(f.root, rec, time.Now(), idleGraceWarning); row.SessionRole != watch.SessionRolePRReviewer {
+			if row := reviewSessionRow(f.root, rec, time.Now()); row.SessionRole != watch.SessionRolePRReviewer {
 				t.Errorf("session_role = %q, want %q", row.SessionRole, watch.SessionRolePRReviewer)
 			}
 		})

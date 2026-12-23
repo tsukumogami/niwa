@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -51,7 +50,7 @@ func newDestroyWorktrees(ctx context.Context, workspaceRoot, instance string, fo
 		leave:    map[string]bool{},
 	}
 	if !force && len(d.found) > 0 {
-		d.env = newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+		d.env = newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 	}
 	return d
 }

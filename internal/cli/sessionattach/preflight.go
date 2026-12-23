@@ -8,6 +8,7 @@ package sessionattach
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -20,7 +21,16 @@ import (
 // $CLAUDE_CONFIG_DIR when it is an absolute path, <homeDir>/.claude
 // otherwise.
 func TranscriptPath(homeDir, workerCWD, convID string) string {
-	return claudeconfig.TranscriptPath(claudeconfig.Dir(homeDir, os.Getenv), workerCWD, convID)
+	return TranscriptPathIn(claudeconfig.Dir(homeDir, os.Getenv), workerCWD, convID)
+}
+
+// TranscriptPathIn is TranscriptPath under a given Claude Code directory,
+// read from no environment. It is "" when claudeDir is.
+func TranscriptPathIn(claudeDir, workerCWD, convID string) string {
+	if claudeDir == "" {
+		return ""
+	}
+	return filepath.Join(claudeconfig.ProjectDir(claudeDir, workerCWD), convID+".jsonl")
 }
 
 // PreflightCase identifies which of the three failure modes Preflight

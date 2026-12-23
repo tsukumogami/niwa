@@ -13,7 +13,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -417,7 +416,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 	}
 	doc := authorityChangeDoc{
 		Schema:     clidoc.KindAuthorityChange,
-		Session:    sessionlist.Identity(c),
+		Session:    sessionIdentity(c),
 		DispatchID: c.DispatchID,
 		Entry:      json.RawMessage("null"),
 	}
