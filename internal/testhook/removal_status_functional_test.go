@@ -15,6 +15,7 @@ import (
 // build runs the plant command at the named stage, with the repository in
 // its environment, and at no other stage.
 func TestFunctional_RemovalBeforeStatusRunsAtItsStageOnly(t *testing.T) {
+	enableForTest(t)
 	out := filepath.Join(t.TempDir(), "planted")
 	t.Setenv(removalPlantCmdEnv, `printf '%s %s\n' "$NIWA_PLANT_GIT_DIR" "$NIWA_PLANT_WORK_TREE" >> `+out)
 	t.Setenv(removalPlantAtEnv, StageReread)

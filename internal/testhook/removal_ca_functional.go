@@ -2,8 +2,6 @@
 
 package testhook
 
-import "os"
-
 // removalCAFileEnv names a CA bundle the removal path's git calls trust.
 const removalCAFileEnv = "NIWA_TEST_REMOVAL_CA_FILE"
 
@@ -12,4 +10,4 @@ const removalCAFileEnv = "NIWA_TEST_REMOVAL_CA_FILE"
 // NIWA_TEST_REMOVAL_CA_FILE names one. The functional suite's https git
 // server has a certificate no system store trusts, so a scenario that has
 // the rule contact it sets this to the server's CA.
-func RemovalCAFile() string { return os.Getenv(removalCAFileEnv) }
+func RemovalCAFile() string { return getenv(removalCAFileEnv) }

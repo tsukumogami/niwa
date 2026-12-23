@@ -23,8 +23,8 @@ const (
 // NIWA_PLANT_GIT_DIR and NIWA_PLANT_WORK_TREE and runs once per call; what
 // it prints and how it exits are ignored.
 func RemovalBeforeStatus(stage, gitDir, workTree string) {
-	cmdText := os.Getenv(removalPlantCmdEnv)
-	if cmdText == "" || os.Getenv(removalPlantAtEnv) != stage {
+	cmdText := getenv(removalPlantCmdEnv)
+	if cmdText == "" || getenv(removalPlantAtEnv) != stage {
 		return
 	}
 	cmd := exec.Command("/bin/sh", "-c", cmdText)
@@ -39,8 +39,8 @@ func RemovalBeforeStatus(stage, gitDir, workTree string) {
 // flip of the marker to removing, so a scenario can stand in for a writer
 // that lands in that window.
 func RemovalAtTombstoneLock(instancePath string) {
-	cmdText := os.Getenv(removalPlantCmdEnv)
-	if cmdText == "" || os.Getenv(removalPlantAtEnv) != StageTombstoneLock {
+	cmdText := getenv(removalPlantCmdEnv)
+	if cmdText == "" || getenv(removalPlantAtEnv) != StageTombstoneLock {
 		return
 	}
 	cmd := exec.Command("/bin/sh", "-c", cmdText)
@@ -53,8 +53,8 @@ func RemovalAtTombstoneLock(instancePath string) {
 // discard call it right before they delete the instance's directory, so a scenario can make
 // that deletion fail partway, as a read-only directory would.
 func RemovalBeforeDelete(instancePath string) {
-	cmdText := os.Getenv(removalPlantCmdEnv)
-	if cmdText == "" || os.Getenv(removalPlantAtEnv) != StageBeforeDelete {
+	cmdText := getenv(removalPlantCmdEnv)
+	if cmdText == "" || getenv(removalPlantAtEnv) != StageBeforeDelete {
 		return
 	}
 	cmd := exec.Command("/bin/sh", "-c", cmdText)
@@ -69,8 +69,8 @@ func RemovalBeforeDelete(instancePath string) {
 // non-zero forces the record write to fail: it returns true, and the caller
 // takes the record back and keeps the instance as for a write that failed.
 func RemovalAfterRecord(path string) (failed bool) {
-	cmdText := os.Getenv(removalPlantCmdEnv)
-	if cmdText == "" || os.Getenv(removalPlantAtEnv) != StageRemovalRecord {
+	cmdText := getenv(removalPlantCmdEnv)
+	if cmdText == "" || getenv(removalPlantAtEnv) != StageRemovalRecord {
 		return false
 	}
 	cmd := exec.Command("/bin/sh", "-c", cmdText)
