@@ -57,8 +57,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// The child is in its own process group, so a Ctrl-C reaches only the
 	// host. Each of these ends the turn, and the child is then ended as usual.
 	ctx, stop := signal.NotifyContext(context.Background(),
-		os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+		os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	// Without this, a write to a closed standard output kills the host before
+	// it has ended the child. Being notified turns that into a write error.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 
 	child, err := Start(flags.Args(), stdout)
 	if err != nil {

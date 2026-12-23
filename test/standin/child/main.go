@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -53,30 +54,30 @@ func converse(in io.Reader, out io.Writer, silent bool) error {
 	enc := json.NewEncoder(out)
 	for turns := 0; ; {
 		line, err := r.ReadBytes('\n')
-		if err == io.EOF {
+		if err == io.EOF && len(line) == 0 {
 			return nil
 		}
-		if err != nil {
+		if err != nil && err != io.EOF {
 			return err
 		}
 		var msg struct {
 			Type    string `json:"type"`
 			Message struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
+				Role    string  `json:"role"`
+				Content *string `json:"content"`
 			} `json:"message"`
 		}
 		if err := json.Unmarshal(line, &msg); err != nil {
 			return fmt.Errorf("unreadable line: %w", err)
 		}
-		if msg.Type != "user" || msg.Message.Role != "user" {
-			return fmt.Errorf("unsupported message: type %q, role %q", msg.Type, msg.Message.Role)
+		if msg.Type != "user" || msg.Message.Role != "user" || msg.Message.Content == nil {
+			return fmt.Errorf("not a user message with text content: %s", bytes.TrimSpace(line))
 		}
 		if silent {
 			continue
 		}
 		turns++
-		reply := "echo: " + msg.Message.Content
+		reply := "echo: " + *msg.Message.Content
 		lines := []map[string]any{
 			{"type": "assistant", "session_id": sessionID, "parent_tool_use_id": nil, "message": map[string]any{
 				"role":    "assistant",

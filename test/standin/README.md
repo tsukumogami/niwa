@@ -27,7 +27,8 @@ go build -o /tmp/host ./test/standin/host && go build -o /tmp/child ./test/stand
 ```
 
 Each `--message` is one turn: the host sends it and waits up to `--timeout` for
-the turn's `result` line before it sends the next. The child gets the host's
+the turn's `result` line before it sends the next. A result doesn't name the
+message it answers, so the host takes the next one it reads as the reply. The child gets the host's
 working directory, environment and standard error. Its output lines are passed
 through as they are, and the host adds one line at the end:
 
@@ -37,7 +38,7 @@ through as they are, and the host adds one line at the end:
 
 - `pid`: the child's process id, which is also its process group's.
 - `replies`: turns that ended with a result that isn't an error.
-- `ended_by`: the step that emptied the process group (below).
+- `ended_by`: the last step taken to empty the process group (below).
 - `exit`: how the child itself ended, such as `exit status 0` or `signal: killed`.
 - `error`: present when a message got no reply, the turn ended in an error, or a
   process was left. The host then exits 1. It exits 2 when its own arguments are
@@ -45,18 +46,19 @@ through as they are, and the host adds one line at the end:
 
 ### How the host ends the child
 
-The child runs in its own process group, and the host returns only once that
-group is empty. It stops at the first step that empties it:
+The child runs in its own process group, and the host stops at the first step
+that empties the group:
 
 1. `exited`: nothing was left to end.
 2. `close`: close the child's input and wait `--wait`.
 3. `terminate`: send the group SIGTERM and wait `--wait`.
-4. `kill`: send the group SIGKILL.
+4. `kill`: send the group SIGKILL and wait up to five seconds. A process still
+   there after that is reported in `error`.
 
 A Ctrl-C, SIGTERM or SIGHUP to the host ends the child the same way. Two things
 are out of its reach: a process that moved itself to another group, and a host
-that is itself killed with SIGKILL, which leaves the child with only its input
-closed.
+killed by any other signal, such as SIGKILL, which leaves the child with only its
+input closed.
 
 ## The scripted child
 
@@ -69,9 +71,10 @@ ignored:
 {"type":"user","message":{"role":"user","content":"hello"},"parent_tool_use_id":null}
 ```
 
-It answers each one with these lines. The `system` line comes before the first
-answer only, `num_turns` counts the messages so far, and `session_id` never
-changes:
+It answers each one with these lines. The reply is `echo: ` and the message's
+content, in both the `assistant` and the `result` line. The `system` line comes
+before the first answer only, `num_turns` counts the messages so far, and
+`session_id` never changes:
 
 ```json
 {"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000000","claude_code_version":"scripted"}
@@ -80,7 +83,7 @@ changes:
 ```
 
 A line that isn't JSON, or is any other message (a control request, content
-given as a list of blocks), ends it with exit status 1 and a reason on standard
+missing or given as a list of blocks), ends it with exit status 1 and a reason on standard
 error. When its input closes it exits 0.
 
 | Flag | Effect |
@@ -88,7 +91,7 @@ error. When its input closes it exits 0.
 | `--ignore-close` | stays alive after its input closes |
 | `--ignore-term` | ignores SIGTERM |
 | `--silent` | reads messages and never replies |
-| `--leave-process` | starts a second process in its group that outlives it |
+| `--leave-process` | starts a second process in its group before it reads anything; that one ignores closed input, holds none of the child's pipes and ends on SIGTERM |
 
 These lines carry only the fields the host and its tests need. A real session
 prints more fields and more kinds of line.

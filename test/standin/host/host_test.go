@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -155,9 +156,12 @@ func TestEndLadder(t *testing.T) {
 
 func TestChildThatExitsBeforeReplying(t *testing.T) {
 	t.Parallel()
-	o := host(t, "--message", "hi", "--", "/bin/sh", "-c", "read line; exit 3")
+	o := host(t, "--message", "hi", "--", "/bin/sh", "-c", `read line; printf '{"type":"cut off"}'; exit 3`)
 	if o.code != 1 || o.report.Replies != 0 || o.report.EndedBy != "exited" || o.report.Exit != "exit status 3" {
 		t.Errorf("exit %d, report %+v", o.code, o.report)
+	}
+	if len(o.lines) != 1 || o.lines[0]["type"] != "cut off" {
+		t.Errorf("child lines = %v, want the line it was cut off in", o.lines)
 	}
 	if !strings.Contains(o.report.Error, "exited before it replied") {
 		t.Errorf("error = %q", o.report.Error)
@@ -181,13 +185,45 @@ func TestChildThatNeverReplies(t *testing.T) {
 	}
 }
 
-// TestMessageTheChildNeverReads fills the pipe: the message is larger than any
-// pipe holds, and sleep reads none of it.
+// TestMessageTheChildNeverReads fills the pipe: the message is larger than a
+// pipe's usual 64 KiB, and sleep reads none of it.
 func TestMessageTheChildNeverReads(t *testing.T) {
 	t.Parallel()
 	o := host(t, "--timeout", "200ms", "--wait", "300ms", "--message", strings.Repeat("x", 100_000), "--", "/bin/sleep", "60")
 	if o.code != 1 || !strings.Contains(o.report.Error, "no reply") {
 		t.Errorf("exit %d, report %+v", o.code, o.report)
+	}
+}
+
+// TestHostWhoseOutputIsClosed has nobody reading the host's output, so its
+// report is lost: the child says which process group must be gone.
+func TestHostWhoseOutputIsClosed(t *testing.T) {
+	t.Parallel()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	cmd := exec.Command(hostBin, "--wait", "300ms", "--message", "hi", "--", "/bin/sh", "-c",
+		`echo $$ > "$0"; read line; echo '{"type":"result"}'; exec sleep 60`, pidFile)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	cmd.Stdout = w
+	err = cmd.Run()
+	w.Close()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Errorf("host: %v, want exit status 1", err)
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(-pid, 0); !errors.Is(err, syscall.ESRCH) {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		t.Errorf("process group %d is still there (kill 0: %v)", pid, err)
 	}
 }
 

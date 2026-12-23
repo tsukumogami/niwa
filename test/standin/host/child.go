@@ -21,7 +21,7 @@ type Child struct {
 	cmd     *exec.Cmd
 	stdin   *os.File
 	stdout  *os.File
-	results chan result   // the latest turn result nobody has taken
+	results chan result   // a turn's result, until Send takes it
 	exited  chan struct{} // closed once the process itself has been reaped
 	drained chan struct{} // closed once its standard output is read to the end
 }
@@ -78,14 +78,17 @@ func Start(argv []string, out io.Writer) (*Child, error) {
 }
 
 // read copies the child's lines to out until its standard output ends. It
-// keeps reading whatever happens to out, so the child never blocks on a full
-// pipe while it is being ended.
+// keeps reading when a write to out fails, so a child whose lines nobody wants
+// is still ended the usual way.
 func (c *Child) read(out io.Writer) {
 	defer close(c.drained)
 	r := bufio.NewReader(c.stdout)
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
+			if err != nil { // cut off mid-line; keep the host's report off it
+				line = append(line, '\n')
+			}
 			_, _ = out.Write(line)
 			var res result
 			if json.Unmarshal(line, &res) == nil && res.Type == "result" {
@@ -101,7 +104,9 @@ func (c *Child) read(out io.Writer) {
 	}
 }
 
-// Send passes the child one user message and waits for the turn's result.
+// Send passes the child one user message and waits for the turn's result. It
+// takes the next result line as the reply: the protocol's result doesn't name
+// the message it answers.
 func (c *Child) Send(ctx context.Context, text string) error {
 	line, err := json.Marshal(map[string]any{
 		"type":               "user",
