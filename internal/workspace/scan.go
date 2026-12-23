@@ -634,6 +634,8 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 // none is free, in the caller's own, in order. So a repository with many
 // branches spreads them over the slots the instance's other repositories
 // leave idle, without the instance ever running more than its slots allow.
+// Taking a slot never blocks, so judge may call judgeEach again (runMerges
+// does): a caller that holds a slot never waits for another one.
 // Every verdict is the one judge gives alone: only when each is asked
 // changes. A scan with no slots (a repository scanned on its own) judges in
 // order.

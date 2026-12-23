@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,27 +189,28 @@ func TestPassVerdictOnlyKeepsAUnitWhoseScanWasCutThoughItsRuleFinished(t *testin
 	f := newPassFixture(t)
 	var rule atomic.Value
 	prevEval, prevScan, prevUnit := evaluateFunc, extraScanOptions, verdictUnitDeadline
-	ruled := make(chan struct{})
-	var once sync.Once
+	// The unit's time ends as soon as the rule has answered.
+	ctx, endUnit := context.WithCancel(context.Background())
+	t.Cleanup(endUnit)
 	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		v := prevEval(ctx, u, p)
 		if ctx.Err() == nil {
 			rule.Store(v.Kind)
 		}
-		once.Do(func() { close(ruled) })
+		endUnit()
 		return v
 	}
 	extraScanOptions = []workspace.ScanOption{
 		workspace.WithGitCommand(func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
-			<-ruled
 			<-ctx.Done()
 			return plainScanGit(ctx, dir, env, args...)
 		}),
 	}
-	verdictUnitDeadline = 10 * time.Second
+	// Only a scan that keeps the rule from starting waits this long.
+	verdictUnitDeadline = 20 * time.Second
 	t.Cleanup(func() { evaluateFunc, extraScanOptions, verdictUnitDeadline = prevEval, prevScan, prevUnit })
 
-	res, err := runPass(context.Background(), f.root, passVerdictOnly,
+	res, err := runPass(ctx, f.root, passVerdictOnly,
 		passScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
 	if err != nil {
 		t.Fatal(err)
