@@ -162,10 +162,10 @@ func (r result) err() error {
 const killWait = 5 * time.Second
 
 // End ends the child and everything left in its process group: close its
-// input, wait, SIGTERM the group, wait, SIGKILL the group. It returns once the
-// group is empty, naming the step that emptied it: "exited" when nothing was
+// input, wait, SIGTERM the group, wait, SIGKILL the group. It stops at the
+// first step that empties the group and names it: "exited" when nothing was
 // left to end, else "close", "terminate" or "kill". An error means a process
-// was still there after SIGKILL.
+// was still there killWait after SIGKILL.
 func (c *Child) End(wait time.Duration) (string, error) {
 	step := "exited"
 	gone := c.gone()

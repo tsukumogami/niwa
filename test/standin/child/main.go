@@ -31,6 +31,8 @@ func main() {
 		signal.Ignore(syscall.SIGTERM)
 	}
 	if *leaveProcess {
+		// It's given none of this child's standard streams, so the host sees
+		// them close when the child exits while the process group stays.
 		if err := exec.Command(os.Args[0], "--ignore-close").Start(); err != nil {
 			fail(err)
 		}
