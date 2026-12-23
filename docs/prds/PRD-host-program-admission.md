@@ -192,8 +192,10 @@ launch admission.
   installed, niwa keeps with the admission what tsuku recorded about that
   version. A version, the admitted one included, is recognised only while
   tsuku's records hold it, the calling program runs from the same place inside
-  that version's own folder, and its record matches what niwa kept. Its number
-  must start with a digit. These must match: the tool's
+  that version's own folder, and its record matches what niwa kept. A version
+  whose name doesn't start with a digit counts only when it's the admitted one,
+  so niwa never counts a version whose folder its gate wouldn't protect (R27).
+  These must match: the tool's
   name, every install step in order with all its settings, the check tsuku runs
   after installing, the dependencies with their steps, and each download's
   address. Before comparing, niwa puts a fixed word for the version's own
@@ -449,6 +451,8 @@ builds: a test checks that the released program contains none of their code.
 - [ ] With tsuku's records missing, cut short, or of a form niwa doesn't know,
       no version is recognised, the admitted one included, and the answer says
       why. A caller that points tsuku's home elsewhere changes none of this.
+- [ ] A recorded version whose name doesn't start with a digit isn't recognised
+      until a person admits it, and then is. The gate denies a write to it.
 - [ ] The admitted version isn't recognised once tsuku's records no longer hold
       it, or hold it with a record that differs from the one niwa kept.
       Admitting a program in a version folder without a complete record is
@@ -627,6 +631,8 @@ builds: a test checks that the released program contains none of their code.
 - The gate runs in a session's hooks. A session started without them can write
   what the gate would have refused. The checks of contents and of tsuku's
   records don't depend on the gate, and the protection of an app's file does.
+- For an app tsuku installed, the gate compares hard links with the admitted
+  file and tsuku's records, and not with the files of its other versions.
 - A script's contents are checked, and the modules and files it loads aren't.
 - A program that can control the desktop could answer the window. Opening it
   only for callers with no agent above narrows that, and doesn't end it.
