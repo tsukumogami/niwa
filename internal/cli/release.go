@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -585,7 +586,7 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 		return releaseRefuse(instance, releaseItemUnknown, "%v", err)
 	}
 
-	unlock, err := takeInstanceLock(dir, "release add")
+	unlock, err := instancelock.Take(dir, "release add")
 	if err != nil {
 		return err
 	}
@@ -936,7 +937,7 @@ func releaseWithdraw(home, root, dir string, item release.Item) error {
 	if err := release.ValidateItem(item); err != nil {
 		return refuse(releaseItemUnknown, "%v", err)
 	}
-	unlock, err := takeInstanceLock(dir, "release withdraw")
+	unlock, err := instancelock.Take(dir, "release withdraw")
 	if err != nil {
 		return err
 	}

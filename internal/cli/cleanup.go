@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -519,9 +520,9 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 
 	// The lock is keyed by the derived instance path, under the home
 	// directory, so it can be taken for an instance whose directory is gone.
-	release, err := tryInstanceLockFunc(c.InstancePath, instanceLockHolder(verbCleanup))
+	release, err := instancelock.TryFunc(c.InstancePath, instancelock.Holder(verbCleanup))
 	if err != nil {
-		return early("the instance's lock is needed first", workerRefuse(verbCleanup, target, retaskConcurrency, "%s", instanceLockReason(err)))
+		return early("the instance's lock is needed first", workerRefuse(verbCleanup, target, retaskConcurrency, "%s", instancelock.Reason(err)))
 	}
 	if release != nil {
 		defer release()

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
@@ -467,10 +468,10 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// the session, say) can act on the instance between the running-session
 	// check below and the `claude rm` and removal that follow it. --force
 	// overrides what the checks find, never another command's hold.
-	unlock, err := takeInstanceLock(instanceDir, "destroy")
+	unlock, err := instancelock.Take(instanceDir, "destroy")
 	if err != nil {
 		return withAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy again once it is done",
-			filepath.Base(instanceDir), instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
+			filepath.Base(instanceDir), instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 	}
 	defer unlock()
 
@@ -930,10 +931,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		}
 	}()
 	for _, inst := range instances {
-		release, err := takeInstanceLock(inst, "destroy")
+		release, err := instancelock.Take(inst, "destroy")
 		if err != nil {
 			return withAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy --workspace again once it is done",
-				filepath.Base(inst), instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
+				filepath.Base(inst), instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 		}
 		releases = append(releases, release)
 	}
@@ -1279,9 +1280,9 @@ func newUnlistedInstanceGuard(workspaceRoot string, listed []string) (check func
 			if !e.IsDir() || known[name] || held[name] != nil || strings.HasPrefix(name, ".") || !workspace.ValidName(name) {
 				continue
 			}
-			r, err := takeInstanceLock(filepath.Join(workspaceRoot, name), "destroy")
+			r, err := instancelock.Take(filepath.Join(workspaceRoot, name), "destroy")
 			if err != nil {
-				return withAnswer(fmt.Errorf("instance %s was kept: %s", name, instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
+				return withAnswer(fmt.Errorf("instance %s was kept: %s", name, instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 			}
 			held[name] = r
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -535,7 +536,7 @@ func TestCleanupNamesTheChecksItDidNotMake(t *testing.T) {
 	t.Run("the instance lock is held and no command is declared", func(t *testing.T) {
 		f := newCleanupFixture(t)
 		f.seed(t, tgtAlpha)
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, errors.New("held") }
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, errors.New("held") }
 
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 		if err == nil {
@@ -555,7 +556,7 @@ func TestCleanupNamesTheChecksItDidNotMake(t *testing.T) {
 		f := newCleanupFixture(t)
 		f.seed(t, tgtAlpha)
 		cleanupGate(t, f.root, "")
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, errors.New("held") }
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, errors.New("held") }
 
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 		_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskConcurrency)

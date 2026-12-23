@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -39,7 +40,7 @@ func setLifecycle(t *testing.T, dir, lifecycle string) {
 func TestTakeInstanceLockWait_IsBounded(t *testing.T) {
 	shortLockWait(t, 150*time.Millisecond)
 	dir := t.TempDir()
-	hold, err := takeInstanceLock(dir, "holder")
+	hold, err := instancelock.Take(dir, "holder")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestTakeInstanceLockWait_IsBounded(t *testing.T) {
 func TestTakeInstanceLockWait_TakesALockReleasedMidWait(t *testing.T) {
 	shortLockWait(t, 5*time.Second)
 	dir := t.TempDir()
-	hold, err := takeInstanceLock(dir, "holder")
+	hold, err := instancelock.Take(dir, "holder")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestTakeInstanceLockWait_TakesALockReleasedMidWait(t *testing.T) {
 func TestRunApply_WaitsForALockHeldBriefly(t *testing.T) {
 	shortLockWait(t, 5*time.Second)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestRunApply_WaitsForALockHeldBriefly(t *testing.T) {
 func TestRunApply_RefusesAfterTheWaitAndWritesNothing(t *testing.T) {
 	shortLockWait(t, 100*time.Millisecond)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestRunApply_RefusalNamesTheRemovalWhenTheMarkerSaysSo(t *testing.T) {
 	_, inst := setupRootScopeFixture(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	setLifecycle(t, inst, workspace.LifecycleRemoving)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestRunCreate_RefusesAHeldLockAndWritesNothing(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root, _ := setupRootScopeFixture(t)
 	target := filepath.Join(root, "cascade-ws+held")
-	hold, err := takeInstanceLock(target, "removal")
+	hold, err := instancelock.Take(target, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +295,7 @@ func TestBusyInstanceError_NamesARemovalOnlyWhenTheMarkerSaysSo(t *testing.T) {
 func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
 	shortLockWait(t, 5*time.Second)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}

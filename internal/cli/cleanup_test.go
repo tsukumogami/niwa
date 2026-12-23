@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -70,10 +71,10 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	}
 
 	savedHome, savedList, savedRm := enginebase.HomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc
-	savedLock, savedProcs, savedVet, savedPlace := tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace
+	savedLock, savedProcs, savedVet, savedPlace := instancelock.TryFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace
 	t.Cleanup(func() {
 		enginebase.HomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
-		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
+		instancelock.TryFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
 	})
 	// No process is above niwa, so a listed pid never happens to be one of the
 	// test run's own ancestors.
@@ -105,7 +106,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		}
 		return f.vetErr
 	}
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		f.locks = append(f.locks, instancePath)
 		return func() {}, nil
 	}

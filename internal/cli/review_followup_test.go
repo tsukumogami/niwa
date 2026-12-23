@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -282,9 +283,9 @@ func TestReviewFollowup_Refusals(t *testing.T) {
 	})
 	t.Run("review-locked-unsupported", func(t *testing.T) {
 		f := newFollowupFixture(t, false, nil)
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		before := f.recordBytes(t)
 		_, _, err := f.followup(t, false, false)
 		f.assertFollowupRefused(t, err, retaskReviewLocked, before)

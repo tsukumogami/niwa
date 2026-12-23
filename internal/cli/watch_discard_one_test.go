@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -159,7 +160,7 @@ func TestWatchDiscardOne_AFailedCheckKeepsTheWholeReview(t *testing.T) {
 		},
 		"instance lock held": {
 			arrange: func(t *testing.T, _ *discardEnv, rec watch.StagedRecord) {
-				release, err := takeInstanceLock(rec.InstancePath, "test")
+				release, err := instancelock.Take(rec.InstancePath, "test")
 				if err != nil {
 					t.Fatal(err)
 				}

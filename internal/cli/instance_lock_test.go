@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -23,7 +24,7 @@ import (
 // calling workspace.TryFileLock on workspace.InstanceLockPath itself to hold
 // the lock or to try it from inside another fake seam. flock contends between
 // two opens in one process, so a try made from inside a seam sees the
-// command's own hold. A "fake lock" replaces tryInstanceLockFunc to report the
+// command's own hold. A "fake lock" replaces instancelock.TryFunc to report the
 // lock held, unsupported or failing, or to run a hook when it is granted and
 // when it is released.
 
@@ -81,8 +82,8 @@ type fakeInstanceLock struct {
 func installFakeInstanceLock(t *testing.T, f *fakeInstanceLock) {
 	t.Helper()
 	f.attempts = map[string]int{}
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		f.attempts[filepath.Clean(instancePath)]++
 		if f.errFor != nil {
 			if err := f.errFor(instancePath); err != nil {
@@ -91,7 +92,7 @@ func installFakeInstanceLock(t *testing.T, f *fakeInstanceLock) {
 		}
 		realRelease := func() {}
 		if f.wrapReal {
-			r, err := tryInstanceLock(instancePath, holder)
+			r, err := instancelock.Try(instancePath, holder)
 			if err != nil {
 				return nil, err
 			}
@@ -108,7 +109,7 @@ func installFakeInstanceLock(t *testing.T, f *fakeInstanceLock) {
 			realRelease()
 		}, nil
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 }
 
 // lockErrorFor returns an errFor reporting err for every path in paths.
@@ -1135,8 +1136,8 @@ func TestReap_StoredMapping_ResumeBetweenSelectionAndSettle_Spared(t *testing.T)
 	f := newStoredMappingFixture(t)
 	captureReapStderr(t)
 	var resumed workspace.SessionMapping
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		if instancePath == f.gone && resumed.SessionID == "" {
 			// The resume: restore the instance and write the session's new
 			// mapping, as runResume does under the instance's lock.
@@ -1155,7 +1156,7 @@ func TestReap_StoredMapping_ResumeBetweenSelectionAndSettle_Spared(t *testing.T)
 		}
 		return prev(instancePath, holder)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 	stubDestroyAll(t)
 
 	if _, err := reapWorkspace(f.root, f.jobsDir, time.Now()); err != nil {

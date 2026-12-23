@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -648,9 +649,9 @@ func TestContinueReview_LockHeldDefers(t *testing.T) {
 
 	t.Run("unsupported", func(t *testing.T) {
 		f := newWatchContinueFixture(t, false, nil)
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		before := f.recordBytes(t)
 
 		out, _, err := f.run(t)

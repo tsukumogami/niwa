@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -162,9 +163,9 @@ func recordHelper(ctx context.Context, arg string, pid int, purpose string) erro
 		return helperRefusal(arg, "%s", reason)
 	}
 
-	release, err := takeInstanceLock(instance, verbHelper)
+	release, err := instancelock.Take(instance, verbHelper)
 	if err != nil {
-		return helperRefusal(arg, "%s", instanceLockReason(err))
+		return helperRefusal(arg, "%s", instancelock.Reason(err))
 	}
 	defer release()
 

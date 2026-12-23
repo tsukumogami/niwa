@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -507,9 +508,9 @@ func TestReviewOpenReadsTheCopyWhileTheSessionWorks(t *testing.T) {
 
 func TestReviewOpenHeldInstance(t *testing.T) {
 	f := setupReviewOpen(t)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 	_, err := f.open(false)
 	refused(t, err, clidoc.ReasonInstanceLocked)
 }
@@ -518,11 +519,11 @@ func TestReviewOpenHeldInstance(t *testing.T) {
 // and the lock is refused as unknown, and nothing is captured.
 func TestReviewOpenRecordGoneUnderTheLock(t *testing.T) {
 	f := setupReviewOpen(t)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) {
 		return func() {}, watch.DeleteStagedRecord(f.root, f.rec.Handle)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 	_, err := f.open(false)
 	refused(t, err, retaskUnknownTarget, f.rec.Handle)
 	if f.stored(t) {

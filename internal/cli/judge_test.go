@@ -20,6 +20,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -167,7 +168,7 @@ func TestQuestionReadsTheLockAndNeverTakesIt(t *testing.T) {
 	sameHashes(t, snapHome, treeHashes(t, home))
 
 	// A held lock: a could-not-check item, files unchanged.
-	release, err := takeInstanceLock(f.inst, "other")
+	release, err := instancelock.Take(f.inst, "other")
 	if err != nil {
 		t.Fatal(err)
 	}

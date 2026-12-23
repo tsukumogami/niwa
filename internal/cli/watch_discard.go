@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -637,9 +638,9 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		return failedWhy("its instance can't be read: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	if present {
-		release, err := takeInstanceLock(rec.InstancePath, "watch discard")
+		release, err := instancelock.Take(rec.InstancePath, "watch discard")
 		if err != nil {
-			return failedWhy(instanceLockReason(err))
+			return failedWhy(instancelock.Reason(err))
 		}
 		defer release()
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 )
 
 // resetLockFixture is a reset-able instance: a clean clone, a config the
@@ -49,7 +50,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 		if _, err := os.Stat(dir); err == nil {
 			t.Errorf("the instance still exists at the seam: it is not between destroy and create")
 		}
-		if release, err := takeInstanceLock(dir, "probe"); err == nil {
+		if release, err := instancelock.Take(dir, "probe"); err == nil {
 			release()
 			t.Errorf("another taker got the lock between the reset's destroy and its create")
 		}
@@ -64,7 +65,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 		t.Fatal("the seam was never reached")
 	}
 	// The hold is released when the reset returns.
-	release, lockErr := takeInstanceLock(inst, "after")
+	release, lockErr := instancelock.Take(inst, "after")
 	if lockErr != nil {
 		t.Fatalf("the reset kept the lock after returning: %v", lockErr)
 	}
@@ -75,7 +76,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 // or destroys anything.
 func TestReset_WaitsForAHeldLockThenRefuses(t *testing.T) {
 	root, inst := resetLockFixture(t)
-	hold, err := takeInstanceLock(inst, "apply")
+	hold, err := instancelock.Take(inst, "apply")
 	if err != nil {
 		t.Fatal(err)
 	}

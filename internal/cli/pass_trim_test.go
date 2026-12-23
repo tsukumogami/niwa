@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -170,7 +171,7 @@ func TestPassTrim_TrimsNothingWithTrimOff(t *testing.T) {
 
 func TestPassTrim_TrimsNothingWhileApplyHoldsItsLock(t *testing.T) {
 	f, target := newTrimFixture(t)
-	release, err := workspace.TryFileLock(workspace.ApplyLockPath(enginebase.HomeDir(), f.root), instanceLockHolder("apply"))
+	release, err := workspace.TryFileLock(workspace.ApplyLockPath(enginebase.HomeDir(), f.root), instancelock.Holder("apply"))
 	if err != nil {
 		t.Fatalf("holding the apply lock: %v", err)
 	}
@@ -192,7 +193,7 @@ func TestPassTrim_TriesTheApplyLockWhileHoldingTheInstanceLock(t *testing.T) {
 	var tried, instanceHeld bool
 	tryApplyLockFunc = func(root string) (func(), error) {
 		tried = true
-		if rel, err := tryInstanceLock(f.inst, "probe"); err == nil {
+		if rel, err := instancelock.Try(f.inst, "probe"); err == nil {
 			rel()
 		} else {
 			instanceHeld = errors.Is(err, workspace.ErrLockHeld)

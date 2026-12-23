@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -61,11 +62,11 @@ func newStopFixture(t *testing.T) *stopFixture {
 		t.Fatal("no job store under the temporary home")
 	}
 
-	savedHome, savedList, savedStop, savedLock := enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc
+	savedHome, savedList, savedStop, savedLock := enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, instancelock.TryFunc
 	savedBound, savedPoll, savedAlive := retaskSettleBound, retaskSettlePoll, workerProcessAlive
 	savedPlace := stopPlace
 	t.Cleanup(func() {
-		enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc = savedHome, savedList, savedStop, savedLock
+		enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, instancelock.TryFunc = savedHome, savedList, savedStop, savedLock
 		retaskSettleBound, retaskSettlePoll, workerProcessAlive = savedBound, savedPoll, savedAlive
 		stopPlace = savedPlace
 	})
@@ -92,7 +93,7 @@ func newStopFixture(t *testing.T) *stopFixture {
 		f.stopped = true
 		return nil
 	}
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		f.locks = append(f.locks, instancePath)
 		if f.lockErr != nil {
 			return nil, f.lockErr

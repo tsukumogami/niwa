@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -268,7 +269,7 @@ func TestDiscard_ChecksAgainAfterTheConfirmation(t *testing.T) {
 		"a path gone":     {func(*testing.T) { os.RemoveAll(filepath.Join(f.inst, "bench")) }, "it changed after the confirmation"},
 		"a changed patch": {func(t *testing.T) { writeTestFile(t, patch, "other\n") }, "the patch work.patch changed after the confirmation"},
 		"a held lock": {func(t *testing.T) {
-			release, err := takeInstanceLock(f.inst, "a test")
+			release, err := instancelock.Take(f.inst, "a test")
 			if err != nil {
 				t.Fatal(err)
 			}

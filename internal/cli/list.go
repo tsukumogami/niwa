@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -241,7 +242,7 @@ func markBeingMade(records []workspace.InstanceRecord) {
 		if records[i].State != workspace.ListStateHalfMade {
 			continue
 		}
-		release, err := tryInstanceLockFunc(records[i].Path, instanceLockHolder("list"))
+		release, err := instancelock.TryFunc(records[i].Path, instancelock.Holder("list"))
 		if err == nil {
 			if release != nil {
 				release()

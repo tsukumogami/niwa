@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -273,12 +274,12 @@ func TestResumeSeesAResumedWorkerRunning(t *testing.T) {
 // and nothing is stopped or woken.
 func TestRetaskResumedTieChangedUnderLock(t *testing.T) {
 	rf := newRetaskFixture(t, resumedRetaskSetup(t))
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(inst, holder string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(inst, holder string) (func(), error) {
 		rf.editJobState(t, func(doc map[string]any) { delete(doc, "resumeSessionId") })
 		return prev(inst, holder)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 	_, _, err := rf.run(t, retaskTestShort, retaskTestPrompt)
 	msg := assertRefusal(t, err, retaskTestShort, retaskInvalidRecord)
 	if !strings.Contains(msg, "changed while retask was reading it") {

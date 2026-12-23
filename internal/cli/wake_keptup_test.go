@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -38,9 +39,9 @@ func stubKeptUp(t *testing.T, keptUp bool) {
 
 func stubFreeLock(t *testing.T) {
 	t.Helper()
-	old := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) { return func() {}, nil }
-	t.Cleanup(func() { tryInstanceLockFunc = old })
+	old := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) { return func() {}, nil }
+	t.Cleanup(func() { instancelock.TryFunc = old })
 }
 
 // A kept-up session with a met item is held kept-up with the wait and its
@@ -93,9 +94,9 @@ func TestWakeKeptUpHoldsOnlyWhatItShould(t *testing.T) {
 	t.Run("lock held", func(t *testing.T) {
 		w, home := wakeTestRun(t)
 		stubKeptUp(t, true)
-		old := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
-		t.Cleanup(func() { tryInstanceLockFunc = old })
+		old := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+		t.Cleanup(func() { instancelock.TryFunc = old })
 		if got := w.settleKeptUp(context.Background(), wakeTestSnapshot(liveIdle).View, retaskBusy); got != "" {
 			t.Fatalf("reason = %q, want none", got)
 		}

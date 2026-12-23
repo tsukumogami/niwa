@@ -24,6 +24,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -847,9 +848,9 @@ func TestRetaskStateWords(t *testing.T) {
 	})
 	t.Run("concurrency/no flock", func(t *testing.T) {
 		rf := newRetaskFixture(t, nil)
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		assertRefusal(t, err, resumeTestInstance, retaskConcurrency)
 		if calls := rf.stubCalls(t); len(calls) != 0 {
@@ -1751,12 +1752,12 @@ func TestRetaskCoreLockHolderNamesCaller(t *testing.T) {
 	recordHolders := func(t *testing.T) *[]string {
 		t.Helper()
 		var holders []string
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(inst, holder string) (func(), error) {
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(inst, holder string) (func(), error) {
 			holders = append(holders, holder)
 			return prev(inst, holder)
 		}
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		return &holders
 	}
 
@@ -1766,7 +1767,7 @@ func TestRetaskCoreLockHolderNamesCaller(t *testing.T) {
 		if _, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
 			t.Fatalf("retask: %v", err)
 		}
-		if want := instanceLockHolder(verbRetask); !slices.Contains(*holders, want) {
+		if want := instancelock.Holder(verbRetask); !slices.Contains(*holders, want) {
 			t.Errorf("lock holders = %q, want %q among them", *holders, want)
 		}
 		for _, h := range *holders {
@@ -1807,7 +1808,7 @@ func TestRetaskCoreLockHolderNamesCaller(t *testing.T) {
 		if !errors.Is(err, stopHere) {
 			t.Fatalf("core = %v, want the PreStop probe's error", err)
 		}
-		if want := instanceLockHolder("watch"); len(*holders) != 1 || (*holders)[0] != want {
+		if want := instancelock.Holder("watch"); len(*holders) != 1 || (*holders)[0] != want {
 			t.Errorf("lock holders = %q, want only %q", *holders, want)
 		}
 		if !errors.Is(probeErr, workspace.ErrLockHeld) || !strings.Contains(probeErr.Error(), "niwa watch (pid") {

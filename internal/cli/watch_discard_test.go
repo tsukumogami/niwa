@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -448,14 +449,14 @@ func TestWatchDiscard_KeepsEachRecordThatARemovalStepRefuses(t *testing.T) {
 func TestWatchDiscard_KeepsARecordWhoseInstanceAnotherCommandHolds(t *testing.T) {
 	d := newDiscardEnv(t, threeStagedPRs())
 	r2 := d.recordFor(t, 2)
-	prevLock := tryInstanceLockFunc
-	tryInstanceLockFunc = func(path, holder string) (func(), error) {
+	prevLock := instancelock.TryFunc
+	instancelock.TryFunc = func(path, holder string) (func(), error) {
 		if path == r2.InstancePath {
 			return nil, fmt.Errorf("%w by niwa resume", workspace.ErrLockHeld)
 		}
 		return prevLock(path, holder)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prevLock })
+	t.Cleanup(func() { instancelock.TryFunc = prevLock })
 
 	out, err := runDiscard(t, "github", true, "")
 	if err == nil || !strings.Contains(out, "acme/widget#2 (handle "+r2.Handle+"): could not check: another niwa command is acting on it") {

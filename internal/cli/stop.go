@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -322,9 +323,9 @@ func stopSession(ctx context.Context, c sessionlist.Candidate, target string) (s
 
 	// The lock is keyed by the derived instance path, under the home
 	// directory, so it can be taken for an instance whose directory is gone.
-	release, err := tryInstanceLockFunc(c.InstancePath, instanceLockHolder(verbStop))
+	release, err := instancelock.TryFunc(c.InstancePath, instancelock.Holder(verbStop))
 	if err != nil {
-		return stopOutcome{}, workerRefuse(verbStop, target, retaskConcurrency, "%s", instanceLockReason(err))
+		return stopOutcome{}, workerRefuse(verbStop, target, retaskConcurrency, "%s", instancelock.Reason(err))
 	}
 	if release != nil {
 		defer release()

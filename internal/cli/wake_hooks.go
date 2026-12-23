@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -893,7 +894,7 @@ func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error
 	default:
 		return
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return
 	}
@@ -958,7 +959,7 @@ func settleClearedReviewWait(ctx context.Context, home string, c wakeCandidate, 
 	if !deadClaim && !unsent {
 		return
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return
 	}
@@ -1041,7 +1042,7 @@ func (w *wakeRun) settleKeptUp(ctx context.Context, v workerView, reason string)
 	if reason != retaskBusy && reason != retaskStateUnknown {
 		return ""
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return ""
 	}
@@ -1431,7 +1432,7 @@ func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
 	if blockFailed {
 		w.slots.haltStops()
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return errors.Join(berr, err)
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -525,9 +526,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// the instance between resume finding the session not running and
 	// launching into it. A restore that fails later is rolled back under this
 	// same hold, which is why the lock is never taken inside the destroy seam.
-	release, err := takeInstanceLock(instancePath, "resume")
+	release, err := instancelock.Take(instancePath, "resume")
 	if err != nil {
-		return refuse(resumeRefusal(verbResume, arg, "%s", instanceLockReason(err)))
+		return refuse(resumeRefusal(verbResume, arg, "%s", instancelock.Reason(err)))
 	}
 	defer release()
 

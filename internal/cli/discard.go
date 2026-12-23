@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -231,9 +232,9 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 	}
 	discardConfirmed()
 
-	release, err := takeInstanceLock(t.base.Instance, verbDiscard)
+	release, err := instancelock.Take(t.base.Instance, verbDiscard)
 	if err != nil {
-		return refuse("%s; try again once it is done", instanceLockReason(err))
+		return refuse("%s; try again once it is done", instancelock.Reason(err))
 	}
 	defer release()
 	if created, err := removal.InstanceCreated(t.base.Instance); err != nil || !created.Equal(t.created) {

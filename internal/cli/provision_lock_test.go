@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -45,7 +46,7 @@ func assertWaitedThenBusy(t *testing.T, err error, start time.Time) {
 // assertLockFree fails if another taker can't get dir's instance lock.
 func assertLockFree(t *testing.T, dir string) {
 	t.Helper()
-	release, err := takeInstanceLock(dir, "check")
+	release, err := instancelock.Take(dir, "check")
 	if err != nil {
 		t.Fatalf("the lock for %s is still held: %v", dir, err)
 	}
@@ -65,7 +66,7 @@ func TestProvisionInstance_TakesTheInstanceLock(t *testing.T) {
 	}
 
 	held := filepath.Join(root, "fb-cli+held")
-	hold, err := takeInstanceLock(held, "removal")
+	hold, err := instancelock.Take(held, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestRunInit_BootstrapCreateTakesTheInstanceLock(t *testing.T) {
 	t.Cleanup(func() { runBootstrapOrchestrator = orig })
 	runBootstrapOrchestrator = func(ctx context.Context, p workspace.BootstrapParams) (workspace.BootstrapResult, error) {
 		if holdFirst {
-			hold, err := takeInstanceLock(filepath.Join(p.WorkspaceRoot, p.InstanceName), "removal")
+			hold, err := instancelock.Take(filepath.Join(p.WorkspaceRoot, p.InstanceName), "removal")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +175,7 @@ func TestWorkspaceMake_CreateTakesTheInstanceLock(t *testing.T) {
 	good := "file://" + authFixtureRepo(t)
 
 	heldFolder := filepath.Join(canonicalTempDir(t), "ws")
-	hold, err := takeInstanceLock(filepath.Join(heldFolder, "acme"), "removal")
+	hold, err := instancelock.Take(filepath.Join(heldFolder, "acme"), "removal")
 	if err != nil {
 		t.Fatal(err)
 	}

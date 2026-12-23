@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -472,9 +473,9 @@ func TestPassOver_HeldInstanceLockAsksNothing(t *testing.T) {
 	f.setStatus(t, 0)
 	planted := `{"schema":"niwa.retire/v1","marked_at":"` + time.Now().UTC().Add(time.Second).Format(time.RFC3339) + `"}`
 	writeTestFile(t, f.markPath(), planted)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 
 	res := f.run(t)
 	if f.asked() != 0 {

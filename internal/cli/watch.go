@@ -24,6 +24,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
@@ -1166,7 +1167,7 @@ func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, s
 	if rec.LaunchOptionsDigest != "" || !workspace.ValidSessionID(rec.SessionID) || rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
 		return rec
 	}
-	release, err := tryInstanceLockFunc(filepath.Clean(rec.InstancePath), instanceLockHolder("watch"))
+	release, err := instancelock.TryFunc(filepath.Clean(rec.InstancePath), instancelock.Holder("watch"))
 	if err != nil {
 		return rec
 	}
@@ -1374,10 +1375,10 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		return
 	}
 	if rec.InstancePath != "" {
-		release, err := takeInstanceLock(rec.InstancePath, "watch")
+		release, err := instancelock.Take(rec.InstancePath, "watch")
 		if err != nil {
 			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n",
-				stagedLabel(rec), h, instanceLockReason(err))
+				stagedLabel(rec), h, instancelock.Reason(err))
 			return
 		}
 		defer release()
@@ -1471,9 +1472,9 @@ func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, sta
 func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, onReap *onReapStep, gate *removalGate) {
 	label := stagedLabel(rec)
 	if rec.InstancePath != "" {
-		release, err := takeInstanceLock(rec.InstancePath, "watch")
+		release, err := instancelock.Take(rec.InstancePath, "watch")
 		if err != nil {
-			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, instanceLockReason(err))
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, instancelock.Reason(err))
 			return
 		}
 		defer release()

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 )
 
@@ -173,7 +174,7 @@ func TestRunDestroy_ForceKeepsTheInstanceWhenTheRecordCantBeWritten(t *testing.T
 // no record is written.
 func TestRunDestroy_ForceStillRefusesAHeldLockAndWritesNoRecord(t *testing.T) {
 	root, home, _ := waivedFixture(t)
-	unlock, err := takeInstanceLock(filepath.Join(root, "alpha"), "other command")
+	unlock, err := instancelock.Take(filepath.Join(root, "alpha"), "other command")
 	if err != nil {
 		t.Fatal(err)
 	}

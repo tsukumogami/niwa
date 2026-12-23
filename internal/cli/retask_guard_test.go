@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -186,10 +187,10 @@ func TestRetaskWritesTheStopNoteUnderTheLockBeforeTheStop(t *testing.T) {
 	rf.writeTranscriptLines(t, tUserPrompt("first task"), tToolUse(guardModel, "toolu_cut", "Bash"))
 
 	held := false
-	innerLock := tryInstanceLockFunc
+	innerLock := instancelock.TryFunc
 	innerStop := stopSessionFunc
-	t.Cleanup(func() { tryInstanceLockFunc, stopSessionFunc = innerLock, innerStop })
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	t.Cleanup(func() { instancelock.TryFunc, stopSessionFunc = innerLock, innerStop })
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		release, err := innerLock(instancePath, holder)
 		if err != nil {
 			return nil, err
@@ -355,8 +356,8 @@ func TestStopWritesTheStopNoteBeforeTheStop(t *testing.T) {
 				}
 			}
 			held := false
-			fakeLock := tryInstanceLockFunc
-			tryInstanceLockFunc = func(path, holder string) (func(), error) {
+			fakeLock := instancelock.TryFunc
+			instancelock.TryFunc = func(path, holder string) (func(), error) {
 				rel, err := fakeLock(path, holder)
 				if err != nil {
 					return nil, err

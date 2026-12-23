@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -173,7 +174,7 @@ func (a *passActor) trimStoppedUnits(units []stoppedUnit, taken map[string]bool)
 // gone, one the dispatch-retain marker holds, one whose sessions aren't all
 // stopped now, and one whose facts can't be read in time are left alone.
 func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
-	release, err := takeInstanceLock(u.InstancePath, a.lockHolder)
+	release, err := instancelock.Take(u.InstancePath, a.lockHolder)
 	if err != nil {
 		return 0
 	}

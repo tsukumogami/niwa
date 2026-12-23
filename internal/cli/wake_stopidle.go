@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
@@ -174,7 +175,7 @@ func (w *wakeRun) settleStuck(v workerView, reason string, res retaskResult) str
 	if !wakeStuckReasons[reason] || res.Stopped || w.logged != "" || w.claimed {
 		return ""
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return ""
 	}

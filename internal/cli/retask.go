@@ -23,6 +23,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
@@ -687,7 +688,7 @@ type retaskCaller struct {
 // lockHolder is the instance lock's holder name for the caller: the command,
 // and for the observer the user who armed the host.
 func (c retaskCaller) lockHolder() string {
-	h := instanceLockHolder(retaskLockCommand(c.Kind))
+	h := instancelock.Holder(retaskLockCommand(c.Kind))
 	if c.Actor != nil && c.Actor.ArmedByUser != "" {
 		h += " armed by " + c.Actor.ArmedByUser
 	}
@@ -1049,12 +1050,12 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	// until the core returns. A platform without flock refuses: retask's stop
 	// and wake must not race a destroy, a reap or a resume. A review
 	// follow-up names the lock its own word.
-	release, err := tryInstanceLockFunc(v.InstancePath, c.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, c.lockHolder())
 	if err != nil {
 		if c.Kind == retaskCallerReviewFollowup {
-			return r.refuse(retaskReviewLocked, "%s, so the follow-up wasn't sent", instanceLockReason(err))
+			return r.refuse(retaskReviewLocked, "%s, so the follow-up wasn't sent", instancelock.Reason(err))
 		}
-		return r.refuse(retaskConcurrency, "%s", instanceLockReason(err))
+		return r.refuse(retaskConcurrency, "%s", instancelock.Reason(err))
 	}
 	if release != nil {
 		defer release()

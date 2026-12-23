@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -455,7 +456,7 @@ func TestPassVerdictOnlyMarksUnitsPastTheDeadlineNotReached(t *testing.T) {
 func TestPassVerdictOnlyReadsAHeldLockAsACheckThatCouldNotRun(t *testing.T) {
 	f := newPassFixture(t)
 	t.Setenv("HOME", t.TempDir())
-	release, err := takeInstanceLock(f.inst, "other")
+	release, err := instancelock.Take(f.inst, "other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,12 +476,12 @@ func TestPassVerdictOnlyNeverTakesTheLock(t *testing.T) {
 	f := newPassFixture(t)
 	t.Setenv("HOME", t.TempDir())
 	var holders []string
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(_ string, holder string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(_ string, holder string) (func(), error) {
 		holders = append(holders, holder)
 		return func() {}, nil
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 
 	runVerdictPass(t, f, "")
 	if len(holders) != 0 {
@@ -829,7 +830,7 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		reportInstanceLockKept(&out, "/ws/test-ws-held", err)
-		want := "niwa: kept " + sanitizeRemovalGateText("test-ws-held", 80) + ": could not check: " + instanceLockReason(err) + "\n"
+		want := "niwa: kept " + sanitizeRemovalGateText("test-ws-held", 80) + ": could not check: " + instancelock.Reason(err) + "\n"
 		if out.String() != want {
 			t.Errorf("kept line %q, want %q", out.String(), want)
 		}

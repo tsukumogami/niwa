@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -289,9 +290,9 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		return refuse(retaskInstanceGone, "instance %s is gone", name)
 	}
 
-	release, err := takeInstanceLock(c.InstancePath, verbRetire)
+	release, err := instancelock.Take(c.InstancePath, verbRetire)
 	if err != nil {
-		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instanceLockReason(err))
+		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instancelock.Reason(err))
 	}
 	defer release()
 

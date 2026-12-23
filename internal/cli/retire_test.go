@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -37,11 +38,11 @@ func newRetireFixture(t *testing.T, withRecord bool) retireFixture {
 
 	prevJobs, prevTTY, prevCode := oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc
 	prevCwd, prevPPID, prevProcs := guardGetwd, guardParentPID, listProcessesFunc
-	prevPlace, prevInstances, prevReadProc, prevLock := retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc
+	prevPlace, prevInstances, prevReadProc, prevLock := retirePlace, guardInstances, guardReadProc, instancelock.TryFunc
 	t.Cleanup(func() {
 		oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc = prevJobs, prevTTY, prevCode
 		guardGetwd, guardParentPID, listProcessesFunc = prevCwd, prevPPID, prevProcs
-		retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc = prevPlace, prevInstances, prevReadProc, prevLock
+		retirePlace, guardInstances, guardReadProc, instancelock.TryFunc = prevPlace, prevInstances, prevReadProc, prevLock
 	})
 	// The guard never reads a real process: a process the listing leaves out
 	// can't be read unless a test says otherwise.
@@ -441,8 +442,8 @@ func TestRetire_TheGuardEndsCleanAtASeenPID(t *testing.T) {
 func TestRetire_TheGuardRunsUnderTheInstanceLock(t *testing.T) {
 	f := newRetireFixture(t, true)
 	held := false
-	lock := tryInstanceLockFunc
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	lock := instancelock.TryFunc
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		release, err := lock(instancePath, holder)
 		if err != nil {
 			return nil, err

@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -58,7 +59,7 @@ func (a *passActor) recordUnit(o unitOutcome) {
 		return
 	}
 	if !a.lockHeld {
-		release, err := takeInstanceLock(o.InstancePath, a.lockHolder)
+		release, err := instancelock.Take(o.InstancePath, a.lockHolder)
 		if err != nil {
 			return
 		}

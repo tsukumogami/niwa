@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -194,9 +195,9 @@ func (a *passActor) askStoppedUnits(seam *overSeam, units []stoppedUnit) []unitO
 // seam asks nothing and records no command.
 func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 	rec := unitOver{Name: u.Name, InstancePath: u.InstancePath, Exit: -1, StoppedSince: u.LastActivity}
-	release, err := takeInstanceLock(u.InstancePath, a.lockHolder)
+	release, err := instancelock.Take(u.InstancePath, a.lockHolder)
 	if err != nil {
-		rec.Skipped, rec.NoRecord = instanceLockReason(err), true
+		rec.Skipped, rec.NoRecord = instancelock.Reason(err), true
 		return rec
 	}
 	defer release()

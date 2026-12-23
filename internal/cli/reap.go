@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -910,7 +911,7 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time, gr
 // again in every case.
 func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMapping, onReap *onReapStep, out io.Writer, grace *sessionlist.GraceWarning) {
 	if m.InstancePath != "" {
-		release, err := takeInstanceLock(m.InstancePath, "reap")
+		release, err := instancelock.Take(m.InstancePath, "reap")
 		if err != nil {
 			reportInstanceLockKept(out, m.InstancePath, err)
 			return

@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -182,7 +183,7 @@ var tryTombstoneLockFunc = func(workspaceRoot string) (func(), error) {
 	if err != nil || home == "" {
 		return nil, errors.New("the home directory can't be resolved, so the tombstone lock can't be taken")
 	}
-	return workspace.TryFileLock(workspace.TombstoneLockPath(home, workspaceRoot), instanceLockHolder("reap"))
+	return workspace.TryFileLock(workspace.TombstoneLockPath(home, workspaceRoot), instancelock.Holder("reap"))
 }
 
 // maxDifferencesNamed bounds how many differences one kept line names.
@@ -391,17 +392,17 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 			if err != nil {
 				item.Evidence = "the instance's lock couldn't be read: " + removal.ScrubEvidence(err.Error(), 200)
 			}
-			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(workspace.ErrLockHeld), true
+			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instancelock.Reason(workspace.ErrLockHeld), true
 			out.judged = &unitVerdict{Name: name, Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{item}}}
 			return out
 		}
 	} else if !a.lockHeld {
-		release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
+		release, err := instancelock.Take(t.InstancePath, a.lockHolder)
 		if err != nil {
 			// The pass prints the line with its other kept lines, from
 			// out.kept, so the count includes the unit.
-			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(err), true
-			out.kept = []keptUnit{{Name: name, Reason: instanceLockReason(err), Class: clidoc.AnswerCouldNotCheck}}
+			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instancelock.Reason(err), true
+			out.kept = []keptUnit{{Name: name, Reason: instancelock.Reason(err), Class: clidoc.AnswerCouldNotCheck}}
 			if a.verdictOnly {
 				// Reached has one meaning: the unit was read as far as
 				// niwa could, and a lock another command holds is a lock
@@ -1398,7 +1399,7 @@ func finishLeftovers(out io.Writer, workspaceRoot string, res *passResult) {
 
 func finishLeftover(out io.Writer, workspaceRoot, dir string, res *passResult) {
 	name := filepath.Base(dir)
-	release, err := takeInstanceLock(dir, "reap")
+	release, err := instancelock.Take(dir, "reap")
 	if err != nil {
 		return
 	}

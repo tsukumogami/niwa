@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -42,7 +43,7 @@ func takeApplyLock(ctx context.Context, root string, errOut io.Writer) (func(), 
 		return noop, nil
 	}
 	path := workspace.ApplyLockPath(home, root)
-	holder := instanceLockHolder("apply")
+	holder := instancelock.Holder("apply")
 	release, err := workspace.TryFileLock(path, holder)
 	if err == nil {
 		return release, nil
