@@ -576,7 +576,8 @@ builds: a test checks that the released program contains none of their code.
       the command and by the decision the library uses. The same launch that
       names an authority or a level is refused with its own reason, and so is
       its authority change. After the app says the request is its own, all of
-      them go ahead.
+      them go ahead. A script run by any interpreter on the list, admitted or
+      not, never gets that reason.
 - [ ] A program that isn't admitted, and one below a stand-in agent, get the
       same with and without saying that the request is their own. A person at a
       terminal does too. A request that says so and carries a session's key is

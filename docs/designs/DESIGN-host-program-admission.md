@@ -1025,6 +1025,8 @@ Deliverables:
 - `Decide` used by dispatch and `niwa authority change`; `--own-request` on both
 - tests that the flag gives an unadmitted program nothing, and that an app
   naming nobody still launches, with no authority
+- a test that a script under each interpreter on the list never gets
+  `asker-not-named`
 - the optional members in the lineage entry, the authority record and its
   history, and the wording that reads them
 - a test that the last release's readers accept the records, and one that a
