@@ -103,7 +103,7 @@ They run here too when:
 - the pull request still shows no checks ten minutes after the run first looked, so nothing ran
   there.
 
-A change that touches `.github/**`, `install.sh`, `scripts/**`, `.goreleaser.yaml` or `test/live/**`
+A change that touches `.github/**`, `scripts/**`, `.goreleaser.yaml` or `test/live/**`
 stops for a person, and the run starts nothing here. That person runs the selected checks no hosted
 job covers, `koto-tests` among them. The three can rest on the hosted job, unless the change touches
 `.github/**` or the pull request's base isn't main; then they run here too.
