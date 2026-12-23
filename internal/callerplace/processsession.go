@@ -18,9 +18,10 @@ import (
 // It asks whether a running process belongs to a session, for a caller that
 // keeps something while one does, so a record whose process can't be compared
 // (no procStart, one in a form niwa doesn't know, or a process that has just
-// exited) is taken at its word. The other readers of this file ask something else: readSessionRecord asks who is
-// calling, so it refuses such a record, and the session watcher's
-// (internal/observe/sources) asks for the status of a session it already knows.
+// exited) is taken at its word. The other readers of this file ask something
+// else: readSessionRecord asks who is calling, so it refuses such a record, and
+// the session watcher's (internal/observe/sources) asks for the status of a
+// session it already knows.
 func ProcessSession(sessionsDir string, pid int) (string, error) {
 	path := filepath.Join(sessionsDir, fmt.Sprintf("%d.json", pid))
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)

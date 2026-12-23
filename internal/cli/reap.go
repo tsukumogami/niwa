@@ -1090,10 +1090,14 @@ type backstopTarget struct {
 //     so a dispatch instance is recognizable the instant it exists. That closes
 //     the SIGKILL-before-marker window a marker-file-only gate left open (an
 //     instance unmapped AND unmarked -> formerly an unreclaimable orphan).
-//   - it has NO session mapping (joined against ListSessionMappings by instance
-//     path; absent means unmapped, the SIGKILL-orphan shape the backstop exists
-//     for). A MAPPED dispatch instance is a successful dispatch owned by the
-//     primary sweep and is never touched here.
+//   - it has NO session mapping (joined by instance path against the mappings
+//     ReadSessionStore could read; absent means unmapped, the SIGKILL-orphan
+//     shape the backstop exists for). A MAPPED dispatch instance is a successful
+//     dispatch owned by the primary sweep and is never touched here.
+//   - no session record may name it whose path can't be placed
+//     (unplacedMapping) or that can't be read (unreadMayName). The second is
+//     asked last, of an instance every other condition lets go. Either way the
+//     instance is reported, not taken.
 //   - its age exceeds dispatchBackstopTTL. Age is read from the pending-marker's
 //     embedded RFC3339 timestamp when the marker exists and parses (precise);
 //     otherwise it FALLS BACK to the instance directory's mtime (the

@@ -163,8 +163,9 @@ func preflightKept(r preflightRun) []destroyKept {
 // the running ones, and an item for each of them and for each reading that
 // couldn't say. mappings, unreadRecords and storeErr are the session store's
 // reading. rows lists Claude Code's sessions, and is called only when a Claude
-// session is mapped to the instance. The preflight, an unforced reset's read right before
-// it deletes, and a forced reset's list of sessions to end all come from here.
+// session is mapped to the instance. The preflight, an unforced reset's read
+// right before it deletes, and a forced reset's list of sessions to end all come
+// from here.
 func instanceSessions(mappings []workspace.SessionMapping, unreadRecords []error, storeErr error, dir string, rows func() ([]claudeSessionRow, error)) (running []runningSession, items []preflightItem) {
 	unread := func(why string) {
 		items = append(items, preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})

@@ -314,8 +314,9 @@ type unitSteps struct {
 
 // unreadRecords is why a removal somebody asked for by name withholds the
 // sessions-ended value: a session record in the workspace's store that can't
-// be read, or "". The pass never asks, so one damaged record changes nothing
-// for the automatic reap.
+// be read, or "". The pass never asks, so one damaged record doesn't change
+// what the automatic reap tells the gate. Whether the reap keeps an instance
+// such a record may name is another question (unreadMayName).
 func (a *passActor) unreadRecords() string {
 	_, unread, err := workspace.ReadSessionStore(a.root)
 	if err != nil {
