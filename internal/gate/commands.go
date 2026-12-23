@@ -417,7 +417,9 @@ func CouldBeGated(res shellops.Result, tool string) bool {
 			return true
 		}
 		base := strings.ToLower(path.Base(w))
-		if gatedWords[base] || strings.HasSuffix(base, ".sh") {
+		// Every name the classifier reads as a shell can run a script, so
+		// the list's own shell names are only a floor (shellops.IsShell).
+		if gatedWords[base] || shellops.IsShell(base) || strings.HasSuffix(base, ".sh") {
 			return true
 		}
 		for _, a := range c.Assigns {

@@ -332,7 +332,10 @@ worktree is. So `niwa apply` also writes a `SubagentStop` hook running the same
 there when the subagent finishes. It only ever touches the worktree its own
 `WorktreeCreate` hook made for that subagent: Claude Code names an Agent-tool
 worktree `agent-<agent id>`, and `SubagentStop` carries the same id. A subagent
-without isolation, whose directory is its parent's, matches nothing.
+without isolation, whose directory is its parent's, matches nothing. The hook
+has 90 seconds, enough for the worktree's verdict and the branch proof (30
+seconds each at most) and the git calls around them. Settings written by an
+older niwa give it 60 until the next `niwa apply` rewrites them.
 
 That teardown is stricter than the clean check above. The worktree is removed
 only when it holds nothing beyond what it was created with:
@@ -919,69 +922,108 @@ directory or no scripts for the event is a no-op.
 
 ## The worktree branch in git
 
-`niwa worktree destroy` removes the worktree and deletes its `session/<id>`
-branch only when deleting it loses nothing. It doesn't use `git branch -d`,
-which also deletes a branch whose upstream holds its tip, as a branch that was
-pushed and never merged has; and it can't tell that a squash-merged branch was
-merged. The branch is deleted, locally only, when one of these holds:
+Every removal of a session worktree that isn't forced deletes its
+`session/<id>` branch only when deleting it loses nothing: `niwa worktree
+destroy` (by worktree id or by session), the WorktreeRemove and SubagentStop
+hook teardown, the rollback of a hook-made worktree whose creation failed, and
+the reap sweep. None uses `git branch -d`, which also deletes a branch whose
+upstream holds its tip, as a branch that was pushed and never merged has, and
+which takes a branch merged only into the clone's own HEAD as merged. The
+branch is deleted, locally only, when one of these holds:
 
-- its tip is in origin's default branch as the clone's
-  `refs/remotes/origin/<default>` has it (a branch with no commits of its own
-  is the usual case). The default is the branch the workspace configuration
-  records for the repository, or, when it records none, the branch
-  `refs/remotes/origin/HEAD` names; origin/HEAD pointing outside origin's
-  branches, or a `session/` default, names no default. The branch's own
-  upstream is never read;
+- its tip is in the default branch as the repository's URL has it now (a
+  branch with no commits of its own is the usual case). The default and its
+  tip are read live, with `git ls-remote`, from the URL the workspace
+  configuration names for the repository, never from the clone's
+  `refs/remotes/origin/` refs or its remotes, which can be stale or rewritten.
+  The default is the branch the configuration records, or, when it records
+  none, the branch the URL's `HEAD` names; a `session/` default, or the
+  branch being deleted, names no default. Nothing is fetched, so the clone
+  must already hold that tip: when the default has moved past anything the
+  clone has, this check shows nothing and the next two decide. The read
+  speaks only https and ssh: a repository whose URL is a local path or a
+  `file://` URL never gets this check, so an unforced removal keeps its
+  branch unless a release or a merged pull request proves it. The branch's
+  own upstream is never read;
 - a release recorded for that branch at that commit lets it go
-  ([release-by-proof.md](release-by-proof.md));
+  ([release-by-proof.md](release-by-proof.md)). `niwa worktree destroy` by
+  session says so on stderr, `released branch <name> in <repo> at <commit> on
+  <proof>`, followed by `via <server>` for a release checked against a server
+  other than GitHub's own API, and by worktree id it lists the release in its
+  `--json` document;
 - GitHub shows exactly one pull request in the repository the workspace
   configuration names, whose head is that repository owner's branch of this
   name (a fork's branch of the same name doesn't count), merged into the
   default branch, with the tip in its last head. This is the same check
-  `niwa release add` makes. It only reads from GitHub and records nothing.
+  `niwa release add` makes. It only reads from GitHub and records nothing,
+  and it always asks GitHub's own API: `NIWA_GITHUB_API_URL`, which points
+  other niwa commands at another server, isn't read here, nor by the pull
+  request lookups `niwa destroy` and the reap make, outside niwa's test
+  build. A removal can't be pointed at a server that answers "merged".
 
-Anything else keeps the branch: no pull request, several, one that's open or
-was closed without merging, a tip with commits the pull request doesn't hold, a
-repository that isn't on github.com, no GitHub login, or no answer from GitHub.
-The worktree is removed either way. A kept branch gets a warning on stderr,
-before the `session: destroyed` line, that says why and names the command
-that releases it:
+Anything else keeps the branch: a default that can't be read (no network, a
+URL that's gone or needs a login git can't supply), no pull request, several,
+one that's open or was closed without merging, a tip with commits the pull
+request doesn't hold, a repository that isn't on github.com, no GitHub login,
+or no answer from GitHub. With no GitHub login, a branch the live default
+doesn't hold is always kept. The worktree is removed either way. A kept
+branch's warning ends with the command that releases it:
 
 ```bash
-niwa release add <instance> --repo <repo> --branch session/<id> --pr <number>
+niwa release add --repo <repo> --branch session/<id> --pr <number> -- <instance>
 ```
+
+The command ends the line with nothing around it, and `--` comes before the
+instance, so an instance whose name starts with `-` is still read as the
+instance. When no pull request was found, the command says `--pr NUMBER`:
+put the merged pull request's number or URL there before running it.
+
+The instance, repo and branch names in a printed command come from the
+instance's records, so each is printed bare when it holds only letters,
+digits and `._/+@,:-` (and `=` after its first character), and in single
+quotes otherwise, which sh, bash and zsh read literally. When a name wouldn't
+show in a terminal as it is (an invisible character, a run of combining marks
+past the cap, a run of spaces, or something shaped like a token that would be
+redacted), no command is printed: the warning says so and gives the branch's
+name with Go escapes, with `$`, `` ` `` and `!` escaped too, so the command
+can't name another branch than the one kept. The same goes for the `git branch -D` command below.
+
+`niwa worktree destroy` prints it as a warning before the `session:
+destroyed` line. The hook teardown and the reap sweep print a `niwa: kept
+branch <branch> of worktree <path>: <reason>` line, and the hook still
+succeeds. The rollback appends it to the error it returns. A reap sweep in
+which every read of the default failed the same way, with more than one read,
+says so once more at the end, so a network failure reads as one cause.
 
 `niwa release add` refuses to run inside an instance or from a dispatched
 session, so run it from a person's shell outside the workspace's instances,
 such as the workspace root. A later removal of the instance then lets the
 branch go.
 
-This proof is `niwa worktree destroy`'s alone, by worktree id or by session.
-The rollback of a hook-made worktree whose creation failed, the hook teardown
-and the reap sweep still delete the branch with `git branch -d`. The rollback
-of a failed `niwa init --bootstrap` deletes the branch it just created with
-`git branch -D`, as `--force` does.
+The read of the default runs `git ls-remote --symref` in no repository, so
+no clone's configuration applies, with the person's global and system git
+configuration set aside (a global `insteadOf` doesn't apply), no prompt, and
+only the person's own credential helpers, under a 10-second timeout. The whole
+proof for one branch (that read and the GitHub calls) has 30 seconds; a proof
+still running then keeps the branch, so a hook or a sweep waits no longer than
+that per branch.
 
-The default branch this proof checks is the one the workspace records for the
-repository (the repository's `branch`, else `[workspace] default_branch`).
-`refs/remotes/origin/HEAD` must name that same branch when it's there: when it
-names another, the local check shows nothing and the merged pull request or
-a release decides. When the workspace records none, the default is the branch
-`refs/remotes/origin/HEAD` names, unless that's a `session/` branch, the
-branch being deleted, or a ref the clone doesn't have. Either way the tip has
-to be in a `refs/remotes/origin/` ref, so its commits stay there and only the
-local branch goes. The delete names
-the tip the proof was about, so a branch that moved after the proof is kept,
-with a warning. A proven branch that another worktree of the clone has
-checked out, the main clone included, is kept too, with a warning naming
-where, as `git branch -d` would refuse it.
+The delete names the tip the proof was about, so a branch that moved after
+the proof is kept, with a warning. A proven branch that another worktree of
+the clone has checked out, the main clone included, is kept too, with a
+warning naming where.
 
-To remove the branch regardless of merge status, pass `--force`, which deletes
-it with `git branch -D` as before:
+To remove the branch regardless of merge status, pass `--force`, which
+deletes it with `git branch -D`, or delete it by hand with the command the
+warning prints. Neither needs any authority:
 
 ```bash
 niwa worktree destroy <id> --force
+git -C <clone> branch -D -- session/<id>
 ```
+
+The rollback of a failed `niwa init --bootstrap` deletes the branch it just
+created with `git branch -D`, as `--force` does.
 
 To list the worktree branches a clone still has, from inside the repo (not
 the worktree):
@@ -1188,7 +1230,7 @@ subcommand you ran.
 
 | Code | Meaning | Output |
 |---|---|---|
-| 0 | Worktrees destroyed, or nothing left to destroy | stdout: one destroyed line per worktree. stderr: a `warning:` line per branch kept for unmerged commits |
+| 0 | Worktrees destroyed, or nothing left to destroy | stdout: one destroyed line per worktree. stderr: a `warning:` line per branch kept, saying why |
 | 1 | At least one worktree refused by a guard, or the session cannot be torn down | stdout: destroyed lines for the others. stderr: one `niwa: error:` line per refusal |
 | 2 | Usage error, including `--force` with a session id or handle | stderr: the usage line |
 | 3 | The target matched no worktree and no session | stderr: `niwa: error: no worktree or session matches "<value>"` |

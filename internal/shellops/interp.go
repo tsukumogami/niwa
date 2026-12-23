@@ -258,7 +258,14 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		for _, o := range operands[start:] {
 			if o.literal {
 				c.addContentWrite(o.val, sc, via)
+			} else {
+				c.addEditGlob(o, sc, via)
 			}
+		}
+		// A glob in the program's or script's place may expand to it and
+		// files after it.
+		for _, o := range append(append([]arg{}, code...), operands[:start]...) {
+			c.addEditGlob(o, sc, via)
 		}
 	}
 	if codeGiven {
@@ -290,11 +297,15 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 	if in == nil {
 		return
 	}
-	if !in.literal {
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-		return
+	if in.literal {
+		c.readCode(family, []arg{{val: in.text, literal: true}}, argvW, sc, via)
 	}
-	c.readCode(family, []arg{{val: in.text, literal: true}}, argvW, sc, via)
+	if !in.literal || in.partial {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+		if in.known != "" {
+			c.readCode(family, []arg{{val: in.known, literal: true}}, argvW, sc, via)
+		}
+	}
 }
 
 // clusterValueOpts are the perl and ruby short options that take the rest

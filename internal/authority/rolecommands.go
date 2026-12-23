@@ -19,6 +19,9 @@ type ResolvedRole struct {
 	Authorities []Authority
 	Commands    [][]string
 	Writes      []string
+	// GlobWrites are the role's glob_writes entries, each a directory
+	// pattern relative to the instance root (CheckGlobWritePattern).
+	GlobWrites []string
 }
 
 // RoleWrite is one writes entry of a role: a path pattern, relative to the

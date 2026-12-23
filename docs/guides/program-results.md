@@ -763,6 +763,16 @@ pair of its own: it moves with the worktree holding it. It is scanned for
 unpushed work like any other worktree, before anything is removed, and
 removed before the worktree holding it.
 
+A named pipe, a socket or a symbolic link the check doesn't accept, under
+`tmp/` in the session's job directory, doesn't fail the check when nothing else
+there does. Cleanup unlinks each one itself right before `claude rm`, after the
+worktrees are moved aside, without opening it or following it, and checks the
+directory again until nothing is left to unlink. When one can't be unlinked, or
+the check then finds something cleanup doesn't clear, `claude rm` doesn't run
+and cleanup refuses with `cleanup-incomplete`. Then, and whenever `claude rm`
+keeps the entry, each link goes back as it was. A pipe or a socket doesn't. The
+`detail` names what was cleared, what couldn't be, and what was put back.
+
 When `claude rm` keeps the entry, the worktrees stay aside while cleanup tries
 once more. It vets the session's job directory again, the same vet as before
 the first call, so the directory is the session's own and the one `claude rm`
@@ -1194,7 +1204,9 @@ Each unit:
 |---|---|
 | `instance` | The instance's directory name |
 | `verdict` | `keep` or `reap`. A unit the preview didn't reach is `keep`, since nothing removes it |
-| `reached` | `false` for a unit the 30-second deadline left unjudged or cut short. A unit whose instance lock another command held is reached: it carries a `lock` check that couldn't run |
+| `reached` | `false` for a unit whose time ran out before its judgment finished: each instance gets 30 seconds of its own. A unit whose instance lock another command held is reached: it carries a `lock` check that couldn't run |
+| `out_of_time` | Left out for a reached unit. For a unit whose time ran out, what ran out of time: a check's name (`gate`, `scan`, or one of the rule's checks such as `repository`), `session facts` when the read of its sessions before the checks ran out, `after checks` when the time ran out after every check finished, or `pass` when the pass's own deadline ended before the unit's turn. Left out for a unit with `gone` |
+| `gone` | `true` for a unit whose instance was removed after the pass listed it, before its turn: there was nothing left to judge. Left out otherwise |
 | `removal_answer` | `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held`. A unit the preview didn't reach, or one the deadline cut short, is `could-not-check`: it is never answered removable |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
@@ -1218,7 +1230,7 @@ Each over object:
 | `answer` | For `asked`, the command's answer: `over`, `not_over` or `unknown`, the values of the `answer` in `niwa list --json`'s unit object. `no_command` for `no-command`. Left out for the other states |
 | `exit` | The over command's exit status; left out when it had none (it was killed, timed out or couldn't start) or wasn't asked |
 | `reason` | The last non-empty line of the over command's standard output, scrubbed. Show it to a person; never parse it |
-| `note` | niwa's word on an `unknown` answer (a timeout, a signal, a start failure, a mark that couldn't be built), why a unit wasn't asked, or what keeps a working unit live |
+| `note` | niwa's word on an `unknown` answer (a timeout, a signal, a start failure), why an `over` answer wrote no mark, why a unit wasn't asked, or what keeps a working unit live |
 | `mark` | For an `over` answer, the mark the next reap would write; for `marked`, the unit's own mark; `null` otherwise. Its fields are the ones niwa writes into `.niwa/retired.json`: `schema` (`niwa.retire/v1`), `instance_name`, `instance_created`, `marked_at`, `marked_by` (`niwa` and `writer`) and `basis` (`sessions`, and `branches`, each `repo`, `name` and `head`) |
 
 The preview asks the over command, under the unit's instance lock and with
@@ -1309,7 +1321,7 @@ to a person; never parse it. A field niwa doesn't know is left out.
 | `answer` | The over command's last answer: `over`, `not_over`, `unknown`, or `no_command` when the workspace has no `[session.over]` command |
 | `exit` | The over command's exit status; left out when it had none |
 | `reason` | The over command's own reason line |
-| `note` | niwa's note on an unknown answer |
+| `note` | niwa's note on an unknown answer, or why an over answer wrote no mark |
 | `asked_at` | When the over command was last asked |
 | `skipped` | Why the last pass didn't ask the over question |
 | `retired` | `true` when a valid mark retires the unit |
@@ -2511,6 +2523,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `release-not-authorized` | release add | The release authorizer refused the caller before the forge was asked; nothing was recorded |
 | `release-inside-instance` | release add, release withdraw | release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed |
 | `release-unwritten` | release add, release withdraw | The instance's release file couldn't be written; the releases it held before are as they were |
+| `release-api-url-invalid` | release add | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so release add won't send the GitHub token there; the forge wasn't asked and nothing was recorded, `--unchecked` or not |
 | `removal-record-unwritten` | destroy, cleanup, worktree destroy | The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch |
 
 From `watch decide`, `busy` means a watcher pass held the workspace's watch

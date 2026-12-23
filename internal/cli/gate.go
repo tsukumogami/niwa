@@ -771,11 +771,13 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		// reaches the running session on its next call.
 		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 		g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 	}
 	if g.auth != nil && g.auth.err == nil {
-		// Every declared writes entry, so a refused write can name the role
-		// that would lift it.
+		// Every declared writes and glob_writes entry, so a refused write
+		// can name the role that would lift it.
 		g.binding.DeclaredWrites = authority.DeclaredRoleWrites(g.auth.policy)
+		g.binding.DeclaredGlobWrites = authority.DeclaredRoleGlobWrites(g.auth.policy)
 	}
 	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.err == nil {
 		// A session no dispatch started holds the machine config's roles
@@ -794,6 +796,7 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		if len(roles) > 0 {
 			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, roles, authority.SourceMachineSetting)
 			g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
+			g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
 		}
 	}
 	return g.binding, nil
@@ -935,7 +938,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		if opts.Shell == "" {
 			opts.Shell = os.Getenv("SHELL")
 		}
-		res := shellops.Classify(text, opts)
+		res := gate.ClassifyLine(text, opts)
 		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
 		in.Commands = res.Commands
 		in.Text = text

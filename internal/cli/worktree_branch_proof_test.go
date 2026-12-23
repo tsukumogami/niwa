@@ -151,15 +151,15 @@ func TestWorktreeBranchProver_KeepCases(t *testing.T) {
 		token    string
 		clone    string
 		want     string // in the kept text
-		pr       string // the --pr value the command names
+		pr       string // the --pr value the command names; a placeholder is a plain word, not <number>, which a shell reads as redirects
 		noLookup bool
 	}{
-		{name: "clone not on GitHub", forge: &stubProofForge{}, token: "t", clone: "https://git.example.org/acme/widget.git", want: "github.com", pr: "<number>", noLookup: true},
-		{name: "no clone URL", forge: &stubProofForge{}, token: "t", clone: "", want: "github.com", pr: "<number>", noLookup: true},
-		{name: "no GitHub login", forge: &stubProofForge{}, token: "", clone: "https://github.com/acme/widget.git", want: "GitHub login", pr: "<number>", noLookup: true},
-		{name: "lookup fails", forge: &stubProofForge{listErr: errors.New("dial tcp: no route to host")}, token: "t", clone: "https://github.com/acme/widget.git", want: "no route to host", pr: "<number>"},
-		{name: "no pull request", forge: &stubProofForge{}, token: "t", clone: "https://github.com/acme/widget.git", want: "no pull request", pr: "<number>"},
-		{name: "several pull requests", forge: &stubProofForge{pulls: []github.PullByHead{merged, {Number: 9, State: "closed", MergedAt: "2026-12-02T00:00:00Z"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "2 pull requests", pr: "<number>"},
+		{name: "clone not on GitHub", forge: &stubProofForge{}, token: "t", clone: "https://git.example.org/acme/widget.git", want: "github.com", pr: "NUMBER", noLookup: true},
+		{name: "no clone URL", forge: &stubProofForge{}, token: "t", clone: "", want: "github.com", pr: "NUMBER", noLookup: true},
+		{name: "no GitHub login", forge: &stubProofForge{}, token: "", clone: "https://github.com/acme/widget.git", want: "GitHub login", pr: "NUMBER", noLookup: true},
+		{name: "lookup fails", forge: &stubProofForge{listErr: errors.New("dial tcp: no route to host")}, token: "t", clone: "https://github.com/acme/widget.git", want: "no route to host", pr: "NUMBER"},
+		{name: "no pull request", forge: &stubProofForge{}, token: "t", clone: "https://github.com/acme/widget.git", want: "no pull request", pr: "NUMBER"},
+		{name: "several pull requests", forge: &stubProofForge{pulls: []github.PullByHead{merged, {Number: 9, State: "closed", MergedAt: "2026-12-02T00:00:00Z"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "2 pull requests", pr: "NUMBER"},
 		{name: "open", forge: &stubProofForge{pulls: []github.PullByHead{{Number: 7, State: "open"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "open", pr: "7"},
 		{name: "closed unmerged", forge: &stubProofForge{pulls: []github.PullByHead{{Number: 7, State: "closed"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "closed without merging", pr: "7"},
 		{name: "tip has commits the head doesn't", forge: &stubProofForge{pulls: []github.PullByHead{merged}, pull: mergedPull(), inHead: "diverged"}, token: "t", clone: "https://github.com/acme/widget.git", want: "isn't in the history", pr: "7"},
@@ -168,16 +168,22 @@ func TestWorktreeBranchProver_KeepCases(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ok, kept := proveTestBranch(newTestProver(c.forge, c.token, c.clone))
+			p := newTestProver(c.forge, c.token, c.clone)
+			ok, kept := proveTestBranch(p)
 			if ok {
 				t.Fatal("ProveBranch deleted the branch")
 			}
 			if !strings.Contains(kept, c.want) {
 				t.Errorf("kept text %q doesn't say %q", kept, c.want)
 			}
-			cmd := "`niwa release add inst --repo group/widget --branch " + proofBranch + " --pr " + c.pr + "`"
-			if !strings.Contains(kept, cmd) {
-				t.Errorf("kept text %q doesn't name %s", kept, cmd)
+			// The command follows the kept text, from keptHint, and isn't in
+			// it: cleaning the kept text must never change the command.
+			cmd := "niwa release add --repo group/widget --branch " + proofBranch + " --pr " + c.pr + " -- inst"
+			if strings.Contains(kept, "niwa release add") {
+				t.Errorf("kept text %q holds the release command", kept)
+			}
+			if hint := p.keptHint(kept); hint != "; to release it: "+cmd {
+				t.Errorf("keptHint = %q, want it to name %s", hint, cmd)
 			}
 			if !strings.Contains(kept, "outside the workspace's instances") {
 				t.Errorf("kept text %q doesn't say where to run it", kept)
@@ -252,7 +258,7 @@ func TestWorktreeDestroy_KeepsABranchNoPullRequestHolds(t *testing.T) {
 	if !branchInRepo(t, fx.repoPath, branch) {
 		t.Fatalf("branch %s was deleted with no pull request", branch)
 	}
-	for _, want := range []string{"warning:", "no pull request", "`niwa release add ", "--branch " + branch, "outside the workspace's instances"} {
+	for _, want := range []string{"warning:", "no pull request", "to release it: niwa release add --repo ", "--branch " + branch, "outside the workspace's instances"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr %q doesn't say %q", stderr, want)
 		}
@@ -260,23 +266,8 @@ func TestWorktreeDestroy_KeepsABranchNoPullRequestHolds(t *testing.T) {
 }
 
 // The by-session form of `niwa worktree destroy` proves the branch too: a
-// tip origin's default branch holds goes, though the clone's checked-out
-// main lacks it, and a tip nothing holds stays with the release add text.
-func TestWorktreeDestroyBySession_DeletesABranchOriginsDefaultHolds(t *testing.T) {
-	f := newVerdictFixture(t, removalUnique)
-	st := f.worktree(t, "landed")
-	passGit(t, st.WorktreePath, "commit", "-q", "--allow-empty", "-m", "work")
-	passGit(t, f.repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/"+st.EffectiveBranchName())
-
-	_, stderr, err := f.destroy(t, "worktree", verdictMappingID)
-	if err != nil {
-		t.Fatalf("destroy = %v\nstderr:\n%s", err, stderr)
-	}
-	if branchInRepo(t, f.repoPath, st.EffectiveBranchName()) {
-		t.Errorf("branch %s was kept; origin's default branch holds its tip\nstderr:\n%s", st.EffectiveBranchName(), stderr)
-	}
-}
-
+// tip nothing holds stays with the release add text. (The live default's
+// proof is in worktree_branch_live_test.go.)
 func TestWorktreeDestroyBySession_KeepsABranchNothingHoldsNamingReleaseAdd(t *testing.T) {
 	f := newVerdictFixture(t, removalUnique)
 	st := f.worktree(t, "unmerged")
@@ -289,7 +280,7 @@ func TestWorktreeDestroyBySession_KeepsABranchNothingHoldsNamingReleaseAdd(t *te
 	if !branchInRepo(t, f.repoPath, st.EffectiveBranchName()) {
 		t.Fatalf("branch %s was deleted though nothing holds its tip", st.EffectiveBranchName())
 	}
-	for _, want := range []string{"was not deleted", "`niwa release add ", "--branch " + st.EffectiveBranchName(), "outside the workspace's instances"} {
+	for _, want := range []string{"was not deleted", "to release it: niwa release add --repo ", "--branch " + st.EffectiveBranchName(), "outside the workspace's instances"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr %q doesn't say %q", stderr, want)
 		}

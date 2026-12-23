@@ -43,6 +43,9 @@ type APIClient struct {
 	BeforeChecksRequest func() bool
 }
 
+// DefaultAPIURL is GitHub's API base, used when nothing overrides it.
+const DefaultAPIURL = "https://api.github.com"
+
 // NewAPIClient creates a new GitHub API client. If token is empty, requests
 // are unauthenticated (limited to public repos).
 //
@@ -54,7 +57,7 @@ type APIClient struct {
 func NewAPIClient(token string) *APIClient {
 	baseURL := os.Getenv("NIWA_GITHUB_API_URL")
 	if baseURL == "" {
-		baseURL = "https://api.github.com"
+		baseURL = DefaultAPIURL
 	}
 	return &APIClient{
 		HTTPClient: http.DefaultClient,

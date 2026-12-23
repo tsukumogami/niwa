@@ -143,8 +143,8 @@ func TestVetJobDirRefusesRealEscapesPastTheSystemSet(t *testing.T) {
 			if ve.Path != link || !strings.HasPrefix(ve.Reason, "a symbolic link at "+link+", which doesn't end at a file inside the job directory: ") {
 				t.Fatalf("vet named %q (%s); want the link at %s refused as before", ve.Path, ve.Reason, link)
 			}
-			if ve.Remedy != inDirWayOut {
-				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+			if ve.Remedy != linkWayOut(f.jobDir, link) {
+				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, linkWayOut(f.jobDir, link))
 			}
 		})
 	}
@@ -255,8 +255,8 @@ func TestVetJobDirRefusesEveryOtherShimOutsideWithTheWayOut(t *testing.T) {
 			if ve.Path != link || !strings.HasPrefix(ve.Reason, "a symbolic link at "+link+", which doesn't end at a file inside the job directory: ") {
 				t.Fatalf("vet named %q (%s); want the link at %s refused as before", ve.Path, ve.Reason, link)
 			}
-			if ve.Remedy != inDirWayOut || VetRemedy(err) != inDirWayOut {
-				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+			if ve.Remedy != linkWayOut(f.jobDir, link) || VetRemedy(err) != linkWayOut(f.jobDir, link) {
+				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, linkWayOut(f.jobDir, link))
 			}
 			stillThere(t, link, f.tool, filepath.Join(outside, "marker"))
 		})
@@ -274,8 +274,8 @@ func TestVetJobDirRefusesAShimOutsideWithTheExactReason(t *testing.T) {
 	if ve.Path != link || ve.Reason != want {
 		t.Fatalf("vet named %q (%q); want %q", ve.Path, ve.Reason, want)
 	}
-	if ve.Remedy != inDirWayOut {
-		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+	if ve.Remedy != linkWayOut(f.jobDir, link) {
+		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, linkWayOut(f.jobDir, link))
 	}
 }
 
@@ -315,8 +315,8 @@ func TestVetJobDirRefusesAShimWhoseBinaryOrDirectoryIsntSystemOwned(t *testing.T
 			if ve.Path != link || !strings.HasPrefix(ve.Reason, "a symbolic link at "+link+", which doesn't end at a file inside the job directory: ") {
 				t.Fatalf("vet named %q (%s); want the link at %s refused as before", ve.Path, ve.Reason, link)
 			}
-			if ve.Remedy != inDirWayOut {
-				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+			if ve.Remedy != linkWayOut(f.jobDir, link) {
+				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, linkWayOut(f.jobDir, link))
 			}
 			stillThere(t, link, f.tool)
 		})

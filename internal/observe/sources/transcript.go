@@ -12,8 +12,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
@@ -66,7 +69,9 @@ const TailBytes = 64 << 10
 // turnLine is the part of a transcript line the reader decodes: the line's
 // kind and whether it belongs to a subagent, and for the runner's reply its
 // stop reason and the flag the runner sets on an error it wrote as a reply.
-// Content is never decoded.
+// Content is never decoded. The two places an error line can carry its usage
+// limit, and its timestamp, are kept raw and decoded apart (turnErrorOf), so a
+// shape this reader doesn't know loses those facts and never the line.
 type turnLine struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
@@ -75,6 +80,95 @@ type turnLine struct {
 	Message     struct {
 		StopReason string `json:"stop_reason"`
 	} `json:"message"`
+	Timestamp      json.RawMessage `json:"timestamp"`
+	APIErrorParams json.RawMessage `json:"apiErrorParams"`
+	QuotaLimits    json.RawMessage `json:"quotaLimits"`
+}
+
+// TurnError is what the error line a turn ended on says about the error: its
+// kind and, for a usage limit, which limit it was and when it resets. It is
+// zero for a turn that didn't end on an error line, and a value the line
+// doesn't carry, or carries in a form the reader doesn't know, is empty. None
+// of it is message text.
+type TurnError struct {
+	// Kind is the runner's own word for the error (rate_limit, server_error,
+	// authentication_failed), kept for a kind the reader doesn't know too.
+	Kind string
+	// At is the error line's own timestamp, in UTC: when the turn failed, not
+	// when a pass read it.
+	At time.Time
+	// LimitType is the runner's word for the usage limit (five_hour,
+	// seven_day).
+	LimitType string
+	// LimitResets is when the usage limit resets, in UTC: the later time when
+	// the line gives two.
+	LimitResets time.Time
+}
+
+// errorWord is the only form an error's kind or a limit's type is kept in: a
+// short lower-case word, so nothing else a line holds in their place reaches
+// the record.
+var errorWord = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// maxResetSeconds bounds a reset time: the first second of the year 5000 or
+// so, far past any limit's reset and within what a record line can hold.
+const maxResetSeconds = 95_617_584_000
+
+// limitFields are the two values a usage limit is read from, raw so that one
+// in an unknown form doesn't cost the other.
+type limitFields struct {
+	ResetsAt      json.RawMessage `json:"resetsAt"`
+	RateLimitType json.RawMessage `json:"rateLimitType"`
+}
+
+// turnErrorOf is what error line l says about its error.
+func turnErrorOf(l turnLine) TurnError {
+	var e TurnError
+	if errorWord.MatchString(l.Error) {
+		e.Kind = l.Error
+	}
+	var stamp string
+	if json.Unmarshal(l.Timestamp, &stamp) == nil {
+		if at, err := time.Parse(time.RFC3339, stamp); err == nil {
+			e.At = at.UTC()
+		}
+	}
+	if errorKinds[l.Error] != TurnEndRateLimit {
+		return e
+	}
+	// The runner writes the limit in apiErrorParams.rate_limit_info, in
+	// quotaLimits, or in both. Where the two differ the later reset is kept,
+	// with its own type, so nobody counts on a limit lifting before it does.
+	var params struct {
+		Info limitFields `json:"rate_limit_info"`
+	}
+	var quota limitFields
+	_ = json.Unmarshal(l.APIErrorParams, &params)
+	_ = json.Unmarshal(l.QuotaLimits, &quota)
+	kept, keptAt := params.Info.read()
+	other, otherAt := quota.read()
+	if otherAt.After(keptAt) {
+		kept, keptAt, other = other, otherAt, kept
+	}
+	if kept == "" {
+		kept = other
+	}
+	e.LimitType, e.LimitResets = kept, keptAt
+	return e
+}
+
+// read is f's limit type and reset time, each zero when it is missing or in a
+// form the reader doesn't know.
+func (f limitFields) read() (string, time.Time) {
+	var word string
+	if json.Unmarshal(f.RateLimitType, &word) != nil || !errorWord.MatchString(word) {
+		word = ""
+	}
+	sec, err := strconv.ParseInt(string(f.ResetsAt), 10, 64)
+	if err != nil || sec <= 0 || sec >= maxResetSeconds {
+		return word, time.Time{}
+	}
+	return word, time.Unix(sec, 0).UTC()
 }
 
 // ReadTurnEnd reads the last TailBytes of the transcript at path and says how
@@ -92,23 +186,31 @@ type turnLine struct {
 // other types and are passed over. A line cut by the start of the tail, and a
 // line that doesn't decode, are passed over too.
 func ReadTurnEnd(path string, refuse ...string) (TurnEnd, error) {
+	end, _, err := ReadTurn(path, refuse...)
+	return end, err
+}
+
+// ReadTurn is ReadTurnEnd that also returns what the error line says, for a
+// turn that ended on one.
+func ReadTurn(path string, refuse ...string) (TurnEnd, TurnError, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return TurnEndUnreadable, errors.New("the transcript path is not absolute and clean")
+		return TurnEndUnreadable, TurnError{}, errors.New("the transcript path is not absolute and clean")
 	}
 	for _, r := range refuse {
 		if r != "" && within(path, filepath.Clean(r)) {
-			return TurnEndUnreadable, errors.New("the transcript path is inside the instance")
+			return TurnEndUnreadable, TurnError{}, errors.New("the transcript path is inside the instance")
 		}
 	}
 	tail, err := readTail(path, TailBytes, "the transcript")
 	if err != nil {
-		return TurnEndUnreadable, err
+		return TurnEndUnreadable, TurnError{}, err
 	}
-	return turnEnd(tail), nil
+	end, turnErr := turnEnd(tail)
+	return end, turnErr, nil
 }
 
-// turnEnd judges a tail: see ReadTurnEnd.
-func turnEnd(tail []byte) TurnEnd {
+// turnEnd judges a tail: see ReadTurnEnd and ReadTurn.
+func turnEnd(tail []byte) (TurnEnd, TurnError) {
 	lines := bytes.Split(tail, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := bytes.TrimSpace(lines[i])
@@ -125,15 +227,15 @@ func turnEnd(tail []byte) TurnEnd {
 		switch {
 		case l.Type == "assistant" && l.APIError:
 			if te, ok := errorKinds[l.Error]; ok {
-				return te
+				return te, turnErrorOf(l)
 			}
-			return TurnEndUnknownError
+			return TurnEndUnknownError, turnErrorOf(l)
 		case l.Type == "assistant" && l.Message.StopReason == "end_turn":
-			return TurnEndClean
+			return TurnEndClean, TurnError{}
 		}
-		return TurnEndNotClean
+		return TurnEndNotClean, TurnError{}
 	}
-	return TurnEndNotClean
+	return TurnEndNotClean, TurnError{}
 }
 
 // cwdLine is the part of a transcript line ReadLastCwd decodes.

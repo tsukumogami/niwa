@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/scrub"
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
@@ -143,15 +144,19 @@ func logField(s string) string {
 	return s
 }
 
-// cleanText replaces control and other non-printing runes, so a line can't
-// carry a terminal escape or a line break.
+// cleanText shows each rune that doesn't print or shows as nothing as '?',
+// so a line can't carry a terminal escape or a line break, or hide a
+// character in a logged field. What shows as nothing is the table every
+// cleaner shares (scrub.Invisible), Hangul fillers and variation selectors
+// among them, which unicode.IsPrint passes. It keeps at most scrub.MaxMarks
+// combining marks after a base.
 func cleanText(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
+	return scrub.CapMarks(strings.Map(func(r rune) rune {
+		if scrub.Invisible(r) || !unicode.IsPrint(r) && !unicode.Is(unicode.Prepended_Concatenation_Mark, r) {
+			return '?'
 		}
-		return '?'
-	}, s)
+		return r
+	}, s))
 }
 
 func capTo(s string, n int) string {

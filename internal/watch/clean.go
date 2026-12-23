@@ -2,7 +2,10 @@ package watch
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
 // MaxTitleBytes is the most bytes of a pull request's title a staged record
@@ -20,8 +23,16 @@ const MaxTitleBytes = 1024
 //     or the ESC goes, so the text after it is still shown;
 //   - removes every C0 and C1 control character, DEL included, so a tab or a
 //     carriage return goes too, and the line and paragraph separators;
-//   - removes the bidi marks, the zero-width characters, the invisible math
-//     operators, the soft hyphen and the combining grapheme joiner;
+//   - removes every character Unicode says shows as nothing (scrub.Invisible):
+//     every format character but the number signs that show (the bidi marks,
+//     the zero-width characters and the tag characters among them), every
+//     other default-ignorable code point, assigned or not (the combining
+//     grapheme joiner, the Hangul fillers and the Khmer inherent vowels among
+//     them), and the variation selectors;
+//   - keeps at most scrub.MaxMarks (30) combining marks after each base
+//     character and drops the rest, which bounds how tall a stack of them can
+//     grow (the marks kept can still draw over the lines next to them). A
+//     rune the cleaner removes doesn't end the run;
 //   - shows each byte that isn't valid UTF-8 as U+FFFD;
 //   - cuts what is left to MaxTitleBytes on a UTF-8 boundary, with no marker.
 //
@@ -41,15 +52,18 @@ func CleanLine(s string) string {
 // it. A draft is written by a session that read pull-request author content,
 // so it is as untrusted as a title. CleanDraft does what CleanTitle does with
 // two differences: it keeps newline and tab, since a draft is many lines, and
-// it cuts nothing (the reader bounds how much it reads). A carriage return is
-// removed like any other control character.
+// it cuts nothing (the reader bounds how much it reads). Its cap on combining
+// marks counts afresh on each line. A carriage return is removed like any
+// other control character.
 func CleanDraft(s string) string {
 	return cleanText(s, -1, true)
 }
 
-// cleanText is the one loop behind CleanTitle and CleanDraft. limit is the
-// most bytes kept, or negative for no limit; keepLines keeps newline and tab.
+// cleanText is the one loop behind CleanTitle, CleanLine and CleanDraft.
+// limit is the most bytes kept, or negative for no limit; keepLines keeps
+// newline and tab, since only a draft keeps lines.
 func cleanText(s string, limit int, keepLines bool) string {
+	marks := 0 // combining marks kept since the last base character
 	var b strings.Builder
 	if limit >= 0 {
 		b.Grow(min(len(s), limit))
@@ -71,6 +85,7 @@ func cleanText(s string, limit int, keepLines bool) string {
 				return b.String()
 			}
 			b.WriteString(replacement)
+			marks = 0
 			i++
 			continue
 		case r == 0x1b:
@@ -89,9 +104,18 @@ func cleanText(s string, limit int, keepLines bool) string {
 			}
 			continue
 		case keepLines && (r == '\n' || r == '\t'):
-		case dropRune(r):
+		case scrub.Invisible(r):
 			i += size
 			continue
+		}
+		if unicode.Is(unicode.M, r) {
+			if marks >= scrub.MaxMarks {
+				i += size
+				continue
+			}
+			marks++
+		} else {
+			marks = 0
 		}
 		if limit >= 0 && b.Len()+size > limit {
 			break
@@ -104,25 +128,6 @@ func cleanText(s string, limit int, keepLines bool) string {
 
 // replacement is what a byte that isn't UTF-8 is shown as.
 const replacement = "\ufffd"
-
-// dropRune reports whether r is a control character, a line or paragraph
-// separator, a bidi mark or a zero-width or other invisible character.
-func dropRune(r rune) bool {
-	switch {
-	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
-		return true
-	case r == 0x2028, r == 0x2029:
-		return true
-	case r == 0x061c, r == 0x200e, r == 0x200f,
-		r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
-		return true
-	case r == 0x200b, r == 0x200c, r == 0x200d, r == 0x2060, r == 0xfeff, r == 0x180e:
-		return true
-	case r >= 0x2061 && r <= 0x2064, r == 0x00ad, r == 0x034f:
-		return true
-	}
-	return false
-}
 
 // escapeLen is the length of the escape sequence at the start of s, which
 // starts with ESC. An ESC at the end of the text is one byte. A control

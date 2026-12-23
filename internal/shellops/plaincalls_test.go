@@ -9,6 +9,10 @@ func TestPlainCalls(t *testing.T) {
 		"cp [!.]* \"$x\"\nls -d [!.]* \"$y\"",
 		`cp [!.]* "$x" && ls | grep y || echo 'n' > out`,
 		`echo $'a\tb' "x $y"`,
+		// A job in the background runs the same command later.
+		`ls a* &`,
+		`cp a* "$X" & ls -d a* "$y"`,
+		`cd "$D" && cp a* "$X" &`,
 	}
 	notPlain := []string{
 		`PATH=. cp a* "$X"`,
@@ -29,7 +33,16 @@ func TestPlainCalls(t *testing.T) {
 		`cp() { ./x "$@"; }; cp a* "$X"`,
 		`function cp { ./x; }`,
 		`coproc sh`,
-		`ls a* &`,
+		`coproc ls a*`,
+		// zsh's disowned jobs, which bash's grammar can't read.
+		`ls a* &|`,
+		`ls a* &!`,
+		`ls a* & >(sh)`,
+		`ls a* &> >(sh)`,
+		`ls a* &;`,
+		`CDPATH=. cd "$D" && cp a* "$X" &`,
+		`{ ls a*; } &`,
+		`(ls a*) &`,
 		`! ls a*`,
 		`(cp a* "$X")`,
 		`{ cp a* "$X"; }`,
@@ -39,6 +52,12 @@ func TestPlainCalls(t *testing.T) {
 		`[[ -n $x ]]`,
 		`cp a* "$X" {fd}>f`,
 		`cp 'unclosed`,
+		// zsh glob qualifiers: bash's grammar reads *(...) as an extended
+		// glob, which isn't plain, so the line isn't either.
+		`ls -d [!.]*(e:'sh':) "$X"`,
+		`ls [!.]*(e:x:)`,
+		`ls *(+x)`,
+		`cp [!.]*(.) "$X"`,
 		``,
 	}
 	for _, line := range plain {

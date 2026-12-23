@@ -167,8 +167,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 		}
 		judged.root, judged.record, judged.released = class.WorkspaceRoot, rec, released
 		for _, r := range released {
-			fmt.Fprintf(stderr, "worktree %s for session %s is already gone; released %s %s in %s at %s on %s\n",
-				path, id, r.Item.Kind, removal.ScrubEvidence(r.Item.Name, 200), removal.ScrubEvidence(r.Item.Repo, 200), r.Commit, removal.ScrubEvidence(r.Proof, 400))
+			fmt.Fprintf(stderr, "worktree %s for session %s is already gone; %s\n", path, id, releasedLine(r))
 		}
 	}
 	if absent {
@@ -183,6 +182,15 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	fmt.Fprintf(stderr, "worktree %s for session %s is already gone; %s branch %s, so it is deleted\n",
 		path, id, holder, name)
 	return judged, nil
+}
+
+// releasedLine says which release let an item go: "released <kind> <name>
+// in <repo> at <commit> on <proof>", followed by releaseServer's " via
+// <api base>" for a release checked against another server, the record's
+// names scrubbed for a terminal.
+func releasedLine(r release.Release) string {
+	return fmt.Sprintf("released %s %s in %s at %s on %s%s", r.Item.Kind, removal.ScrubEvidence(r.Item.Name, 200),
+		removal.ScrubEvidence(r.Item.Repo, 200), r.Commit, removal.ScrubEvidence(r.Proof, 400), releaseServer(r.APIBase))
 }
 
 // takeBackGoneRecord drops the removal record judgeGoneWorktree wrote, for a

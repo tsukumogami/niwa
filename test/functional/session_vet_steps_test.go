@@ -478,6 +478,30 @@ func theSessionHasAnInnerNamedPipe(ctx context.Context, sessionID string) (conte
 	})
 }
 
+// theSessionLeftALinkAndAPipeInTmp puts a link to the outside directory and a
+// named pipe under the job directory's tmp/, where a worker keeps its scratch
+// files.
+func theSessionLeftALinkAndAPipeInTmp(ctx context.Context, sessionID string) (context.Context, error) {
+	s, vs, err := vetState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	if vs.outside == "" {
+		return ctx, fmt.Errorf("no outside directory")
+	}
+	tmp := filepath.Join(jobDirOf(s, sessionID), "tmp")
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return ctx, err
+	}
+	if err := os.Symlink(vs.outside, filepath.Join(tmp, "out")); err != nil {
+		return ctx, err
+	}
+	if err := syscall.Mkfifo(filepath.Join(tmp, "pipe"), 0o600); err != nil {
+		return ctx, err
+	}
+	return ctx, recordOutside(vs)
+}
+
 func theSessionHasAnInnerRegularFile(ctx context.Context, sessionID string) (context.Context, error) {
 	return innerEntry(ctx, sessionID, func(p string, _ *vetScenario) error {
 		return os.WriteFile(p, []byte("out\n"), 0o600)
@@ -721,6 +745,7 @@ func registerSessionVetSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session "([^"]*)" has an inner link to the outside directory$`, theSessionHasAnInnerLinkOutside)
 	ctx.Step(`^the session "([^"]*)" has an inner named pipe$`, theSessionHasAnInnerNamedPipe)
 	ctx.Step(`^the session "([^"]*)" has an inner regular file$`, theSessionHasAnInnerRegularFile)
+	ctx.Step(`^the session "([^"]*)" left a link to the outside directory and a named pipe in its tmp directory$`, theSessionLeftALinkAndAPipeInTmp)
 	ctx.Step(`^the job directory of session "([^"]*)" holds a clone of repo "([^"]*)" with an unpushed commit on branch "([^"]*)"$`, theJobDirectoryHoldsAnUnpushedCommit)
 	ctx.Step(`^the job directory of session "([^"]*)" still holds branch "([^"]*)"$`, theJobDirectoryStillHoldsTheBranch)
 	ctx.Step(`^a copy the wake starts holds a link to the outside directory$`, aCopyTheWakeStartsHoldsALinkOutside)

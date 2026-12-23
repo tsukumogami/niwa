@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -121,6 +122,17 @@ const (
 	// reasonGateWriteLiftable is that reason when no declared entry names
 	// the target: it names the key that would.
 	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
+	// reasonGlobOver is for a write through a glob past the expansion bounds
+	// that no role lifts: anything but a removal, or a removal that starts
+	// somewhere protected, that could name a protected path, or whose read
+	// part shows one.
+	reasonGlobOver = "gate-write: a glob past the expansion bounds (1,000 matches or 10,000 directory entries read), so the gate can't see whether it reaches its own files, and no role lifts that; name the directories, or write the depth out"
+	// reasonGlobOverRemoval starts the reason of a removal through such a
+	// glob that a role's glob_writes entry could lift.
+	reasonGlobOverRemoval = "gate-write: a removal through a glob past the expansion bounds, so the gate can't see all it reaches"
+	// reasonGlobOverLiftable is that reason when no declared entry names the
+	// directory: it names the key that would.
+	reasonGlobOverLiftable = reasonGlobOverRemoval + "; a glob_writes entry naming the directory it starts in, in a base [authority.roles.<name>] glob_writes list, lifts it for a session holding that role"
 	// reasonParallelHome starts the reason of a write to GNU parallel's
 	// configuration under the hook's home that a role's ~/ entry could lift.
 	// reasonParallelConfig is the reason where nothing could.
@@ -143,7 +155,9 @@ var rewriteHints = map[string]string{
 	shellops.ReasonDepth:             "run the inner command directly",
 	shellops.ReasonNonLiteralWord:    "write the command name literally",
 	shellops.ReasonGlobWord:          "write the command name without glob characters",
+	shellops.ReasonGlobDir:           "write the directory out, without glob characters",
 	shellops.ReasonRunTime:           "run the listed script by its path",
+	shellops.ReasonWrittenScript:     "the line writes this script, so its text isn't known; run the write and the script as separate commands",
 	shellops.ReasonNonLiteralText:    "pass the shell literal text, or run the command directly",
 	shellops.ReasonForeignShell:      "run the command in bash or zsh",
 	shellops.ReasonParseOption:       "drop the shell option change",
@@ -160,6 +174,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonRefspec:           "write the refspec literally",
 	shellops.ReasonDialect:           "use syntax bash and zsh both parse",
 	shellops.ReasonSedExec:           "drop sed's e command",
+	shellops.ReasonSedScriptFile:     "write the sed script on the line with -e, or list its file in [gate.scripts]",
 	shellops.ReasonFindPathsFromFile: "write the search path literally, not in a -files0-from file",
 	shellops.ReasonParallelOption:    "write parallel's options in full, with no PARALLEL variable or profile, or run the command without parallel",
 	shellops.ReasonTilde:             "niwa can't expand this ~ prefix; write the path out",
@@ -259,6 +274,27 @@ func undispatchedReason(k shellops.Kind, d Decision) string {
 func FixedReason(k shellops.Kind, d Decision) string {
 	return kindName(k) + " is mapped to " + string(d)
 }
+
+// findWordReason is for a find that counts as a write only because the gate
+// can't read one of its words (Operation.FindWord). It gives the word's
+// place and the kind of character that stops it being read, and not its
+// text, since the verdict log keeps reasons and never holds the command's.
+func findWordReason(op shellops.Operation) string {
+	word := "gate-write: word " + strconv.Itoa(op.FindWord) + " after find "
+	const path = ", and find searches a path that is or holds the gate's own files; "
+	if op.FindQuote {
+		holds := "is unquoted"
+		if name := globCharNames[op.FindChar]; name != "" {
+			holds = "holds an unquoted " + name
+		}
+		return word + holds + ", so the shell may expand it to -delete" + path + `quote or escape it (\( and \) around a group), or write it out`
+	}
+	return word + "holds a variable or a command's output, known only at run time, so it may be -delete" + path + "write it out (quoting doesn't lift this), or search a narrower directory"
+}
+
+// globCharNames says what a refusal calls each character that makes a word a
+// glob (Operation.FindChar).
+var globCharNames = map[byte]string{'(': "parenthesis", '{': "brace", '*': "*", '?': "?", '[': "[", '^': "^", '~': "~"}
 
 // commandReason names the matched rule. The rule text is a [gate.commands]
 // entry, never the command.

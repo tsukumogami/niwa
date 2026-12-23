@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/testhook"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // configReadTimeout bounds the configuration read in one repository. An
@@ -71,7 +72,9 @@ const sshCommand = "ssh -o BatchMode=yes -o ForwardAgent=no"
 // Env is what one pass resolves once and every external program the rule
 // runs is started from: the filtered PATH, the absolute paths of git, lsof,
 // claude and gh found on it, the home directory and the pass's scratch
-// directory.
+// directory. A verdict-only pass reads a unit's repositories for the scan and
+// for the rule at the same time, through one Env, so anything it caches has to
+// be safe for both at once.
 type Env struct {
 	// Root is the workspace root, with symlinks resolved.
 	Root string
@@ -115,6 +118,12 @@ type Env struct {
 
 	mu       sync.Mutex
 	lsRemote map[string]lsRemoteResult
+	// scanRemoteReads is the scan's cache of ls-remote answers, keyed by
+	// ScanRemoteKey, made on first use (ScanRemoteReads).
+	scanRemoteReads *workspace.RemoteReadCache
+	// shared are the scratch stores the held check keeps for the pass, by
+	// what was fetched into them (shared.go).
+	shared map[string]*sharedStore
 
 	// scanStores are the scratch stores ScanFetch filled for niwa destroy's
 	// scan, by their objects directory: the only alternates a scan's call
@@ -268,12 +277,16 @@ func within(p, dir string) bool {
 
 // filterPATH drops every PATH entry niwa won't start a program from: an
 // empty or relative entry, which resolves against whatever directory a
-// command runs in, an entry that doesn't resolve, and one that resolves,
-// through symlinks, inside the workspace root, where an agent could have
-// planted a binary. Each entry kept is its resolved form, once.
+// command runs in, an entry that doesn't resolve, one whose resolved
+// directory anyone can write, where any account could plant a program, and
+// one that resolves, through symlinks, inside the
+// workspace root, where an agent could have planted a binary. Each entry
+// kept is its resolved form, once, in PATH's order.
 //
 // This is a narrow control: the agent runs as the person and can write other
-// directories on their PATH, which niwa can't tell from the person's own.
+// directories on their PATH, which niwa can't tell from the person's own. A
+// group-writable directory is kept, since Ubuntu's umask 002 and Homebrew
+// leave the person's own directories that way.
 func filterPATH(pathEnv, root string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -282,7 +295,7 @@ func filterPATH(pathEnv, root string) []string {
 			continue
 		}
 		resolved, err := filepath.EvalSymlinks(entry)
-		if err != nil {
+		if err != nil || worldWritable(resolved) {
 			continue
 		}
 		if within(resolved, root) || seen[resolved] {
@@ -292,6 +305,18 @@ func filterPATH(pathEnv, root string) []string {
 		out = append(out, resolved)
 	}
 	return out
+}
+
+// worldWritable reports whether anyone can write dir, or its mode can't be
+// read. The sticky bit doesn't save it: on a directory like /tmp it stops
+// others replacing a file that is there, not adding a new one, so anyone
+// could still create /tmp/git.
+func worldWritable(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return true
+	}
+	return info.Mode().Perm()&0o002 != 0
 }
 
 // lookIn finds name in dirs as an executable regular file, refusing one that
@@ -580,6 +605,57 @@ func (e *Env) scanLsRemote(ctx context.Context, r repoDirs, env []string, args [
 	return cmd, nil
 }
 
+// ScanRemoteKey names the call a scan's ls-remote at dir makes, for the
+// pass's workspace.RemoteReadCache: the exact URL scanLsRemote would contact,
+// from the repository's own remote.<name>.url, and the arguments it would
+// pass. Two repositories whose remotes name the same URL get the same key;
+// insteadOf and every other rewrite never apply, as they never apply to the
+// call. ok is false whenever ScanCommand would refuse the call or the URL
+// can't be read, and the call then runs, and fails, as it did before.
+func (e *Env) ScanRemoteKey(ctx context.Context, dir string, args []string) (string, bool) {
+	if e == nil || e.credErr != nil || !filepath.IsAbs(dir) || len(args) == 0 || args[0] != "ls-remote" {
+		return "", false
+	}
+	var flags, rest []string
+	name := ""
+	for _, a := range args[1:] {
+		switch {
+		case name != "":
+			rest = append(rest, a)
+		case strings.HasPrefix(a, "-"):
+			if !scanLsRemoteFlags[a] {
+				return "", false
+			}
+			flags = append(flags, a)
+		default:
+			name = a
+		}
+	}
+	if name == "" {
+		return "", false
+	}
+	url, err := e.scanRemoteURL(ctx, scanDirs(dir), name)
+	if err != nil {
+		return "", false
+	}
+	key := append(append([]string{url}, flags...), "--")
+	return strings.Join(append(key, rest...), "\x00"), true
+}
+
+// ScanRemoteReads is the pass's cache of the scan's ls-remote answers, made
+// with the Env, so it lives exactly as long as the pass that made the Env.
+func (e *Env) ScanRemoteReads() *workspace.RemoteReadCache {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.scanRemoteReads == nil {
+		e.scanRemoteReads = workspace.NewRemoteReadCache()
+	}
+	return e.scanRemoteReads
+}
+
 // ScanFetch brings the history of ids from the remote named remote of the
 // repository at dir into a fresh scratch store, the way the removal pass
 // fetches a proof remote's tips: from the store's empty run directory, in no
@@ -692,6 +768,10 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 			o.excludesUnset = rc.excludesUnset
 		}
 	}
+	scratchWrites := e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree"
+	if scratchWrites {
+		o.config = scratchWriteConfig
+	}
 	cmd, err := e.gitCommand(ctx, r, o, args...)
 	if err != nil {
 		return nil, err
@@ -700,7 +780,7 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 	// Any future scan call that writes objects (merge-tree is the only one
 	// today) must be routed through the scratch copy here too, or the
 	// read-only mode's guarantee no longer holds.
-	if e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree" {
+	if scratchWrites {
 		copied, err := e.scanObjectsCopy(ctx, r, dir)
 		if err != nil {
 			return nil, err
@@ -709,6 +789,15 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 	}
 	return cmd, nil
 }
+
+// scratchWriteConfig makes the objects a read-only scan's merge-tree writes
+// cheap to write. A scan of a clone with many unlanded branches writes tens
+// of thousands of trees and blobs, each its own file, that nothing reads
+// after the pass: they are stored without compressing them, and moved into
+// place with one rename rather than a link and an unlink. Neither changes an
+// object's id or merge-tree's answer. A call that writes into the repository
+// itself never gets it.
+var scratchWriteConfig = []string{"core.looseCompression=0", "core.createObject=rename"}
 
 // groupKill puts cmd in its own process group and makes a cancelled context
 // kill the whole group.

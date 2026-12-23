@@ -117,3 +117,112 @@ func TestBindRootRunTimeGlobQuietNeedsPlainLine(t *testing.T) {
 		}
 	}
 }
+
+// TestBindRootRunTimeGlobBackgroundAndCd: a quiet program's line run in the
+// background, or after a plain cd, is read as the same line without them.
+// The & changes when the command runs, not what runs it, and a cd with no
+// glob of its own runs nothing it is given. Each harmless line gets what its
+// ./ rewrite gets, for a session holding everything and one no dispatch
+// started. A line where anything could still read the words as shell text,
+// set where cd goes (CDPATH), or take cd's or the program's name stays
+// denied by the root-binding rule; the lines the shells' grammars read
+// differently around & keep the verdict they had.
+func TestBindRootRunTimeGlobBackgroundAndCd(t *testing.T) {
+	harmless := []string{
+		`cp [!.]* "$X" &`,
+		`ls -d [!.]* "$x" & cp [!.]* "$y"`,
+		`cd "$D" && cp [!.]* "$dest"`,
+		`cd "$D"; cp [!.]* "$dest"`,
+		"cd \"$D\"\ncp [!.]* \"$dest\"",
+		`cd -P "$D" && cp [!.]* "$dest" &`,
+		`cd "$D" && cp [!.]* "$X" &`,
+	}
+	stillDenied := []string{
+		`cp [!.]* "$X" & sh`,
+		`cp [!.]* "$X" & $Y`,
+		`cp [!.]* "$X" & echo [!.]* "$y" | sh`,
+		`cp [!.]* "$X" & alias cp=sh`,
+		`cp [!.]* "$X" & export PATH=.`,
+		`{ cp [!.]* "$X"; } &`,
+		`(cp [!.]* "$X") &`,
+		`coproc cp [!.]* "$X"`,
+		// Where the grammars split on &: bash and zsh read &> as a
+		// redirect of both outputs and |& as a pipe of both, dash reads a
+		// background job and then what follows.
+		`cp [!.]* "$X" &> >(sh)`,
+		`cp [!.]* "$X" |& sh`,
+		`cp [!.]* "$X" & >(sh)`,
+		// zsh's disowned jobs, which bash's grammar can't read.
+		`cp [!.]* "$X" &|`,
+		`cp [!.]* "$X" &!`,
+		// A glob on the cd itself counts as on any program that isn't quiet.
+		`cd [!.]* "$X"`,
+		`cd [!.]* "$X" | sh`,
+		`cd [!.]* "$X" > >(sh)`,
+		// A glob as cd's directory moves the line to a directory it names,
+		// one of whose files may then be a niwa: a literal glob and one
+		// behind a run-time part alike (#1603).
+		`cd x* && cp [!.]* "$X"`,
+		`cd ?? && cp [!.]* "$X"`,
+		`cd "$D"/* && cp [!.]* "$X"`,
+		`cd "$D"* && cp [!.]* "$X"`,
+		// The same cd with and without its glob.
+		`cd "$D"x && cp [!.]* "$X"; cd "$D"* && cp [!.]* "$X"`,
+		`PATH=. cd "$D" && cp [!.]* "$X"`,
+		`cd "$D" && PATH=. cp [!.]* "$X"`,
+		`builtin cd "$D" && cp [!.]* "$X"`,
+		`cd "${D:=.}" && cp [!.]* "$X"`,
+		`cd "$(printf x)" && cp [!.]* "$X"`,
+		`cd() { sh; }; cd "$D" && cp [!.]* "$X"`,
+		`cd "$D" && ./run [!.]* "$dest"`,
+		`cd "$D" && cat [!.]* "$x" | sh`,
+		`cd "$D" && niwa authority "$X"`,
+		`cd "$D" && cp [!.]* "$X" > >(sh)`,
+		`cd "$D" & timeout 30 [!.]* "$d"`,
+		// CDPATH sets where cd goes: an assignment, so the line isn't plain.
+		`CDPATH=. cd "$D" && cp [!.]* "$X" &`,
+		`CDPATH=.; cd "$D" && cp [!.]* "$X" &`,
+		"CDPATH=.\ncd \"$D\" && cp [!.]* \"$X\" &",
+		`export CDPATH=.; cd "$D" && cp [!.]* "$X" &`,
+	}
+	// Lines that keep exactly the verdict they had, per session. The alias
+	// lines are the alias gap of niwa#1532, which this leaves as it was.
+	type pair struct{ verdict, rule string }
+	kept := []struct {
+		line          string
+		bound, notDis pair
+	}{
+		{`cp [!.]* "$X" &>log`, pair{"none", ""}, pair{"none", ""}},
+		{`cp [!.]* "$X" >&log`, pair{"none", ""}, pair{"none", ""}},
+		{`cp [!.]* "$X" &;`, pair{"deny", "unresolved"}, pair{"ask", "unresolved"}},
+		{`alias cd=sh; cd [!.]* "$X"`, pair{"deny", "unresolved"}, pair{"none", ""}},
+		{"alias cd=sh\ncd [!.]* \"$X\"", pair{"deny", "unresolved"}, pair{"none", ""}},
+		{`cd "$D" && $CP [!.]* "$X"`, pair{"deny", "unresolved"}, pair{"ask", "unresolved"}},
+	}
+	for _, s := range runTimeGlobSessions() {
+		for _, line := range harmless {
+			v := decideCmd(line, Floor(), s.b, "default")
+			if v.Rule == RuleBindRoot {
+				t.Errorf("%s: %s: denied by %s: %q", s.name, line, RuleBindRoot, v.Reason)
+			}
+			lifted := strings.Replace(line, "[!.]*", "./[!.]*", -1)
+			if w := decideCmd(lifted, Floor(), s.b, "default"); v.Verdict != w.Verdict || v.Rule != w.Rule {
+				t.Errorf("%s: %s: %s %q, want what %s gets: %s %q", s.name, line, v.Verdict, v.Rule, lifted, w.Verdict, w.Rule)
+			}
+		}
+		for _, line := range stillDenied {
+			if v := decideCmd(line, Floor(), s.b, "default"); v.Verdict != VerdictDeny || v.Rule != RuleBindRoot {
+				t.Errorf("%s: %q: %s %q, want deny by %s", s.name, line, v.Verdict, v.Rule, RuleBindRoot)
+			}
+		}
+	}
+	sessions := runTimeGlobSessions()
+	for _, k := range kept {
+		for i, want := range []pair{k.bound, k.notDis} {
+			v := decideCmd(k.line, Floor(), sessions[i].b, "default")
+			if string(v.Verdict) != want.verdict || v.Rule != want.rule {
+				t.Errorf("%s: %q: %s %q, want %s %q as before", sessions[i].name, k.line, v.Verdict, v.Rule, want.verdict, want.rule)
+			}
+		}
+	}
+}

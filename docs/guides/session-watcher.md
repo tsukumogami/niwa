@@ -179,7 +179,16 @@ pass. It holds:
   job state's hold on the session: `block` (a `block` object), `needs` (a
   non-empty `needs`), `state-blocked` (only a `state` or `tempo` of blocked),
   `none`, `no-entry` or `unreadable`. `ask` is whether the job state holds a
-  question open (`needsAsk`), recorded for every live row.
+  question open (`needsAsk`), recorded for every live row. `turnEnd` is how
+  the transcript's last turn ended; a live row carries it only when that was
+  an error line. Beside an error, `errorKind` is the runner's own word for it
+  (`server_error`, `authentication_failed`, `invalid_request`, or one the
+  watcher doesn't know) and `errorAt` is the error line's own time, which is
+  when the turn failed and not when a pass read it. For a usage limit,
+  `limitType` says which limit it was (`five_hour`, `seven_day`) and
+  `limitResets` when it resets. Both times are in UTC, and each field is left
+  out when the transcript doesn't give it. `rebooted` is set when a reboot is
+  what stopped the session.
 - `watched`: true for a session niwa dispatched. A line written before this
   field existed reads as true. On a host with an alert route set, a session
   niwa didn't dispatch gets lines with `watched: false` and an empty
@@ -277,7 +286,9 @@ You must name one of two flags, and `alert set` refuses without one:
 
 - `--include-text` sends the session's label (its name, or else its working
   directory) and what it waits on: the question, or the tool and its
-  command. That text is cleaned of control characters, redacted of common
+  command. That text is cleaned of control characters and the other
+  characters that show as nothing, with no character keeping more than 30
+  combining marks, redacted of common
   secret shapes (`TOKEN=` and the like, `--password` and similar flags, an
   `Authorization:` header, and any unbroken run of 32 or more key-like
   characters), and cut to 200 characters.
@@ -461,6 +472,13 @@ does after a person's: see `unattributed-active` below.
 | can't tell | unknown | `leave-alone` |
 <!-- class-table:end -->
 
+The state is the class's row, not a reading of the process: a session can be
+stopped by a usage limit or by a failed request with its process still there.
+The `reason` tells the two apart. `idle-rate-limit-line` and
+`idle-request-error-line` are a live session stalled on the error, with its
+`pid` and `status` in the sources; `rate-limit-line` and `request-error-line`
+are one whose process is gone.
+
 `niwa observe --help` prints the same table. Both copies are rendered from
 the one table in `internal/observe/classes.go`, and a test fails when either
 drifts from it.
@@ -507,11 +525,23 @@ The watcher reads, for each watched session:
   one the observer exits. A session whose instance still exists keeps its
   tree unreadable (`tree-unreadable`) and its marker, and so does one
   removal still finds live.
-- **The transcript tail**, for a stopped row with a quiet tree. The last
-  64 KiB is read for how the last turn ended: cleanly, or on the runner's
-  `rate_limit`, `server_error`, `invalid_request` or
-  `authentication_failed` error line. Message text is never read, with one
-  exception below.
+- **The transcript tail**, for a stopped row with a quiet tree and for every
+  live row. The last 64 KiB is read for how the last turn ended: cleanly, or
+  on the runner's `rate_limit`, `server_error`, `invalid_request` or
+  `authentication_failed` error line. From an error line the watcher also
+  keeps the error's kind and, for a usage limit, its type and reset time,
+  which the runner writes in `apiErrorParams.rate_limit_info`, in
+  `quotaLimits`, or in both. Where the two differ, the later reset time is
+  kept with its own type. A live idle row whose last turn is a usage-limit
+  line is stopped by a usage limit, and one whose last turn is a
+  failed-request line is stopped by a failed request, whatever its job state
+  holds. The reading stands until the transcript gets a new turn, so it can
+  outlast the reset time: `limitResets` says when the limit lifts, and nothing
+  is recorded at that moment. A live row that is busy or at a dialog keeps its
+  class, since something is still going on there, and carries the error in its
+  sources. So does an idle one on an error of a kind the watcher doesn't know,
+  and one whose transcript can't be read is classed from its job state.
+  Message text is never read, with one exception below.
 - **The pending tool calls**, for a live row waiting on a permission prompt or
   a question dialog: the calls the transcript's last turn made that no result
   answers. The last 64 KiB is read first. When that doesn't reach the start of
@@ -539,8 +569,13 @@ The watcher reads, for each watched session:
   pass after reads the relaunched session afresh.
 - **The daemon log** (`~/.claude/daemon.log`), for the rows the transcript
   tail is read for. The watcher reads its last 4 MiB in a pass that needs it
-  and keeps each watched job's last claim, retire or settle. It saves no
-  offset.
+  and keeps each watched job's last claim, retire or settle, and the time of
+  its last claim. It saves no offset.
+- **When the machine started** (`/proc/stat` on Linux, `kern.boottime` on
+  macOS) and **the watcher's own record**, for a row with no live process
+  whose job the daemon log still counts as running. They tell a reboot from
+  a process that died alone (below). The record is read for this once in a
+  watcher's lifetime.
 
 A row with no live process is checked in a fixed order, because the
 runner's own words overlap: it settles a job `killed` whenever it kills the
@@ -564,10 +599,29 @@ someone made, shows the same row. The observer keeps it in memory: a recorded
 pass that sees the session with a live row sets it, and one that reads a
 settle of the job in the daemon log, or a stop other than process died,
 clears it. So an observer that starts after the death records can't tell
-(`daemon-running`) for that session. One case is left open: a stop and a
+(`daemon-running`) for that session, unless a reboot explains it. One case is left open: a stop and a
 resume that both fall between two passes leave the sighting set, and a pass
 that then lands in the resume's launch, before the runner lists the new
 process, reads process died.
+
+A reboot takes the runner, the daemon and the observer down with the
+sessions, so nothing settles the jobs and no sighting is left. A session is
+recorded process died, `stopped-by-reboot`, when the daemon log last claimed
+its job before the machine last started, nothing settled it since, and the
+record's last line on it from before that start shows it with a live process.
+The row's `state` isn't asked, since the runner may have changed it by then. A
+session whose process died alone while the observer watched has a later line
+that says so, and isn't relabelled. Without all of that evidence the session
+stays can't tell. One case is left open: a session that died alone, unsettled,
+after the observer's last pass before the reboot reads as stopped by it.
+
+These readings say what stopped a session and change nothing the observer
+does about the session. The decisions, the idle workers' check and the alerts
+take a live idle session on an error as a turn that ended, asked or idle by its
+job state, and a session a reboot stopped as can't tell. The `would` of each is
+`bring-back`, like any session of its class, and nothing reads it: it is
+recorded only. The score does read the class (see
+[Correcting the record and scoring it](#correcting-the-record-and-scoring-it)).
 
 ## Can't tell
 
@@ -611,6 +665,8 @@ In the order the classifier checks them:
 | `listing-transcript-disagree` | can't tell | a live process at a permission prompt whose transcript grew since the last recorded pass but holds no tool call waiting on a result, so the listing and the transcript disagree, and a status record that doesn't read waiting on a permission prompt |
 | `waiting-question` | waiting on a question dialog | a live process waiting on input, an open dialog or a goal proposal |
 | `unknown-waiting-for` | can't tell | a waiting row whose waitingFor is missing or a value the watcher doesn't know |
+| `idle-rate-limit-line` | stopped by a usage limit | a live idle process whose transcript's last turn is the runner's usage-limit error line: the session is still there, stalled on the limit |
+| `idle-request-error-line` | stopped by a failed request | a live idle process whose transcript's last turn is the runner's error line for a failed request: the session is still there, stalled on the error |
 | `idle-asked` | turn ended waiting on someone, asked | a live idle process whose job state holds a question open (needsAsk) |
 | `idle-not-asked` | turn ended waiting on someone, idle | a live idle process whose job state holds no question |
 | `idle-waiting-for` | can't tell | an idle row that also says what it waits for: the sources disagree |
@@ -624,13 +680,14 @@ In the order the classifier checks them:
 | `process-unreadable` | can't tell | a row with a pid but no status, and whether the pid lives couldn't be read |
 | `daemon-log-unreadable` | can't tell | the daemon log exists but couldn't be read |
 | `working-no-process` | process died | the row is working with no pid and no status, the tree is quiet, the daemon log last claimed the job with no settle after, and the watcher saw the session live since its last settle: its process died mid-run, which the runner never settles |
+| `stopped-by-reboot` | process died | no live process and a quiet tree, the daemon log last claimed the job before the machine last started with no settle after, and the record's last line on the session from before that start shows it live: the reboot stopped it |
 | `daemon-running` | can't tell | the daemon log last claimed the job with no settle after, so it still counts it running: the sources disagree |
 | `daemon-retiring` | can't tell | the daemon log retired the job and hasn't settled it since |
 | `unknown-settle` | can't tell | the daemon log settled the job with a reason the watcher doesn't know |
 | `settled-crashed` | process died | the daemon log settled the job crashed |
 | `pid-gone` | process died | the row's pid is in no process of the pass's listing |
-| `rate-limit-line` | stopped by a usage limit | the transcript's last turn is the runner's usage-limit error line |
-| `request-error-line` | stopped by a failed request | the transcript's last turn is the runner's error line for a failed request |
+| `rate-limit-line` | stopped by a usage limit | no live process, and the transcript's last turn is the runner's usage-limit error line |
+| `request-error-line` | stopped by a failed request | no live process, and the transcript's last turn is the runner's error line for a failed request |
 | `unknown-error-line` | can't tell | the transcript's last turn is a runner error of a kind the watcher doesn't know |
 | `transcript-unreadable` | can't tell | the transcript couldn't be read: for a session with no live process, whether it ends on an error line is unknown; for one at a permission prompt whose status record doesn't read waiting on a permission prompt, whether it grew or holds a pending tool call is |
 | `retired-then-done` | retired by the runner | the daemon log retired the job, then settled it done |
@@ -2822,6 +2879,16 @@ that turn end, and has to be retired. Planting it earlier doesn't help, as
 the turn end is still its first stop: dispatch a task that keeps the
 session working from its first turn, plant it before the first pass, and
 kill it only after a pass has recorded it working.
+
+The score counts can't tell, so a watcher that classes stops it couldn't
+before raises it without having seen any stop better. A session a reboot
+stopped was can't tell before `stopped-by-reboot` existed, and counts as a
+settled stop since. A usage limit or failed request on a live idle session
+mostly moves nothing, since those stops were classed idle. A record that spans
+the change mixes the two. `niwa observe arm` and an armed host's daily re-check
+read this score, so a host that failed the can't tell condition only on such
+stops can come to pass it, and one armed can stay armed where it would have
+been disarmed.
 
 Only these commands write the two files; the watcher's pass never opens
 either. They're written and read under the same checks as the day files: a

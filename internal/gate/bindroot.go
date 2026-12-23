@@ -133,8 +133,8 @@ func BindRootCommand(cmd shellops.Command) bool {
 // written with a leading ./ would not get. lineReadable says the line runs
 // nothing the classifier couldn't read (no unresolved operation): only
 // then does a glob operand of a quiet program (see quietProgram) not count,
-// so cp [!.]* "$dest" is not found, while ./run [!.]* "$dest" and
-// cat [!.]* "$x" | sh are.
+// so cp [!.]* "$dest", cp [!.]* "$dest" & and cd "$D" && cp [!.]* "$dest"
+// are not found, while ./run [!.]* "$dest" and cat [!.]* "$x" | sh are.
 func bindRootCommand(cmd shellops.Command, lineReadable bool) (hit, globOperand bool) {
 	if len(cmd.Argv) == 0 {
 		return false, false
@@ -239,10 +239,12 @@ func bindRootCommand(cmd shellops.Command, lineReadable bool) (hit, globOperand 
 // PATH=.; cp, zsh's path=(...), ${PATH:=.}) or what it loads (LD_PRELOAD,
 // DYLD_INSERT_LIBRARIES); no function that could take a quiet program's
 // name; and no process substitution, coprocess or subshell that could hand
-// a command's output to a shell (ls [!.]* "$x" > >(sh)). Every command must
-// be a quiet program itself, so no shell, wrapper, niwa or run-time program
-// word on the line (ls [!.]* "$x" | sh, | xargs niwa, ; $X) can take the
-// words as its own, and no declaration (export PATH=.) or alias, hash or
+// a command's output to a shell (ls [!.]* "$x" > >(sh)). A statement run in
+// the background is plain: & changes when it runs, not what runs it. Every
+// command must be a quiet program itself or a plain cd (see plainCd), so no
+// shell, wrapper, niwa or run-time program word on the line
+// (ls [!.]* "$x" | sh, | xargs niwa, ; $X) can take the words as its own,
+// and no declaration (export PATH=., export CDPATH=.) or alias, hash or
 // enable can change a later command. And no operation may be unresolved.
 func lineReadable(in Input) bool {
 	for _, op := range in.Operations {
@@ -251,11 +253,33 @@ func lineReadable(in Input) bool {
 		}
 	}
 	for _, c := range in.Commands {
-		if !quietProgram(c) {
+		if !quietProgram(c) && !plainCd(c) {
 			return false
 		}
 	}
 	return shellops.PlainCalls(in.Text)
+}
+
+// plainCd reports whether cmd is a cd that may stand on a quiet program's
+// line: a literal cd with no assignment in front (CDPATH=. cd), not under
+// parallel, and no glob word of its own. cd runs nothing it is given, and
+// the only text it prints is a directory path (from CDPATH, cd - or zsh's
+// two-word form), never its words as written. It isn't a quiet program, so
+// a glob operand on the cd itself still counts (cd [!.]* "$X"), and so does
+// a glob behind a run-time part (cd "$D"/*), which Globbed marks though
+// Patterns can't. Changing the directory changes which cp a PATH with a
+// relative entry finds, which is the exposure the line already has in the
+// directory it starts in.
+func plainCd(cmd shellops.Command) bool {
+	if len(cmd.Argv) == 0 || cmd.Argv[0] != "cd" || cmd.Rewritable || cmd.Emits != "" || len(cmd.Assigns) != 0 {
+		return false
+	}
+	for _, g := range cmd.Globbed {
+		if g {
+			return false
+		}
+	}
+	return true
 }
 
 // quietPrograms are programs that run nothing they're given, as a command
@@ -380,7 +404,8 @@ func bindRootUnreadText(in Input) bool {
 		}
 		switch {
 		case op.Reason == shellops.ReasonNonLiteralText, op.Reason == shellops.ReasonRunTime,
-			op.Reason == shellops.ReasonEvalSink, shellops.ParallelReason(op.Reason):
+			op.Reason == shellops.ReasonWrittenScript, op.Reason == shellops.ReasonEvalSink,
+			shellops.ParallelReason(op.Reason):
 			return true
 		case op.Reason == shellops.ReasonNonLiteralWord:
 			if authorityAsWord(in.Commands, op.Argv) {

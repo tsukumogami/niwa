@@ -84,6 +84,21 @@ type runningSession struct {
 	Mapping workspace.SessionMapping
 }
 
+// candidate is r as the stop niwa stop runs takes it. The agent is the one
+// whose listing the row came from: a session running under a new id has no
+// mapping of its own to name it.
+func (r runningSession) candidate(workspaceRoot, instanceDir string) sessionCandidate {
+	return sessionCandidate{
+		SessionID:     r.Row.SessionID,
+		ShortID:       r.Row.ID,
+		SessionName:   r.Mapping.SessionName,
+		InstanceName:  filepath.Base(instanceDir),
+		InstancePath:  instanceDir,
+		WorkspaceRoot: workspaceRoot,
+		Agent:         string(agent.AgentClaude),
+	}
+}
+
 // runningSessionsIn returns the sessions in rows that are running in the
 // instance: each of mapped, the mappings that name the instance, whose session
 // is running wherever it works, then every other running session rooted at the
@@ -511,8 +526,11 @@ func vetBeforeRemoval(ctx context.Context, cc *claudeCalls, sessions []claudeSes
 // to append after the failure's text, or "" when it names none. A caller
 // that bounds the failure's text with removal.ScrubEvidence appends this
 // after the bound, so a long path can't cut the way out off.
-func vetRemedy(err error) string {
-	if r := removal.VetRemedy(err); r != "" {
+func vetRemedy(err error) string { return remedySentence(removal.VetRemedy(err)) }
+
+// remedySentence is the way out r as vetRemedy gives it.
+func remedySentence(r string) string {
+	if r != "" {
 		return ". " + removal.StripControls(removal.StripBidi(r))
 	}
 	return ""

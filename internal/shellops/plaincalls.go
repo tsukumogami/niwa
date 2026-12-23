@@ -6,9 +6,12 @@ import (
 
 // PlainCalls reports whether the line, in both bash's and zsh's grammars,
 // is nothing but plain commands: statements that are each a command, or
-// commands joined by &&, ||, | or |&, none negated, in the background or a
-// coprocess, with no assignment in front, no here-document, and words that
-// are literal text, quoted text and plain $name or ${name} expansions only.
+// commands joined by &&, ||, | or |&, none negated, disowned or a coprocess,
+// with no assignment in front, no here-document, and words that are literal
+// text, quoted text and plain $name or ${name} expansions only. A statement
+// may run in the background (&): that changes when its commands run, not
+// what runs them. zsh's disowned forms (&| and &!) aren't plain, as bash's
+// grammar can't read them.
 //
 // A line like that can't change how its own commands are found or what
 // they load or run: no assignment (PATH=., zsh's path=(...), LD_PRELOAD,
@@ -32,7 +35,7 @@ func PlainCalls(text string) bool {
 }
 
 func plainStmt(s *syntax.Stmt) bool {
-	if s == nil || s.Negated || s.Background || s.Coprocess || s.Disown {
+	if s == nil || s.Negated || s.Coprocess || s.Disown {
 		return false
 	}
 	for _, r := range s.Redirs {

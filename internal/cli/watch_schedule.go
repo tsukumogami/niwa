@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -357,7 +358,7 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 		rec.EnvValues = captured
 	}
 	if err := watch.SaveScheduleRecord(ws.home, ws.root, rec); err != nil {
-		return fmt.Errorf("niwa watch schedule install: %w; nothing was installed", err)
+		return fmt.Errorf("niwa watch schedule install: %w; nothing was installed", watch.ShowPathIn(err, ws.home))
 	}
 	if rendered.LogPath != "" {
 		if err := scheduler.EnsureLog(ws.home, ws.key); err != nil {
@@ -391,7 +392,9 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 	case scheduler.VerdictNone:
 		fmt.Fprintf(out, "The first pass gave no verdict within %s; the first verdict will show in `niwa watch schedule status`.\n", scheduler.FormatInterval(scheduler.ProofWait))
 	}
-	fmt.Fprintf(out, "Installed schedule %s (%s, every %s). Output: %s\n", ws.id, driver.Name(), scheduler.FormatInterval(scheduleEvery), rendered.LogHint)
+	// The hint is the log's path or, on systemd, a journalctl command that
+	// holds only the checked id, so ShowPath never changes a command.
+	fmt.Fprintf(out, "Installed schedule %s (%s, every %s). Output: %s\n", ws.id, driver.Name(), scheduler.FormatInterval(scheduleEvery), watch.ShowPath(rendered.LogHint))
 	return nil
 }
 
@@ -461,7 +464,7 @@ func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, []w
 		return nil, nil, fmt.Errorf("the environment failed its check: %s", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 	for _, d := range checked.Dropped {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s: %s\n", watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s: %s\n", watch.ShowPath(d.Entry), watch.SanitizeErrorLine(d.Reason))
 	}
 	return checked.Values, checked.Dropped, nil
 }
@@ -480,18 +483,18 @@ func resolveScheduleBinaries(pathValue string, dropped []watch.DroppedEntry) ([]
 			for _, d := range dropped {
 				if lookPathIn(name, d.Entry) != "" {
 					return nil, fmt.Errorf("%s isn't on PATH after dropping %s, which held it: that entry %s",
-						name, watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
+						name, watch.ShowPath(d.Entry), watch.SanitizeErrorLine(d.Reason))
 				}
 			}
 			return nil, fmt.Errorf("%s isn't on PATH (after dropping the entries that failed their check)", name)
 		}
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return nil, fmt.Errorf("%s at %s can't be resolved: %v", name, path, err)
+			return nil, fmt.Errorf("%s at %s can't be resolved: %v", name, watch.ShowPath(path), withoutPath(err))
 		}
 		info, err := os.Stat(real)
 		if err != nil {
-			return nil, fmt.Errorf("%s at %s can't be inspected: %v", name, real, err)
+			return nil, fmt.Errorf("%s at %s can't be inspected: %v", name, watch.ShowPath(real), withoutPath(err))
 		}
 		owner, _ := statOwner(info)
 		b := watch.ScheduleBinary{Name: name, Path: path, RealPath: real, UID: owner, Mode: info.Mode().Perm()}
@@ -501,6 +504,16 @@ func resolveScheduleBinaries(pathValue string, dropped []watch.DroppedEntry) ([]
 		out = append(out, b)
 	}
 	return out, nil
+}
+
+// withoutPath is a file error without the path it repeats raw, for a message
+// that already shows the path by watch.ShowPath.
+func withoutPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
 }
 
 // lookPathIn finds an executable regular file named name in the
@@ -593,43 +606,64 @@ func envNames(env []scheduler.EnvVar) []string {
 
 // printCaptured says what install found and will use.
 func printCaptured(w io.Writer, ws scheduleWorkspace, driver scheduler.Driver, env map[string]string, binaries []watch.ScheduleBinary) {
-	fmt.Fprintf(w, "Schedule %s for %s\n", ws.id, ws.root)
+	fmt.Fprintf(w, "Schedule %s for %s\n", ws.id, watch.ShowPath(ws.root))
 	fmt.Fprintf(w, "  driver: %s, every %s\n", driver.Name(), scheduler.FormatInterval(scheduleEvery))
 	for _, b := range binaries {
-		fmt.Fprintf(w, "  %s: %s (%s, mode %s)\n", b.Name, b.Path, b.RealPath, b.Mode)
+		fmt.Fprintf(w, "  %s: %s (%s, mode %s)\n", b.Name, watch.ShowPath(b.Path), watch.ShowPath(b.RealPath), b.Mode)
 	}
 	for _, e := range orderedEnv(env) {
-		fmt.Fprintf(w, "  captured %s=%s\n", e.Name, watch.SanitizeErrorLine(e.Value))
+		fmt.Fprintf(w, "  captured %s=%s\n", e.Name, watch.ShowPath(e.Value))
 	}
 	fmt.Fprintf(w, "  allow-uncontained: %s, allow-endpoints: %s\n", yesNo(scheduleAllowUncontained), yesNo(scheduleAllowEndpoints))
 }
 
-// printDryRun prints every file and command install would write and run.
+// printDryRun prints every file and command install would write and run. A
+// path in any of them may hold a character that shows as nothing, or a byte
+// that isn't UTF-8, so each is shown by watch.ShowChars; what install writes
+// holds the character itself. A command that shows changed is followed by a
+// line saying it can't be pasted.
 func printDryRun(w io.Writer, ws scheduleWorkspace, r scheduler.Rendered) {
 	fmt.Fprintln(w, "Dry run: nothing is written and nothing is run.")
-	fmt.Fprintf(w, "Would write %s (mode 0600)\n", watch.ScheduleRecordPath(ws.home, ws.root))
+	fmt.Fprintf(w, "Would write %s (mode 0600)\n", watch.ShowPath(watch.ScheduleRecordPath(ws.home, ws.root)))
 	if r.LogPath != "" {
-		fmt.Fprintf(w, "Would create %s (mode 0600)\n", r.LogPath)
+		fmt.Fprintf(w, "Would create %s (mode 0600)\n", watch.ShowPath(r.LogPath))
 	}
 	for _, f := range r.Files {
-		fmt.Fprintf(w, "Would write %s (mode %04o):\n%s", f.Path, f.Mode.Perm(), indent(string(f.Content)))
+		fmt.Fprintf(w, "Would write %s (mode %04o):\n%s", watch.ShowPath(f.Path), f.Mode.Perm(), indentShown(string(f.Content)))
 	}
 	if r.CrontabBlock != "" {
-		fmt.Fprintf(w, "Would save the crontab to %s (mode 0600), then add to it:\n%s", scheduler.CrontabBackupPath(ws.home, ws.key), indent(r.CrontabBlock))
+		fmt.Fprintf(w, "Would save the crontab to %s (mode 0600), then add to it:\n%s", watch.ShowPath(scheduler.CrontabBackupPath(ws.home, ws.key)), indentShown(r.CrontabBlock))
 	}
 	fmt.Fprintln(w, "Would run, in order:")
 	for _, c := range r.Commands {
-		fmt.Fprintf(w, "  %s\n", c.String())
+		line := c.String()
+		shown := watch.ShowChars(line)
+		fmt.Fprintf(w, "  %s\n", shown)
+		if shown != line {
+			fmt.Fprintln(w, "    (that command can't be pasted as shown: a character in it is written as its code point or byte)")
+		}
 	}
 }
 
-func indent(s string) string {
+// indentShown is s with each line indented and shown by watch.ShowChars,
+// except its tabs, which a plist is indented with, printed as they are.
+func indentShown(s string) string {
 	var b strings.Builder
 	for _, l := range strings.SplitAfter(s, "\n") {
 		if l == "" {
 			continue
 		}
-		b.WriteString("    " + l)
+		line, ended := strings.CutSuffix(l, "\n")
+		b.WriteString("    ")
+		for i, part := range strings.Split(line, "\t") {
+			if i > 0 {
+				b.WriteByte('\t')
+			}
+			b.WriteString(watch.ShowChars(part))
+		}
+		if ended {
+			b.WriteByte('\n')
+		}
 	}
 	if !strings.HasSuffix(b.String(), "\n") {
 		b.WriteString("\n")
@@ -687,15 +721,30 @@ func runScheduleStatus(cmd *cobra.Command, args []string) error {
 		}
 		return true
 	}
+	// The text shows a path's invisible characters by code point; --json
+	// keeps the path itself.
+	showPath := watch.ShowPath
+	if scheduleStatusJSON {
+		showPath = safeText
+	}
 	for _, f := range found {
 		if !only(f) {
 			continue
 		}
 		if f.Err != nil {
-			doc.Unreadable = append(doc.Unreadable, clidoc.WatchScheduleUnreadable{Key: f.Key, Error: watch.SanitizeErrorLine(f.Err.Error())})
+			err := f.Err
+			if !scheduleStatusJSON {
+				err = watch.ShowPathIn(err, ws.home)
+			}
+			doc.Unreadable = append(doc.Unreadable, clidoc.WatchScheduleUnreadable{Key: f.Key, Error: watch.SanitizeErrorLine(err.Error())})
 			continue
 		}
-		doc.Schedules = append(doc.Schedules, scheduleStatusRow(ctx, ws.home, f))
+		row := scheduleStatusRow(ctx, ws.home, f)
+		row.Root, row.NiwaPath = showPath(f.Record.Root), showPath(f.Record.NiwaPath)
+		if !scheduleStatusJSON {
+			row.Log = watch.ShowPath(row.Log)
+		}
+		doc.Schedules = append(doc.Schedules, row)
 	}
 	for _, u := range scheduler.FindUnits(ctx, ws.home, scheduleRunner) {
 		if recorded[string(u.Driver)+"/"+u.ID] {
@@ -704,7 +753,7 @@ func runScheduleStatus(cmd *cobra.Command, args []string) error {
 		if (id != "" && u.ID != id) || (id == "" && ws.root != "" && u.ID != ws.id) {
 			continue
 		}
-		doc.Orphans = append(doc.Orphans, clidoc.WatchScheduleOrphan{ID: u.ID, Driver: string(u.Driver), Path: safeText(u.Path)})
+		doc.Orphans = append(doc.Orphans, clidoc.WatchScheduleOrphan{ID: u.ID, Driver: string(u.Driver), Path: showPath(u.Path)})
 	}
 
 	if ws.root != "" {
@@ -722,16 +771,15 @@ func runScheduleStatus(cmd *cobra.Command, args []string) error {
 }
 
 // scheduleStatusRow reads one schedule's record, the scheduler's state, the
-// outcome record and the lock.
+// outcome record and the lock. The caller fills in Root and NiwaPath, which
+// the text and --json show differently.
 func scheduleStatusRow(ctx context.Context, home string, f scheduler.Found) clidoc.WatchSchedule {
 	rec := f.Record
 	row := clidoc.WatchSchedule{
 		ID:               rec.ID,
-		Root:             safeText(rec.Root),
 		RegistryName:     safeText(rec.RegistryName),
 		Driver:           string(rec.Driver),
 		IntervalSeconds:  rec.IntervalSeconds,
-		NiwaPath:         safeText(rec.NiwaPath),
 		NiwaVersion:      safeText(rec.NiwaVersion),
 		InstalledAt:      rec.InstalledAt.UTC().Format(time.RFC3339),
 		AllowUncontained: rec.AllowUncontained,
@@ -840,7 +888,7 @@ func printScheduleStatus(w io.Writer, ws scheduleWorkspace, id string, doc clido
 		case id != "":
 			fmt.Fprintf(w, "No schedule %s is installed.\n", id)
 		case ws.root != "":
-			fmt.Fprintf(w, "No schedule is installed for %s. Run `niwa watch schedule install` to set one up.\n", ws.root)
+			fmt.Fprintf(w, "No schedule is installed for %s. Run `niwa watch schedule install` to set one up.\n", watch.ShowPath(ws.root))
 			// A pass run by hand still leaves an outcome record to read.
 			if p := doc.LastPass; p != nil {
 				fmt.Fprintf(w, "Last pass: %s\n", passSummary(p))

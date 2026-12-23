@@ -237,7 +237,7 @@ func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings 
 	in := make([]alertEntry, len(entries))
 	byID := make(map[string]int, len(entries))
 	for i, e := range entries {
-		in[i] = alertEntry{session: e.m.SessionID, class: readings[i].Class, callID: e.callID}
+		in[i] = alertEntry{session: e.m.SessionID, class: DecidedClass(readings[i]), callID: e.callID}
 		byID[e.m.SessionID] = i
 	}
 	due, next := planAlerts(in, w.alerts, now)

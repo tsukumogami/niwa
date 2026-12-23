@@ -123,6 +123,14 @@ type dispatchAuthority struct {
 	// reasons is the reason seam's answer for the resolved grant, one per
 	// authority (grantReasons). stampDispatchRecord writes it into the record.
 	reasons map[authority.Authority]authority.GrantReason
+	// callerAgent is true when atRoot holds the caller as an agent session
+	// for any reason but a missing terminal alone: an agent variable, a
+	// caller key, an agent ancestor, or ancestors that can't be read, which
+	// fails closed even for a person at a terminal. A caller whose only mark
+	// is a missing terminal is left out, since niwa can't tell it from a
+	// scheduled job or an app. warnUnlinkedWorker reads it, since its
+	// warning speaks to an agent session.
+	callerAgent bool
 }
 
 // purposeValue is the dispatch's purpose value, "" when it has none.
@@ -486,6 +494,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// no wider level, refused here with the rest of (2e), before anything
 	// exists. With no --level it takes the dispatcher's when that is narrower.
 	caller = caller.atRoot(workspaceRoot).attended(warn, "dispatch", workspaceRoot, dispatchUnattendedRoute)
+	auth.callerAgent = caller.RootAgent && !caller.Unattended
 	auth.cap = callerCap(grantResolver{root: workspaceRoot, policy: policy}, caller, parent, cwdInstance, cwdInInstance)
 	if auth.resolved, err = authority.CapByDispatcher(resolved, req, auth.cap); err != nil {
 		return nil, authorityRefusal{err}

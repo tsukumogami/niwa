@@ -417,6 +417,61 @@ Feature: niwa restores a deleted or damaged host mirror by itself
     And the mirror log gained only a healthy check line for "app" from "from-hook"
     And nothing mirror-related exists outside the sandbox home
 
+  # The same loss met by niwa apply, which does sync the clones. git fetches
+  # nothing while a remote-tracking ref names a commit nobody has, so apply
+  # drops that ref, names it, and fetches the rest, in the clone that used the
+  # branch and in the one that never did.
+  @critical
+  Scenario: A stale remote-tracking ref doesn't stop apply fetching the repo
+    When I run "niwa create myws"
+    Then the exit code is 0
+    When I run "niwa create myws"
+    Then the exit code is 0
+    Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
+    When I add a branch "topic" with one commit to source repo "app"
+    And I run "niwa apply --cascade" from workspace root
+    Then the exit code is 0
+    And each borrower of "app" has the remote-tracking branch "origin/topic" at the added topic commit
+    When I repack the borrowers of "app" against the mirror
+    Given the borrower of "app" in instance "myws" has a local branch "keep" with one unpushed commit on the added topic commit
+    When source repo "app" deletes the added branch and prunes its commit
+    And I delete the mirror of "app" and its store
+    And I add one commit on main to source repo "app"
+    And I run "niwa apply --cascade" from workspace root
+    Then the exit code is 0
+    And the error output contains "app: dropped the stale refs/remotes/origin/topic in"
+    And the error output does not contain "could not fetch"
+    And each borrower of "app" has fetched the commit added on main and has no remote-tracking branch "origin/topic"
+    And the unpushed commit on the branch and its own file still read in the borrower of "app" in instance "myws"
+
+  # A local branch at the lost commit itself blocks the fetch too, and isn't
+  # niwa's to touch. The command fails and says so, after the other instance
+  # was applied and fetched, and the branch and the unpushed commit stay.
+  @critical
+  Scenario: A clone a local branch keeps from being fetched fails the command
+    When I run "niwa create myws"
+    Then the exit code is 0
+    When I run "niwa create myws"
+    Then the exit code is 0
+    Given the clones of "tools/app" in instances "myws" and "myws-2" were made borrowing by niwa create from the mirror of "app"
+    When I add a branch "topic" with one commit to source repo "app"
+    And I run "niwa apply --cascade" from workspace root
+    Then the exit code is 0
+    When I repack the borrowers of "app" against the mirror
+    Given the borrower of "app" in instance "myws" has a local branch "keep" with one unpushed commit on the added topic commit
+    And the borrower of "app" in instance "myws" has a local branch "at" at the added topic commit
+    When source repo "app" deletes the added branch and prunes its commit
+    And I delete the mirror of "app" and its store
+    And I add one commit on main to source repo "app"
+    And I run "niwa apply --cascade" from workspace root
+    Then the exit code is not 0
+    And the error output contains "these clones get no updates until you fix them"
+    And the error output contains "refs/heads/at names commit"
+    And the error output contains "update-ref refs/heads/at refs/remotes/origin/main"
+    And the borrower of "app" in instance "myws-2" has fetched the commit added on main
+    And the borrower of "app" in instance "myws" has its branch "at" at the added topic commit
+    And the unpushed commit on the branch and its own file still read in the borrower of "app" in instance "myws"
+
   # The two commands that check a healthy mirror without refreshing it run
   # with the source repo moved away, so a command that reached for the remote
   # would fail or warn. The design names the scenario for its 100 ms budget;

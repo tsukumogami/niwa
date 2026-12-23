@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,6 +24,14 @@ type SyncResult struct {
 	Action  string // "pulled", "skipped", "up-to-date", "fetch-failed"
 	Reason  string // empty for pulled/up-to-date, explanation for skipped
 	Commits int    // number of new commits pulled (0 if skipped)
+	// Dropped are the stale remote-tracking refs that stopped the fetch and
+	// were deleted. Blocked, set only with "fetch-failed", are the unreadable
+	// refs left in the clone that stop every later fetch too. One that a later
+	// apply may settle by itself is named in Reason instead.
+	Dropped, Blocked []unreadableRef
+	// MoveTo is what the Blocked branches and detached HEADs can be moved to
+	// (moveTarget). Empty when there are none, or nothing was found.
+	MoveTo string
 }
 
 // InspectRepo gathers the sync-relevant state of a git repository.
@@ -105,15 +114,44 @@ func PullRepo(ctx context.Context, repoDir, branch string, r *Reporter) (int, er
 // SyncRepo fetches, inspects, and optionally pulls a repository. It returns a
 // SyncResult describing what action was taken.
 // r receives all git output; pass a non-nil *Reporter.
-func SyncRepo(ctx context.Context, repoDir, defaultBranch string, r *Reporter) (SyncResult, error) {
+//
+// When the fetch fails it drops the remote-tracking refs that gone, with the
+// remote, proves stale, and fetches once more (clearStaleRefs). Every result
+// after that carries the refs it dropped. A nil gone drops none.
+func SyncRepo(ctx context.Context, repoDir, defaultBranch string, gone goneFromMirror, r *Reporter) (SyncResult, error) {
 	if defaultBranch == "" {
 		defaultBranch = "main"
 	}
 
-	if err := FetchRepo(ctx, repoDir, r); err != nil {
-		return SyncResult{Action: "fetch-failed", Reason: err.Error()}, nil
+	err := FetchRepo(ctx, repoDir, r)
+	if err == nil {
+		return syncFetched(ctx, repoDir, defaultBranch, r)
 	}
+	dropped, left, cleared := clearStaleRefs(ctx, repoDir, gone)
+	if cleared {
+		if err = FetchRepo(ctx, repoDir, r); err == nil {
+			res, serr := syncFetched(ctx, repoDir, defaultBranch, r)
+			res.Dropped = dropped
+			return res, serr
+		}
+	}
+	res := SyncResult{Action: "fetch-failed", Reason: err.Error(), Dropped: dropped}
+	for _, ref := range left {
+		if ref.Retry {
+			res.Reason += "; " + undecidedRefNote(ref)
+		} else {
+			res.Blocked = append(res.Blocked, ref)
+		}
+	}
+	if slices.ContainsFunc(res.Blocked, unreadableRef.moved) {
+		res.MoveTo = moveTarget(ctx, repoDir, defaultBranch)
+	}
+	return res, nil
+}
 
+// syncFetched is the rest of a sync once the fetch is done: inspect the clone
+// and pull when it's clean and behind on its default branch.
+func syncFetched(ctx context.Context, repoDir, defaultBranch string, r *Reporter) (SyncResult, error) {
 	status, err := InspectRepo(repoDir, defaultBranch)
 	if err != nil {
 		return SyncResult{}, err

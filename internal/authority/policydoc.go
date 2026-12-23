@@ -19,6 +19,7 @@ type RoleView struct {
 	OutsideCeiling []Authority // those outside the effective grant ceiling
 	Commands       [][]string  // the command entries load kept
 	Writes         []string    // the writes entries load kept
+	GlobWrites     []string    // the glob_writes entries load kept
 }
 
 // PolicyReport is what `niwa authority policy` prints: each layer's declared
@@ -58,6 +59,7 @@ func BuildPolicyReport(p Policy, warnings []string) PolicyReport {
 			}
 			v.Commands = r.Commands
 			v.Writes = r.Writes
+			v.GlobWrites = r.GlobWrites
 		}
 		for _, a := range v.Authorities {
 			if !in[a] {
@@ -95,6 +97,7 @@ type policyRoleDoc struct {
 	OutsideCeiling []string   `json:"outside_ceiling"`
 	Commands       [][]string `json:"commands"`
 	Writes         []string   `json:"writes,omitempty"`
+	GlobWrites     []string   `json:"glob_writes,omitempty"`
 }
 
 // policyRoleDiagDoc is one role diagnostic in the policy document. rule is
@@ -203,6 +206,7 @@ func (r PolicyReport) MarshalJSON() ([]byte, error) {
 			OutsideCeiling: names(role.OutsideCeiling),
 			Commands:       cmds,
 			Writes:         append([]string(nil), role.Writes...),
+			GlobWrites:     append([]string(nil), role.GlobWrites...),
 		})
 	}
 	for _, d := range r.Policy.RoleDiagnostics {
@@ -279,6 +283,9 @@ func (r PolicyReport) Text() string {
 			}
 			if len(role.Writes) > 0 {
 				list += "; writes: " + strings.Join(role.Writes, ", ")
+			}
+			if len(role.GlobWrites) > 0 {
+				list += "; glob_writes: " + strings.Join(role.GlobWrites, ", ")
 			}
 			fmt.Fprintf(&b, "  %s: %s\n", name, list)
 		}

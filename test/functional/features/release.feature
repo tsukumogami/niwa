@@ -409,12 +409,15 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     Then the exit code is 0
     And the output contains "tools/myapp branch feature at"
     And the output contains the noted commit
-    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+    # The fake forge isn't GitHub's own API, so the list names it.
+    And the output contains "https://github.com/acme/myapp/pull/7 via http://"
+    And the output contains "  checked  applies"
 
     When branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
     And I run "niwa release list {instance}" on the worker
     Then the exit code is 0
-    And the output contains "https://github.com/acme/myapp/pull/7  checked  doesn't apply"
+    And the output contains "https://github.com/acme/myapp/pull/7 via http://"
+    And the output contains "  checked  doesn't apply"
     When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "branch feature"
@@ -427,7 +430,8 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the fake forge saw a read of pull request 13 and 2 compare calls
     When I run "niwa release list {instance}" on the worker
     Then the exit code is 0
-    And the output contains "https://github.com/acme/myapp/pull/13  checked  applies"
+    And the output contains "https://github.com/acme/myapp/pull/13 via http://"
+    And the output contains "  checked  applies"
     And the output does not contain "pull/7"
 
     # Withdrawing the release that applies puts the branch back under the
@@ -449,7 +453,8 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When branch "feature" of repo "tools/myapp" in the dispatch instance is deleted, with "main" checked out
     And I run "niwa release list {instance}" on the worker
     Then the exit code is 0
-    And the output contains "https://github.com/acme/myapp/pull/13  checked  doesn't apply"
+    And the output contains "https://github.com/acme/myapp/pull/13 via http://"
+    And the output contains "  checked  doesn't apply"
     When I run "niwa release withdraw {instance} --repo tools/myapp --branch feature" on the worker
     Then the exit code is 0
     When I run "niwa release withdraw {instance} --repo tools/myapp --branch feature" on the worker
@@ -516,10 +521,12 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     # list reads only, so it runs from inside the instance too.
     When I run "niwa release list {instance}" in the worker's instance
     Then the exit code is 0
-    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+    And the output contains "https://github.com/acme/myapp/pull/7 via http://"
+    And the output contains "  checked  applies"
     When I run "niwa release list {instance}" on the worker
     Then the exit code is 0
-    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+    And the output contains "https://github.com/acme/myapp/pull/7 via http://"
+    And the output contains "  checked  applies"
     And the fake forge saw no request
 
   # A squash-merged commit can be left on a worktree's detached HEAD alone,
@@ -575,7 +582,8 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I run "niwa release list {instance}" on the worker
     Then the exit code is 0
     And the output contains "tools/myapp detached myapp-wt at"
-    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+    And the output contains "https://github.com/acme/myapp/pull/7 via http://"
+    And the output contains "  checked  applies"
     When I run "niwa release list {instance} --json" on the worker
     Then the exit code is 0
     And the output is one "niwa.release.list/v1" document whose "releases.0.kind" is "detached"

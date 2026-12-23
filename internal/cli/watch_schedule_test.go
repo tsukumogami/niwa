@@ -632,6 +632,8 @@ func TestScheduleInstall_Refusals(t *testing.T) {
 			e.environ = append(e.environ, "HTTPS_PROXY=http://me:hunter2pass@proxy.example:3128")
 			scheduleAllowEndpoints = true
 		}, "must not carry a user or password"},
+		{"invisible character in PATH", func(e *schedTestEnv) { e.environ[0] += ":/opt/a\u202eb" },
+			"PATH entry 3 (/opt/a<U+202E>b) holds a format or separator character (U+202E); rename the directory or take the entry off PATH, then install again"},
 		{"cron interval", func(e *schedTestEnv) { scheduleEvery = 7 * time.Minute }, "6m"},
 		{"too short", func(e *schedTestEnv) { e.fake.systemd = true; scheduleEvery = time.Minute }, "2m"},
 	}

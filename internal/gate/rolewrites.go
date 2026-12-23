@@ -354,6 +354,151 @@ func absIn(p string, env PathEnv) string {
 	return filepath.Clean(p)
 }
 
+// globLiftRoot returns the instance-relative directory a role's glob_writes
+// entry must name, at or above it, for w, a write through a glob past the
+// expansion bounds, to be lifted, a worktree's directory mapped to its
+// repository's checkout (mapWorktree). It returns "" when no entry can lift
+// it: w isn't a removal (rm, rmdir or unlink) or names its files through a
+// directory parallel gives; the directory its first glob character is in
+// can't mean one place below the instance root (placeOf), is the instance
+// root or a component named ~, is covered by an anchor or above one, is
+// protected by its pattern or names a protected component; the pattern
+// could name a protected path below it (globMayProtect); or the part of the
+// tree the expansion read before going over holds a protected name or a
+// link to a protected path. Nor is a pattern liftShape refuses: past the
+// directory it starts in, only whole ** components may come before the last
+// name, so nothing the removal goes through on the way can be a link the
+// gate didn't read. What it didn't read the gate never sees: that is what an
+// entry vouches for, and it vouches only for real directories below that
+// directory.
+func globLiftRoot(w shellops.WriteTarget, env PathEnv) string {
+	if !w.Removes || w.Name != "" || w.NameIn != "" || HasDotDot(w.Path) {
+		return ""
+	}
+	shaped, starBefore := liftShape(w.Path)
+	if !shaped {
+		return ""
+	}
+	root := globBase(w.Path)
+	pl, ok := placeOf(root, env)
+	if !ok || pl.rel[0] == "~" {
+		return ""
+	}
+	a := newAnchors(env)
+	for _, q := range []string{pl.at, pl.real} {
+		if a.covers(q) || a.holdsBelow(q) || patternProtected(splitFold(q)) || neverLift(splitFold(q)) {
+			return ""
+		}
+	}
+	rel, ok := mapWorktree(pl.rel, env)
+	if !ok {
+		return ""
+	}
+	for _, c := range rel {
+		if holdsName(c) {
+			return ""
+		}
+	}
+	pattern := w.Path
+	if !filepath.IsAbs(pattern) {
+		pattern = joinRaw(env.Cwd, pattern)
+	}
+	pattern = filepath.Clean(pattern)
+	if globMayProtect(splitFold(pattern)) || !readPartClean(pattern, starBefore, env) {
+		return ""
+	}
+	return strings.Join(rel, "/")
+}
+
+// liftShape reports whether the glob pattern p, as written, has a shape a
+// glob_writes entry may lift: the literal directory it starts in and one
+// last name, glob or literal, or a ** that is the pattern's first component
+// and then one last name (**/cache from the directory the entry names),
+// with no trailing / or /. (which make rm follow a link at the last name).
+// A ** before the last name anywhere else isn't lifted: bash's globstar
+// adds a linked directory to what it matches, without going into it, and
+// then opens every match to find the last name, which follows the link.
+// bash leaves linked directories out only where every directory component
+// is **, and the line is read as either shell may run it. Only an exact **
+// counts: zsh's *** follows links, and a ** inside a longer word is a * (or,
+// under zsh's GLOB_STAR_SHORT, a ** that may be a ***). A * or a literal
+// name before the last name may stand for a link, and so may a second **,
+// which is a * where bash's globstar is off. A ** as the last name matches
+// a link without opening it, and rm removes the link by its name (POSIX rm
+// removes a link, never what it leads to). No glob qualifier or extended
+// glob, whose ( ) may choose by what a link leads to, is lifted. before
+// reports a ** before the last name.
+func liftShape(p string) (ok, before bool) {
+	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.") || strings.ContainsAny(p, "()") {
+		return false, false
+	}
+	cs := strings.Split(p, "/")
+	first := -1
+	for i, c := range cs {
+		if hasGlob(c) {
+			first = i
+			break
+		}
+	}
+	last := len(cs) - 1
+	if first < 0 {
+		return false, false
+	}
+	for _, c := range cs[first:last] {
+		if c != "**" || before || first != 0 {
+			return false, false
+		}
+		before = true
+	}
+	if l := cs[last]; l == "" || l == "." || l == ".." || l != "**" && strings.Contains(l, "**") {
+		return false, false
+	}
+	return true, before
+}
+
+// readPartClean expands pattern again, keeping what it reads, and reports
+// whether no entry read is a protected name (holdsName) or a symbolic link
+// to a path ProtectedWrite protects. A link elsewhere, such as an npm .bin
+// entry, is no hit: rm takes a link off by its name. With a ** before the
+// last name (starBefore), which is a * where bash's globstar is off and the
+// gate can't tell whether it is, a link directly in the directory the
+// pattern starts in is gone through, so each must lead to a directory below
+// that one.
+func readPartClean(pattern string, starBefore bool, env PathEnv) bool {
+	g := newGlobReader()
+	expandGlobWith(pattern, g)
+	root := filepath.Clean(globBase(pattern))
+	for d, r := range g.read {
+		atRoot := starBefore && filepath.Clean(d) == root
+		for _, e := range r.list {
+			if holdsName(e.Name()) {
+				return false
+			}
+			if e.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if ProtectedWrite(joinRaw(d, e.Name()), env) || atRoot && !leadsBelow(joinRaw(d, e.Name()), root) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// leadsBelow reports whether the link at p resolves to a path below the
+// directory root, as the file system has them now.
+func leadsBelow(p, root string) bool {
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false
+	}
+	top, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(real, top+string(filepath.Separator))
+}
+
 // neverLift reports whether the folded path cs names a component no role
 // lifts a write through.
 func neverLift(cs []string) bool {
@@ -547,6 +692,39 @@ func gateWriteDecide(it *item, op *shellops.Operation, r liftReasons) func(Bindi
 			return sevDeny, RuleGateWrite, liftedByReason(r.what, e)
 		}
 		return sevDeny, RuleGateWrite, r.liftable
+	}
+}
+
+// globWriteFor returns the first of entries that names the directory root,
+// an instance-relative path, or one above it.
+func globWriteFor(root string, entries []authority.RoleWrite) (authority.RoleWrite, bool) {
+	rel := strings.Split(root, "/")
+	for _, e := range entries {
+		if authority.MatchGlobWrite(e.Pattern, rel) {
+			return e, true
+		}
+	}
+	return authority.RoleWrite{}, false
+}
+
+// globWriteDecide decides a removal through a glob past the expansion
+// bounds that a glob_writes entry could lift (Operation.GlobRoot): a session
+// not judged record-unusable holding a role whose entry names the directory
+// the glob starts in, or one above it, gets it through, named by the role
+// and entry; any other is denied with a reason naming the declared entry
+// that would lift it, or the key that could. A writes entry never lifts it.
+func globWriteDecide(it *item, op *shellops.Operation) func(Binding, session, bool) (severity, string, string) {
+	return func(b Binding, s session, _ bool) (severity, string, string) {
+		if s != sessUnusable {
+			if e, ok := globWriteFor(op.GlobRoot, b.RoleGlobWrites); ok {
+				it.grant = true
+				return sevNone, RuleRolePrefix + e.Role, "role " + e.Role + " glob_writes entry " + e.Pattern + " (" + e.Source + ")"
+			}
+		}
+		if e, ok := globWriteFor(op.GlobRoot, b.DeclaredGlobWrites); ok {
+			return sevDeny, RuleGateWrite, reasonGlobOverRemoval + "; role " + e.Role + "'s glob_writes entry \"" + e.Pattern + "\" lifts it for a session holding role " + e.Role
+		}
+		return sevDeny, RuleGateWrite, reasonGlobOverLiftable
 	}
 }
 

@@ -31,6 +31,75 @@ func registerMirrorLostSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^every other ref of each borrower of "([^"]*)" reads to the root$`, everyOtherRefReadsToTheRoot)
 	ctx.Step(`^the unpushed commit on the branch and its own file still read in the borrower of "([^"]*)" in instance "([^"]*)"$`, theUnpushedBranchCommitStillReads)
 	ctx.Step(`^the mirror log gained only a healthy check line for "([^"]*)" from "([^"]*)"$`, theMirrorLogGainedOnlyAHealthyCheck)
+	ctx.Step(`^each borrower of "([^"]*)" has fetched the commit added on main and has no remote-tracking branch "([^"]*)"$`, eachBorrowerFetchedPastTheStaleRef)
+	ctx.Step(`^the borrower of "([^"]*)" in instance "([^"]*)" has fetched the commit added on main$`, theBorrowerFetchedMain)
+	ctx.Step(`^the borrower of "([^"]*)" in instance "([^"]*)" has its branch "([^"]*)" at the added topic commit$`, theBorrowerHasItsBranchAtTheTopic)
+}
+
+func requireFetchedMain(m *mirrorScenario, clone string) error {
+	got, err := revParse(clone, "refs/remotes/origin/main")
+	if err != nil {
+		return err
+	}
+	if m.added.tip == "" || got != m.added.tip {
+		return fmt.Errorf("origin/main in %s = %s, want the commit added on main %q", clone, got, m.added.tip)
+	}
+	return nil
+}
+
+func eachBorrowerFetchedPastTheStaleRef(ctx context.Context, repoID, tracking string) error {
+	_, m, err := mirrorState(ctx)
+	if err != nil {
+		return err
+	}
+	clones, err := borrowersOf(m, repoID)
+	if err != nil {
+		return err
+	}
+	for _, clone := range clones {
+		if err := requireFetchedMain(m, clone); err != nil {
+			return err
+		}
+		out, err := fixtureGitWorkTree(clone, "for-each-ref", "--format=%(refname)", "refs/remotes/"+tracking)
+		if err != nil {
+			return fmt.Errorf("git for-each-ref in %s: %w\n%s", clone, err, out)
+		}
+		if strings.TrimSpace(string(out)) != "" {
+			return fmt.Errorf("%s still has %s", clone, tracking)
+		}
+	}
+	return nil
+}
+
+func theBorrowerFetchedMain(ctx context.Context, repoID, inst string) error {
+	s, m, err := mirrorState(ctx)
+	if err != nil {
+		return err
+	}
+	clone, err := borrowerIn(s, m, repoID, inst)
+	if err != nil {
+		return err
+	}
+	return requireFetchedMain(m, clone)
+}
+
+func theBorrowerHasItsBranchAtTheTopic(ctx context.Context, repoID, inst, branch string) error {
+	s, m, err := mirrorState(ctx)
+	if err != nil {
+		return err
+	}
+	clone, err := borrowerIn(s, m, repoID, inst)
+	if err != nil {
+		return err
+	}
+	got, err := revParse(clone, "refs/heads/"+branch)
+	if err != nil {
+		return err
+	}
+	if got != m.added.topic {
+		return fmt.Errorf("%s in %s = %s, want the added topic commit %s", branch, clone, got, m.added.topic)
+	}
+	return nil
 }
 
 // lostOwnFile is the file the unpushed commit on the borrower's branch adds.

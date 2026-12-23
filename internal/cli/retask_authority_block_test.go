@@ -27,6 +27,13 @@ func claudeWake(t *testing.T, root, inst string) string {
 // claudeWakeTask is claudeWake with the task given.
 func claudeWakeTask(t *testing.T, root, inst, task string) string {
 	t.Helper()
+	return claudeWakeWith(t, root, inst, "", task)
+}
+
+// claudeWakeWith is claudeWakeTask for a worker whose transcript is the file
+// at transcript ("" for one the wake doesn't know).
+func claudeWakeWith(t *testing.T, root, inst, transcript, task string) string {
+	t.Helper()
 	prevLook, prevWake := lookAgentBinary, retaskWakeFunc
 	t.Cleanup(func() { lookAgentBinary, retaskWakeFunc = prevLook, prevWake })
 	lookAgentBinary = func(string) (string, error) { return "/usr/bin/claude", nil }
@@ -41,7 +48,7 @@ func claudeWakeTask(t *testing.T, root, inst, task string) string {
 			view.Record = &rec
 		}
 	}
-	if err := (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(context.Background(), workerSnapshot{View: view}, task, nil); err != nil {
+	if err := (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(context.Background(), workerSnapshot{View: view, Transcript: transcript}, task, nil); err != nil {
 		t.Fatalf("the wake failed: %v", err)
 	}
 	if len(argv) == 0 {

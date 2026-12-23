@@ -29,9 +29,13 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
   # Destroy by session id, merged branch: the whole worktree goes.
   #
   # The worktree's branch carries no commits of its own, so its tip is in
-  # the clone's refs/remotes/origin/<default> and destroy deletes it. The
-  # workspace records main as its default branch: that recorded default is
-  # the only one destroy reads origin's ref for.
+  # the default branch as the repository's URL has it, which destroy reads
+  # live, and destroy deletes it. The workspace records main as its default
+  # branch: that recorded default is the branch destroy reads. The URL is a
+  # local bare repository reached by file URL, which the removal path's git
+  # calls refuse outside the test build, so the scenario admits it with
+  # NIWA_TEST_REMOVAL_FILE_REMOTES; without it the read fails and the branch
+  # is kept.
   # The destroyed line is the enriched, session-resolved one -- it names the
   # worktree id, its repo and its path, because a caller who asked by session
   # needs to be told which worktrees of which instance went.
@@ -62,7 +66,8 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
-    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     When I run "niwa dispatch teardown-task --detach" from the workspace root
     Then the exit code is 0
     And a dispatch instance was created with a well-formed instance file
@@ -120,7 +125,10 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
-    Given a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    # The default is read, so the branch is kept for its commit, not for a
+    # read that failed.
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     When I run "niwa dispatch unmerged-task --detach" from the workspace root
     Then the exit code is 0
     And a dispatch-origin mapping exists for session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -175,7 +183,8 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
-    Given a fake claude for dispatch with session "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     When I run "niwa dispatch handle-task --detach" from the workspace root
     Then the exit code is 0
     And a dispatch-origin mapping exists for session "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
