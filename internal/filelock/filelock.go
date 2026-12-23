@@ -39,6 +39,14 @@ func (e *HeldError) Unwrap() error { return ErrLockHeld }
 // nothing is substituted for the lock.
 var ErrLockUnsupported = errors.New("file locking is not supported on this platform")
 
+// Unsupported is TryFileLock on a platform without flock: there is no lock to
+// take, so it reports ErrLockUnsupported and the caller decides, rather than
+// proceeding as if it held the lock. It is compiled on every platform, so a
+// test on one that has flock can put it in TryFileLock's place.
+func Unsupported(string, string) (func(), error) {
+	return nil, ErrLockUnsupported
+}
+
 // CanonicalPath returns p made absolute, cleaned, with every symlink along it
 // resolved and in the letter case the file system stores, where the file
 // system finds a name in any case. So every spelling of one directory has one
