@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A Go program that builds on niwa's sessions can't import niwa's code, because
   every package is internal. It runs the binary and parses output, which can't
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-niwa-session-export.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
