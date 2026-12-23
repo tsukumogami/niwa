@@ -37,7 +37,8 @@ on:
       - '.github/actions/ci-download/**'
   # The release dispatches this workflow on the release commit when a
   # required Test check is missing there (a push that changed no path in
-  # push's own, shorter list ran nothing), so every job below runs on a dispatch, macOS included.
+  # push's own, shorter list ran nothing), so every job below runs on a
+  # dispatch, macOS included.
   workflow_dispatch:
     inputs:
       # A run by hand with this on makes the first attempt of every covered

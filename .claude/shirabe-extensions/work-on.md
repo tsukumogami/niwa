@@ -88,15 +88,19 @@ one of the three starts the workflow. Its pull request filter starts on every fi
 it names with `!`; the lines after those put some back, every `.go` file among them.
 `internal/verificationmap` fails when a file it leaves out could select a check left to the job.
 
-They still run here, as well as there, when:
+They run here too when:
 
 - the change touches a path that shirabe's `review-level-rules.tsv` puts in its ci or security
-  class: `.claude/**`, `Makefile`, `.github/**`, or a name such as `*secret*`, `*token*`,
-  `*credential*` or `release*`. `.github/**` also stops the run for a person first;
-- the change touches the top-level `scripts/`, which stops for a person too;
+  class: `.claude/**`, `Makefile`, or a name such as `*secret*`, `*token*`, `*credential*` or
+  `release*`;
 - the run has `--verification=local`, or is a plan step on a shared branch
   (tsukumogami/shirabe#2097);
-- the pull request still shows no checks ten minutes after the run first looked.
+- the pull request still shows no checks ten minutes after the run first looked, so nothing ran
+  there.
+
+A change that touches `.github/**`, `install.sh`, `scripts/**`, `.goreleaser.yaml` or `test/live/**`
+stops for a person, and the run starts nothing here. That person runs whichever of the three the
+rest of the change selects.
 
 A run reads the map at its merge base, so a branch gets a new placement only after it merges main.
 The workflow starts only for a pull request into main: for any other base, run with
@@ -106,7 +110,8 @@ it either, until the next push.
 When one of the three runs here and times out, the run may settle it on the hosted job at the same
 commit instead of ending: submit `verification_status: hosted_of_record`, with a public reason in
 `detail`. `rerun`, also with a reason, starts the suite again here (at most two per commit and merge
-base).
+base). When the workflow won't start for the pull request, as when its base isn't main, submit
+`rerun`: the hosted route would wait two hours for a job that isn't there, then fail.
 
 The route stays closed when a check is recorded as failed, when one with no `hosted` entry timed
 out, when the change touches `.github/` or the JSON file, or when the run's total time ran out
@@ -127,9 +132,10 @@ the others for every pull request that leaves one of the three to the hosted job
    clears nothing. A failure in the rest that only macOS shows is caught only by rule 2.
 2. **Wait for the macOS jobs to pass at the same commit before the merge, reading them by name**:
    `Test (macOS unit, ...)` and `Test (macOS functional, ... of 4)`. They start when the pull
-   request leaves draft, and they aren't required checks. The Linux job doesn't run the macOS-only unit tests, and skips the
-   unit tests that need `lsof`, a case-insensitive disk or a second spelling of a path. It also
-   skips four scenarios that need `hdiutil`: "a reap moves a named file into a kept set on another
+   request leaves draft. They aren't required checks, and neither is `Test (ubuntu-latest)`, so read
+   that one by name too. The Linux job doesn't run the macOS-only unit tests, and skips the unit
+   tests that need `lsof`, a case-insensitive disk or a second spelling of a path. It also skips
+   four scenarios that need `hdiutil`: "a reap moves a named file into a kept set on another
    volume", "a kept set on a volume attached read-only keeps the unit with nothing moved", "a move
    that would leave the kept set's volume under the free-disk floor keeps the unit with nothing
    moved" and "niwa reap keeps a clean unit whose listed session's job directory is on another
@@ -142,12 +148,13 @@ the others for every pull request that leaves one of the three to the hosted job
    or later: it fails unless all four ran and passed with no subtest skipped, and says so when koto
    is missing or too old.
 4. **Say in the pull request where the two Codex tests ran, or that they ran nowhere**, when the
-   change touches what niwa does with Codex; no other change could make them fail. The runners have
-   no Codex, so the unit test `TestListAgentMCPServers_RealCodexWritesNoConfig` and the
-   `@codex-posture` scenario "a dispatched Codex worker keeps its granted posture across a resume"
-   skip there. They run only when `go-test-race` and `functional` run here, on a machine with Codex,
-   so a change left to the hosted job runs them nowhere unless someone runs them by hand. Either can
-   skip here too, so only a log that shows it passed counts.
+   change touches what niwa does with Codex, or the init, create, dispatch or resume code the second
+   one goes through. The runners have no Codex, so the unit test
+   `TestListAgentMCPServers_RealCodexWritesNoConfig` and the `@codex-posture` scenario "a dispatched
+   Codex worker keeps its granted posture across a resume" skip there. On a machine with Codex,
+   `go-test-race` and `docs-cli-scan` run the first and `functional` the second. So a change left to
+   the hosted job runs them nowhere unless someone runs them by hand. Either can skip here too, so
+   only a log that shows it passed counts.
 
 The other differences: the hosted `go test` has `-timeout 20m`, not 30, and leaves out `-count=1`,
 so Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. It

@@ -484,7 +484,7 @@ func TestFilterCheckCatchesDrift(t *testing.T) {
 	}{
 		{"the filter leaves out documents", leftOut("docs/**"), "docs/** selects docs-cli-scan"},
 		{"the filter leaves out part of an entry's paths", leftOut("internal/cli/testdata/**"), "internal/** selects go-test-race"},
-		{"the filter leaves out every markdown file", leftOut("**.md"), "alone has to start the workflow"},
+		{"an exclusion starts with a wildcard, so it might match any path", leftOut("**.md"), "alone has to start the workflow"},
 		{"the filter leaves out a path no entry names", leftOut("README.md"), "README.md, which no entry of the map names"},
 		{"the filter leaves out the map", leftOut(".claude/**"), mapPath + " alone has to start the workflow"},
 		{"the filter leaves out its own file", replace(goFiles+"      - '.github/workflows/test.yml'\n", goFiles), testsYML + " alone has to start the workflow"},
