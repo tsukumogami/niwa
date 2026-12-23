@@ -193,7 +193,7 @@ a session record niwa can't read may name it; repair the file, or remove it from
 
 | Command | What it does with such an instance |
 |---------|------------------------------------|
-| `niwa reap` | Keeps it, with a `could not check` line once it is old enough to be taken. `--verdict-only` answers `could-not-check`. |
+| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and nothing for any other. `--verdict-only` answers `could-not-check` for all of them. |
 | `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. So does a target no readable record names: the damaged one may name it. |
 | `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
 | `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |

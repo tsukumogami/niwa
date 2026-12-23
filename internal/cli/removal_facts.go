@@ -23,9 +23,10 @@ import (
 // skipped: niwa records no facts for a review session. A session store that
 // can't be read gives no sessions, as a unit with no mapping has none, and a
 // damaged record gives none either: what keeps the instance then is not this
-// but its callers, which ask unownedWhy when they read the liveness. The
-// bool is false when ctx ended before every session was read; the caller then
-// leaves the unit unjudged rather than judge it on part of its facts.
+// but unownedWhy, asked by the preflight, the liveness re-read or the
+// backstop's check under the lock. The bool is false when ctx ended before
+// every session was read; the caller then leaves the unit unjudged rather than
+// judge it on part of its facts.
 //
 // jobsDir is Claude Code's jobs root, which tells a deleted Claude session
 // (sessionDeleted), and now is the clock the activity is read at, the same
