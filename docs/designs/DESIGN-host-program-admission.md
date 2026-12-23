@@ -996,8 +996,8 @@ no app's admission matches. The notice before the end and the refusal after it
 both name the two steps: admit the script, then change the job's line to
 `niwa program start <name>`. The release that brings scripts and the one that
 ends the entry both say so in their notes. On macOS, where scripts can't be
-admitted, they say that such a job has to run from a terminal or call niwa from
-an admitted app.
+admitted, the notice, the refusal and the notes never say to admit one. They say
+that such a job has to run from a terminal, or call niwa from an admitted app.
 
 ### Data Flow
 
@@ -1069,7 +1069,8 @@ Deliverables:
 - the test that fails if a program can be admitted and the gate leaves its
   admission unprotected: it admits one each way niwa offers, then asks the gate
   about a session's write to the admissions file, the log and the program's
-  file. For an app whose contents are checked, it asks for the recognition to
+  file. For the admissions file it asks three times: by its full path, by a
+  relative path from its own folder, and by a pattern that matches it. For an app whose contents are checked, it asks for the recognition to
   end after a change instead
 - the refusal of a script, with what to do meanwhile
 - the admissions file's path on the documented list of places to deny agents,
@@ -1131,6 +1132,12 @@ go. It ships in the same release as phase 5.
 
 Deliverables:
 - the notice, and the release from which the `dispatch` entry has no effect
+- a test of the notice and the refusal on Linux and on macOS, each naming only
+  what works there
+- a test that fails when `niwa program start` exists and the constant for that
+  release isn't set, or isn't the second minor release after the one that
+  brings it. The number is known only when the scripts release has its own, so
+  the entry can neither end early nor stay for good
 - the guide's part on scripts, which tells a script's author what differs
   under niwa: `$0` isn't the script's own path, a lock on it no longer stops a
   second run, files found through `NIWA_SCRIPT` aren't checked, and PATH holds
