@@ -79,8 +79,8 @@ func (u UnitVerdict) VerdictLabel() string {
 	return u.Verdict.Kind.String()
 }
 
-// verdictsDoc is the niwa.verdicts/v1 document.
-type verdictsDoc struct {
+// VerdictsDoc is the niwa.verdicts/v1 document.
+type VerdictsDoc struct {
 	Schema string `json:"schema"`
 	// Judgment names the families of checks the document's units were judged
 	// with. A reader that needs every one of them checks the list; one that
@@ -164,12 +164,25 @@ type verdictPathJSON struct {
 	Notice string `json:"notice"`
 }
 
-// PrintVerdictsJSON prints the units as a niwa.verdicts/v1 document, with
+// PrintVerdictsJSON prints the units as a niwa.verdicts/v1 document.
+func PrintVerdictsJSON(w io.Writer, vs []UnitVerdict) error {
+	return EncodeVerdicts(w, VerdictsDocument(vs))
+}
+
+// EncodeVerdicts writes doc as niwa reap --verdict-only --json prints it.
+func EncodeVerdicts(w io.Writer, doc VerdictsDoc) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	return enc.Encode(doc)
+}
+
+// VerdictsDocument is the units as a niwa.verdicts/v1 document, with
 // the fields, collapsed paths and scrubbing the text form has. A unit the
 // pass didn't reach carries verdict "keep", since nothing removes it, and
 // reached false.
-func PrintVerdictsJSON(w io.Writer, vs []UnitVerdict) error {
-	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Judgment: append([]string(nil), verdictJudgment...), Units: []verdictUnitJSON{}}
+func VerdictsDocument(vs []UnitVerdict) VerdictsDoc {
+	doc := VerdictsDoc{Schema: clidoc.KindVerdicts, Judgment: append([]string(nil), verdictJudgment...), Units: []verdictUnitJSON{}}
 	for _, u := range vs {
 		out := verdictUnitJSON{
 			Instance: removal.ScrubEvidence(u.Name, VerdictNameMax),
@@ -241,10 +254,7 @@ func PrintVerdictsJSON(w io.Writer, vs []UnitVerdict) error {
 		}
 		doc.Units = append(doc.Units, out)
 	}
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	return enc.Encode(doc)
+	return doc
 }
 
 // pathNode is one directory or file in the tree CollapsePaths builds from a

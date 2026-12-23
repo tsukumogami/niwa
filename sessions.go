@@ -134,6 +134,9 @@ func ListSessions(ctx context.Context, opts SessionsOptions) (*SessionList, erro
 //
 // It writes the document as the command does, not the exported fields:
 // changing a field doesn't change it. It holds members no field has.
+//
+// Several goroutines may call it at once on one SessionList, and read its
+// fields meanwhile.
 func (l *SessionList) WriteJSON(w io.Writer) error {
 	return sessionlist.Encode(w, l.doc)
 }

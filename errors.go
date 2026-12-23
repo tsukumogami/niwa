@@ -14,8 +14,12 @@ type Error struct {
 	// global-config-invalid. It is failed for an error the command has no
 	// value for.
 	//
-	// The library gives one reason no command prints: not-instance-root, for
-	// a path that isn't the absolute path of an instance's root.
+	// Four reasons are the library's own, and no command prints them:
+	//   - not-instance-root: the path isn't the absolute path of an
+	//     instance's root
+	//   - holder-name-invalid: LockInstance doesn't take the holder's name
+	//   - lock-other-instance: VerdictOptions.Lock is another instance's lock
+	//   - lock-released: VerdictOptions.Lock has been released
 	Reason string
 	// Err says what went wrong, with credentials and terminal escapes
 	// removed. It is the context's error when the context ended the call.
