@@ -84,8 +84,8 @@ job at the same commit instead of ending: submit `verification_status: hosted_of
 public reason in `detail`. They're `local_only` too, because a change can select each one without
 starting that workflow (a README, most of `docs/`). So they start here unless the run has
 `--verification=hosted-ci` or its plan step can't decide. When the workflow won't start for a
-change, submit `rerun` instead: the hosted route would wait up to two hours and then end the run
-blocked.
+change, submit `rerun` instead, also with a reason in `detail` (at most two per commit and merge
+base): the hosted route would wait up to two hours and then end the run blocked.
 
 The route stays closed when a check is recorded as failed, when one with no `hosted` entry timed
 out, when the change touches `.github/` or the JSON file, or when the run's total time ran out
@@ -94,11 +94,15 @@ start it again when the machine is less busy.
 
 People follow these rules; nothing enforces them. Whoever settles a timeout there:
 
-1. **Searches the timed-out check's log for `FAIL` first.** A match is a failure, not a timeout, so
-   don't settle it: a check stopped at its limit is recorded as timed out even when a test in it had
-   failed. No match clears only the packages the log lists. `go test` holds a package's output until
-   the package finishes, so the rest wasn't seen here (all of `docs-cli-scan`, which is one
-   package), and a failure in it that only macOS shows is caught only by rule 2.
+1. **Searches the timed-out check's log for a failure first**, since a check stopped at its limit is
+   recorded as timed out even when a test in it had failed:
+   `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: )' <log>`
+   A match is a failure, so don't settle it. The last pattern is the error godog prints under a
+   failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
+   passing `functional` logs contain it in step text. No match clears only what the log shows: the
+   scenarios `functional` finished, and for the other two the packages listed, as `go test` without
+   `-v` holds a package's output until it finishes. `docs-cli-scan` is one package, so its log
+   clears nothing. A failure in the rest that only macOS shows is caught only by rule 2.
 2. **Waits for the macOS jobs to pass at the same commit before the merge**: `Test (macOS unit,
    ...)` and `Test (macOS functional, ... of 4)`. They start when the pull request leaves draft, and
    they aren't required checks. The Linux job doesn't run the macOS-only unit tests, and skips the
@@ -117,7 +121,7 @@ People follow these rules; nothing enforces them. Whoever settles a timeout ther
 4. **Says in the pull request where the two Codex tests ran, or that they ran nowhere.** The runners
    have no Codex, so the unit test `TestListAgentMCPServers_RealCodexWritesNoConfig` and the
    `@codex-posture` scenario "a dispatched Codex worker keeps its granted posture across a resume"
-   skip there. Either can skip here too, so only a log that shows it ran counts.
+   skip there. Either can skip here too, so only a log that shows it passed counts.
 
 The other differences: the hosted `go test` has `-timeout 20m`, not 30, and leaves out `-count=1`,
 so Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. It
