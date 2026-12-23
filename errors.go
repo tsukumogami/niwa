@@ -13,6 +13,9 @@ type Error struct {
 	// for the same refusal, such as workspace-unknown or
 	// global-config-invalid. It is failed for an error the command has no
 	// value for.
+	//
+	// The library gives one reason no command prints: not-instance-root, for
+	// a path that isn't the absolute path of an instance's root.
 	Reason string
 	// Err says what went wrong, with credentials and terminal escapes
 	// removed. It is the context's error when the context ended the call.

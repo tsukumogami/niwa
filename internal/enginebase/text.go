@@ -2,6 +2,7 @@ package enginebase
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/scrub"
@@ -18,10 +19,22 @@ const maxText = 2048
 // has to stay what it names.
 func Text(s string) string { return scrub.ScrubEvidence(s, maxText) }
 
-// Reason is the reason value a command's JSON output gives for err.
+// ReasonNotInstanceRoot is the library's reason for a path that isn't the
+// absolute path of an instance's root.
+const ReasonNotInstanceRoot = "not-instance-root"
+
+// libraryReasons are the reasons only the library gives. A command has no use
+// for them, so clidoc's closed set doesn't hold them.
+var libraryReasons = []string{ReasonNotInstanceRoot}
+
+// Reason is the reason value a command's JSON output gives for err, or one
+// of libraryReasons.
 func Reason(err error) string {
 	var r *Refusal
 	if errors.As(err, &r) {
+		if slices.Contains(libraryReasons, r.Reason) {
+			return r.Reason
+		}
 		return clidoc.ReasonWord(r.Reason)
 	}
 	return clidoc.ReasonFailed
