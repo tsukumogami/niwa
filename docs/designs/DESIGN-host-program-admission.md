@@ -844,6 +844,16 @@ On Linux the dialog reads its settings from an empty folder niwa keeps in
 `.niwa/programs/`, so its look and its modules are the system's. It's told where
 the account's own display authority file is.
 
+**What the person is told about permission prompts.** The window's text and the
+terminal's both hold this sentence, from one constant, just before the
+question:
+
+> Sessions it starts follow the workspace's permission setting. In a workspace
+> that skips permission prompts, they skip them too.
+
+It's the same for apps and scripts, and it doesn't depend on any workspace's
+setting at that moment, because an admission holds in all of them.
+
 **The machine-wide switch.** Today's code for the `dispatch` entry stays for
 one more minor release and prints the command that admits the caller. A
 constant names the release from which the entry has no effect, and the running

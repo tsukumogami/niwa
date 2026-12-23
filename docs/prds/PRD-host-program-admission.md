@@ -149,6 +149,11 @@ launch admission.
   says that everything the script runs acts with that standing. Text that
   comes from the program or its installer is shown as plain text, with control
   characters removed, and can't change the rest.
+- **R33. The person is told about permission prompts.** Before the yes, in the
+  window and at the terminal alike, niwa says plainly that sessions the program
+  starts follow the workspace's permission setting, and that in a workspace
+  that skips permission prompts they skip them too. It says so for apps and
+  scripts, whatever the setting is at that moment.
 - **R4. A no is a no.** A no, a closed window and two minutes without an answer
   all leave the program as it was, and then no window opens for the same
   program for 24 hours. An error in the window leaves it as it was too, without
@@ -415,6 +420,10 @@ builds: a test checks that the released program contains none of their code.
       script also holds the interpreter, the arguments and the sentence about
       what it runs. A file name, and a source in tsuku's records, with quotes,
       a line break and control characters changes none of the other text.
+- [ ] The dialog's text for an app, and the terminal's text for an app and for a
+      script, each hold the sentence about permission prompts before the
+      question is asked. They do in a workspace that skips prompts, in one that
+      doesn't, and outside every workspace.
 - [ ] A person withdraws an app at a terminal, and through the window. In both
       cases its next launch that names an authority is refused, and so is its
       next authority change. A no in the withdrawal window leaves it admitted.
