@@ -120,7 +120,7 @@ People who move between niwa and a desktop program are affected now.
   terminal. A holder counts with or without the session's Claude Code job entry,
   and wherever it works. A terminal attached to a background session that's
   still running isn't a holder: that session is running, and niwa treats it as
-  it does today. While niwa's own worker runs a session, the answer is not held even when
+  it does today. For a removal, the terminal still isn't one after that session stops. While niwa's own worker runs a session, the answer is not held even when
   another program has it open too. A removal is the exception: for it, that program is a
   holder.
 - **R3. The words.** Output uses `open-elsewhere` for held and

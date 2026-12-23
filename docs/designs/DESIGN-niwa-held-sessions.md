@@ -328,7 +328,7 @@ type Config struct {
 func Read(c Config) *Snapshot
 func (s *Snapshot) Of(ids []string, instance string) Answer
 // ForRemoval is Of without the rule that a live bg record means no.
-func (s *Snapshot) ForRemoval(ids []string, instance string) Answer
+func (s *Snapshot) ForRemoval(ids []string, short, instance string) Answer
 // NotOurs: a live record that can't be used, isn't bg, or is bg for a session not in ids.
 func (s *Snapshot) NotOurs(pid int, ids []string) bool
 ```
@@ -357,6 +357,11 @@ included, counts as a holder. It doesn't use the wake pass's `pgrep` search
 delays a wake, and here it would let force delete a folder. `internal/removal` already
 reads the first two words of a command line (`readProcCommand`), and `Attached` needs a
 third. It never prints them.
+
+The caller passes that short id to `ForRemoval`. It comes from the session mapping's
+`Handle`, the staged record's `ShortID` or the job entry seen at the first read, since
+`niwa watch discard` has removed the job entry by its last one. With no short id known, the
+process counts as a holder.
 
 A command that acts on a folder has to know its sessions. Most have a session mapping. A
 session `niwa watch` staged for a document has none, and only its staged record names it.
@@ -829,12 +834,13 @@ for each instance left. Do steps 1 to 3 of Check A with the new niwa, then:
 1. Do step 1 of Check A with the name `hold-live`, and the first part of step 2 with
    `hold.live` in the `jq` line. Don't stop the session.
 2. Open a second terminal, stay in your home folder, and run `claude attach <short id>`.
-   The short id is the first eight characters of the session id. Leave it open.
+   The short id is the first eight characters of the session id. Leave it open. It must
+   show the conversation. If it doesn't, the check has no result; go to step 4.
 3. In the first terminal, run `niwa destroy --force <instance name>` from the workspace's
    root folder. **Pass:** the instance folder is gone. **Fail:** it refuses. Report the
    process it names.
 4. Close the second terminal. Run `claude stop <short id>` and then `claude rm <short id>`.
-   If step 3 refused, run `niwa destroy <instance name>` too.
+   If step 3 refused, or you didn't reach it, run `niwa destroy <instance name>` too.
 
 ## Implementation Approach
 
