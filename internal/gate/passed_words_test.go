@@ -56,6 +56,11 @@ func TestPassedWordsReachTheFunctionCalled(t *testing.T) {
 		// A function that calls itself with each of its words.
 		{`f() { for p; do rm -f "$p"; f "$p"; done; }; f .claude/settings.json`, write},
 		{`f() { local p=$1; rm -f "$p"; f "$p"; }; f .claude/settings.json`, write},
+		{`g() { rm -f "$1/settings.json"; }; for p in .claude; do g "$p"; done`, write},
+		// A word without a known place: any of the call's may be it.
+		{g + `f() { while [ $# -gt 0 ]; do g "$1"; shift; done; }; f x .claude/settings.json`, write},
+		{g + `f() { while [ $# -gt 0 ]; do local p=$1; "g" "$p"; shift; done; }; f x .claude/settings.json`, write},
+		{g + `f() { local p=$2; g "$p"; }; f $X y .claude/settings.json`, write},
 		// A call after another, which a quoted name leaves no variable known
 		// after, into a function that holds the word in a variable.
 		{`g() { q=$1; rm -f "$q"; }; f() { "g" "$1"; }; f x; f .claude/settings.json`, write},
@@ -81,6 +86,8 @@ func TestPassedWordsRefuseNothingHarmless(t *testing.T) {
 		{`g() { cp "$1" out; }; for p in .claude/*.json; do g "$p"; done`, `cp .claude/settings.json out`},
 		{g + `for p in a.txt b.txt; do g "$p"; done`, write},
 		{g + `f() { local p=$1; g notes.txt; }; f .claude/settings.json`, write},
+		{g + `f() { while [ $# -gt 0 ]; do local p=$1; g "$p"; shift; done; }; f x y.txt`, write},
+		{g + `f() { while [ $# -gt 0 ]; do local p=$1; echo "$p"; g x; shift; done; }; f x .claude/settings.json`, write},
 		// A word the call didn't pass is empty.
 		{`g() { rm -f "$2"; }; for p in .claude/settings.json; do g "$p"; done`, `rm -f ""`},
 		{`g() { rm -f "$2"; }; f() { for p; do "g" "$p"; done; }; f .claude/settings.json`, `rm -f ""`},

@@ -2275,9 +2275,9 @@ far can, as a later definition may not have run. So
 `E=.claude/settings.json; ls; rm -f "$E"` is denied, and so is `f() { local
 D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A body that quotes or
 escapes a command name counts as one that may do anything, so the variables
-are unknown after a call to it; a later call to a function is read both that
-way and with the name taken as written, and is refused when either reading
-is. A command name is taken
+are unknown after a call to it; a later call that hands a function words is
+read both that way and with the name taken as written, and is refused when
+either reading is. A command name is taken
 as the program, so a function of that name inherited from the environment
 isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
 `wait` with an option or a word known only at run time (bash's `wait -p`

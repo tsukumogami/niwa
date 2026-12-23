@@ -2245,7 +2245,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			may := c.lostMay
 			c.lostMay, c.lostMaySeen = outerMay, outerSeen
 			if len(may) > 0 && !c.probing {
-				c.unplacedProbe(nil, may, func(sub *classifier) {
+				c.unplacedProbe(nil, may, sc, depth, via, func(sub *classifier) {
 					sub.walkStmt(cmd.Body, sub.funcScope(sc), depth, via, nil)
 				})
 			}
@@ -2397,16 +2397,9 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	}
 	sub := c.probeMatch(body)
 	fills := func(it arg) bool { return it.literal || it.glob }
-	if (lost || slices.ContainsFunc(items, fills)) && c.passesToWriter(sub, sc, depth, via) && c.charge(len(c.funcNames)) {
-		// for p in ...; do g "$p"; done writes what g does with each item:
-		// a second probe follows the line's functions, as the first runs
-		// none of them.
-		called := c.probeMatch(func(sub *classifier) {
-			sub.lendFuncs(c)
-			body(sub)
-		})
-		sub.writes = append(sub.writes, called.writes...)
-		sub.cmds = append(sub.cmds, called.cmds...)
+	if lost || slices.ContainsFunc(items, fills) {
+		// for p in ...; do g "$p"; done writes what g does with each item.
+		c.followPassed(sub, sc, depth, via, body)
 	}
 	if c.probing {
 		// A probe around this one fills in the words an item holding the

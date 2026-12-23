@@ -593,6 +593,14 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	// A word holding $PWD or $HOME is the path the shell fills in, for the
 	// walk and its memo key alike.
 	args = filledWords(args)
+	if sc.quotedSeal && len(args) > 0 {
+		// The variables in the body hold what it assigns them when the
+		// quoted name is the function it reads as: what they lead it to
+		// write counts beside what the sealed walk finds.
+		open := c.copy(sc)
+		open.sealed, open.quotedSeal = false, false
+		c.feedFunc(f, open, depth, via, in, args)
+	}
 	if len(args) > 0 && (!slices.ContainsFunc(args, func(a arg) bool { return a.literal || a.glob }) || !c.positionalWrites(body, sc, depth, via)) {
 		// The call's words are all known only at run time, which bind
 		// nothing the walk at the definition didn't have, or don't change
@@ -601,14 +609,6 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 			return
 		}
 		args = nil
-	}
-	if sc.quotedSeal && len(args) > 0 {
-		// The variables in the body hold what it assigns them when the
-		// quoted name is the function it reads as: what they lead it to
-		// write counts beside what the sealed walk finds.
-		open := c.copy(sc)
-		open.sealed, open.quotedSeal = false, false
-		c.feedFunc(f, open, depth, via, in, args)
 	}
 	key := fedMemo{body: body, key: c.fedKey(sc, in, body, args) + argsKey(args)}
 	if w := c.funcFedWith[key]; w != nil && c.stillBound(w) {
@@ -736,10 +736,20 @@ func (c *classifier) passedWrites(sub *classifier, sc *scope, depth int, via str
 	return false, unbound
 }
 
-// passesToWriter is passedWrites for a function the line has bound by now.
-func (c *classifier) passesToWriter(sub *classifier, sc *scope, depth int, via string) bool {
-	writes, _ := c.passedWrites(sub, sc, depth, via)
-	return writes && !c.tripped
+// followPassed adds to the probe sub, which ran none of the line's functions,
+// what the ones it handed its word to write with it: walk, which sub walked,
+// is probed again with them, when one of them writes through its words.
+func (c *classifier) followPassed(sub *classifier, sc *scope, depth int, via string, walk func(sub *classifier)) {
+	if writes, _ := c.passedWrites(sub, sc, depth, via); !writes || c.tripped || !c.charge(len(c.funcNames)) {
+		return
+	}
+	called := c.probeMatch(func(sub *classifier) {
+		sub.lendFuncs(c)
+		walk(sub)
+	})
+	sub.writes = append(sub.writes, called.writes...)
+	sub.cmds = append(sub.cmds, called.cmds...)
+	sub.ops = append(sub.ops, called.ops...)
 }
 
 // lendFuncs gives the probe c the functions of the walk it probes for, as
@@ -6272,7 +6282,7 @@ func (c *classifier) fillGlobs(cmds []Command, words []arg) {
 // .niwa/x.json. A command with a glob that holds the match is recorded for
 // each word too (fillGlobs). Text that only reads them records nothing.
 func (c *classifier) unplacedWrites(text string, d dialect, words, may []arg, sc *scope, depth int) {
-	c.unplacedProbe(words, may, func(sub *classifier) {
+	c.unplacedProbe(words, may, sc, depth, ViaShellText, func(sub *classifier) {
 		cs := sub.child(sc)
 		bindPositional(cs, words)
 		sub.classifyExact(text, d, cs, depth+1, ViaShellText)
@@ -6283,7 +6293,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words, may []arg, sc
 // with words its $0 and the call's words: f() { rm "$2"; }; f $X .niwa/x
 // may write .niwa/x, as $X may make no word.
 func (c *classifier) unplacedCall(body *syntax.Stmt, words, may []arg, sc *scope, depth int, via string) {
-	c.unplacedProbe(words, may, func(sub *classifier) {
+	c.unplacedProbe(words, may, sc, depth, via, func(sub *classifier) {
 		cs := sub.copy(sc)
 		callPositional(cs, words[1:])
 		sub.walkStmt(body, cs, depth, via, nil)
@@ -6294,12 +6304,13 @@ func (c *classifier) unplacedCall(body *syntax.Stmt, words, may []arg, sc *scope
 // probe, with its positional parameters bound to words. A target holding the
 // match is filled with each word after $0 and each of may, the words a set
 // the walker lost the parameters for may have bound (scope.posMay).
-func (c *classifier) unplacedProbe(words, may []arg, walk func(sub *classifier)) {
+func (c *classifier) unplacedProbe(words, may []arg, sc *scope, depth int, via string, walk func(sub *classifier)) {
 	cands := filledWords(slices.Concat(words[min(1, len(words)):], may))
 	if c.tripped || len(cands) == 0 {
 		return
 	}
 	sub := c.probeMatch(walk)
+	c.followPassed(sub, sc, depth, via, walk)
 	seen, lost := map[WriteTarget]bool{}, false
 	for _, w := range sub.writes {
 		if seen[w] || !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {

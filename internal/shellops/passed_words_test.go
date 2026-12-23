@@ -15,17 +15,24 @@ import (
 //     both with and without what the one before it leaves unknown.
 //   - loops: 30 functions, each looping over its words three times to hand
 //     them to the next.
+//   - shifts: 12 functions, each handing its word to the next from a loop
+//     that shifts, which leaves the word without a known place.
 //   - items: 60 loops at the top of the line, each handing its items to a
 //     function that hands them on.
 func TestPassedWordsStayBounded(t *testing.T) {
-	var chain, loops, items strings.Builder
+	var chain, loops, shifts, items strings.Builder
 	chain.WriteString(`f0() { local q=$1; rm "$q"; }; `)
 	loops.WriteString(`f0() { rm "$1"; }; `)
+	shifts.WriteString(`f0() { rm "$1"; }; `)
 	for i := 1; i <= 30; i++ {
 		call := fmt.Sprintf(`"f%d" "$p"; `, i-1)
 		fmt.Fprintf(&chain, `f%d() { local p=$1; %s}; `, i, strings.Repeat(call, 4))
 		loop := fmt.Sprintf(`for p; do f%d "$p"; done; `, i-1)
 		fmt.Fprintf(&loops, `f%d() { %s}; `, i, strings.Repeat(loop, 3))
+		if i > 12 {
+			continue
+		}
+		fmt.Fprintf(&shifts, `f%d() { while [ $# -gt 0 ]; do local p=$1; f%d "$p"; f%d "$p"; shift; done; }; `, i, i-1, i-1)
 	}
 	items.WriteString(`g() { rm "$1"; }; f() { local p=$1; g "$p"; }; `)
 	for i := range 60 {
@@ -34,6 +41,7 @@ func TestPassedWordsStayBounded(t *testing.T) {
 	for _, tc := range []struct{ name, line string }{
 		{"chain", chain.String() + "f30 a; f30 .niwa/x"},
 		{"loops", loops.String() + "f30 .niwa/x"},
+		{"shifts", shifts.String() + "f12 x .niwa/x"},
 		{"items", items.String()},
 	} {
 		r, cpu, alloc := classifyCost(t, tc.line, Options{Cwd: "/w"})

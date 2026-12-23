@@ -598,7 +598,7 @@ func Classify(cmd string, opts Options) (res Result) {
 		// A read of a positional parameter after a set that may not run
 		// (true && set -- x; rm "$1") may be any word that set gave.
 		if c.lostRead && len(c.lostMay) > 0 && !c.probing {
-			c.unplacedProbe(nil, c.lostMay, func(sub *classifier) {
+			c.unplacedProbe(nil, c.lostMay, sc, 0, "", func(sub *classifier) {
 				ps := newScope(opts.Cwd)
 				ps.facts = &lineFacts{}
 				sub.classifyExact(cmd, dialectHost, ps, 0, "")
