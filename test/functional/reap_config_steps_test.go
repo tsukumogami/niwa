@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -28,11 +27,6 @@ func registerReapConfigSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a marker-writing filter x is planted between the (rule|re-read|scan)'s configuration read and its status$`, aFilterIsPlantedBeforeStatus)
 	ctx.Step(`^the planted filter is removed from repo "([^"]*)" of the dispatch instance$`, thePlantedFilterIsRemoved)
 	ctx.Step(`^no marker-writing script ran$`, noMarkerScriptRan)
-	ctx.Step(`^the host is kept busy$`, theHostIsKeptBusy)
-	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
-		endBusyHost()
-		return ctx, err
-	})
 	ctx.Step(`^the host's git is older than 2\.45$`, theHostsGitIsOlderThan245)
 	ctx.Step(`^repo "([^"]*)" of the dispatch instance is owned by a second uid$`, repoIsOwnedByASecondUID)
 	ctx.Step(`^niwa runs with a PATH that starts with an empty entry and a directory linked into the workspace root, each holding a planted git, then a directory whose git records each call$`, niwaRunsWithAPlantedPATH)
@@ -421,29 +415,4 @@ func theRecordingGitRan(ctx context.Context) error {
 		return fmt.Errorf("the git on the first entry that survives the filter never ran: %v\nstderr:\n%s", err, s.stderr)
 	}
 	return nil
-}
-
-// theHostIsKeptBusy starts two spinning processes per CPU, each ending by
-// itself after a minute, and ends them when the scenario does.
-func theHostIsKeptBusy(ctx context.Context) (context.Context, error) {
-	busy, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	for i := 0; i < 2*runtime.NumCPU(); i++ {
-		cmd := exec.CommandContext(busy, "/bin/sh", "-c", "while :; do :; done")
-		if err := cmd.Start(); err != nil {
-			cancel()
-			return ctx, err
-		}
-		go func() { _ = cmd.Wait() }()
-	}
-	busyHost = append(busyHost, cancel)
-	return ctx, nil
-}
-
-var busyHost []context.CancelFunc
-
-func endBusyHost() {
-	for _, end := range busyHost {
-		end()
-	}
-	busyHost = nil
 }
