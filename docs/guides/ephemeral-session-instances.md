@@ -3593,10 +3593,10 @@ grep -h '"session_id":"<session id>"' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto
 | `source` | `startup`, `resume`, `clear` or `compact`; left out when the hook was given anything else |
 | `dispatcher` | the dispatcher the launch record names |
 | `stands` | which dispatcher koto's record names now: `right`, the launch record's; `wrong`, another one or none; `unknown`, niwa couldn't tell |
-| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing needed writing), or `unknown` (koto ran out of time, so it may have written it) |
+| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing needed writing), or `unknown` (koto ran out of time or was stopped by a signal, so it may have written it) |
 | `left` | what is still open, in a list; left out when nothing is |
-| `command` | the koto command the line rests on; left out when none ran |
-| `exit_code` | that command's exit code; left out when it didn't exit by itself |
+| `command` | the koto command the line rests on; left out when koto isn't on `PATH` |
+| `exit_code` | that command's exit code; left out when it couldn't be started or didn't exit by itself |
 | `message` | the same in a sentence, with the commands that repair it where there are any |
 
 `left` can hold:
@@ -3613,8 +3613,11 @@ anything in `left`, they may be missing from its dispatcher's list. This prints
 every line that isn't fine:
 
 ```bash
-jq -c 'select(.stands != "right" or .left)' ~/.niwa/koto-dispatcher.log
+jq -c 'select(.stands != "right" or .left)' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto-dispatcher.log
 ```
+
+There is no `.1` file until the log first rotates; both commands say so and
+still read the other.
 
 A later line for the same session replaces what an earlier one says. A session
 whose last line isn't fine can also have been put right since without a line,

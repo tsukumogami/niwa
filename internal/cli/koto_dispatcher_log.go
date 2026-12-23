@@ -67,8 +67,8 @@ type kotoDispatcherOutcome struct {
 	stands     string
 	result     string
 	left       []string
-	command    string // the koto command the outcome rests on, "" when none ran
-	exit       *int   // its exit code, nil when it didn't exit by itself
+	command    string // the koto command the outcome rests on, "" without koto on PATH
+	exit       *int   // its exit code, nil when it didn't start or exit by itself
 	message    string // the same in words, without koto's storage error text
 }
 

@@ -139,6 +139,27 @@ func TestKotoDispatcherOutcomes(t *testing.T) {
 	}
 }
 
+// TestKotoDispatcherCorrectionKilled: a koto that a signal ends has no exit
+// code, and may have written the correction first.
+func TestKotoDispatcherCorrectionKilled(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "koto")
+	script := `[ "$2" = origin ] && echo '{"origin":{"state":"none"}}' && exit 0; kill -KILL $$`
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldLook := lookKoto
+	t.Cleanup(func() { lookKoto = oldLook })
+	lookKoto = func() (string, error) { return bin, nil }
+	root := writeKotoTestRecord(t, kotoTestEnv(""))
+	o := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+	if o == nil {
+		t.Fatal("no outcome")
+	}
+	if o.stands != "unknown" || o.result != "unknown" || o.exit != nil || o.command != "koto session anchor correct" || !strings.Contains(o.message, "was stopped by a signal") {
+		t.Errorf("outcome %+v, exit %s; want nothing known of the correction and no exit code", *o, exitText(o.exit))
+	}
+}
+
 func exitText(code *int) string {
 	if code == nil {
 		return "none"

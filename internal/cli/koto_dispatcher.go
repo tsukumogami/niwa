@@ -46,6 +46,9 @@ const kotoCommandTimeout = 10 * time.Second
 // time limit. The command may have done its work before that.
 var errKotoNoAnswer = errors.New("didn't answer in time")
 
+// errKotoKilled is a koto command that a signal niwa didn't send ended.
+var errKotoKilled = errors.New("was stopped by a signal")
+
 // lookKoto finds koto on PATH. A variable so tests can point it elsewhere.
 var lookKoto = func() (string, error) { return exec.LookPath(kotoBinary) }
 
@@ -70,7 +73,9 @@ var runKoto = func(ctx context.Context, bin, dir string, args ...string) (stdout
 		return out.Bytes(), 0, nil
 	case ctx.Err() != nil:
 		return out.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoNoAnswer)
-	case errors.As(runErr, &exitErr):
+	case errors.As(runErr, &exitErr) && !exitErr.Exited():
+		return out.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoKilled)
+	case exitErr != nil:
 		return out.Bytes(), exitErr.ExitCode(), nil
 	default:
 		return out.Bytes(), -1, runErr
@@ -439,7 +444,7 @@ func joinNotices(notices ...string) string {
 // name the dispatcher sessionID's launch record holds, at session start.
 //
 // With no launch record for the session, or one that names no dispatcher,
-// it runs nothing and returns "". When koto reports that dispatcher already
+// it runs nothing and returns nil. When koto reports that dispatcher already
 // (with the recorded prefix, when the launch record has one) it writes
 // nothing. Otherwise it runs koto's correction with the dispatcher koto has
 // now as the old value, so a second run finds nothing to change. dir is the
@@ -461,8 +466,8 @@ func joinNotices(notices ...string) string {
 // a correction, so a refusal means no open is between them. If the origin
 // still isn't dispatched at that second read, its link is missing, and a later
 // open of the same anchor doesn't write it. Any correction koto writes makes
-// the origin dispatched again. When none is written, the notice says the link
-// is missing.
+// the origin dispatched again. When none is written, the outcome says the
+// link is missing.
 //
 // The launch record only says who dispatched the session, so it settles only
 // what koto recorded when it opened the anchor. A dispatcher koto reports as
@@ -530,9 +535,9 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	notWritten := func(why string) *kotoDispatcherOutcome {
 		return end(kotoNotWritten, fmt.Sprintf("niwa: this session's koto dispatcher correction was not written (%s); its launch record names dispatcher %s.", why, wantAnchor), prefixLeft()...)
 	}
-	// A correction stopped at its time limit may have been written first.
+	// A correction stopped before it was done may have been written first.
 	correctFailed := func(err error) *kotoDispatcherOutcome {
-		if errors.Is(err, errKotoNoAnswer) {
+		if errors.Is(err, errKotoNoAnswer) || errors.Is(err, errKotoKilled) {
 			left := prefixLeft()
 			if o.stands == kotoStandsWrong {
 				o.stands = kotoStandsUnknown
