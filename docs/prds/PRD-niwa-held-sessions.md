@@ -258,14 +258,15 @@ decided.
   unreadable, when it is missing beside existing Claude Code job entries, and
   when a live process's record for the session lacks what tells a holder from a
   background worker. (R4)
-- [ ] **AC5.** On a machine with neither job entries nor a records folder, the
-  state is `no`, and `niwa reap` removes a finished session. (R4)
+- [ ] **AC5.** With Claude Code's job folder there and empty, and no records folder,
+  the state is `no`, and `niwa reap` removes a finished session. (R4)
 - [ ] **AC6.** A live process's record that names no session makes only instance
   A's session `unknown` when the process works in A, and the sessions of both A
   and B when it works outside both, and when its folder can't be read. Once the
   process ends, both are `no`. (R5)
 - [ ] **AC7.** A record whose process id now belongs to a different process is
-  ignored. (R5)
+  ignored when the record is older than that process. When the record is newer, or
+  the system can't say when the process started, the state is `unknown`. (R4, R5)
 - [ ] **AC8.** A marker in the holder's command line, and one in its record outside
   the fields R6 names, appear nowhere in the listing or in any refusal. (R6)
 - [ ] **AC9.** The text listing shows a held session as `open-elsewhere` with the
@@ -386,8 +387,8 @@ decided.
   conversation.
 - A holder that keeps its records in a different Claude Code configuration folder
   can't be seen, except by those same checks.
-- A few milliseconds pass between the last read and the change it guards. A hold
-  that starts in that window is missed.
+- A holder can't be seen until it has started and written its record. A hold that
+  starts just before or after the last read is missed.
 - If a Claude Code release changes its records so that niwa can't read them, niwa
   removes no Claude Code session's folder unforced and wakes none until niwa is
   updated. That's the price of R4.
