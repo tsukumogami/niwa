@@ -59,9 +59,8 @@ func TestBuildSessionStartInjection_IncludesRootContext(t *testing.T) {
 // hookDispatch dispatches one worker through the dispatch fakes, as --role
 // coordinator with permission mode plan, under the workspace policy body,
 // and returns the workspace root, the worker's instance and its launch. No
-// koto is on PATH and no koto dispatcher is set, so the hook's koto notice
-// stays out of the way unless a prep sets one; each prep runs before the
-// dispatch.
+// koto is on PATH and no koto dispatcher is set, so the hook's koto correction
+// doesn't run unless a prep sets one; each prep runs before the dispatch.
 func hookDispatch(t *testing.T, body string, preps ...func(t *testing.T)) (root, inst string, req launchRequest) {
 	t.Helper()
 	stubKoto(t, false, nil)
@@ -136,7 +135,7 @@ func hookOutput(t *testing.T, inst string, payload instanceHookPayload) string {
 
 // layoutOnly is the hook's stdout with no session named: the layout context
 // alone, which is what every payload printed before the block was handed
-// back, for a session whose launch record names no koto dispatcher.
+// back.
 func layoutOnly(t *testing.T, inst string) string {
 	t.Helper()
 	out := hookOutput(t, inst, instanceHookPayload{})
@@ -512,27 +511,28 @@ func runInstanceContextCmd(t *testing.T, inst string, payload instanceHookPayloa
 	return inj.HookSpecificOutput.AdditionalContext
 }
 
-// TestInstanceContextBlockOnceWithKotoNotice: with the koto notice in the
-// context, the block still comes once, after the notice.
-func TestInstanceContextBlockOnceWithKotoNotice(t *testing.T) {
+// TestInstanceContextBlockOnceWithFailedKotoCorrection: a koto dispatcher
+// correction that fails leaves the context alone: the block still comes once
+// and nothing in the context is about the correction, which is logged.
+func TestInstanceContextBlockOnceWithFailedKotoCorrection(t *testing.T) {
 	_, inst, req := hookDispatch(t, r8aExample, withCallerDispatcher)
+	log := kotoLogHome(t)
 	want := launchBlock(t, req)
 	for _, source := range redeliverySources {
 		text := hookContext(t, inst, dispatchTestSessionID, source)
-		notice := strings.Index(text, "koto dispatcher correction was not written")
-		if notice < 0 {
-			t.Fatalf("source %q: no koto notice:\n%s", source, text)
-		}
 		if got := hookBlock(t, text); got != want {
 			t.Errorf("source %q: block\n%s\nwant\n%s", source, got, want)
 		}
-		if notice > strings.Index(text, authority.BlockHeader) {
-			t.Errorf("source %q: the block comes before the koto notice:\n%s", source, text)
+		if strings.Contains(text, "koto dispatcher") {
+			t.Errorf("source %q: the correction is in the context:\n%s", source, text)
 		}
 	}
 	text := hookContext(t, inst, dispatchTestSessionID, "startup")
-	if !strings.Contains(text, "koto dispatcher correction was not written") || strings.Contains(text, authority.BlockHeader) {
-		t.Errorf("startup: want the koto notice and no block:\n%s", text)
+	if strings.Contains(text, "koto dispatcher") || strings.Contains(text, authority.BlockHeader) {
+		t.Errorf("startup: want neither the correction nor the block:\n%s", text)
+	}
+	if lines := recordLines(t, log); len(lines) != len(redeliverySources)+1 {
+		t.Errorf("the log holds %d lines, want one for each start: %v", len(lines), lines)
 	}
 }
 
