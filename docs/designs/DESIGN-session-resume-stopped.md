@@ -53,9 +53,8 @@ one and writes a session line when the class changes. The PRD asks for the
 next step: decide per session, by cause, whether and when to bring it back,
 and on an armed host do it.
 
-Since this design was first written, most of what it planned to build or
-wait for has landed on main in another shape. The design is therefore
-written against these, and repeats none of them:
+Most of what this needs is on main already. The design uses these as they
+are and repeats none of them:
 
 - **The act path.** The dialog work is on main. The pass calls
   `Config.Unstick`, which the CLI wires to retask's core with the caller
@@ -628,13 +627,17 @@ a refused wake would strand the session. The exception needs all of: a note
 with `by: observe`, no turn since it, written after the job's last claim (no
 claim time known fails the test), and a stop retask confirmed for a
 bring-back that the store records with that same note's time. The record is
-cleared when the session's next act starts and when a wake is delivered, so an
-old confirmation never vouches for a later note. A
-confirmation the store never got (Decision 3) fails the test: the store shows
-the bring-back, so row 3 passes it by, and row 5 leaves it. With no
-bring-back in the store the note is some other retask's and row 3 gives
-`retask-stopped`. That is what a note from a dialog wake gets here, while the
-dialog work finishes its own wake as it does today.
+cleared when a wake is delivered and replaced when a bring-back stops the
+session again. A retry on a session that is still down stops nothing, so it
+leaves the record as it is. The match on the note's time is what keeps an
+old confirmation from vouching for a later note. A confirmation the store
+never got (Decision 3) fails the test. The store keeps the start time of the
+session's last bring-back after the act is settled, and an `observe` note
+written at or after it belongs to that bring-back: row 3 passes it by, and
+row 5 leaves it. With no bring-back in the store the note is some other
+retask's and row 3 gives `retask-stopped`. That is what a note from a dialog
+wake gets here, while the dialog work finishes its own wake as it does
+today.
 
 The runner's own stop, given to a session a bring-back had already stopped,
 has no process to end and may record nothing; the exception can't see it. The
@@ -793,12 +796,12 @@ the table again.
 - **`internal/observe/unstick_store.go`.** `UnstickState` gains a
   `BringBack` part: the first-seen time, the cause, the last live class and
   its time, the per-cause attempts, the undelivered tries, the reset time,
-  the last decision, a bring-back's confirmed stop, and when it first saw
-  the wake pass's record as it stands. Beside `InFlight` it gains the act's
-  kind, and a confirmed stop is kept with its note's time. Schema word
-  unchanged; missing fields read as zero. An older niwa ignores the part and
-  drops it on its next write, which loses the confirmed stop and leaves that
-  session down.
+  the last decision, a bring-back's confirmed stop, when its last bring-back
+  started, and when it first saw the wake pass's record as it stands. Beside
+  `InFlight` it gains the act's kind, and a confirmed stop is kept with its
+  note's time. Schema word unchanged; missing fields read as zero. An older
+  niwa ignores the part and drops it on its next write, which loses the
+  confirmed stop and leaves that session down.
 - **`internal/observe/armed.go`.** `Armed` gains the list of armed acts
   and a `Covers(act)` method; `Arm` takes whether the holder read is wired.
 - **`internal/removal`.** `ReadMark`'s answer tells a mark or ledger that
@@ -861,6 +864,9 @@ type BringBackResult struct {
     NoteAt  time.Time // the time of the note written for that stop
     NewID   string    // set when the session now runs under another id
     Answers []string  // the workspace's answers, for the decision line
+    // Question, Command and Detail as UnstickResult has them, when a
+    // workspace command is what refused the act.
+    Question, Command, Detail string
 }
 
 // On observe.Config:
@@ -1078,10 +1084,13 @@ it lowers the risk and doesn't remove it. It is the same risk as a person
 running `niwa retask` on the session, taken here with nobody watching, which
 is why the person who arms the host reads it before they type the code. The
 holder read that the main safety rule rests on is another design's and needs
-its own security review. Two stops can still be missed, and both are listed
+its own security review. Three stops can still be missed, and all are listed
 under the PRD's Known Limitations: a process killed with a signal looks like
 a crash, and the runner's own stop on a session already down, a bring-back's
-own stop included, may record nothing. `niwa stop` is recorded in both.
+own stop included, may record nothing. The third is the runner's own stop
+given in the moment between the last check and the observer's own stop, which
+looks like the observer's. `niwa stop` is recorded in the first two, and is
+refused in the third because the act holds the instance lock.
 
 **Data exposure.** Decision lines carry ids, class, cause, reason,
 counts and times. They add no content to the record beyond what session
