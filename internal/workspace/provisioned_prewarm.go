@@ -137,17 +137,18 @@ func managedEntryAt(files []ManagedFile, path string) (ManagedFile, bool) {
 // decodeSettings parses data as one JSON object. It refuses a document that
 // names a key twice, where the parse would drop the first value unseen.
 func decodeSettings(data []byte) (map[string]any, bool) {
-	keys := json.NewDecoder(bytes.NewReader(data))
-	if !keysAreUnique(keys) {
-		return nil, false
-	}
-	if _, err := keys.Token(); err != io.EOF {
-		return nil, false
-	}
+	// Decode goes first: it limits how deep a document may nest, which
+	// keysAreUnique, a recursive walk, doesn't.
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc map[string]any
 	if err := dec.Decode(&doc); err != nil || doc == nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	if !keysAreUnique(json.NewDecoder(bytes.NewReader(data))) {
 		return nil, false
 	}
 	return doc, true
@@ -261,18 +262,16 @@ func sectionExplained(before, after, declared map[string]any, key string, explai
 }
 
 // marketplaceExplained reports whether now is a marketplace entry the
-// pre-warm wrote over was: the declared source, put in the old entry's place
-// or merged into it, which keeps an old ref the declared source lacks.
+// pre-warm wrote over was: the declared source, put in the old source's place
+// or merged into it, which keeps an old ref the declared source lacks. The
+// entry's other keys have to be as they were.
 func marketplaceExplained(was, now, want any) bool {
 	source := sourceOf(want)
 	if source == nil {
 		return false
 	}
-	if reflect.DeepEqual(now, map[string]any{"source": source}) {
-		return true
-	}
 	old, ok := was.(map[string]any)
-	if !ok {
+	if was != nil && !ok {
 		return false
 	}
 	merged := maps.Clone(source)
@@ -282,7 +281,8 @@ func marketplaceExplained(was, now, want any) bool {
 		}
 	}
 	for _, s := range []map[string]any{source, merged} {
-		entry := maps.Clone(old)
+		entry := map[string]any{}
+		maps.Copy(entry, old)
 		entry["source"] = s
 		if reflect.DeepEqual(now, entry) {
 			return true

@@ -58,8 +58,9 @@ var provisionedRecordBound = 20 * time.Second
 // before any session works in it, when the only writers the
 // instance can have had are niwa's provisioning, its plugin pre-warm and the
 // setup scripts it ran. That moment is what makes the bytes niwa's, so it
-// must not be called later. A file written after the call is never recorded
-// and keeps the instance.
+// must not be called later. A file written after the call keeps the instance,
+// except settings.local.json when an apply's pre-warm accounts for all it
+// holds (prewarmWatch).
 //
 // A repository (a directory holding a .git entry) is left to the rule's
 // repository check and not walked. A link, anything that is not a regular
@@ -235,16 +236,19 @@ func readProvisionedFile(path string) (data []byte, st *FileStat, ok bool, err e
 //     and marketplaces, and nothing else. No earlier record is needed, so an
 //     instance whose record an earlier apply dropped gets one again.
 //
-// A setting anyone else added, changed or removed, before the pre-warm or
-// while it ran, fails both. A write that leaves the same settings, in other
-// spacing or another key order, can pass, and loses nobody a setting.
+// A setting of anyone else's that is still in the file fails both, whether it
+// was written before the pre-warm or while it ran. What can pass is a write
+// that leaves the same settings (other spacing or key order), and one whose
+// effect is gone: the file ends exactly as generated because the pre-warm
+// wrote over it, or because it only took a leftover out.
 //
 // Any other changed file (changed by a session, a person or a setup script
 // that ran again) or one replaced by a link loses the record, and the
 // removal rule keeps the instance on it. The records reach the state only
 // with the apply's own save, so an apply that fails or is killed before it
 // leaves the earlier records, which no longer match a file the pre-warm
-// changed: the instance is then kept until an apply finishes.
+// changed. The next apply that finishes can then record the file only by the
+// second case.
 func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result *pipelineResult, prewarmed *ManagedFile) {
 	if existing == nil {
 		return

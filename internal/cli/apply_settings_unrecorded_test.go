@@ -2,19 +2,25 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // TestApply_AnInstanceWithoutARecordIsFreed: an instance whose record of the
 // settings file an earlier apply dropped is kept, and its next apply frees
 // it when the file holds only what niwa generates. The workspace declares
-// hooks, permissions, env and settings too, to show that none of them reaches
-// that file. One more setting in the file still keeps the instance.
+// both kinds of marketplace, a GitHub one and one served from the workspace's
+// managed copy of a repository, and hooks, permissions and env too, to show
+// that none of those reaches that file. One more setting in the file still
+// keeps the instance.
 func TestApply_AnInstanceWithoutARecordIsFreed(t *testing.T) {
 	for _, edited := range []bool{false, true} {
 		name := "generated"
@@ -23,6 +29,7 @@ func TestApply_AnInstanceWithoutARecordIsFreed(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			w := newSettingsRecordWorkspace(t)
+			w.addMarketplaceRepo(t)
 			configDir := filepath.Join(w.root, config.ConfigDir)
 			w.config(t, "v1.0.0")
 			path := filepath.Join(configDir, config.ConfigFile)
@@ -34,10 +41,10 @@ name = "demo-ws"
 org = "testorg"
 
 [groups.default]
-repos = ["app"]
+repos = ["app", "tools"]
 
 [claude]
-plugins = ["demo@demo"]
+plugins = ["demo@demo", "kit@toolbox"]
 
 [claude.settings]
 permissions = "bypass"
@@ -52,6 +59,9 @@ scripts = ["hooks/check.sh"]
 [[claude.marketplaces]]
 source = "testorg/demo"
 track = "v1.0.0"
+
+[[claude.marketplaces]]
+source = "repo:tools/.claude-plugin/marketplace.json"
 `)
 			loaded, err := config.Load(path)
 			if err != nil {
@@ -61,8 +71,18 @@ track = "v1.0.0"
 				t.Fatalf("create: %v", err)
 			}
 
-			// Drop the record, as an apply without this fix did.
 			settings := filepath.Join(w.instance, ".claude", "settings.local.json")
+			data, err := os.ReadFile(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, source := range []string{"github", "directory"} {
+				if !strings.Contains(string(data), `"source": "`+source+`"`) {
+					t.Fatalf("the pre-warm wrote no %s marketplace, so this test proves less than it says", source)
+				}
+			}
+
+			// Drop the record, as an apply without this fix did.
 			state, err := workspace.LoadState(w.instance)
 			if err != nil {
 				t.Fatal(err)
@@ -99,5 +119,56 @@ track = "v1.0.0"
 				t.Errorf("after an apply, the rule still keeps an instance holding only generated settings: %s", got)
 			}
 		})
+	}
+}
+
+// addMarketplaceRepo adds a repository, tools, that holds the marketplace
+// "toolbox". It is a git repository on disk, so the workspace's managed copy
+// is made without the network. The plugin command then writes a directory
+// marketplace the way the real one does, under the name its manifest gives.
+func (w *settingsRecordWorkspace) addMarketplaceRepo(t *testing.T) {
+	t.Helper()
+	const manifest = ".claude-plugin/marketplace.json"
+	source := t.TempDir()
+	writeTestFile(t, filepath.Join(source, manifest), `{"name":"toolbox","plugins":[]}`)
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"add", "."},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "marketplace"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", source}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(w.instance, "default", "tools", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.applier.GitHubClient = &stubRepoLister{repos: map[string][]github.Repo{
+		"testorg": {
+			{Name: "app", SSHURL: "git@github.com:testorg/app.git"},
+			{Name: "tools", SSHURL: source, CloneURL: source},
+		},
+	}}
+
+	runClaudePluginCmd = func(ctx context.Context, dir string, args ...string) error {
+		if args[0] != "marketplace" || !filepath.IsAbs(args[2]) {
+			return pluginCmdWritingLocalSettings(ctx, dir, args...)
+		}
+		path := filepath.Join(dir, ".claude", "settings.local.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		doc := map[string]any{}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			return err
+		}
+		marketplaces, _ := doc["extraKnownMarketplaces"].(map[string]any)
+		marketplaces["toolbox"] = map[string]any{"source": map[string]any{"source": "directory", "path": args[2]}}
+		out, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path, append(out, '\n'), 0o644)
 	}
 }
