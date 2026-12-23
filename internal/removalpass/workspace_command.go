@@ -42,6 +42,10 @@ type callerKey struct{}
 // The commands a workspace configures run to their own time limits, not to a
 // unit's budget: a unit's context never ends one. The caller's does, so a
 // program that gives up on an answer leaves nothing running behind it.
+//
+// Only a verdict-only pass is marked, since only that one answers a library
+// call. In a pass that removes things, a command still ends at its own limit
+// and at nothing else, as before the library.
 func withCaller(ctx context.Context) context.Context {
 	return context.WithValue(ctx, callerKey{}, ctx)
 }

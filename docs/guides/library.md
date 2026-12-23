@@ -105,6 +105,10 @@ a person, but don't act on it: any program of the same account can write one.
 Your own process is refused too when it already holds the lock. On a platform
 niwa has no lock for, the error matches `ErrLockUnsupported`.
 
+The lock is a file niwa keeps under the home directory, found through `HOME`.
+A program started with another `HOME` than niwa's commands takes a lock they
+don't see.
+
 The lock ends with `Release` or with your process. It keeps niwa's commands off
 the instance. It doesn't stop a session that is running in it.
 
@@ -112,8 +116,9 @@ the instance. It doesn't stop a session that is running in it.
 
 `RemovalVerdict` removes nothing. It does run programs, as the command does:
 `git`, the agent, and the commands the workspace configures, with your
-program's environment. It can take minutes. End `ctx` to stop it, and the
-programs it started end first.
+program's environment. It keeps scratch files in niwa's own directory under the
+home directory while it reads, so that has to be writable. It can take minutes.
+End `ctx` to stop it, and the programs it started end first.
 
 An instance is safe to remove only when `RemovalAnswer` is `AnswerRemoved`.
 Otherwise it is `AnswerHeld` or `AnswerCouldNotCheck`, and `Reasons` names each
@@ -124,7 +129,9 @@ that was removed during the read, or whose time ran out, has none, and its
 A verdict says what was true when it was read. Hold the lock from before you
 ask until you have acted, or the answer can go stale. Without a lock the call
 still answers, and an instance another holder has locked gives
-`AnswerCouldNotCheck`.
+`AnswerCouldNotCheck`. In a workspace with a `[session.over]` command, a call
+without a lock takes the lock itself for a moment. A `LockInstance` or a second
+verdict of your own program at that moment finds it held.
 
 You can share one `*InstanceLock` between goroutines. Verdicts asked under it
 run one after another, and `Release` waits for the one that is running. A

@@ -74,7 +74,9 @@ type Reason struct {
 // record of the instance. An instance removed while the call reads it, or one
 // whose time runs out, is no error; its Reached is false.
 //
-// Several goroutines may call it at once, for one instance too.
+// Several goroutines may call it at once, for one instance too. Without a
+// lock in opts a call may take the instance's lock for a moment, so a
+// LockInstance or another such call can find it held by this process.
 func RemovalVerdict(ctx context.Context, instancePath string, opts VerdictOptions) (*Verdict, error) {
 	found, err := workspace.InstanceRoot(instancePath)
 	if err != nil {
