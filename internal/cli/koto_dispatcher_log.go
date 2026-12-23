@@ -29,7 +29,8 @@ const (
 	kotoWritten      = "written"
 	kotoNotWritten   = "not-written"
 	kotoMaybeWritten = "unknown"
-	// kotoUnchanged is koto's record already naming the right dispatcher.
+	// kotoUnchanged is koto's record already naming the right dispatcher, so
+	// nothing was written. An outcome's left can still name something open.
 	kotoUnchanged = "unchanged"
 )
 
@@ -98,7 +99,9 @@ func logKotoOutcome(now time.Time, payload instanceHookPayload, o *kotoDispatche
 	}
 	// The source comes from the hook's input, so only a known one is kept.
 	source := payload.Source
-	if source != "startup" && !authorityRedeliverySources[source] {
+	switch source {
+	case "startup", "resume", "clear", "compact":
+	default:
 		source = ""
 	}
 	message := o.message

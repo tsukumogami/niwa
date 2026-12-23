@@ -19,10 +19,10 @@ import (
 // lands whole beside another command's lines.
 //
 // Nothing is written unless the directory holding the file is a real
-// directory for which owned answers true. It is created 0700 when missing,
-// though its parent isn't, so no line is ever written through a link to
-// somewhere else. The file is created 0600 and has to be a regular one that
-// owned accepts.
+// directory for which owned answers true, and the file a regular one that
+// owned accepts, so no line is ever written through a link to somewhere else.
+// A missing directory is created 0700, but not its parent, and a missing file
+// 0600.
 func Append(path string, limit int64, line []byte, owned func(os.FileInfo) bool) error {
 	if err := ensureDir(filepath.Dir(path), owned); err != nil {
 		return err

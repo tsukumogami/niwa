@@ -414,7 +414,7 @@ func kotoKeepsNoPrefix(ctx context.Context, bin, dir string) bool {
 	return err == nil && code == 0 && strings.TrimSpace(string(out)) == "local"
 }
 
-// kotoUnlinked is the notice for an anchor whose dispatcher is the right one
+// kotoUnlinked is the message for an anchor whose dispatcher is the right one
 // but whose origin koto doesn't read as dispatched. Without the link, the
 // dispatcher's list of open questions can leave out the anchor's.
 func kotoUnlinked(anchor, dispatcher, reason string) string {
@@ -504,8 +504,8 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	// Until koto says which dispatcher it holds, it can't be told.
 	o := &kotoDispatcherOutcome{dispatcher: wantAnchor, stands: kotoStandsUnknown}
 
-	// unlinked is the notice that the link is missing, once a refusal showed
-	// it is. end finishes the outcome, that notice included, and gives nil
+	// unlinked is the message that the link is missing, once a refusal showed
+	// it is. end finishes the outcome, that message included, and gives nil
 	// when there is nothing to say.
 	unlinked := ""
 	end := func(result, message string, left ...string) *kotoDispatcherOutcome {
@@ -712,6 +712,6 @@ func runHookKotoCorrection(workspaceRoot string, payload instanceHookPayload) {
 		return
 	}
 	if err := logKotoOutcome(time.Now(), payload, o); err != nil {
-		fmt.Fprintf(os.Stderr, "niwa: warning: couldn't log the koto dispatcher correction: %s\n", kotoRunError(err))
+		fmt.Fprintf(os.Stderr, "niwa: warning: couldn't log the koto dispatcher correction: %v\n", err)
 	}
 }

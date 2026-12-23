@@ -3593,9 +3593,9 @@ grep -h '"session_id":"<session id>"' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto
 | `source` | `startup`, `resume`, `clear` or `compact`; left out when the hook was given anything else |
 | `dispatcher` | the dispatcher the launch record names |
 | `stands` | which dispatcher koto's record names now: `right`, the launch record's; `wrong`, another one or none; `unknown`, niwa couldn't tell |
-| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing needed writing), or `unknown` (koto ran out of time or was stopped by a signal, so it may have written it) |
+| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing was written, and `left` says what may still need it), or `unknown` (koto ran out of time or was stopped by a signal, so it may have written it) |
 | `left` | what is still open, in a list; left out when nothing is |
-| `command` | the koto command the line rests on; left out when koto isn't on `PATH` |
+| `command` | the koto command the line rests on, without its flags: `koto session origin anchor-<session id>` or `koto session anchor correct`; left out when koto isn't on `PATH` |
 | `exit_code` | that command's exit code; left out when it couldn't be started or didn't exit by itself |
 | `message` | the same in a sentence, with the commands that repair it where there are any |
 
