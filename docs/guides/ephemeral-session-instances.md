@@ -159,17 +159,34 @@ fallback notices and the low-disk warning.
 
 When the instance's marker says it's half-made or half-removed, or can't be
 read, the session is told that instead, and not to work there. For the first
-two a person should run `niwa destroy <name>`.
+two a person should copy out anything changed there since, then run
+`niwa destroy <name>`. When the marker is missing, can't be read or is reached
+through a link, see
+[Removing one by hand](half-made-and-half-removed.md#removing-one-by-hand). A
+state this niwa doesn't know is for a person to look at, with a newer niwa if
+one made it.
 
 If that folder is gone, or the mapping names a path anywhere else, the hook
-makes an instance as it does on a first start. A mapping that's there but can't
-be read may name an instance with work in it, so the hook makes nothing, leaves
-the record alone and tells the session which file it is (see
+goes on as it does on a first start. A mapping that's there but can't be read,
+or whose instance path can't be resolved, may name an instance with work in it.
+The hook then makes nothing, leaves the record alone and tells the session which
+file it is (see
 [When a session record is damaged](#when-a-session-record-is-damaged)).
 
+The hook makes an instance only where nothing stands in the way. A session's
+folder has the same name at every start, so it can be there with no usable
+mapping: the first start was killed before it wrote one, the record was
+removed, or the record names no instance. An empty folder is used. Anything
+else there, a link or a file included, is left as it is: the hook makes nothing,
+and tells the session what it found, not to work there, and what a person should
+do. For a folder a killed start left half-made, that's `niwa destroy <name>`;
+the next start doesn't finish it by itself. For a whole instance a person looks
+first, then repairs the session's record or moves the folder away.
+
 When two starts of one session overlap, the later one waits up to 20 seconds
-for the earlier one, then finds its instance. If the earlier one still isn't
-done, the later one makes nothing and tells the session so.
+for the earlier one, then finds its instance, or makes one if the earlier one
+failed and left nothing. If the earlier one still isn't done, the later one
+makes nothing and tells the session so.
 
 ### Why the context is injected
 
@@ -241,7 +258,10 @@ record without one reads as Claude's.
 
 Remove the file only once you've checked that no session still uses the
 instance it might have named. With the file gone, that instance reads as one no
-session owns, and the next command removes it if nothing else keeps it.
+session owns, and the next command removes it if nothing else keeps it. For a
+session the start hook serves, removing the file isn't enough to get a new
+instance: while the session's folder is still in the workspace root, the hook
+makes nothing. Look at what's in the folder and move it away first.
 
 An instance can have several records. When a readable one names it and that
 session is gone, niwa removes the instance even if a damaged record belongs to
@@ -256,7 +276,8 @@ the workspace's config with a newer copy, whichever command does it: only
 regular files are carried over. niwa writes no record as a link.
 
 A record that parses but holds no `instance_path` isn't damaged in this sense.
-It names no instance, and keeps none.
+It names no instance, and keeps none. The start hook still makes nothing over
+the session's folder when that's there.
 
 ## Teardown
 

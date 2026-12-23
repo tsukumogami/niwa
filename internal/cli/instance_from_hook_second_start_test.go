@@ -180,9 +180,9 @@ func mkdir(t *testing.T, path string) string {
 	return path
 }
 
-// A start with no mapping whose instance name is already a folder can still
-// reach the create. When strict mode refuses it, the folder stays and the
-// session is told; a start with no such folder leaves nothing behind.
+// A start with no mapping whose instance name is already a folder makes
+// nothing, whether or not a create would fail, and the session is told. A
+// start with no such folder whose create is refused leaves nothing behind.
 func TestSessionStart_RefusedCreateKeepsAFoundFolder(t *testing.T) {
 	for _, found := range []bool{true, false} {
 		t.Run(fmt.Sprintf("found=%v", found), func(t *testing.T) {
@@ -201,8 +201,8 @@ func TestSessionStart_RefusedCreateKeepsAFoundFolder(t *testing.T) {
 				t.Fatalf("start: %v\n%s", err, stderr)
 			}
 			ctx := decodeContext(t, out)
-			if said := strings.Contains(ctx, "The folder "+dir+" was there before this create"); said != found {
-				t.Errorf("the context says the folder was kept = %v, want %v:\n%s", said, found, ctx)
+			if said := strings.Contains(ctx, dir+" is already there"); said != found {
+				t.Errorf("the context says the folder is there = %v, want %v:\n%s", said, found, ctx)
 			}
 			if !found {
 				if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
@@ -259,7 +259,23 @@ func startedOnce(t *testing.T) (root, jobsDir string, m workspace.SessionMapping
 // A record of the session that can't be read may name an instance with work in
 // it, so the start makes nothing, leaves the record alone and names it.
 func TestSessionStart_UnreadableMappingMakesNothing(t *testing.T) {
+	recordBytes := func(record string) string {
+		data, err := os.ReadFile(record)
+		if err != nil {
+			return "unreadable"
+		}
+		return string(data)
+	}
 	for name, damage := range map[string]func(t *testing.T, record string){
+		"a path that can't be resolved": func(t *testing.T, record string) {
+			loop := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(record))), "loop")
+			if err := os.Symlink(loop, loop); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(record, []byte(fmt.Sprintf(`{"session_id":%q,"instance_path":%q}`, testSessionID, loop)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"cut short": func(t *testing.T, record string) {
 			if err := os.WriteFile(record, []byte(`{"session_id":`), 0o600); err != nil {
 				t.Fatal(err)
@@ -284,6 +300,7 @@ func TestSessionStart_UnreadableMappingMakesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			held := recordBytes(record)
 
 			failIfProvisioned(t)
 			out, stderr, err := startAtRoot(t, root, jobsDir)
@@ -299,6 +316,9 @@ func TestSessionStart_UnreadableMappingMakesNothing(t *testing.T) {
 			if after, err := os.Lstat(record); err != nil || !os.SameFile(before, after) {
 				t.Errorf("the record was replaced (%v)", err)
 			}
+			if got := recordBytes(record); got != held {
+				t.Errorf("the record holds %q, want %q", got, held)
+			}
 		})
 	}
 }
@@ -308,15 +328,23 @@ func TestSessionStart_SecondStartReportsAnInstanceThatIsNotReady(t *testing.T) {
 	for state, want := range map[string]string{
 		workspace.LifecycleProvisioning: "half-made",
 		workspace.LifecycleRemoving:     "half-removed",
-		"no marker":                     "can't read",
+		"no marker":                     "has no instance marker",
+		"damaged marker":                "has a marker niwa can't read",
+		"from-a-newer-niwa":             "a state this niwa doesn't know",
 	} {
 		t.Run(state, func(t *testing.T) {
 			root, jobsDir, m := startedOnce(t)
-			if state == "no marker" {
-				if err := os.Remove(filepath.Join(m.InstancePath, workspace.StateDir, workspace.StateFile)); err != nil {
+			marker := filepath.Join(m.InstancePath, workspace.StateDir, workspace.StateFile)
+			switch state {
+			case "no marker":
+				if err := os.Remove(marker); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			case "damaged marker":
+				if err := os.WriteFile(marker, []byte("{"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			default:
 				st, err := workspace.LoadState(m.InstancePath)
 				if err != nil {
 					t.Fatal(err)
@@ -335,8 +363,12 @@ func TestSessionStart_SecondStartReportsAnInstanceThatIsNotReady(t *testing.T) {
 			if !strings.Contains(ctx, want) || !strings.Contains(ctx, "Don't work in it") || strings.Contains(ctx, "cd "+m.InstancePath) {
 				t.Errorf("the context should say %q and not send the session there:\n%s", want, ctx)
 			}
-			if named := strings.Contains(ctx, "niwa destroy "+m.InstanceName); named != (state != "no marker") {
-				t.Errorf("the context names niwa destroy = %v:\n%s", named, ctx)
+			finishes := state == workspace.LifecycleProvisioning || state == workspace.LifecycleRemoving
+			if named := strings.Contains(ctx, "copy out anything changed there since, then run: niwa destroy "+m.InstanceName); named != finishes {
+				t.Errorf("the context names niwa destroy = %v, want %v:\n%s", named, finishes, ctx)
+			}
+			if named := strings.Contains(ctx, byHandGuide); named != strings.HasSuffix(state, " marker") {
+				t.Errorf("the context names the guide = %v:\n%s", named, ctx)
 			}
 		})
 	}
@@ -347,8 +379,11 @@ func TestSessionStart_SecondStartReportsAnInstanceThatIsNotReady(t *testing.T) {
 func TestSessionStart_OverlappingStartsProvisionOnce(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
 	refused := make(chan struct{}, 1)
-	origTry := tryInstanceLockFunc
-	t.Cleanup(func() { tryInstanceLockFunc = origTry })
+	origTry, origWait := tryInstanceLockFunc, instanceLockWait
+	t.Cleanup(func() { tryInstanceLockFunc, instanceLockWait = origTry, origWait })
+	// The second start waits while the first provisions for real, which a slow
+	// machine can take long over.
+	instanceLockWait = time.Minute
 	tryInstanceLockFunc = func(path, holder string) (func(), error) {
 		release, err := origTry(path, holder)
 		if errors.Is(err, workspace.ErrLockHeld) {
@@ -392,7 +427,17 @@ func TestSessionStart_OverlappingStartsProvisionOnce(t *testing.T) {
 		return orig(ctx, workspaceRoot, cwd, prefix, sep, workers)
 	}
 	_, stderr, err := startAtRoot(t, root, jobsDir)
-	got := <-second
+	if provisions.Load() == 0 {
+		t.Fatalf("the first start didn't provision: %v\n%s", err, stderr)
+	}
+	// Received before anything else can end the test: the second start reads
+	// the seams the cleanups put back.
+	var got result
+	select {
+	case got = <-second:
+	case <-time.After(2 * time.Minute):
+		t.Fatalf("the second start never ended (first start: %v)\n%s", err, stderr)
+	}
 	if err != nil {
 		t.Fatalf("first start: %v\n%s", err, stderr)
 	}
@@ -425,5 +470,165 @@ func TestSessionStart_BusySessionMakesNothing(t *testing.T) {
 	}
 	if ctx := decodeContext(t, out); !strings.Contains(ctx, "Another start of this session") {
 		t.Errorf("the session isn't told why it has no instance:\n%s", ctx)
+	}
+}
+
+// A lock that fails for another reason than being held is told to the session.
+func TestSessionStart_LockFailureMakesNothing(t *testing.T) {
+	root, jobsDir := secondStartWorkspace(t)
+	origTry := tryInstanceLockFunc
+	t.Cleanup(func() { tryInstanceLockFunc = origTry })
+	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, errors.New("no lock directory") }
+	failIfProvisioned(t)
+	out, stderr, err := startAtRoot(t, root, jobsDir)
+	if err != nil {
+		t.Fatalf("start: %v\n%s", err, stderr)
+	}
+	if ctx := decodeContext(t, out); !strings.Contains(ctx, "couldn't take a lock it needs (no lock directory)") {
+		t.Errorf("the session isn't told why it has no instance:\n%s", ctx)
+	}
+}
+
+// A config refresh takes the mapping store away for a moment under the store's
+// lock. A start in that moment waits for it instead of reading no mapping.
+func TestSessionStart_WaitsForAConfigRefresh(t *testing.T) {
+	root, jobsDir, m := startedOnce(t)
+	release, err := workspace.LockSessionStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := workspace.SessionsDir(root)
+	if err := os.Rename(store, store+".away"); err != nil {
+		t.Fatal(err)
+	}
+	back := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		back <- os.Rename(store+".away", store)
+		release()
+	}()
+	failIfProvisioned(t)
+	out, stderr, err := startAtRoot(t, root, jobsDir)
+	if backErr := <-back; backErr != nil {
+		t.Fatal(backErr)
+	}
+	if err != nil {
+		t.Fatalf("start: %v\n%s", err, stderr)
+	}
+	if ctx := decodeContext(t, out); !strings.Contains(ctx, "cd "+m.InstancePath) {
+		t.Errorf("the session isn't told of its instance:\n%s", ctx)
+	}
+}
+
+// With no usable mapping, a start leaves the session's folder as it is and
+// says what it found. The provisioner is the real one.
+func TestSessionStart_OccupiedFolderMakesNothing(t *testing.T) {
+	removeRecord := func(t *testing.T, record string) {
+		if err := os.Remove(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		arrange func(t *testing.T, record string, m workspace.SessionMapping)
+		want    string
+		destroy bool
+	}{
+		"first start killed": {func(t *testing.T, record string, m workspace.SessionMapping) {
+			removeRecord(t, record)
+			st, err := workspace.LoadState(m.InstancePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Lifecycle = workspace.LifecycleProvisioning
+			if err := workspace.SaveState(m.InstancePath, st); err != nil {
+				t.Fatal(err)
+			}
+		}, "is half-made", true},
+		"record removed": {func(t *testing.T, record string, _ workspace.SessionMapping) {
+			removeRecord(t, record)
+		}, "looks like a whole instance", false},
+		"record names no instance": {func(t *testing.T, record string, _ workspace.SessionMapping) {
+			if err := os.WriteFile(record, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "looks like a whole instance", false},
+		"half-made behind a link": {func(t *testing.T, record string, m workspace.SessionMapping) {
+			removeRecord(t, record)
+			st, err := workspace.LoadState(m.InstancePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Lifecycle = workspace.LifecycleProvisioning
+			if err := workspace.SaveState(m.InstancePath, st); err != nil {
+				t.Fatal(err)
+			}
+			stateDir, away := filepath.Join(m.InstancePath, workspace.StateDir), filepath.Join(t.TempDir(), "state")
+			if err := os.Rename(stateDir, away); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(away, stateDir); err != nil {
+				t.Fatal(err)
+			}
+		}, "is half-made", false},
+		"a link": {func(t *testing.T, record string, m workspace.SessionMapping) {
+			removeRecord(t, record)
+			away := filepath.Join(t.TempDir(), "moved")
+			if err := os.Rename(m.InstancePath, away); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(away, m.InstancePath); err != nil {
+				t.Fatal(err)
+			}
+		}, "it's a link or a file", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, jobsDir, m := startedOnce(t)
+			guidance := filepath.Join(m.InstancePath, "CLAUDE.md")
+			if err := os.WriteFile(guidance, []byte("edited by hand"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tc.arrange(t, filepath.Join(workspace.SessionsDir(root), testSessionID+".json"), m)
+			marker := filepath.Join(m.InstancePath, workspace.StateDir, workspace.StateFile)
+			before, err := os.ReadFile(marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			out, stderr, err := startAtRoot(t, root, jobsDir)
+			if err != nil {
+				t.Fatalf("start: %v\n%s", err, stderr)
+			}
+			if got, err := os.ReadFile(guidance); err != nil || string(got) != "edited by hand" {
+				t.Errorf("CLAUDE.md = %q, %v; want it unchanged", got, err)
+			}
+			if after, err := os.ReadFile(marker); err != nil || string(after) != string(before) {
+				t.Errorf("the marker changed (%v)", err)
+			}
+			ctx := decodeContext(t, out)
+			for _, want := range []string{m.InstancePath + " is already there", tc.want, "Don't work in it"} {
+				if !strings.Contains(ctx, want) {
+					t.Errorf("the context lacks %q:\n%s", want, ctx)
+				}
+			}
+			if named := strings.Contains(ctx, "niwa destroy"); named != tc.destroy {
+				t.Errorf("the context names niwa destroy = %v, want %v:\n%s", named, tc.destroy, ctx)
+			}
+		})
+	}
+}
+
+// An empty folder holds nothing to lose, so the start still uses it.
+func TestSessionStart_EmptyFolderStillProvisions(t *testing.T) {
+	root, jobsDir := secondStartWorkspace(t)
+	dir := mkdir(t, filepath.Join(root, "fb-cli-"+testSessionID[:sessionNamePrefixLen]))
+	out, stderr, err := startAtRoot(t, root, jobsDir)
+	if err != nil {
+		t.Fatalf("start: %v\n%s", err, stderr)
+	}
+	if ctx := decodeContext(t, out); !strings.Contains(ctx, "cd "+dir) {
+		t.Errorf("the session isn't sent to its instance:\n%s", ctx)
+	}
+	if st, err := workspace.LoadState(dir); err != nil || !st.IsReady() {
+		t.Errorf("the instance isn't ready (%v)", err)
 	}
 }
