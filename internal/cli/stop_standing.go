@@ -21,7 +21,8 @@ import (
 // aren't among retask's published state words (retaskStateWords): niwa retask
 // itself is never refused with one. They are defined from the observer's
 // decision reasons, which the observer checks for by name before it drops an
-// owed wake. The wake pass maps each to its own hold reason, spelled the same.
+// owed wake. The wake pass maps each to its own reason, spelled the same: the
+// first two hold the wake, and an unreadable note refuses it and holds nothing.
 const (
 	// retaskStoppedOnPurpose is a session niwa stop stopped, with nothing
 	// since that releases it.
