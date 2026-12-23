@@ -444,17 +444,16 @@ everyone else gets them back at the next niwa command run on the host.
   with no turn since, is a stop niwa made in order to wake the session and
   then didn't deliver the wake for; the command that made it has already
   reported that to whoever ran it, so it is `retask-stopped` and left. The
-  one exception is the stop of a bring-back: the observer's own note,
-  written after the runner last started the session, and the very note the
-  stop retask confirmed was recorded with, for an act the
-  observer's store records against the session as a bring-back, with the
-  stop confirmed by retask. The session then keeps the cause its stall had
-  and is decided by the table as any stopped session with that cause, R19's
-  wait and give-up included. When the store records the bring-back but not
-  the confirmation, because the observer never got to store it, somebody
-  else may have made the stop: row 3 doesn't apply and row 5 does. With no
-  bring-back in the store at all, row 3 applies. A stop the dialog work made
-  is not a bring-back's.
+  one exception is a bring-back's own stop: the observer's store records the
+  act as a bring-back and holds retask's confirmation of the stop with this
+  note's time, and the note was written after the runner last started the
+  session. The session then keeps the cause its stall had and is decided by
+  the table as any stopped session with that cause, R19's wait and give-up
+  included. When the store records the bring-back but not the confirmation,
+  because the observer never got to store it, somebody else may have made
+  the stop: row 3 doesn't apply and row 5 does. With no bring-back in the
+  store at all, row 3 applies. A stop the dialog work made is not a
+  bring-back's.
 
   *The runner's own stop.* The runner's stop command leaves no note. The
   runner's daemon settles a job `killed` when it kills a finished job, when
@@ -1492,6 +1491,10 @@ every act outcome.
   whose wake didn't go through), may record nothing either, since there is
   no process to stop; what the runner's listing shows afterwards hasn't been
   captured. `niwa stop` is recorded in both cases (R8).
+- The runner's own stop, given in the moment between the observer's last
+  check and its own stop of a stalled session, can't be told from the
+  observer's, and the session is woken. `niwa stop` can't land there: it
+  needs the instance lock the act holds, and is refused and says so (R18).
 - A session that finished its work, sat idle and then crashed is brought
   back as `process-died` and told to carry on, which costs a turn.
 - A session cut off mid-step can repeat what it was doing. The wake asks it
