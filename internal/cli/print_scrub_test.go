@@ -142,9 +142,9 @@ var printScrubAllow = []printAllow{
 	{
 		file: "removalpass/removal_gate.go", fn: "RemovalGate.askEnded", what: "the spare line's reason",
 		args: []string{"reason"},
-		why: "checkEnded builds every reason from niwa's own words, and each part that comes from the command " +
+		why: "CheckEnded builds every reason from niwa's own words, and each part that comes from the command " +
 			"or the configuration (its last output line, its start error, the configuration error and path) " +
-			"passes scrubGateText where checkEnded builds it; scrubbing the whole reason again would reach into the quoted line",
+			"passes scrubGateText where CheckEnded builds it; scrubbing the whole reason again would reach into the quoted line",
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsText", what: "the verdict label, check names, classes and notices",
@@ -158,9 +158,9 @@ var printScrubAllow = []printAllow{
 			"and passes every string from the unit or the over command (reason, note, mark fields) through removal.ScrubEvidence as it builds it",
 	},
 	{
-		file: "removalpass/verdicts.go", fn: "PrintVerdictsJSON", what: "the niwa.verdicts/v1 document",
+		file: "removalpass/verdicts.go", fn: "EncodeVerdicts", what: "the niwa.verdicts/v1 document",
 		args: []string{"doc"},
-		why:  "the document holds niwa's own values and unit-sourced fields each passed through removal.ScrubEvidence as it is built above the encode",
+		why:  "the document holds niwa's own values and unit-sourced fields each passed through removal.ScrubEvidence as VerdictsDocument builds it",
 	},
 	{
 		file: "instance_from_hook.go", fn: "runInstanceHookStart", what: "the SessionStart reply",
@@ -184,7 +184,7 @@ var printScrubAllow = []printAllow{
 	{
 		file: "removalpass/scrub_writer.go", fn: "ScrubLineWriter.emit", what: "the line's label",
 		args: []string{"s.prefix"},
-		why: "niwa's own label; its one setter, onReapStep.exec, builds it from fixed words and the session id " +
+		why: "niwa's own label; its one setter, OnReapStep.exec, builds it from fixed words and the session id " +
 			"passed through scrubOnReapText",
 	},
 	{
