@@ -260,6 +260,30 @@ func TestRunMergesUsesNoResultWhenAChunkFails(t *testing.T) {
 	}
 }
 
+// A chunk whose run succeeds with fewer results than merges is no answer at
+// all: used as it is, its results and every later chunk's would stand for
+// other candidates' merges.
+func TestRunMergesRejectsAChunkWithTooFewResults(t *testing.T) {
+	f := contentFixture(t)
+	merges, _ := mergesOf(t, f)
+
+	n := 0
+	short := func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+		if n++; n == 2 {
+			// git answers only the first merge of the second chunk, and exits 0.
+			return exec.CommandContext(ctx, "sh", "-c", `head -n 1 | git -C "$0" merge-tree --stdin --no-messages`, dir), nil
+		}
+		return plainGitCommand(ctx, dir, env, args...)
+	}
+	got, ok, err := runMerges(scanConfig{git: short}, f.repo, merges)
+	if n < 2 {
+		t.Fatalf("%d chunks ran; the test needs a second one to cut short", n)
+	}
+	if ok || err != nil || got != nil {
+		t.Errorf("a chunk one result long for %d merges: ok %t, err %v, %d results; want no answer", mergeChunk, ok, err, len(got))
+	}
+}
+
 func TestParseMergeTreeStdin(t *testing.T) {
 	tree1 := strings.Repeat("a", 40)
 	tree2 := strings.Repeat("b", 40)

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,5 +65,61 @@ func TestVerdictPassScansBesideTheRule(t *testing.T) {
 	}
 	if u.Verdict.Kind != removal.Reap {
 		t.Errorf("an instance holding nothing was kept: %s", describeItems(u.Verdict.Checks))
+	}
+}
+
+// The scan and the rule share the pass's one removal environment. Here both
+// go through it for real, the scan's git calls and its fetch included, with
+// the rule held until the scan's first call, so the race detector sees them
+// use its caches at once.
+func TestVerdictPassSharesOneEnvBesideTheRule(t *testing.T) {
+	f := newPassFixture(t)
+	f.commitUnpushed(t, "work")
+	// The remote moves on, so the scan has a commit to fetch.
+	base := filepath.Dir(f.root)
+	remote := filepath.Join(base, "remote", "app.git")
+	passGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
+	passGit(t, filepath.Join(base, "seed"), "commit", "-q", "--allow-empty", "-m", "later")
+	passGit(t, filepath.Join(base, "seed"), "push", "-q", remote, "main")
+
+	var env *removal.Env
+	prevEnv, prevEval, prevScan := newRemovalEnv, evaluateFunc, extraScanOptions
+	t.Cleanup(func() { newRemovalEnv, evaluateFunc, extraScanOptions = prevEnv, prevEval, prevScan })
+	newRemovalEnv = func(root, home, pathEnv string) *removal.Env {
+		env = prevEnv(root, home, pathEnv)
+		return env
+	}
+	scanning := make(chan struct{})
+	var once sync.Once
+	var fetches atomic.Int32
+	extraScanOptions = []workspace.ScanOption{
+		workspace.WithGitCommand(func(ctx context.Context, dir string, e []string, args ...string) (*exec.Cmd, error) {
+			once.Do(func() { close(scanning) })
+			return env.ScanCommand(ctx, dir, e, args...)
+		}),
+		workspace.WithRemoteFetch(func(ctx context.Context, dir, remote string, ids []string) (string, error) {
+			fetches.Add(1)
+			return env.ScanFetch(ctx, dir, remote, ids)
+		}),
+	}
+	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+		select {
+		case <-scanning:
+		case <-ctx.Done():
+		}
+		return prevEval(ctx, u, p)
+	}
+
+	u := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+	if fetches.Load() == 0 {
+		t.Error("the scan fetched nothing; the test needs it to use the shared environment's fetch")
+	}
+	if !u.Reached || u.Verdict.Kind != removal.Keep {
+		t.Fatalf("an instance with an unpushed commit: reached %t, %v (%s); want a keep", u.Reached, u.Verdict.Kind, describeItems(u.Verdict.Checks))
+	}
+	for _, name := range []removal.CheckName{removal.CheckScan, removal.CheckRepository} {
+		if items := checksNamed(u.Verdict, name); len(items) == 0 || !items[0].Held() {
+			t.Errorf("no held %s item in %s", name, describeItems(u.Verdict.Checks))
+		}
 	}
 }
