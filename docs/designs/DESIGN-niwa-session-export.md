@@ -876,7 +876,99 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The library gives a program in another module the reads niwa's commands
+already give any process running as the same account. It adds no network
+listener, no new credential and no new privilege. The risks are in what a
+host program could claim, hold or trigger through it, and in the two checks,
+which run code from the repository's history in CI.
+
+**Standing.** A host program could try to read as a person when an agent
+runs it. The standing is worked out from the process's environment,
+ancestors, terminal and account, the caller key is matched against session
+mappings by hash as it is today, and the claim goes through one narrowing
+function that returns the worked-out value or a narrower one. There is no
+parameter for the environment or home directory, no exported variable, and
+no interface a caller could implement to feed the placement. The functional
+test hooks, which can stop the ancestor walk or fake a terminal, are inert
+unless switched on by a file in the command package that a host can't link;
+a test builds the consumer with the `niwa_functional` tag and the hook
+variables set and requires the same answers. Residual: the standing is as
+strong as the commands' own. A process that an agent starts through
+something that detaches it from the agent's process tree and strips its
+environment reads the way it does when it runs a niwa command. This design
+doesn't change that, and the documentation says a caller's standing is
+niwa's reading, not proof.
+
+**The lock.** A host program holding an instance's lock stops `niwa resume`
+and removal on that instance for as long as it lives. That is the feature,
+and any process of the account could already take the same advisory lock
+directly, so the library grants nothing new. What it must not do is mislead:
+the holder name is refused when it begins with `niwa`, is empty, is longer
+than 64 bytes or holds a control character, so a refusal message can't be
+made to look like a niwa command or carry terminal escapes, and the process
+id in the holder line is written by the library. The lock file's path comes
+from the account's home and the canonical instance path only. The lock is
+released by the kernel when the process ends.
+
+**The verdict runs things.** Asking the verdict runs git and the other
+programs the command's read runs, and the commands the workspace's own
+configuration names for the read, with the host's environment, forge token
+variables included. A host that asks the verdict for a workspace it doesn't
+trust is running that workspace's configured commands, exactly as a person
+running `niwa reap --verdict-only` there would be. The library adds no path
+that skips a check the command makes before running them, because it calls
+the same pass. The documentation states what the call runs and reads, so a
+host's author can decide where to call it. The pass may make a scratch
+directory under the home directory and remove a mark, as the command does.
+The other reads write nothing, and a test holds that by comparing the
+workspace and home trees before and after.
+
+**Data exposure.** A launch record on disk holds the launch environment,
+caller key included. The exported `LaunchRecord` has four fields and none
+for environment or settings, and the "document only" list for the projection
+test can't name them because launch records have no `WriteJSON`. The
+sessions, verdict and authority documents carry what the commands print,
+which already includes local paths and session ids; a host that forwards
+them off the machine does so on its own decision. Returned warnings can
+contain paths. A test searches the consumer, the definitions, the samples
+and the guide for home paths, the running account's name, and ids outside
+the fixtures' fixed list.
+
+**Untrusted files.** The readers parse files a workspace holds, which
+another program may have written. Each reader returns the unreadable outcome
+on anything that doesn't parse or doesn't match, and never panics; fuzz
+tests over the three readers and over the schema-subset validator hold that.
+A later-version file is reported and left alone, so a file crafted with a
+high version can make niwa refuse a write but not overwrite or move
+anything.
+
+**The checks in CI.** The compatibility check builds and vets the consumer
+from the last release tag and from the pull request. `go build` and `go vet`
+compile and analyze; with cgo off and no generate step they don't run the
+code. The check's own test code does run, as every test in a pull request
+does, in a workflow with a read-only token, no secrets, and actions pinned
+by commit. The local module proxy serves only niwa's own module, from
+tracked files in a temporary directory; the checksum database is bypassed
+for that one module path and stays in force for every dependency. The
+release-notes job is the one place a write-capable token is used: it runs
+only on a maintainer's dispatch of `prepare-release.yml`, validates the tag
+input against the release-tag pattern, and treats the draft's body and the
+ledger as text it searches, never as commands.
+
+**Weakening the checks.** A pull request can add a ledger line, a
+did-not-run pair, or an entry in the covered list or the index. Each is a
+one-line change in a file whose only purpose is that exemption, so it is
+plain in review; a ledger line is also forced into the release notes, and a
+live line that matches no break fails. A test holds `compat/did-not-run.txt`
+to pairs made of a known check name and one of the five conditions.
+Resolving the last release from tags means someone who can push a tag can
+change what the checks compare against; pushing tags already requires write
+access to the repository.
+
+No dimension is left as not applicable: the design handles external input
+(workspace files), runs programs (the verdict), touches permissions (the
+lock, the standing), depends on the toolchain and CI, and returns local
+data.
 
 ## Consequences
 
