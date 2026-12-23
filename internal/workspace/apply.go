@@ -4149,7 +4149,7 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 		var dropped []unreadableRef
 		var blocked *blockedClone
 		if !cloned && !job.noPull {
-			result, syncErr := syncRepo(ctx, job.targetDir, job.defaultBranch, job.gone, noop)
+			result, syncErr := SyncRepo(ctx, job.targetDir, job.defaultBranch, job.gone, noop)
 			dropped = result.Dropped
 			if len(result.Blocked) > 0 {
 				blocked = &blockedClone{

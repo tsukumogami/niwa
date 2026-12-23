@@ -110,15 +110,11 @@ func PullRepo(ctx context.Context, repoDir, branch string, r *Reporter) (int, er
 // SyncRepo fetches, inspects, and optionally pulls a repository. It returns a
 // SyncResult describing what action was taken.
 // r receives all git output; pass a non-nil *Reporter.
-func SyncRepo(ctx context.Context, repoDir, defaultBranch string, r *Reporter) (SyncResult, error) {
-	return syncRepo(ctx, repoDir, defaultBranch, nil, r)
-}
-
-// syncRepo is SyncRepo for a clone that may borrow from a host mirror. When
-// the fetch fails it drops the remote-tracking refs that gone, with the
+//
+// When the fetch fails it drops the remote-tracking refs that gone, with the
 // remote, proves stale, and fetches once more (clearStaleRefs). Every result
-// after that carries the refs it dropped.
-func syncRepo(ctx context.Context, repoDir, defaultBranch string, gone goneFromMirror, r *Reporter) (SyncResult, error) {
+// after that carries the refs it dropped. A nil gone drops none.
+func SyncRepo(ctx context.Context, repoDir, defaultBranch string, gone goneFromMirror, r *Reporter) (SyncResult, error) {
 	if defaultBranch == "" {
 		defaultBranch = "main"
 	}

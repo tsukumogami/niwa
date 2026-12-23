@@ -52,8 +52,8 @@ It drops a ref only on proof: `origin` was asked for the commit by id and
 refused it as `not our ref`, and the clone borrows from a healthy mirror none
 of whose stores, retired ones included, holds the commit. Any other answer
 keeps the ref. So does an object or pack file niwa can't read, in a store or
-in the clone: that means it can't tell, not that the commit is gone. A commit the remote still serves is fetched back into the clone
-instead. Local branches, tags, the stash, a checked-out commit and other
+in the clone: that means it can't tell, not that the commit is gone. A commit the
+remote still serves is fetched back into the clone instead. Local branches, tags, the stash, a checked-out commit and other
 remotes' refs are never changed.
 
 A ref niwa keeps can leave the clone blocked, most often a local branch that
@@ -66,6 +66,9 @@ everything else was applied, but these clones get no updates until you fix them,
     refs/heads/old names commit <id>, which can't be read; it isn't a remote-tracking ref of origin, so niwa leaves it to you
       to clear it: git -C /work/myws/tools/app update-ref refs/heads/old refs/remotes/origin/main
 ```
+
+This holds for any clone a kept ref blocks, whether or not a lost mirror is
+the cause: a damaged clone that doesn't borrow is listed the same way.
 
 The command it gives moves a branch to the default branch's last fetched
 commit and leaves your files alone. A branch with unpushed commits of its own
