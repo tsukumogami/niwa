@@ -993,19 +993,16 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 
 // lastSessionCheck is the last full read before the pass's first removal:
 // the session store read again and a fresh claude agents listing. It keeps
-// the unit when Claude Code now lists one of its mapped Claude sessions, or
-// when the store or the listing can't be read. It starts no git. A unit
+// the unit when Claude Code now lists one of its mapped Claude sessions, when
+// the store or the listing can't be read, or when a damaged record may name
+// it. It starts no git. A unit
 // with no mapped Claude session asks for no listing. A session mapped after
 // this read is harmless: claudeOwners keeps only mappings at the unit's
 // original path, which is where the unit stays until it is gone.
 func (a *passActor) lastSessionCheck(t passUnit) keepWhy {
-	mappings, err := workspace.ListSessionMappings(a.root)
-	if err != nil {
-		return failedWhy("the session store can't be read again before the first removal: " + err.Error())
-	}
-	owners := claudeOwners(mappings, []string{t.InstancePath})
-	if len(owners) == 0 {
-		return keepWhy{}
+	owners, why := a.unitOwners(t, "the session store can't be read again before the first removal")
+	if len(owners) == 0 || why.Reason != "" {
+		return why
 	}
 	rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
 	if err != nil {
@@ -1138,21 +1135,34 @@ func (a *passActor) rereadFacts(t passUnit) keepWhy {
 	return heldWhy(reason)
 }
 
+// unitOwners is the unit's mapped Claude sessions, read from the session store
+// now, or the reason the unit keeps: a store that can't be read, which failed
+// words, or a record that may name the unit and can't be read or placed. A
+// record damaged since the pass's earlier reads would otherwise look like a
+// unit with no session, which every caller here lets go.
+func (a *passActor) unitOwners(t passUnit, failed string) ([]workspace.SessionMapping, keepWhy) {
+	mappings, unread, err := workspace.ReadSessionStore(a.root)
+	if err != nil {
+		return nil, failedWhy(failed + ": " + err.Error())
+	}
+	if why := unownedWhy(mappings, unread, t.InstancePath); why != "" {
+		return nil, failedWhy(why)
+	}
+	return claudeOwners(mappings, []string{t.InstancePath}), keepWhy{}
+}
+
 // sessionStep is the unit's session step: the unit's mapped Claude
 // sessions, read from the session store now, against the pass's one claude
 // agents listing. It returns the reason the unit keeps: a store or listing
-// that can't be read, or a mapped session Claude Code still lists. A
+// that can't be read, a damaged record that may name the unit, or a mapped
+// session Claude Code still lists. A
 // session Claude Code lists still exists, stopped or running, and the reap
 // takes an instance only once its session is deleted; it never removes a
 // session itself. A unit with no mapped Claude session asks for no listing.
 func (a *passActor) sessionStep(t passUnit) keepWhy {
-	mappings, err := workspace.ListSessionMappings(a.root)
-	if err != nil {
-		return failedWhy("the session store can't be read, so whether its sessions still exist is unknown: " + err.Error())
-	}
-	owners := claudeOwners(mappings, []string{t.InstancePath})
-	if len(owners) == 0 {
-		return keepWhy{}
+	owners, why := a.unitOwners(t, "the session store can't be read, so whether its sessions still exist is unknown")
+	if len(owners) == 0 || why.Reason != "" {
+		return why
 	}
 	rows, err := a.claudeListing()
 	if err != nil {

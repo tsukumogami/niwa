@@ -837,18 +837,23 @@ func unreadMayName(mappings []workspace.SessionMapping, unread []error, instance
 			return ""
 		}
 	}
-	return "a session record niwa can't read may name it; " + repairRecordStep(unread)
+	return "a damaged record may name it; " + repairRecordStep(unread)
 }
 
 // repairRecordStep is what a person does about the session records in unread,
-// then the first of them and why it can't be read. The step comes before the
-// cause, which is the longest part, since some callers bound the reason.
+// then the first of them, why it can't be read and how many more there are.
+// Removing the file is safe only once no session uses the instance it named:
+// without the record that instance reads as one no session owns, and the next
+// command may remove it. Some callers cut the reason at 200 characters, so the
+// step comes first and is short enough to leave the file's name whole
+// (TestDamagedRecord_TheReapLineNamesTheFile).
 func repairRecordStep(unread []error) string {
 	more := ""
 	if n := len(unread) - 1; n > 0 {
-		more = fmt.Sprintf("%d more like it; ", n)
+		more = fmt.Sprintf("; %d more like it", n)
 	}
-	return "repair the file, or remove it from .niwa/sessions: " + more + unread[0].Error()
+	return "repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: " +
+		unread[0].Error() + more
 }
 
 // unownedWhy is why instancePath can't be called unmapped: a mapping that

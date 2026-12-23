@@ -309,16 +309,13 @@ type markedVetRefusal struct {
 
 // markedSessions is the unit's mapped Claude sessions the pass's listing
 // holds, none of them running, or the reason the unit keeps: a store or
-// listing that can't be read, or a session running in the instance under a
+// listing that can't be read, a damaged record that may name the unit, or a
+// session running in the instance under a
 // mapped id or any other.
 func (a *passActor) markedSessions(t passUnit) ([]claudeSessionRow, keepWhy) {
-	mappings, err := workspace.ListSessionMappings(a.root)
-	if err != nil {
-		return nil, failedWhy("the session store can't be read, so its sessions can't be told: " + err.Error())
-	}
-	owners := claudeOwners(mappings, []string{t.InstancePath})
-	if len(owners) == 0 {
-		return nil, keepWhy{}
+	owners, why := a.unitOwners(t, "the session store can't be read, so its sessions can't be told")
+	if len(owners) == 0 || why.Reason != "" {
+		return nil, why
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
@@ -364,15 +361,12 @@ const (
 // Every mapped Claude session the listing holds must be one of chosen, the
 // sessions the session step chose to remove, listed under the same id and
 // still stopped, and no other session may be running in the instance.
-// Anything else, or a store or listing that can't be read, keeps the unit.
+// Anything else, a store or listing that can't be read, or a damaged record
+// that may name the unit, keeps it.
 func (a *passActor) lastMarkedSessionCheck(t passUnit, chosen []claudeSessionRow) keepWhy {
-	mappings, err := workspace.ListSessionMappings(a.root)
-	if err != nil {
-		return failedWhy("the session store can't be read again before the first removal: " + err.Error())
-	}
-	owners := claudeOwners(mappings, []string{t.InstancePath})
-	if len(owners) == 0 {
-		return keepWhy{}
+	owners, why := a.unitOwners(t, "the session store can't be read again before the first removal")
+	if len(owners) == 0 || why.Reason != "" {
+		return why
 	}
 	rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
 	if err != nil {

@@ -79,7 +79,7 @@ type sessionCandidate struct {
 
 // resolveSessionTarget finds the one session arg names in the workspace at
 // root, for verb. Its candidates are the session records
-// (workspace.ListSessionMappings) joined to the launch records
+// (workspace.ReadSessionStore) joined to the launch records
 // (workspace.ListLaunchRecords) by session id, then by dispatch id, so a
 // session with only one of the two records is a candidate too.
 //
@@ -90,7 +90,9 @@ type sessionCandidate struct {
 // class that matches: when the argument names different sessions in two
 // classes (one session's name is another's short id, say) it refuses with
 // ambiguous-target, because the verbs that use it act without a person
-// confirming the target. No match refuses with unknown-target.
+// confirming the target. No match refuses with unknown-target, or with
+// state-unknown while a session record can't be read, since that one may be
+// the target's.
 //
 // An empty argument, or one that starts with '-', is a usage error, refused
 // before either store is read. A launch store that fails its checks, or a
