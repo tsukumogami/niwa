@@ -49,8 +49,8 @@ var provisionedRecordBound = 20 * time.Second
 // holds nothing else is removed. A byte changed after this call (an edit by
 // the session, or by a person) makes the record stop matching, and the rule
 // keeps the instance on the file as before. A later niwa apply carries the
-// records while the bytes still match and never deletes the files
-// (carryProvisionedFiles).
+// records while the bytes still match, records what its own plugin pre-warm
+// changed, and never deletes the files (carryProvisionedFiles).
 //
 // It is called once, at the end of Applier.CreateWith, which every command
 // that makes an instance goes through: right after the instance is
@@ -220,13 +220,32 @@ func readProvisionedFile(path string) (data []byte, st *FileStat, ok bool, err e
 // the flag recorded without it. A path the pipeline produced this run is the
 // pipeline's and is left to it. The file itself is never deleted: its path
 // joins result.exemptPaths. The record is carried into result.managedFiles,
-// with the hash provisioning recorded, only while the file is still a
-// regular file holding those bytes. A file changed since (by a session, a
-// person, a setup script that ran again, or a pre-warm that enabled a new
-// plugin) or replaced by a link loses the record, and the removal rule keeps
-// the instance on it. The apply never records a file anew: only the moment
-// right after provisioning makes its bytes niwa's.
-func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result *pipelineResult) {
+// with the hash it had, only while the file is still a regular file holding
+// those bytes.
+//
+// settings.local.json alone can get a new hash, since the apply's own plugin
+// pre-warm writes every new plugin version into it. prewarmed is that file's
+// new record, or nil when niwa can't account for all the file holds. It is
+// non-nil only right after a pre-warm, in one of two cases (prewarmWatch):
+//
+//   - The file held its recorded bytes right before the pre-warm, and holds
+//     those settings plus what the pre-warm writes for the plugins and
+//     marketplaces the workspace declares.
+//   - The file holds exactly what the pre-warm generates for those plugins
+//     and marketplaces, and nothing else. No earlier record is needed, so an
+//     instance whose record an earlier apply dropped gets one again.
+//
+// A setting anyone else added, changed or removed, before the pre-warm or
+// while it ran, fails both. A write that leaves the same settings, in other
+// spacing or another key order, can pass, and loses nobody a setting.
+//
+// Any other changed file (changed by a session, a person or a setup script
+// that ran again) or one replaced by a link loses the record, and the
+// removal rule keeps the instance on it. The records reach the state only
+// with the apply's own save, so an apply that fails or is killed before it
+// leaves the earlier records, which no longer match a file the pre-warm
+// changed: the instance is then kept until an apply finishes.
+func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result *pipelineResult, prewarmed *ManagedFile) {
 	if existing == nil {
 		return
 	}
@@ -258,7 +277,13 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 				mf.Stat = st
 			}
 			result.managedFiles = append(result.managedFiles, mf)
+			if path == settings {
+				prewarmed = nil
+			}
 		}
+	}
+	if prewarmed != nil && !produced[prewarmed.Path] {
+		result.managedFiles = append(result.managedFiles, *prewarmed)
 	}
 }
 

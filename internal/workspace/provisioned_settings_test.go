@@ -120,9 +120,8 @@ func TestApplyProvisionedSettings_AChangedFileStaysAndLosesItsRecord(t *testing.
 	}
 }
 
-// A pre-warm during the apply that writes different bytes (a newly declared
-// plugin) leaves the file it wrote and drops the record: only provisioning
-// records the file.
+// A file that gains a plugin the workspace doesn't declare while the pre-warm
+// runs stays as it is and loses its record: niwa didn't write that.
 func TestApplyProvisionedSettings_APrewarmThatChangesTheFileDropsTheRecord(t *testing.T) {
 	f := newTrustFixture(t)
 	cfg := f.writeConfig(t, "")
