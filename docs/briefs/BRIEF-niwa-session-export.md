@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A Go program that builds on niwa's sessions can't import niwa's code: all of
   it is internal. It runs the binary and parses output, or reads niwa's files
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 This brief frames the first set of niwa packages a program outside niwa's
 repository can import, and the promise that comes with them. The downstream
