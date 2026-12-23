@@ -10,7 +10,8 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
   empty while there is one, and the run keeps the instance.
 
   For the same reason an instance no readable record names is kept while there
-  is one, by every command that removes an instance.
+  is one, by niwa reap and the commands a person names an instance to, except
+  niwa destroy --force, which warns and goes on.
 
   @critical
   Scenario Outline: niwa <command> removes a stopped worker's instance and leaves its unfinished run

@@ -75,10 +75,10 @@ func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 }
 
 // resetRefused adds the way to force to a refusal of the check an unforced
-// reset runs. While a session record that may name the instance can't be read,
-// a forced reset refuses too, so the refusal is left as it is.
+// reset runs. While the session records, or one that may name the instance,
+// can't be read, a forced reset refuses too, so the refusal is left as it is.
 func resetRefused(workspaceRoot, instanceDir string, err error) error {
-	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr == nil && unreadMayName(mappings, unread, instanceDir) != "" {
+	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || unreadMayName(mappings, unread, instanceDir) != "" {
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))

@@ -200,11 +200,18 @@ a session record niwa can't read may name it; repair the file, or remove it from
 | `niwa reset` | Refuses, with `--force` too: a forced reset ends an instance's sessions before it deletes anything, and can't tell which those are. |
 | `niwa watch discard` | Keeps the review whose own record is the damaged one. |
 
+`niwa watch` itself doesn't ask this question when it removes a finished
+review's instance: it goes by its own staged record, which names the session.
+
 Repair the file if you can: restore its permissions, or fill in the fields in
-the table above, taking `session_id` from the file's name. Remove it only once
-you've checked that no session still uses the instance it might have named.
-With the file gone, that instance reads as one no session owns, and the next
-command removes it if nothing else keeps it.
+the table above, taking `session_id` from the file's name. For a session
+`niwa dispatch` started, set `"origin": "dispatch"` too, or niwa won't read what
+keeps that session's instance, and for a Codex session `"agent": "codex"`: a
+record without one reads as Claude's.
+
+Remove the file only once you've checked that no session still uses the
+instance it might have named. With the file gone, that instance reads as one no
+session owns, and the next command removes it if nothing else keeps it.
 
 A record that parses but holds no `instance_path` isn't damaged in this sense.
 It names no instance, and keeps none.

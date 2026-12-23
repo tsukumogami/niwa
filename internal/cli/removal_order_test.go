@@ -789,3 +789,28 @@ func TestRemovalCleanup_AStopNamesTheFailedStepAndIsListedHalfRemoved(t *testing
 	}
 	assertPath(t, f.inst, false)
 }
+
+// A reset refused while the session records can't be read doesn't offer
+// --force: a forced reset reads them first and refuses for the same reason.
+func TestResetRefused_NoForceLineWhileTheRecordsCantBeRead(t *testing.T) {
+	root := t.TempDir()
+	inst := filepath.Join(root, "ws+a")
+	refusal := errors.New("nothing was reset")
+	if got := resetRefused(root, inst, refusal).Error(); !strings.Contains(got, "--force") {
+		t.Fatalf("with every record readable the refusal doesn't name --force: %s", got)
+	}
+
+	// A file where the folder of records goes can't be listed, for root either.
+	if err := os.MkdirAll(filepath.Join(root, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".niwa", "sessions"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := forcedResetRecords(root, inst); err == nil {
+		t.Fatal("a forced reset went on with the session records unread")
+	}
+	if got := resetRefused(root, inst, refusal).Error(); strings.Contains(got, "--force") {
+		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
+	}
+}
