@@ -128,6 +128,91 @@ func TestApply_FailsForACloneThatStaysBlocked(t *testing.T) {
 	}
 }
 
+// A machine whose git configuration asks for the old protocol, which takes no
+// request by commit id, still gets the remote's refusal: the ref is dropped and
+// the clone is fetched.
+func TestApply_DropsAStaleRefUnderProtocolVersion0(t *testing.T) {
+	f := newStaleRefFixture(t)
+	f.dropTopic(t)
+	f.loseMirror(t)
+	main := f.advanceMain(t)
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[protocol]\n\tversion = 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+
+	if out, err := f.apply(t); err != nil {
+		t.Fatalf("Apply: %v\n%s", err, out)
+	}
+	for _, clone := range f.clones() {
+		if hasRef(clone, "refs/remotes/origin/topic") {
+			t.Errorf("%s still has refs/remotes/origin/topic", clone)
+		}
+		if got := gitLine(t, clone, "rev-parse", "refs/remotes/origin/main"); got != main {
+			t.Errorf("origin/main in %s = %s, want %s", clone, got, main)
+		}
+	}
+}
+
+// The error says everything else was applied only when it was: not beside
+// another step's failure, which it reports too, and not when a repo's setup
+// script failed.
+func TestApply_ABlockedCloneBesideAnotherFailure(t *testing.T) {
+	const claim = "everything else was applied"
+	for name, tc := range map[string]struct {
+		fail  func(t *testing.T, f *staleRefFixture)
+		wants string // what the error says besides the blocked clone
+		claim bool
+	}{
+		"nothing else failed": {func(*testing.T, *staleRefFixture) {}, claim, true},
+		// A directory where the trust step keeps its lock file fails that step.
+		"a setup step failed": {func(t *testing.T, f *staleRefFixture) {
+			locks, err := filepath.Glob(filepath.Join(f.c.home, ".niwa", "locks", "codex-trust-*.lock"))
+			if err != nil || len(locks) != 1 {
+				t.Fatalf("trust locks = %v (%v), want one", locks, err)
+			}
+			if err := os.Remove(locks[0]); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(locks[0], 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "delivering ", false},
+		"a setup script failed": {func(t *testing.T, f *staleRefFixture) {
+			dir := filepath.Join(f.used(), "scripts", "setup")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "01-fail.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CODEX_HOME", "")
+			f := newStaleRefFixture(t)
+			mirrorGit(t, f.used(), "branch", "--no-track", "at", f.topic)
+			f.dropTopic(t)
+			f.loseMirror(t)
+			tc.fail(t, f)
+			err := f.sb.applier(f.c.home).Apply(context.Background(), f.c.cfg, f.configDir(), f.c.instanceRoot)
+			var blocked *FetchBlockedError
+			if !errors.As(err, &blocked) {
+				t.Fatalf("Apply = %v, want a FetchBlockedError", err)
+			}
+			for _, want := range []string{tc.wants, "app in " + f.used() + " was not fetched", "run niwa apply again"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error lacks %q:\n%v", want, err)
+				}
+			}
+			if got := strings.Contains(err.Error(), claim); got != tc.claim {
+				t.Errorf("the error says %q: %v, want %v:\n%v", claim, got, tc.claim, err)
+			}
+		})
+	}
+}
+
 // A branch that was force-pushed off the lost commit keeps its name on the
 // remote: the stale copy is dropped and the fetch makes it again at the new
 // commit.
@@ -456,11 +541,11 @@ func TestAskRemote(t *testing.T) {
 		t.Errorf("a cancelled question: %v, want remoteUnreachable", got)
 	}
 	// A server that speaks only the old protocol takes no request by id.
-	mirrorGit(t, clone, "config", "protocol.version", "0")
+	mirrorGit(t, clone, "config", "remote.origin.uploadpack", "env -u GIT_PROTOCOL git-upload-pack")
 	if got, words := askRemote(ctx, clone, f.topic); got != remoteUnclear || !strings.Contains(words, "unadvertised object") {
 		t.Errorf("a remote that takes no request by id: %v, %q; want remoteUnclear and git's words", got, words)
 	}
-	mirrorGit(t, clone, "config", "--unset", "protocol.version")
+	mirrorGit(t, clone, "config", "--unset", "remote.origin.uploadpack")
 	mirrorGit(t, clone, "remote", "set-url", "origin", "file://"+f.remote+".nowhere")
 	if got, _ := askRemote(ctx, clone, f.topic); got != remoteUnreachable {
 		t.Errorf("an unreachable remote: %v, want remoteUnreachable", got)

@@ -1180,7 +1180,10 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// failure reaches the user (R20).
 	if len(result.blocked) > 0 {
 		slices.SortFunc(result.blocked, func(x, y blockedClone) int { return strings.Compare(x.Dir, y.Dir) })
-		return errors.Join(result.procedureErr, &FetchBlockedError{clones: result.blocked})
+		return errors.Join(result.procedureErr, &FetchBlockedError{
+			clones:       result.blocked,
+			othersFailed: result.procedureErr != nil || len(result.setupIncomplete) > 0,
+		})
 	}
 	return result.procedureErr
 }

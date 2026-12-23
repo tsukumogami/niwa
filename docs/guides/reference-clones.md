@@ -67,6 +67,9 @@ everything else was applied, but these clones get no updates until you fix them,
       to clear it: git -C /work/myws/tools/app update-ref refs/heads/old refs/remotes/origin/main
 ```
 
+When a setup step or a repo's setup script failed in the same run, the first
+line leaves out "everything else was applied, but".
+
 This holds for any clone a kept ref blocks, whether or not a lost mirror is
 the cause: a damaged clone that doesn't borrow is listed the same way.
 

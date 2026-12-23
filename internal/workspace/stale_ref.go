@@ -159,7 +159,9 @@ const (
 // decide: git fails it while any other ref is unreadable, even after the
 // commit arrived. Only the server's own refusal of this very commit counts as
 // a no, and only a commit the clone can now read counts as a yes. No ref and
-// no FETCH_HEAD is written.
+// no FETCH_HEAD is written. The question goes over protocol version 2,
+// whatever the machine's git configuration says: over an older one git turns
+// the request down itself, and the server never gives its own refusal.
 //
 // Any other outcome is a lost connection or an answer niwa doesn't know, and
 // git's words don't tell those apart reliably. So niwa asks origin something
@@ -169,8 +171,8 @@ const (
 // with what git said.
 func askRemote(ctx context.Context, repoDir, commit string) (answer remoteAnswer, words string) {
 	for range 2 {
-		out, _ := boundedGit(ctx, "-C", repoDir, "fetch", "--no-auto-maintenance", "--no-tags", "--no-prune", "--no-write-fetch-head",
-			"--no-recurse-submodules", "--refmap=", "origin", commit)
+		out, _ := boundedGit(ctx, "-C", repoDir, "-c", "protocol.version=2", "fetch", "--no-auto-maintenance", "--no-tags",
+			"--no-prune", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "origin", commit)
 		if missing, err := missingObjects(ctx, repoDir, []string{commit}); err == nil && !missing[commit] {
 			return remoteServes, ""
 		}
@@ -302,16 +304,24 @@ type blockedClone struct {
 	Refs                     []unreadableRef
 }
 
-// FetchBlockedError is what Apply returns when everything was applied but one
-// or more clones can't be fetched, now or on any later apply, because a ref
-// niwa won't drop names a commit that can't be read. A remote that can't be
-// reached, or is lost part way through the questions, isn't one: that is a
-// warning, and the next apply tries again.
-type FetchBlockedError struct{ clones []blockedClone }
+// FetchBlockedError is what Apply returns, joined with a setup step's error if
+// there is one, when one or more clones can't be fetched, now or on any later
+// apply, because a ref niwa won't drop names a commit that can't be read. A
+// remote that can't be reached, or is lost part way through the questions,
+// isn't one: that is a warning, and the next apply tries again.
+type FetchBlockedError struct {
+	clones []blockedClone
+	// othersFailed says a setup step or a repo's setup script failed in the
+	// same apply, so the message can't say everything else was applied.
+	othersFailed bool
+}
 
 func (e *FetchBlockedError) Error() string {
 	var b strings.Builder
-	b.WriteString("everything else was applied, but these clones get no updates until you fix them, then run niwa apply again")
+	if !e.othersFailed {
+		b.WriteString("everything else was applied, but ")
+	}
+	b.WriteString("these clones get no updates until you fix them, then run niwa apply again")
 	for _, c := range e.clones {
 		fmt.Fprintf(&b, "\n  %s in %s was not fetched:", c.Repo, c.Dir)
 		for _, r := range c.Refs {
