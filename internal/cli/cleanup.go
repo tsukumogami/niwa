@@ -567,11 +567,19 @@ type cleanupSharing struct {
 }
 
 func readCleanupSharing(c sessionCandidate) cleanupSharing {
-	mappings, err := workspace.ListSessionMappings(c.WorkspaceRoot)
+	mappings, unread, err := workspace.ReadSessionStore(c.WorkspaceRoot)
 	if err != nil {
 		return cleanupSharing{err: fmt.Errorf("the workspace's session records can't be read, so niwa can't tell whether another session uses instance %s", c.InstanceName)}
 	}
-	if why := unplacedMapping(mappings, c.InstancePath); why != "" {
+	why := unplacedMapping(mappings, c.InstancePath)
+	if why == "" {
+		// Mappings are read back under the root's own path, which the
+		// candidate's may spell through a link. A path that can't be resolved
+		// comes back unchanged and matches none of them.
+		instance, _ := workspace.PathUnderRoot(c.WorkspaceRoot, c.InstancePath)
+		why = unreadMayName(mappings, unread, instance)
+	}
+	if why != "" {
 		return cleanupSharing{err: fmt.Errorf("niwa can't tell whether another session uses instance %s: %s", c.InstanceName, removal.ScrubEvidence(why, unitEvidenceMax))}
 	}
 	var s cleanupSharing

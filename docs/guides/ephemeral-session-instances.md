@@ -177,6 +177,56 @@ The on-disk instance directory is never renamed mid-session — renaming would
 break the running session's cwd — so durable identity stays the `session_id`,
 and any friendly slug is cosmetic metadata in `label`.
 
+### When a session record is damaged
+
+A record that can't be read (its permissions, say) or parsed (cut short, or
+edited by hand into something that isn't valid JSON) doesn't say which instance
+it names, so it may name any instance. While the workspace holds one, niwa
+judges an instance that a readable record names as it always does. An instance no readable record names is kept, and the answer is
+could-not-check. An instance made by `niwa create` has no session record, so
+it's one of these. The message names the file and what to do:
+
+```
+a damaged record may name it; repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
+```
+
+| Command | What it does with such an instance |
+|---------|------------------------------------|
+| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and for one whose record is damaged after the reap has read its session under the instance's lock. It prints nothing for any other. `--verdict-only` answers `could-not-check` for each, or `held` where another check holds it. |
+| `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. So does a target no readable record names: the damaged one may name it. |
+| `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
+| `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |
+| `niwa reset` | Refuses, with `--force` too: a forced reset ends an instance's sessions before it deletes anything, and can't tell which those are. |
+| `niwa watch discard` | Keeps the review when no readable record names its instance: the damaged one may be the review's own. |
+
+`niwa watch` itself doesn't ask this question when it removes a finished
+review's instance: it goes by its own staged record, which names the instance.
+
+Repair the file if you can: restore its permissions, or fill in the fields in
+the table above, taking `session_id` from the file's name. For a session
+`niwa dispatch` started, set `"origin": "dispatch"` too, or niwa won't read what
+keeps that session's instance, and for a Codex session `"agent": "codex"`: a
+record without one reads as Claude's.
+
+Remove the file only once you've checked that no session still uses the
+instance it might have named. With the file gone, that instance reads as one no
+session owns, and the next command removes it if nothing else keeps it.
+
+An instance can have several records. When a readable one names it and that
+session is gone, niwa removes the instance even if a damaged record belongs to
+another session of it that is still alive, unless another check finds that
+session: one running in the instance's directory is still seen. niwa can't tell
+that case from a damaged record of some other instance, and keeping every
+instance until the file is repaired would let one damaged file stop every
+removal in the workspace.
+
+A record that is a link, damaged or not, is lost the next time niwa replaces
+the workspace's config with a newer copy, whichever command does it: only
+regular files are carried over. niwa writes no record as a link.
+
+A record that parses but holds no `instance_path` isn't damaged in this sense.
+It names no instance, and keeps none.
+
 ## Teardown
 
 For a Claude Code session, teardown is **delete-only** and driven entirely by
@@ -1714,9 +1764,12 @@ Bash gets past it.
   the instance, the `[session.before_remove]` command keeping it, uncommitted
   changes, commits no remote has, and any repository or path the check can't
   read. It names each one, says nothing was reset and gives the
-  `niwa reset --force <name>` command. Before niwa shared the check, reset
-  looked for uncommitted changes only, so an instance with unpushed commits
-  and a clean work tree, or one with a session at work in it, was deleted.
+  `niwa reset --force <name>` command. It leaves that command out when the
+  session records can't say whose the instance is, a damaged one that may name
+  it included, since `--force` refuses then too. Before niwa shared the check,
+  reset looked for uncommitted changes only, so an instance with unpushed
+  commits and a clean work tree, or one with a session at work in it, was
+  deleted.
   Released work (`niwa release add`) is let go as destroy lets it go, with a
   removal record written before anything is deleted. Three things differ from
   destroy or from the old check. Reset also refuses while a process of one of
@@ -1751,8 +1804,10 @@ Bash gets past it.
   count.
   `niwa reset --force` refuses, with the instance untouched, when a session
   can't be ended, when Claude Code's sessions or the running processes can't be
-  listed, and when it's run from the instance's own session, which it would end
-  along with itself. A Codex session isn't seen by either form, as with
+  listed, when a damaged session record may name the instance (see
+  [When a session record is damaged](#when-a-session-record-is-damaged)), and
+  when it's run from the instance's own session, which it would end along with
+  itself. A Codex session isn't seen by either form, as with
   destroy.
   `niwa worktree from-hook` (its `WorktreeRemove` and `SubagentStop`
   teardowns, the cleanup after a failed create and the baseline it reads at

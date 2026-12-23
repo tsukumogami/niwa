@@ -258,7 +258,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	name := c.InstanceName
 	root := c.WorkspaceRoot
 
-	mappings, err := workspace.ListSessionMappings(root)
+	mappings, unread, err := workspace.ReadSessionStore(root)
 	if err != nil {
 		return refuse(retaskStateUnknown, "the workspace's session records can't be read: %v", err)
 	}
@@ -269,6 +269,9 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		return refuse(clidoc.ReasonNotDispatched, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(keep.Reason, unitEvidenceMax))
 	}
 	onInstance := mappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
+	if why := unreadMayName(mappings, unread, c.InstancePath); why != "" {
+		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(why, unitEvidenceMax))
+	}
 	m, ok := firstEphemeral(onInstance)
 	if !ok {
 		return refuse(clidoc.ReasonNotDispatched, "no dispatched session is mapped to instance %s; retire removes only an instance niwa made for a session", name)

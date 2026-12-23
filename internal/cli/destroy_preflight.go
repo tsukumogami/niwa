@@ -58,7 +58,8 @@ type preflightItem struct {
 // each instance that has a mapped session, since niwa can't then tell whether
 // that session is running. So is a mapping, or a running session's directory,
 // whose path can't be resolved and might be the instance's: an unplaced path
-// never reads as no session.
+// never reads as no session. And so is a session record that can't be read or
+// parsed, for an instance no readable record names (unreadMayName).
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
@@ -106,7 +107,7 @@ func preflightKept(r preflightRun) []destroyKept {
 		rows := sync.OnceValues(func() ([]claudeSessionRow, error) { return r.list(context.Background()) })
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			_, items[dir] = instanceSessions(mappings, storeErr, dir, rows)
+			_, items[dir] = instanceSessions(mappings, unreadRecords, storeErr, dir, rows)
 		}
 	}
 
@@ -160,15 +161,16 @@ func preflightKept(r preflightRun) []destroyKept {
 
 // instanceSessions reads which sessions run in the instance directory dir:
 // the running ones, and an item for each of them and for each reading that
-// couldn't say. mappings and storeErr are the session store's reading. rows
-// lists Claude Code's sessions, and is called only when a Claude session is
-// mapped to the instance. The preflight, an unforced reset's read right before
-// it deletes, and a forced reset's list of sessions to end all come from here.
-func instanceSessions(mappings []workspace.SessionMapping, storeErr error, dir string, rows func() ([]claudeSessionRow, error)) (running []runningSession, items []preflightItem) {
+// couldn't say. mappings, unreadRecords and storeErr are the session store's
+// reading. rows lists Claude Code's sessions, and is called only when a Claude
+// session is mapped to the instance. The preflight, an unforced reset's read
+// right before it deletes, and a forced reset's list of sessions to end all come
+// from here.
+func instanceSessions(mappings []workspace.SessionMapping, unreadRecords []error, storeErr error, dir string, rows func() ([]claudeSessionRow, error)) (running []runningSession, items []preflightItem) {
 	unread := func(why string) {
 		items = append(items, preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
 	}
-	why := unplacedMapping(mappings, dir)
+	why := unownedWhy(mappings, unreadRecords, dir)
 	if storeErr != nil {
 		why = fmt.Sprintf("could not read the session store to check whether a session runs in it (%v)", storeErr)
 	}

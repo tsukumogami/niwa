@@ -9,6 +9,10 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
   A session record niwa can't parse may name any instance, so the value stays
   empty while there is one, and the run keeps the instance.
 
+  For the same reason an instance no readable record names is kept while there
+  is one, by niwa reap and the commands a person names an instance to, except
+  niwa destroy --force, which warns and goes on.
+
   @critical
   Scenario Outline: niwa <command> removes a stopped worker's instance and leaves its unfinished run
     Given a clean niwa environment
@@ -54,3 +58,35 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
       | cleanup |
       | retire  |
       | destroy |
+
+  @critical
+  Scenario: a session record niwa can't parse keeps an instance no other record names
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the instance "myws" exists
+
+    Given a session record niwa can't parse is in the workspace
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is not 0
+    And the error output contains "repair the file, or remove it"
+    And the error output contains "dddddddd-dddd-4ddd-8ddd-dddddddddddd.json"
+    And the instance "myws" exists
+    When I run "niwa reset --force myws" under a pty
+    Then the exit code is not 0
+    And the error output contains "nothing was reset"
+    And the error output contains "dddddddd-dddd-4ddd-8ddd-dddddddddddd.json"
+    And the instance "myws" exists
+
+    Given the session record niwa can't parse is removed
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is 0
+    And the instance "myws" does not exist
