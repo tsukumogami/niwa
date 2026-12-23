@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -421,6 +423,25 @@ func TestMessageWithoutAnInterrupt(t *testing.T) {
 	}
 	if o.code != 0 || o.report.Replies != 1 || o.report.Interrupt != nil {
 		t.Errorf("exit %d, report %+v", o.code, o.report)
+	}
+}
+
+// TestSendDuringATurn holds Send to one open turn, which run never tests: it
+// stops at the first turn that doesn't end.
+func TestSendDuringATurn(t *testing.T) {
+	t.Parallel()
+	c, err := Start([]string{childBin, "--silent"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(context.Background(), "", "one"); err != nil {
+		t.Error(err)
+	}
+	if _, err := c.Send(context.Background(), "", "two"); err == nil || !strings.Contains(err.Error(), "hasn't ended") {
+		t.Errorf("second Send: %v, want a refusal", err)
+	}
+	if _, err := c.End(20 * time.Second); err != nil {
+		t.Error(err)
 	}
 }
 

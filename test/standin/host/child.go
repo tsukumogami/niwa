@@ -271,7 +271,7 @@ func (e event) interrupted() bool {
 
 // interruption is what came of interrupting a turn.
 type interruption struct {
-	Message        int    `json:"message"`          // which --message, from 1
+	Message        int    `json:"message"`          // which --message, from 1; the caller sets it
 	Sent           bool   `json:"sent"`             // the interrupt was written to the child
 	Answer         string `json:"answer"`           // the child's answer to it, or "none"
 	Stopped        bool   `json:"stopped"`          // the turn ended with a result that says it was cut short
@@ -306,6 +306,8 @@ func (c *Child) Interrupt(ctx context.Context, t *turn, after time.Duration) (in
 	return in, err
 }
 
+// interrupt is Interrupt without the wait for an exit. It fills in as it goes,
+// so what is known survives an error.
 func (c *Child) interrupt(ctx context.Context, t *turn, after time.Duration, in *interruption) error {
 	if c.runsFor(ctx, t, after) {
 		req := &request{id: newUUID(), answer: in.Answer}

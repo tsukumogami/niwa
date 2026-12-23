@@ -1,7 +1,7 @@
 // Command child is a scripted stand-in for `claude -p` with stream input and
-// output. It speaks the part of the protocol the host uses, needs no login and
-// answers every message the same way. The messages and modes it supports are
-// listed in ../README.md; change the two together.
+// output. It speaks the part of the protocol the host uses, needs no login and,
+// unless a flag says otherwise, answers every message the same way. The messages
+// and modes it supports are listed in ../README.md; change the two together.
 package main
 
 import (

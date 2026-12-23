@@ -87,8 +87,8 @@ and ends the child without sending the next message. The report says what happen
 "interrupt":{"message":1,"sent":true,"answer":"success","stopped":true,"alive":true,"result":"error_during_execution","terminal_reason":"aborted_streaming"}
 ```
 
-- `sent`: the interrupt was written. False when the turn ended first, the child
-  exited or showed no sign of starting within `--timeout`, or the write failed.
+- `sent`: the interrupt was written. False when the turn ended or the child exited
+  first, `--timeout` ran out before the interrupt was due, or the write failed.
 - `answer`: the child's answer to the request, `success` or `error: ` and a reason,
   or `none`.
 - `stopped`: the turn ended with a result that says it was cut short: its
@@ -143,8 +143,11 @@ It answers each one with these lines. The reply is `echo: ` and the message's
 content, in both the `assistant` and the `result` line. The `system` line comes
 before the first answer only, `num_turns` counts the messages so far, and
 `session_id` never changes. The result's `uuid` is its own, ending in the same number
-as `num_turns`. If the message had a `uuid`, the result also has it as
-`"user_message_uuid":"..."` and `"user_message_uuids":["..."]`. Each line has to be written out at once, not held in
+as `num_turns`. If the message had a `uuid`, every result for it, an interrupted
+turn's included, also has `"user_message_uuid":"..."` and
+`"user_message_uuids":["..."]` with that value.
+
+Each line has to be written out at once, not held in
 a buffer, since the host waits for it with the child's input still open:
 
 ```json
@@ -170,7 +173,7 @@ it exits 0.
 |---|---|
 | `--ignore-close` | stays alive after its input closes |
 | `--ignore-term` | ignores SIGTERM |
-| `--silent` | reads messages and never replies |
+| `--silent` | reads messages and interrupts and never replies |
 | `--long-turn` | prints only the `system` line for the first message, whose turn then runs until an interrupt; later messages are answered as usual |
 | `--ignore-interrupt` | reads interrupts and does nothing about them |
 | `--leave-process` | starts a second process in its group before it reads anything; that one ignores closed input, holds none of the child's pipes and ends on SIGTERM |
