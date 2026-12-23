@@ -62,14 +62,12 @@ kinds of harm follow.
   the folder. Others depend on the order in which Claude Code lists the
   session's two rows, and forcing a destroy deletes the folder with the program
   still running.
-- **A second copy can start.** On 2026-12-21, on macOS with niwa 0.67.2, a retask
-  of a session open in another program made Claude Code start a copy. The pass
-  that wakes sessions by itself uses the same code.
+- **A second copy can start.** On macOS with niwa 0.67.2, a retask of a session
+  that another process has open makes Claude Code start a copy. The pass that wakes sessions by itself uses the same code.
 - **niwa misinforms.** `niwa stop` says the session is already stopped, and
   `niwa sessions` shows nothing unusual.
 
-People who move between niwa and a desktop program are affected now. The number
-grows as other programs start listing niwa's sessions through its library.
+People who move between niwa and a desktop program are affected now.
 
 ### Words used here
 
@@ -158,6 +156,9 @@ grows as other programs start listing niwa's sessions through its library.
   say whether force would get past it. In a command with a JSON form, the
   document carries the reason word, the holder or the failed read's cause, and
   whether force overrides the refusal, worked out when the command refuses.
+  `niwa reap --verdict-only` is the exception: its document keeps its members, and
+  its reason starts with the reason word. niwa calls a process Claude Code only when
+  it can see that it is.
 
 ### Commands and passes
 
@@ -174,9 +175,10 @@ grows as other programs start listing niwa's sessions through its library.
   processes and none is working in the folder. Before it deletes anything, it prints
   which session it couldn't decide and why, and that a program working outside the
   folder may still have the session open. The guide says the same. Whatever the
-  answer, force doesn't
-  delete a folder where a live Claude Code process works that isn't one of
-  niwa's background sessions.
+  answer, when niwa can list processes, force doesn't delete a folder where a live
+  Claude Code process works that isn't one of niwa's background sessions. When it
+  can't, and the answer is not held, both commands do what they do today, and a
+  destroy that goes ahead warns.
 - **R13. Stop.** `niwa stop` on a held session refuses and changes nothing. On a
   stopped but undecided session it succeeds as today and says it can't tell
   whether the session is open elsewhere. A running session is stopped as today.
@@ -226,7 +228,8 @@ grows as other programs start listing niwa's sessions through its library.
 ### Quality
 
 - **R20. Cost.** One command or pass reads the source once for all its sessions,
-  and once more before each change it makes. With 50 live sessions and 500 records
+  once more for each removal, and at most three times more for each session it
+  wakes. With 50 live sessions and 500 records
   of ended processes, the median read takes under 50 ms on niwa's CI machines.
   `niwa sessions` never runs `claude` for the read, and runs no program at all
   unless a live process's record is damaged and names no session.
@@ -260,7 +263,7 @@ decided.
 - [ ] **AC4.** The state is `unknown`, with the cause, when the records folder is
   unreadable, when it is missing beside existing Claude Code job entries, and
   when a live process's record for the session lacks what tells a holder from a
-  background worker. (R4)
+  background worker, and when the session's own job entry can't be read. (R4)
 - [ ] **AC5.** With Claude Code's job folder there and empty, and no records folder,
   the state is `no`, and `niwa reap` removes a finished session. (R4)
 - [ ] **AC6.** A live process's record that names no session makes only instance
@@ -309,7 +312,9 @@ decided.
   process works in the folder, and refuse when one does or when processes can't
   be listed. (R12)
 - [ ] **AC20.** Those two commands refuse when a live Claude Code process with
-  another conversation works in the folder, and neither ends it. (R12)
+  another conversation works in the folder, and neither ends it. When processes
+  can't be listed and the session is free, destroy warns and goes ahead, and reset
+  refuses as it does today. (R12)
 - [ ] **AC34.** When either command goes ahead on an undecided session, its output
   names the session, the cause and the risk, and that output is there even when the
   first delete then fails. On a free session nothing of the kind is printed. The
@@ -353,7 +358,9 @@ decided.
   it. A held refusal names the holder's process id and says to quit it. An
   undecided one gives the cause. Where the command has a JSON form, the document
   carries the same facts, and says force overrides only when running the same
-  command with force would then go ahead. (R9)
+  command with force would then go ahead. The `--verdict-only` document carries the
+  reason word in its reason instead. When a record names a process that doesn't run
+  Claude Code, the text says to check what it is before ending it. (R9)
 - [ ] **AC30.** After the holder ends, every command in R10 to R15 and the listing
   gives the same result as for a session that was never held. (R19)
 
@@ -363,7 +370,8 @@ decided.
   median under 50 ms, and a test shows the read behind `niwa sessions` runs no
   program when every live record can be used. (R20)
 - [ ] **AC32.** One `niwa reap` over 50 finished sessions makes one read, plus one
-  for each removal. (R20)
+  for each removal. A wake pass over 10 sessions with nothing to wake makes one read,
+  and at most three more for each session it wakes. (R20)
 - [ ] **AC33.** AC1 to AC7 pass on macOS and on Linux in CI, with no API key set. A
   test of the code for other systems gets `unknown` when job entries exist.
   (R21, R23)

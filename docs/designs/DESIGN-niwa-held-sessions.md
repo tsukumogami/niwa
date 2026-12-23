@@ -48,8 +48,7 @@ rule for this, and its code differs by path:
 
 - `findSessionRow` (`internal/cli/retask.go`), which retask, cleanup and the wake
   pass go through, takes the first row. With the job's row first it sees an
-  ordinary stopped session and wakes it, and Claude Code starts a copy. This was
-  measured on 2026-12-21.
+  ordinary stopped session and wakes it, and Claude Code starts a copy.
 - `runningSessionsIn` (`internal/cli/destroy_session.go`), behind reap, retire and
   destroy, lets the last row win.
 - `niwa watch discard` takes the first row, and would run `claude rm`.
@@ -59,10 +58,10 @@ rule for this, and its code differs by path:
   skips it.
 
 Claude Code also writes one small file for each of its processes,
-`<config folder>/sessions/<pid>.json`. On macOS a holder's file had the session's
-id, `kind: "interactive"`, no job id, and an `entrypoint` of `sdk-ts` or
-`sdk-cli`. A niwa background session's had `kind: "bg"`, `entrypoint: "cli"` and
-a job id. niwa already reads these files one process at a time, in
+`<config folder>/sessions/<pid>.json`. On macOS, the file of a process that isn't a
+background worker has the session's id, `kind: "interactive"`, no job id, and an
+`entrypoint` such as `sdk-ts` or `sdk-cli`. A niwa background session's has
+`kind: "bg"`, `entrypoint: "cli"` and a job id. niwa already reads these files one process at a time, in
 `internal/callerplace` (who is calling), `internal/cli/reset_check.go` (is a
 session's process left) and `internal/observe/sources` (what is it waiting for).
 None looks through the folder for a session.
@@ -246,7 +245,7 @@ registers itself later adds a source and changes nothing else (Decision 3).
 - **Where the fact comes from, and how fresh.** `sessions/<pid>.json`, on macOS and
   Linux, with the process checked alive at that moment by its start time. It's
   read again right before each change.
-- **What unreadable looks like.** The four causes under Key Interfaces. No caller
+- **What unreadable looks like.** The causes under Key Interfaces. No caller
   can take one for "not held": the zero value of the answer is can't tell.
 - **Whether the two existing checks fold in.** No. The attached-terminal check is
   about a running background session, where closing niwa's worker would close
@@ -326,9 +325,12 @@ func (s *Snapshot) NotBackground(pid int) bool // a live record that isn't bg, o
 ```
 
 `ids` is the session's mapped id and, when it differs, the id it runs under now.
-Today's lookup of the second, `resumedRunningID`, returns the first on any failed
-read. It gets a form that returns the error, and when a job entry is there and can't
-be read the caller answers `unknown` (`job-entry-unreadable`).
+Today's lookup of the second, `ResumedRunningID`, can't be used for this: it returns
+the first id when a read fails, when two records disagree and when the tie to the
+instance fails, and it ignores `CLAUDE_CONFIG_DIR`. The new read takes
+`resumeSessionId` from the session's own job entry under `Config.JobsDir` and asks
+about both ids. When that entry can't be read, or two entries name different second
+ids for the session, the answer is `unknown` (`job-entry-unreadable`).
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -349,7 +351,7 @@ that names no session.
   "source": "process",
   "holder": {
     "pid": 4242, "kind": "program", "entrypoint": "sdk-ts",
-    "since": "2026-12-21T14:03:11Z", "program": "Claude"
+    "since": "2026-01-15T14:03:11Z", "program": "Claude"
   }
 }
 ```
@@ -357,7 +359,9 @@ that names no session.
 `cause` appears with `unknown` and is one of `records-missing`,
 `records-unreadable`, `record-unusable`, `job-entry-unreadable` and
 `system-unsupported`. For `record-unusable`, `record_pid` names the process, so a
-person knows what to end. The guide says
+person knows where to look. That number may belong to an unrelated process by now, so
+the text calls it a Claude Code process only when `callerplace.RunsClaude` says it is
+one. Otherwise it says to check what the process is before ending it. The guide says
 from the start that `source`, `cause` and the holder's `kind` can gain values, and
 that a reader decides on `state` alone. A later source adds `"source":
 "registered"`. A `yes` from any source wins, then `unknown`, then `no`.
@@ -373,7 +377,7 @@ undecided, as it does for a review with a note, so today's columns don't move:
 
 ```
 Session a1b2c3d4: open-elsewhere: pid 4242, a program (sdk-ts) started by Claude, since 14:03
-Session e5f6a7b8: open-elsewhere-unknown: the record of Claude Code process 4243 can't be used
+Session e5f6a7b8: open-elsewhere-unknown: the record for process 4243 can't be used
 ```
 
 **Refusals** carry `open_elsewhere` and `force_overrides`. The second is a boolean
@@ -394,8 +398,8 @@ replaces it, and its golden file changes with it.
 The removal pass builds its refusals in `internal/removalpass`, whose
 `RefusalAnswerer` carries only an answer and checks. It gains the hold, so that
 `internal/cli` can put the two members in the document. The `--verdict-only` document
-gets no new member: its reason starts with the reason word, as other kept units'
-reasons do in words of their own.
+gets no new member, which the requirements allow: its reason starts with the reason
+word, as other kept units' reasons do in words of their own.
 
 A removal's answer stays in today's words: `held` for a held session,
 `could-not-check` for an undecided one, with their exit codes.
@@ -434,39 +438,54 @@ the rest is `no`.
 | Path | First asks | Asks again |
 |---|---|---|
 | `niwa sessions`, library | building the rows, once a call | no change to guard |
-| reap, pass before a launch, `--verdict-only` | once a pass; `checkLiveness` and the trim read it from `Unit` | `takeUnit`, before the first step that changes anything; `trimTree`, beside its fresh process listing |
-| destroy, `--workspace`, reset | a step of its own ahead of `refuseStillNeeded` and `endResetSessions` | before the first delete |
-| cleanup | `cleanupReadEntry` | before `claude rm` |
+| reap, pass before a launch, `--verdict-only` | once a pass; `checkLiveness` and the trim read it from `Unit` | last in `actReap`'s `BeginRemoval` callback, beside `lastCheck`; in `trimTree`, after its gate and right before `TrimTreeFunc` |
+| destroy, `--workspace`, reset | a step of its own ahead of `RemovalPrelude`, `refuseStillNeeded` and `endResetSessions` | before the first delete |
+| cleanup | `cleanupReadEntry`, ahead of `RemovalPrelude` | in its `BeginRemoval` callback, and before `claude rm` when there is a job entry |
 | retire | before the mark is written | the removal's own second read |
-| watch discard | before `removeSession` | before the delete |
+| watch discard | ahead of `RemovalPrelude` and `removeSession` | before the delete |
 | `niwa watch` pass: continue a review | `continueReview`'s checks | retask's second read |
-| `niwa watch` pass: discards | the top of `discardDecidedDraft` and of `discardStagedRecord` | before the destroy |
+| `niwa watch` pass: discards | the top of `pruneDecidedDocument`, `discardDecidedDraft` and `discardStagedRecord` | after the gate, before the first change; again before the destroy |
 | Sweep of hook-made worktrees | before the idle test | before each removal |
 | stop | `stopSessionLocked`, before its short id test and "already stopped" | no launch or delete to guard |
 | retask, and all that wake through it | `classify`, and after the stop when the job entry is gone | `finalReread` |
 | resume | before the listing's checks | before the launch |
 | Grant change | through retask; the notice is `pending` with the reason word | as retask |
-| Wake pass | first of the holds, once a pass | retask's second read, and in `preDeliver` right before the claim is written |
+| Wake pass | first of the holds, once a pass | retask's second read, and in `preDeliver` after the wait command, before `takeSlot` |
 | Watcher | once a pass | through retask |
 
 Some of these need care.
 
 - **Retask, resume and watch discard** keep the calls the fix for
-  tsukumogami/niwa#1696 made. `sessionOpenElsewhere` stops reading rows and returns
-  this design's answer, from a fresh read at each call and for both ids, so there is
-  one check and not two. `listJobRow` beside it stays, because the listing still
+  tsukumogami/niwa#1696 made. `sessionOpenElsewhere` stops reading rows. It returns
+  this design's three-way answer in place of its boolean, from a fresh read at each
+  call and for both ids, so there is one check and not two. Each caller treats can't
+  tell as a refusal. `listJobRow` beside it stays, because the listing still
   shows two rows. Two answers change. A live `bg` process means not held, whatever
   its short id. A live process that isn't `bg` means held, even when its row is the
   only one.
+- **The removal passes.** The read taken for the whole pass decides first: a held or
+  undecided unit is kept in `takeUnit` before `RemovalPrelude`, which finishes an
+  earlier removal's leftovers and so changes things. After that the pass still runs the
+  workspace's gate command and several listings, and a holder can appear during any of
+  them. So the last read sits in the `BeginRemoval` callback, where a refusal puts the
+  marker back and nothing has been deleted. The trim has the same gap around its own
+  gate. Cleanup needs the callback too, because it skips `claude rm` when the job
+  entry is gone.
 - **Destroy and reset.** Force turns `refuseStillNeeded` into a warning, and
   `endResetSessions` stops what the listing calls running, which could be the holder.
   So the check comes before both, and force doesn't skip it.
 - **`discardStagedRecord`.** It runs for a review whose job entry is gone. It ends the
-  review's wait and deletes its mapping even when the instance is kept, so a held or
-  undecided review has to leave it at the top, with the staged record as it was.
+  review's wait and deletes its mapping even when the instance is kept, which would
+  leave niwa with a held session it no longer knows. So a held or undecided review
+  leaves it at the top. It asks again after the gate and before
+  `withdrawReviewNeeds`. A hold there, or one that `keptByRule` or the read before the
+  destroy finds, returns false with the mapping and the staged record in place.
+- **`pruneDecidedDocument`** removes a review's live store before it calls
+  `discardDecidedDraft`, so it asks before that.
 - **The wake pass's last read.** `preDeliver` runs the workspace's wait command after
-  retask's second read, so one more read follows that command. It comes before the
-  claim, because a refusal after it would spend the wait. The two other hooks that
+  retask's second read, so one more read follows that command. It comes before
+  `takeSlot`, because a refusal after that would keep one of the pass's sends, and one
+  after the claim would spend the wait. The two other hooks that
   clear a review's wait before a turn ask at the same point.
 - **Every builder of a removal `Unit`** sets the new fact, those that go through
   `rollbackUnit` included. Its zero value is can't tell, so a missed one would keep a
@@ -487,7 +506,7 @@ over.
 that `cleanup` and `reset` already use.
 
 - Held: they refuse.
-- Whatever the answer, they refuse when a process working in the folder has a live
+- Whatever the answer, when niwa can list processes, they refuse when a process working in the folder has a live
   record for which `NotBackground` is true, or has none but runs Claude Code
   (`callerplace.RunsClaude`).
 - Can't tell: they also refuse when any process works in the folder, or the listing
@@ -497,17 +516,19 @@ that `cleanup` and `reset` already use.
   one block a session, so a JSON document on standard output stays whole:
 
   ```
-  niwa: can't tell whether session e5f6a7b8 is open in another program: the record of
-  Claude Code process 4243 can't be used. Nothing works in its folder, so --force
+  niwa: can't tell whether session e5f6a7b8 is open in another program: the record for
+  process 4243 can't be used. Nothing works in its folder, so --force
   deletes it. A program working somewhere else could still have this session open.
   ```
 
-- Not held, and the listing fails: they go ahead as today, with a warning.
+- Not held, and the listing fails: as today. Destroy goes ahead, now with a warning.
+  Reset refuses when one of niwa's Claude Code sessions is mapped to the instance.
 
 **Cost.** A trial of these steps over 50 live and 500 ended records took 1.6 ms
 median and 27 ms at worst in 200 runs on a Mac. It listed the folder, checked 550
-processes and opened 50 files. A command makes one such read, and one more for each
-session it changes. On macOS an unusable record that names no session adds one
+processes and opened 50 files. A pass or command makes one such read for all its
+sessions, one more for each removal, and up to three more for each session it wakes,
+so waking eight sessions adds 24 reads, or about 40 ms at that median. On macOS an unusable record that names no session adds one
 `lsof` run over that one process, stopped after two seconds, in which case niwa can't
 tell where it works. Nothing else in the read runs a program.
 
@@ -537,8 +558,8 @@ and `outside_test.go`, which compares a whole row before and after a takeover an
 Both checks start a real Claude Code session on your account, and take about ten
 minutes. You need `jq`, and Claude Code's folder in its usual place, `~/.claude`. Use
 a workspace with nothing in it you'd miss: today's niwa may delete the
-session's folder or copy the conversation while another program has it. Until step 7
-is done, run no other niwa command there.
+session's folder or copy the conversation while another program has it. In Checks A and
+B, run only the niwa commands listed.
 
 **Check A: Claude Desktop, on a Mac**
 
@@ -547,7 +568,7 @@ is done, run no other niwa command there.
 2. Wait a minute. Run `niwa sessions` and copy the session id beside `hold-check`.
    Then run `niwa stop <that id>`. It must say the session is stopped.
 3. Open Claude Desktop and find that conversation among its Claude Code sessions.
-   Open it. If it isn't there, write that down and stop: the check has no result.
+   Open it. If it isn't there, write that down and go to step 8: the check has no result.
 4. In Terminal, run the lines below with the id in place of `ID`. The first prints
    file names only. Use the file it names in place of `FILE`, and the number in that
    name in place of `PID`.
@@ -590,7 +611,8 @@ is done, run no other niwa command there.
 Claude Code, if there is one. Do steps 1 to 3 of Check A with the
 new niwa, then:
 
-1. Run `niwa sessions`. **Pass:** `hold-check` has a line starting `open-elsewhere`.
+1. Run `niwa sessions`. **Pass:** below the table, a line starts
+   `Session <first eight characters of that id>: open-elsewhere:`.
 2. Run `niwa retask <that id> "Say hi"`. **Pass:** it refuses and names a pid.
 3. Dispatch and stop a second session, `hold-twin`, as in steps 1 and 2 of Check A.
    Delete both sessions' job entries with `claude rm <short id>`, so that niwa would
@@ -599,9 +621,10 @@ new niwa, then:
    it was kept has `open-elsewhere` in it. If `hold-twin`'s folder is still there,
    or `claude rm` refused for `hold-check`, this step proved nothing.
    The short id is the first eight characters of the session id.
-4. Quit Claude Desktop, wait ten seconds, and run `niwa sessions`. **Pass:** the
-   `open-elsewhere` line is gone. Then run `ls -d ~/.claude/sessions ~/.claude/jobs`.
+4. Quit Claude Desktop, wait ten seconds, and run `niwa sessions`. **Pass:** the line
+   from step 1 is gone. Then run `ls -d ~/.claude/sessions ~/.claude/jobs`.
    **Pass:** both are listed.
+5. Run `niwa reap`. **Pass:** the folder of `hold-check` is gone.
 
 ## Implementation Approach
 
@@ -717,10 +740,13 @@ them.
   holds a time and not a number.
 
 In each of them the removal passes and a forced removal still keep the folder when the
-holder works inside it.
+holder works inside it and niwa can list the holder's process. It can't list one on
+another machine, or one outside the container niwa runs in. A forced destroy of a
+session that reads not held also goes ahead, with a warning, when niwa can't list
+processes at all.
 
 **Time between check and act.** A holder can't be seen until it has started and
-written its record, and one can appear after the last read. The second read narrows
+written its record, and one can appear after the last read. The last read narrows
 the gap to that start-up time plus a few milliseconds. Claude Code offers no lock to
 take, so this risk stays. While a removal runs, the instance lock keeps other niwa
 commands away but not another program.
@@ -732,7 +758,9 @@ says so before it deletes, and the guide explains it.
 
 **Being locked out.** A stuck or forged record can keep a session's folder for as long
 as its process lives. The refusal names the process, for held and for a record that
-can't be used, so a person can end it. For destroy and reset, force is another way past
+can't be used, so a person can end it. A record that can't be used may carry the number
+of a process that has nothing to do with Claude Code, so the text says to check what
+it is first, unless niwa can see that it runs Claude Code. For destroy and reset, force is another way past
 can't tell.
 
 The design downloads nothing, adds no dependency, opens no network connection and
