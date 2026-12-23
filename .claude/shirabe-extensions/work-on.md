@@ -85,8 +85,8 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
 `.github/workflows/test.yml` as `hosted`, and a run leaves them to that job from the start: it runs
 here only the selected checks no hosted job covers. That's safe because every change that selects
 one of the three starts the workflow. Its pull request filter starts on every file except the ones
-it names with `!`, and `internal/verificationmap` fails when one of those could select a check left
-to the job.
+it names with `!`; the lines after those put some back, every `.go` file among them.
+`internal/verificationmap` fails when a file it leaves out could select a check left to the job.
 
 They still run here, as well as there, when:
 
@@ -99,7 +99,9 @@ They still run here, as well as there, when:
 - the pull request still shows no checks ten minutes after the run first looked.
 
 A run reads the map at its merge base, so a branch gets a new placement only after it merges main.
-The workflow starts only for a pull request into main.
+The workflow starts only for a pull request into main: for any other base, run with
+`--verification=local`, or the three may run nowhere. Changing the base to main later doesn't start
+it either, until the next push.
 
 When one of the three runs here and times out, the run may settle it on the hosted job at the same
 commit instead of ending: submit `verification_status: hosted_of_record`, with a public reason in
@@ -140,19 +142,20 @@ the others for every pull request that leaves one of the three to the hosted job
    or later: it fails unless all four ran and passed with no subtest skipped, and says so when koto
    is missing or too old.
 4. **Say in the pull request where the two Codex tests ran, or that they ran nowhere**, when the
-   change touches what niwa does with Codex. The runners have no Codex, so the unit test
-   `TestListAgentMCPServers_RealCodexWritesNoConfig` and the `@codex-posture` scenario "a dispatched
-   Codex worker keeps its granted posture across a resume" skip there. They run only when
-   `go-test-race` and `functional` run here, on a machine with Codex, so a change left to the hosted
-   job runs them nowhere unless someone runs them by hand. Either can skip here too, so only a log
-   that shows it passed counts.
+   change touches what niwa does with Codex; no other change could make them fail. The runners have
+   no Codex, so the unit test `TestListAgentMCPServers_RealCodexWritesNoConfig` and the
+   `@codex-posture` scenario "a dispatched Codex worker keeps its granted posture across a resume"
+   skip there. They run only when `go-test-race` and `functional` run here, on a machine with Codex,
+   so a change left to the hosted job runs them nowhere unless someone runs them by hand. Either can
+   skip here too, so only a log that shows it passed counts.
 
 The other differences: the hosted `go test` has `-timeout 20m`, not 30, and leaves out `-count=1`,
 so Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. It
 fails, rather than skips, without zsh, and uses sentinel `HOME` and `XDG_*` directories. It skips
 `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
 suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.
-`TestReviewClearByCallerKind` uses a fake koto there.
+`TestReviewClearByCallerKind` uses a fake koto there, and `koto-tests` doesn't run it, so it meets a
+real koto only when `go-test-race` or `docs-cli-scan` runs here.
 `TestKotoStore_SessionViewLetsInstalledKotoStatusRun` (koto 0.49.0 up to 0.51.0) and a few tests for
 an older git skip there.
 

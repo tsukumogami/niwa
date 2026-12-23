@@ -38,9 +38,9 @@ const (
 )
 
 // The parts of the Tests workflow that decide whether the job runs and what it
-// tests, without their comments. checkFilter reads the trigger's paths. They don't cover what another step does to the
-// checkout or the environment first, or what `make test-functional` itself
-// runs.
+// tests, without their comments. They don't cover the trigger's paths, which
+// checkFilter reads, what another step does to the checkout or the environment
+// first, or what `make test-functional` itself runs.
 const (
 	pullRequestText = `  pull_request:
     branches: [main]
@@ -176,7 +176,7 @@ func TestHostedEntriesMatchTheWorkflow(t *testing.T) {
 // alwaysStart are the files whose edits this package checks, and the action
 // the workflow's downloads go through. A change to one of them alone has to
 // start the workflow, whatever the map selects for it.
-var alwaysStart = []string{mapPath, prosePath, testsYML, "internal/verificationmap/**", ".github/actions/ci-download/**"}
+var alwaysStart = []string{mapPath, prosePath, testsYML, "internal/verificationmap/**", ".github/actions/ci-download/**", ".tsuku-recipes/**"}
 
 // checkFilter says which path can select a command the map leaves to the
 // hosted job without starting its workflow, or nil when none can.
@@ -326,6 +326,9 @@ func checkHosted(id string, c command, workflow string) error {
 	if want := []hostedJob{{testsYML, testJob, p.runs}}; !reflect.DeepEqual(c.Hosted, want) {
 		return fmt.Errorf("%s: the hosted entry is %+v, and the one compared with the local command is %+v: compare the two commands again, then update `compared`", id, c.Hosted, want)
 	}
+	if c.LocalOnly {
+		return fmt.Errorf("%s: local_only keeps the command here, so a run would never leave it to the hosted job", id)
+	}
 	lines := strings.SplitAfter(withoutComments(workflow), "\n")
 	for _, l := range lines {
 		if strings.HasPrefix(l, "defaults:") {
@@ -424,6 +427,7 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		edit func(*command)
 		want string
 	}{
+		{"the row keeps the command local again", func(c *command) { c.LocalOnly = true }, "local_only keeps the command here"},
 		{"the local command changes", func(c *command) { c.Run = append(c.Run, "-tags=x") }, "the local command is now"},
 		{"the row names another job", func(c *command) { c.Hosted = []hostedJob{{testsYML, "Test (macos-latest)", unitCommand}} }, "the hosted entry is"},
 		{"the hosted entry is gone", func(c *command) { c.Hosted = nil }, "the hosted entry is"},
@@ -476,6 +480,7 @@ func TestFilterCheckCatchesDrift(t *testing.T) {
 		{"the filter leaves out its own file", replace(goFiles+"      - '.github/workflows/test.yml'\n", goFiles), testsYML + " alone has to start the workflow"},
 		{"Go files aren't put back", replace(goFiles, ""), "**.go selects go-test-race"},
 		{"Go files are put back too early", early(goFiles), "**.go selects go-test-race"},
+		{"the filter leaves out the recipe", leftOut(".tsuku-recipes/**"), ".tsuku-recipes/** alone has to start the workflow"},
 		{"its own file is put back too early", early("      - '.github/workflows/test.yml'\n"), testsYML + " alone has to start the workflow"},
 		{"the download action is put back too early", early("      - '.github/actions/ci-download/**'\n"), "ci-download/** alone has to start the workflow"},
 		{"the filter lists every path the map names", func(w string, m *verificationMap) string {
