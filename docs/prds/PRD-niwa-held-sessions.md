@@ -183,8 +183,8 @@ People who move between niwa and a desktop program are affected now.
   answer, when niwa can list processes, force doesn't delete a folder where a live
   Claude Code process works that isn't niwa's own session for that instance, or a process
   niwa can't identify. When it can't, and the answer is not held, both commands do what
-  they do today, and a
-  destroy that goes ahead warns.
+  they do today, and a destroy that goes ahead warns. Forced reset still refuses, as
+  today, when a damaged session mapping could name the instance.
 - **R13. Stop.** `niwa stop` on a held session refuses and changes nothing. On a
   stopped but undecided session it succeeds as today and says it can't tell
   whether the session is open elsewhere, in its text and in its JSON form. A running
@@ -346,7 +346,8 @@ decided.
   `niwa watch` staged for a document too, which only its staged record names. (R12, R22)
 - [ ] **AC19.** On an undecided session, those two commands go ahead when no
   process works in the folder, and refuse when one does or when processes can't
-  be listed. (R12)
+  be listed. Forced reset still refuses when a damaged session mapping could name the
+  instance, as today. (R12)
 - [ ] **AC20.** Those two commands refuse when a live Claude Code process with
   another conversation works in the folder, and neither ends it. When processes
   can't be listed and the session is free, destroy warns and goes ahead, and reset

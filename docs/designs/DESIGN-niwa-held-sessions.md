@@ -355,12 +355,12 @@ Some staged records don't give an id:
   its name is one a dispatch or a `niwa watch` pass gives.
 
 A session mapping that can't be used is treated the same way: when `UnreadMayName` gives a
-reason for a folder, the folder is can't tell. Forced reset still refuses there, as today.
+reason for a folder, and no good staged record names it, the folder is can't tell. Forced reset still refuses there, as today.
 
 These have the cause `niwa-record-unusable`. The text names the record, or says that the
 records can't be listed. It says to repair the record, or to move its file away once its
-session is known to be finished. `--force` gets past it for one folder and doesn't clear
-the record.
+session is known to be finished. `niwa destroy --force` gets past it for one
+folder, and forced reset does so only for a staged record. Neither clears the record.
 
 Today's lookup of a session's second id, `ResumedRunningID`, can't be used for this: it returns
 the first id when a read fails, when two records disagree and when the tie to the
