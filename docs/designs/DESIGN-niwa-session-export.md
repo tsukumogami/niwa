@@ -610,8 +610,8 @@ nothing comes from the current directory.
 
 An instance is named one way, in every call that takes one: `instancePath
 string`, the absolute path of the instance's root directory. `LockInstance`,
-`RemovalVerdict` and `SessionAuthority` all pass it through one unexported
-function of the root package, which canonicalizes it as the lock does,
+`RemovalVerdict` and `SessionAuthority` all pass it through one function,
+`workspace.InstanceRoot`, which canonicalizes it as the lock does,
 finds the instance and its workspace with `workspace.FindInstance`, and
 requires the instance found to be the path given. A relative path, a
 directory inside an instance, a workspace root and a path where no instance
