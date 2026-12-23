@@ -4,7 +4,8 @@ Two small test programs for holding a Claude Code session as a child process
 over its stream protocol: JSON lines in on standard input, JSON lines out on
 standard output.
 
-- `host` starts one child, passes it messages, ends it and reports how it ended.
+- `host` starts one child, passes it messages, can interrupt one of them, ends the
+  child and reports how it ended.
 - `child` is a scripted child. It needs no login and answers every message the
   same way.
 
@@ -14,7 +15,7 @@ of a niwa release. They register nothing with niwa and write no niwa record.
 ## The host
 
 ```
-host [--message TEXT]... [--timeout 2m] [--wait 2s] -- command [arg...]
+host [--message TEXT]... [--interrupt N] [--interrupt-after 1s] [--timeout 2m] [--wait 2s] -- command [arg...]
 ```
 
 The child's command is an argument, so a scripted child and a real one run
@@ -31,26 +32,74 @@ longer to exit, and drops the variable Claude Code sets in the shells it starts,
 as the real-mode test does.
 
 Each `--message` is one turn: the host sends it and waits up to `--timeout` for
-the turn's `result` line before it sends the next. A result doesn't name the
-message it answers, so the host takes the next one it reads as the reply. The
-child gets the host's working directory, environment and standard error. Its
-output lines are passed through as they are, and the host adds one line at the
-end:
+the turn's `result` line before it sends the next. Only one turn is ever open, so
+the first result read during a turn is that turn's, and one read between turns is
+dropped. The child gets the host's working directory, environment and standard
+error. Its output lines are passed through as they are, and the host adds one line
+at the end:
 
 ```json
 {"type":"standin_report","pid":4242,"replies":1,"ended_by":"close","exit":"exit status 0"}
 ```
 
 - `pid`: the child's process id, which is also its process group's.
-- `replies`: turns that ended with a result that isn't an error.
+- `replies`: turns that ended with a result that isn't an error. An interrupted
+  turn isn't counted.
+- `interrupt`: what came of `--interrupt` (below), once that message was sent.
 - `ended_by`: the last step taken to empty the process group (below).
 - `exit`: how the child itself ended, such as `exit status 0` or `signal: killed`.
-- `error`: present when a message got no reply, the turn ended in an error, or a
-  process was left. The host then exits 1.
+- `error`: present when a message got no reply, the turn ended in an error, the
+  interrupt didn't stop its turn, or a process was left. The host then exits 1.
 
 There is no report when the child's command can't be started, which exits 1, or
 when the host's own arguments are wrong, which exits 2. Both say why on standard
 error.
+
+### Interrupting a turn
+
+`--interrupt N` interrupts the turn of the Nth message, counting from 1, and then
+sends the next message to the same child:
+
+```bash
+/tmp/host --interrupt 1 --message "one" --message "two" -- /tmp/child --long-turn
+```
+
+The host waits for the child to start on the turn: the first line it prints after
+the message, leaving out `system` lines other than `init`, which can come from
+start-up. It gives the turn `--interrupt-after` to run, then sends:
+
+```json
+{"type":"control_request","request_id":"6f1c1f0e-7d0b-4c55-9d43-0c6a1b8f2e11","request":{"subtype":"interrupt"}}
+```
+
+It then waits for the turn's result. `--timeout` covers the whole turn, from the
+message to that result. If it runs out, the host reports that the turn didn't stop
+and ends the child without sending the next message. The report says what happened:
+
+```json
+"interrupt":{"message":1,"sent":true,"answer":"success","stopped":true,"alive":true,"result":"error_during_execution","terminal_reason":"aborted_streaming"}
+```
+
+- `sent`: the interrupt was written. False when the turn ended first.
+- `answer`: the child's answer to the request, `success` or `error: ` and a reason,
+  or `none`.
+- `stopped`: the turn ended with a result that says it was cut short: its
+  `terminal_reason` is `aborted_streaming` or `aborted_tools`, or it has none and its
+  subtype is `error_during_execution`. A turn that ran to its own end isn't stopped.
+- `alive`: the child was still running half a second after the turn's result, or
+  when the host gave up on the turn.
+- `result`, `terminal_reason`: the result's subtype and reason, when there was one.
+
+With this flag each message also carries a `uuid`. A result that lists messages in
+`user_message_uuids`, or names one in `user_message_uuid`, is taken only for a
+message it names, so a late result of the interrupted turn can't pass for the next
+reply. A result's own `uuid` is a different id and isn't compared.
+
+None of this has been checked against a real Claude Code. The request, its answer
+and the result's fields are read from the source of the public
+[Python Agent SDK](https://github.com/anthropics/claude-agent-sdk-python/tree/469aea858c5450670319a1b99127eed2899dd047/src/claude_agent_sdk)
+(`_internal/query.py` and `types.py`). That an older Claude Code ends an interrupted
+turn with `error_during_execution` and no `terminal_reason` is an assumption.
 
 ### How the host ends the child
 
@@ -65,15 +114,15 @@ that empties the group:
 
 A Ctrl-C, SIGTERM or SIGHUP to the host ends the child the same way. Two things
 are out of its reach: a process that moved itself to another group, and a host
-killed by any other signal, such as SIGKILL, which leaves the child running with
-its input closed and nobody reading its output.
+killed by any other signal, such as SIGKILL, which may leave the child running
+with its input closed and nobody reading its output.
 
 ## The scripted child
 
 A copy of the child can be written from this section.
 
-It reads one kind of line, a user message with text content. Other fields are
-ignored:
+It reads two kinds of line. One is a user message with text content, with or
+without a `uuid`. Other fields are ignored:
 
 ```json
 {"type":"user","message":{"role":"user","content":"hello"},"parent_tool_use_id":null}
@@ -82,24 +131,37 @@ ignored:
 It answers each one with these lines. The reply is `echo: ` and the message's
 content, in both the `assistant` and the `result` line. The `system` line comes
 before the first answer only, `num_turns` counts the messages so far, and
-`session_id` never changes. Each line has to be written out at once, not held in
+`session_id` never changes. The result's `uuid` is its own, ending in the same number
+as `num_turns`. If the message had a `uuid`, the result also has it as
+`"user_message_uuid":"..."` and `"user_message_uuids":["..."]`. Each line has to be written out at once, not held in
 a buffer, since the host waits for it with the child's input still open:
 
 ```json
 {"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000000","claude_code_version":"scripted"}
 {"type":"assistant","session_id":"00000000-0000-4000-8000-000000000000","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"text","text":"echo: hello"}]}}
-{"type":"result","subtype":"success","is_error":false,"session_id":"00000000-0000-4000-8000-000000000000","num_turns":1,"result":"echo: hello"}
+{"type":"result","subtype":"success","is_error":false,"session_id":"00000000-0000-4000-8000-000000000000","uuid":"00000000-0000-4000-8000-000000000001","num_turns":1,"result":"echo: hello"}
 ```
 
-A line that isn't JSON, or is any other message (a control request, content
+The other is the interrupt shown above. It answers with the request's id and, when a
+turn is running (`--long-turn`), ends that turn with a result:
+
+```json
+{"type":"control_response","response":{"subtype":"success","request_id":"6f1c1f0e-7d0b-4c55-9d43-0c6a1b8f2e11","response":{}}}
+{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","session_id":"00000000-0000-4000-8000-000000000000","uuid":"00000000-0000-4000-8000-000000000001","num_turns":1}
+```
+
+A line that isn't JSON, or is any other message (another control request, content
 missing or given as a list of blocks), ends it with exit status 1 and a reason on standard
-error. When its input closes it exits 0.
+error, and so does a user message sent while a turn is running. When its input closes
+it exits 0.
 
 | Flag | Effect |
 |---|---|
 | `--ignore-close` | stays alive after its input closes |
 | `--ignore-term` | ignores SIGTERM |
 | `--silent` | reads messages and never replies |
+| `--long-turn` | prints only the `system` line for the first message, whose turn then runs until an interrupt; later messages are answered as usual |
+| `--ignore-interrupt` | reads interrupts and does nothing about them |
 | `--leave-process` | starts a second process in its group before it reads anything; that one ignores closed input, holds none of the child's pipes and ends on SIGTERM |
 
 These lines carry only the fields the host and its tests need. A real session

@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -21,16 +24,49 @@ type Child struct {
 	cmd     *exec.Cmd
 	stdin   *os.File
 	stdout  *os.File
-	results chan result   // a turn's result, until Send takes it
 	exited  chan struct{} // closed once the process itself has been reaped
 	drained chan struct{} // closed once its standard output is read to the end
+
+	mu    sync.Mutex
+	open  *turn    // the turn whose result hasn't been read; at most one
+	asked *request // the last interrupt sent
 }
 
-// result is the part of a "result" line the host reads.
-type result struct {
+// turn is one message and what the child has said about it. It is open from
+// before the message is written until the child's result for it is read.
+type turn struct {
+	uuid    string        // the message's uuid, "" when it was sent without one
+	running bool          // whether started is closed; guarded by Child.mu
+	started chan struct{} // closed at the first sign the child is working on it
+	ended   chan struct{} // closed once result is set
+	result  event
+}
+
+// request is a control request and the child's answer to it. The answer is
+// guarded by Child.mu.
+type request struct {
+	id     string
+	answer string
+}
+
+// event is the part of the child's lines the host reads.
+type event struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
-	IsError bool   `json:"is_error"`
+
+	// Of a "result". The line's own "uuid" is the result's, not the message's,
+	// so it isn't read.
+	IsError          bool     `json:"is_error"`
+	TerminalReason   string   `json:"terminal_reason"`
+	UserMessageUUID  string   `json:"user_message_uuid"`
+	UserMessageUUIDs []string `json:"user_message_uuids"`
+
+	// Of a "control_response".
+	Response struct {
+		Subtype   string `json:"subtype"`
+		RequestID string `json:"request_id"`
+		Error     string `json:"error"`
+	} `json:"response"`
 }
 
 // Start runs argv in its own process group. Every line it prints is copied to
@@ -65,7 +101,6 @@ func Start(argv []string, out io.Writer) (*Child, error) {
 		cmd:     cmd,
 		stdin:   stdin,
 		stdout:  stdout,
-		results: make(chan result, 1),
 		exited:  make(chan struct{}),
 		drained: make(chan struct{}),
 	}
@@ -90,12 +125,9 @@ func (c *Child) read(out io.Writer) {
 				line = append(line, '\n')
 			}
 			_, _ = out.Write(line)
-			var res result
-			if json.Unmarshal(line, &res) == nil && res.Type == "result" {
-				select {
-				case c.results <- res:
-				default: // an unasked-for result is already waiting
-				}
+			var ev event
+			if json.Unmarshal(line, &ev) == nil {
+				c.note(ev)
 			}
 		}
 		if err != nil {
@@ -104,38 +136,103 @@ func (c *Child) read(out io.Writer) {
 	}
 }
 
-// Send passes the child one user message and waits for the turn's result. It
-// takes the next result line as the reply: the protocol's result doesn't name
-// the message it answers. Once ctx has ended, the message may be half written
-// and the child can only be ended.
-func (c *Child) Send(ctx context.Context, text string) error {
-	line, err := json.Marshal(map[string]any{
+// note records what a line says about the open turn or the last interrupt. A
+// result that isn't the open turn's is dropped, so it can't be taken for the
+// next message's.
+func (c *Child) note(ev event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := c.open
+	switch {
+	case ev.Type == "control_response":
+		if c.asked != nil && ev.Response.RequestID == c.asked.id {
+			c.asked.answer = ev.Response.Subtype
+			if ev.Response.Error != "" {
+				c.asked.answer += ": " + ev.Response.Error
+			}
+		}
+	case t == nil:
+	case ev.Type == "result":
+		if t.owns(ev) {
+			t.result = ev
+			close(t.ended)
+			c.open = nil
+		}
+	case ev.Type == "system" && ev.Subtype != "init":
+		// Start-up lines, such as a hook's, can come before the turn runs.
+	case !t.running:
+		t.running = true
+		close(t.started)
+	}
+}
+
+// owns reports whether res is this turn's result. A result that names the
+// messages it answers has to name this one. One that names none is this
+// turn's, because no other turn is open.
+func (t *turn) owns(res event) bool {
+	named := res.UserMessageUUIDs
+	if len(named) == 0 && res.UserMessageUUID != "" {
+		named = []string{res.UserMessageUUID}
+	}
+	return t.uuid == "" || len(named) == 0 || slices.Contains(named, t.uuid)
+}
+
+// Send passes the child one user message, with a uuid for its result to name
+// unless uuid is "", and opens its turn. It refuses while an earlier turn is
+// open: that turn's result could still come and be taken for this one's.
+func (c *Child) Send(ctx context.Context, uuid, text string) (*turn, error) {
+	t := &turn{uuid: uuid, started: make(chan struct{}), ended: make(chan struct{})}
+	c.mu.Lock()
+	busy := c.open != nil
+	if !busy {
+		c.open = t
+	}
+	c.mu.Unlock()
+	if busy {
+		return nil, errors.New("send the message: an earlier turn hasn't ended")
+	}
+
+	msg := map[string]any{
 		"type":               "user",
 		"message":            map[string]any{"role": "user", "content": text},
 		"parent_tool_use_id": nil,
-	})
+	}
+	if uuid != "" {
+		msg["uuid"] = uuid
+	}
+	if err := c.write(ctx, msg); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("no reply: %w", ctx.Err())
+		}
+		return nil, fmt.Errorf("send the message: %w", err)
+	}
+	return t, nil
+}
+
+// write passes the child one line. If ctx ends first, the line may be half
+// written and the child can only be ended.
+func (c *Child) write(ctx context.Context, msg any) error {
+	line, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
-	select {
-	case <-c.results: // left over from an earlier turn
-	default:
-	}
 	// A child that has stopped reading must not hold the host past ctx.
 	stop := context.AfterFunc(ctx, func() { _ = c.stdin.SetWriteDeadline(time.Now()) })
-	defer stop()
-	if _, err := c.stdin.Write(append(line, '\n')); err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("no reply: %w", ctx.Err())
-		}
-		return fmt.Errorf("send the message: %w", err)
+	_, err = c.stdin.Write(append(line, '\n'))
+	if !stop() && err == nil {
+		err = ctx.Err() // the deadline is set, so nothing more can be written
 	}
+	return err
+}
 
+// Wait waits for the turn's result. When ctx ends first the turn stays open,
+// and the child can only be ended.
+func (c *Child) Wait(ctx context.Context, t *turn) (event, error) {
 	select {
-	case res := <-c.results:
-		return res.err()
+	case <-t.ended:
+		return t.result, nil
 	case <-ctx.Done():
-		return fmt.Errorf("no reply: %w", ctx.Err())
+		return event{}, fmt.Errorf("no reply: %w", ctx.Err())
 	case <-c.exited:
 	}
 	// The child may have replied and then exited: take what it had printed.
@@ -144,18 +241,130 @@ func (c *Child) Send(ctx context.Context, text string) error {
 	case <-time.After(time.Second):
 	}
 	select {
-	case res := <-c.results:
-		return res.err()
+	case <-t.ended:
+		return t.result, nil
 	default:
-		return errors.New("the child exited before it replied")
+		return event{}, errors.New("the child exited before it replied")
 	}
 }
 
-func (r result) err() error {
-	if r.IsError {
-		return fmt.Errorf("the turn ended in an error (%s)", r.Subtype)
+// err is the failure a result reports, if any.
+func (e event) err() error {
+	if e.IsError {
+		return fmt.Errorf("the turn ended in an error (%s)", e.Subtype)
 	}
 	return nil
+}
+
+// interrupted reports whether a result says its turn was cut short. One with
+// no terminal reason, as from an older Claude Code, says so by its subtype.
+func (e event) interrupted() bool {
+	switch e.TerminalReason {
+	case "aborted_streaming", "aborted_tools":
+		return true
+	case "":
+		return e.Subtype == "error_during_execution"
+	}
+	return false
+}
+
+// interruption is what came of interrupting a turn.
+type interruption struct {
+	Message        int    `json:"message"`          // which --message, from 1
+	Sent           bool   `json:"sent"`             // the interrupt was written to the child
+	Answer         string `json:"answer"`           // the child's answer to it, or "none"
+	Stopped        bool   `json:"stopped"`          // the turn ended with a result that says it was cut short
+	Alive          bool   `json:"alive"`            // the child was still running afterwards
+	Result         string `json:"result,omitempty"` // the subtype of that turn's result
+	TerminalReason string `json:"terminal_reason,omitempty"`
+}
+
+// exitGrace is how long a child has to exit after an interrupted turn before
+// it counts as alive. One on its way out prints its result first.
+const exitGrace = 500 * time.Millisecond
+
+// Interrupt lets the turn run for the given time once the child has started on
+// it, asks the child to stop it, and waits for its result. An error means the
+// turn didn't stop on the interrupt or the child didn't survive it.
+func (c *Child) Interrupt(ctx context.Context, t *turn, after time.Duration) (interruption, error) {
+	in := interruption{Answer: "none"}
+	err := c.interrupt(ctx, t, after, &in)
+	in.Alive = c.Exit() == ""
+	if err == nil && !in.Alive {
+		err = errors.New("the child exited after the interrupt")
+	}
+	return in, err
+}
+
+func (c *Child) interrupt(ctx context.Context, t *turn, after time.Duration, in *interruption) error {
+	if c.runsFor(ctx, t, after) {
+		req := &request{id: newUUID(), answer: in.Answer}
+		c.mu.Lock()
+		c.asked = req
+		c.mu.Unlock()
+		if err := c.write(ctx, map[string]any{
+			"type":       "control_request",
+			"request_id": req.id,
+			"request":    map[string]any{"subtype": "interrupt"},
+		}); err != nil {
+			return fmt.Errorf("send the interrupt: %w", err)
+		}
+		in.Sent = true
+		defer func() {
+			c.mu.Lock()
+			in.Answer = req.answer
+			c.mu.Unlock()
+		}()
+	}
+
+	res, err := c.Wait(ctx, t)
+	if err != nil {
+		if !in.Sent {
+			return fmt.Errorf("the interrupt was not sent: %w", err)
+		}
+		return fmt.Errorf("the turn did not stop: %w", err)
+	}
+	in.Result, in.TerminalReason = res.Subtype, res.TerminalReason
+	if !in.Sent {
+		return errors.New("the turn ended before the interrupt was sent")
+	}
+	select {
+	case <-c.exited:
+	case <-time.After(exitGrace):
+	}
+	if in.Stopped = res.interrupted(); !in.Stopped {
+		return fmt.Errorf("the turn did not stop: it ended by itself (%s)", res.Subtype)
+	}
+	return nil
+}
+
+// runsFor waits until the child has been working on the turn for the given
+// time. It is false when the turn, the child or ctx ended first.
+func (c *Child) runsFor(ctx context.Context, t *turn, d time.Duration) bool {
+	started := t.started
+	var enough <-chan time.Time
+	for {
+		select {
+		case <-started:
+			started, enough = nil, time.After(d)
+		case <-enough:
+			return true
+		case <-t.ended:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-c.exited:
+			return false
+		}
+	}
+}
+
+// newUUID is a random (version 4) UUID.
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // it never returns an error
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // killWait bounds the wait after SIGKILL. A killed process can stay in the
