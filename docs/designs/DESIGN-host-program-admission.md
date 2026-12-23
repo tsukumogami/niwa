@@ -1070,8 +1070,9 @@ Deliverables:
   admission unprotected: it admits one each way niwa offers, then asks the gate
   about a session's write to the admissions file, the log and the program's
   file. For the admissions file it asks three times: by its full path, by a
-  relative path from its own folder, and by a pattern that matches it. For an app whose contents are checked, it asks for the recognition to
-  end after a change instead
+  relative path from its own folder, and by a pattern that matches it. For an
+  app whose contents are checked, it asks for the recognition to end after a
+  change instead
 - the refusal of a script, with what to do meanwhile
 - the admissions file's path on the documented list of places to deny agents,
   with the test that it's there
@@ -1127,8 +1128,9 @@ Deliverables:
 
 ### Phase 7: The switch and the guide
 
-Depends on phases 4 and 5, so every caller the switch serves has somewhere to
-go. It ships in the same release as phase 5.
+Depends on phases 4 and 5, so every caller the switch serves on Linux can be
+admitted first. On macOS an app can, and a script needs a terminal. It ships in
+the same release as phase 5.
 
 Deliverables:
 - the notice, and the release from which the `dispatch` entry has no effect
