@@ -26,9 +26,10 @@ default, since halting every map edit would make the map painful to maintain. Th
   - `shirabe validate --visibility=public --lifecycle . --mode=draft` (not `ready`: an in-flight `/execute` chain keeps its PLAN, which the ready posture rejects)
 - `.tsuku-recipes/**` -> `tsuku validate .tsuku-recipes/niwa.toml` (not in PR CI: CI's recipe step installs niwa from main over the network, so it never reads the changed recipe; this checks structure only, so a download or checksum change passes it)
 - `install.sh` -> `go test -count=1 ./internal/installscript/` (runs the script with a stand-in
-  curl in each shell it finds here: a full install, by name and piped, and a wrong checksum
-  refused. `-count=1` because Go's test cache doesn't see the script a shell opens. It
-  downloads no real release)
+  curl in each shell it finds here: a full install from this repository's release URLs, by name
+  and piped, and a wrong checksum refused. `-count=1` because Go's test cache doesn't see the script
+  a shell opens. Not checked: a real download, the options, `INSTALL_DIR`, `GITHUB_TOKEN` and the
+  zsh setup)
 - `.github/**`, `scripts/**`, `.goreleaser.yaml`, `test/live/**` -> no local check
   exists, so the run stops for a person to check them: no command here checks what these files
   do (`test/live/**` is behind the `live` build tag and needs a real `claude` session) and most

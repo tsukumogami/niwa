@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +24,14 @@ import (
 
 const (
 	releaseTag  = "v9.9.9"
+	latestURL   = "https://api.github.com/repos/tsukumogami/niwa/releases/latest"
+	downloadURL = "https://github.com/tsukumogami/niwa/releases/download/" + releaseTag + "/"
 	niwaPayload = "a stand-in for the niwa binary\n"
 )
 
 // curlStandIn records each call's arguments, one per line, in its own
-// directory under $CURL_RECORD, and answers the three requests the script
-// makes. Anything else fails.
+// directory under $CURL_RECORD, and answers anything shaped like the three
+// requests the script makes; checkInstalled compares the exact URLs.
 const curlStandIn = `#!/bin/sh
 n=1
 while ! mkdir "$CURL_RECORD/$n" 2>/dev/null; do n=$((n + 1)); done
@@ -52,10 +56,35 @@ case "$url" in
 esac
 `
 
+// standIns is the directory that comes first on the script's PATH.
+var standIns string
+
+// TestMain writes the stand-in once, before any test starts a shell. Written
+// by each parallel test, it could be busy when a shell ran it: a process
+// another test was starting would still hold it open for writing.
+func TestMain(m *testing.M) {
+	os.Exit(func() int {
+		dir, err := os.MkdirTemp("", "installscript")
+		if err == nil {
+			defer os.RemoveAll(dir)
+			err = os.WriteFile(filepath.Join(dir, "curl"), []byte(curlStandIn), 0o755)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		standIns = dir
+		return m.Run()
+	}())
+}
+
 // curlCall is one recorded call of the stand-in.
 type curlCall struct {
 	args []string
 }
+
+// url returns the call's last argument, where the script puts the URL.
+func (c curlCall) url() string { return c.args[len(c.args)-1] }
 
 type result struct {
 	exit           int
@@ -71,6 +100,9 @@ type options struct {
 	// checksummed is the content the release's checksums are for; the
 	// downloaded file itself when empty.
 	checksummed string
+	// noSHELL leaves $SHELL unset, as in a container or CI. It is /bin/bash
+	// otherwise, whichever shell runs the script.
+	noSHELL bool
 }
 
 // shells returns the command line of every shell on this machine that the
@@ -112,9 +144,9 @@ func forms(t *testing.T, test func(t *testing.T, piped bool)) {
 	t.Run("piped into the shell", func(t *testing.T) { test(t, true) })
 }
 
-func write(t *testing.T, path, content string, mode os.FileMode) {
+func write(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -134,10 +166,9 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 		}
 		return path
 	}
-	home, bin, record, fixtures, tmp := dir("home"), dir("bin"), dir("record"), dir("fixtures"), dir("tmp")
+	home, record, fixtures, tmp := dir("home"), dir("record"), dir("fixtures"), dir("tmp")
 
-	write(t, filepath.Join(bin, "curl"), curlStandIn, 0o755)
-	write(t, filepath.Join(fixtures, "niwa"), niwaPayload, 0o644)
+	write(t, filepath.Join(fixtures, "niwa"), niwaPayload)
 	checksummed := opts.checksummed
 	if checksummed == "" {
 		checksummed = niwaPayload
@@ -146,7 +177,7 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 	for _, platform := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
 		fmt.Fprintf(&sums, "%x  niwa-%s\n", sha256.Sum256([]byte(checksummed)), platform)
 	}
-	write(t, filepath.Join(fixtures, "checksums.txt"), sums.String(), 0o644)
+	write(t, filepath.Join(fixtures, "checksums.txt"), sums.String())
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -172,13 +203,15 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 	// can reach the script.
 	cmd.Env = []string{
 		"HOME=" + home,
-		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"SHELL=/bin/bash",
+		"PATH=" + standIns + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"TMPDIR=" + tmp,
 		"CURL_RECORD=" + record,
 		"CURL_FIXTURES=" + fixtures,
 		// Were the stand-in ever missed, a real curl would reach nothing.
 		"https_proxy=http://127.0.0.1:1",
+	}
+	if !opts.noSHELL {
+		cmd.Env = append(cmd.Env, "SHELL=/bin/bash")
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -209,7 +242,8 @@ func runInstaller(t *testing.T, shell []string, opts options) result {
 	return res
 }
 
-// checkInstalled checks the script ran to its end.
+// checkInstalled checks the script succeeded, what it installed, and where it
+// downloaded it from.
 func checkInstalled(t *testing.T, res result) {
 	t.Helper()
 	if res.exit != 0 {
@@ -237,23 +271,39 @@ func checkInstalled(t *testing.T, res result) {
 	if want := `export PATH="` + filepath.Dir(installed) + `:$PATH"`; !strings.Contains(string(env), want) {
 		t.Errorf("the env file is %q, want a line %s", env, want)
 	}
-	// The last thing the script does with SHELL=bash and no rc files.
-	profile, err := os.ReadFile(filepath.Join(res.home, ".bash_profile"))
-	if err != nil {
-		t.Fatal(err)
+	// Everything downloaded comes from this repository's own releases, and
+	// the binary is the one for this machine.
+	want := []string{latestURL, downloadURL + "niwa-" + runtime.GOOS + "-" + runtime.GOARCH, downloadURL + "checksums.txt"}
+	var urls []string
+	for _, call := range res.calls {
+		urls = append(urls, call.url())
 	}
-	if !strings.Contains(string(profile), ".niwa/env") {
-		t.Errorf(".bash_profile doesn't source the env file: %q", profile)
-	}
-	if len(res.calls) != 3 {
-		t.Fatalf("curl ran %d times, want 3 (lookup, binary, checksums): %+v", len(res.calls), res.calls)
+	if !slices.Equal(urls, want) {
+		t.Fatalf("curl fetched %q, want %q", urls, want)
 	}
 }
 
 func TestInstall(t *testing.T) {
 	eachShell(t, func(t *testing.T, shell []string) {
 		forms(t, func(t *testing.T, piped bool) {
-			checkInstalled(t, runInstaller(t, shell, options{piped: piped}))
+			res := runInstaller(t, shell, options{piped: piped})
+			checkInstalled(t, res)
+			// The last file the script writes, with $SHELL bash and no rc files.
+			profile, err := os.ReadFile(filepath.Join(res.home, ".bash_profile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := `. "` + filepath.Join(res.home, ".niwa", "env") + `"` + "\n"; !strings.HasSuffix(string(profile), want) {
+				t.Errorf(".bash_profile is %q, want it to end with %q", profile, want)
+			}
+		})
+	})
+}
+
+func TestInstallWithoutSHELL(t *testing.T) {
+	eachShell(t, func(t *testing.T, shell []string) {
+		forms(t, func(t *testing.T, piped bool) {
+			checkInstalled(t, runInstaller(t, shell, options{piped: piped, noSHELL: true}))
 		})
 	})
 }
