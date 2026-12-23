@@ -181,8 +181,8 @@ and any friendly slug is cosmetic metadata in `label`.
 
 A record that can't be read (its permissions, say) or parsed (cut short, or
 edited by hand into something that isn't valid JSON) doesn't say which instance
-it names, so it may name any instance. While the workspace holds one, niwa judges an instance that a readable record names as it always
-does. An instance no readable record names is kept, and the answer is
+it names, so it may name any instance. While the workspace holds one, niwa
+judges an instance that a readable record names as it always does. An instance no readable record names is kept, and the answer is
 could-not-check. An instance made by `niwa create` has no session record, so
 it's one of these. The message names the file and what to do:
 
