@@ -30,7 +30,8 @@ import (
 // It runs under the instance's lock, which the caller holds, before reset
 // refreshes the config, so an instance that must be kept is refused with
 // nothing changed. What the refresh gives time for is judged again after it
-// (judgeReset), so the work found here is not returned.
+// (judgeReset), so the work found here is not returned. The pre-removal
+// command is asked here only: once for each command, as destroy asks it.
 func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, cc *claudeCalls) error {
 	// A removal that stopped leaves staged remains reset doesn't finish: the
 	// instance is kept, naming the command that does.
@@ -53,8 +54,8 @@ func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 // are the ones it judged, for the caller to read again right before it
 // deletes; the caller closes them.
 //
-// It first refuses while a Claude Code process works in the instance. One that
-// is there now could commit after its repository is judged and exit before the
+// It first refuses while a Claude Code process of the instance is running. One
+// that is there now could commit after its repository is judged and exit before the
 // last read (recheckReset), and nothing would show it. For the same reason an
 // unforced reset never waits for a process: the judgment would age meanwhile.
 func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string) (*destroyWorktrees, instanceWork, error) {
@@ -114,17 +115,18 @@ func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktr
 	return nil
 }
 
-// checkClaudeExited is an error when a Claude Code process works in the
-// instance, or when the processes can't be listed. It looks again every
-// retaskSettlePoll until wait has passed; with no wait it looks once.
+// checkClaudeExited is an error when a Claude Code process of one of the
+// instance's sessions is running, or when that can't be read. It looks again
+// every retaskSettlePoll until wait has passed; with no wait it looks once.
 //
 // Claude Code's session listing drops a stopped session's pid and status while
 // its process may still be writing, so the listing alone can't say that
 // nothing of a session is left: a reset run again after a stop that didn't
-// settle would find no running session. The process is found by what the
-// system shows of it: it runs the claude program, and its working directory is
-// in the instance. A process the session started and left behind, such as a
-// background shell, isn't one.
+// settle would find no running session. So the processes themselves are read:
+// one that runs Claude Code with its working directory in the instance
+// (claudeProcessIn), and one anywhere else whose Claude Code record names a
+// session of the instance (sessionProcess). A process the session started and
+// left behind, such as a background shell, isn't one.
 //
 // Like the listing of running sessions (instanceSessions), it reads nothing
 // for an instance no Claude session is mapped to.
@@ -133,7 +135,8 @@ func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, w
 	if err != nil {
 		return fmt.Errorf("could not read the session store (%w)", err)
 	}
-	if len(claudeOwners(mappings, []string{filepath.Clean(instanceDir)})) == 0 {
+	owners := claudeOwners(mappings, []string{filepath.Clean(instanceDir)})
+	if len(owners) == 0 {
 		return nil
 	}
 	env := removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot)
@@ -141,12 +144,15 @@ func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, w
 	for {
 		procs := listProcessesFunc(ctx, env)
 		if procs == nil {
-			return errors.New("could not list the running processes to check that no session's process is left in the instance")
+			return errors.New("could not list the running processes to check that no session's process is left")
 		}
 		if procs.Err != nil {
-			return fmt.Errorf("could not list the running processes to check that no session's process is left in the instance (%w)", procs.Err)
+			return fmt.Errorf("could not list the running processes to check that no session's process is left (%w)", procs.Err)
 		}
 		err := claudeProcessIn(procs, instanceDir)
+		if err == nil {
+			err = sessionProcess(procs, statusRecordsDirFor(userHomeDir()), owners)
+		}
 		if err == nil || !time.Now().Before(deadline) || retaskSleep(ctx, retaskSettlePoll) != nil {
 			return err
 		}
@@ -157,13 +163,42 @@ func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, w
 // Code with its working directory in the instance. A process there that can't
 // be read counts, since it can't be told from a session's.
 func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
+	unread := func(pid int, err error) error {
+		return withAnswer(fmt.Errorf("could not read what process %d, working in the instance, runs (%w)", pid, err), clidoc.AnswerCouldNotCheck)
+	}
 	for _, p := range procs.CwdWithin(instanceDir) {
 		info, err := callerplace.ReadProc(p.PID)
 		if err != nil {
-			return withAnswer(fmt.Errorf("could not read what process %d, working in the instance, runs (%w)", p.PID, err), clidoc.AnswerCouldNotCheck)
+			return unread(p.PID, err)
 		}
 		if callerplace.RunsClaude(info) {
 			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance", p.PID), clidoc.AnswerHeld)
+		}
+		if info.EnvUnreadable && info.Argv0 == "" {
+			return unread(p.PID, errors.New("its command line is unreadable"))
+		}
+	}
+	return nil
+}
+
+// sessionProcess is an error naming the first listed process whose Claude Code
+// record, in sessionsDir, names one of owners. It finds a session that works
+// outside its instance: one the SessionStart hook provisioned for runs from
+// the workspace root. A live process whose record can't be read counts, since
+// it can't be told from a session's; one with no record is no session's.
+func sessionProcess(procs *removal.Listing, sessionsDir string, owners []workspace.SessionMapping) error {
+	if sessionsDir == "" {
+		return withAnswer(errors.New("could not find Claude Code's session records to check that no session's process is left"), clidoc.AnswerCouldNotCheck)
+	}
+	for _, p := range procs.Procs {
+		sid, err := callerplace.ProcessSession(sessionsDir, p.PID)
+		if err != nil {
+			return withAnswer(fmt.Errorf("could not read which Claude Code session process %d runs (%w)", p.PID, err), clidoc.AnswerCouldNotCheck)
+		}
+		for _, m := range owners {
+			if sid != "" && sid == m.SessionID {
+				return withAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running", p.PID), clidoc.AnswerHeld)
+			}
 		}
 	}
 	return nil
@@ -175,7 +210,7 @@ func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
 // work on in a directory that is gone. Each is stopped as niwa stop stops one, and the stop
 // counts once Claude Code's listing shows it and the session's process has
 // exited. Whether or not one was listed as running, no Claude Code process may
-// be left in the instance (checkClaudeExited). The caller holds the
+// be left of the instance's sessions (checkClaudeExited). The caller holds the
 // instance's lock.
 //
 // Any reading or stop that fails is an error, and the caller deletes nothing.

@@ -192,9 +192,17 @@ func (s agentSignals) agentBinary(info ProcInfo) string {
 	return ""
 }
 
+// embeddedTools are the search tools Claude Code runs from its own binary,
+// naming the tool in argv[0].
+var embeddedTools = map[string]bool{"bfs": true, "rg": true, "ugrep": true}
+
 // RunsClaude reports whether info is a process running Claude Code, by the
-// signs the walk knows its binary by.
+// signs the walk knows its binary by. A search tool run from that binary
+// isn't one.
 func RunsClaude(info ProcInfo) bool {
+	if embeddedTools[filepath.Base(info.Argv0)] {
+		return false
+	}
 	return agentSignals{binaries: map[string]bool{"claude": true}, installDirs: agentInstallDirs}.agentBinary(info) == "claude"
 }
 

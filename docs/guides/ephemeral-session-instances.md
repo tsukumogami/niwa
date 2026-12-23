@@ -1738,8 +1738,10 @@ Bash gets past it.
   recorded one, any other rooted there. Claude Code can stop listing a session
   before its process is gone, so for such an instance both forms of reset also
   read the running processes, and refuse, naming the pid, while a `claude`
-  process has its working directory there. A program a session started and left
-  running, such as a background shell, doesn't count.
+  process has its working directory there or while one anywhere else is, by
+  Claude Code's own record of it, a session of the instance. A program a session
+  started and left running, such as a background shell or a search, doesn't
+  count.
   `niwa reset --force` refuses, with the instance untouched, when a session
   can't be ended, when Claude Code's sessions or the running processes can't be
   listed, and when it's run from the instance's own session, which it would end
