@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -306,6 +307,7 @@ func listSessions(roots []registryRoot, errOut io.Writer, now time.Time) session
 		Workspaces: []sessionListWorkspace{},
 		Sessions:   []sessionListRow{},
 	}
+	warn := &graceWarning{Out: errOut}
 	for _, g := range roots {
 		root, ok := clidoc.Clean(g.Root)
 		if !ok {
@@ -318,7 +320,7 @@ func listSessions(roots []registryRoot, errOut io.Writer, now time.Time) session
 			}
 		}
 		if entry.State == clidoc.RowOK {
-			rows, err := listWorkspaceSessions(g.Root, now)
+			rows, err := listWorkspaceSessions(g.Root, now, warn)
 			if err != nil {
 				entry.State = clidoc.RowSessionsUnreadable
 				fmt.Fprintf(errOut, "niwa: warning: the session records of the workspace at %s can't be read; its sessions are left out\n", root)
@@ -337,7 +339,7 @@ func listSessions(roots []registryRoot, errOut io.Writer, now time.Time) session
 // fails its owner and mode check, and a record that fails the strict read,
 // contribute nothing. The error is the session store's, when it can't be
 // read.
-func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error) {
+func listWorkspaceSessions(root string, now time.Time, warn *graceWarning) ([]sessionListRow, error) {
 	modeCmd := workspaceModeCommand(root)
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
@@ -390,7 +392,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 		}
 		row := sessionListRow{
 			Session:      sessionIdentity(c),
-			Exists:       sessionExists(*c.Mapping, now),
+			Exists:       sessionExists(*c.Mapping, now, warn),
 			DispatchRole: sessionDispatchRole(*c.Mapping),
 			SessionRole:  clidoc.SessionRoleNone,
 		}
@@ -416,7 +418,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 		rows = append(rows, row)
 	}
 	for _, rec := range reviews {
-		rows = append(rows, reviewSessionRow(root, rec, now))
+		rows = append(rows, reviewSessionRow(root, rec, now, warn))
 	}
 	return rows, nil
 }
@@ -454,12 +456,12 @@ func checkedLaunchRecords(root string) []workspace.LaunchRecord {
 // session, a missing entry is only no when the store positively lists no
 // entry for it: a store that is unset, missing or can't be read, or an entry
 // whose state can't be read, is unknown, never no.
-func sessionExists(m workspace.SessionMapping, now time.Time) string {
+func sessionExists(m workspace.SessionMapping, now time.Time, warn *graceWarning) string {
 	if !workspace.ValidSessionID(m.SessionID) {
 		return sessionExistsUnknown
 	}
 	jobsDir, presence := sessionRecordStore(m)
-	verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now)
+	verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, warn)
 	switch verdict {
 	case sessionIsLive:
 		return sessionExistsYes
@@ -484,7 +486,7 @@ func sessionRecordStore(m workspace.SessionMapping) (root string, presence bool)
 	if !ok {
 		return "", false
 	}
-	return recordStoreRoot(spec.Records, userHomeDir(), os.Getenv), spec.Records.Liveness == agentplan.LivenessRecordPresence
+	return removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv), spec.Records.Liveness == agentplan.LivenessRecordPresence
 }
 
 // sessionCurrentName is the name the session m records has now, read by

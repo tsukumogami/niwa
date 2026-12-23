@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -149,7 +150,7 @@ func loadRegistry() (*config.GlobalConfig, error) {
 // registryRoot is one workspace root the registry binds, with every
 // registered name bound to it.
 type registryRoot struct {
-	// Root is the root after workspace.CanonicalPath.
+	// Root is the root after filelock.CanonicalPath.
 	Root string
 	// Names are the registered names whose entry resolves to Root, sorted.
 	Names []string
@@ -166,7 +167,7 @@ func groupRegistryRoots(gc *config.GlobalConfig) []registryRoot {
 		if e == nil || !filepath.IsAbs(e.Root) {
 			continue
 		}
-		root := workspace.CanonicalPath(e.Root)
+		root := filelock.CanonicalPath(e.Root)
 		g, ok := byRoot[root]
 		if !ok {
 			g = &registryRoot{Root: root}

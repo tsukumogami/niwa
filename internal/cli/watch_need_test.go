@@ -655,7 +655,7 @@ func TestReviewNeedInvalidRecord(t *testing.T) {
 	if *asked != 0 {
 		t.Fatal("koto was asked for an invalid record")
 	}
-	row := reviewSessionRow(np.root, np.rec, time.Now())
+	row := reviewSessionRow(np.root, np.rec, time.Now(), idleGraceWarning)
 	if row.Review.Need != clidoc.ReviewNeedUnavailable || row.Review.NeedReason != clidoc.ReviewNeedReasonInvalidRecord {
 		t.Fatalf("row need = %s/%s", row.Review.Need, row.Review.NeedReason)
 	}
@@ -694,7 +694,7 @@ func TestReviewRowNeedWords(t *testing.T) {
 	} {
 		rec := watch.CloneReviewNeedFields(base)
 		rec.Need, rec.NeedReason = tc.need, tc.reason
-		r := reviewSessionRow(t.TempDir(), rec, time.Now()).Review
+		r := reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning).Review
 		if r.Need != tc.wantNeed || r.NeedReason != tc.wantReason {
 			t.Errorf("%s: row need %s/%s, want %s/%s", name, r.Need, r.NeedReason, tc.wantNeed, tc.wantReason)
 		}
@@ -718,7 +718,7 @@ func TestReviewNeedNoteInSessions(t *testing.T) {
 	rec.Needs = []watch.ReviewNeedRecord{{Lane: watch.LaneReview, Digest: digestOf("x"), DraftedCommit: reviewRowHeadA, Identity: id, State: watch.KotoNeedSettled}}
 	rec.WaitID, rec.WaitNames = "w-1", []string{id}
 	rec.NeedNote = &watch.NeedNote{Cause: watch.NoteCauseReplace, WaitID: "w-1", Need: id, At: "2026-12-20T10:00:00Z"}
-	row := reviewSessionRow(t.TempDir(), rec, time.Now())
+	row := reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
 	if row.Review.Note == "" {
 		t.Fatal("a replace note shows nothing while the shared wait is in effect")
 	}
@@ -729,11 +729,11 @@ func TestReviewNeedNoteInSessions(t *testing.T) {
 	}
 
 	rec.NeedNote.Cause = watch.NoteCauseClear
-	if note := reviewSessionRow(t.TempDir(), rec, time.Now()).Review.Note; note != "" {
+	if note := reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning).Review.Note; note != "" {
 		t.Fatalf("a clear note on the wait in effect shows %q", note)
 	}
 	rec.WaitID, rec.WaitNames = "", nil
-	if note := reviewSessionRow(t.TempDir(), rec, time.Now()).Review.Note; !strings.Contains(note, "no wake will carry it") {
+	if note := reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning).Review.Note; !strings.Contains(note, "no wake will carry it") {
 		t.Fatalf("a clear note once the wait is gone shows %q", note)
 	}
 }

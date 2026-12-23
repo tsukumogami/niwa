@@ -1497,7 +1497,7 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 	}
 	home := userHomeDir()
 	// The job entries are where the agent declares its session records.
-	r.jobsDir = recordStoreRoot(v.Spec.Records, home, os.Getenv)
+	r.jobsDir = removal.RecordStoreRoot(v.Spec.Records, home, os.Getenv)
 	if r.jobsDir == "" {
 		return r.refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(v.Spec.Records, home, os.Getenv))
 	}

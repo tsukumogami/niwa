@@ -526,7 +526,7 @@ func TestDeliveryReadBeforeTheWake(t *testing.T) {
 // listReviewRows lists root's sessions and splits them by session role.
 func listReviewRows(t *testing.T, root string) (reviews, others []sessionListRow) {
 	t.Helper()
-	rows, err := listWorkspaceSessions(root, time.Now())
+	rows, err := listWorkspaceSessions(root, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -834,7 +834,7 @@ func TestSessionsReviewRowChecksRecordWords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := reviewRowRecord(t.TempDir())
 			tc.mutate(&rec)
-			row := reviewSessionRow(t.TempDir(), rec, time.Now())
+			row := reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
 			got := row.Review
 			if got.Request != tc.request || got.URL != tc.url {
 				t.Fatalf("request %q url %q, want %q %q", got.Request, got.URL, tc.request, tc.url)

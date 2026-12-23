@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -56,7 +57,7 @@ func sessionsHome(t *testing.T) string {
 	if !ok {
 		t.Fatal("no launch spec for the Claude agent")
 	}
-	jobs := recordStoreRoot(spec.Records, home, os.Getenv)
+	jobs := removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 	if jobs == "" {
 		t.Fatal("no job store under the temporary home")
 	}

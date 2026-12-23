@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -554,7 +555,7 @@ func TestBackstop_LiveWorkerOfEveryAgent_Spared(t *testing.T) {
 // rather than restating one agent's layout.
 func writeSessionRecordFor(t *testing.T, r agentplan.SessionRecords, home, cwd string) {
 	t.Helper()
-	root := recordStoreRoot(r, home, func(string) string { return "" })
+	root := removal.RecordStoreRoot(r, home, func(string) string { return "" })
 	if root == "" {
 		t.Fatal("the session records resolve to no root under the fixture home")
 	}

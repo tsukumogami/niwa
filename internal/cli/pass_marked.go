@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/release"
@@ -173,7 +173,7 @@ func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.
 	}
 	var stopped []string
 	for _, m := range mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)] {
-		switch v, reason := sessionState(m.Agent, m.SessionID, jobsDir, t.InstancePath, at); v {
+		switch v, reason := sessionState(m.Agent, m.SessionID, jobsDir, t.InstancePath, at, idleGraceWarning); v {
 		case sessionIsGone:
 			continue
 		case sessionIsUnreadable:
@@ -194,7 +194,7 @@ func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.
 	if removal.InstanceHasJobBesides(jobsDir, t.InstancePath, stopped) {
 		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if reason, recorded := removal.InstanceHasRecordedSessionBesides(userHomeDir(), os.Getenv, reapIdleGrace(), t.InstancePath, at, stopped); recorded {
+	if reason, recorded := removal.InstanceHasRecordedSessionBesides(userHomeDir(), os.Getenv, reapIdleGrace(idleGraceWarning), t.InstancePath, at, stopped); recorded {
 		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessStopped, "its session is stopped"

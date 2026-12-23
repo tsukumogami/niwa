@@ -130,7 +130,7 @@ func rereadNamedReview(root string, seen watch.StagedRecord, name string) (watch
 // handle, its request and title, whether it has a draft, and whether its
 // session is waiting on a person.
 func namedDiscardQuestion(root string, rec watch.StagedRecord) string {
-	review := reviewSessionRow(root, rec, time.Now()).Review
+	review := reviewSessionRow(root, rec, time.Now(), idleGraceWarning).Review
 	q := fmt.Sprintf("Discard the staged review %s for %s", rec.Handle, safeText(watch.RequestIdentity(rec)))
 	if review.Title != "" {
 		q += fmt.Sprintf(", %q", review.Title)

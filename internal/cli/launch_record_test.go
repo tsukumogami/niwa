@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -235,7 +236,7 @@ func TestReapLaunchRecords(t *testing.T) {
 		}
 		// A transcript under home's .claude is not where Claude Code writes
 		// with the variable set, so it doesn't keep the record.
-		stale := sessionattach.TranscriptPathIn(filepath.Join(home, ".claude"), filepath.Join(root, rec.InstanceName), rec.SessionID)
+		stale := claudeconfig.TranscriptPath(filepath.Join(home, ".claude"), filepath.Join(root, rec.InstanceName), rec.SessionID)
 		if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
 			t.Fatal(err)
 		}

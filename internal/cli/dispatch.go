@@ -1520,7 +1520,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		success = true
 	}
 
-	recordsRoot := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	recordsRoot := removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	// The poll's deadline depends on what it is waiting for. Detached, the
 	// worker started moments ago and the record is about to appear, so the full
 	// timeout is the point. Foreground, the launch already waited for the turn

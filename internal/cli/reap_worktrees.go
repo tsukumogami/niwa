@@ -75,7 +75,7 @@ func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.
 
 // sweepHookWorktreesIn is sweepHookWorktrees over a given list of instances.
 func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir string, now time.Time, stderr io.Writer) int {
-	grace := reapIdleGrace()
+	grace := reapIdleGrace(idleGraceWarning)
 	ctx := context.Background()
 	// One gate per sweep, so the whole sweep shares one time budget, as each
 	// reap pass does.

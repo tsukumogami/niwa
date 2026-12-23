@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -51,7 +52,7 @@ func readWakeKeptUp(ctx context.Context, v workerView) bool {
 		return false
 	}
 	home := userHomeDir()
-	jobsDir := recordStoreRoot(v.Spec.Records, home, os.Getenv)
+	jobsDir := removal.RecordStoreRoot(v.Spec.Records, home, os.Getenv)
 	if jobsDir == "" {
 		return false
 	}

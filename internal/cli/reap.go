@@ -61,14 +61,19 @@ var reapStderr io.Writer = os.Stderr
 // lower it, to watch the rule act without waiting a day.
 var reapIdleGraceFloor = defaultReapIdleGrace
 
-// idleGraceWarnOut is where the below-floor warning goes. A variable so a
-// test can read it.
-var idleGraceWarnOut io.Writer = os.Stderr
+// idleGraceWarning is where the command's reads of the grace period send the
+// below-floor warning. A pointer so a test can replace it with a fresh one.
+var idleGraceWarning = &graceWarning{Out: os.Stderr}
 
-// idleGraceFloorWarning prints the below-floor warning once per process, since
-// a reap reads the grace once for each instance it judges. A pointer so a test
-// can replace it with a fresh one; a sync.Once can't be reset.
-var idleGraceFloorWarning = &sync.Once{}
+// graceWarning takes the below-floor warning: the caller's writer, and
+// whether the line went there already, since one caller reads the grace once
+// for each instance it judges. Its zero value drops the warning.
+type graceWarning struct {
+	// Out is where the line goes; nil drops it.
+	Out io.Writer
+
+	once sync.Once
+}
 
 // idleGraceGivenMax caps how much of the given NIWA_REAP_IDLE_GRACE value the
 // below-floor warning prints. A value that parses as a duration is short.
@@ -81,9 +86,9 @@ const idleGraceGivenMax = 64
 // positive, is ignored in favor of the default: a typo here would otherwise
 // silently shorten the window before instances are destroyed, which is the one
 // direction a misreading must never go. For the same reason a positive value
-// below reapIdleGraceFloor is raised to the floor, with one warning line per
-// process so whoever set it sees it wasn't used.
-func reapIdleGrace() time.Duration {
+// below reapIdleGraceFloor is raised to the floor, with one warning line on
+// warn so whoever set it sees it wasn't used.
+func reapIdleGrace(warn *graceWarning) time.Duration {
 	env := strings.TrimSpace(os.Getenv("NIWA_REAP_IDLE_GRACE"))
 	if env == "" {
 		return defaultReapIdleGrace
@@ -93,10 +98,13 @@ func reapIdleGrace() time.Duration {
 		return defaultReapIdleGrace
 	}
 	if floor := reapIdleGraceFloor; d < floor {
-		idleGraceFloorWarning.Do(func() {
+		warn.once.Do(func() {
+			if warn.Out == nil {
+				return
+			}
 			// The given value came from the environment, which the session
 			// being judged can set, so it is scrubbed before it is printed.
-			fmt.Fprintf(idleGraceWarnOut, "niwa: warning: NIWA_REAP_IDLE_GRACE=%s is below the %s floor; using %s\n",
+			fmt.Fprintf(warn.Out, "niwa: warning: NIWA_REAP_IDLE_GRACE=%s is below the %s floor; using %s\n",
 				removal.ScrubEvidence(env, idleGraceGivenMax), floor, floor)
 		})
 		return floor
@@ -667,9 +675,10 @@ const (
 // no readable signal -- and all three mean the same thing here.
 //
 // The decision is removal.SessionState, which the removal rule's liveness
-// reading makes; this resolves its environment the way the sweep always has.
-func sessionState(recorded, sessionID, jobsDir, instancePath string, now time.Time) (sessionVerdict, string) {
-	return removal.SessionState(livenessEnv(jobsDir, now), recorded, sessionID, instancePath)
+// reading makes; this resolves its environment the way the sweep always has,
+// a grace period below its floor warned of on warn.
+func sessionState(recorded, sessionID, jobsDir, instancePath string, now time.Time, warn *graceWarning) (sessionVerdict, string) {
+	return removal.SessionState(livenessEnv(jobsDir, now, warn), recorded, sessionID, instancePath)
 }
 
 // selectReapTargets joins the workspace's instances against their session
@@ -741,7 +750,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// reportSparedInstances gives: this is the runtime half of a gap the
 		// capability table declares, and a declared gap nobody can observe
 		// while it is happening is only half declared.
-		verdict, reason := sessionState(mapping.Agent, mapping.SessionID, jobsDir, rec.Path, now)
+		verdict, reason := sessionState(mapping.Agent, mapping.SessionID, jobsDir, rec.Path, now, idleGraceWarning)
 		name := mapping.InstanceName
 		if name == "" {
 			name = filepath.Base(rec.Path)
@@ -856,7 +865,7 @@ func otherMappingsState(named []workspace.SessionMapping, judged workspace.Sessi
 		if m.SessionID == judged.SessionID {
 			continue
 		}
-		switch v, r := sessionState(m.Agent, m.SessionID, jobsDir, instancePath, now); v {
+		switch v, r := sessionState(m.Agent, m.SessionID, jobsDir, instancePath, now, idleGraceWarning); v {
 		case sessionIsLive:
 			return sessionIsLive, ""
 		case sessionIsUnreadable:
@@ -917,7 +926,7 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([
 				continue
 			}
 		}
-		if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict != sessionIsGone {
+		if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, idleGraceWarning); verdict != sessionIsGone {
 			continue
 		}
 		out = append(out, m)
@@ -957,7 +966,7 @@ func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 			return
 		}
 	}
-	if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now()); verdict != sessionIsGone {
+	if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now(), idleGraceWarning); verdict != sessionIsGone {
 		return
 	}
 	current, err := workspace.ReadSessionMapping(workspaceRoot, m.SessionID)

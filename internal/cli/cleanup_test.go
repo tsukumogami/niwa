@@ -63,7 +63,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	if !ok {
 		t.Fatal("no launch spec for the Claude agent")
 	}
-	f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
+	f.jobs = removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 	if f.jobs == "" {
 		t.Fatal("no job store under the temporary home")
 	}

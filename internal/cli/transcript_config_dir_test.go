@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/observe"
 )
 
@@ -41,7 +41,7 @@ func transcriptDirs(t *testing.T, set bool) (home, claudeDir string) {
 // claudeDir and returns its path.
 func writeTranscriptUnder(t *testing.T, claudeDir, instance string) string {
 	t.Helper()
-	path := sessionattach.TranscriptPathIn(claudeDir, instance, transcriptTestSession)
+	path := claudeconfig.TranscriptPath(claudeDir, instance, transcriptTestSession)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}

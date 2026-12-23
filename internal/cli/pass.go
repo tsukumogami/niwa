@@ -689,7 +689,7 @@ func reapTargetName(t reapTarget) string {
 // selection counts. A store that can't be read leaves the liveness
 // unreadable.
 func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
-	r := removal.ReadLiveness(context.Background(), livenessEnv(jobsDir, at),
+	r := removal.ReadLiveness(context.Background(), livenessEnv(jobsDir, at, idleGraceWarning),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
 	if r.Liveness != removal.LivenessGone {
 		return r.Liveness, r.Reason

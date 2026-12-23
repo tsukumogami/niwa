@@ -298,7 +298,7 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 	jobsDir := emptyJobsRoot(t)
 	unreadable := []agent.Agent{}
 	for _, ag := range agent.All() {
-		if v, _ := sessionState(string(ag), reapDeadSessionID, jobsDir, "", time.Now()); v == sessionIsUnreadable {
+		if v, _ := sessionState(string(ag), reapDeadSessionID, jobsDir, "", time.Now(), idleGraceWarning); v == sessionIsUnreadable {
 			unreadable = append(unreadable, ag)
 		}
 	}
@@ -345,7 +345,7 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 // permanently -- an instance leak rather than data loss, which is the right
 // direction -- but silently it would be a leak with no symptom at all.
 func TestReap_MalformedAgentIsSparedAndNamed(t *testing.T) {
-	verdict, reason := sessionState("Claude", reapDeadSessionID, "", "", time.Now())
+	verdict, reason := sessionState("Claude", reapDeadSessionID, "", "", time.Now(), idleGraceWarning)
 	if verdict != sessionIsUnreadable {
 		t.Fatal("a mapping recording an unparseable agent was judged readable")
 	}

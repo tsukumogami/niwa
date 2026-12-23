@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 )
 
@@ -36,7 +35,7 @@ func transcriptPathFor(q sessiontranscript.Query) string {
 	if errors.As(err, &unreadable) {
 		return unreadable.Path
 	}
-	return sessionattach.TranscriptPathIn(q.ClaudeDir, q.Instance, q.SessionID)
+	return claudeconfig.TranscriptPath(q.ClaudeDir, q.Instance, q.SessionID)
 }
 
 // findWorkerTranscript is the transcript check retask and resume make before

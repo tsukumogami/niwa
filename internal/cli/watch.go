@@ -1109,7 +1109,7 @@ func jobActivityFromState(js jobState) watch.JobActivity {
 // non-fatal degrade (the record saves without ids and that PR stays Defer).
 func captureReviewSession(instancePath string) (sessionID, shortID string) {
 	records := claudeLaunchSpec().Records
-	sid, short, err := watchCapture(records, recordStoreRoot(records, userHomeDir(), os.Getenv), instancePath, watchCaptureTimeout, nil, 0)
+	sid, short, err := watchCapture(records, removal.RecordStoreRoot(records, userHomeDir(), os.Getenv), instancePath, watchCaptureTimeout, nil, 0)
 	if err != nil {
 		return "", ""
 	}

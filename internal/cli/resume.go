@@ -29,6 +29,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -842,7 +843,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// report the previous session record's handle, which the relaunch made
 	// stale.
 	shortID := ""
-	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
+	recordsRoot := removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {

@@ -5,7 +5,6 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,9 +28,9 @@ func lowerIdleGraceFloor(t *testing.T, floor time.Duration) {
 // its own once, so a warning an earlier test printed doesn't hide this one's.
 func captureIdleGraceWarning(t *testing.T, w io.Writer) {
 	t.Helper()
-	prevOut, prevOnce := idleGraceWarnOut, idleGraceFloorWarning
-	idleGraceWarnOut, idleGraceFloorWarning = w, &sync.Once{}
-	t.Cleanup(func() { idleGraceWarnOut, idleGraceFloorWarning = prevOut, prevOnce })
+	prev := idleGraceWarning
+	idleGraceWarning = &graceWarning{Out: w}
+	t.Cleanup(func() { idleGraceWarning = prev })
 }
 
 // TestReapIdleGrace_Floor pins what each kind of value resolves to: a value
@@ -71,7 +70,7 @@ func TestReapIdleGrace_Floor(t *testing.T) {
 			var out bytes.Buffer
 			captureIdleGraceWarning(t, &out)
 			t.Setenv("NIWA_REAP_IDLE_GRACE", tc.env)
-			if got := reapIdleGrace(); got != tc.want {
+			if got := reapIdleGrace(idleGraceWarning); got != tc.want {
 				t.Errorf("NIWA_REAP_IDLE_GRACE=%q gave %s, want %s", tc.env, got, tc.want)
 			}
 			if out.String() != tc.warn {
@@ -89,12 +88,12 @@ func TestReapIdleGrace_WarnsOncePerProcess(t *testing.T) {
 	captureIdleGraceWarning(t, &out)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 	for i := 0; i < 5; i++ {
-		if got := reapIdleGrace(); got != 24*time.Hour {
+		if got := reapIdleGrace(idleGraceWarning); got != 24*time.Hour {
 			t.Fatalf("read %d gave %s, want 24h0m0s", i, got)
 		}
 	}
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "2h")
-	reapIdleGrace()
+	reapIdleGrace(idleGraceWarning)
 	want := "niwa: warning: NIWA_REAP_IDLE_GRACE=1h is below the 24h0m0s floor; using 24h0m0s\n"
 	if out.String() != want {
 		t.Errorf("printed %q, want exactly one line %q", out.String(), want)

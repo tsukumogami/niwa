@@ -270,7 +270,7 @@ func TestObserverLeavesASessionWithAnUnattributedTurn(t *testing.T) {
 		if set {
 			// The job entry under the jobs root the variable gives.
 			spec, _ := dispatchLaunchSpec(agent.AgentClaude)
-			sessionsJob(t, recordStoreRoot(spec.Records, userHomeDir(), os.Getenv), modeTestSession, `{"state":"idle","options":{"settings":"x"}}`)
+			sessionsJob(t, removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv), modeTestSession, `{"state":"idle","options":{"settings":"x"}}`)
 		}
 		turn := f.resumedTranscript(t)
 

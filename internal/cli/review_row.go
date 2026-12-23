@@ -304,7 +304,7 @@ func stagedReviewRecords(root string) []watch.StagedRecord {
 // its record and a look at its draft file. Its agent is observedAgent: niwa
 // watch reads a review's liveness from that agent's job state, the same read
 // the session watcher makes, so the row names the agent that read is for.
-func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessionListRow {
+func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time, warn *graceWarning) sessionListRow {
 	row := sessionListRow{
 		Exists:       sessionExistsUnknown,
 		DispatchRole: clidoc.DispatchRoleNone,
@@ -316,7 +316,7 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 			SessionID:    rec.SessionID,
 			Agent:        observedAgent,
 			InstancePath: rec.InstancePath,
-		}, now)
+		}, now, warn)
 	}
 	if watch.IsSafeHandle(rec.ShortID) {
 		row.Session.ShortID = rec.ShortID

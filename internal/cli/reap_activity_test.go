@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -78,7 +79,7 @@ func ensureLockDir(t *testing.T, r agentplan.SessionRecords, home string) string
 func writeActivityRecord(t *testing.T, r agentplan.SessionRecords, home, cwd string, touched time.Time) string {
 	t.Helper()
 	ensureLockDir(t, r, home)
-	root := recordStoreRoot(r, home, func(string) string { return "" })
+	root := removal.RecordStoreRoot(r, home, func(string) string { return "" })
 	if root == "" {
 		t.Fatal("the session records resolve to no root under the fixture home")
 	}
@@ -469,7 +470,7 @@ func TestActivity_BackstopSparesLiveQuietWorker(t *testing.T) {
 func writeActivityRecordFor(t *testing.T, r agentplan.SessionRecords, home, cwd, sessionID string, touched time.Time) {
 	t.Helper()
 	ensureLockDir(t, r, home)
-	root := recordStoreRoot(r, home, func(string) string { return "" })
+	root := removal.RecordStoreRoot(r, home, func(string) string { return "" })
 	dir := root
 	for i := 0; i < r.Depth; i++ {
 		dir = filepath.Join(dir, fmt.Sprintf("d%d", i))
@@ -697,7 +698,7 @@ func TestActivity_BackstopReclaimsAbandonedWorker(t *testing.T) {
 func TestReapIdleGrace_RejectsAValueThatWouldShortenIt(t *testing.T) {
 	for _, bad := range []string{"", "   ", "soon", "24", "-1h", "0s", "0"} {
 		t.Setenv("NIWA_REAP_IDLE_GRACE", bad)
-		if got := reapIdleGrace(); got != defaultReapIdleGrace {
+		if got := reapIdleGrace(idleGraceWarning); got != defaultReapIdleGrace {
 			t.Errorf("NIWA_REAP_IDLE_GRACE=%q gave %s, want the %s default", bad, got, defaultReapIdleGrace)
 		}
 	}
@@ -705,7 +706,7 @@ func TestReapIdleGrace_RejectsAValueThatWouldShortenIt(t *testing.T) {
 	// which the environment can't do.
 	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "90m")
-	if got := reapIdleGrace(); got != 90*time.Minute {
+	if got := reapIdleGrace(idleGraceWarning); got != 90*time.Minute {
 		t.Errorf("NIWA_REAP_IDLE_GRACE=90m gave %s, want 90m", got)
 	}
 }
@@ -814,7 +815,7 @@ func TestWriterLockDir_FollowsTheAgentsOwnHomeOverride(t *testing.T) {
 	if got != want {
 		t.Errorf("writerLockDir with no override = %q, want %q", got, want)
 	}
-	if strings.HasPrefix(got, recordStoreRoot(records, "/home/someone", func(string) string { return "" })) {
+	if strings.HasPrefix(got, removal.RecordStoreRoot(records, "/home/someone", func(string) string { return "" })) {
 		t.Errorf("the lock directory %q sits inside the record store; it is a sibling of it", got)
 	}
 }

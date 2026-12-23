@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -54,7 +55,7 @@ func newStopFixture(t *testing.T) *stopFixture {
 	if spec.Records.HomeEnv != "" {
 		t.Setenv(spec.Records.HomeEnv, "")
 	}
-	f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
+	f.jobs = removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 	if f.jobs == "" {
 		t.Fatal("no job store under the temporary home")
 	}

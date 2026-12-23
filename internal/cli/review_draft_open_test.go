@@ -235,7 +235,7 @@ func TestReviewRowReportsAnUnreadableDraft(t *testing.T) {
 	rec := reviewRowRecord(inst)
 	writeReviewDraft(t, inst, "Looks good.\n", time.Now())
 
-	row := reviewSessionRow(t.TempDir(), rec, time.Now())
+	row := reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
 	if !row.Review.HasDraft || row.Review.DraftUnreadable {
 		t.Fatalf("readable: has_draft %v draft_unreadable %v", row.Review.HasDraft, row.Review.DraftUnreadable)
 	}
@@ -244,7 +244,7 @@ func TestReviewRowReportsAnUnreadableDraft(t *testing.T) {
 	}
 
 	failDraftReads(t)
-	row = reviewSessionRow(t.TempDir(), rec, time.Now())
+	row = reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
 	if row.Review.HasDraft || !row.Review.DraftUnreadable {
 		t.Fatalf("unreadable: has_draft %v draft_unreadable %v, want false and true", row.Review.HasDraft, row.Review.DraftUnreadable)
 	}

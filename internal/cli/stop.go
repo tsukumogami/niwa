@@ -364,7 +364,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	if err != nil {
 		return refuse(retaskStateUnknown, "could not list Claude Code's sessions (%v)", err)
 	}
-	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	jobsDir := removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	if jobsDir == "" {
 		return refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv))
 	}

@@ -150,7 +150,7 @@ func TestReviewFollowup_DeliversTheTextExactly(t *testing.T) {
 			if sess["session_id"] != watchCharSessionID {
 				t.Errorf("session = %v, want the review's session id", doc["session"])
 			}
-			if row := reviewSessionRow(f.root, rec, time.Now()); row.SessionRole != watch.SessionRolePRReviewer {
+			if row := reviewSessionRow(f.root, rec, time.Now(), idleGraceWarning); row.SessionRole != watch.SessionRolePRReviewer {
 				t.Errorf("session_role = %q, want %q", row.SessionRole, watch.SessionRolePRReviewer)
 			}
 		})

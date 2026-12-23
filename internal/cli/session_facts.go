@@ -210,7 +210,7 @@ func reviewFactsCommand(out io.Writer, jsonOut, lastMsg bool, m reviewMatch, tar
 		return lastMessageCommand(out, jsonOut, c, target)
 	}
 	now := time.Now()
-	row := reviewSessionRow(m.Root, m.Record, now)
+	row := reviewSessionRow(m.Root, m.Record, now, idleGraceWarning)
 	facts := clidoc.SessionFacts{
 		Schema:   clidoc.KindSessionFacts,
 		Session:  row.Session,

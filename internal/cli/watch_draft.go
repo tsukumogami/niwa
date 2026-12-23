@@ -146,7 +146,7 @@ func watchDraftCommand(out, errOut io.Writer, jsonOut bool, roots []string, name
 // draft. A draft that is there but can't be read is an error wrapping
 // errDraftUnreadable and no document.
 func buildWatchDraft(m reviewMatch, now time.Time) (clidoc.WatchDraft, error) {
-	row := reviewSessionRow(m.Root, m.Record, now)
+	row := reviewSessionRow(m.Root, m.Record, now, idleGraceWarning)
 	r := row.Review
 	doc := clidoc.WatchDraft{
 		Schema:        clidoc.KindWatchDraft,

@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -427,7 +428,7 @@ func (r *retaskRun) reviewGuard() (retaskResult, error) {
 	if v.InstancePath == "" || !filepath.IsAbs(v.InstancePath) {
 		return r.refuse(retaskInvalidRecord, "the review's instance path isn't one niwa derived")
 	}
-	jobsDir := recordStoreRoot(v.Spec.Records, userHomeDir(), os.Getenv)
+	jobsDir := removal.RecordStoreRoot(v.Spec.Records, userHomeDir(), os.Getenv)
 	if jobsDir == "" {
 		return r.refuse(retaskStateUnknown, "Claude Code's job state can't be read, so the review's saved options can't be checked")
 	}

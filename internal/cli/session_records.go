@@ -28,12 +28,6 @@ import (
 // sessionRecord is one decoded record from an agent's store.
 type sessionRecord = removal.SessionRecord
 
-// recordStoreRoot resolves the directory an agent keeps its session records
-// under; see removal.RecordStoreRoot.
-func recordStoreRoot(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
-	return removal.RecordStoreRoot(r, home, lookupEnv)
-}
-
 // writerLockDir resolves the directory an agent keeps its per-session advisory
 // locks in; see removal.WriterLockDir.
 func writerLockDir(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
@@ -118,7 +112,7 @@ func recordForInstance(r agentplan.SessionRecords, instancePath, sessionID strin
 // session record whose working directory is at or under instancePath; see
 // removal.InstanceHasRecordedSession.
 func instanceHasRecordedSession(instancePath string, now time.Time) (reason string, found bool) {
-	return removal.InstanceHasRecordedSession(userHomeDir(), os.Getenv, reapIdleGrace(), instancePath, now)
+	return removal.InstanceHasRecordedSession(userHomeDir(), os.Getenv, reapIdleGrace(idleGraceWarning), instancePath, now)
 }
 
 // normalizePath resolves symlinks then cleans path so two spellings of the same
@@ -129,13 +123,13 @@ func normalizePath(path string) string {
 
 // livenessEnv is the liveness reading's environment as this package resolves
 // it: the given jobs directory, userHomeDir and os.Getenv read now, and the
-// reap's grace period.
-func livenessEnv(jobsDir string, now time.Time) removal.LivenessEnv {
+// reap's grace period, warn taking its warning.
+func livenessEnv(jobsDir string, now time.Time, warn *graceWarning) removal.LivenessEnv {
 	return removal.LivenessEnv{
 		JobsDir:   jobsDir,
 		Home:      userHomeDir(),
 		LookupEnv: os.Getenv,
-		IdleGrace: reapIdleGrace(),
+		IdleGrace: reapIdleGrace(warn),
 		Now:       now,
 	}
 }

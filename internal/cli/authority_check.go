@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -582,7 +583,7 @@ func recordsMatch(sessionID, instance, agentName string) bool {
 	if !ok {
 		return false
 	}
-	root := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	root := removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	match, ambiguous, err := matchRecordByCwd(root, spec.Records, normalizePath(instance))
 	return err == nil && !ambiguous && match.ID == sessionID
 }

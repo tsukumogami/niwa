@@ -612,7 +612,7 @@ func (s cleanupSharing) names(session string) bool {
 // the check of the other sessions recorded for the instance looks them up in
 // the same one; nil when it read none.
 func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
-	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	jobsDir := removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	running := func(row claudeSessionRow) {
 		b.running = true
 		b.namesSession(row)
@@ -675,7 +675,7 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 		}
 
 	case agentplan.LivenessRecordActivity:
-		verdict, why := sessionState(c.Agent, c.SessionID, jobsDir, c.InstancePath, time.Now())
+		verdict, why := sessionState(c.Agent, c.SessionID, jobsDir, c.InstancePath, time.Now(), idleGraceWarning)
 		// The agent keeps its records whatever happens to the session, so
 		// there is no entry of its own to remove.
 		plan.entryOutcome = cleanupNotApplicable
@@ -763,7 +763,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionCandidate, others cleanupS
 						continue
 					}
 				}
-				jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+				jobsDir = removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 				if jobsDir == "" {
 					// An empty root is a store niwa can't find, not an empty
 					// one: read as empty, a session listed by presence would
@@ -777,7 +777,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionCandidate, others cleanupS
 				}
 			}
 		}
-		switch verdict, reason := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
+		switch verdict, reason := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, idleGraceWarning); verdict {
 		case sessionIsGone:
 			ids = append(ids, m.SessionID)
 		case sessionIsUnreadable:
