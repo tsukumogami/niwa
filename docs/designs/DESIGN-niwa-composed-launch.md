@@ -490,7 +490,8 @@ renamed into place, in a `.niwa` that is a real folder.
 record and the launch record. The folder must be the one the holder record names,
 and the ids in the holder record, the launch record and the mapping must agree. The
 launch record passes the same validation `niwa resume` makes. The settings, model,
-name, plugins and profile come from it. The environment is `Env` plus the recorded
+name, niwa's plugins and profile come from it, and the program's plugin folders from
+the holder record. The environment is `Env` plus the recorded
 values, with three steps `niwa resume` doesn't have: the attributes are merged again
 from the person's settings, `Env` and niwa's own; the caller key is copied from the
 recorded settings; and the wake watcher's names are left out.
@@ -514,11 +515,14 @@ recorded settings; and the wake watcher's names are left out.
   folder gone, the call is refused with `request-invalid`, which names the folder: a
   session without the program's hooks would start with no sign of it. A program that
   can move passes both every time.
-- *What it writes, and when.* Up to three things, last, under the instance lock, once
-  nothing else can refuse the call: a narrower mode in the launch record, the program's
-  folders in the holder record, and the link. Each is in one place only and is replaced
-  by one rename. The launch record lists niwa's folders and never the program's, so the
-  two records can't disagree about whose a folder is. A call that's killed or fails
+- *What it writes, and when.* Besides the settings file, which every compose writes
+  anew, and the old marks it removes, up to three things, last, under the instance
+  lock, once nothing else can refuse the call: a narrower mode in the launch record,
+  the program's folders in the holder record, and the link. Each is in one place only
+  and is replaced by one rename. The launch record lists all of niwa's folders and
+  never the program's, so the two records can't disagree about whose a folder is. When
+  a plugin of the program's has the name of one of niwa's, the program's is used, as a
+  caller's is in a dispatch, and each compose works that out again. A call that's killed or fails
   between two of them leaves each one old or new, and the same call made again finishes
   the work. A refused call writes nothing.
 - *Authority changes.* It doesn't deliver a pending authority change notice or mark
@@ -1033,7 +1037,10 @@ unread, which is the same trust.
 **A second copy.** `niwa resume`, and `niwa retask` and `niwa wake run` when Claude
 Code lists the session as idle, could start a second copy of a held session. So could a
 session watcher that's armed to act and a change to the session's authority, which stop
-a session and wake it through the same function. That limits the trial and is another design's to fix.
+a session and wake it through the same function. These read plugin folders from the
+launch record alone, so such a copy would also run without the program's hooks, and
+nothing would say so. An armed watcher wouldn't know of a prompt that a plugin of the
+program's answers. That limits the trial and is another design's to fix.
 
 ## Consequences
 
