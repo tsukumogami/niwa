@@ -23,10 +23,12 @@ import (
 type destroyWorktrees struct {
 	instance string
 	force    bool
-	env      *removal.Env
-	found    []removal.Worktree
-	listed   map[string][]string
-	leave    map[string]bool
+	// verb is the command a stop names; destroy's when unset.
+	verb   instanceVerb
+	env    *removal.Env
+	found  []removal.Worktree
+	listed map[string][]string
+	leave  map[string]bool
 	// removedAny is set once a worktree has been removed: from then on a
 	// stopped removal can't be backed out.
 	removedAny bool
@@ -229,16 +231,16 @@ func (d *destroyWorktrees) recheck(ctx context.Context) error {
 	}
 	for _, w := range d.toRemove() {
 		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return withAnswer(destroyWorktreeStop(w, reason), configAnswer(key))
+			return withAnswer(d.stop(w, reason), configAnswer(key))
 		}
 		entries, err := d.status(ctx, w)
 		if err != nil {
 			// A status that can't be read: a check that couldn't run.
-			return withAnswer(destroyWorktreeStop(w, err.Error()), clidoc.AnswerCouldNotCheck)
+			return withAnswer(d.stop(w, err.Error()), clidoc.AnswerCouldNotCheck)
 		}
 		if fresh := unlisted(d.listed[w.Rel], entries); len(fresh) > 0 {
 			// A change the scan didn't list is something found.
-			return withAnswer(destroyWorktreeStop(w, changedReason(prefixed(w.Rel, fresh))), clidoc.AnswerHeld)
+			return withAnswer(d.stop(w, changedReason(prefixed(w.Rel, fresh))), clidoc.AnswerHeld)
 		}
 	}
 	return nil
@@ -266,7 +268,7 @@ func (d *destroyWorktrees) removeChecked(out io.Writer) error {
 			if removal.WorktreeBegun(w.AdminDir) {
 				d.removedAny = true
 			}
-			return withAnswer(destroyWorktreeStop(w, err.Error()), removeStepAnswer(err))
+			return withAnswer(d.stop(w, err.Error()), removeStepAnswer(err))
 		}
 		d.removedAny = true
 	}
@@ -316,10 +318,13 @@ func removeStepAnswer(err error) string {
 	return clidoc.AnswerCouldNotCheck
 }
 
-// destroyWorktreeStop is the error that stops a destroy before worktree w
-// goes.
-func destroyWorktreeStop(w removal.Worktree, why string) error {
-	return fmt.Errorf("destroy stopped before worktree %s was removed: %s; the instance and its sessions were kept", w.Rel, why)
+// stop is the error that stops the command before worktree w goes.
+func (d *destroyWorktrees) stop(w removal.Worktree, why string) error {
+	cmd := d.verb.cmd
+	if cmd == "" {
+		cmd = verbDestroy.cmd
+	}
+	return fmt.Errorf("%s stopped before worktree %s was removed: %s; the instance and its sessions were kept", cmd, w.Rel, why)
 }
 
 // unlisted is every entry of now that listed doesn't hold.

@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 
-	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -38,6 +36,7 @@ func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 		return nil, instanceWork{}, err
 	}
 	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, false)
+	worktrees.verb = verbReset
 	work, err := judgeInstanceWork(ctx, w, verbReset, workspaceRoot, instanceDir, worktrees, nil, false)
 	if err != nil {
 		worktrees.close()
@@ -63,53 +62,32 @@ func resetForceLine(name string) string {
 	return lead + "niwa reset --force, naming the instance; " + noCommandNote
 }
 
-// sessionsRunningIn lists Claude Code's sessions now and returns the ones
-// running in the instance, read as destroyPreflight reads them: only when a
-// Claude session is mapped to it. A reading that can't say which sessions run
-// there is an error.
-func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]runningSession, error) {
+// sessionsRunningIn lists Claude Code's sessions now and reads which run in the
+// instance, as the preflight does (instanceSessions).
+func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]runningSession, []preflightItem) {
 	mappings, _, err := workspace.ReadSessionStore(workspaceRoot)
-	if err != nil {
-		return nil, fmt.Errorf("could not read the session store to check whether a session runs in it (%w)", err)
-	}
-	if why := unplacedMapping(mappings, instanceDir); why != "" {
-		return nil, errors.New(why)
-	}
-	owners := claudeOwners(mappings, []string{instanceDir})
-	if len(owners) == 0 {
-		return nil, nil
-	}
-	rows, err := listClaudeSessionsFunc(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("could not list Claude Code's sessions to check whether its session is running (%w)", err)
-	}
-	if why := unplacedRunningSession(rows, instanceDir); why != "" {
-		return nil, errors.New(why)
-	}
-	return runningSessionsIn(rows, instanceDir, owners), nil
+	return instanceSessions(mappings, err, filepath.Clean(instanceDir), func() ([]claudeSessionRow, error) {
+		return listClaudeSessionsFunc(ctx)
+	})
 }
 
 // recheckReset is what an unforced reset reads again after the flip to
 // removing and before its first removal: the worktrees it judged, and whether
-// a session has started in the instance since.
+// a session runs in the instance now.
 func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *destroyWorktrees) error {
 	if err := worktrees.recheck(ctx); err != nil {
-		// The re-read words its error for destroy (destroyWorktreeStop).
-		return fmt.Errorf("nothing was reset: %s", strings.Replace(err.Error(), "destroy stopped before", "reset stopped before", 1))
+		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
-	running, err := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
-	if err != nil {
-		return fmt.Errorf("nothing was reset: %w", err)
-	}
-	if len(running) > 0 {
-		return fmt.Errorf("nothing was reset: %s", runningSessionReason(running[0].Row, running[0].Mapping))
+	if _, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir); len(items) > 0 {
+		return withAnswer(fmt.Errorf("nothing was reset: %s", items[0].Reason), items[0].Answer)
 	}
 	return nil
 }
 
-// endResetSessions ends every session running in the instance, for a forced
-// reset that is about to delete it: a session left running would work on in a
-// directory that is gone. Each is stopped as niwa stop stops one, and the stop
+// endResetSessions ends every session the preflight would find running in the
+// instance (instanceSessions, so none when no Claude session is mapped to it),
+// for a forced reset that is about to delete it: a session left running would
+// work on in a directory that is gone. Each is stopped as niwa stop stops one, and the stop
 // counts once Claude Code's listing shows it and the session's process has
 // exited. The caller holds the instance's lock.
 //
@@ -122,9 +100,11 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 		return fmt.Errorf("nothing was reset: --force ends the sessions running in an instance before it deletes anything, and that couldn't be done: %w; run it again once that is dealt with", err)
 	}
 
-	running, err := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
-	if err != nil {
-		return refuse(err)
+	running, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
+	for _, it := range items {
+		if it.Answer == clidoc.AnswerCouldNotCheck {
+			return refuse(errors.New(it.Reason))
+		}
 	}
 	if len(running) == 0 {
 		return nil
@@ -138,15 +118,7 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 	}
 
 	for _, r := range running {
-		c := sessionCandidate{
-			SessionID:     r.Row.SessionID,
-			ShortID:       r.Row.ID,
-			SessionName:   r.Mapping.SessionName,
-			InstanceName:  name,
-			InstancePath:  instanceDir,
-			WorkspaceRoot: workspaceRoot,
-			Agent:         string(agent.AgentClaude),
-		}
+		c := r.candidate(workspaceRoot, instanceDir)
 		spec, err := stoppableSession(c, name)
 		if err != nil {
 			return refuse(err)

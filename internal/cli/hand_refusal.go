@@ -349,7 +349,7 @@ func (r *handRefusal) nextSteps() []string {
 			return
 		}
 		seen[step] = true
-		out = append(out, strings.ReplaceAll(step, "run destroy again", "run "+r.verbOr()+" again"))
+		out = append(out, strings.ReplaceAll(step, stepVerb, r.verbOr()))
 	}
 	for _, c := range r.heldChecks() {
 		if jobPaths(c.Paths) {
@@ -379,8 +379,10 @@ func (r *handRefusal) nextSteps() []string {
 	return out
 }
 
-// Shared wording of the next steps below.
+// Shared wording of the next steps below. stepVerb stands for the command the
+// refusal is worded for.
 const (
+	stepVerb          = "{verb}"
 	stepPushOrRelease = "push the branch, or if a merged pull request holds its commits, run `niwa release add` for it"
 	stepCopyOut       = "copy the files out of the instance, or commit and push them from their repository"
 )
@@ -394,7 +396,7 @@ var handNextSteps = map[string]string{
 	"job:" + string(removal.CheckNamedFiles): "files the keep record names in a session's job directory: copy them somewhere else first, since this removal deletes them and saves no copy",
 
 	"check:" + string(removal.CheckHold):       "a hold marker: remove .niwa/dispatch-retain once the instance is no longer needed",
-	"check:" + string(removal.CheckRecords):    "unreadable records: make the instance's .niwa directory readable, then run destroy again",
+	"check:" + string(removal.CheckRecords):    "unreadable records: make the instance's .niwa directory readable, then run " + stepVerb + " again",
 	"check:" + string(removal.CheckRepository): "work in a repository (a tag, a branch, an ignored file, an index flag): push it, or for a branch a merged pull request holds, run `niwa release add`; copy out a file and delete it",
 	"check:" + string(removal.CheckOutside):    "files outside every repository: copy them out of the instance, then delete them",
 
@@ -405,7 +407,7 @@ var handNextSteps = map[string]string{
 	"loss:" + string(workspace.LossUnlanded):         "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossDetachedOrphan):   "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossStash):            "stash: apply it and push the work, or save it with git stash show -p and drop it",
-	"worktree:held":                                  "a worktree niwa won't remove on its own: unlock it or remove it with git worktree remove, then run destroy again",
+	"worktree:held":                                  "a worktree niwa won't remove on its own: unlock it or remove it with git worktree remove, then run " + stepVerb + " again",
 	"loss:" + string(workspace.LossExternalWorktree): "external worktree: remove it with git worktree remove, or move it inside the instance",
 }
 

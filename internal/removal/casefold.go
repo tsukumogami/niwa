@@ -54,17 +54,6 @@ func DropCaseTwins(workTree string, tracked, untracked []string) []string {
 	return out
 }
 
-// ParseTrackedPaths splits git ls-files -z output into its paths.
-func ParseTrackedPaths(out string) []string {
-	var paths []string
-	for _, p := range strings.Split(out, "\x00") {
-		if p != "" {
-			paths = append(paths, p)
-		}
-	}
-	return paths
-}
-
 // dropCaseTwinEntries is DropCaseTwins over status entries: only untracked
 // entries are candidates, and an index that wasn't read drops nothing.
 func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEntry, indexErr error) []statusEntry {

@@ -197,3 +197,15 @@ func TestDestroyInstance_TheForceLineNamesTheDirectory(t *testing.T) {
 		t.Errorf("the force line = %q, want it to name held", got)
 	}
 }
+
+// Every next step names the command the refusal is worded for.
+func TestHandRefusal_NextStepsNameTheCommand(t *testing.T) {
+	v := removal.Verdict{Checks: []removal.Check{{Name: removal.CheckRecords, Paths: []string{".niwa"}, Evidence: "unreadable"}}}
+	for _, verb := range []instanceVerb{verbDestroy, verbReset} {
+		r := newHandRefusal("alpha", workspace.InstanceScan{InstanceName: "alpha"}, v).forVerb(verb, "alpha")
+		steps := strings.Join(r.nextSteps(), "\n")
+		if !strings.Contains(steps, "run "+verb.cmd+" again") || strings.Contains(steps, stepVerb) {
+			t.Errorf("%s: next steps = %q", verb.cmd, steps)
+		}
+	}
+}

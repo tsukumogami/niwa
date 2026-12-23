@@ -193,8 +193,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	// The last step before the first removal, once nothing else can refuse.
 	// Forced, the sessions running in the instance are ended. Unforced, the
-	// reconcile above may have taken a while, so what can change under the
-	// lock is read again, then the removal record of what a release let go is
+	// reconcile above may have taken a while, so the linked worktrees and the
+	// running sessions are read again (not the clones' own work, which was
+	// judged once, above), then the removal record of what a release let go is
 	// written, as destroy writes it.
 	var record string
 	if resetForce {

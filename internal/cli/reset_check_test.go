@@ -225,6 +225,9 @@ func TestResetCheck_AModifiedFileInASubmoduleIsListed(t *testing.T) {
 	assertResetRefused(t, root, err, stderr, "app/sub: modified tracked files: README")
 }
 
+// What refuses here, and in the staged case below, is the submodule's own
+// unpushed commit. The pointer alone is
+// TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt.
 func TestResetCheck_ASubmoduleMovedToAnotherCommitIsListed(t *testing.T) {
 	root, _, clone := resetCheckInstance(t, nil)
 	sub := addResetSubmodule(t, clone)

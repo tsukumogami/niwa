@@ -1726,9 +1726,10 @@ Bash gets past it.
   or delete the file.
   `niwa reset --force` skips the check and deletes what the instance holds.
   Unlike `niwa destroy --force`, which leaves a running session in place, it
-  first ends each Claude Code session niwa has recorded for the instance and
-  finds running in it, as `niwa stop` does, and deletes nothing until that
-  session's process has exited. It refuses, with the instance untouched, when a
+  first ends each session the unforced check would name as running, as
+  `niwa stop` does, and deletes nothing until that session's process has
+  exited. Those are the Claude Code sessions niwa has recorded for the instance
+  and, when it has recorded one, any other rooted there. It refuses, with the instance untouched, when a
   session can't be ended or Claude Code's sessions can't be listed, and when it's run from the
   instance's own session, which it would end along with itself. A Codex
   session isn't seen by either form, as with destroy.
