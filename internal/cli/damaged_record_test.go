@@ -307,6 +307,7 @@ func TestDamagedRecord_CleanupRefuses(t *testing.T) {
 			t.Fatalf("cleanup: %v (answer %q), want could-not-check", err, refusalAnswerOf(err))
 		}
 		assertNamesDamage(t, "cleanup's refusal", err.Error(), tgtAlpha.sessionID)
+		assertStateUnknown(t, "cleanup", err)
 
 		if _, errOut, err := f.run(t, tgtBeta.sessionID); err != nil {
 			t.Fatalf("cleanup of the session with a readable record: %v\n%s", err, errOut)
@@ -315,19 +316,42 @@ func TestDamagedRecord_CleanupRefuses(t *testing.T) {
 	})
 }
 
+// assertStateUnknown checks the reason word err carries, which --json prints.
+func assertStateUnknown(t *testing.T, what string, err error) {
+	t.Helper()
+	var refusal *workerRefusal
+	if !errors.As(err, &refusal) || refusal.State != retaskStateUnknown {
+		t.Errorf("%s: %v, want the reason %s", what, err, retaskStateUnknown)
+	}
+}
+
 // With no launch record either, nothing names the session: cleanup and retire
-// say that a damaged record might.
+// say that a damaged record might, rather than that the target is unknown. A
+// command that removes nothing still says unknown.
 func TestDamagedRecord_AnUnknownTargetNamesTheFile(t *testing.T) {
 	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
 		root := probeWorkspace(t)
 		tgtSeed(t, root, tgtDelta)
+		const typo = "no-such-session"
+		for _, verb := range []string{verbCleanup, verbRetire} {
+			_, err := resolveSessionTarget(root, verb, typo)
+			var refusal *workerRefusal
+			if !errors.As(err, &refusal) || refusal.State != retaskUnknownTarget {
+				t.Errorf("%s with every record readable: %v, want %s", verb, err, retaskUnknownTarget)
+			}
+		}
 		damage(root, tgtDelta.sessionID)
+		var refusal *workerRefusal
+		if _, err := resolveSessionTarget(root, verbStop, typo); !errors.As(err, &refusal) || refusal.State != retaskUnknownTarget {
+			t.Errorf("stop with a damaged record: %v, want %s", err, retaskUnknownTarget)
+		}
 		for _, verb := range []string{verbCleanup, verbRetire} {
 			_, err := resolveSessionTarget(root, verb, tgtDelta.sessionID)
 			if err == nil {
 				t.Fatalf("%s resolved a session whose only record is damaged", verb)
 			}
 			assertNamesDamage(t, verb+"'s refusal", err.Error(), tgtDelta.sessionID)
+			assertStateUnknown(t, verb, err)
 		}
 	})
 }
@@ -345,6 +369,7 @@ func TestDamagedRecord_RetireRefuses(t *testing.T) {
 			t.Fatal("retire took an instance only a damaged record names")
 		}
 		assertNamesDamage(t, "retire's refusal", err.Error(), tgtBeta.sessionID)
+		assertStateUnknown(t, "retire", err)
 
 		if _, errOut, err := f.run(t, passSessionID); err != nil {
 			t.Fatalf("retire of the instance a readable record names: %v\n%s", err, errOut)

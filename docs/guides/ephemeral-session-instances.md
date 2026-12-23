@@ -177,6 +177,38 @@ The on-disk instance directory is never renamed mid-session — renaming would
 break the running session's cwd — so durable identity stays the `session_id`,
 and any friendly slug is cosmetic metadata in `label`.
 
+### When a session record is damaged
+
+A record that can't be read (its permissions, say) or parsed (cut short, or
+edited by hand into something that isn't valid JSON) doesn't say which instance
+it names, so it may name any instance no other record does. While the workspace
+holds one, niwa judges an instance that a readable record names as it always
+does. An instance no readable record names is kept, and the answer is
+could-not-check. An instance made by `niwa create` has no session record, so
+it's one of these. The message names the file and what to do:
+
+```
+a session record niwa can't read may name it; repair the file, or remove it from .niwa/sessions: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
+```
+
+| Command | What it does with such an instance |
+|---------|------------------------------------|
+| `niwa reap` | Keeps it, with a `could not check` line once it is old enough to be taken. `--verdict-only` answers `could-not-check`. |
+| `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. So does a target no readable record names: the damaged one may name it. |
+| `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
+| `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |
+| `niwa reset` | Refuses, with `--force` too: a forced reset ends an instance's sessions before it deletes anything, and can't tell which those are. |
+| `niwa watch discard` | Keeps the review whose own record is the damaged one. |
+
+Repair the file if you can: restore its permissions, or fill in the fields in
+the table above, taking `session_id` from the file's name. Remove it only once
+you've checked that no session still uses the instance it might have named.
+With the file gone, that instance reads as one no session owns, and the next
+command removes it if nothing else keeps it.
+
+A record that parses but holds no `instance_path` isn't damaged in this sense.
+It names no instance, and keeps none.
+
 ## Teardown
 
 For a Claude Code session, teardown is **delete-only** and driven entirely by
