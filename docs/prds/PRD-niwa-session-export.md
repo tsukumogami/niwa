@@ -617,6 +617,16 @@ package, and compiles no module the library's own packages don't import.
 documentation page hold no home path of a real machine, no user name, and no
 session id other than the fixed ids of the test fixtures.
 
+**R43. Calls may overlap.** A program may make any of the library's calls from
+several goroutines at once, on one instance or on several. Overlapping calls
+answer as separate niwa processes doing the same things at the same moment
+would. Taking the lock on an instance the same process already holds is
+refused as held, at once: it neither waits nor succeeds. A second release does
+nothing and returns nothing, and never lets go of a lock taken since. A held
+lock may be shared between goroutines. An answer may be read, and written out
+as JSON, by several goroutines, as long as none of them changes it. The
+documentation says so (R28).
+
 ## Acceptance Criteria
 
 "The fixture workspace" below is a workspace holding one running and one
@@ -986,6 +996,17 @@ The build:
   documentation page finds no path under `/Users/` or `/home/`, no occurrence
   of the name of the account the search runs as, and no string shaped like a
   session id (a UUID) that isn't in the fixtures' fixed list of ids. (R42)
+
+Overlapping calls:
+
+- [ ] AC59. Under Go's race detector, tests overlap each of the library's
+  calls with itself and with every other call, on one instance and on two. No
+  race is reported, and every answer is one the call gives alone or beside
+  another niwa process. A second lock on an instance the process holds is
+  refused as held without waiting. A second release changes nothing, even
+  after another holder has taken the lock. One answer is read and written out
+  by several goroutines at once, and one held lock is passed to two
+  overlapping verdicts and released during them. (R43)
 
 ## Out of Scope
 

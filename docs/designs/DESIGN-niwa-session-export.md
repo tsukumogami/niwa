@@ -1126,6 +1126,29 @@ listed under Components, none of which reaches `internal/workspace`,
 `internal/removal`. `internal/removalpass` may import `internal/sessionlist`,
 for the liveness read, and never the reverse.
 
+Every exported call may be made from several goroutines at once, on one
+instance or on several. What a call needs while it runs is in its own pass
+scope, and no call assigns a package variable: the ones the engines read are
+fixed tables, or seams only tests set, before any call. `LockInstance` opens
+the lock file afresh each time, so a second take in one process is refused
+with `*LockHeldError` exactly as another process's is, without waiting.
+`Release` returns nothing; the first call lets the lock go and every later one
+does nothing, even once someone else holds the lock.
+
+An `*InstanceLock` may be shared between goroutines. Verdicts asked under one
+lock run one after the other, and a `Release` made meanwhile waits for the one
+running; a verdict still waiting its turn then returns `lock-released`. Every
+other returned value is finished when the call returns, and `WriteJSON` only
+reads it, so goroutines may share one while none of them changes a field.
+
+Overlapping calls meet each other as separate niwa processes would. A verdict
+asked without a lock looks at the instance's lock for a moment, and where an
+over command is configured it tries to take it. So a `LockInstance` made at
+that moment can be refused with a holder line that is empty or left by a
+process that was killed, and one of two overlapping verdicts can report the
+lock as held. A program that wants neither takes the lock first and passes it
+to the verdict.
+
 `SessionAuthority` takes the instance to check the session against, the
 session id, and the decision points to answer. Its document equals the
 command's when the command's `-C` is the instance's root. A session id that
@@ -1246,7 +1269,9 @@ its typed held error. The one function that resolves an instance path lands
 here, with its refusal. `testhook.Enable` lands in this phase, in the change
 that first lets an outside program reach the removal pass, with the test that
 builds the consumer under `niwa_functional` and shows that no hook's command
-runs.
+runs. The race-detector test that overlaps the calls starts here, with the
+sessions listing, the lock and the verdict; each later call joins it in the
+phase that adds the call.
 
 Deliverables:
 - `lock.go`, `verdict.go`, `internal/instancelock/`, `internal/removalpass/`
