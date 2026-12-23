@@ -1056,8 +1056,9 @@ const mergeChunk = 8
 // the instance's idle slots the way a repository's branches are (judgeEach),
 // so the scan never runs more at once than its slots allow. A merge's result
 // depends only on its two commits, so which process made it changes nothing.
-// ok is false when any chunk couldn't answer, and no result is used then. A
-// merge-tree refused before or after it ran is the error, one that ran first.
+// ok is false when any chunk couldn't answer, and no result is used then. The
+// error is a merge-tree's refusal. When several are refused, it is one that
+// ran, if any did, since only that one says a program may have run.
 func runMerges(cfg scanConfig, dir string, merges []string) (results []mergeTreeResult, ok bool, err error) {
 	chunks := slices.Collect(slices.Chunk(merges, mergeChunk))
 	parts := make([][]mergeTreeResult, len(chunks))
@@ -1082,7 +1083,6 @@ func runMerges(cfg scanConfig, dir string, merges []string) (results []mergeTree
 			continue
 		}
 		if refused.ran {
-			// It says a program may have run, which the others don't.
 			return nil, true, e
 		}
 		if first == nil {
