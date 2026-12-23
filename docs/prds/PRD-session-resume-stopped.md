@@ -188,7 +188,10 @@ else gets them back at the next niwa command run on the host.
   turn that isn't such an error.
 - **First seen**: the host-clock time of the first pass that classed a
   stop or a stall. Every wait in this document is measured from it unless
-  it says otherwise.
+  it says otherwise. A stop or stall that follows a delivered bring-back,
+  and one whose cause differs from the cause the last pass decided, has a
+  first seen of its own: the first pass that classes it after the
+  bring-back or with the new cause.
 - **Cause**: what this feature decides the stop or stall was caused by,
   one of the cause words in R6. The cause is decided from the observer's
   class and the structured fields the runner and niwa wrote; it is never
@@ -198,11 +201,9 @@ else gets them back at the next niwa command run on the host.
 - **Attempt**: one bring-back whose outcome is `delivered` (R19).
 - **Attempt count**: the number of attempts for one session and one
   cause. A pass that classes the session's turn as ended normally sets
-  every count for that session to 0. A stop or stall whose cause differs
-  from the cause of the session's previous one sets the counts of every
-  cause except the new one to 0, and keeps the new cause's count. A stop
-  or stall that follows a bring-back with no turn ending normally in
-  between, and has the same cause, keeps the count.
+  every count for that session to 0. Nothing else does: a stop or stall
+  that follows a bring-back with no turn ending normally in between keeps
+  every cause's count as it was, whatever its own cause.
 - **Pass**: one run of the observer, every 120 seconds.
 - **Acting on / off**: the per-host switch `niwa observe arm` and `niwa
   observe disarm` set, which the dialog work already uses. On a host
@@ -238,7 +239,9 @@ else gets them back at the next niwa command run on the host.
   reads all of these and writes none of them.
 - **R2.** A fact that can't be read, including a fact whose reader isn't
   present in the build, counts as unreadable. An unreadable fact never
-  leads to acting (R5). Evidence a cause needs that can't be read (an
+  leads to acting. What it leads to is given where the fact is read: R5's
+  order 1 and order 14, R9 for the queued count, R10 for the boot time and
+  R12 for the wake pass's record. Evidence a cause needs that can't be read (an
   error kind, a reset field, a queued-work field, a stop note that is
   there and fails its read) makes the cause `cause-unknown`, or the
   specific word R6 and R9 give for it.
@@ -295,7 +298,7 @@ else gets them back at the next niwa command run on the host.
   | 10 | the session had 6 delivered wakes from the observer in the last 24 hours, counting the dialog work's wakes and an act still in flight (R11) | `leave` | `daily-limit` |
   | 11 | the host began 12 observer acts in the last hour, counting the dialog work's acts (R11) | `leave` | `host-limit` |
   | 12 | a person acted in the session within the last 30 minutes, or activity niwa can't attribute did | `leave` | `person-active` or `unattributed-active` |
-  | 13 | the cause's time to bring back hasn't come (R6) | `leave` | the cause's waiting word from R6 |
+  | 13 | the cause's time to bring back hasn't come (R6), or for `idle-retired` the queued count can't be read (R9) | `leave`, or `cant-tell` for the unreadable count | the cause's waiting word from R6, or `queue-unreadable` |
   | 14 | whether another program holds the session can't be read (R23) | `cant-tell` | `holder-unreadable` |
   | 15 | another program holds the session (R23) | `leave` | `held-elsewhere` |
   | 16 | none of the above | `act` (acting on) or `would-act` (acting off) | the cause's word from R6 |
@@ -366,10 +369,11 @@ else gets them back at the next niwa command run on the host.
   in order to wake the session and then didn't deliver the wake for; the
   command that made it has already reported that result to whoever ran
   it, so it is `retask-stopped` and left. The one exception is a note the
-  observer's own retask wrote for a wake the observer's store still holds
-  as begun: the observer finishes that wake by the rule the dialog work
-  already has for a wake it began and didn't finish, for up to 24 hours,
-  and after that the stop is `retask-stopped` like any other. A note with
+  observer's own retask wrote, for an act the observer's store records
+  against the session: that stop was the observer's, made to wake a
+  stalled session. The session keeps the cause its stall had and is
+  decided by the table as any stopped session with that cause, R19's
+  30-minute wait and give-up included. A note with
   no `by`, as an older niwa wrote, is not a person's stop, and neither is a note older
   than the session's last turn: in both cases the cause comes from the
   rest of R6. A stop note that is there and fails its read gives
@@ -378,12 +382,14 @@ else gets them back at the next niwa command run on the host.
 - **R9.** Work has arrived for an idle-retired session when the runner's
   job record for the session shows a queued count above 0. Work handed to
   the session through `niwa retask` already wakes it and needs nothing
-  here. When the runner's queued count can't be read, the decision is
-  `cant-tell` with `queue-unreadable`. When work has arrived, order 13
+  here. When the runner's queued count can't be read, the decision at
+  order 13 is `cant-tell` with `queue-unreadable`. When work has arrived, order 13
   passes and order 16 acts with cause `idle-retired`.
 - **R10.** A stop is caused by a host restart when the host's boot time
-  is later than the last pass that classed the session as live and the
-  session isn't running now. A session whose last such pass showed it
+  is later than the last pass that classed the session as live, no pass
+  between that one and the boot time classed it as stopped, and the
+  session isn't running now. A session that was already stopped when the
+  host restarted keeps the cause it had. A session whose last such pass showed it
   working is `host-restarted`; one that showed it standing on a dialog is
   `waiting-on-person`; one that showed its turn ended is `idle-retired`;
   one that showed it stalled keeps the stall's cause. A session with no
@@ -418,7 +424,8 @@ else gets them back at the next niwa command run on the host.
   gives, which for a stop the observer can't tell about is
   `cause-unknown`.
 - **R14.** The observer never brings back a session when a fact is
-  unreadable. It records `cant-tell` and decides again on the next pass.
+  unreadable. It records the decision R2 points to for that fact and
+  decides again on the next pass.
 
 ### Bringing a session back
 
@@ -448,18 +455,24 @@ else gets them back at the next niwa command run on the host.
   it was dispatched under: `niwa resume` can move niwa's records to a new
   id, and the runner can continue a session under a new id while niwa's
   records keep the first. Either way the observer watches the session
-  under the id it runs under now, keeps its store entry (R3) with it, and
-  writes its lines under one id for the session, so a session brought back
-  by hand or by the observer isn't recorded as gone and then as a
+  under the id it runs under now and keeps its store entry (R3) with it.
+  Lines written from the pass that finds the change carry the new id, and
+  the first of them also carries the id it replaced, so a session brought
+  back by hand or by the observer isn't recorded as gone and then as a
   stranger.
-- **R17.** Immediately before the wake, and before the stop of a stalled
-  session, the observer reads every fact again and runs the whole table
-  (R5) again; it goes ahead only if the table still gives `act`. It also
-  runs the checks the dialog work runs at the same two points: that the
-  host is still armed, and that the session's authority allows the act.
+- **R17.** Immediately before its first change to the session (the stop
+  of a stalled session, the wake or resume of a stopped one), the observer
+  reads every fact again and runs the whole table (R5) again; it goes
+  ahead only if the table still gives `act`. At the same point it runs the
+  two checks the dialog work runs before it acts, unchanged: that the host
+  is still armed, and the dialog work's authority check for the session.
   Otherwise it records what the table or the check now gives, with the
   dialog work's words for the second (`disarmed`, `no-authority`,
-  `authority-unreadable`).
+  `authority-unreadable`), and changes nothing. For a stalled session
+  there is a second read, between the observer's stop and its wake. It
+  covers the two dialog-work checks and R5's orders 1, 2, 3, 5, 12, 14 and
+  15 and nothing else, because the stop and the stop note are now the
+  observer's own. If it fails, the session is left stopped (R31).
 - **R18.** An act runs under the instance lock niwa already takes for
   `niwa resume`, `niwa retask`, `niwa stop` and the wake pass, taken the
   way those take it: one try, with no wait. When another niwa command
@@ -482,7 +495,8 @@ else gets them back at the next niwa command run on the host.
   delivery for any reason but `concurrency`, the session isn't tried again
   for 30 minutes (`retry-wait`), and after 3 such acts in a row it is left
   (`gave-up`) until a pass classes it as working or as a turn that ended
-  normally. An act the observer began but whose outcome it never recorded,
+  normally. A `concurrency` outcome neither counts toward the 3 nor
+  starts the row again. An act the observer began but whose outcome it never recorded,
   because it restarted mid-act, is read at the next start: a session that
   still needs a decision is decided again with no attempt counted, and a
   running one is recorded as `cant-tell` with `outcome-lost` and counts no
@@ -499,12 +513,13 @@ else gets them back at the next niwa command run on the host.
   switch per feature or per cause. A host armed by a niwa that couldn't
   bring sessions back is armed for dialogs only: it brings nothing back
   until a person runs `niwa observe arm` again with a niwa that says, at
-  that command, that arming covers bring-backs. On a host where acting is
+  that command, that arming covers bring-backs: its output names both
+  things it arms, dialogs and bring-backs. On a host where acting is
   off, or armed for dialogs only, every decision this feature would act on
   is recorded as `would-act` and nothing is stopped, woken or resumed. A
-  niwa whose observer has no bring-back path wired in records every
-  decision this feature makes and brings nothing back, whatever the switch
-  says.
+  niwa whose observer has no bring-back path wired in records `would-act`
+  where a wired one would act, and brings nothing back, whatever the
+  switch says.
 
 ### What this feature reads and doesn't own
 
@@ -541,7 +556,8 @@ else gets them back at the next niwa command run on the host.
   reset time and the limit type when the cause is `usage-limit`, and for
   an act its outcome. It writes one when a session's decision or reason
   differs from the last one recorded for it (R3), and one for every act
-  outcome, and no other. Decision lines don't change the stop, can't-tell
+  outcome, and no other. An act writes its outcome line and no line
+  before it. Decision lines don't change the stop, can't-tell
   and correction counts `niwa observe summary` reports.
 - **R25.** The classes, cause words, decision words and reason words this
   feature adds, and their meanings, are listed in
@@ -604,7 +620,8 @@ else gets them back at the next niwa command run on the host.
 Criteria marked replay run on recorded stops (R29) because the cause can't
 be produced on demand. Criteria marked fake run against the functional
 tests' fake runner, which writes the listing, job records and transcript
-fields a test sets and logs every stop, wake and resume call it receives.
+fields a test sets and logs every stop, wake and resume call it receives
+and every message sent to a session.
 An armed host is one where the switch is on and covers bring-backs (R21);
 a test arms it with a record that passes the accuracy check. Unless a
 criterion says otherwise, the test's stand-in for the holder read (R23)
@@ -700,10 +717,15 @@ Stalled sessions:
       line, each get no decision line.
 - [ ] Fake: when the fake stops a stalled session and then refuses the
       wake, the session is left stopped with retask's stop note, no
-      attempt is counted, the line is `cant-tell` with retask's reason
-      word, and a later pass within 24 hours finishes the wake by the
-      dialog work's rule for a wake the observer began; with that wake
-      dropped from the store, the session is `leave` `retask-stopped`.
+      attempt is counted and the line is `cant-tell` with retask's reason
+      word. The next passes record `leave` `retry-wait`, and the first
+      pass 30 minutes after the refusal gives `act` `usage-limit` with the
+      fake logging a wake and no stop. With the observer's store entry for
+      the session removed, the same session is `leave` `retask-stopped`.
+- [ ] Fake: a stalled session that ends a turn normally between the
+      observer's decision and its stop is not stopped. A stalled session
+      whose mode the test switches to interactive between the observer's
+      stop and its wake is left stopped and not woken.
 - [ ] `niwa observe summary` counts each stall once as a stop under its
       stall class.
 
@@ -732,10 +754,13 @@ Host restart and start at login:
 - [ ] Fake: with start-at-login off and a watch schedule installed, a
       scheduled `niwa watch` pass after a boot time change starts the
       observer.
-- [ ] On a host with start-at-login on, a real restart brings back a
-      session the restart stopped mid-work with no niwa command run (a
-      manual check, run once per platform in a disposable virtual machine
-      and recorded in the pull request).
+- [ ] On a host with start-at-login on, a real restart starts the observer
+      with no niwa command run, and its first pass records
+      `host-restarted` for a session the restart stopped mid-work (a
+      manual check, run once on Linux with a user systemd and once on
+      macOS, in a disposable virtual machine, and recorded in the pull
+      request). On a niwa that has the holder read (R23) and an armed
+      host, the same check also shows the session running again.
 
 Leaving alone:
 
@@ -751,19 +776,21 @@ Leaving alone:
       each is `process-died`. A session whose stop note is there and
       fails its read is `cant-tell` `cause-unknown`.
 - [ ] Fake: a session stopped with the runner's own stop command, with no
-      stop note, is `cant-tell` `cause-unknown`; with a handoff record
-      naming it (written by a test fixture in the form the handoff work
-      defines, once it does) it is `leave` `handover`.
+      stop note, is `cant-tell` `cause-unknown`.
 - [ ] Fake: a stopped session the observer classes as can't tell is
       recorded `cant-tell` `cause-unknown`.
 - [ ] Fake: a session whose unit is marked over with `niwa retire`'s mark
       and ledger entry, then whose process is killed, is recorded `leave`
       `over`. With a mark file the ledger doesn't vouch for, the session
       is decided as not over. With a mark file that can't be parsed, it
-      is `cant-tell` `over-unreadable`.
+      is `cant-tell` `over-unreadable`. With a valid mark and ledger
+      entry for a different instance copied in, it is decided as not
+      over. Across all four cases the mark file and the ledger are
+      byte-for-byte unchanged and the test's over command logs no run.
 - [ ] Fake: a session the holder stand-in reports as held by another
       program, otherwise due, is recorded `leave` `held-elsewhere` and
-      the fake logs no stop, wake or resume; with the stand-in removed,
+      the fake logs no stop, wake or resume, for a stopped session and
+      for a stalled one; with the stand-in removed,
       as in a build without the holder read, the same session is
       `cant-tell` `holder-unreadable`, and a session still waiting for
       its reset time is recorded `leave` `before-reset` as before.
@@ -776,13 +803,21 @@ Leaving alone:
       hours and none from the observer is not at `daily-limit`; after a
       bring-back, the wake pass's count for the session is unchanged and
       `niwa sessions` reports the same last person activity as before.
-- [ ] Replay: with the full-context detector absent, a full-context stop
-      gives `cant-tell` `cause-unknown`; with it present (once a sample is
-      captured), `leave` `context-full`.
+- [ ] Fake: a stopped session the observer can't tell about, in a build
+      with no full-context detector, gives `cant-tell` `cause-unknown`.
 - [ ] Fake: a killed session in interactive mode, one holding a wait
       record, and one with person activity 10 minutes ago are recorded
       `leave` `interactive`, `held` and `person-active`. The last gives
-      `act` once its activity is 31 minutes old.
+      `act` once its activity is 31 minutes old. One whose last activity,
+      10 minutes ago, is a turn the ledger attributes to nobody is
+      `leave` `unattributed-active`.
+- [ ] Fake, for the table's order: a killed session whose unit is marked
+      over and whose mode is interactive is `over`; one stopped with
+      `niwa stop` that holds a wait record is `stopped-on-purpose`; one
+      holding a wait record with an unsettled wake in the wake pass's
+      record is `held`; one at 3 attempts and at the daily limit is
+      `attempts-used`; one before its reset time that another program
+      holds is `before-reset`.
 - [ ] Fake: with each of mode, wait record, attempt store and person
       activity made unreadable in turn, a killed session is recorded
       `cant-tell` with `mode-unreadable`, `hold-unreadable`,
@@ -797,29 +832,49 @@ Limits and failures:
 - [ ] Fake: a session killed again after each of three delivered attempts,
       with no turn ended in between, is recorded `leave` `attempts-used`
       at the fourth stop; the same session whose turn ends after the third
-      attempt is brought back at its next kill.
+      attempt is brought back at its next kill. A session with 3
+      delivered `process-died` attempts that then stops on a server error,
+      with no turn ended, is brought back for `request-failed` and still
+      reads `attempts-used` at its next kill.
 - [ ] Fake: a session with 6 delivered wakes in the last 24 hours, made of
       this feature's and the dialog work's, is recorded `leave`
       `daily-limit`; with 12 acts begun on the host in the last hour, a
-      different session is recorded `leave` `host-limit`.
+      different session is recorded `leave` `host-limit`. Each is acted on
+      at the first pass after the oldest counted wake is 24 hours old, or
+      the oldest counted act an hour old. A session with 5 delivered wakes
+      and an act in flight is at `daily-limit`. A session the dialog work
+      has an act in flight for gets no second act begun.
 - [ ] Fake: a session whose mode the test switches to interactive between
       the decision and the wake is not woken, and the line records `leave`
       `interactive`. A host disarmed between the decision and the wake
-      wakes nothing and the line records `disarmed`.
+      wakes nothing and the line records `disarmed`. With the dialog work's
+      authority check failing, or its input unreadable, at that point, the
+      line records `no-authority` or `authority-unreadable` and nothing is
+      woken.
 - [ ] Fake: when the fake starts a copy on wake, the copy is removed by
       retask, no attempt is counted, and the line is `cant-tell`
       `copy-started`; when the fake refuses the wake, the line is
       `cant-tell` with retask's reason word and the session is still
-      stopped.
+      stopped; when the fake accepts the wake and never shows the session
+      running, the line is `cant-tell` `wake-unconfirmed`.
+- [ ] Fake: a wake in place for a session whose settings differ from its
+      launch record is not delivered, the line is `cant-tell`
+      `options-drift`, and no copy is left running.
 - [ ] Fake: a session whose transcript's directory was removed is not
       brought back, and the line is `cant-tell` `transcript-dir-gone`;
       the next passes record `leave` `retry-wait` and the fake logs no
       second try until 30 minutes have passed. After three tries with no
       delivery the line is `leave` `gave-up`, and no further try is
-      logged until the session is seen working.
-- [ ] Fake: when resume would apply a stricter permission mode than the
-      launch record holds, no resume is logged and the line is
-      `cant-tell` `policy-tightened`.
+      logged until the session is seen working; a session at `gave-up`
+      that takes a turn which ends normally, then is killed, is brought
+      back. A try that ends `concurrency` between two undelivered tries
+      leaves the count of tries in a row where it was.
+- [ ] Fake: when a policy would apply a stricter permission mode than the
+      launch record holds, no wake in place and no resume is logged and
+      the line is `cant-tell` `policy-tightened`, for a session with its
+      job entry and for one without.
+- [ ] Fake: with free disk under the launch floor, a killed session on an
+      armed host is brought back as with free disk above it.
 - [ ] Fake: an observer killed mid-act and restarted records `cant-tell`
       `outcome-lost` for a session that is running and decides again for
       one still stopped; neither counts an attempt.
@@ -832,10 +887,12 @@ Limits and failures:
 - [ ] Fake: after an observer restart, a request-failed session's
       backoff, its attempt count and the host's act counts read the same
       as before the restart.
-- [ ] Fake: a session brought back through resume under a new session id,
-      and one the fake continues under a new id on a wake in place, are
-      each still watched on the next pass, with the attempt count carried
-      and no `gone` line written for the old id.
+- [ ] Fake: a session the observer brought back through resume under a new
+      session id, one a person resumed by hand with `niwa resume` under a
+      new id, and one the fake continues under a new id on a wake in
+      place, are each still watched on the next pass, with the attempt
+      count carried, no `gone` line written for the old id, and the first
+      line under the new id naming the old one.
 - [ ] Fake: with the fake holding a wake for 5 minutes, passes still start
       every 120 seconds and write their lines.
 - [ ] Fake: during every bring-back above, the fake logs no message sent
@@ -846,6 +903,8 @@ Limits and failures:
       accuracy check turns acting off for dialogs and bring-backs alike
       and writes one `disarmed` line; the next kill is recorded
       `would-act`.
+- [ ] `niwa observe arm`, on a niwa with the bring-back path, prints that
+      it arms dialogs and bring-backs.
 
 Record:
 
@@ -859,10 +918,21 @@ Record:
       stops are added to a host's record.
 - [ ] The guide lists every class, cause, decision and reason word this
       feature adds, and the test holding guide and code together passes.
-- [ ] Replay: no line written for a recorded stop whose text fields carry
-      a marker string contains that string.
+- [ ] Fake: for a session whose transcript messages, error text and job
+      detail each carry a marker string, no line the observer writes
+      contains that string, and a recorded stop captured from it contains
+      neither the string nor the session's or the job's original id.
 - [ ] The Go benchmark for deciding over 50 watched sessions with nothing
       to act on reports a mean of 50 milliseconds or less per pass.
+
+Deferred, each checked by the work that supplies what it needs and not
+part of this feature being done:
+
+- [ ] With a handoff record naming a session stopped by the runner's own
+      stop command, the session is `leave` `handover` (needs the handoff
+      record's form, R22).
+- [ ] With the full-context detector present, a full-context stop is
+      `leave` `context-full` (needs a captured sample, R13).
 
 ## Out of Scope
 
@@ -1051,5 +1121,5 @@ every act outcome.
   context full) keeps its observer marker, so the observer keeps running
   while such a session exists, as it does today.
 - Starting the observer at login is checked on a real restart by hand,
-  once per platform, in a disposable virtual machine; the automated tests
+  once on Linux and once on macOS, in a disposable virtual machine; the automated tests
   simulate the restart by changing the boot time the observer reads.
