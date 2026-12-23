@@ -142,6 +142,23 @@ On passing the guard, the SessionStart branch:
    instance's guidance without a re-root), and an explicit instruction to `cd`
    into the instance before any work.
 
+When the create fails, the folder it made is removed, so nothing is left
+behind. A folder that was already there under that name is kept, and the error
+says so.
+
+### A session's second start
+
+A session can start at the workspace root more than once; a resume does. When
+its mapping names a folder that's still there, directly under the workspace
+root, the hook makes nothing: it clones nothing, changes nothing in the folder
+and leaves the mapping as it is. The session gets the same context as on its
+first start, with the instance path, its `CLAUDE.md` and the `cd` instruction.
+
+If that folder is gone, or the mapping names a path anywhere else, the hook
+makes an instance as it does on a first start.
+
+### Why the context is injected
+
 The injection is needed because a mid-session `cd` moves only the Bash tool's
 working directory and does not reload `CLAUDE.md`. Injecting the instance's
 guidance plus the cd instruction is how the agent enters and operates inside its

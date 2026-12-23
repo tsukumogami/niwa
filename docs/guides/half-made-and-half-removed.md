@@ -22,6 +22,12 @@ existed are ready.
 With `--json` the same instances carry `state` set to `half-made`,
 `being-made` or `half-removed`.
 
+A create that fails, rather than being killed, cleans up after itself. It
+removes the directory if it made it, or claimed it while it was empty. A
+directory that was there before the create is kept: its own marker goes back as
+it was, and the error says the folder was kept. Files the create had already
+written into it stay.
+
 ## How a removal goes
 
 Every removal route (`niwa destroy`, `niwa cleanup`, `niwa reset`, the reap
