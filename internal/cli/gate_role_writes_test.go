@@ -309,7 +309,9 @@ func TestGateHookRoleWritesUnderALinkedParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent := filepath.Join(t.TempDir(), "link")
+	// No role lifts a write to a protected file below .claude, so a link
+	// there would hide whether the link itself is what stops the lift.
+	parent := filepath.Join(dirOutsideClaude(t), "link")
 	if err := os.Symlink(filepath.Dir(filepath.Dir(real)), parent); err != nil {
 		t.Fatal(err)
 	}

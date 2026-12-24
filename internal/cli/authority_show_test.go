@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,14 +36,103 @@ type showWorkspace struct {
 	root string
 }
 
+// dirOutsideClaude returns a new directory for t, its links followed, with no
+// .claude directory above it, and removes it when t ends.
+//
+// It is t.TempDir() unless TMPDIR lies below a .claude directory, as a Claude
+// Code background session's does. No role lifts a write to a protected file
+// that has a .claude directory above it (gate.LiftPath), and that is correct:
+// a workspace built there never shows a lift, nor which other rule would have
+// refused one. The directory is then made under /tmp. When it can't be, t
+// fails: a skip, or a directory below .claude, would hide that the test
+// checked nothing. As with t.TempDir(), the directory above it is t's own too,
+// so a test may write beside its workspace.
+func dirOutsideClaude(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !belowClaude(dir) {
+		return dir
+	}
+	made, err := os.MkdirTemp("/tmp", "niwa-gate-")
+	if err != nil {
+		t.Fatalf("TMPDIR is below a .claude directory, where no role lifts a write to a protected file, and no directory can be made under /tmp instead: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(made); err != nil {
+			t.Errorf("removing the test's directory: %v", err)
+		}
+	})
+	// /tmp is itself a link on macOS.
+	if dir, err = filepath.EvalSymlinks(made); err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(dir, "001")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if belowClaude(dir) {
+		t.Fatalf("/tmp leads to %s, below a .claude directory, where no role lifts a write to a protected file", dir)
+	}
+	return dir
+}
+
+// belowClaude reports whether a component of dir is .claude in any letter
+// case, as the gate reads it.
+func belowClaude(dir string) bool {
+	return slices.ContainsFunc(strings.Split(dir, string(filepath.Separator)), func(c string) bool {
+		return strings.EqualFold(c, ".claude")
+	})
+}
+
+// With TMPDIR below a .claude directory, in any letter case, a test's
+// workspace still lies outside one, two of them share neither a directory nor
+// the one above it, both are removed when the test ends, and a role's lift is
+// still seen.
+func TestDirOutsideClaude(t *testing.T) {
+	for _, name := range []string{".claude", ".Claude"} {
+		t.Run(name, func(t *testing.T) {
+			tmp := filepath.Join(dirOutsideClaude(t), name, "jobs", "a", "tmp")
+			if err := os.MkdirAll(tmp, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TMPDIR", tmp)
+			var parents []string
+			for _, sub := range []string{"one", "two"} {
+				t.Run(sub, func(t *testing.T) {
+					if !belowClaude(t.TempDir()) {
+						t.Fatal("t.TempDir() is outside .claude, so this checks nothing")
+					}
+					dir := dirOutsideClaude(t)
+					if belowClaude(dir) {
+						t.Errorf("%s is below a .claude directory", dir)
+					}
+					parent := filepath.Dir(dir)
+					writeShowFile(t, filepath.Join(dir, "d", "f"), "", 0o644)
+					writeShowFile(t, filepath.Join(parent, "beside", "f"), "", 0o644)
+					parents = append(parents, parent)
+				})
+			}
+			if len(parents) != 2 || parents[0] == parents[1] {
+				t.Fatalf("directories above the workspaces = %q, want two different ones", parents)
+			}
+			for _, parent := range parents {
+				if _, err := os.Lstat(parent); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("%s is left behind (%v)", parent, err)
+				}
+			}
+			t.Run("role lift", TestGateHookLogsRoleLiftedWrite)
+		})
+	}
+}
+
 func newShowWorkspace(t *testing.T, authorityBody string) *showWorkspace {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := dirOutsideClaude(t)
 	writeShowFile(t, filepath.Join(root, ".niwa", "workspace.toml"), "[workspace]\nname = \"ws\"\n"+authorityBody, 0o644)
 	return &showWorkspace{root: root}
 }
