@@ -621,6 +621,7 @@ guards is lost.
 
 The on-reap commands run once the instances are gone. A new directory found in
 the root before they run keeps the root, at a removed instance's path too.
+Directories with a name of niwa's own, such as `.niwa`, and `.claude` don't.
 After a command has run, plain files at such a path go with the workspace,
 since the command may have written them. niwa names them first, or gives their
 number when there are more than ten. A repository there still keeps the root,
@@ -683,17 +684,19 @@ remembered answer.
 
 Work can be committed and then taken out again on the same branch. A squash
 merge of that branch doesn't have it, so the leftover commit may be its only
-copy. niwa looks for signs that work was taken back, and keeps the instance when
-it finds one. The plain cases are:
+copy. niwa looks for signs that work was taken back. When it finds one, it judges
+that work on its own, so the instance stays unless something else holds the
+work. The plain cases are:
 
 - a commit reverted with `git revert`
-- a commit that does nothing but delete the files earlier ones added
+- a commit that does nothing but delete files, when the commits that added those
+  files did nothing else
 - a merge that took nothing from one side, as `git merge -s ours` makes
 
 niwa can't recognise every history. Merges, squashes and reverts mixed together
-can hide that work was taken back, and so does a commit that takes work out
-while it does something else. niwa then removes the instance, and the content of
-that work goes with it.
+can hide that work was taken back. So can a commit that takes out only part of
+an earlier one, or takes work out while it does something else. niwa then
+removes the instance, and the content of that work goes with it.
 
 **Work you want to keep belongs on a branch that is pushed.** For work that was
 taken back, make the branch at a commit that still has it

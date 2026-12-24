@@ -686,7 +686,7 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 // next reap. It runs after the instance's directory is removed, on every
 // route, so a command that looks at the instance's path sees it gone.
 //
-// It reports whether a command was run, which is false when the workspace
+// It reports whether a command was started, which is false when the workspace
 // declares none.
 func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []workspace.SessionMapping) bool {
 	if len(mappings) == 0 {
@@ -696,7 +696,7 @@ func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []works
 	for _, m := range mappings {
 		onReap.settle(m)
 	}
-	return !onReap.started.IsZero()
+	return onReap.ran
 }
 
 // removeOwningSessionsListed is removeOwningSessions reading the sessions
