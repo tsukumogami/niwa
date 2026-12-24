@@ -25,15 +25,16 @@ echo "gh: stubbed by internal/cli TestMain; unit tests must not run the real gh"
 exit 1
 `
 
-// ghStubDir holds the suite's gh and nothing else. A test that builds PATH
-// from preStubPath, which has the developer's gh on it, puts this first.
+// ghStubDir holds the suite's gh and no other program. A test that builds PATH
+// from preStubPath, which has the developer's gh on it, puts this first; only
+// the opt-in live tests take preStubPath as it is.
 var ghStubDir string
 
 // stubGh keeps the developer's gh and their GitHub sign-in away from the
 // tests: it puts the stand-in first on PATH, in dir, and unsets the variables
 // that carry a token or name gh's own configuration. A test that needs one of
 // them, or a gh that answers, sets it itself. calls returns the commands the
-// stand-in refused, one a line.
+// stand-in logged, one a line: every one but `gh auth token`.
 //
 // A test that replaces PATH isn't covered.
 func stubGh(dir string) (calls func() string, err error) {
