@@ -25,12 +25,13 @@ import (
 //
 // Reading a line is nearly all of what a decision costs, and the reading
 // depends on neither quietPrograms nor the session, so each line is read once
-// for its four decisions. A few hundred lines, the same on every run, are
-// also read afresh for each decision, with ClassifyLine, the function the
-// gate reads a line with, and must get the same verdicts. That catches a
-// reading that comes to use quietPrograms, or anything else a package
-// variable holds. ClassifyLine isn't given the session: if it ever is, by an
-// option say, pass it here too, or these lines can't tell.
+// for its four decisions, with classify, as the package's other tests read
+// it. A few hundred lines, the same on every run, are also read afresh for
+// each decision, with ClassifyLine, the function the gate reads a line with,
+// and must get the same verdicts. That catches a reading that comes to use
+// quietPrograms, and a ClassifyLine that reads these lines differently from
+// classify. ClassifyLine isn't given the session: if it ever is, by an option
+// say, pass it here too, or these lines can't tell.
 func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 	quiet := []string{"cp", "mv", "rm -f", "ls -d", "cat", "grep -l x", "echo", "head", "du", "diff", "chmod 644"}
 	runners := []string{
@@ -116,7 +117,7 @@ func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 				return Decide(Input{Operations: ops, Commands: res.Commands, Instance: testInstance, Text: r.line}, p, binder(s.b), "default")
 			})
 			if !reflect.DeepEqual(ownBefore, before) || !reflect.DeepEqual(ownAfter, after) {
-				t.Errorf("%s: %s: read for each decision it gets %+v, then %+v; read once, %+v, then %+v: the reading depends on more than the line, so this test must read it for each decision",
+				t.Errorf("%s: %s: read for each decision it gets %+v, then %+v; read once, %+v, then %+v: either the reading depends on more than the line, and this test must read it for each decision, or ClassifyLine and classify read it differently, and this test must read every line with ClassifyLine",
 					s.name, r.line, ownBefore, ownAfter, before, after)
 			}
 			if was && !is {

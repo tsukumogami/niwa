@@ -242,6 +242,8 @@ func TestHeldByContentCutShortKeeps(t *testing.T) {
 			dir := t.TempDir()
 			slow := filepath.Join(dir, "git")
 			merging := filepath.Join(dir, "merging")
+			// The sleep outlasts deadlineOnFile's minute, so the merge never
+			// ends by itself before the deadline does.
 			script := "#!/bin/sh\ncase \" $* \" in *' merge-tree --stdin '*) : >'" + merging + "'; exec sleep 90;; esac\nexec " + real + " \"$@\"\n"
 			if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
