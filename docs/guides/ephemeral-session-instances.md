@@ -2844,11 +2844,19 @@ wrong one could remove an instance. So:
 
 - When your personal config sets a listed name and its vault refuses, has no
   such key, or gives no answer and nothing is stored, the workspace's value for
-  that name isn't used. `niwa apply` doesn't use it then either.
-- When your personal config can't be read or parsed, niwa can't know which
-  names it sets, so no listed name gets a value. It is read even when niwa's
-  own `config.toml` can't be loaded. When it sets a key
-  `[vault].team_only` locks, none of the names it sets does.
+  that name isn't used. `niwa apply` doesn't use it then either. The exception
+  is a name the workspace has in `[claude.env.secrets]` and yours only in
+  `[env.secrets]`: then the workspace's entry wins.
+- When your personal config can't be located (no home directory), read or
+  parsed, niwa can't know which names it sets, so no listed name gets a value.
+  It is read even when niwa's own `config.toml` can't be loaded.
+- When your personal config sets a listed key that `[vault].team_only` locks
+  and the workspace sets too, none of the listed names your personal config
+  sets gets a value.
+- A workspace made with `niwa init --skip-global` uses no personal config here,
+  as in `niwa apply`, so nothing wrong with that file matters. The choice is in
+  the workspace's `.niwa/instance.json`; when that file can't be read, niwa
+  treats the personal config as one it can't locate.
 - A `[claude.env.secrets]` entry decides over an `[env.secrets]` one even when
   it gives no value.
 - A personal config that doesn't exist, or doesn't set the name, is passed
@@ -2903,7 +2911,9 @@ niwa: kept <instance>: could not check: [session.before_remove] was not started:
 There are two ways out. Store a value: sign in and run `niwa apply`, which
 stores what the vault gives it, or give the key a value in a configuration
 layer. Or, when the command can answer without the key, take it off
-`[session.before_remove]`'s `secrets` list.
+`[session.before_remove]`'s `secrets` list. When the reason says a
+configuration layer couldn't be read, repair that first: no stored value is
+used until then.
 
 The reason tells these apart: the sign-in is missing or expired, the vault
 didn't answer in time, it can't be reached, it has no such key, it refused
@@ -2911,9 +2921,12 @@ access, its client isn't installed, the configuration gives the key no value, a
 layer that may give it couldn't be read, its value holds a NUL byte and can't
 be put in an environment, niwa stopped reading the key's layer because another
 key in it failed, and niwa's own time ran out before it could tell. Anything
-else reads as "resolving the value failed". A warning line before the reason
-then says what niwa ran into, as it does for a configuration file that couldn't
-be read.
+else reads as "resolving the value failed". A warning line, printed once per
+step, usually says what niwa ran into. For a TOML file that doesn't parse
+(`workspace.toml`, `workspace-overlay.toml`, `provider-auth.toml` or your
+personal config) niwa says which file and which line, and nothing the parser
+quoted from it: a secret pasted without its quotes is exactly what doesn't
+parse.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
 that. `niwa status --check-vault`, run in an instance, asks the vaults

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -28,13 +30,30 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	}
 	// The personal config wins over the workspace's, so it is looked for even
 	// when niwa's own configuration file can't be loaded.
-	req.GlobalConfigDir, req.GlobalConfigErr = config.GlobalConfigDir()
+	req.GlobalConfigDir, req.GlobalConfigErr = personalConfigDir(workspaceRoot)
 	if gc, err := config.LoadGlobalConfig(); err == nil {
 		if url, err := registeredConfigSourceURL(workspaceRoot, cfg, gc); err == nil {
 			req.ConfigSourceURL = url
 		}
 	}
 	return req
+}
+
+// personalConfigDir is the personal config directory the workspace at
+// workspaceRoot uses, "" for one made with --skip-global. A workspace with no
+// state file never chose that. When its state can't be read, niwa can't tell,
+// and that is the error.
+func personalConfigDir(workspaceRoot string) (string, error) {
+	state, err := workspace.LoadState(workspaceRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("reading the workspace's state: %w", err)
+	}
+	skip := err == nil && state.SkipGlobal
+	dir, err := config.GlobalConfigDir()
+	if err != nil && !skip {
+		return "", err
+	}
+	return workspace.PersonalConfigDir(dir, skip), nil
 }
 
 // hookSecretsBound is how long resolving a command's secrets may take: the

@@ -1,0 +1,183 @@
+package cli
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// A secret pasted without its quotes makes a TOML file unparseable, and the
+// parser's error quotes where the value starts. niwa names the file and the
+// line instead.
+
+// unquotedValue is such a secret. Its words are letters only, which is how much
+// of an unquoted value the parser quotes, and unquotedWords are what no output
+// may hold.
+const unquotedValue = "wombatgiraffe-fake-ocelot"
+
+var unquotedWords = []string{"wombat", "giraffe", "ocelot"}
+
+func placeUnquotedOverlay(t *testing.T, root string) {
+	t.Helper()
+	if err := workspace.SaveState(root, &workspace.InstanceState{OverlayURL: authorityOverlayURL}); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := config.OverlayDir(authorityOverlayURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "workspace-overlay.toml"), "[env.secrets]\nSTORE_ACCESS_KEY = "+unquotedValue+"\n")
+}
+
+func placeUnquotedProviderAuth(t *testing.T, _ string) {
+	t.Helper()
+	dir, err := workspace.NiwaConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "provider-auth.toml")
+	writeTestFile(t, path, "[[providers]]\nkind = \"hooktwo\"\nclient_secret = "+unquotedValue+"\n")
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func placeUnquotedWorkspaceConfig(t *testing.T, root string) {
+	t.Helper()
+	writeTestFile(t, workspaceConfigPath(root), "[workspace]\nname = \"ws\"\n\n[env.vars]\nSTORE_ACCESS_KEY = "+unquotedValue+"\n")
+}
+
+// unquotedFiles are the files a removal reads besides the personal config,
+// each with an unquoted value, and what niwa says of it. The personal vault
+// refuses a key in all of them, so there is a missing secret to warn about.
+var unquotedFiles = []struct {
+	name  string
+	place func(t *testing.T, root string)
+	says  []string
+}{
+	{"workspace overlay", placeUnquotedOverlay, []string{"workspace-overlay.toml", "line 2"}},
+	{"provider-auth.toml", placeUnquotedProviderAuth, []string{"provider-auth.toml", "line 3"}},
+	{"workspace.toml", placeUnquotedWorkspaceConfig, []string{"workspace.toml", "line 5"}},
+}
+
+// assertUnquotedNowhere fails when a part of the unquoted value is in one of
+// texts, or in a file under dirs other than the TOML files it was written to.
+func assertUnquotedNowhere(t *testing.T, texts []string, dirs ...string) {
+	t.Helper()
+	check := func(where, text string) {
+		for _, w := range unquotedWords {
+			if strings.Contains(text, w) {
+				t.Errorf("%s holds %q, a part of the unquoted value:\n%s", where, w, text)
+			}
+		}
+	}
+	for _, text := range texts {
+		check("niwa's output", text)
+	}
+	for _, dir := range dirs {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() || filepath.Ext(path) == ".toml" {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			check(path, string(data))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertSaysWhere(t *testing.T, text string, says []string) {
+	t.Helper()
+	for _, want := range says {
+		if !strings.Contains(text, want) {
+			t.Errorf("niwa doesn't say %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestCleanupNeverQuotesAnUnquotedValue(t *testing.T) {
+	for _, c := range unquotedFiles {
+		for _, args := range [][]string{{"--json"}, nil} {
+			t.Run(fmt.Sprint(c.name, args), func(t *testing.T) {
+				f := newCleanupFixture(t)
+				f.seed(t, tgtAlpha)
+				useTwoVaults(t, refusedPersonalConfig)
+				body, log := lengthsGate(t)
+				appendConfigText(t, f.root, teamVaultDecls)
+				appendBeforeRemoveConfig(t, f.root, body)
+				c.place(t, f.root)
+
+				out, errOut, err := f.run(t, append(args, tgtAlpha.sessionID)...)
+				if err == nil {
+					t.Fatalf("cleanup removed the instance:\n%s%s", out, errOut)
+				}
+				assertCommandNotStarted(t, log)
+				assertSaysWhere(t, out+errOut+err.Error(), c.says)
+				assertUnquotedNowhere(t, []string{out, errOut, err.Error()}, f.root, os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_STATE_HOME"))
+			})
+		}
+	}
+}
+
+func TestReapNeverQuotesAnUnquotedValue(t *testing.T) {
+	for _, c := range unquotedFiles {
+		t.Run(c.name, func(t *testing.T) {
+			probeRegistry(t, "")
+			f := newPassFixture(t)
+			t.Setenv("HOME", filepath.Dir(f.jobsDir))
+			useTwoVaults(t, refusedPersonalConfig)
+			body, log := lengthsGate(t)
+			appendConfigText(t, f.root, teamVaultDecls)
+			appendBeforeRemoveConfig(t, f.root, body)
+			c.place(t, f.root)
+
+			var texts []string
+			for _, args := range [][]string{{"--verdict-only"}, {"--verdict-only", "--json"}, nil} {
+				out, errOut, err := runReapCommand(t, f.root, args...)
+				texts = append(texts, out, errOut)
+				if err != nil {
+					texts = append(texts, err.Error())
+				}
+			}
+			texts = append(texts, f.stderr.String())
+			assertCommandNotStarted(t, log)
+			if len(*f.destroyed) != 0 {
+				t.Errorf("destroyed %v; a gate that couldn't check removes nothing", *f.destroyed)
+			}
+			assertSaysWhere(t, strings.Join(texts, "\n"), c.says)
+			assertUnquotedNowhere(t, texts, f.root, os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_STATE_HOME"))
+		})
+	}
+}
+
+func TestOnReapNeverQuotesAnUnquotedValue(t *testing.T) {
+	for _, c := range unquotedFiles {
+		t.Run(c.name, func(t *testing.T) {
+			probeRegistry(t, "")
+			root := setupHookWorkspace(t, true)
+			useTwoVaults(t, refusedPersonalConfig)
+			appendConfigText(t, root, teamVaultDecls)
+			appendOnReapConfig(t, root, `command = "true"
+secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
+			c.place(t, root)
+
+			var buf bytes.Buffer
+			newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+			assertSaysWhere(t, buf.String(), c.says)
+			assertUnquotedNowhere(t, []string{buf.String()})
+		})
+	}
+}

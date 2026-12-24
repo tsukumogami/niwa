@@ -81,8 +81,8 @@ type HookSecrets struct {
 	arrived []secret.Value
 }
 
-// known is every value the resolution met: those that arrived, and those of
-// the names, which a configuration can also give as text. One can be in both.
+// known is every value a vault or the store gave, used or not, and every value
+// a name got, which a configuration can also give as text. One can be in both.
 func (h *HookSecrets) known() []secret.Value {
 	return slices.AppendSeq(slices.Clone(h.arrived), maps.Values(h.values))
 }
@@ -109,9 +109,9 @@ func (h *HookSecrets) Env(names []string) []string {
 	return env
 }
 
-// Redact replaces every value the resolution met in text with "***", one no
-// name got included. It replaces any length, not only the fragments
-// secret.Redactor keeps, so a short value can't slip past it.
+// Redact replaces with "***" every value in text that a vault or the store
+// gave, used or not, or that a name got. It replaces any length, not only the
+// fragments secret.Redactor keeps, so a short value can't slip past it.
 func (h *HookSecrets) Redact(text string) string {
 	if h == nil || text == "" {
 		return text
@@ -334,7 +334,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 			// It only fills gaps, so a name the workspace config has keeps
 			// its value.
 			overlayUnreadable = true
-			problems = append(problems, fmt.Errorf("the workspace overlay could not be read: %w", err))
+			problems = append(problems, fmt.Errorf("the workspace overlay could not be read: %w", config.ParseProblem(overlayLayer, err)))
 		} else if ov != nil {
 			env := pruneEnv(ov.Env, want)
 			if hasValues(env.Secrets) {
@@ -519,7 +519,7 @@ func hookCredentialPool(ctx context.Context, personal *config.GlobalConfigOverri
 	if dir, err := NiwaConfigDir(); err == nil {
 		e, err := LoadProviderAuth(dir)
 		if err != nil {
-			return nil, nil, fmt.Errorf("reading provider credentials: %w", err)
+			return nil, nil, fmt.Errorf("reading the provider credentials file: %w", config.ParseProblem(providerAuthFile, err))
 		}
 		entries = e
 	}
@@ -708,11 +708,10 @@ func withoutValues(cfg *config.WorkspaceConfig, g config.GlobalOverride) *config
 // only. The parser's message can quote a token from the file, so none of it
 // is passed on.
 func personalParseProblem(err error) error {
-	var perr toml.ParseError
-	if errors.As(err, &perr) && perr.Position.Line > 0 {
-		return fmt.Errorf("the personal config could not be parsed (line %d)", perr.Position.Line)
+	if !errors.As(err, new(toml.ParseError)) {
+		return errors.New("the personal config could not be loaded")
 	}
-	return errors.New("the personal config could not be loaded")
+	return config.ParseProblem("the personal config", err)
 }
 
 // Holds reports whether text holds a value Redact replaces, min bytes or longer.

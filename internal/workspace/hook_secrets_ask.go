@@ -55,7 +55,7 @@ const (
 	// CauseSecretUnreadable: a layer that couldn't be read may give the name a
 	// value: the personal config, which would then win over any other, or the
 	// workspace overlay, for a name no other layer has.
-	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may give the value could not be read"
+	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may give the value could not be read; repair it first"
 	// CauseSecretUnusable: the value holds a NUL byte, which no process
 	// environment can carry.
 	CauseSecretUnusable MissingSecretCause = "the value can't be put in an environment"

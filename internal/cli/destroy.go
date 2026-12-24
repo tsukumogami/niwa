@@ -1341,7 +1341,7 @@ func loadWorkspaceName(workspaceRoot string) (string, error) {
 	configPath := filepath.Join(workspaceRoot, config.ConfigDir, config.ConfigFile)
 	result, err := config.Load(configPath)
 	if err != nil {
-		return "", fmt.Errorf("loading workspace config: %w", err)
+		return "", fmt.Errorf("loading workspace config: %w", config.ParseProblem(config.ConfigFile, err))
 	}
 	return resolveEffectiveWorkspaceName(workspaceRoot, result.Config)
 }
