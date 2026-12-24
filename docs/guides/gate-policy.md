@@ -2091,8 +2091,8 @@ directory entries to read, so name a smaller folder in it. A line with more
 than 256 moves, 64 directories to judge from or 2,048 judgments can have each
 relative write of this kind refused; a full path on it is checked as usual.
 For a line or a pattern past those bounds the reason says there are too many
-directories or entries to check. This second reading has at most 0.3 seconds;
-when they run out, the line keeps the answer of the first reading.
+directories or entries to check. This second reading has a short time limit;
+when it runs out, the line keeps the answer of the first reading.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any

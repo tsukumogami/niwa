@@ -356,8 +356,8 @@ func (l *lineDirs) reachesFrom(w shellops.WriteTarget) bool {
 
 // strayName reports whether w is a plain name in a .niwa directory the line
 // can only have strayed into, and one that means nothing there: its first
-// part isn't in the directory, whatever its case, and isn't a file niwa reads
-// there. A directory that can't be read, or not within the bounds, counts as
+// part isn't in the directory, whatever its case, and isn't one of niwaFiles.
+// A directory that can't be read, or not within the bounds, counts as
 // having it.
 func (l *lineDirs) strayName(w shellops.WriteTarget) bool {
 	if strings.ContainsAny(w.Path, `*?[\`) || HasDotDot(w.Path) || w.Name != "" || w.NameRel {
@@ -380,8 +380,8 @@ func (l *lineDirs) strayName(w shellops.WriteTarget) bool {
 	return stray
 }
 
-// niwaFiles are the files niwa reads in a .niwa directory that count there
-// before they are made.
+// niwaFiles are the names that count in a .niwa directory before they are
+// there.
 var niwaFiles = []string{foldKey("authority.json"), foldKey("workspace.toml")}
 
 // belowNiwa returns the folded components of p below the .niwa directory nd,
@@ -413,7 +413,7 @@ func (l *lineDirs) resolve(d string) string {
 
 // nameNiwa marks in named the .niwa directory d is in, unless move led there
 // from the directory from by straying up out of a worktree, or from was in it
-// already.
+// already and move has no .. in it.
 func (l *lineDirs) nameNiwa(d, from, move string) {
 	d, from = l.resolve(d), l.resolve(from)
 	for _, nd := range l.env.built.niwaDirs {

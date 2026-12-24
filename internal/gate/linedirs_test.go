@@ -330,7 +330,7 @@ func TestLineDirectoryOrdinaryWritesAllowed(t *testing.T) {
 
 // In a worktree the line may only stray up into the .niwa directory the
 // worktree is in, where a cd fails or a cd .. repeats. A plain name counts
-// there when it is one the directory has, or one niwa reads.
+// there when it is one the directory has, or one of niwaFiles.
 func TestLineDirectoryStrayName(t *testing.T) {
 	env, inst := lineDirectoryFixture(t)
 	niwa := filepath.Join(inst, ".niwa")
@@ -692,8 +692,8 @@ func TestLineDirectoryPastBounds(t *testing.T) {
 		moves.WriteString("cd d" + strconv.Itoa(i) + "; ")
 	}
 	for _, shell := range sedWriteShells {
-		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictDeny {
-			t.Errorf("%s: a relative write past the bounds gives %q", shell, v.Verdict)
+		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictDeny || v.Reason != reasonLineBounds {
+			t.Errorf("%s: a relative write past the bounds gives %q (%s)", shell, v.Verdict, v.Reason)
 		}
 		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f /nowhere/a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictNone {
 			t.Errorf("%s: a full path past the bounds gives %q (%s)", shell, v.Verdict, v.Reason)
