@@ -2262,7 +2262,10 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	if !ok || fresh.ID != cp.ID {
 		return unjudged("Claude Code no longer lists it as it did")
 	}
-	if cp.PID == 0 {
+	// A copy running with no pid is in a process no listing has shown, even
+	// when cp's pid is known: that process may have exited since.
+	unseen := cp.PID == 0 || fresh.PID == 0 && fresh.Running()
+	if unseen {
 		if fresh, ok = sightExtraProcess(r.ctx, fresh); !ok {
 			return unjudged("Claude Code no longer lists it as it did")
 		}
@@ -2292,7 +2295,7 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 		}
 	}
 	if listed {
-		if cp.PID == 0 && fresh.PID == 0 {
+		if unseen && fresh.PID == 0 {
 			return keep(unseenSession(r.ctx, fresh))
 		}
 		if kept := waitExtraExited(r.ctx, fresh, proc); kept != nil {

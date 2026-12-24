@@ -180,6 +180,16 @@ func slowExit(t *testing.T, short string, polls int, atExit func()) {
 	})
 }
 
+// shortSettle makes retask give up quickly on a process that stays. The stub
+// drops a stopped session's pid from its next listing (by default it shows it
+// for two more), so the listing settles on its first read however slow the
+// runner is, and only the wait for the process can pass the bound.
+func shortSettle(t *testing.T, rf *retaskFixture) {
+	t.Helper()
+	shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+	setKnob(t, rf, "SETTLE_LISTINGS", "0")
+}
+
 // extraProcessesAre has alive answer for every pid an extra session showed,
 // each with the start time start.
 func extraProcessesAre(t *testing.T, start int64, alive func(pid int) bool) {
@@ -358,7 +368,7 @@ func TestACopyWhoseProcessStaysIsKept(t *testing.T) {
 	const forever = 1 << 30
 	t.Run("retask", func(t *testing.T) {
 		rf := copyingRetask(t)
-		shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+		shortSettle(t, rf)
 		slowExit(t, stubCopyShort, forever, nil)
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept)
@@ -498,7 +508,7 @@ func TestAProcessWhoseStartCantBeReadIsWaitedOn(t *testing.T) {
 	})
 	t.Run("retask keeps one that stays", func(t *testing.T) {
 		rf := copyingRetask(t)
-		shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+		shortSettle(t, rf)
 		unreadableStart(t, forever, nil)
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		if msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept); !strings.Contains(msg, "still running") {
@@ -546,7 +556,7 @@ func behindInit(t *testing.T, startOff int64) {
 func TestAProcessNiwaMayNotSignalIsNotTakenForExited(t *testing.T) {
 	t.Run("retask keeps the copy", func(t *testing.T) {
 		rf := copyingRetask(t)
-		shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+		shortSettle(t, rf)
 		behindInit(t, 0)
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		if msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept); !strings.Contains(msg, "still running") {
@@ -570,7 +580,7 @@ func TestAProcessNiwaMayNotSignalIsNotTakenForExited(t *testing.T) {
 	})
 	t.Run("retask removes the copy once its pid has a new owner", func(t *testing.T) {
 		rf := copyingRetask(t)
-		shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+		shortSettle(t, rf)
 		behindInit(t, 1)
 		if _, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err == nil {
 			t.Fatal("retask reported a wake that started a copy as delivered")
@@ -670,6 +680,56 @@ func TestACopyWithAStatusAndNoPIDIsReportedStopped(t *testing.T) {
 	_, why, kept := r.removeCopy(cp, map[string]bool{resumeTestSessionID: true})
 	if !stopped || kept == nil || kept.ended {
 		t.Fatalf("stopped %v, left because %q, kept %+v; want the copy kept as one retask stopped", stopped, why, kept)
+	}
+}
+
+// A copy listed as running with no pid runs in a process niwa can't see, though
+// an earlier listing showed one that has exited since: it is kept unless a
+// later listing shows the new process.
+func TestACopyRunningInAProcessNotSeenIsKept(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		settle  time.Duration
+		shown   int // the pid listed from the third listing on
+		removed int
+	}{
+		{"kept while no pid shows", 50 * time.Millisecond, 0, 0},
+		{"removed once its new process is seen and gone", 5 * time.Second, 4343, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			shortenRetaskBounds(t, c.settle, time.Second)
+			noProcessBehindPIDs(t)
+			row := removalpass.ClaudeSessionRow{ID: stubCopyShort, SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: rf.instancePath(), Status: "busy"}
+			seen := row
+			seen.PID = 4242
+			listings, removed, stopped := 0, 0, false
+			prevList, prevStop, prevRemove := removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc
+			t.Cleanup(func() {
+				removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevStop, prevRemove
+			})
+			removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+				listings++
+				now := row
+				switch {
+				case removed > 0:
+					return nil, nil
+				case stopped:
+					now.Status = ""
+				case listings > 2:
+					now.PID = c.shown
+				}
+				return []removalpass.ClaudeSessionRow{now}, nil
+			}
+			stopSessionFunc = func(context.Context, string) error { stopped = true; return nil }
+			removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) { removed++; return "", nil }
+
+			r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath(), Root: rf.root}, target: resumeTestInstance}
+			gone, why, kept := r.removeCopy(seen, map[string]bool{resumeTestSessionID: true})
+			if removed != c.removed || gone != (c.removed == 1) || (kept == nil) != (c.removed == 1) {
+				t.Errorf("%d claude rm calls, gone %v, left because %q, kept %+v; want %d calls", removed, gone, why, kept, c.removed)
+			}
+		})
 	}
 }
 
