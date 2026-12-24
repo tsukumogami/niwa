@@ -124,8 +124,9 @@ func (r callerRow) become(t *testing.T) {
 }
 
 // TestCallers has each caller in callerRows run both commands. One with a sign
-// of an agent session gets exactly what it did. The answer each command gave before is computed too, from the
-// code that still decides it for niwa watch decide and niwa mode set.
+// of an agent session gets exactly what it did. The answer each command gave
+// before is computed too, from the code that still decides it for niwa watch
+// decide and niwa mode set.
 func TestCallers(t *testing.T) {
 	for _, r := range callerRows() {
 		t.Run(r.name, func(t *testing.T) {

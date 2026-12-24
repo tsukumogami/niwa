@@ -28,7 +28,8 @@ import (
 // process ancestors rather than its own environment.
 //
 // A caller can unset every variable an agent sets, and a Codex session sets
-// none, so either one read as a plain terminal. Its ancestors are not the
+// none of those the walk looks for (Find reads the one it does set), so either
+// one read as a plain terminal. Its ancestors are not the
 // caller's to change: the agent process that ran the command is still above
 // it, and the shell the agent started still holds the agent's variables in
 // the environment it started with.

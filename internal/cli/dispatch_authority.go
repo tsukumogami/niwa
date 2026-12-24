@@ -750,8 +750,9 @@ func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *au
 // an agent session nothing identifies, in an instance no dispatch made,
 // holds none, as it would at the workspace root.
 //
-// A dispatch passes a caller asPerson or asAgent has settled. One that
-// neither has is read by atRoot, which holds a caller it can't tell to none.
+// A dispatch passes a caller asPerson or asAgent has settled. Only a test
+// passes one that neither has, and atRoot reads it, which holds a caller it
+// can't tell to none.
 func callerCap(grants authcheck.GrantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if !cwdInInstance || caller.Stripped() {
 		return callerCapAt(grants, caller, parent, cwdInstance, cwdInInstance)
@@ -937,7 +938,8 @@ func (c callerSession) asPerson() callerSession {
 // behind. With none of Claude Code's variables and no caller key set, act names
 // the ancestor that is an agent, or Codex's variable, and the share rests on
 // that same read, as the launch record does. Codex's variable counts the same
-// beside the session variable. Otherwise atRoot finds which session it is. A
+// beside the session variable, and the reason then names Codex's, the one that
+// makes the caller an agent's. Otherwise atRoot finds which session it is. A
 // caller with only the session variable set, at a terminal with no agent above
 // it, isn't held as an agent session: that session's dispatch caps it when one
 // made it.
@@ -979,9 +981,9 @@ func (c callerSession) attended(stderr io.Writer, command, target, route string)
 // atRoot identifies the caller of niwa watch decide, whose check watch review
 // open and edit share, and of a dispatch niwa detected an agent session behind,
 // at the workspace root or inside an instance. It decides whether the caller is
-// held as an agent session (RootAgent): an agent variable or a caller key is set, or, with neither, an
-// ancestor process is an agent, its ancestors can't be read, or it has no
-// controlling terminal. The last is what an agent's child looks like once it
+// held as an agent session (RootAgent): an agent variable or a caller key is
+// set, or, with neither, an ancestor process is an agent, its ancestors can't be
+// read, or it has no controlling terminal. The last is what an agent's child looks like once it
 // has left the agent's process tree and cleared its environment, and what
 // cron looks like too, so it fails closed. Such a caller is the session
 // whose dispatch-written mapping records its caller key's hash

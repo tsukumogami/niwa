@@ -79,9 +79,12 @@ func TestMain(m *testing.M) {
 	// caller key, which a root dispatch reads to identify its caller, so the
 	// caller-key tests would see the session's key instead of their own
 	// (niwa#818). Tests that want a key set it themselves with t.Setenv.
-	// A helper the caller program started keeps the key its test gave it.
+	// Codex's thread variable is dropped too, so a run from a Codex session
+	// reads its tests' callers and not its own.
+	// A helper the caller program started keeps what its test gave it.
 	if os.Getenv(callerStopEnv) == "" {
 		os.Unsetenv(config.CallerKeyEnv)
+		os.Unsetenv(codexThreadEnv)
 	}
 	// Claude Code's jobs root follows CLAUDE_CONFIG_DIR (niwa#791), so a run
 	// from a shell that sets it would read the developer's jobs instead of the
