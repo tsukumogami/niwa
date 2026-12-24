@@ -2,8 +2,12 @@ package niwa
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -22,6 +27,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
@@ -157,6 +163,20 @@ func TestVerdictUnderTheWrongLock(t *testing.T) {
 	}
 }
 
+// gitIn runs git in dir, in w's environment, and gives what it printed.
+func gitIn(t *testing.T, w *fixturews.Workspace, dir string) func(args ...string) string {
+	return func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.com"}, args...)...)
+		cmd.Dir, cmd.Env = dir, w.Env()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+}
+
 // A commit only git's logs still name keeps the instance, and the verdict
 // names it. Asking leaves nothing behind for niwa reap's next pass.
 func TestVerdictKeepsACommitOnlyTheLogsHold(t *testing.T) {
@@ -167,16 +187,7 @@ func TestVerdictKeepsACommitOnlyTheLogsHold(t *testing.T) {
 	state.Created = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	must(t, workspace.SaveState(w.Stopped.Dir, state))
 	repo := w.AddRepository(t, w.Stopped)
-	git := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.com"}, args...)...)
-		cmd.Dir, cmd.Env = repo, w.Env()
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
+	git := gitIn(t, w, repo)
 	naming := func(commit string) []Reason {
 		t.Helper()
 		v, err := RemovalVerdict(t.Context(), w.Stopped.Dir, VerdictOptions{})
@@ -208,6 +219,72 @@ func TestVerdictKeepsACommitOnlyTheLogsHold(t *testing.T) {
 	must(t, err)
 	if len(left) != 0 {
 		t.Errorf("asking for a verdict recorded what it judged: %v", left)
+	}
+}
+
+// A branch whose pull request GitHub wouldn't look up isn't taken as merged,
+// and the verdict says why the lookups stopped. The next call asks again.
+//
+// Only the loopback address is asked. The remote names GitHub, which is what
+// makes niwa look a pull request up, and git finds a local folder for it. The
+// removal rule, which would read the remote with a git that finds no such
+// folder, is replaced by one that keeps nothing: what keeps the instance is
+// the branch.
+func TestVerdictWhenGitHubLimitsTheRate(t *testing.T) {
+	w := inside(t)
+	repo, bare := w.AddRepository(t, w.Stopped), filepath.Join(t.TempDir(), "remote.git")
+	const url = "https://github.com/acme/repo.git"
+	git := gitIn(t, w, repo)
+	git("clone", "-q", "--bare", ".", bare)
+	git("config", "url."+bare+".insteadOf", url)
+	git("remote", "add", "origin", url)
+	git("fetch", "-q", "origin")
+	git("checkout", "-q", "-b", "work")
+	must(t, os.WriteFile(filepath.Join(repo, "work.txt"), []byte("work\n"), 0o644))
+	git("add", "work.txt")
+	git("commit", "-q", "-m", "work")
+	git("push", "-q", "-u", "origin", "work")
+
+	var requests atomic.Int32
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message": "API rate limit exceeded for user ID 1."}`)
+	}))
+	t.Cleanup(forge.Close)
+	swap(t, &removalpass.RemovalAPIURL, func() string { return forge.URL })
+	swap(t, &removalpass.EvaluateFunc, func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
+		return removal.Verdict{Kind: removal.Reap}
+	})
+	swap(t, &removalpass.ExtraScanOptions, []workspace.ScanOption{
+		workspace.WithGitCommand(func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+			cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+			cmd.Env = append(w.Env(), env...)
+			return cmd, nil
+		}),
+		workspace.WithRemoteFetch(nil),
+	})
+
+	for call := range int32(2) {
+		v, err := RemovalVerdict(t.Context(), w.Stopped.Dir, VerdictOptions{})
+		must(t, err)
+		if !v.Reached || v.LookupsStopped != "rate-limit" || v.RemovalAnswer != AnswerCouldNotCheck {
+			t.Errorf("call %d: got %+v, want a branch that couldn't be checked for the rate limit", call+1, *v)
+		}
+		text, err := document(v)
+		must(t, err)
+		var doc struct {
+			Stopped struct{ Reason string } `json:"lookups_stopped"`
+		}
+		must(t, json.Unmarshal([]byte(text), &doc))
+		if doc.Stopped.Reason != v.LookupsStopped {
+			t.Errorf("call %d: the document gives the reason %q, and the field %q", call+1, doc.Stopped.Reason, v.LookupsStopped)
+		}
+		if got := requests.Load(); got != call+1 {
+			t.Errorf("after call %d GitHub had been asked %d times, want once a call", call+1, got)
+		}
 	}
 }
 

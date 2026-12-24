@@ -156,8 +156,11 @@ A call sends GitHub at most 300 requests about the pull requests of the
 instance's branches. It stops asking at that limit, at a rate limit, or when
 GitHub refuses the login, and `LookupsStopped` then says which: `limit`,
 `rate-limit` or `credentials`. A branch it didn't look up isn't taken as merged.
-Nothing is remembered between calls, so the next call asks GitHub again. After a
-`rate-limit`, wait before you ask about another instance.
+`LookupsStopped` isn't an answer: `RemovalAnswer` still is, and it can be
+`AnswerRemoved` with the field set, when a recorded release or another branch
+covers the commits. Nothing is remembered between calls, so the next call asks
+GitHub again. After a `rate-limit`, wait before you ask about another instance.
+`credentials` doesn't clear by waiting: the login has to be fixed first.
 
 A verdict says what was true when it was read. Hold the lock from before you
 ask until you have acted, or the answer can go stale. Without a lock the call
