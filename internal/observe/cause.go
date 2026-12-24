@@ -379,8 +379,9 @@ func idleCause(queued sources.Queued) stopCause {
 const wakeOwnedFor = 60 * time.Minute
 
 // The states of the wake pass's record the observer tells apart. Package wake
-// owns the words; the observer can't import it, and a test in package cli
-// holds the two together.
+// owns the words; the observer can't import it, so
+// TestTheWakeWordsAreTheWakePasses reads that package's source and holds the
+// two together.
 const (
 	wakeClaimed = "claimed"
 	wakeHeld    = "held"

@@ -186,9 +186,10 @@ func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 		return out, v
 	}
 	out.Mode, out.Basis, out.Holder = a.Answer, deref(a.Basis), deref(a.Holder)
-	// final_say governs dialogs only: the removal rule (d nil) reads the
-	// answer the same with or without it, and without it since is never
-	// read, so an answer reads byte for byte as before.
+	// final_say governs what the observer asks, about a dialog or a stop:
+	// the removal rule (d nil) reads the answer the same with or without it,
+	// and without it since is never read, so an answer reads byte for byte
+	// as before.
 	if !c.FinalSay || d == nil {
 		return out, v
 	}

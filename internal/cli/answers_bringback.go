@@ -18,6 +18,7 @@ func (a *observerAnswers) bringBackMode(m observe.Marker, finalSay bool, now tim
 	if a.gate == nil {
 		a.gate = a.newGate()
 	}
+	// Not nil, which is the removal rule's call and skips final_say's rules.
 	none := &observe.Dialog{}
 	if finalSay {
 		return a.gate.finalSayMode(m, none, now)

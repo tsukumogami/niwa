@@ -928,7 +928,7 @@ own state word instead of a word listed here.
 | `cause-unknown` | `cant-tell` | niwa can't tell what stopped the session, how its last turn ended, or whether a person's answer is owed to it; also a session the listing holds more than one row for, such as a stopped one that is open in another program too, since niwa can't tell whether it runs |
 | `wake-owned` | `leave` | the wake pass has a wake of its own waiting for the session: one it has claimed, one held for the quiet time after a person's turn, or one held for a process or a terminal that is gone now. Each stops counting once the wake's record has said the same for 60 minutes; a record niwa can't read, or one with a word it doesn't know, counts for as long as it's there |
 | `gave-up` | `leave` | 3 tries in a row to bring the session back ended without a delivered wake |
-| `retry-wait` | `leave` | a try to bring the session back ended without a delivered wake less than 30 minutes ago, or found its instance locked a shorter while ago |
+| `retry-wait` | `leave` | a try to bring the session back ended without a delivered wake less than 30 minutes ago |
 | `before-reset` | `leave` | the session hit a usage limit, and the pass is earlier than 2 minutes after its reset time (the line's `resets`) |
 | `backing-off` | `leave` | the session's request failed on a server error, and its wait since it was first seen isn't over: 5 minutes with no attempt counted, 15 with one, 45 with two |
 | `no-work` | `leave` | the session stopped while idle, and nothing is queued for it |
@@ -1613,6 +1613,8 @@ command's failure, `answer-failed`, `answer-timeout`, `answer-undecided` or
 with the same word. A
 `workspace.toml` that can't be read is left to the answer gate after the
 table, as without `final_say`. `final_say` is refused on any other table.
+The answer is the mode of a stopped or stalled session too, but none of a
+stop's waits count from `since`.
 
 Under `final_say` an `auto` answer must give `since`, the RFC 3339 time the
 session last turned auto (a time in the future reads as now); an `auto`
@@ -1629,7 +1631,7 @@ one refuses with `mode-changed`.
 
 **A mode set by hand.** When niwa's own record says a person set the mode
 by hand (`niwa mode set`, origin `hand` and `set_by` `person` in the
-request), the removal rule, and a dialog under `final_say`, keep to that
+request), the removal rule, and a dialog or a stop under `final_say`, keep to that
 record whatever the command answers, in either direction, unless the
 answer's `basis` is `hand`: a later set by hand in the command's backend,
 which then wins. A hand-set `interactive` keeps the unit with its usual
@@ -1640,7 +1642,10 @@ its setter or its attribution says agent: an agent that switches itself to
 auto still reads interactive when the command says someone's there, so the
 answer stands.
 
-A pass that asks keeps the last answer in the session's kept state. `niwa sessions <target>` shows it, under `--json` as
+A pass that asks about a dialog keeps the last answer in the session's kept
+state. One about a [stop](#stopped-and-stalled-sessions) isn't kept there: a decision
+line written for the stop carries the answer it was made on.
+`niwa sessions <target>` shows the kept answer, under `--json` as
 `mode.answered` (`answer`, `basis`, `holder`, `source` (the command), `at`,
 and `cant_tell` with `detail` when it couldn't answer), and in text as an
 `answered:` line under `mode:`. A removal asks afresh for each session of the

@@ -114,10 +114,10 @@ func (b BringBackState) lastUndelivered() time.Time {
 	return at
 }
 
-// wakeOwns notes how the wake pass's record w stands at now, for a session
+// noteWake notes how the wake pass's record w stands at now, for a session
 // with no process when down is set, and reports whether the session is the
 // wake pass's. changed says b differs from what the store holds.
-func (b *BringBackState) wakeOwns(w WakeFact, down bool, now time.Time) (owns, changed bool) {
+func (b *BringBackState) noteWake(w WakeFact, down bool, now time.Time) (owns, changed bool) {
 	owned := w.ownership(down)
 	if owned != wakeOwnedAWhile {
 		changed = b.Wake != nil
@@ -426,7 +426,7 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	in.Cause = causeOf(seen, facts, kept)
 	in.Attempts = kept.Attempts[in.Cause.Cause]
 	in.Undelivered, in.LastUndelivered = len(kept.Undelivered), kept.lastUndelivered()
-	owns, changed := kept.wakeOwns(facts.WakeRecord, kind == stopDown, now)
+	owns, changed := kept.noteWake(facts.WakeRecord, kind == stopDown, now)
 	in.WakeOwns = owns
 	if changed {
 		out.keep = &kept
