@@ -964,7 +964,11 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, result.procedureErr
 	}
 
-	return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, nil
+	made := CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}
+	if !folder.owned {
+		made.KeepFound = folder.keep
+	}
+	return made, nil
 }
 
 // Apply runs the full apply pipeline on an existing instance: discover repos,

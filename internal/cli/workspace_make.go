@@ -247,7 +247,12 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		releaseInterrupt()
 	}
 	if dispatchInterrupted(ctx) {
-		err = fmt.Errorf("niwa: error: %s %w; what it made is taken back", verbWorkspaceMake, context.Cause(ctx))
+		var kept *workspace.KeptInstanceError
+		if errors.As(err, &kept) {
+			err = fmt.Errorf("niwa: error: %s %w; what it made outside the instance folder is taken back\n%s", verbWorkspaceMake, context.Cause(ctx), kept.Notice())
+		} else {
+			err = fmt.Errorf("niwa: error: %s %w; what it made is taken back", verbWorkspaceMake, context.Cause(ctx))
+		}
 	}
 	if err != nil {
 		rb.run(cmd.ErrOrStderr())
@@ -398,9 +403,17 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 		}
 		return "", nil, err
 	}
+	// From here on only a signal can fail the run, and a directory the create
+	// doesn't own stays then too.
+	if outcome.KeepFound != nil {
+		rb.dropTree(instancePath)
+	}
 	// The create can finish though a signal came during its last step. The
 	// run is failing then, so the step mustn't be reported as done.
 	if err := ctx.Err(); err != nil {
+		if outcome.KeepFound != nil {
+			err = outcome.KeepFound(err)
+		}
 		return "", nil, err
 	}
 	sink.StepFinished(clidoc.StepContent, true)

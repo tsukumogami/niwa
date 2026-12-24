@@ -372,6 +372,59 @@ func TestWorkspaceMakeSignalledAfterItsClonesTakesEverythingBack(t *testing.T) {
 	}
 }
 
+// plantAtCloneSink puts a file in the instance directory when the clone step
+// starts, after the run made that directory and before the create opens it.
+type plantAtCloneSink struct {
+	*signalAtStepSink
+	file string
+}
+
+func (s *plantAtCloneSink) StepStarted(step string) {
+	if step == clidoc.StepClone {
+		if err := os.WriteFile(s.file, []byte("mine\n"), 0o644); err != nil {
+			s.t.Error(err)
+		}
+	}
+	s.signalAtStepSink.StepStarted(step)
+}
+
+// A stopped make keeps an instance directory that something else put a file in
+// before the create opened it, as a failed make does, and says so. The marker
+// that would make niwa list the directory as an instance goes. That holds for a
+// signal during the clones and for one after them.
+func TestWorkspaceMakeSignalledKeepsAnInstanceDirectorySomethingElseUses(t *testing.T) {
+	needGit(t)
+	for _, step := range []string{clidoc.StepClone, clidoc.StepContent} {
+		t.Run(step, func(t *testing.T) {
+			makeEnv(t)
+			fixture := authFixtureRepo(t)
+			folder := filepath.Join(canonicalTempDir(t), "ws")
+			instance := filepath.Join(folder, "acme")
+			cmd := newWorkspaceMakeCmd()
+			var out, errOut bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+
+			sink := &plantAtCloneSink{newSignalAtStepSink(t, step), filepath.Join(instance, "notes.txt")}
+			err := makeWorkspace(cmd, sink, &out, true, "acme", folder, []string{"file://" + fixture})
+			if !errors.As(err, new(*dispatchInterruptedError)) {
+				t.Fatalf("err = %v, want a *dispatchInterruptedError", err)
+			}
+			if data, err := os.ReadFile(sink.file); err != nil || string(data) != "mine\n" {
+				t.Errorf("the file something else put there reads %q, %v", data, err)
+			}
+			if !strings.Contains(err.Error(), "niwa kept it") || !strings.Contains(err.Error(), instance) {
+				t.Errorf("the error doesn't say %s was kept: %v", instance, err)
+			}
+			for _, gone := range []string{filepath.Join(instance, workspace.StateDir, workspace.StateFile), filepath.Join(folder, ".niwa")} {
+				if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is still there: %v", gone, err)
+				}
+			}
+		})
+	}
+}
+
 // A signal that comes after a retry's clone finished, but before the retry
 // recorded it, stops the retry: the clone goes, the repository stays recorded
 // as not cloned, and the files niwa wrote in the instance are taken back. A
