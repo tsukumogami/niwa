@@ -139,7 +139,7 @@ The authority check's assembly moves once from `internal/cli` to a new `internal
 
 Step 2 left these to build on. `workspace.InstanceRoot` is the one function that turns a path into an instance for the library's calls, and refuses with `not-instance-root`. `internal/enginebase` owns the reason values and the cleaning of text that reaches a caller (`Refuse`, `Reason`, `Message`, `Text`). `internal/removalpass` exports the record reads the check shares with the removal pass: `CallerRecordsRoot`, `ReadSessionRecordDoc`, `ResumedRunningID`, `ResumedTie`, `AuthorityReadSessionMapping` and `MappingNamesInstance`. What a call needs goes in through its own scope, never a package variable. `source_test.go` checks every package the library compiles, and `verdict_test.go` holds the projection test and the overlap test. `lock_test.go` and `verdict_test.go` run the calls inside the test process on the fixture workspace. Launch records are read today by `workspace.ListLaunchRecords`, whose errors are sentences that can quote the file, so the library maps them to fixed words.
 
-Step 4 is built at the same time and changes some of the same files, so this step keeps its additions apart: the overlap test's new calls go in `TestCallsAtTheSameTime`, the outside program's part goes in a file of its own under `compat/consumer/` with its flags and cases in `main.go`, and the guide's sections go directly after "The verdict".
+Step 4 needs nothing of this step but changes some of the same files, so this step keeps its additions apart: the overlap test's new calls go in `TestCallsAtTheSameTime`, the outside program's part goes in a file of its own under `compat/consumer/` with its flags and cases in `main.go`, and the guide's sections go directly after "The verdict".
 
 **Acceptance Criteria**:
 
@@ -175,7 +175,7 @@ The placement is `callerplace.PlaceWithSessionRecord`, the one `niwa stop`, `ret
 
 `internal/callerplace` stops importing `internal/testhook`. `walkReader` reads `testhook.AncestryStopPID` today; the stop becomes an unexported value set by one install function, whose only caller is the file in `internal/cli` built under `niwa_functional` that calls `testhook.Enable`. `recorded_test.go` and the functional suite set the variable that hook reads for niwa's own functional binary, which must still honor it.
 
-Step 3 is built at the same time and changes some of the same files, so this step keeps its additions apart: the outside program's part goes in `compat/consumer/standing.go` with one flag and one case in `main.go`, the overlap test is a function of its own in `standing_test.go`, and the guide's section goes directly before "Published formats".
+This step needs nothing of step 3, which changes some of the same files, so it keeps its additions apart: the outside program's part goes in `compat/consumer/standing.go` with one flag and one case in `main.go`, the overlap test is a function of its own in `standing_test.go`, and the guide's section goes directly before "Published formats".
 
 **Acceptance Criteria**:
 
@@ -205,7 +205,7 @@ Step 3 is built at the same time and changes some of the same files, so this ste
 
 ### Step 5: renaming an exported function fails the compatibility check by name unless the change is declared breaking
 
-With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, and passes once the ledger declares it. A declaration is live until a release holds that exact line, one naming a type covers its fields and methods, breaking the name again needs a new sentence, and shipped lines can be deleted freely. When the last release's outside program no longer compiles, that is passed over only if the program, type-checked against that release, uses a name a live line covers; the exported-name comparison still fails on any undeclared break. A changed value of an exported constant is a break like a removed name. An added struct field or function, a raised Go version, a raised dependency and anything under `test/` never fail the check. The tests build throwaway repositories with release tags of their own. Two checks that need every call in one tree are part of this step too. They were step 4's, and moved here whole because steps 3 and 4 are built side by side, so neither has the other's calls; this step can't end without them. With every call now in the outside program, the modules it compiles equal the committed list. The standing call joins the race-detector test, which then overlaps every exported call with itself and with every other.
+With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, and passes once the ledger declares it. A declaration is live until a release holds that exact line, one naming a type covers its fields and methods, breaking the name again needs a new sentence, and shipped lines can be deleted freely. When the last release's outside program no longer compiles, that is passed over only if the program, type-checked against that release, uses a name a live line covers; the exported-name comparison still fails on any undeclared break. A changed value of an exported constant is a break like a removed name. An added struct field or function, a raised Go version, a raised dependency and anything under `test/` never fail the check. The tests build throwaway repositories with release tags of their own. Two checks that need every call in one tree are part of this step too. They were step 4's, and moved here whole because steps 3 and 4 each need nothing of the other, so neither can count on the other's calls; this step can't end without them. With every call now in the outside program, the modules it compiles equal the committed list. The standing call joins the race-detector test, which then overlaps every exported call with itself and with every other.
 
 ### Step 6: the release-notes check refuses draft notes that leave out a declared break
 
@@ -227,7 +227,7 @@ A reader of niwa's guides finds the one covered package, what a compatible chang
 
 The steps run in order in one pull request. Steps 2 and 4 each need only
 step 1 and touch different packages; step 3 follows 2, whose instance-path
-rule it uses, and is built side by side with step 4, step 7 follows 2, 3 and 4, since it shows that every library
+rule it uses, step 7 follows 2, 3 and 4, since it shows that every library
 call that reads the workspace leaves a later-version file alone, step 5 follows 3 and 4, so the promise it enforces covers all
 six answers, step 6 follows 5, step 8 waits for 4, 5 and 7, and step 9 comes
 last.
