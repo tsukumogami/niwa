@@ -26,9 +26,10 @@ import (
 // tools' writes to each.
 //
 // It is in package watch_test because the scheduler package imports watch. The
-// files aren't listed here: the test runs the real install steps in a
-// temporary home, with a runner that starts nothing, and takes what they
-// wrote. A file renamed or added there is covered with no edit here.
+// files aren't listed here: the test runs the scheduler package's install in
+// a temporary home, with a runner that starts nothing, and takes what it
+// wrote. A file that package renames or adds is covered with no edit here. A
+// new step in the command itself has to be added to installLoginItem.
 
 // earlierCrontab is the crontab the fake host has before the install.
 const earlierCrontab = "0 5 * * * /usr/bin/true\n"
@@ -91,9 +92,9 @@ func (r loginRunner) enable(unit string) {
 	}
 }
 
-// installLoginItem installs the login item in home with the named driver, by
-// the steps `niwa observe at-login on` takes, and returns every file now in
-// home.
+// installLoginItem installs the login item in home with the named driver and
+// returns every file now in home. It repeats the steps of `niwa observe
+// at-login on`, whose function is private to internal/cli.
 func installLoginItem(t *testing.T, home, niwa string, name watch.ScheduleDriver) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -279,9 +280,10 @@ func TestReviewSettings_DenyLoginItemFileWrites(t *testing.T) {
 			files := installLoginItem(t, home, niwa, driver)
 			checkLoginFiles(t, home, driver, files)
 
-			// Besides what the install leaves: the temporary file each is
-			// written through, the niwa the item runs, and the start stamp
-			// `on` clears so the item's first run isn't held off.
+			// Besides what the install leaves: a name beside each such as an
+			// atomic write's temporary file has, the niwa that runs at every
+			// login, and the start stamp `on` clears so the item's first run
+			// isn't held off.
 			targets := []string{niwa, hostdir.ObserverSpawnedPath(home)}
 			for _, f := range files {
 				targets = append(targets, f, filepath.Join(filepath.Dir(f), "."+filepath.Base(f)+"-123"))
