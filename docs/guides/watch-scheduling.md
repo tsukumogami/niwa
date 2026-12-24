@@ -286,7 +286,8 @@ block's own command under `env -i`, as cron would, before it adds the block.
 Run install from a plain terminal. On cron the proof pass is a process install
 starts itself, and a pass refuses an agent session. So when an agent session
 runs install, install says so, runs no proof pass, and adds the block without
-one. The passes cron starts run as usual.
+one. A broken setup then shows only in `niwa watch schedule status`, after the
+first timed run. The passes cron starts run as usual.
 
 Remove deletes only the lines between the block's own markers.
 
