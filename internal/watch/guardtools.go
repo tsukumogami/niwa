@@ -45,7 +45,9 @@ var sessionTools = []string{
 var documentTools = []string{"Skill"}
 
 // agentTools are the names Claude Code has given the tool that starts an
-// agent. They are off the list; a document session gets its own reason.
+// agent. They are off the list, which is meant to be everything a session can
+// use: an agent can bring tools and a permission mode of its own. A document
+// session gets its own reason.
 var agentTools = []string{"Agent", "Task"}
 
 // SessionTools returns, sorted, the tools a review may call, or a document
