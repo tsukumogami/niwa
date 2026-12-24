@@ -105,7 +105,7 @@ cleaning up after another failure lets it finish, and niwa then ends by the
 signal or exits 1. niwa ends at once, with nothing more cleaned up or printed,
 on a second signal, on a SIGKILL, or when the run hasn't stopped and cleaned up
 10 seconds after the first signal, as when a retry is in a repository's setup
-script.
+script. A git that ignores SIGTERM can then go on running.
 
 A program that starts `niwa workspace make` or `niwa workspace retry` and stops
 it with SIGTERM should wait more than 10 seconds before it sends SIGKILL, because

@@ -372,6 +372,28 @@ func TestWorkspaceMakeSignalledAfterItsClonesTakesEverythingBack(t *testing.T) {
 	}
 }
 
+// A failure of the make's own that comes with the signal is shown beside it.
+func TestWorkspaceMakeSignalledShowsItsOwnFailureToo(t *testing.T) {
+	needGit(t)
+	gitconfig := makeEnv(t)
+	fixture := authFixtureRepo(t)
+	failContentStep(t, gitconfig)
+	folder := filepath.Join(canonicalTempDir(t), "ws")
+	cmd := newWorkspaceMakeCmd()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+
+	sink := newSignalAtStepSink(t, clidoc.StepContent)
+	err := makeWorkspace(cmd, sink, &out, true, "acme", folder, []string{"file://" + fixture})
+	if !errors.As(err, new(*dispatchInterruptedError)) {
+		t.Fatalf("err = %v, want a *dispatchInterruptedError", err)
+	}
+	if !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("the error doesn't show the content step's failure: %v", err)
+	}
+}
+
 // plantAtCloneSink puts a file in the instance directory when the clone step
 // starts, after the run made that directory and before the create opens it.
 type plantAtCloneSink struct {
