@@ -142,6 +142,10 @@ func TestMaybeNewerClaimedTurn(t *testing.T) {
 		"a relaunch the hook recorded too":        {[]Entry{sent(6 * time.Second), hook(4 * time.Second)}, false},
 		"such a relaunch, with the turn far away": {[]Entry{sent(40 * time.Second), hook(4 * time.Second)}, true},
 		"an outside resume on its own":            {[]Entry{hook(4 * time.Second)}, true},
+		"an earlier prompt that never arrived":    {[]Entry{sent(63 * time.Second), sent(3 * time.Second)}, false},
+		"an outside resume before niwa's prompt":  {[]Entry{hook(63 * time.Second), sent(3 * time.Second)}, false},
+		"two prompts, neither close":              {[]Entry{sent(100 * time.Second), sent(40 * time.Second)}, true},
+		"a prompt sent after the turn":            {[]Entry{sent(63 * time.Second), sent(-3 * time.Second)}, true},
 		"an entry the ledger dropped":             {[]Entry{{At: turn.Add(-4 * time.Second), EvictedThrough: true}}, true},
 	} {
 		a := Resolve(res, readNow, tc.ledger...)

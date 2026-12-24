@@ -124,13 +124,23 @@ type KotoWait struct {
 // unattributed turn and its last uncounted entry: the time a mark is voided
 // after. Zero when none is known.
 func (s SessionFacts) LatestActivity() time.Time {
-	latest := s.Activity
-	for _, at := range []time.Time{s.UnattributedActivity, s.UncountedActivity} {
-		if at.After(latest) {
-			latest = at
-		}
+	latest := s.LatestTurn()
+	if s.UncountedActivity.After(latest) {
+		latest = s.UncountedActivity
 	}
 	return latest
+}
+
+// LatestTurn is the later of the session's person activity and its last
+// unattributed turn: the time a keep record's hold ends after. The uncounted
+// entry is left out, since its time is only the latest it may have been
+// written. That is the cautious one for keeping a unit or voiding a mark, but
+// here it would end protection somebody asked for on a doubt.
+func (s SessionFacts) LatestTurn() time.Time {
+	if s.UnattributedActivity.After(s.Activity) {
+		return s.UnattributedActivity
+	}
+	return s.Activity
 }
 
 // SessionMode is a session's current mode: its value, who set it and when.

@@ -2056,10 +2056,10 @@ refused `cant-tell`, nothing is held and the count is left as it stands.
 <a id="uncountable-entries"></a>
 **An entry niwa can't count.** The transcript can hold an entry that may be a
 person's and that gives niwa no turn to count: a line over 1 MiB or one that
-can't be decoded, whatever it was; a person's turn or permission answer with no
-time, or dated more than a minute ahead; and a person-labelled turn a ledger
-entry claimed more than 30 seconds after niwa sent its prompt, or that only a
-resume niwa didn't start claimed. When such an entry may be newer than the last
+can't be decoded, whatever it was; a prompt with no time, whatever its labels
+say; a person's permission answer with no time; a person's turn or answer dated
+more than a minute ahead; and a person-labelled turn a ledger
+entry claimed, when niwa sent no prompt in the 30 seconds before it. When such an entry may be newer than the last
 turn niwa can count, or than what a checkpoint says, the quiet period runs from
 the latest time the entry may have been written:
 
@@ -2068,11 +2068,12 @@ the latest time the entry may have been written:
 - otherwise, with no dated line after it, the time the transcript was last
   written.
 
-It's never earlier than the last dated line before the entry. The hold ends 15
+The last two are never earlier than the last dated line before the entry. The hold ends 15
 minutes after that time, so an entry that has a dated line after it holds for
 15 minutes from that line at most, and one at the end of the transcript for 15
-minutes after the last write. A line written later, by a stop for instance, can
-move the time forward once. The record's `quiet_until` has the end, and the wake
+minutes after the last write. While no dated line follows the entry, each write
+to the transcript moves the time forward; the first dated line written after it,
+by a stop for instance, moves it once more and settles it. The record's `quiet_until` has the end, and the wake
 count is left as it stands, since the entry isn't known to be a person's.
 
 A transcript whose last write is dated more than a minute ahead of the host's
@@ -2080,7 +2081,7 @@ clock, as after a clock was set back, gives no time to run the period from, so
 niwa uses the last dated line before the entry. When there is none either, the
 entry holds nothing until the clock reaches that write.
 
-A person-labelled turn within 30 seconds of niwa's own ledger entry is taken as
+A person-labelled turn within 30 seconds after one of niwa's own ledger entries is taken as
 the prompt niwa sent, and holds nothing. A prompt lands within a few seconds, so
 a wake or a retask doesn't delay the next one. This misses one case: a prompt
 that never reached the transcript, and a person who typed within 30 seconds of

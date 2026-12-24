@@ -1,6 +1,7 @@
 package removal
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -50,5 +51,21 @@ func TestLatestActivityCountsAnUncountedEntry(t *testing.T) {
 		if got := s.LatestActivity(); !got.Equal(late) {
 			t.Errorf("%s: got %v, want %v", name, got, late)
 		}
+	}
+}
+
+// An entry niwa can't count may be older than a keep record, so it never ends
+// the record's hold, however late the time it may have been written by.
+func TestKeepRecordHoldOutlastsAnUncountedEntry(t *testing.T) {
+	f := newFixture(t)
+	written := time.Now().Add(-time.Hour)
+	writeKeep(t, f.instance, keepAt(written, map[string]any{"protects": []string{ProtectsInstance}}))
+	u := f.unit()
+	u.Sessions = []SessionFacts{{ID: "s1", Activity: written.Add(-time.Minute), UncountedActivity: written.Add(time.Minute)}}
+	if _, ok := keepHoldCheck(Evaluate(context.Background(), u, f.policy(t))); !ok {
+		t.Error("an entry niwa can't count ended the record's hold")
+	}
+	if _, _, held := KeepRecordHold(f.instance, "", u.Sessions); !held {
+		t.Error("KeepRecordHold doesn't hold beside an entry niwa can't count")
 	}
 }

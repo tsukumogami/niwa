@@ -75,10 +75,10 @@ type Turn struct {
 }
 
 // Possible is an entry that is a person's turn or answer, or may be one: a
-// human-labelled turn, a line that can't be read, a prompt with no time, or an
-// answer to a permission prompt. It holds what bounds when the entry was
-// written. A turn whose labels name nobody, or something other than a person,
-// isn't one.
+// human-labelled turn, a line that can't be read, a prompt with no usable
+// time whatever its labels say, or an answer to a permission prompt. It holds
+// what bounds when the entry was written. A dated turn whose labels name
+// nobody, or something other than a person, isn't one.
 type Possible struct {
 	// At is the entry's own time, zero when it has none.
 	At time.Time
@@ -400,7 +400,7 @@ const (
 // without reaching far into a person's own typing.
 const ClaimWindow = 120 * time.Second
 
-// OwnPromptWindow is how soon after a program's ledger entry a claimed turn
+// OwnPromptWindow is how soon after any program's ledger entry a claimed turn
 // has to be dated for MaybeNewer to take it as the program's own prompt. It is
 // much shorter than ClaimWindow, since a prompt lands within 6 seconds and a
 // claim is wrong when the prompt never reached the transcript and a person
@@ -611,11 +611,12 @@ func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration
 // person's activity at now, doesn't count: the latest time (Possible.latest)
 // any entry it passed over may have been written. Those are the lines that
 // can't be read, the turns and answers with no time or dated more than
-// FutureSlack after now, and the turns a ledger entry claimed, unless the
-// entry is a program's and the turn is dated within OwnPromptWindow of it. It
-// is zero when there is no such entry, and when a is a known time and no such
-// entry may be newer. a is taken after any checkpoint, which doesn't settle
-// these entries.
+// FutureSlack after now, and the turns a ledger entry claimed, unless the turn
+// is dated within OwnPromptWindow after a program's entry. Any program's entry
+// will do, not only the one that claimed the turn: an entry whose prompt never
+// arrived claims the next prompt sent within ClaimWindow of it. It is zero when
+// there is no such entry, and when a is a known time and no such entry may be
+// newer. a is taken after any checkpoint, which doesn't settle these entries.
 //
 // The time stays put as now moves on, unless a line is written or now reaches
 // a time that was ahead of it, so a caller that waits a fixed period from it
@@ -626,9 +627,11 @@ func MaybeNewer(res Result, a Activity, now time.Time, ledger ...Entry) time.Tim
 		settled[i] = true
 	}
 	turns := candidates(res, now)
-	claimed, _, _, by := claimBy(turns, ledger)
+	claimed, _, _ := claim(turns, ledger)
 	for i, t := range turns {
-		own := !by[i].OutsideResume && !by[i].EvictedThrough && t.at.Sub(by[i].At) <= OwnPromptWindow
+		own := slices.ContainsFunc(ledger, func(e Entry) bool {
+			return !e.OutsideResume && !e.EvictedThrough && !t.at.Before(e.At) && t.at.Sub(e.At) <= OwnPromptWindow
+		})
 		settled[t.index] = !claimed[i] || own
 	}
 	limit := now.Add(FutureSlack)
@@ -648,9 +651,9 @@ func MaybeNewer(res Result, a Activity, now time.Time, ledger ...Entry) time.Tim
 }
 
 // latest is the latest time the entry may have been written, read at now, in a
-// transcript last written at modified: its own time when that is usable, else
-// the first dated line after it, else modified, and never earlier than the
-// last dated line before it.
+// transcript last written at modified: its own time when that is usable; else
+// the first dated line after it, or modified when none follows, and never
+// earlier than the last dated line before it.
 //
 // A modified time ahead of now isn't used, and the last dated line before the
 // entry stands: counted, it would hold the caller for longer than a line
