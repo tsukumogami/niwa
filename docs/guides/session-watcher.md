@@ -2108,7 +2108,7 @@ keeps it. The limits are fixed, with no configuration key.
 | `stopped-on-purpose` | somebody stopped it with `niwa stop`, and nobody has taken it up again since | a turn a person types in the session, their answer to a permission prompt, `niwa retask` or `niwa resume` |
 | `release-unknown` | somebody stopped it with `niwa stop`, and niwa can't tell whether anybody has taken it up again since | the same |
 | `wake-limit` | it has been woken 10 times since a person last typed in it | the person's next turn in the session |
-| `quiet-period` | a person typed in it within the last 15 minutes | the end of the 15 minutes |
+| `quiet-period` | a person typed in it within the last 15 minutes, or may have, in an [entry niwa can't count](#uncountable-entries) | the end of the 15 minutes |
 
 The wake count is kept in the session's record and carried across wait ids.
 A `delivered`, `sent-unconfirmed` or `spent` wake adds one, and a person's
@@ -2120,6 +2120,47 @@ doesn't, and neither does the summary Claude Code writes when it compacts a
 conversation. When niwa can't tell when a person last typed, the wake is
 refused `cant-tell`, nothing is held and the count is left as it stands.
 
+<a id="uncountable-entries"></a>
+**An entry niwa can't count.** The transcript can hold an entry that may be a
+person's and that gives niwa no turn to count: a line over 1 MiB or one that
+can't be decoded, whatever it was; a prompt with no time, whatever its labels
+say; a person's permission answer with no time; a person's turn or answer dated
+more than a minute ahead; and a person-labelled turn a ledger entry claimed,
+when niwa sent no prompt in the 30 seconds before it. When such an entry may be
+newer than the last turn niwa can count, or than what a checkpoint says, the
+quiet period runs from the latest time the entry may have been written:
+
+- its own time, for a claimed turn;
+- otherwise the time of the first dated line after it;
+- otherwise, with no dated line after it, the time the transcript was last
+  written.
+
+The last two are never earlier than the last dated line before the entry. The
+hold ends 15 minutes after that time, so an entry that has a dated line after it
+holds for 15 minutes from that line at most, and one at the end of the
+transcript for 15 minutes after the last write. While no dated line follows the
+entry, each write to the transcript moves the time forward; the first dated line
+written after it, by a stop for instance, moves it once more and settles it. The
+record's `quiet_until` has the end, and the wake count is left as it stands,
+since the entry isn't known to be a person's. When the stop was niwa's own, to
+clear a question dialog, the session can stay stopped for those 15 minutes
+before the wake is sent.
+
+A transcript whose last write is dated more than a minute ahead of the host's
+clock, as after a clock was set back, gives no time to run the period from, so
+niwa uses the last dated line before the entry. When there is none either, the
+entry holds nothing until the clock reaches that write.
+
+A claimed turn dated within 30 seconds after one of niwa's own ledger entries is
+taken as the prompt niwa sent, and holds nothing. A prompt lands within a few
+seconds, so a wake or a retask doesn't delay the next one. This misses a person
+who typed in those 30 seconds when niwa's prompt never reached the transcript,
+or when somebody resumed the session outside niwa in them. niwa takes their turn
+for its own.
+
+An entry that a saved checkpoint already covered, and that has since moved out
+of the 8 MiB niwa reads, isn't seen: the checkpoint has no place for it.
+
 <a id="long-transcripts"></a>
 A long transcript has one exception. niwa reads its last 8 MiB, and a
 person's turn could sit further back. That turn is no newer than the first
@@ -2127,10 +2168,11 @@ dated line niwa did read, so once that line is as old as the quiet period, the
 period is over and the wake goes on, with the count left as it stands. A
 newer first line, one dated in the future or no dated line at all is still
 refused `cant-tell`. So is a wake while the part niwa read holds something
-that could be a person's and may be newer than the quiet period: a line niwa
-can't read, a permission answer dated in the future, or any turn with a
-person's label. A permission answer with no time refuses the wake for as long
-as it's in the part niwa reads.
+that could be a person's and may be newer than the quiet period: any turn with
+a person's label, a permission answer, or a line niwa can't read. An entry with
+no usable time counts from the latest time it may have been written, as [an
+entry niwa can't count](#uncountable-entries) does, so the refusal ends 15
+minutes after that.
 
 The prompts niwa sends carry a person's label too, and a read that starts
 after one of them can take the person's next turn for it. So niwa's own last
@@ -2559,7 +2601,7 @@ last log line is a refusal or a deferral the record doesn't already show
 past:
 
 ```text
-4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after a person's last turn in it
+4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after the last turn in it that is, or may be, a person's
 4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it
 4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it; alert sent at 2026-12-18T10:06:14Z
 4b1c0000-4444-4444-8444-444444444444: held (unit-over) for wait w-9f8e7d6c5b4a since 2026-12-18T10:06:12Z; its unit is marked over, and the removal takes the unit

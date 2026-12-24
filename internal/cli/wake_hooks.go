@@ -132,8 +132,8 @@ const (
 	// wakeReasonWakeLimit holds a session woken wakeLimit times since a
 	// person last typed in it.
 	wakeReasonWakeLimit = "wake-limit"
-	// wakeReasonQuietPeriod holds a session a person typed in within the
-	// last wakeQuietPeriod.
+	// wakeReasonQuietPeriod holds a session a person typed in, or may have,
+	// within the last wakeQuietPeriod.
 	wakeReasonQuietPeriod = "quiet-period"
 	// wakeReasonUnitOver holds a session whose instance carries a valid over
 	// mark: the removal takes the unit from there.
@@ -165,7 +165,8 @@ const (
 	// wakeLimit is how many wakes a session gets with no person's turn
 	// between them.
 	wakeLimit = 10
-	// wakeQuietPeriod is how long after a person's turn no wake is sent.
+	// wakeQuietPeriod is how long after a person's turn, or an entry that may
+	// be one, no wake is sent.
 	wakeQuietPeriod = 15 * time.Minute
 	// wakeRunningOverdue is how long a session may stay held running for one
 	// wait before it is marked running-overdue: three of the pass's
@@ -523,20 +524,29 @@ func (w *wakeRun) limits(s workerSnapshot, rec *wake.Record, now time.Time) (*he
 
 // turnLimits are the limits PreDeliver reads again: the wake limit, from
 // the run's count, then the quiet period, from person, the read of the
-// person's last turn the count was set from.
+// person's last turn the count was set from. The period also runs from the
+// latest time a person may have typed or answered in an entry that read
+// couldn't count (Activity.MaybeAt), and the later end holds. Such an entry
+// leaves the count as it is, since it isn't known to be a person's.
 func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor, error) {
 	if w.count.wakes >= wakeLimit {
 		return &heldFor{reason: wakeReasonWakeLimit, detail: fmt.Sprintf("the session has been woken %d times since a person last typed in it; their next turn releases the hold", w.count.wakes)}, nil
 	}
+	var last time.Time
 	switch person.State {
 	case activity.StateAt:
-		if end := person.At.Add(wakeQuietPeriod); now.Before(end) {
-			end = end.UTC()
-			return &heldFor{reason: wakeReasonQuietPeriod, detail: "a person typed in the session within the last 15 minutes; it may be woken from " + end.Format(time.RFC3339), quietUntil: &end}, nil
-		}
+		last = person.At
 	case activity.StateNone:
 	default:
 		return nil, wakeRefusal(wakeReasonCantTell, "niwa can't tell when a person last typed in the session (%s)", person.Reason)
+	}
+	detail := "a person typed in the session within the last 15 minutes"
+	if person.MaybeAt.After(last) {
+		last = person.MaybeAt
+		detail = "the session's transcript holds an entry that may be a person's, and niwa can't tell that it is older than 15 minutes"
+	}
+	if end := last.Add(wakeQuietPeriod).UTC(); now.Before(end) {
+		return &heldFor{reason: wakeReasonQuietPeriod, detail: detail + "; it may be woken from " + end.Format(time.RFC3339), quietUntil: &end}, nil
 	}
 	return nil, nil
 }
