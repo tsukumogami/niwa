@@ -421,12 +421,12 @@ record is the cause. `pid` and `pid_started_at` are there only on `yes`, when th
 named. The start is the one held sessions gives as the holder's `since`. A program that wants to
 end a process it left behind compares both with what it saved, and allows a second's difference,
 since the two may read the start in different ways. `parent_session_id` is there when the
-session has a parent, and `permission_mode` when one is on record. `unregister` leaves out a
-field that a damaged hold doesn't give. Without `--workspace` the commands use the workspace of
-the current folder, like niwa's other commands. A refusal is the usual `niwa.refusal/v1`. The
-first that applies gives the word. Only a comparison with a hold has to wait until the hold is
-found, so an agent's session that names a session with no registration gets
-`session-not-registered`:
+session has a parent, taken from the launch record's `attribution` when the lineage link names
+no session, and `permission_mode` when one is on record. `unregister` leaves out a field that a
+damaged hold doesn't give. Without `--workspace` the commands use the workspace of the current
+folder, like niwa's other commands. A refusal is the usual `niwa.refusal/v1`. The first that
+applies gives the word. Only a comparison with a hold has to wait until the hold is found, so an
+agent's session that names a session with no registration gets `session-not-registered`:
 
 | Word | From | When |
 |---|---|---|
@@ -546,10 +546,10 @@ written again, since `niwa authority change` goes by that record. niwa finds som
 their Claude Code session record, not by a caller key. For those, the launch record keeps the
 link in `record_parent_dispatch`, as `niwa dispatch` does, and the lineage link is marked as
 `niwa dispatch` marks it for such a caller. Again only the call that wrote the lineage entry
-writes it. If that launch record is lost, so is the link: that parent can no longer clear the
-hold and its mode no longer limits the session. The program or a person still can clear it. The
-lineage attributes that a dispatch puts on a worker's telemetry aren't set, since the program
-builds the environment.
+writes it. If that launch record is lost, or the call stopped before writing it, the link is
+gone: that parent can no longer clear the hold and its mode no longer limits the session. The
+program or a person still can clear it. The lineage attributes that a dispatch puts on a
+worker's telemetry aren't set, since the program builds the environment.
 
 `OnBehalfOf` is for a program that holds many sessions and passes on a request from one of them.
 niwa can't check such a name yet, so it refuses every value instead of taking the call as the
@@ -771,11 +771,11 @@ can't bring such a session back. The dispatch the call runs under then limits it
 session, the one that made the instance the caller's folder is in, or both. How a session with
 no mode on record counts, and an agent niwa can't match, is `niwa dispatch`'s own rule, in the
 [permission mode
-guide](../guides/dispatch-permission-mode.md#which-dispatches-have-no-dispatcher). When the
-lineage entry names a parent, that parent's mode limits it too, so a launch record written again
-after it was lost is no wider than a report could make it. The session's own dispatch never
-limits it, in its mode or its grant. A program often runs in its session's own folder, and there
-the instance's dispatch is the session itself. A wider mode is narrowed, with a warning. The
+guide](../guides/dispatch-permission-mode.md#which-dispatches-have-no-dispatcher). The recorded
+parent's mode limits it too. When the lineage entry names that parent, this holds even for a
+launch record written again after it was lost. The session's own dispatch never limits it, in
+its mode or its grant. A program often runs in its session's own folder, and there the
+instance's dispatch is the session itself. A wider mode is narrowed, with a warning. The
 narrowing comes first, so a machine on `auto` can still register where a dispatch narrows the
 mode to one niwa accepts. When nothing sets a mode, none is recorded, except under a dispatch
 that doesn't allow `bypassPermissions`. There the record says what a worker of that dispatch

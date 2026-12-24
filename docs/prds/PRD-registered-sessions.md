@@ -207,7 +207,8 @@ niwa, without its setup, its command gate and its record of who may do what.
   - *With no agent detected*, niwa takes them as `niwa dispatch` takes them from a
     person, within the machine's and the workspace's limits, and for a right to pass on,
     within what a session with no parent can have. A call made inside an instance that a
-    dispatch made is also held to that instance's grant, as a dispatch from there is.
+    dispatch made is also held to that instance's grant, as a dispatch from there is,
+    unless the instance is the session's own.
   - *With an agent's session detected*, they are at most what that session may give a
     session it dispatches. So it can't name a right to pass on, which only a person
     gives. One whose own grant leaves out dispatching can give nothing, since `niwa
@@ -239,11 +240,13 @@ niwa, without its setup, its command gate and its record of who may do what.
   else the workspace's, or none when neither is set. The dispatch the call runs under
   limits it, by the rules `niwa dispatch` has: the one that started the detected
   session, and the one that made the instance the caller's folder is in. So does the
-  mode of the session's recorded parent. The session's own dispatch never limits it, so
-  a call made from its own folder isn't held to its own mode. How an agent niwa can't
-  match counts is `niwa dispatch`'s rule too. niwa narrows a wider setting, as `niwa
-  dispatch` does, and the answer says so. A mode of `auto` or `dontAsk` is refused,
-  since `niwa resume` can't bring such a session back.
+  mode of the session's recorded parent, unless that parent has no caller key and the
+  launch record, the only place that names it, is lost or was never written. The
+  session's own dispatch never limits it, so a call made from its own folder isn't held
+  to its own mode. How an agent niwa can't match counts is `niwa dispatch`'s rule too.
+  niwa narrows a wider setting, as `niwa dispatch` does, and the answer says so. A mode
+  of `auto` or `dontAsk` is refused, since `niwa resume` can't bring such a session
+  back.
 
   Only the program that holds the session reports a change, naming itself and its copy,
   through a Go call or `niwa sessions report-mode`. The session itself never can, and
@@ -518,24 +521,25 @@ stands in for the session's process, as held sessions' tests do.
   gets none, and the registration said so. Once a complete registration's record in the
   workspace is deleted, the same call records none. (R7)
 - [ ] **AC31.** `niwa lineage list --json` gives the agent's session that registered a
-  session as its parent, when only the environment shows it and when only a process
-  above does. A registration with no agent detected has no parent, with a terminal,
-  without one, and with a process above the caller that can't be read, and the launch
-  record says each of the last two, both when both hold, and names the program and copy
-  in all three. One by an agent niwa can't match has none, and the answer says so.
-  Registering again from another session changes no parent. A call that names the
-  session it's made for is refused with `on-behalf-of-unsupported` and writes nothing.
-  (R29, R31)
+  session as its parent when its caller key identifies it. For one matched only by
+  Claude Code's record of a process above, which has no key, that link names no session,
+  and the launch record and the answer name the parent. A registration with no agent
+  detected has no parent, with a terminal, without one, and with a process above the
+  caller that can't be read, and the launch record says each of the last two, both when
+  both hold, and names the program and copy in all three. One by an agent niwa can't
+  match has none, and the answer says so. Registering again from another session changes
+  no parent. A call that names the session it's made for is refused with
+  `on-behalf-of-unsupported` and writes nothing. (R29, R31)
 - [ ] **AC32.** A registration records the machine's permission mode, the workspace's
   when the machine sets none, and none when neither does. From an agent's session in
   `acceptEdits`, and inside an instance a dispatch in `acceptEdits` made, a machine's
   `bypassPermissions` is recorded as `acceptEdits` and the answer says so. With no mode
   set and a parent in `default`, `default` is recorded, and `plan` with a parent in
-  `plan`. When the launch record of a session with a parent is lost and a person
-  registers it again, the parent's mode still limits the new one. From an agent niwa
-  can't match, the mode is the one a `niwa dispatch` from there would give. A mode that
-  would be `auto` or `dontAsk` is refused with `permission-mode-unsupported` and writes
-  no hold. (R30)
+  `plan`. When the launch record is lost of a session whose parent has a caller key, and
+  a person registers it again, the parent's mode still limits the new one. From an agent
+  niwa can't match, the mode is the one a `niwa dispatch` from there would give. A mode
+  that would be `auto` or `dontAsk` is refused with `permission-mode-unsupported` and
+  writes no hold. (R30)
 - [ ] **AC33.** After the program reports `acceptEdits`, `niwa authority check` gives
   it, and no other record or field changes. The gate still denies what it would ask
   about when the call it judges comes in a mode that doesn't prompt. After a clear,
