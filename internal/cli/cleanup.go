@@ -882,6 +882,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		released     []clidoc.Released
 		releasedRels []release.Release
 		waived       []release.Waived
+		letGo        []release.LetGo
 		created      time.Time
 		jobs         []doomedJobDir
 		vetErr       error
@@ -991,6 +992,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		// and the rule's keeps are one refusal, as destroy's are.
 		verdict := handVerdict(ctx, env, root, dir, created, releases, judgedWorktreePaths(worktrees.found), jobs)
 		released, releasedRels = handReleased(scan, verdict)
+		letGo = verdict.LetGo
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 			withWorktrees(findings, worktrees.listed).
 			withReleased(released).
@@ -1020,7 +1022,9 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	} else if len(jobs) > 0 {
 		// The instance is gone and the session isn't: its job directory is
 		// all that claude rm would delete.
-		refusal := newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, judgeJobDirsAlone(ctx, env, root, dir, jobs)).
+		verdict := judgeJobDirsAlone(ctx, env, root, dir, jobs)
+		letGo = verdict.LetGo
+		refusal := newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, verdict).
 			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
 			if p.discard {
@@ -1122,30 +1126,29 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// removal, so no released work goes unrecorded: a write that fails
 	// keeps everything, the agent's entry included, and refuses with its
 	// own word. The record is taken back when nothing in the instance was
-	// removed after all: claude rm stopped cleanup, or no worktree was due
+	// removed after all: cleanup stopped before claude rm, or no worktree was due
 	// to go and the directory's removal failed before it began. Otherwise
 	// it stays, since released work may already be gone. It stays too once
-	// claude rm has run over a job directory that held waived work: even one
-	// that kept the entry may have deleted some of the directory.
+	// claude rm was run, even one that kept the entry (rollback_rule.go).
 	var record string
 	takeBack := func() {
-		if len(jobLosses) == 0 || entry.Outcome == cleanupNotAttempted {
+		if !p.removeEntry || entry.Outcome == cleanupNotAttempted {
 			takeBackRemovalRecord(errOut, root, record)
 		}
 	}
-	if len(releasedRels) > 0 || len(waived) > 0 {
-		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived)
+	if len(releasedRels) > 0 || len(waived) > 0 || len(letGo) > 0 {
+		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived, letGo)
 		if err != nil && !p.onDisk {
 			entry.Outcome = cleanupFailed
-			entry.Reason = "the removal record of the waived items couldn't be written, so the session was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": session %s was kept: the removal record of the waived items couldn't be written: %v", c.ShortID, err)
+			entry.Reason = "the removal record of what it lets go couldn't be written, so the session was kept"
+			detail := fmt.Sprintf(removalRecordUnwritten+": session %s was kept: the removal record of what it lets go couldn't be written: %v", c.ShortID, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		if err != nil {
 			instance.Outcome = cleanupFailed
 			restoreMarker()
-			instance.Reason = "the removal record of the released and waived items couldn't be written, so the instance was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released and waived items couldn't be written: %v", c.InstanceName, err)
+			instance.Reason = "the removal record of what it lets go couldn't be written, so the instance was kept"
+			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of what it lets go couldn't be written: %v", c.InstanceName, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		record = name
