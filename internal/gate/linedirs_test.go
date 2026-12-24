@@ -328,6 +328,109 @@ func TestLineDirectoryOrdinaryWritesAllowed(t *testing.T) {
 	}
 }
 
+// In a worktree the line may only stray up into the .niwa directory the
+// worktree is in, where a cd fails or a cd .. repeats. A plain name counts
+// there when it is one the directory has, or one niwa reads.
+func TestLineDirectoryStrayName(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	niwa := filepath.Join(inst, ".niwa")
+	tree := filepath.Join(niwa, "worktrees", "repo-x")
+	writeFile(t, filepath.Join(tree, "docs", "a.md"), "")
+	writeFile(t, filepath.Join(niwa, "sessions", "a"), "")
+	link := filepath.Join(inst, "tree")
+	for from, to := range map[string]string{
+		link:                             tree,
+		filepath.Join(niwa, "gone"):      filepath.Join(inst, "nowhere"),
+		filepath.Join(tree, "to-niwa"):   filepath.Join(niwa, "sessions"),
+		filepath.Join(inst, "ws-linked"): env.WorkspaceRoot,
+	} {
+		if err := os.Symlink(to, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linked := filepath.Join(inst, "ws-linked", filepath.Base(inst), ".niwa", "worktrees", "repo-x")
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	check := func(dir, cmd, want string) {
+		t.Helper()
+		for _, shell := range sedWriteShells {
+			if first, both := decideLineDirs(t, cmd, shell, dir, env, b); first.Verdict != VerdictNone || both.Verdict != want {
+				t.Errorf("%s: %q in %s gives %q and then %q (%s), want none and then %q", shell, cmd, strings.TrimPrefix(dir, inst), first.Verdict, both.Verdict, both.Reason, want)
+			}
+		}
+	}
+	for _, dir := range []string{tree, link, linked, filepath.Join(tree, "docs")} {
+		for _, cmd := range []string{
+			`cd "$X"; rm -f out.o; cd ..`,
+			`cd "$X"; rm -f out.o; cd ..; cd "$Y"; rm -f out.o; cd ..`,
+			`mkdir -p "$X"; cd "$X"; cp a package.json; cd ..`,
+			`for d in a b; do cd "$d"; rm -f out.o; cd ..; done`,
+			`for d in a b; do cd "$d"; cp x y; cd ..; done`,
+			`for d in a b; do cd "$d"; rm -rf build ./dist/x; cd ..; done`,
+			`for d in a b; do cd "$d"; gofmt -w x.go; echo x > f; touch g; cd ..; done`,
+			`f() { cd "$1"; rm -f out.o; cd ..; }; f docs`,
+			`cd "$X"; make; cd ../..; rm -f out.o`,
+		} {
+			check(dir, cmd, VerdictNone)
+		}
+		for _, cmd := range []string{
+			`cd "$X"; rm -f instance.json; cd ..`,
+			`cd "$X"; rm -f ./instance.json; cd ..`,
+			`cd "$X"; rm -f INSTANCE.json; cd ..`,
+			`cd "$X"; rm -rf Sessions/x; cd ..`,
+			`cd "$X"; rm -f gone; cd ..`,
+			`cd "$X"; cp x workspace.toml; cd ..`,
+			`cd "$X"; cp x Workspace.TOML; cd ..`,
+			`cd "$X"; cp x a/../instance.json; cd ..`,
+			`for d in a b; do cd "$d"; rm -f instance.json; cd ..; done`,
+			`for d in a b; do cd "$d"; rm -f *.json; cd ..; done`,
+			`f() { cd "$1"; rm -f out.o instance.json; cd ..; }; f docs`,
+		} {
+			check(dir, cmd, VerdictDeny)
+		}
+	}
+	// Led there by name, or by going up as far as that, it is no stray.
+	for _, cmd := range []string{
+		`f() { cd ../..; rm -f out.o; }; f`,
+		`f() { cd ..; cd ..; rm -f out.o; }; f`,
+		`cd "$X"; cd ../../new; cp x y; cd ..`,
+		`cd "$X"; cd ../../../.niwa; cp x y; cd ..`,
+		`f() { cd "$X"; cd ` + niwa + `; cd "$Y"; cp x y; cd ..; }; f a`,
+		`cd "$X"; cd to-niwa; cd ..; cp x y`,
+	} {
+		check(tree, cmd, VerdictDeny)
+	}
+	check(inst, `cd "$X"; cd .niwa; cp x y; cd ..`, VerdictDeny)
+	// A directory that can't be read may hold any name.
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(niwa, 0o111); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(niwa, 0o755) })
+		check(tree, `cd "$X"; rm -f out.o; cd ..`, VerdictDeny)
+	}
+}
+
+// A write refused only for passing a bound says so.
+func TestLineDirectoryBoundsReason(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	for i := range MaxGlobMatches + 1 {
+		writeFile(t, filepath.Join(inst, "docs", "many", strconv.Itoa(i)), "")
+	}
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	for cmd, want := range map[string]string{
+		`f() { rm -rf docs/many/*; }; f a`:            reasonLineBounds,
+		`f() { cd docs/many/*; rm -f a; }; f a`:       reasonLineBounds,
+		`f() { cd .niwa; rm -f instance.json; }; f a`: reasonLineDir,
+	} {
+		if _, v := decideLineDirs(t, cmd, "/bin/bash", inst, env, b); v.Reason != want {
+			t.Errorf("%q gives %q, want %q", cmd, v.Reason, want)
+		}
+	}
+	if len(reasonLineBounds) > MaxReason {
+		t.Errorf("the reason is %d bytes, over %d", len(reasonLineBounds), MaxReason)
+	}
+}
+
 // A move that goes up from where a link leads is judged there too.
 func TestLineDirectoryMoveThroughLink(t *testing.T) {
 	env, inst := lineDirectoryFixture(t)
@@ -441,7 +544,7 @@ func TestLineDirectoryOptionsFollowed(t *testing.T) {
 		{"git", "log", "-C", ".claude"}, {"git", "-c", "-C", "log"}, {"git"}, {"env"},
 		{"make", "-C", ".claude"}, {"env", "-C", shellops.NonLiteral, "ls"},
 	} {
-		if m := lineMoves([]shellops.Command{{Argv: argv}}, env); len(m) != 0 {
+		if m, _ := lineMoves([]shellops.Command{{Argv: argv}}, env); len(m) != 0 {
 			t.Errorf("%q moves to %v, want nowhere", argv, m)
 		}
 	}

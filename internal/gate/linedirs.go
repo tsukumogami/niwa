@@ -139,7 +139,11 @@ func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathE
 			l = newLineDirs(cmds, env, stop)
 		}
 		if l.reaches(w) {
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Reason: ReasonLineDir})
+			why := ReasonLineDir
+			if l.over || l.globOver {
+				why = ReasonLineBounds
+			}
+			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Reason: why})
 		}
 	}
 	return out
@@ -164,9 +168,20 @@ type lineDirs struct {
 	dirs []lineDir
 	// missing is set when a move led to a directory that doesn't exist.
 	missing bool
+	// strays is set when the line has a cd known only at run time, so that a
+	// cd .. after it may only lead back.
+	strays bool
+	// named holds each .niwa directory the line leads to other than by
+	// straying up out of a worktree in it (nameNiwa, strayName).
+	named map[string]bool
+	// real is each directory with its links resolved, once resolve read it.
+	real map[string]string
 	// over is set when the line is past one of the bounds.
 	over   bool
 	judged int
+	// globOver is set when the write being judged is a pattern past the
+	// bounds on reading one.
+	globOver bool
 }
 
 // lineDir is one of lineDirs.dirs.
@@ -191,8 +206,9 @@ type lineMove struct {
 func newLineDirs(cmds []shellops.Command, env PathEnv, stop *atomic.Bool) *lineDirs {
 	env.globs = newGlobReader()
 	env.globs.maxCost = maxLineCost
-	l := &lineDirs{env: env, stop: stop}
-	moves := lineMoves(cmds, env)
+	l := &lineDirs{env: env, stop: stop, named: map[string]bool{}, real: map[string]string{}}
+	moves, strays := lineMoves(cmds, env)
+	l.strays = strays
 	if len(moves) > maxLineMoves {
 		l.over = true
 		return l
@@ -204,9 +220,8 @@ func newLineDirs(cmds []shellops.Command, env PathEnv, stop *atomic.Bool) *lineD
 // lineMoves returns the directory changes cmds make: each directory the line
 // reader placed a command in, the operand of each cd, chdir and pushd, and the
 // directory env, sudo and git are told to run in. One known only at run time
-// is left out.
-func lineMoves(cmds []shellops.Command, env PathEnv) []lineMove {
-	var out []lineMove
+// is left out, and sets strays.
+func lineMoves(cmds []shellops.Command, env PathEnv) (out []lineMove, strays bool) {
 	seen := map[lineMove]bool{}
 	add := func(m lineMove) {
 		if m.dir != "" && !seen[m] {
@@ -243,9 +258,16 @@ func lineMoves(cmds []shellops.Command, env PathEnv) []lineMove {
 			if p, known := ExpandTilde(c.Patterns[last], env); known {
 				add(lineMove{dir: closeBrackets(p), glob: true})
 			}
+		default:
+			strays = true
 		}
 	}
-	return out
+	return out, strays
+}
+
+// onlyUp reports whether p, a cd's operand, is .. or a run of them.
+func onlyUp(p string) bool {
+	return HasDotDot(p) && !filepath.IsAbs(p) && strings.Trim(p, "./") == "" && !strings.Contains(p, "...")
 }
 
 // dirOptions returns the directories the options of argv, an env, sudo or git
@@ -294,7 +316,7 @@ func dirOptions(prog string, argv []string) []string {
 // reaches reports whether w, a relative target with no known directory, is a
 // gate-write in any directory the line could be in.
 func (l *lineDirs) reaches(w shellops.WriteTarget) bool {
-	w.Path = closeBrackets(w.Path)
+	w.Path, l.globOver = closeBrackets(w.Path), false
 	return l.over || l.reachesByName(w) || l.reachesFrom(w)
 }
 
@@ -323,12 +345,87 @@ func (l *lineDirs) reachesFrom(w shellops.WriteTarget) bool {
 				}
 				continue
 			}
-			if len(ResolveWrites([]shellops.WriteTarget{w}, nil, l.env)) > 0 {
+			if ops := ResolveWrites([]shellops.WriteTarget{w}, nil, l.env); len(ops) > 0 && !l.strayName(w) {
+				l.globOver = ops[0].GlobOver
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// strayName reports whether w is a plain name in a .niwa directory the line
+// can only have strayed into, and one that means nothing there: its first
+// part isn't in the directory, whatever its case, and isn't a file niwa reads
+// there. A directory that can't be read, or not within the bounds, counts as
+// having it.
+func (l *lineDirs) strayName(w shellops.WriteTarget) bool {
+	if strings.ContainsAny(w.Path, `*?[\`) || HasDotDot(w.Path) || w.Name != "" || w.NameRel {
+		return false
+	}
+	stray := false
+	for _, nd := range l.env.built.niwaDirs {
+		rel, in := belowNiwa(nd, filepath.Join(l.resolve(w.Dir), w.Path))
+		if !in {
+			continue
+		}
+		if len(rel) == 0 || l.named[nd] || slices.Contains(niwaFiles, rel[0]) {
+			return false
+		}
+		if _, ok, over := l.env.globs.readDir(nd); !ok || over || slices.Contains(l.env.globs.foldedNames(nd), rel[0]) {
+			return false
+		}
+		stray = true
+	}
+	return stray
+}
+
+// niwaFiles are the files niwa reads in a .niwa directory that count there
+// before they are made.
+var niwaFiles = []string{foldKey("authority.json"), foldKey("workspace.toml")}
+
+// belowNiwa returns the folded components of p below the .niwa directory nd,
+// and whether p is nd or in it, what its worktrees and briefs hold left out.
+func belowNiwa(nd, p string) ([]string, bool) {
+	at, t := splitFold(nd), splitFold(p)
+	if !within(t, at) || len(t) > len(at)+1 && openNiwaDir(t[len(at)]) {
+		return nil, false
+	}
+	return t[len(at):], true
+}
+
+// resolve returns d with its links resolved, those above it where it isn't
+// there.
+func (l *lineDirs) resolve(d string) string {
+	r, ok := l.real[d]
+	if !ok {
+		var err error
+		if r, err = filepath.EvalSymlinks(d); err != nil {
+			r = d
+			if up := filepath.Dir(d); up != d {
+				r = filepath.Join(l.resolve(up), filepath.Base(d))
+			}
+		}
+		l.real[d] = r
+	}
+	return r
+}
+
+// nameNiwa marks in named the .niwa directory d is in, unless move led there
+// from the directory from by straying up out of a worktree, or from was in it
+// already.
+func (l *lineDirs) nameNiwa(d, from, move string) {
+	d, from = l.resolve(d), l.resolve(from)
+	for _, nd := range l.env.built.niwaDirs {
+		if _, in := belowNiwa(nd, d); !in {
+			continue
+		}
+		at, t := splitFold(nd), splitFold(from)
+		up := l.strays && onlyUp(move) && within(t, at) && len(t) > len(at) && openNiwaDir(t[len(at)])
+		if _, in := belowNiwa(nd, from); !up && (!in || HasDotDot(move)) {
+			l.named[nd] = true
+		}
+	}
 }
 
 // reachesBelow judges w in a directory above the workspace root and the home:
@@ -414,11 +511,17 @@ func (l *lineDirs) followMoves(moves []lineMove) {
 		}
 		l.dirs = append(l.dirs, lineDir{path: d, gone: !there, above: climbed && l.isAbove(d)})
 	}
+	from, move := "", ""
 	// A .. after a link leads elsewhere by name than on disk: both count.
 	both := func(d string) {
+		if l.over {
+			return
+		}
+		l.nameNiwa(filepath.Clean(d), from, move)
 		add(filepath.Clean(d))
 		if HasDotDot(d) {
 			if r, err := filepath.EvalSymlinks(d); err == nil {
+				l.nameNiwa(r, from, move)
 				add(r)
 			}
 		}
@@ -442,6 +545,7 @@ func (l *lineDirs) followMoves(moves []lineMove) {
 		for _, m := range rel {
 			for _, p := range climbs(m.dir, l.missing) {
 				climbed = HasDotDot(p) || l.dirs[i].above
+				from, move = l.dirs[i].path, p
 				if m.glob {
 					l.matches(p, l.dirs[i].path, both)
 				} else {

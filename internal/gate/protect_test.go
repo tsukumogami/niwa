@@ -14,6 +14,8 @@ import (
 // under one temporary directory.
 func protectFixture(t *testing.T) (PathEnv, string) {
 	t.Helper()
+	// Resolved, as the gate resolves the workspace root it finds: macOS's
+	// temporary directory is reached through a link.
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
