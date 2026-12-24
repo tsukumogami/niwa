@@ -23,7 +23,8 @@ folder and calls it held, whether or not anything runs, until `niwa sessions unr
 clears the hold.
 
 It starts after the three steps of `docs/plans/PLAN-niwa-held-sessions.md` are on main. It
-extends the answer, the word list and the refusals they bring.
+extends the answer, the word list and the refusals they bring, and the removal pass they get
+from tsukumogami/niwa#1653.
 
 Four things wait for a decision by niwa's maintainer: what authority a registered session may
 be given, which session a call acts for, the permission mode of a session a person starts in a
@@ -62,16 +63,16 @@ text go in the step whose behavior they cover.
 
 **Acceptance Criteria**:
 
-- [ ] `niwa sessions register` on an instance niwa has no session for succeeds, and its `--json` document gives the session, the dispatch id, the program, the copy, the time, and `running` as `no`. An instance that already has a session, a hold or a session's record is refused with `instance-in-use`. A session id that is held in or mapped to another instance, or is on Claude Code's background list, is refused with `session-id-in-use`, and so is any id when that list can't be read. Nothing on disk changes. Step 3 handles repeats and the other refusals.
+- [ ] `niwa sessions register` on an instance niwa has no session for succeeds, and its `--json` document gives the session, the dispatch id, the program, the copy, the time, and `running` as `no`. An instance that already has a session, a hold, or an authority record, lineage entry, launch record or session mapping is refused with `instance-in-use`. A session id that is held in or mapped to another instance, or is on Claude Code's background list, is refused with `session-id-in-use`, and so is any id when that list can't be read. Nothing on disk changes. Step 3 handles repeats and the other refusals.
 - [ ] The first line of `.niwa/dispatch-retain` reads as the design's sentence with the program and copy in it, and the file is mode 0600 and under 1,024 bytes with both names at 64 characters.
-- [ ] With nothing running, `niwa sessions` prints the program, the copy, the start of the hold and the command that clears it. `--json` has state `yes`, reason `open-elsewhere`, source `registered` and the `registration` object, and the `niwa list --json` row says held. The same is true with the clock a year on, and the process id is there too while a stand-in runs (AC8).
+- [ ] With nothing running, `niwa sessions` prints the program, the copy, the start of the hold and the command that clears it. `--json` has state `yes`, reason `open-elsewhere`, source `registered` and the `registration` object, and the instance's `niwa list --json` record has the same `open_elsewhere` object. The same is true with the clock a year on, and the process id is there too while a stand-in runs (AC8).
 - [ ] With the clock a year on, `niwa reap`, `--verdict-only` and the pass before a dispatch keep the registered folder, giving `open-elsewhere` and the program as the reason, and remove its unregistered twin, or judge it removable (AC9, for the passes).
 - [ ] When a registration finishes between a reap's first check and its delete, the folder stays (AC26, for reap).
 - [ ] A folder whose hold is damaged in any of the four ways is kept by reap, and `niwa sessions` says held and names the file. The four are a bad program line, a file cut off after two lines, one over 1,024 bytes and one that can't be opened (AC15, for reap and the listing).
 - [ ] The dispatch id in the answer is the one in `niwa list --json` and `niwa lineage list --json` (AC20).
-- [ ] Inside the registered session `niwa authority check` answers bound with that id, no named grant and the level `strict`, where the workspace's level is `autonomous`. The gate denies a guarded command and logs it with that id. In a session niwa has no record of, neither gives the id (AC22, until the authority decision).
+- [ ] Inside the registered session `niwa authority check` answers bound with that id, no named grant and the level `strict`, where the workspace's level is `autonomous`. The gate denies a guarded command and logs it with that id. The record withholds dispatching and holds no tool server, so `niwa dispatch` from inside the session is refused. In a session niwa has no record of, neither the check nor the gate gives the id (AC22, until the authority decision).
 - [ ] Every answer says that no koto anchor was opened, with koto installed and without it, and koto's store shows none (AC7, until the decision on which session a call acts for).
-- [ ] `niwa sessions unregister` with the printed command clears the hold, says whose it was and since when, and changes no other file, logs aside. It refuses a running session with `open-elsewhere` and one niwa can't tell about with `open-elsewhere-unknown`, and refuses an agent session with `session-context`. The next reap removes the folder when its work is pushed and keeps it, for the ordinary reason, when it isn't. For the kept one, `niwa resume` then starts the session from the launch record registering wrote: the stand-in for Claude Code records one launch, with that session's id and no permission mode. That session has a transcript, so no sweep takes its launch record first (AC18, for the shell command, and until the decision on the permission mode).
+- [ ] `niwa sessions unregister` with the printed command clears the hold, says whose it was and since when, and changes no other file, logs aside. It refuses a running session with `open-elsewhere` and one niwa can't tell about with `open-elsewhere-unknown`, whose text names `--unverified` once step 4 adds it, and refuses an agent session with `session-context`. The next reap removes the folder when its work is pushed and keeps it, for the ordinary reason, when it isn't. For the kept one, `niwa resume` then starts the session from the launch record registering wrote: the stand-in for Claude Code records one launch, with that session's id and no permission mode. That session has a transcript, so no sweep takes its launch record first (AC18, for the shell command, and until the decision on the permission mode).
 - [ ] `docs/guides/registered-sessions.md` tells a person who finds a held folder what holds it and how to clear it, and says that neither name may be a credential.
 
 **Check**: Run `make test-functional-critical` with a new `@critical` scenario. It makes two instances with pushed work and registers a session in each with `niwa sessions register`, then deletes the second's hold file. `niwa sessions` prints the program and the clearing command for the first only. With both past the age a reap removes at, `niwa reap` removes the second folder and keeps the first, giving `open-elsewhere`. The scenario runs the printed `niwa sessions unregister` command, and the next `niwa reap` removes the first folder.
@@ -87,7 +88,7 @@ text go in the step whose behavior they cover.
 **Acceptance Criteria**:
 
 - [ ] Unforced `niwa destroy`, `cleanup`, `reset` and `retire` refuse a registered session with nothing running, and remove or remake its twin. A refused `retire` leaves no mark. `destroy --workspace` refuses a workspace with one registered session and removes a second workspace without one (AC9).
-- [ ] `destroy --force`, `reset --force` and `cleanup --discard-unpushed` refuse a registered folder while the session runs, while it doesn't, and when niwa can't tell. A running process is alive afterwards. Each goes ahead on the twin. Once the hold is cleared, `destroy` without force removes the folder (AC12, which the decision on force would change).
+- [ ] `destroy --force`, `reset --force` and `cleanup --discard-unpushed` refuse a registered folder while the session runs, while it doesn't, and when niwa can't tell. A running process is alive afterwards. Each goes ahead on a twin with nothing running. No twin is tested for the other two states, since held sessions' own rules apply there. Once the hold is cleared, `destroy` without force removes the folder (AC12, which the decision on force would change).
 - [ ] When a registration finishes between the first check of `destroy` or `reset` and its delete, the folder stays (AC26, for destroy and reset).
 - [ ] `stop`, `resume`, `retask` and `retask --interrupt` are refused, and start and signal no process, while the session runs, while it doesn't, and with the process records unreadable (AC10).
 - [ ] Each of these refusals gives the program, the copy, the start of the hold, whether the session runs, the process when it does, and the clearing command. In JSON they carry the `registration` object and `force_overrides: false` (AC27).
@@ -106,7 +107,7 @@ text go in the step whose behavior they cover.
 
 ### Step 3: a registration that was cut short, repeated or mistaken never loses a folder or a grant
 
-Repeating a call finishes one that stopped after any write and keeps the dispatch id and any changed grant, each case in the design's word table is refused without changing a record, and another session's dispatch id planted in any file of the instance is an error (AC2, AC3, AC4, AC5, AC16, AC19, AC23, AC25, AC26, and the design's dispatch id check).
+Repeating a call finishes one that stopped after any write and keeps the dispatch id and any changed grant, each case in the design's word table is refused without changing a record, a session dispatched with `--no-dispatch` that lost its workspace record still can't dispatch, and another session's dispatch id planted in any file of the instance is an error (AC2, AC3, AC4, AC5, AC16, AC19, AC22, AC23, AC25, AC26, and the design's dispatch id check).
 
 ### Step 4: a hold is cleared only by its own program or a person, and never under a running session
 
@@ -134,10 +135,10 @@ A decision on one of the open parts can arrive at any time. What each would chan
 
 | Decision | Until it is made | Where an answer lands |
 |---|---|---|
-| What authority a registered session may have | no named grant, level `strict` | step 1's records, a field and a check in steps 3 and 5 |
+| What authority a registered session may have | no named grant, level `strict`, no dispatching, no tool servers | step 1's records, a field and a check in steps 3 and 5 |
 | Which session a call acts for | no parent, no koto anchor | step 1's records, step 4's agent-session check |
 | The permission mode of a person's own launch | none recorded | step 1's launch record, a field in step 5 |
-| Force when nothing runs | force refuses | two rows of step 2's table and AC12 |
+| Force when nothing runs | force refuses | step 2's forced removals and AC12 |
 
 Each result the work is for, and where it's met:
 
@@ -154,7 +155,7 @@ Each result the work is for, and where it's met:
 | A damaged hold still holds | R13 | AC15, AC16 | 1, 2 |
 | One command clears a hold, with its checks | R14, R15, R16 | AC6, AC17, AC18, AC24 | 1, 4, 5 |
 | Nothing else clears it | R17 | AC8, AC9, AC19 | 1, 3 |
-| One dispatch id for the session | R18 | AC20, AC22 | 1 |
+| One dispatch id for the session | R18 | AC20, AC22 | 1, 3 |
 | An older niwa keeps the folder and says why | R19, R24 | AC21, AC28 | 1, 6 |
 | A later niwa can find the program | R20 | AC8, AC15 | 1, 2 |
 | A grant change applies and its notice waits | R26 | AC11 | 2 |
