@@ -349,7 +349,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 			return writeHookMirrorNotices(cmd, workspaceRoot, unreadMappingNotice(workspaceRoot, payload.SessionID, "can't resolve the instance path in the session's record", mapping.PathUnread))
 		}
 		if mappedInstancePresent(workspaceRoot, mapping) {
-			return writeMappedInstanceContext(cmd, workspaceRoot, mapping)
+			return writeMappedInstanceContext(cmd, workspaceRoot, payload, mapping)
 		}
 	}
 
@@ -652,13 +652,13 @@ func occupiedFolderNotice(e *occupiedFolderError) string {
 // where it is and gives it its reap key again. An instance that isn't ready is
 // reported instead, with no word to work there. It makes nothing and leaves
 // the mapping alone.
-func writeMappedInstanceContext(cmd *cobra.Command, workspaceRoot string, m workspace.SessionMapping) error {
+func writeMappedInstanceContext(cmd *cobra.Command, workspaceRoot string, payload instanceHookPayload, m workspace.SessionMapping) error {
 	st, stErr := workspace.LoadState(m.InstancePath)
 	if notice := notReadyMappingNotice(m, st, stErr); notice != "" {
 		return writeHookMirrorNotices(cmd, workspaceRoot, notice)
 	}
 	if err := writeReapKeyEnvFile(os.Getenv("CLAUDE_ENV_FILE"), reapKeyFor(m)); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: could not give session %s its reap key: %v\n", m.SessionID, err)
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: could not give session %s its reap key: %v\n", payload.SessionID, err)
 	}
 	mirrorNotices := mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot))
 	// Nothing was provisioned, so there is no key report or fallback notice.
