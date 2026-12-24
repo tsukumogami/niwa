@@ -1,6 +1,6 @@
 // Package githubclient builds the GitHub clients niwa sends a person's token
-// with, for the commands and for the Go library. It is the one place that
-// decides which server the token may go to.
+// with, for the commands and for the Go library, and decides which server the
+// token may go to. A few callers build their own client; New names the list.
 package githubclient
 
 import (
@@ -83,13 +83,21 @@ func Check() error {
 }
 
 // New returns the GitHub client niwa sends a token with, or Check's error.
-// token is asked for only once the address has passed.
+// token is asked for only once the address has passed. The client goes to the
+// address that was checked, even if the variable changes in the meantime, as a
+// program that uses the library can make it do.
 //
-// Every client is built here. The callers that build their own are listed,
-// each with its reason, in internal/cli's TestGitHubClientsAreBuiltInOnePlace.
+// Every other caller that builds a client is listed, with its reason, in
+// internal/cli's TestGitHubClientsAreBuiltInOnePlace.
 func New(token func() string) (*github.APIClient, error) {
-	if err := Check(); err != nil {
-		return nil, err
+	address, err := APIURL()
+	if err != nil {
+		return nil, &AddressError{err}
 	}
-	return github.NewAPIClient(token()), nil
+	if address == "" {
+		address = github.DefaultAPIURL
+	}
+	c := github.NewAPIClient(token())
+	c.BaseURL = address
+	return c, nil
 }

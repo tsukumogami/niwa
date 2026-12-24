@@ -908,6 +908,7 @@ session.
 | `internal/provision` | creating an instance: name, clone, setup, plugins | `provisionInstance` in `internal/cli/instance_from_hook.go` and what it calls |
 | `internal/launchplan` | model, mode, profile, environment, attributes, settings, hooks, plugins; checking and replaying a launch record | `dispatch_env.go`, `dispatch_settings.go`, `dispatch_lineage.go`, `dispatch_model.go`, `dispatch_profile.go`, `dispatch_environment.go`, parts of `dispatch.go` and `resume.go` |
 | `internal/launchreg` | ids, markers, holder record, the none-and-strict record, the order of writes, undoing and clearing | the record writes in `dispatch.go`; the rest is new |
+| `internal/githubclient` | the check of `NIWA_GITHUB_API_URL` and the client the token is sent with | `internal/cli/github_client.go` |
 | `internal/admission` | gains the typed reading | `readAdmission` in `internal/cli/admission_gate.go` |
 
 None of the three packages writes to the standard streams or ends the process: each

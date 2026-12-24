@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"maps"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -84,5 +86,20 @@ func TestPrepare_RefusesAGitHubAddressTheCommandsRefuse(t *testing.T) {
 				t.Errorf("the refusal wrote something: %v before, %v after", slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
 			}
 		})
+	}
+}
+
+// The address is refused with prepare's other refusals, and not only where the
+// create builds its client: without Claude Code no create is ever reached.
+func TestPrepare_RefusesAGitHubAddressBeforeTheCreate(t *testing.T) {
+	w := launchHere(t, recordedKind{name: "skips"})
+	must(t, os.Remove(filepath.Join(w.bin, "claude")))
+	t.Setenv("NIWA_GITHUB_API_URL", "http://planted-host.example")
+	inst, err := niwa.PrepareInstance(t.Context(), w.options())
+	if inst != nil || err == nil {
+		t.Fatalf("prepare accepted it: %v", inst)
+	}
+	if reason := reasonOf(t, "PrepareInstance", err); reason != "github-api-url-invalid" {
+		t.Errorf("the reason is %s, want github-api-url-invalid: %v", reason, err)
 	}
 }
