@@ -18,10 +18,11 @@ const (
 	// Mapped: niwa found it through a session mapping, without checking that
 	// the dispatcher owns it.
 	Mapped = "mapped"
-	// Keyed: niwa came by the link through a caller key match. The caller at
-	// the workspace root held the key whose hash a dispatch-written session
-	// mapping records, and that mapping named the session (and its
-	// dispatch). It is a different check from Observed, which compares a
+	// Keyed: niwa came by the link through a caller key match. The caller
+	// held the key whose hash a dispatch-written session mapping records,
+	// and that mapping named the session (and, at the workspace root, its
+	// dispatch). Inside an instance only a session link is keyed, and only
+	// when the instance maps to another session. It is a different check from Observed, which compares a
 	// claimed session id and directory with niwa's records.
 	Keyed = "keyed"
 	// Unverified: the claimed session didn't match the mapping niwa holds

@@ -254,8 +254,9 @@ func (r GrantResolver) Held(id string, seen map[string]bool) (*authority.Dispatc
 //
 // A dispatch made inside an instance with no record has no parent dispatch
 // on record, but that instance's dispatch, if it had one, capped it at
-// nothing; the calling session's observed or unverified link is the trace it
-// leaves, and it establishes nothing either.
+// nothing; the calling session's link is the trace it leaves, observed or
+// contradicting that instance (unverified, or keyed with the instance's
+// mapped session), and it establishes nothing either.
 func DispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]string, bool) {
 	parent := entry.ParentDispatch
 	if rec != nil {
@@ -274,10 +275,10 @@ func DispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 			return nil, false
 		}
 		ids = append(ids, parent.ID)
-	case entry.ParentSession.Source == lineage.SourceObserved, entry.ParentSession.Source == lineage.SourceUnverified:
+	case entry.ParentSession.Source == lineage.SourceObserved, entry.ParentSession.ContradictsInstance():
 		return nil, false
 	}
-	if callerSessionLink(entry.ParentSession.Source) && workspace.ValidSessionID(entry.ParentSession.ID) {
+	if callerSessionLink(entry.ParentSession) && workspace.ValidSessionID(entry.ParentSession.ID) {
 		m, err := workspace.ReadSessionMapping(root, entry.ParentSession.ID)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -304,9 +305,11 @@ func rootMappedLink(source string) bool {
 
 // callerSessionLink reports whether a parent session source is one whose
 // session's own mapping internal/cli's dispatcherCap read for the cap: handed, or keyed
-// when a caller key bound the session. Both cap alike.
-func callerSessionLink(source string) bool {
-	return source == lineage.SourceHanded || source == lineage.SourceKeyed
+// when a caller key bound the session at the workspace root. Both cap alike.
+// A keyed link from inside another session's instance isn't one: like the
+// unverified link it stands in for, it leaves the parent dispatch alone.
+func callerSessionLink(link lineage.Link) bool {
+	return !link.ContradictsInstance() && (link.Source == lineage.SourceHanded || link.Source == lineage.SourceKeyed)
 }
 
 // intersectCaps is the narrower of two caps: nil is no cap, and with both a

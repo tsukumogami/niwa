@@ -2639,7 +2639,7 @@ is missing, can't be read or is in a later schema version are the ids the
 record's, and then they carry no source.
 
 Only `observed` means niwa saw the link for itself. `keyed` means a caller
-key bound a root caller, a different check, and reads as not observed too. A
+key identified the caller, a different check, and reads as not observed too. A
 consumer reads an absent source, and any value it doesn't know (a later niwa
 may add one), as not observed. Like the lineage record's, the sources are
 advisory: a process running as the same user can arrange an observed link,
@@ -2908,13 +2908,18 @@ forms:
 | Check answer `parent` | `Parent:` line | `Escalation target:` line |
 |-----------------------|----------------|---------------------------|
 | a `session_id` and a `session_name` | `"<session_name>" (session "<session_id>", link <session_source>)` | `"<session_name>"` |
-| a `session_id`, no `session_name` | `session "<session_id>" (link <session_source>), no address recorded` | `session "<session_id>"` |
+| a `session_id`, no `session_name` | `session "<session_id>" (link <session_source>), no address recorded` | `session "<session_id>"`, or `an unrecorded session` when `session_source` is `unverified` |
 | no `session_id`, and either a `dispatch_id` or `session_source` `stripped` | `an unrecorded session` | `an unrecorded session` |
 | no `parent` at all | `the person who ran the dispatch` | `the person who ran the dispatch` |
 
 The link source is printed only when it's one niwa defines, and as `unknown`
 otherwise. A parent with no dispatch id never carries a name, so a worker
 whose dispatching session niwa didn't itself dispatch gets the second form.
+So does one dispatched from inside another session's instance: the parent
+session is the one the caller key identifies, and the parent dispatch is that
+instance's. An `unverified` link never names a session as the escalation
+target, because niwa couldn't match that session to the dispatcher's
+instance.
 
 The third form covers two cases. One is a `stripped` link: an agent session
 at the workspace root ran the dispatch and niwa couldn't verify which, or the
@@ -2925,6 +2930,9 @@ runs from a shell inside a dispatched instance. Both render as
 dispatching session straight to the person. Only a dispatch with no parent
 at all, such as one run from a plain shell outside any instance, names the
 person who ran it.
+
+Inside an instance, a caller key that identifies a session decides which
+session the line names, whatever the session id variable says.
 
 When the line says `no address recorded` or `an unrecorded session`,
 statement 6 matches no message, so the parent's word reaches the worker only

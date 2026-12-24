@@ -3147,8 +3147,9 @@ before it holds:
 1. **The parent is gone for good.** niwa reads the worker's parent from its
    dispatch lineage (`niwa lineage`). Only a parent link of source
    `observed` or `keyed`, to a dispatch whose entry records a Claude
-   session, is checked; anything else reads `parent-unknown` and the worker
-   is left alone. The parent's Claude Code job entry is then read as
+   session, is checked. A `keyed` link with a `mapped_session_id` isn't,
+   since the parent dispatch beside it is another session's. Anything else
+   reads `parent-unknown` and the worker is left alone. The parent's Claude Code job entry is then read as
    present, absent or unknown. The jobs directory must be a directory the
    user owns that nobody else can write, or the reading is unknown, and a
    jobs directory that doesn't exist is unknown too. The parent counts as
