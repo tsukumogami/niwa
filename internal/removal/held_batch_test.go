@@ -164,6 +164,47 @@ func TestHeldByContentBatchFailureFallsBackToEach(t *testing.T) {
 	}
 }
 
+// deadlineOn is a context whose deadline passes when passed closes.
+type deadlineOn struct {
+	context.Context
+	passed chan struct{}
+}
+
+func (c deadlineOn) Done() <-chan struct{} { return c.passed }
+
+func (c deadlineOn) Err() error {
+	select {
+	case <-c.passed:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// deadlineOnFile returns a context whose deadline passes when a file appears
+// at path, so a test can end an evaluation in the middle of a call that
+// writes the file, however long the machine takes to get there. A minute
+// without the file ends it as well.
+func deadlineOnFile(t *testing.T, path string) context.Context {
+	t.Helper()
+	limit, cancel := context.WithTimeout(context.Background(), time.Minute)
+	c := deadlineOn{Context: limit, passed: make(chan struct{})}
+	go func() {
+		defer close(c.passed)
+		for limit.Err() == nil {
+			if _, err := os.Stat(path); err == nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-c.passed
+	})
+	return c
+}
+
 // A unit whose every pending commit is merged by content, but whose batched
 // merge runs past the evaluation's deadline, is kept, with the repository
 // check named as what ran out of time, both when the question only reads
@@ -199,14 +240,16 @@ func TestHeldByContentCutShortKeeps(t *testing.T) {
 			real, _ := exec.LookPath("git")
 			dir := t.TempDir()
 			slow := filepath.Join(dir, "git")
-			script := "#!/bin/sh\ncase \" $* \" in *' merge-tree --stdin '*) exec sleep 30;; esac\nexec " + real + " \"$@\"\n"
+			merging := filepath.Join(dir, "merging")
+			script := "#!/bin/sh\ncase \" $* \" in *' merge-tree --stdin '*) : >'" + merging + "'; exec sleep 90;; esac\nexec " + real + " \"$@\"\n"
 			if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			p.Env.Git = slow
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-			v := Evaluate(ctx, h.unit(), p)
+			v := Evaluate(deadlineOnFile(t, merging), h.unit(), p)
+			if _, err := os.Stat(merging); err != nil {
+				t.Fatalf("the batched merge never started, so nothing cut it short: %v", err)
+			}
 			if v.Kind == Reap {
 				t.Fatalf("a unit whose content check was cut short came back removable: %+v", v.Checks)
 			}
