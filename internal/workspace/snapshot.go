@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -58,8 +59,16 @@ func SwapSnapshotAtomic(target, staging string, reporter *Reporter) error {
 	// it back rather than delete it. Callers that carry local state into
 	// staging restore before building it (see materializeAndSwap); this
 	// is the last line for any that don't.
-	if err := restoreInterruptedSwap(target, reporter); err != nil {
+	restored, err := config.RestoreInterruptedSwap(target)
+	if err != nil {
 		return fmt.Errorf("swap: %w", err)
+	}
+	if restored {
+		var out io.Writer = os.Stderr
+		if reporter != nil {
+			out = reporter.Writer()
+		}
+		config.ReportRestoredSwap(out, target)
 	}
 	// Any .prev still here sits beside a live target and is a leftover.
 	// Use os.Lstat-aware removal so a planted symlink can't trick the
