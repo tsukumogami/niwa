@@ -232,6 +232,77 @@ func TestCleanupOfAnUnlistedSessionWhoseJobRecordIsStillThere(t *testing.T) {
 	})
 }
 
+// Work let go in a job directory that Claude Code left and niwa may not
+// remove is still there: the refusal's text says it may have been discarded,
+// not that it was, and its document lists the work next to the record that
+// says the directory is still there. Once the directory is gone, the cleanup
+// says discarded.
+func TestCleanupDoesntCallWorkInALeftJobDirectoryDiscarded(t *testing.T) {
+	setup := func(t *testing.T) (f *cleanupFixture, dir string, free func()) {
+		f = newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		dir = filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
+		clone := jobDirUnpushed(t, f.root, dir)
+		procs := f.procs
+		leavingClaudeRm(f, tgtAlpha.sessionID, func(string) {
+			f.procs = procsIn(dir, 4242)
+		})
+		return f, dir, func() {
+			t.Helper()
+			if _, err := os.Stat(filepath.Join(clone, "work.txt")); err != nil {
+				t.Errorf("the refused cleanup removed the work: %v", err)
+			}
+			f.procs = procs
+		}
+	}
+
+	t.Run("text", func(t *testing.T) {
+		f, dir, free := setup(t)
+		_, _, err := f.run(t, "--discard-unpushed", tgtAlpha.sessionID)
+		if wr := tgtRefusal(t, err); wr.State != cleanupIncomplete {
+			t.Fatalf("refusal %q, want %s", wr.State, cleanupIncomplete)
+		}
+		losses := cleanupRefusalLosses(t, err)
+		if len(losses) != 1 || !names(losses[0].Evidence, dir) {
+			t.Fatalf("losses = %+v, want the work in %s", losses, dir)
+		}
+		assertHumanTextListsLosses(t, err, cleanupVerbMaybeGone, losses)
+
+		free()
+		out, _, err := f.run(t, "--discard-unpushed", tgtAlpha.sessionID)
+		if err != nil {
+			t.Fatalf("the cleanup after the process ended: %v", err)
+		}
+		assertNothingAt(t, dir, "the second cleanup succeeded")
+		if !strings.Contains(out, cleanupLossLine(losses[0])) {
+			t.Errorf("the second cleanup doesn't say the work was discarded: %q", out)
+		}
+	})
+
+	t.Run("json", func(t *testing.T) {
+		f, dir, free := setup(t)
+		out, _, err := f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID)
+		_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+		if len(doc.Losses) != 1 || !names(doc.Losses[0].Evidence, dir) {
+			t.Errorf("losses = %+v, want the work in %s", doc.Losses, dir)
+		}
+		if got := cleanupOutcomes(doc.Records); got[cleanupRecordJobDir] != cleanupFailed {
+			t.Errorf("records %v don't say the job directory is still there", got)
+		}
+
+		free()
+		out, _, err = f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID)
+		if err != nil {
+			t.Fatalf("the cleanup after the process ended: %v", err)
+		}
+		assertNothingAt(t, dir, "the second cleanup succeeded")
+		ok := decodeCleanupDoc(t, out)
+		if len(ok.Losses) != 1 || cleanupOutcomes(ok.Records)[cleanupRecordJobDir] != cleanupRemoved {
+			t.Errorf("losses %+v, records %+v, want the work listed and the directory removed", ok.Losses, ok.Records)
+		}
+	})
+}
+
 // With the entry already gone the directory is judged by the same rule.
 func TestCleanupKeepsAnUnpushedCommitOfAnEntryThatIsGone(t *testing.T) {
 	f := newCleanupFixture(t)

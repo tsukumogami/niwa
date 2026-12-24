@@ -1269,21 +1269,23 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 // session's job directory that its vet refuses are unlinked first. The links
 // are put back whenever the entry is kept. jobLosses is the waived work in the
 // session's job directory: a refusal after claude rm ran lists it, as gone
-// when the entry went and as possibly gone when it didn't.
+// when the entry and the directory went, and as possibly gone when either is
+// still there, since claude rm may have deleted part of the directory.
 //
 // A claude rm that says it removed the session and leaves its job directory
 // has removed the entry, so there is nothing to ask it again for: once the
 // worktrees are back, finisher removes the directory. jobDir says how that
 // went, and one that is kept is a refusal naming it.
 func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string, p cleanupPlan, worktrees *removalpass.DestroyWorktrees, finisher *removalpass.JobDirFinisher, entry, instance, jobDir *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
+	dirLeft := false
 	refuse := func(detail string) error {
-		switch entry.Outcome {
-		case cleanupRemoved:
-			return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbDiscarded, jobLosses, records())
-		case cleanupFailed:
+		switch {
+		case entry.Outcome == cleanupNotAttempted:
+			return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbFound, nil, records())
+		case entry.Outcome == cleanupFailed || dirLeft:
 			return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbMaybeGone, jobLosses, records())
 		}
-		return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbFound, nil, records())
+		return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbDiscarded, jobLosses, records())
 	}
 	var aside *asideSet
 	if p.onDisk && worktrees != nil {
@@ -1351,6 +1353,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 	}
 	if errors.As(rmErr, &left) {
 		rmErr = nil
+		dirLeft = true
 		*jobDir = clidoc.RecordOutcome{Name: cleanupRecordJobDir, Outcome: cleanupNotAttempted}
 	}
 	putBack := ""
