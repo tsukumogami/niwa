@@ -397,7 +397,7 @@ var sharedParts = map[string]parts{
 			ModeAnswered ModeFact NewCandidate OpenDraftWalk OpenInstanceFile OpenReviewDraft OpenReviewDraftFile
 			ProbeConfigFile ProbeWorkspaceRoot ReadHoldFunc ReadJobStateFileChecked ReadReviewDraft ReapIdleGrace
 			ReapIdleGraceFloor ResolveActivity ReviewAnswerNoteText ReviewDraftReader ReviewNeedNoteText ReviewSessionRow
-			ScanPersonTurn ScanSessionTranscript StagedReviewRecords State StateModeFact TranscriptPath TranscriptPathFor
+			ScanPersonTurn ScanSessionTranscript StagedReviewRecords StagedSessionRecords State StateModeFact TranscriptPath TranscriptPathFor
 			WakeFact WorkspaceConfigPath WorkspaceModeCommand`,
 		was: map[string]string{
 			"State":          "sessionState",

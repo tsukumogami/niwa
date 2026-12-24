@@ -220,7 +220,7 @@ func TestWatchOpen_DocumentRefusalsNeverNameRetask(t *testing.T) {
 	refused := func(t *testing.T, f *watchDecideFixture, cause string) {
 		t.Helper()
 		_, attached, err := f.openDocument(t)
-		assertInOrder(t, err, cause, "niwa watch discard --source documents")
+		assertInOrder(t, err, cause, discardDocumentsCommand)
 		if len(attached) != 0 {
 			t.Errorf("attached %v, want nothing", attached)
 		}
