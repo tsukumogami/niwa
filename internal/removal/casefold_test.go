@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -19,11 +20,19 @@ func caseInsensitiveDir(t *testing.T, dir string) bool {
 	return err == nil
 }
 
+// requireCaseInsensitive skips a test that needs a disk that ignores case, on
+// one that doesn't. On macOS in CI (GOOS darwin with CI set) it fails instead:
+// the runners' disk ignores case, a skip there wouldn't show in the log, and
+// no other job runs the test.
 func requireCaseInsensitive(t *testing.T, dir string) {
 	t.Helper()
-	if !caseInsensitiveDir(t, dir) {
-		t.Skip("the file system is case-sensitive")
+	if caseInsensitiveDir(t, dir) {
+		return
 	}
+	if runtime.GOOS == "darwin" && os.Getenv("CI") != "" {
+		t.Fatalf("the file system under %s is case-sensitive, so this tests nothing", dir)
+	}
+	t.Skipf("the file system under %s is case-sensitive", dir)
 }
 
 func commitAll(t *testing.T, dir, msg string) {

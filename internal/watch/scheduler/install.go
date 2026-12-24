@@ -65,14 +65,18 @@ type Installer struct {
 	Wait time.Duration
 }
 
-// ProofFailedError is a proof pass that recorded a failure. Install has
-// rolled back.
+// ProofFailedError is a proof whose outcome ReadStatus gave as failed: a
+// watch pass's record, or the login item's exit code from launchd. A login
+// item that fails under systemd or cron fails inside Prove, so it comes back
+// as Prove's own error. Install has rolled back either way.
 type ProofFailedError struct {
 	Status *watch.PassStatus
+	// run is what the job calls its proof.
+	run string
 }
 
 func (e *ProofFailedError) Error() string {
-	msg := "the first pass failed"
+	msg := "the " + e.run + " failed"
 	if e.Status != nil && e.Status.Error != "" {
 		msg += ": " + watch.SanitizeErrorLine(e.Status.Error)
 	}
@@ -94,14 +98,14 @@ func (in Installer) Install(ctx context.Context, spec Spec) (InstallResult, erro
 		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("loading the %s unit: %w", in.Driver.Name(), err))
 	}
 	if err := in.Driver.Prove(ctx, spec); err != nil {
-		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("starting the first pass: %w", err))
+		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("starting the %s: %w", spec.firstRun(), err))
 	}
 	res := in.waitForVerdict(clock, since)
 	if res.Verdict == VerdictFailed {
-		return res, in.rollback(ctx, spec, &ProofFailedError{Status: res.Status})
+		return res, in.rollback(ctx, spec, &ProofFailedError{Status: res.Status, run: spec.firstRun()})
 	}
 	if err := in.Driver.Arm(ctx, spec); err != nil {
-		return res, in.rollback(ctx, spec, fmt.Errorf("arming the %s schedule: %w", in.Driver.Name(), err))
+		return res, in.rollback(ctx, spec, fmt.Errorf("arming the %s %s: %w", in.Driver.Name(), spec.noun(), err))
 	}
 	return res, nil
 }
@@ -139,7 +143,7 @@ func (in Installer) rollback(ctx context.Context, spec Spec, cause error) error 
 	if err := in.Driver.Unload(ctx, spec); err != nil {
 		errs = append(errs, fmt.Errorf("removing the unit: %w", err))
 	}
-	if err := RemoveRecordFiles(spec.Home, spec.Key); err != nil {
+	if err := spec.removeRecordFiles(); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) == 0 {

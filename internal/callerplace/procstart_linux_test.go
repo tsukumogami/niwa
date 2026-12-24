@@ -3,6 +3,8 @@
 package callerplace
 
 import (
+	"errors"
+	"os"
 	"strconv"
 	"testing"
 )
@@ -31,5 +33,19 @@ func TestProcStartMatchesLinux(t *testing.T) {
 		if got := procStartMatches(tc.text, start); got != tc.want {
 			t.Errorf("procStartMatches(%q) = %v, want %v", tc.text, got, tc.want)
 		}
+	}
+}
+
+// With no process table to read, a start is neither the same nor another, and
+// a live process isn't gone.
+func TestNoProcessTable(t *testing.T) {
+	was := procRoot
+	procRoot = t.TempDir()
+	t.Cleanup(func() { procRoot = was })
+	if got := CompareProcStart("Wed Dec 16 16:11:11 2026", 123456); got != StartUnknown {
+		t.Errorf("CompareProcStart with no boot time = %v, want StartUnknown", got)
+	}
+	if _, err := ReadProc(os.Getpid()); err == nil || errors.Is(err, ErrNoProcess) {
+		t.Errorf("ReadProc with no process table = %v", err)
 	}
 }

@@ -475,35 +475,43 @@ func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, []w
 // dropped is the PATH entries capture dropped: a binary found only in one of
 // them is refused with that entry and the reason it was dropped.
 func resolveScheduleBinaries(pathValue string, dropped []watch.DroppedEntry) ([]watch.ScheduleBinary, error) {
-	uid := scheduleUID()
 	var out []watch.ScheduleBinary
 	for _, name := range scheduledBinaries {
-		path := lookPathIn(name, pathValue)
-		if path == "" {
-			for _, d := range dropped {
-				if lookPathIn(name, d.Entry) != "" {
-					return nil, fmt.Errorf("%s isn't on PATH after dropping %s, which held it: that entry %s",
-						name, watch.ShowPath(d.Entry), watch.SanitizeErrorLine(d.Reason))
-				}
-			}
-			return nil, fmt.Errorf("%s isn't on PATH (after dropping the entries that failed their check)", name)
-		}
-		real, err := filepath.EvalSymlinks(path)
+		b, err := resolveBinary(name, pathValue, dropped)
 		if err != nil {
-			return nil, fmt.Errorf("%s at %s can't be resolved: %v", name, watch.ShowPath(path), withoutPath(err))
-		}
-		info, err := os.Stat(real)
-		if err != nil {
-			return nil, fmt.Errorf("%s at %s can't be inspected: %v", name, watch.ShowPath(real), withoutPath(err))
-		}
-		owner, _ := statOwner(info)
-		b := watch.ScheduleBinary{Name: name, Path: path, RealPath: real, UID: owner, Mode: info.Mode().Perm()}
-		if err := watch.CheckBinary(b, path, uid); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
 	}
 	return out, nil
+}
+
+// resolveBinary is resolveScheduleBinaries for one name.
+func resolveBinary(name, pathValue string, dropped []watch.DroppedEntry) (watch.ScheduleBinary, error) {
+	path := lookPathIn(name, pathValue)
+	if path == "" {
+		for _, d := range dropped {
+			if lookPathIn(name, d.Entry) != "" {
+				return watch.ScheduleBinary{}, fmt.Errorf("%s isn't on PATH after dropping %s, which held it: that entry %s",
+					name, watch.ShowPath(d.Entry), watch.SanitizeErrorLine(d.Reason))
+			}
+		}
+		return watch.ScheduleBinary{}, fmt.Errorf("%s isn't on PATH (after dropping the entries that failed their check)", name)
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return watch.ScheduleBinary{}, fmt.Errorf("%s at %s can't be resolved: %v", name, watch.ShowPath(path), withoutPath(err))
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return watch.ScheduleBinary{}, fmt.Errorf("%s at %s can't be inspected: %v", name, watch.ShowPath(real), withoutPath(err))
+	}
+	owner, _ := statOwner(info)
+	b := watch.ScheduleBinary{Name: name, Path: path, RealPath: real, UID: owner, Mode: info.Mode().Perm()}
+	if err := watch.CheckBinary(b, path, scheduleUID()); err != nil {
+		return watch.ScheduleBinary{}, err
+	}
+	return b, nil
 }
 
 // withoutPath is a file error without the path it repeats raw, for a message
