@@ -11,16 +11,16 @@ name: Library checks
 # Both compare with the newest release tag among the commit's ancestors, so
 # each checkout takes the full history and every tag. A shallow clone, or one
 # with no release tag, fails with "did not run: release-unfetchable". A clone
-# that lacks only the newest tag isn't noticed, and compares with an older
-# release. GitHub sets CI, which makes any "did not run" a failure unless
-# compat/did-not-run.txt declares it.
+# that lacks only the newest tag isn't noticed: it compares with an older
+# release, or finds none to compare with. GitHub sets CI, which makes any
+# "did not run" a failure unless compat/did-not-run.txt declares it.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-  # For a commit that has no result yet.
+  # For a branch whose newest commit has no result: a dispatch runs on the tip.
   workflow_dispatch:
 
 permissions:
