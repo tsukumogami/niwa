@@ -91,7 +91,9 @@ make takes back everything it made, and a retry leaves the repository recorded
 not cloned, so the same command can run again. Under `--json` the last line is
 then the `failed` refusal, and a repository whose clone was cut short has a
 `repo-started` line and no `repo-finished`. A signal that comes once a retry has
-started to record its clone changes nothing: the retry prints its result. One that
+started to record its clone changes nothing: the retry prints its result. In the
+moment between the end of the work and the result, a signal ends niwa at once: the
+workspace or the clone is complete and stays, and no result is printed. One that
 comes while a run is cleaning up after another failure lets it finish, and niwa
 then ends by the signal or exits 1. niwa ends at once, with nothing more cleaned
 up or printed, on a second signal, on a SIGKILL, or when the run hasn't stopped

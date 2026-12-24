@@ -199,7 +199,9 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 		// its lock files on TERM, and not every repository it works on is
 		// thrown away afterwards (the managed marketplace copies outlive the
 		// instance). KILL follows for anything in the group that ignored it;
-		// by then the group is normally gone, and the KILL finds no one.
+		// by then the group is normally gone, and the KILL finds no one. It
+		// needs niwa to be still running: a helper that ignores TERM outlives a
+		// niwa that ends before gitKillDelay is over.
 		pgid := cmd.Process.Pid
 		err := syscall.Kill(-pgid, syscall.SIGTERM)
 		if errors.Is(err, syscall.ESRCH) {
