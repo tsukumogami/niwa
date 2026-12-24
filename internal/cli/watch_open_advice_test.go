@@ -1,0 +1,217 @@
+package cli
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/watch"
+)
+
+// openReviewForReal opens f's review through the real settings check.
+func openReviewForReal(t *testing.T, f *watchContinueFixture) (attached []string, err error) {
+	t.Helper()
+	o := newWatchOpenFixture(t)
+	watchOpenContainedFunc = checkOpenContained
+	o.root, o.rec = f.root, f.loadRecord(t)
+	_, err = o.open(t, &fakeWatchOpenClient{
+		requested:           []github.PRRef{{Owner: o.rec.Owner, Repo: o.rec.Repo, Number: o.rec.Number}},
+		fakeFreshnessClient: fakeFreshnessClient{headByNum: map[int]github.PullHead{o.rec.Number: {SHA: o.rec.DispatchedSHA}}},
+	})
+	return o.attached, err
+}
+
+// assertInOrder checks that err holds every part, each after the one before.
+func assertInOrder(t *testing.T, err error, parts ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("open went on, want a refusal")
+	}
+	rest := err.Error()
+	for _, p := range parts {
+		i := strings.Index(rest, p)
+		if i < 0 {
+			t.Fatalf("%q is missing or out of order in: %v", p, err)
+		}
+		rest = rest[i+len(p):]
+	}
+}
+
+// Open sends a review whose niwa is gone to retask first, and retask does
+// repair it, also when that niwa wrote other settings than this one: another
+// mode, another guard command, one hook fewer, another sandbox block.
+func TestWatchOpen_RecordedNiwaGoneRetaskRepairs(t *testing.T) {
+	for name, sandbox := range map[string]bool{"off": false, "sandboxed": true} {
+		t.Run(name, func(t *testing.T) {
+			old := installedNiwa(t)
+			t.Cleanup(watch.SetGuardBinPath(old))
+			f := newFollowupFixture(t, sandbox, nil)
+			editReviewSettings(t, f.inst, func(s map[string]any) {
+				s["permissions"].(map[string]any)["defaultMode"] = "default"
+				if sandbox {
+					s["sandbox"].(map[string]any)["filesystem"] = map[string]any{}
+				}
+				hooks := s["hooks"].(map[string]any)
+				pre := hooks["PreToolUse"].([]any)
+				h := pre[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+				cmd := h["command"].(string)
+				h["command"] = strings.Replace(cmd, "; ec=", " --older-flag; ec=", 1)
+				if h["command"] == cmd {
+					t.Fatal("the guard command wasn't changed")
+				}
+				hooks["PreToolUse"] = pre[:len(pre)-1]
+			})
+			rec := f.loadRecord(t)
+			var err error
+			if rec.SettingsDigest, err = watch.ReviewSettingsDigest(f.inst); err != nil {
+				t.Fatal(err)
+			}
+			if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(old); err != nil {
+				t.Fatal(err)
+			}
+			watch.SetGuardBinPath("/new/niwa")
+
+			attached, err := openReviewForReal(t, f)
+			assertInOrder(t, err, "is gone or can't be run", `First, try niwa retask `+rec.Handle+` "<text>"`,
+				"sends it the text as its next turn", "If retask refuses: Read its draft in", dismissReviewHint(rec))
+			if len(attached) != 0 {
+				t.Errorf("attached %v, want nothing", attached)
+			}
+			if _, _, err := f.followup(t, false, false); err != nil {
+				t.Fatalf("retask refused: %v", err)
+			}
+			data, err := os.ReadFile(filepath.Join(f.inst, ".claude", "settings.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), old) || strings.Contains(string(data), "older-flag") {
+				t.Error("a hook of the earlier niwa is left")
+			}
+			if attached, err := openReviewForReal(t, f); err != nil || len(attached) != 1 {
+				t.Errorf("open after retask: attached %v, err %v", attached, err)
+			}
+		})
+	}
+}
+
+// A .claude/settings.local.json added after staging is looked at and taken
+// out, and open then goes on. Discard would keep the review for it.
+func TestWatchOpen_AddedLocalSettings(t *testing.T) {
+	f := newFollowupFixture(t, false, nil)
+	path := filepath.Join(f.inst, ".claude", "settings.local.json")
+	writeTestFile(t, path, `{"disableAllHooks":true}`)
+	_, err := openReviewForReal(t, f)
+	assertInOrder(t, err, "settings.local.json", "added or replaced since the session was staged",
+		"Look at the file first", "moved out of the instance or deleted", "run niwa watch open")
+	if strings.Contains(err.Error(), "niwa watch discard") {
+		t.Errorf("the refusal names discard, which keeps the review: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if attached, err := openReviewForReal(t, f); err != nil || len(attached) != 1 {
+		t.Errorf("open without the file: attached %v, err %v", attached, err)
+	}
+}
+
+// One that was there at staging and only edited is no added file, so discard
+// is the way on.
+func TestWatchOpen_LocalSettingsFromStaging(t *testing.T) {
+	f := newFollowupFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
+		s.BeforeApply = func(t *testing.T, inst string) {
+			writeTestFile(t, filepath.Join(inst, ".claude", "settings.local.json"), `{}`)
+		}
+	})
+	path := filepath.Join(f.inst, ".claude", "settings.local.json")
+	const bad = `{"disableAllHooks":true}`
+	writeTestFile(t, path, bad)
+	writeTestFile(t, filepath.Join(f.inst, ".claude", "notes.md"), "another file was added")
+	_, err := openReviewForReal(t, f)
+	assertInOrder(t, err, "settings.local.json", dismissReviewHint(f.loadRecord(t)))
+	if strings.Contains(err.Error(), "added or replaced") {
+		t.Errorf("the refusal calls the file added: %v", err)
+	}
+
+	// Turned into a link, it's what discard keeps the review for.
+	target := filepath.Join(t.TempDir(), "local.json")
+	writeTestFile(t, target, bad)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	_, err = openReviewForReal(t, f)
+	assertInOrder(t, err, "added or replaced since", "Look at the file first")
+}
+
+// Settings that aren't this niwa's name the watch_sandbox change first, and
+// discard only for when neither changing it back nor retask is the way on.
+func TestWatchOpen_OtherSettingsAdvice(t *testing.T) {
+	f := newFollowupFixture(t, false, nil)
+	f.plan.sandbox = true
+	_, err := openReviewForReal(t, f)
+	assertInOrder(t, err, "aren't the ones", "If watch_sandbox was changed after it was staged, change it back to open it.",
+		"Otherwise, try niwa retask", "If retask refuses: ", "niwa watch discard")
+}
+
+// A file that can't be read is tried again before anything about discarding.
+func TestWatchOpen_UnreadableIsTriedAgain(t *testing.T) {
+	want := func(t *testing.T, err error, what string) {
+		t.Helper()
+		assertInOrder(t, err, what+" can't be read", "Run niwa watch open "+watchContinueHandle+" again first",
+			"If it still can't be read: ", "niwa watch discard")
+	}
+	t.Run("saved options", func(t *testing.T) {
+		f := newFollowupFixture(t, false, nil)
+		prev := readSavedOptionsFunc
+		t.Cleanup(func() { readSavedOptionsFunc = prev })
+		readSavedOptionsFunc = func(string, string) ([]string, error) { return nil, errors.New("torn") }
+		_, err := openReviewForReal(t, f)
+		want(t, err, "the options saved with its session")
+	})
+	t.Run("settings.json", func(t *testing.T) {
+		f := newFollowupFixture(t, false, nil)
+		writeTestFile(t, filepath.Join(f.inst, ".claude", "settings.json"), `{`)
+		_, err := openReviewForReal(t, f)
+		want(t, err, "its .claude/settings.json")
+	})
+}
+
+// Retask and watch_sandbox are for reviews, so a document session's refusals
+// never name them.
+func TestWatchOpen_DocumentRefusalsNeverNameRetask(t *testing.T) {
+	refused := func(t *testing.T, f *watchDecideFixture, cause string) {
+		t.Helper()
+		_, attached, err := f.openDocument(t)
+		assertInOrder(t, err, cause, "niwa watch discard --source documents")
+		if len(attached) != 0 {
+			t.Errorf("attached %v, want nothing", attached)
+		}
+		if strings.Contains(err.Error(), "retask") || strings.Contains(err.Error(), "watch_sandbox") {
+			t.Errorf("the refusal names what is only for a review: %v", err)
+		}
+	}
+	t.Run("other settings", func(t *testing.T) {
+		f := setupDecide(t)
+		editReviewSettings(t, f.inst, func(s map[string]any) { s["disableAllHooks"] = true })
+		refused(t, f, "aren't the ones")
+	})
+	t.Run("recorded niwa gone", func(t *testing.T) {
+		old := installedNiwa(t)
+		t.Cleanup(watch.SetGuardBinPath(old))
+		f := setupDecide(t)
+		f.rec.GuardPath = old
+		if err := os.Remove(old); err != nil {
+			t.Fatal(err)
+		}
+		watch.SetGuardBinPath("/new/niwa")
+		refused(t, f, "is gone or can't be run")
+	})
+}
