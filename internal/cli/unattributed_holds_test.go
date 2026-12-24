@@ -425,56 +425,67 @@ func TestAPassSettlesALongTranscriptOnlyForAStoppedSession(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newModeFixture(t, "auto")
 			setConfigDir(t, false)
+			sessionsJob(t, f.jobs, modeTestSession, fmt.Sprintf(`{"sessionId":%q,"state":%q}`, modeTestSession, tc.row.State))
 			f.writeTranscript(t, fillerAt(int(activity.MaxRead)+1000, now.Add(-2*time.Hour))+tc.tail)
-			home := userHomeDir()
-			m := observe.Marker{SessionID: modeTestSession, DispatchID: modeTestDispatch, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode"), DispatchedAt: now.Add(-3 * time.Hour)}
-			if err := os.MkdirAll(hostdir.ObserverWatchedDir(home), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
-				t.Fatal(err)
-			}
-			daemon := filepath.Join(t.TempDir(), "daemon.log")
-			line := func(at time.Time, rest string) string {
-				return "[" + at.Format("2006-01-02T15:04:05.000Z") + "] [bg] bg " + rest + "\n"
-			}
-			if err := os.WriteFile(daemon, []byte(line(now.Add(-3*time.Hour), "claimed-spare "+job+" (shell)")+line(limit, "settled "+job+" (crashed): exit 1")), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
-			// The observer's own configuration, its two fact readers among it;
-			// the stand-ins are for the listing, the process tree and the
-			// records this fixture has none of.
-			cfg := observerConfig(home, "", io.Discard)
-			cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{tc.row}}}
-			cfg.Now = func() time.Time { return now }
-			cfg.DaemonLog = daemon
-			cfg.Trees = func(context.Context, []observe.TreeQuery) map[string]observe.TreeReading {
-				return map[string]observe.TreeReading{modeTestSession: {Tree: observe.TreeQuiet, Process: observe.ProcessGone}}
-			}
-			cfg.StopFacts = func(observe.Marker, time.Time) observe.StopFacts {
-				return observe.StopFacts{StopNote: observe.NoteFact{Kind: observe.NoteNone}, Over: observe.OverNo, WakeRecord: observe.WakeFact{Known: true}}
-			}
-			cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
-			cfg.FillIn = nil
-			cfg.Unstick = nil
-			if err := observe.NewWatcher(cfg, "v").Pass(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-
-			entries, err := observe.ReadLog(home, observe.LogFilter{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []observe.DecisionLine
-			for _, e := range entries {
-				got = append(got, e.Decisions...)
-			}
+			got := passDecisions(t, f, now, tc.row)
 			if len(got) != 1 || got[0].Cause != tc.cause || got[0].Decision != observe.DecisionCantTell || got[0].Reason != tc.why {
 				t.Fatalf("decision lines = %+v; want one, cause %q, cant-tell, %s", got, tc.cause, tc.why)
 			}
 		})
 	}
+}
+
+// passDecisions runs one pass of the observer's own configuration over f's
+// session, watched under modeTestSession, with row the listing's only row and
+// a daemon log that settled the row's job an hour before now. It returns the
+// decision lines the pass wrote.
+func passDecisions(t *testing.T, f *modeFixture, now time.Time, row runner.Row) []observe.DecisionLine {
+	t.Helper()
+	home := userHomeDir()
+	m := observe.Marker{SessionID: modeTestSession, DispatchID: modeTestDispatch, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode"), DispatchedAt: now.Add(-3 * time.Hour)}
+	if err := os.MkdirAll(hostdir.ObserverWatchedDir(home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
+		t.Fatal(err)
+	}
+	daemon := filepath.Join(t.TempDir(), "daemon.log")
+	line := func(at time.Time, rest string) string {
+		return "[" + at.Format("2006-01-02T15:04:05.000Z") + "] [bg] bg " + rest + "\n"
+	}
+	if err := os.WriteFile(daemon, []byte(line(now.Add(-3*time.Hour), "claimed-spare "+row.ID+" (shell)")+line(now.Add(-time.Hour), "settled "+row.ID+" (crashed): exit 1")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The observer's own configuration, its two fact readers among it;
+	// the stand-ins are for the listing, the process tree and the
+	// records this fixture has none of.
+	cfg := observerConfig(home, "", io.Discard)
+	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{row}}}
+	cfg.Now = func() time.Time { return now }
+	cfg.DaemonLog = daemon
+	cfg.Trees = func(context.Context, []observe.TreeQuery) map[string]observe.TreeReading {
+		return map[string]observe.TreeReading{modeTestSession: {Tree: observe.TreeQuiet, Process: observe.ProcessGone}}
+	}
+	cfg.StopFacts = func(observe.Marker, time.Time) observe.StopFacts {
+		return observe.StopFacts{StopNote: observe.NoteFact{Kind: observe.NoteNone}, Over: observe.OverNo, WakeRecord: observe.WakeFact{Known: true}}
+	}
+	cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
+	cfg.FillIn = nil
+	cfg.Unstick = nil
+	if err := observe.NewWatcher(cfg, "v").Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := observe.ReadLog(home, observe.LogFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []observe.DecisionLine
+	for _, e := range entries {
+		got = append(got, e.Decisions...)
+	}
+	return got
 }
 
 func first(person, _ activity.Activity) activity.Activity        { return person }
