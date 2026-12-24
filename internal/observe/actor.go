@@ -344,7 +344,18 @@ func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now ti
 	return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: DecisionCantTell, Reason: WhyOutcomeLost, Attempts: st.Attempts}}
 }
 
-// finishPending decides about the wake m's session is owed. It is stale, and
+// stopStanding is Config.StopStanding's answer for m's session, "" without one.
+func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
+	if w.cfg.StopStanding == nil {
+		return ""
+	}
+	return w.cfg.StopStanding(m, now)
+}
+
+// finishPending decides about the wake m's session is owed. A niwa stop that
+// stands, or that niwa can't rule out, drops it first, whether or not acting
+// is on: leave naming stopped-on-purpose, or cant-tell naming what couldn't be
+// read, and the session stays down. Else it is stale, and
 // dropped with a cant-tell line naming wake-stale, when its turn id is
 // unknown, it is PendingWakeMaxAge old, or the session is no longer stopped
 // or its instance is gone; the session is left as it is for a person. Else
@@ -359,6 +370,11 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 		dialog = ClassPermissionPrompt
 	}
 	line := DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: dialog, Attempts: st.Attempts}
+	if why := w.stopStanding(m, now); why != "" {
+		st.PendingWake = nil
+		line.Decision, line.Reason = refusalDecision(why), why
+		return []DecisionLine{line}, false
+	}
 	if pw.TurnID == "" || now.Sub(pw.StoppedAt) >= PendingWakeMaxAge ||
 		class.State() != StateStopped || class == ClassFinished || class == ClassGone {
 		st.PendingWake = nil
@@ -420,7 +436,9 @@ func (w *Watcher) settleActs(now time.Time) (lines []any, ledgerMissing bool) {
 // and owes nothing more. A session the act stopped without sending a wake is
 // owed one: a pending wake with the stop's time and turn id, or, when retask
 // stopped before it noted them, the act's start and the transcript's last
-// turn id. A wake-stale refusal drops the pending wake. Once the session was
+// turn id. A wake-stale refusal drops the pending wake, and so does one for a
+// niwa stop that stands, which leaves none owed even when the act stopped the
+// session first. Once the session was
 // stopped, the dialog and its first-seen time are dropped. A state that
 // can't be read settles nothing: ok is false, and the outcome waits for a
 // pass that can read it, since writing no state would leave in_flight set
@@ -471,7 +489,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 	case delivered || res.Sent:
 		st.Wakes = append(st.Wakes, o.at)
 		st.PendingWake = nil
-	case line.Reason == WhyWakeStale:
+	case line.Reason == WhyWakeStale || stopStands(line.Reason):
 		st.PendingWake = nil
 	case res.Stopped && !o.req.Finish:
 		pw := &PendingWake{StoppedAt: res.StoppedAt, TurnID: res.TurnID, Class: o.req.Class}

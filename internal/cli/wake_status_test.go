@@ -43,7 +43,8 @@ func TestWakeStatusSaysWhatReleasesAHold(t *testing.T) {
 	}{
 		{wakeReasonSwitchOff, nil, "; sent once niwa wake on is run"},
 		{wakeReasonQuietPeriod, &quiet, "; quiet until 2026-12-18T10:09:00Z, 15 minutes after a person's last turn in it"},
-		{wakeReasonStoppedOnPurpose, nil, "; a person stopped it with niwa stop, and their next turn in the session releases it"},
+		{wakeReasonStoppedOnPurpose, nil, "; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it"},
+		{wakeReasonReleaseUnknown, nil, "; stopped with niwa stop, and niwa can't tell whether anybody has taken it up again since; a turn a person types in the session, niwa retask or niwa resume releases it"},
 		{wakeReasonWakeLimit, nil, "; woken 10 times since a person last typed in it, and their next turn in the session releases it"},
 		{wakeReasonUnitOver, nil, "; its unit is marked over, and the removal takes the unit"},
 		{wakeReasonRunning, nil, "; still running; woken once its process ends"},

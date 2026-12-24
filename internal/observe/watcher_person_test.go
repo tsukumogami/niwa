@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -629,7 +630,7 @@ func TestPromptFirstPassFromTheStatusRecord(t *testing.T) {
 // minutes later, with facts the table would act on, a transcript that grew
 // with nothing pending or that can't be read still records the prompt with
 // the flag set, but the decision is cant-tell, transcript-undecided, and the
-// session's kept state is left as it was.
+// session's kept state is left as it was, but for when it was last seen live.
 func TestRecordDecidedPromptIsDecidedLikeTheTranscript(t *testing.T) {
 	waiting := `{"sessionId":"` + sessA + `","status":"waiting","waitingFor":"permission prompt"}`
 	for name, spoil := range map[string]func(t *testing.T, path string){
@@ -655,10 +656,7 @@ func TestRecordDecidedPromptIsDecidedLikeTheTranscript(t *testing.T) {
 			if len(lines) != 1 || lines[0]["decision"] != string(DecisionLeave) || lines[0]["reason"] != string(WhyTooSoon) {
 				t.Fatalf("first pass decisions = %v, want leave too-soon", lines)
 			}
-			before, err := os.ReadFile(filepath.Join(UnstickDir(home), sessA+".json"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			before := dialogState(t, home, sessA)
 
 			clock.mu.Lock()
 			clock.t = clock.t.Add(DialogWait)
@@ -676,9 +674,8 @@ func TestRecordDecidedPromptIsDecidedLikeTheTranscript(t *testing.T) {
 			if d := lines[1]; d["decision"] != string(DecisionCantTell) || d["reason"] != string(WhyTranscriptUndecided) || d["class"] != string(ClassPermissionPrompt) {
 				t.Fatalf("second pass decision = %v, want cant-tell transcript-undecided", d)
 			}
-			after, err := os.ReadFile(filepath.Join(UnstickDir(home), sessA+".json"))
-			if err != nil || string(after) != string(before) {
-				t.Fatalf("kept state changed: %s -> %s (%v)", before, after, err)
+			if after := dialogState(t, home, sessA); !reflect.DeepEqual(after, before) {
+				t.Fatalf("kept state changed: %+v -> %+v", before, after)
 			}
 		})
 	}

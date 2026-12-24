@@ -75,6 +75,11 @@ type sessionCandidate struct {
 	// resolveSessionTarget returns, it has been read a second time, strictly
 	// (ReadLaunchRecordChecked).
 	Launch *workspace.LaunchRecord
+
+	// transcripts holds the transcript reads the observer keeps between
+	// passes. Only observerBringBackFacts sets it; nil, as everywhere else,
+	// reads the file each time.
+	transcripts *transcriptMemory
 }
 
 // resolveSessionTarget finds the one session arg names in the workspace at

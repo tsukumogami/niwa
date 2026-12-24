@@ -2953,6 +2953,12 @@ and to `niwa sessions <target> --last-message`, which prints what it said
 last. One that another program has open is refused `open-elsewhere`; close it
 in that program, then resume again.
 
+A resume that worked, with a prompt or without, ends a `niwa stop` of the
+worker, so niwa may wake it by itself again (see [What a niwa stop
+holds](session-watcher.md#what-a-niwa-stop-holds)). A refused resume, or one
+whose launch failed, leaves the stop standing. When the worker is running but
+the stop's note can't be removed, resume says so and exits non-zero.
+
 When the instance was destroyed, resume restores it under its original name
 and path, through the same provisioning `niwa dispatch` uses, so a workspace
 with `[claude] trust_instances` on gets the trust entry back. Each repository
@@ -3245,9 +3251,9 @@ holding a question it asked in its last turn: Claude Code keeps such a
 question in the job state (`needsAsk`), and the prompt goes to the worker as
 its answer. Retask then prints an `open ask:` line, and `--json` reports
 `open_ask: true`, without the question's text. A worker that reads busy with
-no live process is woken the same way when retask itself stopped it earlier
-(it left a stop note), with or without `--interrupt`; without a stop note it is
-still refused. Under the instance's lock, it:
+no live process is woken the same way when it has a stop note, left by an
+earlier retask's own stop or by `niwa stop`, with or without `--interrupt`;
+without a stop note it is still refused. Under the instance's lock, it:
 
 1. checks the Claude Code build with `claude --version` (2.1.314 or later);
 2. reads the worker's row in `claude agents --json --all`, its job state and
@@ -3532,17 +3538,22 @@ What retask can't read costs names, not the wake:
   `hold-unreadable`: waking a worker that asked not to be woken can't be
   undone.
 
-The stop note is label evidence only, and retask never refuses on it.
+To `niwa retask` the stop note is label evidence only, and it never refuses on
+it. The callers that wake a session by themselves do refuse on one `niwa stop`
+wrote ([what a niwa stop holds](session-watcher.md#what-a-niwa-stop-holds)).
 `niwa stop` and retask write it, under the instance's lock and before
 `claude stop`, as `.niwa-launch/stop-notes/<session id>.json` under the
-workspace root (mode 0600, in directories of mode 0700). It names the tool
-calls the transcript left unanswered at that moment and what the worker was
-doing (`busy`, `idle`, `awaiting-input` or `attached`). Retask's note names
-only the calls its first read saw. A note counts only for its own session and
+workspace root (mode 0600, in directories of mode 0700). `niwa stop` writes it
+again once the process has gone. It names the tool calls the transcript left
+unanswered at that moment and what the worker was doing (`busy`, `idle`,
+`awaiting-input` or `attached`, or `stopped`, with no call named, for a
+session `niwa stop` found already down or recorded stopped). Retask's note
+names only the calls its first read saw. A note counts only for its own session and
 only for the calls it names, so a stale one names calls that are no longer
 pending and changes nothing. A note retask can't write refuses the stop with
-`state-unknown`. A confirmed wake removes it, a failed wake leaves it for the
-next retask, and reaping or destroying the session removes it.
+`state-unknown`. A confirmed wake removes it, and so does a `niwa resume` once
+the session is running. A failed wake leaves it for the next retask, and
+reaping or destroying the session removes it.
 
 Before you retask a worker a person is about to answer, attach first:
 `claude attach <short id>`. Retask cancels the prompt, and it can't tell that

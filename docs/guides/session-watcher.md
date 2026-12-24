@@ -708,13 +708,17 @@ host](#acting-on-an-armed-host)). For a dispatched worker a pass classes as
 `turn ended waiting on someone, idle`, the pass also checks whether the
 session it sent a question up to is gone, and writes a line only when that
 result changes (see [Idle workers whose parent is
-gone](#idle-workers-whose-parent-is-gone)). A decision line holds:
+gone](#idle-workers-whose-parent-is-gone)). For a session that stopped, or
+that stands idle on an error, the pass works out what stopped it and whether
+it would be brought back, and writes a line only when that changes (see
+[Stopped and stalled sessions](#stopped-and-stalled-sessions)). A decision
+line holds:
 
 - `session`: the session's id. A `disarmed` line about the host has none;
   one about an act that acting being turned off refused has the session's.
-- `class`: the dialog it stands on, or `turn ended waiting on someone,
-  idle` for an idle worker's line; absent on a `disarmed` line about the
-  host.
+- `class`: the dialog it stands on, `turn ended waiting on someone, idle`
+  for an idle worker's line, or the class the pass recorded for a stopped or
+  stalled session; absent on a `disarmed` line about the host.
 - `decision` and `reason`: what the pass decided and why, from the tables
   below.
 - `would`: on a `prompt-owned` or `prompt-owner-unreadable` line only,
@@ -743,6 +747,17 @@ gone](#idle-workers-whose-parent-is-gone)). A decision line holds:
   workspace's `question-owner` command named, `owners` the sessions it said
   own them, and `ancestor` the session above the parent that kept the worker
   waiting. Every other line carries none of them.
+- `cause`, `settle`, `resets` and `limit_type`: on a stopped or stalled
+  session's line only. `cause` is what stopped it, from the table under
+  [Stopped and stalled sessions](#stopped-and-stalled-sessions). `settle` is
+  on a `stop-not-ruled-out` line: the runner's word for how the job ended, as
+  its daemon log gives it (`killed`, `done`, `crashed`, `retired`, `retiring`,
+  `running`, `unknown-settle`), `none` when the log says nothing of the job,
+  or `unreadable`. It can name an earlier end that niwa couldn't rule out
+  rather than the last one: `killed` for a job that was killed and then
+  crashed. `resets` is a usage limit's reset time, and `limit_type`
+  which limit it was: `five_hour`, `seven_day`, or `other` for a type niwa
+  doesn't know or an error that names none.
 
 `niwa observe log` prints decision lines after their pass's readings.
 `niwa observe summary` and the record's compaction read session lines only,
@@ -756,11 +771,11 @@ The decision words:
 | `leave` | the session is left as it is for the reason the line names |
 | `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass |
 | `act` | the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered` |
-| `would-act` | the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, which nothing sends yet |
+| `would-act` | the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, and with a cause word it would have brought a stopped or stalled session back, neither of which it does yet on any host |
 <!-- decision-table:end -->
 
-The table is checked in order and the first row that applies decides. Its
-first two rows are read before any fact: whether a PermissionRequest hook
+For a session standing on a dialog, the table is checked in order and the
+first row that applies decides. Its first two rows are read before any fact: whether a PermissionRequest hook
 among the session's plugin directories owns the dialog. The facts it reads come from the session-facts document `niwa sessions` prints,
 read as of the pass's time: the session's mode, whether it holds a wait
 record, when a person was last active in it, and when its last unattributed
@@ -768,8 +783,16 @@ turn was. An unreadable fact names the first one that couldn't be read, in
 the order mode, wait record, attempt count, person activity, unattributed
 turn, dialog age. The unattributed turn reads as unreadable when the
 document carries `unattributed_reason`, or a `last_unattributed_at` that
-doesn't parse; a document carrying neither has no unattributed turn. The
-rows after the table's last one, `nobody-there`, are written outside it, by the acting path; a
+doesn't parse; a document carrying neither has no unattributed turn. In a
+transcript longer than the 8 MiB niwa reads, with no person's turn or
+permission answer in that part, person activity is unreadable however old the
+part is, unless niwa saved the session's activity earlier and the part reaches
+back to where it did. While it is unreadable, a session on a dialog is
+`cant-tell` with `activity-unreadable` and is left alone, unless an earlier
+row applies. The rows after `nobody-there`, the last one it checks, are
+written outside it: by the acting path, for an idle worker, or for a stopped
+or stalled session, which has an order of its own ([Stopped and stalled
+sessions](#stopped-and-stalled-sessions)). A
 `cant-tell` line after an act that didn't deliver its wake carries retask's
 own state word instead of a word listed here.
 
@@ -780,12 +803,12 @@ own state word instead of a word listed here.
 | `prompt-owner-unreadable` | `cant-tell` | the session stands on a permission prompt or question dialog, and its launch record or a plugin directory it was dispatched with couldn't be read, so whether a PermissionRequest hook owns the dialog is unknown; the line carries `would: leave-alone`, and the session is left as it is |
 | `mode-unreadable` | `cant-tell` | the session's mode couldn't be read, and no workspace `mode` command with `final_say` answered for it |
 | `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read; on an act's line, retask's hold check found the hold record unreadable, or, with a `needs` read configured, couldn't read the needs or the open calls it checks a held session's dialog against (retask's state word `hold-unreadable`) |
-| `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is |
+| `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes, and what a stop's line needs) or the host's act history couldn't be read; the file is left as it is |
 | `activity-unreadable` | `cant-tell` | when a person was last active in the session couldn't be read |
 | `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's |
 | `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
 | `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command that has `final_say`, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them and `mode_source: workspace`) |
-| `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case |
+| `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case. On a stopped or stalled session's line it is any wait record the session holds |
 | `needs-unreadable` | `cant-tell` | the workspace configures a `needs` read and it couldn't be used: the command failed, ran past its time limit, or printed a document niwa can't read (an unknown `v`, an error object, a document for another session, a tag that isn't `[need <identity>]` for its own entry), or the dialog's pending calls couldn't be read; the line carries `case: unreadable`, and a failed read never reads as no needs |
 | `blocking-need` | `leave` | the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking` |
 | `attempts-used` | `leave` | the session's attempt count has reached 3 |
@@ -797,6 +820,9 @@ own state word instead of a word listed here.
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
+| `stopped-on-purpose` | `leave` | somebody stopped the session with `niwa stop`, and nobody has taken it up again since with a turn typed in it, an answer to a permission prompt, `niwa retask` or `niwa resume`; it is neither stopped nor woken, and a wake it was owed is dropped |
+| `release-unknown` | `cant-tell` | somebody stopped the session with `niwa stop`, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger couldn't be read or doesn't reach back to the stop; it is neither stopped nor woken, and a wake it was owed is dropped |
+| `stop-note-unreadable` | `cant-tell` | the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
 | `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and decides again on the next pass, since authority can change in place |
 | `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
@@ -821,6 +847,34 @@ own state word instead of a word listed here.
 | `ancestor-cant-tell` | `cant-tell` | the workspace's `question-owner` command answered `orphaned`, but a session above the parent couldn't be read or isn't a Claude session, or the walk up niwa's lineage couldn't finish (`walk`); the line names it |
 | `orphaned` | `would-act` | an idle worker's parent has had no job entry for 10 minutes, the workspace's `question-owner` command answered `orphaned`, and no session above the parent is left; the line names the parent, the message (`orphan-return`) and the questions. Nothing is sent: the observer records what it would tell the worker |
 | `state-unreadable` | `cant-tell` | an idle worker's kept state couldn't be read; written once per observer run, and the file is left as it is |
+| `over-unreadable` | `cant-tell` | whether a stopped or stalled session's unit is marked over couldn't be read: its mark, the ledger beside it, its `.niwa` directory or the instance's creation time couldn't be |
+| `over` | `leave` | a stopped or stalled session's unit is marked over, so its work is done and the removal pass takes it from there |
+| `retask-stopped` | `leave` | a `niwa retask` stopped the session to wake it, and no turn is known to have come since; the command has already said the wake didn't go through, and whoever ran it decides what's next |
+| `stop-not-ruled-out` | `cant-tell` | the session has no live process, and the runner's record of the stop doesn't rule out that somebody made it; the line's `settle` is the runner's word for how the job ended, or for an earlier end niwa couldn't rule out |
+| `handover` | `leave` | the stop handed the session's work to a successor; no line carries it yet |
+| `context-full` | `leave` | the session ran out of context, which a wake can't fix; no line carries it yet |
+| `stalled-on-person` | `leave` | the session ended a turn on an error while a person's answer was owed to it; no line carries it yet |
+| `waiting-on-person` | `leave` | the session stopped while a person's answer was owed to it; no line carries it yet |
+| `needs-person` | `leave` | the session's last request failed in a way only a person can fix; no line carries it yet |
+| `reset-unknown` | `cant-tell` | the session hit a usage limit, and its error line gives no reset time niwa can use: none, one no later than the error, or one more than 8 days after the error or after the pass |
+| `cause-unknown` | `cant-tell` | niwa can't tell what stopped the session, or the cause is one it doesn't record yet; also a session the listing holds more than one row for, such as a stopped one that is open in another program too, since niwa can't tell whether it runs |
+| `wake-owned` | `leave` | the wake pass has a wake of its own waiting for the session; no line carries it yet |
+| `gave-up` | `leave` | 3 tries in a row to bring the session back ended without a delivered wake; niwa makes no such try yet, so no line carries it |
+| `retry-wait` | `leave` | a try to bring the session back ended without a delivered wake less than 30 minutes ago, or found its instance locked a shorter while ago; niwa makes no such try yet, so no line carries it |
+| `before-reset` | `leave` | the session hit a usage limit, and the pass is earlier than 2 minutes after its reset time (the line's `resets`) |
+| `backing-off` | `leave` | the session's request failed on a server error, and its 5, 15 or 45 minute wait since it was first seen isn't over; no line carries it yet |
+| `no-work` | `leave` | the session stopped while idle, and nothing is queued for it; no line carries it yet |
+| `queue-unreadable` | `cant-tell` | the session stopped while idle, and whether anything is queued for it couldn't be read; no line carries it yet |
+| `holder-unreadable` | `cant-tell` | nothing above applies, and whether another program has the session open or is driving it couldn't be read; niwa has no way to read that yet, so every session that gets this far ends here |
+| `held-elsewhere` | `leave` | nothing above applies, and another program has the session open or is driving it; no line carries it yet |
+| `usage-limit` | `would-act` | a session stopped or stalled on a usage limit whose reset time has passed would be brought back; no line carries it as a reason yet |
+| `request-failed` | `would-act` | a session stopped or stalled on a server error would be brought back; no line carries it yet |
+| `host-restarted` | `would-act` | a session that was working when its host restarted would be brought back; no line carries it yet |
+| `idle-retired` | `would-act` | a session that stopped while idle and has work queued for it would be brought back; no line carries it yet |
+| `process-died` | `would-act` | a session whose process died would be brought back; no line carries it yet |
+| `work-in-flight` | `leave` | a live stalled session still has work of its own running, which a stop would end; no line carries it yet |
+| `in-flight-unreadable` | `cant-tell` | whether a live stalled session still has work of its own running couldn't be read; no line carries it yet |
+| `cause-changed` | `leave` | right before a session was to be brought back, its cause was no longer the one decided on; no line carries it yet |
 <!-- decision-reason-table:end -->
 
 The observer keeps what it has to remember across its own restarts under
@@ -840,6 +894,120 @@ whatever the attempt count resets to. `host.json` beside them (schema
 in the last hour. A file that can't be read gives `cant-tell` with
 `attempts-unreadable` and is left exactly as it is. A session's file goes
 when the session is recorded finished or gone.
+
+The same file keeps, under `bring_back`, what a stopped or stalled session's
+line needs: the stop's cause and the time of the first pass that saw it, the
+last decision written about it, and `last_live`, what the session was doing
+when a pass last saw its process. A pass that finds no dialog leaves these
+alone, and a restart of the observer does too.
+
+## Stopped and stalled sessions
+
+A dispatched session that stopped without finishing, or that stands idle on an
+error, gets a decision line too: what stopped it, and whether it would be
+brought back. The observer only records this. It brings no stopped session
+back on any host, armed or not, so the line never says `act`.
+
+The line is written when the decision, its reason or the reset time changes.
+Passes that find the same as before write nothing, across a restart of the
+observer too. A new cause or settle word alone writes no line either, so the
+last line can name an older one. A session that finished, or that the runner no
+longer lists, gets none.
+
+The cause is the first of these that applies. Everything that could be
+somebody's own stop comes before anything that is brought back, so a usage
+limit at the end of a transcript never hides a stop:
+
+1. A `niwa stop` stands, or niwa can't tell whether it was released
+   (`stopped-on-purpose`).
+2. The stop note can't be read (`cause-unknown`).
+3. The session is listed more than once (`cause-unknown`).
+4. A niwa retask stopped it (`retask-stopped`).
+5. It has no process, and a stop by somebody can't be ruled out
+   (`cause-unknown`).
+6. The observer couldn't tell the session's class (`cause-unknown`).
+7. Its last turn is the usage-limit error (`usage-limit`, or `reset-unknown`
+   with no reset time niwa can use).
+8. Anything else (`cause-unknown`).
+
+This table says what each cause word means. Its rows aren't in the order
+they're checked: `cause-unknown` is last here and covers five of the checks
+above.
+
+<!-- cause-table:begin -->
+| Cause | Would be brought back | Meaning |
+|-------|-----------------------|---------|
+| `stopped-on-purpose` | no | somebody stopped the session with `niwa stop`, and nobody is known to have taken it up again since |
+| `retask-stopped` | no | a niwa retask stopped the session in order to wake it, and no turn is known to have come since; the command that did it has already said the wake didn't go through |
+| `handover` | no | a handoff record says the stop handed the work to a successor; nothing writes such a record yet, so no line carries this word |
+| `context-full` | no | the session ran out of context; niwa has no way to read that yet, so no line carries this word |
+| `stalled-on-person` | no | the session ended a turn on an error while a person's answer was owed to it; not recorded yet |
+| `waiting-on-person` | no | the session was retired, died or was stopped by a host restart while a person's answer was owed to it; not recorded yet |
+| `usage-limit` | yes | the session's last turn is the runner's usage-limit error, with a reset time niwa can read; it is due 2 minutes after that time |
+| `reset-unknown` | no | the session's last turn is the runner's usage-limit error, and it gives no reset time niwa can use: none at all, one no later than the error itself, or one more than 8 days after the error or after the pass |
+| `request-failed` | yes | the session's last turn is a server error a retry can fix; not recorded yet |
+| `needs-person` | no | the session's last turn is a failed request only a person can fix; not recorded yet |
+| `host-restarted` | yes | the host restarted while the session was working; not recorded yet |
+| `idle-retired` | yes, once work is queued for it | the runner retired the session while it was idle, or the host restarted while it was; not recorded yet |
+| `process-died` | yes | the session's process died with no host restart; not recorded yet |
+| `cause-unknown` | no | niwa can't tell what stopped the session, whether it stopped at all when it is listed more than once, or can't rule out that somebody stopped it; the reason says which where it can |
+<!-- cause-table:end -->
+
+**A stop somebody may have made.** A `niwa stop` nobody has released is
+`stopped-on-purpose`, by the check [What a niwa stop
+holds](#what-a-niwa-stop-holds) describes. The runner's own stop leaves no such
+note, so the observer reads the runner's record instead. It rules out a stop
+by somebody only when the listing doesn't show the session as `stopped`, the
+part of the daemon log it reads, the last 4 MiB, holds the job's last start,
+and the log's last word is that the process crashed, that the daemon retired it
+and then settled it done, or that it started and never settled. A retirement or
+a crash counts only if the log shows no other end since that start: a kill, a
+settle niwa doesn't know, or done with no retirement before it. An earlier
+retirement or crash isn't such an end, so a job that crashed twice still rules
+out a stop. A line that retires a job already settled changes nothing. Anything else is `cant-tell`
+with `stop-not-ruled-out` until the session runs again, whatever the transcript
+ends on, and the line's settle word names the end niwa couldn't rule out.
+
+The observer reads the stop note twice, once for a retask's note and once for a
+`niwa stop` that stands. A note the first read can't read, or one that is
+written, changed or removed between the two, is `cant-tell` with
+`stop-note-unreadable` for that pass, unless the second finds a stop that
+stands.
+
+**A usage limit.** The session is due 2 minutes after the reset time its error
+line gives. The error can carry the time in two places; when they differ, the
+later one counts. A reset time counts only when it's later than the error and
+no more than 8 days after both the error and the pass's clock. Without one
+the session is `cant-tell` with `reset-unknown`. Whether a person's answer is
+owed to the session isn't read yet, so one that hit its limit with a question
+open is recorded as `usage-limit` too.
+
+**Listed twice.** A stopped session that is also open in another program shows
+as two rows with one id. niwa can't tell whether it runs, so it is `cant-tell`
+with `cause-unknown` and never due, unless a `niwa stop` stands, which still
+reads `stopped-on-purpose`.
+
+The decision is the first of these that applies:
+
+1. A fact couldn't be read: the over mark, the mode, the wait record, the kept
+   state, a person's last activity, the last unattributed turn, in that order.
+   In a transcript too long to read whole, the last two count as read, with
+   nobody there, once no turn niwa couldn't reach can be newer than 30 minutes
+   ([the rule](#long-transcripts)).
+2. The session's unit is marked over (`over`).
+3. The session isn't in auto mode (`interactive`).
+4. The cause is one that is never brought back. The line gives its reason.
+5. The session holds a wait record (`held`).
+6. A person was active in it within the last 30 minutes (`person-active`), or
+   a turn that may be a person's came within them (`unattributed-active`).
+7. It isn't due yet (`before-reset`).
+8. Another program has it open or is driving it (`held-elsewhere`), or that
+   can't be read (`holder-unreadable`). niwa has no way to read it yet, so a
+   session that gets this far is always `holder-unreadable`.
+9. Nothing keeps it down: `would-act`, with the cause as the reason.
+
+[program-results.md](program-results.md#stop-causes) lists the cause and
+reason words for programs that read the record.
 
 ## Turning acting on and off
 
@@ -1014,7 +1182,10 @@ writes the act's decision line:
   and only while the session is still stopped on that same turn with its
   job entry. A session that went on, finished, is gone, or whose wake is a
   day old has its pending wake dropped with a `cant-tell` line, reason
-  `wake-stale`, and is left for a person.
+  `wake-stale`, and is left for a person. A session somebody stopped with
+  `niwa stop` in the meantime has it dropped too, with a `leave` line, reason
+  `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
+  `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
 
 After a stop, the dialog the act was for is forgotten: a dialog the session
 stands on later waits its own ten minutes.
@@ -1616,6 +1787,64 @@ on a read that said nothing.
 As with the mode adapter, the wrapper is the workspace's own code, and niwa
 never calls koto itself.
 
+## What a niwa stop holds
+
+A session stopped with `niwa stop` stays down as far as niwa is concerned. The
+watcher (a dialog it would act on, or a wake it owes), the wake pass and a
+`niwa watch` continuation all make the same check of the stop, under the
+session's instance lock, before they stop anything and again right before they
+send a wake. `niwa authority change` makes it too: it leaves the session down,
+and its notice waits for the next wake. A restart of the watcher, a reboot or
+a new session id changes nothing.
+
+These release the stop, when they come after it:
+
+- a turn a person types in the session, or their answer to a permission
+  prompt;
+- `niwa retask`. One that is refused before it acts releases nothing. One that
+  acts and then fails still counts as a deliberate wake, so niwa may wake the
+  session later: run `niwa stop` again to keep it down;
+- `niwa resume`, with a prompt or without, once the session is running. One
+  that is refused or fails to launch releases nothing.
+
+A task notification, a scheduled self-wake, a message from another session and
+the harness's own turns don't, and neither does a turn from the watcher or
+from `niwa watch`. A wake niwa sent before the stop doesn't either, whenever
+its turn lands, and neither does the summary a compaction leaves. Anything
+niwa can't name leaves the session down as `release-unknown`: a turn with no
+label, one that could be either niwa's or a person's, a resume made outside
+niwa, and a transcript or ledger that can't be read or doesn't reach back to
+the stop. A stop note that is there and can't be read refuses with
+`stop-note-unreadable`, holds nothing, and stops and wakes nothing.
+
+niwa controls only itself. Claude Code or a person can still start the
+session, by attaching to it, resuming it or sending it a message, and niwa
+doesn't stop it again. The stop stands until one of the releases above, so
+niwa neither stops nor wakes a session that was opened again and has had no
+turn yet, and leaves it down once it ends.
+
+**When niwa stop fails.** The stop holds only when the command succeeds. While
+another niwa command is acting on the session, `niwa stop` fails at once with
+`concurrency` and has stopped nothing: run it again once that is over. It
+fails with `state-unknown` when it can't write the stop note. If the message
+says to run `niwa stop` again, the session is down or still ending, but niwa
+may still wake it; otherwise the write failed before the stop, and nothing was
+stopped. It fails with `settle-timeout` when the session's process is still
+running once the wait ends. The note it wrote before the wait stands, though a
+person's turn the session takes while it is ending can still release it: run
+`niwa stop` again. Running it on a session that is already down is how to have
+that session left down.
+
+**The stop note.** `niwa stop` writes the session's stop note with
+`by: "niwa stop"`: before the stop, again once the process has gone, so a turn
+the session took while it was ending is older than the note, and for a session
+that is already down. For a session Claude Code records as stopped whose
+process still runs, it writes the note before it waits for the process and
+again once that has gone. That's what marks a stop as somebody's. A stop note
+retask writes for its own stop names its caller instead
+(`cli`, `watch`, `observe`, `authority-change`, `wake` or `review-followup`),
+and one with no `by`, as an older niwa wrote, isn't somebody's stop either.
+
 ## Waking a session whose wait came true
 
 A dispatched worker that declared a koto wait (a time to wake at, a need to
@@ -1809,7 +2038,8 @@ keeps it. The limits are fixed, with no configuration key.
 | Reason | Holds a session when | Released by |
 |---|---|---|
 | `unit-over` | its instance carries a valid over mark ([over-command.md](over-command.md)) | nothing: the removal takes the unit |
-| `stopped-on-purpose` | a person stopped it with `niwa stop`, and no turn in it is newer than that stop | the person's next turn in the session, typed or sent with `niwa retask` |
+| `stopped-on-purpose` | somebody stopped it with `niwa stop`, and nobody has taken it up again since | a turn a person types in the session, their answer to a permission prompt, `niwa retask` or `niwa resume` |
+| `release-unknown` | somebody stopped it with `niwa stop`, and niwa can't tell whether anybody has taken it up again since | the same |
 | `wake-limit` | it has been woken 10 times since a person last typed in it | the person's next turn in the session |
 | `quiet-period` | a person typed in it within the last 15 minutes | the end of the 15 minutes |
 
@@ -1823,6 +2053,7 @@ doesn't, and neither does the summary Claude Code writes when it compacts a
 conversation. When niwa can't tell when a person last typed, the wake is
 refused `cant-tell`, nothing is held and the count is left as it stands.
 
+<a id="long-transcripts"></a>
 A long transcript has one exception. niwa reads its last 8 MiB, and a
 person's turn could sit further back. That turn is no newer than the first
 dated line niwa did read, so once that line is as old as the quiet period, the
@@ -1845,22 +2076,41 @@ says where it came from. So a wake can arrive while someone is in the session
 and has only typed commands
 ([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
 
-The session watcher doesn't use this rule: when it can't tell when a person
-last typed, it leaves the session alone.
+The session watcher uses the same rule only when it decides about a [stopped
+or stalled session](#stopped-and-stalled-sessions), with 30 minutes in place of
+the quiet period, for the last unattributed turn as well as a person's. Once no
+turn niwa couldn't reach can be newer than that, neither is a reason to leave
+the session down; until then the decision is `cant-tell`. niwa's own last
+prompt holds here too, so a long session is left alone for 30 minutes after
+niwa last woke it. That wait only delays the decision: the next pass decides
+again. A typed command such as `/model` isn't counted here either,
+so a session can be decided as one nobody is in while someone has only typed
+commands.
+
+For a session standing on a dialog the watcher doesn't use this rule, in the
+pass or in its check right before an act: when it can't tell when a person last
+typed, it leaves the session alone.
+
+For a stopped or stalled session the watcher keeps in memory when somebody
+was last active, as times and none of the text, and doesn't read that again
+while the transcript is unchanged. What it kept goes once a pass doesn't need
+it, because the session works again or has left the listing, for example. A
+read that fails isn't kept. The watcher only records its decision about such a
+session, with one exception: when it stopped a session itself to clear a dialog
+and still owes it the wake, it finishes that wake, on facts read afresh. For a
+dialog, when a person was last active and whether a `niwa stop`
+stands are read afresh each time the watcher decides. The calls still waiting
+for an answer are read again only when the transcript has changed. Right
+before niwa acts it reads all of these again.
 
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.
 
-**niwa stop and claude stop.** `niwa stop` writes the session's stop note
-with `by: "niwa stop"`, and that's what marks a stop as a person's. The
-`claude stop` command, or a session that ends on its own, leaves no note,
-and niwa can't tell either from a clean end, so the session is woken as
-usual. A stop note retask writes for its own stop names its caller instead
-(`cli`, `watch`, `observe`, `authority-change` or `wake`), and one with no
-`by`, as an older niwa wrote, isn't a person's stop either. A note that
-fails its strict read refuses the wake as `cant-tell`. A transcript that
-can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
-a turn that would release it.
+**niwa stop and claude stop.** What releases a `niwa stop`, and what one that
+fails has done, is under [What a niwa stop holds](#what-a-niwa-stop-holds).
+The hold reads the same check the watcher makes. The `claude stop` command, or
+a session that ends on its own, leaves no stop note, and niwa can't tell
+either from a clean end, so the session is woken as usual.
 
 **A live idle session with nothing in flight.** Under the current terms of
 `niwa wake on`, the pass stops a live idle session whose wait is met and
@@ -2243,7 +2493,7 @@ past:
 
 ```text
 4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after a person's last turn in it
-4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; a person stopped it with niwa stop, and their next turn in the session releases it
+4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it
 4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it; alert sent at 2026-12-18T10:06:14Z
 4b1c0000-4444-4444-8444-444444444444: held (unit-over) for wait w-9f8e7d6c5b4a since 2026-12-18T10:06:12Z; its unit is marked over, and the removal takes the unit
 4b1c0000-5555-4555-8555-555555555555: deferred (pass-full) for wait w-1a2b3c4d5e6f at 2026-12-18T10:06:13Z

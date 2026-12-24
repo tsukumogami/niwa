@@ -104,11 +104,18 @@ func (k MarkKind) String() string {
 // count or was voided; it is empty when there is no file at all. Mark and
 // Entry are set when the file parsed and, for Entry, when its ledger entry
 // matched.
+//
+// Unreadable tells a mark that can't be judged from one that isn't there or
+// doesn't count: the .niwa directory, the mark, the instance's creation time
+// or the ledger couldn't be read or parsed. Kind is MarkNone then, so a
+// removal pass treats it as no mark; a reader that would act on "not over"
+// has to check Unreadable first.
 type MarkState struct {
-	Kind   MarkKind
-	Reason string
-	Mark   *Mark
-	Entry  *LedgerEntry
+	Kind       MarkKind
+	Reason     string
+	Unreadable bool
+	Mark       *Mark
+	Entry      *LedgerEntry
 }
 
 // Disagreement is the refusal recorded against a mark that stays valid, or
@@ -183,32 +190,45 @@ func WriteMark(ledger LedgerStore, instancePath string, m Mark) error {
 // session active after marked_at, or a basis branch whose head moved or
 // that is gone, voids it. A voided mark stays in place.
 func ReadMark(ledger LedgerStore, instancePath string, now time.Time, void *VoidInput) MarkState {
+	return readMark(ledger.Load, instancePath, now, void)
+}
+
+// PeekMark is ReadMark for a reader that must change nothing on disk: it
+// leaves in place a ledger that belongs to an instance that no longer exists,
+// which ReadMark removes. It gives the answer ReadMark gives with void nil, so
+// a mark that later work would void still counts, as it does for the wake pass.
+func PeekMark(ledger LedgerStore, instancePath string, now time.Time) MarkState {
+	return readMark(ledger.peek, instancePath, now, nil)
+}
+
+// readMark is ReadMark over load, the read of the instance's ledger.
+func readMark(load func(instancePath string) (Ledger, error), instancePath string, now time.Time, void *VoidInput) MarkState {
 	d := openNiwaDir(instancePath)
 	defer d.close()
 	if d.absent {
 		return MarkState{}
 	}
 	if err := d.usable(); err != nil {
-		return MarkState{Reason: "mark could not be read: " + errText(err)}
+		return MarkState{Unreadable: true, Reason: "mark could not be read: " + errText(err)}
 	}
 	present, err := d.present(MarkName)
 	if !present {
 		return MarkState{}
 	}
 	if err != nil {
-		return MarkState{Reason: "mark could not be read: " + errText(err)}
+		return MarkState{Unreadable: true, Reason: "mark could not be read: " + errText(err)}
 	}
 	b, err := d.read(MarkName, maxRecordBytes)
 	if err != nil {
-		return MarkState{Reason: "mark could not be read: " + errText(err)}
+		return MarkState{Unreadable: true, Reason: "mark could not be read: " + errText(err)}
 	}
 	var m Mark
 	if err := decodeRecord(b, MarkSchema, &m); err != nil {
-		return MarkState{Reason: "mark does not count: " + err.Error()}
+		return MarkState{Unreadable: true, Reason: "mark does not count: " + err.Error()}
 	}
 	if a := m.Attribution; a != nil {
 		if err := a.Check(jobstate.ValidSessionID); err != nil {
-			return MarkState{Reason: "mark does not count: " + err.Error()}
+			return MarkState{Unreadable: true, Reason: "mark does not count: " + err.Error()}
 		}
 	}
 	st := MarkState{Mark: &m}
@@ -218,6 +238,7 @@ func ReadMark(ledger LedgerStore, instancePath string, now time.Time, void *Void
 	}
 	created, err := InstanceCreated(instancePath)
 	if err != nil {
+		st.Unreadable = true
 		st.Reason = "mark could not be matched with the instance: " + err.Error()
 		return st
 	}
@@ -233,8 +254,9 @@ func ReadMark(ledger LedgerStore, instancePath string, now time.Time, void *Void
 		st.Reason = "mark is dated in the future"
 		return st
 	}
-	l, err := ledger.Load(instancePath)
+	l, err := load(instancePath)
 	if err != nil {
+		st.Unreadable = true
 		st.Reason = ReasonNotWrittenByNiwa + ": " + err.Error()
 		return st
 	}

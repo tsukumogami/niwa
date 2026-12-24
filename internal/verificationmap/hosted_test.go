@@ -33,6 +33,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -704,6 +705,85 @@ func TestKotoCommandRefusesSkips(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(string(out), tc.want) {
 				t.Fatalf("error %v, want a failure that says %q:\n%s", err, tc.want, out)
+			}
+		})
+	}
+}
+
+// makeWithFakeGo runs make in the repository with a stand-in for go, a shell
+// script, so nothing is built or tested. FLOCK is empty: a functional suite
+// may be running in this checkout.
+func makeWithFakeGo(t *testing.T, script string, args ...string) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("make", append([]string{"-C", repoRoot, "FLOCK="}, args...)...)
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// TestFunctionalTargetChecksDecidingTime: on Linux make test-functional checks
+// the deciding time and runs the suite, whichever fails, and names what did. A
+// dry run runs neither.
+func TestFunctionalTargetChecksDecidingTime(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the target checks the deciding time on Linux only")
+	}
+	for _, tc := range []struct{ name, timing, suite, failed string }{
+		{"both pass", "0", "0", ""},
+		{"the timing fails", "1", "0", "test-deciding-time"},
+		{"the suite fails", "0", "1", "the functional suite"},
+		{"both fail", "1", "1", "test-deciding-time and the functional suite"},
+	} {
+		script := "case \"$*\" in\n" +
+			"*TestDecidingIsQuick*) echo '--- PASS: TestDecidingIsQuick (2.00s)'; exit " + tc.timing + ";;\n" +
+			"*./test/functional/*) echo 'the suite ran'; exit " + tc.suite + ";;\nesac\n"
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := makeWithFakeGo(t, script, "test-functional")
+			if (err == nil) != (tc.failed == "") {
+				t.Errorf("error %v, want what failed to be %q", err, tc.failed)
+			}
+			want := []string{"--- PASS: TestDecidingIsQuick", "the suite ran\n"}
+			if tc.failed != "" {
+				want = append(want, "test-functional: failed: "+tc.failed+"\n")
+			}
+			for _, w := range want {
+				if !strings.Contains(out, w) {
+					t.Errorf("the output doesn't have %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+	if out, err := makeWithFakeGo(t, "echo 'go ran'\n", "-n", "test-functional"); err != nil || strings.Contains(out, "\ngo ran\n") {
+		t.Errorf("a dry run: error %v, and it must not run go:\n%s", err, out)
+	}
+}
+
+// TestDecidingTimeTargetRefusesSkips: TestDecidingIsQuick skips under the race
+// detector, so this check is the only one CI makes of its limit, and go test
+// exits 0 when the test skips or no longer exists.
+func TestDecidingTimeTargetRefusesSkips(t *testing.T) {
+	const mean = "    watcher_bringback_test.go:1: 5ms a pass over 50 sessions\n"
+	for _, tc := range []struct {
+		name, output, exit string
+		pass               bool
+	}{
+		{"it passes", "--- PASS: TestDecidingIsQuick (2.00s)\n" + mean + "PASS\n", "0", true},
+		{"it skips", "--- SKIP: TestDecidingIsQuick (0.00s)\nPASS\n", "0", false},
+		{"it was renamed", "testing: warning: no tests to run\nPASS\n", "0", false},
+		{"it fails", "--- FAIL: TestDecidingIsQuick (6.00s)\n" + mean + "FAIL\n", "1", false},
+		{"the package fails after it", "--- PASS: TestDecidingIsQuick (2.00s)\n" + mean + "FAIL\n", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := makeWithFakeGo(t, "cat <<'EOF'\n"+tc.output+"EOF\nexit "+tc.exit+"\n", "test-deciding-time")
+			if (err == nil) != tc.pass {
+				t.Fatalf("error %v, want a pass: %v\n%s", err, tc.pass, out)
+			}
+			if !strings.Contains(out, tc.output) {
+				t.Errorf("the target hides go test's output:\n%s", out)
 			}
 		})
 	}
