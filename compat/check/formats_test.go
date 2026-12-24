@@ -90,6 +90,7 @@ func TestAReleasedDefinitionIsFrozen(t *testing.T) {
 
 // A writer changed together with the old version's definition leaves files
 // that match, so the format check passes. This is the check that catches it.
+// The writer and the format are stand-ins, since no test may edit niwa's own.
 func TestAWriterChangedWithItsDefinition(t *testing.T) {
 	type note struct {
 		Text string `json:"text,omitempty"`

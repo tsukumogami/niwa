@@ -496,6 +496,7 @@ It fails, naming the format, the version and the member, when:
 - a file doesn't match the definition of the version it states, or states a
   version that has none;
 - no file holds a member or a value a definition lists;
+- niwa's code has a member for the format that no version it writes defines;
 - niwa's own reader refuses a file, or gives a member back with another value.
 
 A version niwa has stopped writing is marked `read` in the index and needs a
@@ -541,9 +542,10 @@ Until one holds `formats/index.json`, the check of released definitions prints
 - It doesn't list the members of a type another package declares or of an
   unexported one, so a removal there goes unseen. The root package exports
   neither today.
-- The format check covers three of the files niwa keeps. Its own table says what
-  niwa's writers are asked for, so a value no scenario asks for, which the
-  definition doesn't list either, goes unseen.
+- The format check covers three of the files niwa keeps. A member added to what
+  niwa writes always fails it, but a new value of a closed set can go unseen:
+  the check's own table says what niwa's writers are asked for, and it follows
+  only the lists the code has, of agents and of dispatch roles.
 - No workflow runs the compatibility check, the check of the release notes or
   `formats-frozen`, so nothing stops a release whose notes leave out a declared
   break, or one that edits a released definition. `go test ./...`

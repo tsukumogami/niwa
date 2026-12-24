@@ -49,8 +49,10 @@ func produce(t *testing.T, w *fixturews.Workspace, table []scenario) []file {
 }
 
 // scenarios together hold every member and every closed value the
-// definitions list. A list the code has is ranged over, so a value added to
-// it fails here until the definition's next version has it.
+// definitions list. The code has a list of its agents and of its dispatch
+// roles, which are ranged over, so one added there fails here until the
+// definition's next version has it. It has no list of its other closed sets:
+// a value added to one of those needs a scenario of its own.
 func scenarios() []scenario {
 	return append(append(mappings(), entries()...), states()...)
 }

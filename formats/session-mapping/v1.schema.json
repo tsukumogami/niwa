@@ -48,7 +48,7 @@
         "dispatch",
         "watch"
       ],
-      "description": "What made the mapping: niwa dispatch, or a review niwa watch started. Absent when a session's start hook made it."
+      "description": "What started the session: niwa dispatch, or niwa watch for a review. Absent when a session's start hook made the mapping."
     },
     "reap_key": {
       "type": "string",
@@ -56,11 +56,11 @@
     },
     "keep_alive": {
       "type": "boolean",
-      "description": "True when the session was set up to stay reachable while idle. Absent otherwise."
+      "description": "True when the dispatch set the session up to stay reachable while idle. Never false. Absent doesn't mean it wasn't: niwa resume writes the mapping again without this member."
     },
     "accepts_session_messages": {
       "type": "boolean",
-      "description": "True when the session was launched to take messages from other sessions without asking. Absent otherwise."
+      "description": "True when the dispatch launched the session to take messages from other sessions without asking. Never false. Absent doesn't mean it wasn't: niwa resume writes the mapping again without this member, and the session it starts still takes them."
     },
     "session_name": {
       "type": "string",
@@ -72,7 +72,7 @@
     },
     "parent_session_id": {
       "type": "string",
-      "description": "The id of the session that ran the dispatch, when one did."
+      "description": "The id of the session that ran the dispatch. Absent when none did, and when niwa resume wrote the mapping with no earlier one to take the id from."
     },
     "dispatch_profile": {
       "type": "string",

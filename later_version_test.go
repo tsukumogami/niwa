@@ -15,8 +15,10 @@ import (
 )
 
 // A session-state file of the version after the newest one niwa writes is a
-// later niwa's. The read a change starts with says so by that version's name,
-// and no call of the library changes the file or puts another beside it.
+// later niwa's. The read a change starts with says so by that version's name.
+// ReadSessionState refuses the file too, but says only which versions it takes,
+// so the name is held where niwa gives it. No call of the library changes the
+// file or puts another beside it.
 func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 	// Publishing this version makes the next one the later one.
 	const later = "niwa.session-state/v3"
