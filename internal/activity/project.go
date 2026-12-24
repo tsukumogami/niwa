@@ -48,6 +48,7 @@ var trackedNames = [][]byte{
 	[]byte("turnOrigin"),
 	[]byte("promptSource"),
 	[]byte("origin"),
+	[]byte("entrypoint"),
 	[]byte("permissionDecision"),
 	[]byte("timestamp"),
 }
