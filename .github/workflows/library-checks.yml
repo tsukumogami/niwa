@@ -3,14 +3,17 @@ name: Library checks
 # Holds niwa's Go library and its published file formats to what the last
 # release promised. docs/guides/library.md says what each check decides.
 #
-# No paths filter, and no condition on a job or a step: a check that a pull
-# request skips would wait forever once it is required. So a change that can't
-# alter the answer runs both jobs too.
+# No paths filter: a pull request that a filter skips gets no result, and a
+# required check without one waits forever. No condition on a job or a step
+# either: a skipped one counts as passed. So a change that can't alter the
+# answer runs both jobs too.
 #
 # Both compare with the newest release tag among the commit's ancestors, so
-# each checkout takes the full history and every tag. With less they report
-# "did not run: release-unfetchable" and fail. GitHub sets CI, which makes any
-# "did not run" a failure unless compat/did-not-run.txt declares it.
+# each checkout takes the full history and every tag. A shallow clone, or one
+# with no release tag, fails with "did not run: release-unfetchable". A clone
+# that lacks only the newest tag isn't noticed, and compares with an older
+# release. GitHub sets CI, which makes any "did not run" a failure unless
+# compat/did-not-run.txt declares it.
 
 on:
   push:

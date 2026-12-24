@@ -626,7 +626,9 @@ request into main and every push to main, whatever files changed:
 program with the command.
 
 A release doesn't wait for the two jobs yet, so look at their results on the
-commit you release. The check of the release notes runs only by hand.
+commit you release. A job also passes when its log has a declared
+[did-not-run line](#when-a-check-doesnt-run), and then it compared nothing with a
+release. The check of the release notes runs only by hand.
 
 ### When a check doesn't run
 
