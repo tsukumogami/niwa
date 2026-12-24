@@ -132,8 +132,8 @@ const (
 	// wakeReasonWakeLimit holds a session woken wakeLimit times since a
 	// person last typed in it.
 	wakeReasonWakeLimit = "wake-limit"
-	// wakeReasonQuietPeriod holds a session a person typed in within the
-	// last wakeQuietPeriod.
+	// wakeReasonQuietPeriod holds a session a person typed in, or may have,
+	// within the last wakeQuietPeriod.
 	wakeReasonQuietPeriod = "quiet-period"
 	// wakeReasonUnitOver holds a session whose instance carries a valid over
 	// mark: the removal takes the unit from there.
@@ -165,7 +165,8 @@ const (
 	// wakeLimit is how many wakes a session gets with no person's turn
 	// between them.
 	wakeLimit = 10
-	// wakeQuietPeriod is how long after a person's turn no wake is sent.
+	// wakeQuietPeriod is how long after a person's turn, or an entry that may
+	// be one, no wake is sent.
 	wakeQuietPeriod = 15 * time.Minute
 	// wakeRunningOverdue is how long a session may stay held running for one
 	// wait before it is marked running-overdue: three of the pass's

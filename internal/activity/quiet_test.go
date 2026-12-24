@@ -52,9 +52,10 @@ func TestQuietBeyondRead(t *testing.T) {
 }
 
 // What Resolve passes over isn't taken as old when it could be a person's: a
-// line that can't be read counts as new until a dated line after it says
-// otherwise, and so do a person's turn or answer dated ahead, an answer with no
-// time and a recent turn a ledger entry claims.
+// line that can't be read, a person's turn or answer dated ahead and an answer
+// with no time count as new until a dated line after them, or the file's last
+// write when none follows, says otherwise. So does a recent turn a ledger entry
+// claims, by its own time. The file here was last written at readNow.
 func TestQuietBeyondReadPassedOver(t *testing.T) {
 	const within = 15 * time.Minute
 	stamp := func(ago time.Duration) string { return readNow.Add(-ago).Format(time.RFC3339Nano) }

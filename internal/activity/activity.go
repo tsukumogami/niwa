@@ -112,7 +112,8 @@ type Result struct {
 	// MaybeNewer and QuietBeyondRead read them.
 	Possible []Possible
 	// Modified is when the transcript was last written, from the same read of
-	// the file's metadata as Size: nothing in the scan is newer.
+	// the file's metadata as Size. A line's own time can still be later, when
+	// the clock or the file's time was changed (see Possible.latest).
 	Modified time.Time
 	// FirstAt is the time of the first dated line the scan could decode,
 	// whatever kind of line it is; zero when there is none.
@@ -559,8 +560,9 @@ type Checkpoint struct {
 // ApplyCheckpoint settles a beyond-read activity from a checkpoint. It
 // applies only when a is unknown with beyond-read (no person's turn or answer
 // in the tail) and the tail reaches back to the checkpoint's size: everything
-// the checkpoint didn't see was read now, and nothing in it was a person's,
-// so the person's latest activity is the checkpoint's. A checkpoint past the
+// the checkpoint didn't see was read now, and it held no turn or answer that
+// counts as a person's, so the latest that counts is the checkpoint's. An entry
+// there that may be a person's is MaybeNewer's to report. A checkpoint past the
 // transcript's size (the transcript was replaced or cut) or before the tail
 // (the transcript grew past it by more than the read) leaves a as it is, as
 // does any other activity: a person found in the tail is newer than the

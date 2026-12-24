@@ -243,7 +243,8 @@ func TestSessionUnattributedUnreadableKeeps(t *testing.T) {
 	}
 }
 
-// LatestActivity is the later of the two facts, so either voids a mark.
+// LatestActivity is the later of the person's and the unattributed turn when
+// there is no uncounted entry, so either voids a mark.
 func TestSessionLatestActivity(t *testing.T) {
 	early, late := keepNow.Add(-2*time.Hour), keepNow.Add(-time.Hour)
 	for name, c := range map[string]struct {

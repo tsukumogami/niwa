@@ -2075,7 +2075,9 @@ transcript for 15 minutes after the last write. While no dated line follows the
 entry, each write to the transcript moves the time forward; the first dated line
 written after it, by a stop for instance, moves it once more and settles it. The
 record's `quiet_until` has the end, and the wake count is left as it stands,
-since the entry isn't known to be a person's.
+since the entry isn't known to be a person's. When the stop was niwa's own, to
+clear a question dialog, the session can stay stopped for those 15 minutes
+before the wake is sent.
 
 A transcript whose last write is dated more than a minute ahead of the host's
 clock, as after a clock was set back, gives no time to run the period from, so
