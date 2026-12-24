@@ -6,7 +6,8 @@
 # names. Checks that the three runs hold every package and every test once,
 # that a failed run doesn't stop the others and still fails the script, that
 # each run's time and limit are printed, and that a selection that loses or
-# repeats a test fails before any test runs.
+# repeats a test, or a half whose names get too long, fails before any test
+# runs.
 #
 # Usage: scripts/ci/unit-suite_test.sh   (exit 0 when every case passes)
 
@@ -22,7 +23,8 @@ mkdir -p "$tree/scripts/ci" "$work/bin"
 cat > "$work/bin/go" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in for go. FAKE holds what a case sets: fail-list, fail-other,
-# fail-<TestName>. Test runs are recorded in $FAKE/runs, one line each.
+# fail-<TestName>, and long-test, the name of a sixth test. Test runs are
+# recorded in $FAKE/runs, one line each.
 set -euo pipefail
 cli=example.com/niwa/internal/cli
 case "$*" in
@@ -33,7 +35,9 @@ case "$*" in
       echo "internal/cli/x.go:1: does not build"
       exit 1
     fi
-    printf '%s\n' TestE TestB TestD TestA TestC "ok  	$cli	0.01s"
+    printf '%s\n' TestE TestB TestD TestA TestC
+    if [ -e "$FAKE/long-test" ]; then cat "$FAKE/long-test"; fi
+    printf '%s\n' "ok  	$cli	0.01s"
     ;;
   "test -race -timeout 20m -json -run "*" ./internal/cli")
     echo "$*" >> "$FAKE/runs"
@@ -202,6 +206,36 @@ setup
 printf '#!/bin/sh\nexit 2\n' > "$tree/scripts/ci/cli-shard.sh"
 suite
 expect "a selection that fails stops it" 1 0 'cli-shard.sh failed for half 1. No test ran.$'
+
+# long_test <length>: adds a sixth test to the list, with a name of this many
+# bytes. It sorts last, so the first half gets it: ^(TestB|TestD|<name>)$ is 16
+# bytes and the name. Pinned to the second, it makes ^(TestA|TestC|TestE|<name>)$
+# there, 22 bytes and the name.
+long_test() {
+  long=$(printf 'TestZ%*s' $(($1 - 5)) '' | tr ' ' z)
+  printf '%s\n' "$long" > "$work/fake/long-test"
+}
+
+setup
+long_test $((120000 - 16))
+suite
+expect "a first half whose names reach the limit fails before any test runs" 1 0 \
+  '^::error::unit-suite.sh: internal/cli 1 of 2: the test names take 120000 bytes, and this stops at 120000 of the 131072 one argument can hold: split internal/cli into more than two parts. No test ran.$'
+
+setup
+long_test $((120000 - 22))
+printf '1 %s\n' "$long" >> "$tree/scripts/ci/cli-pinned-tests.txt"
+suite
+expect "a second half whose names reach the limit fails before any test runs" 1 0 \
+  '^::error::unit-suite.sh: internal/cli 2 of 2: the test names take 120000 bytes'
+
+setup
+long_test $((120000 - 16 - 1))
+suite
+expect "names one byte short of the limit run" 0 3 \
+  '^== internal/cli 1 of 2: the test names take 119999 of the 131072 bytes one argument can hold$' \
+  '^== internal/cli 2 of 2: the test names take 21 of the 131072 bytes one argument can hold$' \
+  '^internal/cli 2 of 2: passed'
 
 # The report only prints: its failure must not hide or change a result.
 setup

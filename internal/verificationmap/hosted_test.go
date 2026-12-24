@@ -98,7 +98,7 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // keeps go test's own status. Nor is the list of pinned tests, which can move
 // a test from one half to the other but not out of both.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "8a46fc079339da4e9f30426a798a4b80d1b7546ae871cbf32e82db4cfbf9bd37",
+	"scripts/ci/unit-suite.sh":  "e71b07c3ab6dda5448fbb619bddb7ce1d9e5d89cce9aad0485ae15a401b92503",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
 	"scripts/ci/cli-shard.sh":   "640695dd379094c0bf598d3046c9aeb7846bb1a27bf58bf4e2f3e3c1b2145952",
 }
