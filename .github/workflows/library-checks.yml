@@ -11,16 +11,13 @@ name: Library checks
 # each checkout takes the full history and every tag. With less they report
 # "did not run: release-unfetchable" and fail. GitHub sets CI, which makes any
 # "did not run" a failure unless compat/did-not-run.txt declares it.
-#
-# prepare-release.yml needs both jobs green on the commit it releases, and
-# lists them by name: rename them there too. It dispatches this workflow when
-# the commit has no result.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  # For a commit that has no result yet.
   workflow_dispatch:
 
 permissions:

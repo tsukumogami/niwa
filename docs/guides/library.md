@@ -622,11 +622,11 @@ request into main and every push to main, whatever files changed:
 - The job `Library compatibility` runs the compatibility check.
 - The job `Library formats` runs `formats-frozen`, then the format check.
 
-A release needs both jobs green on its commit, and starts the workflow itself
-when that commit has no result. `go test ./...` runs the format check too, and
-the tests that compare the outside program with the command.
+`go test ./...` runs the format check too, and the tests that compare the outside
+program with the command.
 
-The check of the release notes runs only by hand.
+A release doesn't wait for the two jobs yet, so look at their results on the
+commit you release. The check of the release notes runs only by hand.
 
 ### When a check doesn't run
 

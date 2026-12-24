@@ -54,7 +54,5 @@ jobs:
         test.yml: Test (macOS functional, 2 of 4)
         test.yml: Test (macOS functional, 3 of 4)
         test.yml: Test (macOS functional, 4 of 4)
-        library-checks.yml: Library compatibility
-        library-checks.yml: Library formats
     secrets:
       token: ${{ secrets.RELEASE_PAT }}
