@@ -3407,11 +3407,13 @@ that directory by the rule every other niwa removal uses. An untracked file or
 an unpushed commit in a repository there keeps the copy, and so does anything
 niwa can't read. Loose files outside every repository are scratch, as they are
 for the other removals, unless `[session.removal] job_scratch = "unique"` says
-otherwise. A copy that did nothing is removed with no question. The wait for
-the process ends at the bound retask waits for the worker's own (15 seconds);
-a copy still running then is kept too. So is one Claude Code never listed with
-a pid within those 15 seconds, such as a copy that ended by itself right after
-the wake: niwa can't tell whether its process has finished writing.
+otherwise or the instance has a keep record. A copy that did nothing is removed
+with no question. The wait for the process ends at the bound retask waits for
+the worker's own (15 seconds); a copy still running then is kept too. So is one
+Claude Code never listed with a pid within those 15 seconds, such as a copy
+that ended by itself right after the wake: niwa can't tell whether its process
+has finished writing. A copy retask leaves before it could judge the directory
+is `copy-left`, and the error says to look there first.
 
 Retask refuses a prompt that begins with `/compact` or `/clear`. A woken
 session takes the prompt as its task and not as a command on its own

@@ -40,6 +40,24 @@ func assertKeptDocument(t *testing.T, stdout, short, jobDir, answer string) clid
 	return doc
 }
 
+// noProcessBehindPIDs makes every listed pid one with no process behind it, so
+// a made-up pid never reads as a process of this machine.
+func noProcessBehindPIDs(t *testing.T) {
+	t.Helper()
+	prevObserve, prevAlive := observeWorkerProcessFunc, extraPIDAlive
+	t.Cleanup(func() { observeWorkerProcessFunc, extraPIDAlive = prevObserve, prevAlive })
+	observeWorkerProcessFunc = func(int) workerProcess { return workerProcess{} }
+	extraPIDAlive = func(int) bool { return false }
+}
+
+// namedInRefusal is what a refusal has to name of w's work.
+func namedInRefusal(w copyWork) string {
+	if w.kept == "notes.txt" {
+		return w.kept
+	}
+	return "never-pushed"
+}
+
 func untrackedCopyWork() copyWork { return unsavedCopyWork()[0] }
 
 func TestRetaskSaysWhatAKeptCopyHolds(t *testing.T) {
@@ -52,18 +70,20 @@ func TestRetaskSaysWhatAKeptCopyHolds(t *testing.T) {
 		}
 		return stdout
 	}
-	t.Run("work", func(t *testing.T) {
-		rf := copyingRetask(t)
-		place, _ := untrackedCopyWork().prepare(t, rf.root, jobDir())
-		beforeStopOf(t, stubCopyShort, place)
-		doc := assertKeptDocument(t, run(t), stubCopyShort, jobDir(), clidoc.AnswerHeld)
-		if !strings.Contains(doc.Detail, "copywork") {
-			t.Errorf("detail doesn't name the repository that holds the work: %s", doc.Detail)
-		}
-		if !strings.Contains(doc.Detail, resumeTestSessionID) {
-			t.Errorf("detail doesn't name the session to go on with: %s", doc.Detail)
-		}
-	})
+	for _, w := range unsavedCopyWork() {
+		t.Run(w.name, func(t *testing.T) {
+			rf := copyingRetask(t)
+			place, _ := w.prepare(t, rf.root, jobDir())
+			beforeStopOf(t, stubCopyShort, place)
+			doc := assertKeptDocument(t, run(t), stubCopyShort, jobDir(), clidoc.AnswerHeld)
+			// The repository, the work, and the session to go on with.
+			for _, want := range []string{"copywork", namedInRefusal(w), resumeTestSessionID} {
+				if !strings.Contains(doc.Detail, want) {
+					t.Errorf("detail doesn't name %s: %s", want, doc.Detail)
+				}
+			}
+		})
+	}
 	t.Run("a directory that can't be read", func(t *testing.T) {
 		copyingRetask(t)
 		beforeStopOf(t, stubCopyShort, lockedDir(t, jobDir()))
@@ -84,15 +104,19 @@ func TestResumeSaysWhatAKeptJobHolds(t *testing.T) {
 		}
 		return stdout
 	}
-	t.Run("work", func(t *testing.T) {
-		f, _, jobDir := unfinishableResume(t)
-		place, _ := untrackedCopyWork().prepare(t, f.root, jobDir)
-		beforeStopOf(t, short, place)
-		doc := assertKeptDocument(t, run(t), short, jobDir, clidoc.AnswerHeld)
-		if want := "stays resumable under " + resumeTestSessionID; !strings.Contains(doc.Detail, want) {
-			t.Errorf("detail lacks %q: %s", want, doc.Detail)
-		}
-	})
+	for _, w := range unsavedCopyWork() {
+		t.Run(w.name, func(t *testing.T) {
+			f, _, jobDir := unfinishableResume(t)
+			place, _ := w.prepare(t, f.root, jobDir)
+			beforeStopOf(t, short, place)
+			doc := assertKeptDocument(t, run(t), short, jobDir, clidoc.AnswerHeld)
+			for _, want := range []string{"copywork", namedInRefusal(w), "stays resumable under " + resumeTestSessionID} {
+				if !strings.Contains(doc.Detail, want) {
+					t.Errorf("detail lacks %q: %s", want, doc.Detail)
+				}
+			}
+		})
+	}
 	t.Run("a directory that can't be read", func(t *testing.T) {
 		_, _, jobDir := unfinishableResume(t)
 		beforeStopOf(t, short, lockedDir(t, jobDir))
@@ -221,7 +245,10 @@ func TestACopyThatStoppedByItselfIsJudgedOnceItsProcessHasExited(t *testing.T) {
 	}
 	gone, why, kept := r.removeCopy(seen, map[string]bool{resumeTestSessionID: true})
 	if gone || kept == nil || !kept.held() {
-		t.Errorf("gone %v, left because %q, kept %+v, want the copy kept for its work", gone, why, kept)
+		t.Fatalf("gone %v, left because %q, kept %+v, want the copy kept for its work", gone, why, kept)
+	}
+	if !kept.ended {
+		t.Error("the copy is reported as stopped by retask, want as one that had already stopped")
 	}
 	if removed != 0 {
 		t.Errorf("%d claude rm calls, want none", removed)
@@ -377,9 +404,7 @@ func TestRetaskNamesAKeptCopyBesideOneLeft(t *testing.T) {
 		target: resumeTestInstance,
 	}
 	// Both had a pid when the wake's listing found them, and none behind it now.
-	prevObserve := observeWorkerProcessFunc
-	observeWorkerProcessFunc = func(int) workerProcess { return workerProcess{} }
-	t.Cleanup(func() { observeWorkerProcessFunc = prevObserve })
+	noProcessBehindPIDs(t)
 	kept.PID, left.PID = 4242, 4243
 	res, err := r.handleCopies([]removalpass.ClaudeSessionRow{kept, left}, map[string]bool{resumeTestSessionID: true})
 	msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
@@ -411,5 +436,181 @@ func TestUncheckedSessionCleansItsReason(t *testing.T) {
 	k := uncheckedSession(context.Background(), stubCopyShort, removal.CheckOutside, "read it", "")
 	if len(k.checks) != 1 || k.checks[0].Reason != clidoc.UnprintableCheckValue {
 		t.Errorf("checks = %+v, want the stand-in for a reason with nothing to print", k.checks)
+	}
+}
+
+// A resumed job whose clone holds nothing of its own is judged and removed.
+func TestResumeRemovesAJobWithACleanClone(t *testing.T) {
+	f, jobs, jobDir := unfinishableResume(t)
+	place, _ := copyWork{}.prepare(t, f.root, jobDir)
+	beforeStopOf(t, lifecycleNewID[:8], place)
+	if _, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt); err == nil {
+		t.Fatal("a resume whose state move failed succeeded")
+	}
+	if len(jobs.removed) != 1 {
+		t.Errorf("claude rm ran for %q, want the resumed job", jobs.removed)
+	}
+}
+
+// unreadableStart makes the start time of every listed pid unreadable while a
+// process stays behind it for polls checks, and runs atExit as it goes.
+func unreadableStart(t *testing.T, polls int, atExit func()) {
+	t.Helper()
+	noProcessBehindPIDs(t)
+	extraPIDAlive = func(int) bool {
+		if polls > 0 {
+			polls--
+			return true
+		}
+		if atExit != nil {
+			atExit()
+			atExit = nil
+		}
+		return false
+	}
+}
+
+// A start time that can't be read doesn't say the process is gone: niwa waits
+// on the pid, and keeps the session when it never goes.
+func TestAProcessWhoseStartCantBeReadIsWaitedOn(t *testing.T) {
+	const forever = 1 << 30
+	t.Run("retask judges after the exit", func(t *testing.T) {
+		rf := copyingRetask(t)
+		place, clone := untrackedCopyWork().prepare(t, rf.root, filepath.Join(testJobsRoot(), stubCopyShort))
+		unreadableStart(t, 4, place)
+		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+		assertRefusal(t, err, resumeTestInstance, retaskCopyKept)
+		if _, err := os.Lstat(filepath.Join(clone, "notes.txt")); err != nil {
+			t.Errorf("the work is gone: %v", err)
+		}
+	})
+	t.Run("retask keeps one that stays", func(t *testing.T) {
+		rf := copyingRetask(t)
+		shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+		unreadableStart(t, forever, nil)
+		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+		if msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept); !strings.Contains(msg, "still running") {
+			t.Errorf("the refusal doesn't say the process was still running: %s", msg)
+		}
+	})
+	t.Run("resume keeps one that stays", func(t *testing.T) {
+		_, jobs, _ := unfinishableResume(t)
+		shortenRetaskBounds(t, 100*time.Millisecond, time.Second)
+		unreadableStart(t, forever, nil)
+		stdout, _, _ := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+		if doc := decodeRefusal(t, []byte(stdout)); doc.Reason != retaskCopyKept || doc.RemovalAnswer != clidoc.AnswerCouldNotCheck {
+			t.Errorf("refusal %+v, want copy-kept over a check that couldn't run", doc)
+		}
+		if len(jobs.removed) != 0 {
+			t.Errorf("claude rm ran for %q, want no call", jobs.removed)
+		}
+	})
+}
+
+// A wait a cancelled command cut short doesn't claim the whole bound passed.
+func TestAWaitCutShortSaysSo(t *testing.T) {
+	unreadableStart(t, 1<<30, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	kept := waitExtraExited(ctx, removalpass.ClaudeSessionRow{ID: stubCopyShort}, observeExtraProcess(4242))
+	if kept == nil || !strings.Contains(kept.why(), "cut short") || strings.Contains(kept.why(), "still running") {
+		t.Fatalf("kept = %+v, want the session kept because the wait was cut short", kept)
+	}
+}
+
+// A copy left before its job directory was judged is one a person is asked to
+// remove, so the reason tells them to look for unsaved work first.
+func TestACopyLeftUnjudgedSaysToLookFirst(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	noProcessBehindPIDs(t)
+	cp := removalpass.ClaudeSessionRow{ID: stubCopyShort, SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: rf.instancePath(), PID: 4242}
+	scriptedList(t, []removalpass.ClaudeSessionRow{cp})
+	prev := stopSessionFunc
+	t.Cleanup(func() { stopSessionFunc = prev })
+	stopSessionFunc = func(context.Context, string) error { return errors.New("exit status 1") }
+	r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath(), Root: rf.root}, target: resumeTestInstance}
+	_, err := r.handleCopies([]removalpass.ClaudeSessionRow{cp}, map[string]bool{resumeTestSessionID: true})
+	msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
+	for _, want := range []string{"stop failed on it", "look in its job directory for unsaved work before removing it"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the refusal lacks %q: %s", want, msg)
+		}
+	}
+}
+
+// A copy listed with a status but never a pid is one retask stops, so it isn't
+// reported as one that had already stopped.
+func TestACopyWithAStatusAndNoPIDIsReportedStopped(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	shortenRetaskBounds(t, 50*time.Millisecond, time.Second)
+	cp := removalpass.ClaudeSessionRow{ID: stubCopyShort, SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: rf.instancePath(), Status: "busy"}
+	stopped := false
+	prevList, prevStop := removalpass.ListClaudeSessionsFunc, stopSessionFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, stopSessionFunc = prevList, prevStop })
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		row := cp
+		if stopped {
+			row.Status = ""
+		}
+		return []removalpass.ClaudeSessionRow{row}, nil
+	}
+	stopSessionFunc = func(context.Context, string) error { stopped = true; return nil }
+	r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath(), Root: rf.root}, target: resumeTestInstance}
+	_, why, kept := r.removeCopy(cp, map[string]bool{resumeTestSessionID: true})
+	if !stopped || kept == nil || kept.ended {
+		t.Fatalf("stopped %v, left because %q, kept %+v; want the copy kept as one retask stopped", stopped, why, kept)
+	}
+}
+
+// A job whose directory failed niwa's vet was stopped by then, and the refusal
+// says so and where to look.
+func TestResumeSaysAJobItCouldNotRemoveWasStopped(t *testing.T) {
+	_, jobs, jobDir := unfinishableResume(t)
+	// The vet refuses a link that leads out of the job directory.
+	if err := os.Symlink(canonicalTempDir(t), filepath.Join(jobDir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil {
+		t.Fatal("a resume whose state move failed succeeded")
+	}
+	for _, want := range []string{"the resumed job was stopped but not removed", "look in its job directory for unsaved work"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal lacks %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "left running") || len(jobs.removed) != 0 {
+		t.Errorf("claude rm ran for %q, refusal %v", jobs.removed, err)
+	}
+}
+
+// A job that comes to be listed under another short id while resume waits for
+// its pid is never stopped, and the refusal doesn't claim it was removed.
+func TestResumeLeavesAJobWhoseShortIDChanges(t *testing.T) {
+	_, jobs, _ := unfinishableResume(t)
+	shortenRetaskBounds(t, 5*time.Second, time.Second)
+	prev := removalpass.ListClaudeSessionsFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
+	listings := 0
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := prev(ctx)
+		rows = slices.Clone(rows)
+		for i := range rows {
+			if rows[i].ID != lifecycleNewID[:8] {
+				continue
+			}
+			if listings++; listings > 1 {
+				rows[i].ID = "0ther001"
+			}
+			rows[i].PID, rows[i].Status = 0, ""
+		}
+		return rows, err
+	}
+	_, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil || !strings.Contains(err.Error(), "another short id") || strings.Contains(err.Error(), "stopped and removed") {
+		t.Errorf("resume = %v, want the job left because its short id changed", err)
+	}
+	if len(jobs.removed) != 0 {
+		t.Errorf("claude rm ran for %q, want no call", jobs.removed)
 	}
 }

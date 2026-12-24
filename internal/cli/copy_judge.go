@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // keptSession is a session retask or resume started beside the one it was
@@ -104,16 +105,56 @@ func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s
 // before the stop. A session no listing showed a pid for has nothing to wait
 // on, and is kept instead (unseenSession).
 func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p workerProcess) *keptSession {
-	if waitWorkerExited(ctx, p, retaskSettleBound, retaskSettlePoll) {
+	var exited bool
+	if p.pid > 0 && p.start == 0 {
+		exited = waitPIDGone(ctx, p.pid)
+	} else {
+		exited = waitWorkerExited(ctx, p, retaskSettleBound, retaskSettlePoll)
+	}
+	if exited {
 		return nil
 	}
-	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
-		fmt.Sprintf("its process (pid %d) was still running %s after Claude Code stopped it", p.pid, retaskSettleBound))
+	why := fmt.Sprintf("its process (pid %d) was still running %s after it stopped", p.pid, retaskSettleBound)
+	if ctx.Err() != nil {
+		why = fmt.Sprintf("the wait for its process (pid %d) to exit was cut short", p.pid)
+	}
+	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit", why)
+}
+
+// extraPIDAlive reports whether any process has pid, one niwa may not signal
+// included. Tests replace it.
+var extraPIDAlive = worktree.IsProcessAlive
+
+// observeExtraProcess is observeWorkerProcess for an extra session, whose job
+// directory is about to be deleted. A start time that can't be read doesn't
+// say the process is gone: the read itself can fail. So a pid that still has
+// a process is recorded without a start time, and waited on by its pid alone.
+// If the system has handed that pid to another process, the wait ends at its
+// bound and the session is kept, which loses nothing.
+func observeExtraProcess(pid int) workerProcess {
+	p := observeWorkerProcessFunc(pid)
+	if p.pid <= 0 && pid > 0 && extraPIDAlive(pid) {
+		return workerProcess{pid: pid}
+	}
+	return p
+}
+
+// waitPIDGone polls until no process has pid, or retaskSettleBound passes or
+// ctx ends, and reports whether it is gone.
+func waitPIDGone(ctx context.Context, pid int) bool {
+	deadline := time.Now().Add(retaskSettleBound)
+	for extraPIDAlive(pid) {
+		if !time.Now().Before(deadline) || retaskSleep(ctx, retaskSettlePoll) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // sightExtraProcess lists until s shows a pid, for at most retaskSettleBound,
-// and returns the row as last listed, or false once Claude Code no longer
-// lists s under its short id. A session being launched can be listed before it
+// and returns the row as last listed. It returns false once Claude Code no
+// longer lists s, or lists it under another short id, which the row then
+// shows. A session being launched can be listed before it
 // has a pid, and one that stopped by itself never shows one again.
 func sightExtraProcess(ctx context.Context, s removalpass.ClaudeSessionRow) (removalpass.ClaudeSessionRow, bool) {
 	deadline := time.Now().Add(retaskSettleBound)
@@ -123,8 +164,11 @@ func sightExtraProcess(ctx context.Context, s removalpass.ClaudeSessionRow) (rem
 			continue
 		}
 		row, ok := findSessionRow(rows, s.SessionID)
-		if !ok || row.ID != s.ID {
+		if !ok {
 			return s, false
+		}
+		if row.ID != s.ID {
+			return row, false
 		}
 		s = row
 	}
@@ -137,6 +181,10 @@ func unseenSession(ctx context.Context, s removalpass.ClaudeSessionRow) *keptSes
 	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
 		"niwa never saw its process, so it can't tell whether it has finished writing")
 }
+
+// lookFirst ends the reason an extra session was left before its job directory
+// was judged, since the refusal goes on to ask a person to remove it.
+const lookFirst = "; look in its job directory for unsaved work before removing it, since niwa didn't"
 
 // held reports whether unsaved work was found, as opposed to a check that
 // couldn't run.

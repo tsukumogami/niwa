@@ -2236,66 +2236,71 @@ func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.Claude
 // earlier listing showed for a copy that has stopped since, left to exit. Its
 // job directory, which the removal deletes, is then judged as the other
 // removals judge one, and a copy whose directory holds unsaved work or can't
-// be checked, or whose process no listing showed, is kept. It reports whether the copy is gone, why it was left, or
-// the kept copy.
+// be checked, or whose process no listing showed, is kept. It reports whether
+// the copy is gone, why it was left, or the kept copy.
 func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[string]bool) (bool, string, *keptSession) {
 	v := r.v
+	// unjudged leaves the copy before anything looked at its job directory.
+	unjudged := func(why string) (bool, string, *keptSession) { return false, why + lookFirst, nil }
 	if !safeRetaskHandle(cp.ID) || !workspace.ValidSessionID(cp.SessionID) {
-		return false, "Claude Code reported it under an id niwa won't pass to a command", nil
+		return unjudged("Claude Code reported it under an id niwa won't pass to a command")
 	}
 	if cp.SessionID == v.SessionID || cp.SessionID == v.running() {
 		return false, "it is the worker's own session", nil
 	}
 	if before[cp.SessionID] {
-		return false, "it was rooted at the instance before the wake", nil
+		return unjudged("it was rooted at the instance before the wake")
 	}
 	// Read from the first sight of the copy: one that stops by itself before
 	// the listing below shows no pid there, and can still be writing.
-	proc := observeWorkerProcessFunc(cp.PID)
+	proc := observeExtraProcess(cp.PID)
 	rows, err := removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
-		return false, "Claude Code's sessions could not be listed again", nil
+		return unjudged("Claude Code's sessions could not be listed again")
 	}
 	fresh, ok := findSessionRow(rows, cp.SessionID)
 	if !ok || fresh.ID != cp.ID {
-		return false, "Claude Code no longer lists it as it did", nil
+		return unjudged("Claude Code no longer lists it as it did")
 	}
 	if cp.PID == 0 {
 		if fresh, ok = sightExtraProcess(r.ctx, fresh); !ok {
-			return false, "Claude Code no longer lists it as it did", nil
+			return unjudged("Claude Code no longer lists it as it did")
 		}
 	}
 	if !rootedAt(fresh.Cwd, v.InstancePath) {
-		return false, "its working directory is outside the instance", nil
+		return unjudged("its working directory is outside the instance")
 	}
-	listed := true
+	listed, stopped := true, false
+	keep := func(k *keptSession) (bool, string, *keptSession) {
+		k.ended = !stopped
+		return false, "", k
+	}
 	if fresh.Running() {
 		// Read before the stop: the stopped row no longer shows the pid.
-		if p := observeWorkerProcessFunc(fresh.PID); p.pid > 0 {
+		if p := observeExtraProcess(fresh.PID); p.pid > 0 {
 			proc = p
 		}
 		if err := stopSessionFunc(r.ctx, cp.ID); err != nil {
-			return false, "Claude Code's stop failed on it", nil
+			return unjudged("Claude Code's stop failed on it")
 		}
+		stopped = true
 		switch r.waitStopped(cp.SessionID, cp.ID) {
 		case waitTimedOut:
-			return false, "its stop didn't settle", nil
+			return unjudged("its stop didn't settle")
 		case waitGone:
 			listed = false
 		}
 	}
 	if listed {
 		if cp.PID == 0 && fresh.PID == 0 {
-			kept := unseenSession(r.ctx, fresh)
-			kept.ended = true
-			return false, "", kept
+			return keep(unseenSession(r.ctx, fresh))
 		}
 		if kept := waitExtraExited(r.ctx, fresh, proc); kept != nil {
-			return false, "", kept
+			return keep(kept)
 		}
 		kept, err := judgeExtraSession(r.ctx, v.Root, v.InstancePath, fresh)
 		if kept != nil {
-			return false, "", kept
+			return keep(kept)
 		}
 		if err != nil {
 			return false, copyVetRefused(err.Error()), nil
@@ -2325,7 +2330,7 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 // the text says nobody looked for any.
 func copyVetRefused(reason string) string {
 	return "niwa's check before asking Claude Code to remove it refused it, since niwa removes only a job no one else could have written into: " +
-		removal.ScrubEvidence(reason, 400) + "; look in its job directory for unsaved work before removing it, since niwa didn't"
+		removal.ScrubEvidence(reason, 400) + lookFirst
 }
 
 // stoppedNote is what a run that may have stopped the worker says about it.

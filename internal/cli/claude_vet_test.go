@@ -811,9 +811,7 @@ func TestRetaskRemoveCopy_AFailingVetLeavesTheCopyWithThePathNamed(t *testing.T)
 		v:   workerView{SessionID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", ShortID: "dddddddd", InstancePath: inst, Root: root},
 	}
 	// The wake's listing showed a pid, which has no process behind it now.
-	prevObserve := observeWorkerProcessFunc
-	observeWorkerProcessFunc = func(int) workerProcess { return workerProcess{} }
-	t.Cleanup(func() { observeWorkerProcessFunc = prevObserve })
+	noProcessBehindPIDs(t)
 	copyRow.PID = 4242
 	ok, why, _ := r.removeCopy(copyRow, map[string]bool{})
 	if ok || !names(why, link) {

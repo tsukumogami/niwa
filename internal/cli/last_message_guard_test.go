@@ -198,9 +198,7 @@ func stubFailingRemoval(t *testing.T, rows []removalpass.ClaudeSessionRow) {
 	})
 	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, nil }
 	// The rows' pid is made up, so no process of this machine is looked at.
-	prevObserve := observeWorkerProcessFunc
-	observeWorkerProcessFunc = func(int) workerProcess { return workerProcess{} }
-	t.Cleanup(func() { observeWorkerProcessFunc = prevObserve })
+	noProcessBehindPIDs(t)
 	stopSessionFunc = func(context.Context, string) error {
 		for i := range rows {
 			rows[i].PID = 0
@@ -221,7 +219,7 @@ func TestResumeWithdrawalQuotesNoClaudeOutput(t *testing.T) {
 	if err := os.MkdirAll(testJobsRoot(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := withdrawResumedJob(context.Background(), canonicalTempDir(t), canonicalTempDir(t), newID, handle)
+	got, _, _ := withdrawResumedJob(context.Background(), canonicalTempDir(t), canonicalTempDir(t), newID, handle)
 	if !strings.Contains(got, "Claude Code's removal") {
 		t.Fatalf("reason %q doesn't say the removal failed", got)
 	}

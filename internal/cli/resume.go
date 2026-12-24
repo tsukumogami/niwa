@@ -920,12 +920,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 				// before (a restored instance, say), the one written above
 				// stays, under the recorded id, so the instance is still
 				// mapped and the next resume finds it.
-				left, kept := withdrawResumedJob(ctx, root, instancePath, id, handle)
+				left, stopped, kept := withdrawResumedJob(ctx, root, instancePath, id, handle)
 				untell()
 				if prevErr == nil {
 					unmap()
 				}
-				return refuse(resumeRekeyRefusal(arg, rec.SessionID, id, handle, resumeMoveWhy(err), left, kept, ""))
+				return refuse(resumeRekeyRefusal(arg, rec.SessionID, id, handle, resumeMoveWhy(err), left, stopped, kept, ""))
 			}
 		}
 		mapping.Handle = handle
@@ -947,7 +947,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 				if ctx == nil {
 					ctx = context.Background()
 				}
-				left, kept := withdrawResumedJob(ctx, root, instancePath, id, handle)
+				left, stopped, kept := withdrawResumedJob(ctx, root, instancePath, id, handle)
 				untell()
 				after := fmt.Sprintf("Its state was moved back to %s, and the session stays resumable under it", rec.SessionID)
 				if backErr := workspace.MoveSessionState(ctx, root, id, rec.SessionID, "niwa resume"); backErr != nil {
@@ -956,7 +956,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 				if prevErr == nil {
 					unmap()
 				}
-				return refuse(resumeRekeyRefusal(arg, rec.SessionID, id, handle, fmt.Sprintf("its session mapping couldn't be written under the new id (%v)", err), left, kept, after))
+				return refuse(resumeRekeyRefusal(arg, rec.SessionID, id, handle, fmt.Sprintf("its session mapping couldn't be written under the new id (%v)", err), left, stopped, kept, after))
 			}
 		} else if id != rec.SessionID {
 			_ = workspace.DeleteSessionMapping(root, rec.SessionID)
@@ -1791,9 +1791,10 @@ func resumeEnvShaped(base []string, shape launchEnvShape, recorded map[string]st
 // withdrawResumedJob stops and removes the job a resume just started under
 // newID, so a resume that can't finish re-keying leaves nothing running. It
 // returns "" once the job is stopped and removed, or Claude Code no longer
-// lists it, and otherwise why it was left running. A stopped job whose job
-// directory holds unsaved work, or can't be checked for it, is returned
-// instead: it stays, since the removal would delete that directory.
+// lists it, and otherwise why it was left, with whether it had been stopped by
+// then. A stopped job whose job directory holds unsaved work, or can't be
+// checked for it, is returned instead: it stays, since the removal would
+// delete that directory.
 //
 // The listing must show newID under the short id the capture returned before
 // anything is stopped, the check retask makes, so a short id that now names
@@ -1802,72 +1803,78 @@ func resumeEnvShaped(base []string, shape launchEnvShape, recorded map[string]st
 // directory as the other removals judge one, removed through the same checked
 // claude rm every niwa removal uses, and the listing is read once more to
 // confirm it's gone.
-func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle string) (string, *keptSession) {
+func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle string) (left string, stopped bool, kept *keptSession) {
+	// unjudged leaves the job before anything looked at its job directory.
+	unjudged := func(why string) (string, bool, *keptSession) { return why + lookFirst, stopped, nil }
 	if !safeRetaskHandle(handle) || !workspace.ValidSessionID(newID) {
-		return "Claude Code reported it under an id niwa won't pass to a command", nil
+		return unjudged("Claude Code reported it under an id niwa won't pass to a command")
 	}
 	cc := newClaudeCalls(root)
 	defer cc.Close()
 	ctx = removalpass.WithClaudeCalls(ctx, cc)
 	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
-		return "Claude Code's sessions could not be listed before the stop", nil
+		return unjudged("Claude Code's sessions could not be listed before the stop")
 	}
 	row, ok := findSessionRow(rows, newID)
 	if !ok {
-		return "", nil
+		return "", false, nil
+	}
+	if row.ID == handle {
+		row, ok = sightExtraProcess(ctx, row)
 	}
 	if row.ID != handle {
-		return fmt.Sprintf("Claude Code lists session %s under another short id than %s, so niwa didn't stop it", newID, handle), nil
+		return unjudged(fmt.Sprintf("Claude Code lists session %s under another short id than %s, so niwa didn't stop it", newID, handle))
 	}
-	if row, ok = sightExtraProcess(ctx, row); !ok {
-		return "", nil
+	if !ok {
+		return "", false, nil
 	}
 	// Read before the stop: the stopped row no longer shows the pid.
-	proc := observeWorkerProcessFunc(row.PID)
+	proc := observeExtraProcess(row.PID)
 	if err := stopSessionFunc(ctx, handle); err != nil {
-		return "Claude Code's stop failed on it", nil
+		return unjudged("Claude Code's stop failed on it")
 	}
 	list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		return removalpass.ListClaudeSessionsFunc(ctx)
 	}
 	switch waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll) {
 	case waitTimedOut:
-		return "its stop didn't settle", nil
+		return unjudged("its stop didn't settle")
 	case waitSettled:
+		stopped = true
 		if row.PID == 0 {
-			return "", unseenSession(ctx, row)
+			return "", stopped, unseenSession(ctx, row)
 		}
 		if kept := waitExtraExited(ctx, row, proc); kept != nil {
-			return "", kept
+			return "", stopped, kept
 		}
 		kept, err := judgeExtraSession(ctx, root, instancePath, row)
 		if kept != nil {
-			return "", kept
+			return "", stopped, kept
 		}
 		if err != nil {
-			return copyVetRefused(err.Error()), nil
+			return copyVetRefused(err.Error()), stopped, nil
 		}
 		if _, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, newID), handle); err != nil {
-			return claudeRemovalFailed(err), nil
+			return claudeRemovalFailed(err), stopped, nil
 		}
 	}
 	rows, err = removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
-		return "Claude Code's sessions could not be listed after its removal", nil
+		return "Claude Code's sessions could not be listed after its removal", stopped, nil
 	}
 	if _, still := findSessionRow(rows, newID); still {
-		return "Claude Code still lists it after its removal", nil
+		return "Claude Code still lists it after its removal", stopped, nil
 	}
-	return "", nil
+	return "", stopped, nil
 }
 
 // resumeRekeyRefusal is the refusal for a resume whose job Claude Code ran
 // under newID and that couldn't finish re-keying from recordedID: why says
-// what failed, left and kept are withdrawResumedJob's answer, and after, when
+// what failed, left, stopped and kept are withdrawResumedJob's answer, and after, when
 // set, is a further sentence on what was put back. With a kept job the refusal
 // is copy-kept and carries what the job holds.
-func resumeRekeyRefusal(arg, recordedID, newID, handle, why, left string, kept *keptSession, after string) error {
+func resumeRekeyRefusal(arg, recordedID, newID, handle, why, left string, stopped bool, kept *keptSession, after string) error {
 	detail := fmt.Sprintf("Claude Code resumed session %s as %s, and %s", recordedID, newID, why)
 	if kept != nil {
 		if after == "" {
@@ -1880,7 +1887,11 @@ func resumeRekeyRefusal(arg, recordedID, newID, handle, why, left string, kept *
 	if left == "" {
 		detail += "; the resumed job was stopped and removed"
 	} else {
-		detail += fmt.Sprintf("; the resumed job was left running because %s. No niwa command reaches it, since no session record names its new id, so a person stops and removes it in Claude Code", left)
+		was, does := "left running", "stops and removes it"
+		if stopped {
+			was, does = "stopped but not removed", "removes it"
+		}
+		detail += fmt.Sprintf("; the resumed job was %s because %s. No niwa command reaches it, since no session record names its new id, so a person %s in Claude Code", was, left, does)
 		if safeRetaskHandle(handle) {
 			detail += fmt.Sprintf(" (short id %s)", handle)
 		}

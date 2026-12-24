@@ -2312,9 +2312,9 @@ removes the job it just launched, puts back the session record it replaced,
 leaves the launch record on the recorded id, and exits non-zero with a
 refusal that says so. Before the stop it checks that Claude Code lists the
 new id under the short id the capture returned, and stops nothing when it
-doesn't. When the job can't be stopped and removed, the refusal says it was
-left running and gives the `claude stop` and `claude rm` lines that finish
-the job. When the job was stopped but its job directory, which the removal
+doesn't. When the job can't be stopped and removed, the refusal says whether it
+was left running or was stopped but not removed, and names the short id a
+person needs to finish the job in Claude Code. When the job was stopped but its job directory, which the removal
 would delete, holds unsaved work or can't be checked for it, resume leaves the
 job there and refuses with `copy-kept`; `losses`, `removal_answer` and
 `checks` say what was found. The session can then be resumed again under the
