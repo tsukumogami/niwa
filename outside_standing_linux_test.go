@@ -43,6 +43,10 @@ func TestACaseThatNeedsNobodyAboveSaysSo(t *testing.T) {
 		{"marked", "CLAUDECODE=1", " started with CLAUDECODE set"},
 		{"unreadable", "LANG=C", " has variables that can't be read"},
 	} {
+		if c.as == "unreadable" && os.Geteuid() == 0 {
+			t.Log("root can read every process")
+			continue
+		}
 		for _, ci := range []string{"", "true"} {
 			out, err := itself("TMPDIR="+t.TempDir(), "CI="+ci, role+"="+c.as, c.env).CombinedOutput()
 			got := string(out)

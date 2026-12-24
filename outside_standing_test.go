@@ -60,13 +60,13 @@ func needsTerminal(t testing.TB) {
 	}
 }
 
-// climb prints the ids of the processes above it, short of process 1. It
-// leaves out the ones in its own session, which are from's shells: they end
-// with the program, and the test reads the others after that.
+// climb prints the ids of the processes above it, process 1 included, whose
+// parent is 0. It leaves out the ones in its own session, which are from's
+// shells: they end with the program, and the test reads the others after that.
 const climb = `look() { while read -r k v; do case $k in PPid:) up=$v ;; NSsid:) in=$v ;; esac; done <"/proc/$1/status"; }
 look $$ || exit 1
 own=$in
-while [ "$up" -gt 1 ]; do
+while [ "$up" -gt 0 ]; do
 	p=$up
 	look "$p" || exit 1
 	[ "$in" = "$own" ] || echo "$p"
@@ -99,12 +99,17 @@ func needsNobodyAbove(t testing.TB, w *fixturews.Workspace) {
 	}
 }
 
-// agentVariables are the variables niwa knows a process of an agent session by.
+// agentVariables are the variables niwa knows a process of an agent session
+// by, copied here, like the programs in sessionSign, so that the test looks
+// for itself. One that niwa learns and this list lacks makes the cases fail
+// below a session, never skip.
 var agentVariables = []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_JOB_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", config.CallerKeyEnv}
 
 // sessionSign is what makes process pid one of an agent session, or keeps the
-// test from telling, and "" when nothing does. It names the process and at
-// most a variable, never a value or a command line.
+// test from telling, and "" when nothing does. Of the processes niwa passes
+// over because it can't read them, the test passes over only another user's
+// and the login's own systemd. It names the process and at most a variable,
+// never a value or a command line.
 func sessionSign(pid string) string {
 	proc := func(name string) string { return filepath.Join("/proc", pid, name) }
 	status, err := os.ReadFile(proc("status"))
@@ -126,15 +131,16 @@ func sessionSign(pid string) string {
 			return who + " is an agent"
 		}
 	}
-	if strings.Contains(exe, "/claude/versions/") {
+	if strings.HasSuffix(filepath.Dir(exe), "/claude/versions") {
 		return who + " is an agent"
 	}
 
 	env, err := os.ReadFile(proc("environ"))
-	switch uid, _, _ := strings.Cut(fields["Uid"], "\t"); {
+	uids := strings.Fields(fields["Uid"]) // Real, effective, saved and file system.
+	switch {
 	case err == nil:
-	case uid != "" && uid != strconv.Itoa(os.Getuid()):
-		return "" // Another user's process, as process 1 is.
+	case len(uids) > 1 && uids[1] != strconv.Itoa(os.Geteuid()):
+		return "" // Another user's process, as process 1 is on most hosts.
 	case fields["Name"] == "systemd" && fields["PPid"] == "1":
 		// The login's own, which adopts orphans in a plain shell and whose
 		// variables the kernel withholds. niwa finds no sign of a session in
