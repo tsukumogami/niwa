@@ -572,8 +572,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	// The errors of the re-apply and the verify can quote a settings value,
 	// so the defer line names the file and the kinds of cause instead.
 	if err := watch.ReapplyReviewSettings(inst, sandbox, rec.GuardPath); err != nil {
-		return "", watchDefer(watchDeferReviewSettings,
-			"the review settings in .claude/settings.json couldn't be re-applied; a settings file that doesn't parse, or one that sets disableAllHooks, refuses the wake")
+		return "", watchDefer(watchDeferReviewSettings, reapplyRefusedText)
 	}
 	merged, err := readReviewSettings(inst)
 	if err != nil || watch.VerifyReviewSettings(merged, inst, sandbox) != nil {
@@ -624,6 +623,11 @@ const (
 	reviewLocalSettingsRel = ".claude/settings.local.json"
 	reviewMCPConfigRel     = ".mcp.json"
 )
+
+// reapplyRefusedText is the defer line for review settings that can't be
+// re-applied. CheckReviewSettingsSources names the causes; its error can quote
+// a settings value, so this doesn't pass it on.
+const reapplyRefusedText = "the review settings couldn't be re-applied: .claude/settings.json or .claude/settings.local.json can't be read, doesn't parse or sets disableAllHooks, or settings.local.json names another permission mode"
 
 // checkReviewSettingsFiles refuses the wake over .claude/settings.local.json
 // or .mcp.json in the review instance. cur is the instance's digest as the
@@ -719,8 +723,7 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // is outside the digest, and both refuse an entry there as review-settings.
 func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 	if err := watch.CheckReviewSettingsSources(inst); err != nil {
-		return watchDefer(watchDeferReviewSettings,
-			"the review settings in .claude/settings.json couldn't be re-applied; a settings file that doesn't parse, or one that sets disableAllHooks, refuses the wake")
+		return watchDefer(watchDeferReviewSettings, reapplyRefusedText)
 	}
 	cur := snapshotReviewSettings(inst)
 	if err := checkReviewSettingsFiles(inst, rec, cur); err != nil {
