@@ -2965,8 +2965,7 @@ The instance root's settings already carry niwa's SessionStart hook,
 unchanged; only what the command prints has grown. On `startup` it adds
 nothing, since the launch prompt already holds the block, so its startup
 output is what it always was. On `resume`, `clear` and `compact` it appends a
-dispatched session's block after the layout and any koto dispatcher notice,
-exactly once.
+dispatched session's block after the layout, exactly once.
 
 Only the instance root's settings have this hook. A session that `niwa
 resume` or `niwa retask` starts in a worktree doesn't run it, so it gets its
