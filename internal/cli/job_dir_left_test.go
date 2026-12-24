@@ -251,6 +251,22 @@ func TestCleanupKeepsAnUnpushedCommitOfAnEntryThatIsGone(t *testing.T) {
 	assertNothingAt(t, dir, "the work was let go")
 }
 
+// A repository without a remote has its commits nowhere else.
+func TestCleanupKeepsARepositoryWithoutARemoteOfAnEntryThatIsGone(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	dir := leftJobDir(t, f, tgtAlpha.sessionID)
+	clone := jobDirRepo(t, f.root, dir)
+	passGit(t, clone, "remote", "remove", "origin")
+
+	_, _, err := f.run(t, tgtAlpha.sessionID)
+	if err == nil || !names(err.Error(), dir) {
+		t.Errorf("err = %v; want a refusal that names %s", err, dir)
+	}
+	passGit(t, clone, "rev-parse", "--verify", "-q", "HEAD")
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
 // With the instance gone too, a directory the pass keeps for a leftover commit
 // goes with cleanup, whose removal record lists the commit.
 func TestCleanupRecordsALeftoverCommitWhenTheInstanceIsGone(t *testing.T) {
@@ -500,6 +516,110 @@ func TestDestroyWhenSessionsCantBeListedKeepsWhatLeadsToTheJobDirectory(t *testi
 				t.Error("the session's record is gone")
 			}
 		})
+	}
+}
+
+// The session records go with the workspace root. One whose instance is gone,
+// as a reap keeps it for a directory it couldn't remove, stops both ways of
+// destroying a workspace: with an instance left in it and with none. Nothing
+// is removed, and the command the refusal names clears the way.
+func TestDestroyWorkspaceKeepsARecordThatLeadsToAJobDirectory(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		t.Run(fmt.Sprintf("empty %v", empty), func(t *testing.T) {
+			root, jobDir := leftDestroySetup(t, false, !empty, false)
+			gone := []string{"alpha"}
+			if empty {
+				gone = append(gone, "beta")
+			}
+			for _, name := range gone {
+				if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := runDestroy(destroyCmd, nil)
+			if err == nil || !names(err.Error(), jobDir) || !strings.Contains(err.Error(), "niwa cleanup "+ownerSID) {
+				t.Errorf("err = %v; want a refusal that names %s and the cleanup", err, jobDir)
+			}
+			if _, err := os.Stat(jobDir); err != nil {
+				t.Errorf("the job directory went: %v", err)
+			}
+			if !mappingExists(t, root, ownerSID) {
+				t.Error("the record that leads to the directory is gone")
+			}
+			if !empty {
+				assertInstancesExist(t, root, "beta")
+			}
+
+			if err := os.RemoveAll(jobDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := runDestroy(destroyCmd, nil); err != nil {
+				t.Fatalf("destroy with the directory gone: %v", err)
+			}
+			assertNothingAt(t, root, "destroy succeeded")
+		})
+	}
+}
+
+// Only a session Claude Code no longer lists needs its record: a listed one's
+// directory is still led to. A listing or a record that can't be read keeps
+// the workspace.
+func TestDestroyWorkspaceAsksWhetherTheRecordIsStillNeeded(t *testing.T) {
+	for _, tc := range []string{"listed", "no listing", "unreadable record"} {
+		t.Run(tc, func(t *testing.T) {
+			root, jobDir, fake := destroyVetSetup(t, false, false, "")
+			for _, name := range []string{"alpha", "beta"} {
+				if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch tc {
+			case "no listing":
+				fake.listErr = errors.New("no answer")
+			case "unreadable record":
+				writeTestFile(t, filepath.Join(root, ".niwa", "sessions", ownerSID+".json"), "{")
+			}
+			err := runDestroy(destroyCmd, nil)
+			if tc == "listed" {
+				if err != nil {
+					t.Fatalf("destroy: %v", err)
+				}
+				assertNothingAt(t, root, "destroy succeeded")
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "the workspace was kept") {
+				t.Errorf("err = %v; want the workspace kept", err)
+			}
+			for _, path := range []string{root, jobDir} {
+				if _, err := os.Stat(path); err != nil {
+					t.Errorf("%s went: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+// A claude rm that fails after it dropped the entry leaves the directory with
+// nothing but the record leading to it, so the root and the record stay.
+func TestDestroyWorkspaceKeepsTheRecordWhenClaudeRmFailsHalfway(t *testing.T) {
+	root, jobDir, fake := destroyVetSetup(t, false, true, "testws")
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
+		fake.rows = nil
+		return "", errors.New("exit status 1")
+	}
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
+
+	err := runDestroy(destroyCmd, nil)
+	if err == nil || !names(err.Error(), jobDir) {
+		t.Errorf("err = %v; want %s named", err, jobDir)
+	}
+	if _, err := os.Stat(jobDir); err != nil {
+		t.Errorf("the job directory went: %v", err)
+	}
+	if !mappingExists(t, root, ownerSID) {
+		t.Error("the record that leads to the directory is gone")
 	}
 }
 

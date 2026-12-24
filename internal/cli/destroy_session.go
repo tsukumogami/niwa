@@ -102,6 +102,54 @@ func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, ins
 	return left, nil
 }
 
+// refuseRecordsLeftWithRoot refuses to remove the workspace root while a
+// session record goes with it that is the last thing leading to a job
+// directory: one whose session Claude Code no longer lists. A reap keeps such
+// a record when its instance is gone and it couldn't remove the directory. The
+// directory isn't judged or removed here; the error names the command that
+// does both. handled are the records whose directories the caller sees to
+// itself, and next is the destroy to run after the cleanup. A record, a jobs
+// root or a listing that can't be read refuses too, the listing only once a
+// directory is found.
+func refuseRecordsLeftWithRoot(ctx context.Context, f *removalpass.JobDirFinisher, handled []workspace.SessionMapping, list removalpass.ClaudeSessionLister, next string) error {
+	unknown := func(err error) error {
+		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: whether a session record in it still leads to a job directory is unknown: %w; run %s again once that is settled", err, next), clidoc.AnswerCouldNotCheck)
+	}
+	mappings, unread, err := workspace.ReadSessionStore(f.WorkspaceRoot)
+	if err != nil {
+		return unknown(err)
+	}
+	if len(unread) > 0 {
+		return unknown(unread[0])
+	}
+	var rows []removalpass.ClaudeSessionRow
+	listed := false
+	for _, m := range mappings {
+		isHandled := slices.ContainsFunc(handled, func(h workspace.SessionMapping) bool { return h.SessionID == m.SessionID })
+		if isHandled || !removalpass.ObservedAgentMapping(m.Agent) {
+			continue
+		}
+		dir, err := f.Find(m.SessionID)
+		if err != nil {
+			return unknown(err)
+		}
+		if dir == "" {
+			continue
+		}
+		if !listed {
+			if rows, err = list(ctx); err != nil {
+				return unknown(fmt.Errorf("Claude Code's sessions could not be listed, and session %s's job directory %s is still there: %s", m.SessionID, dir, removal.ScrubEvidence(err.Error(), 400)))
+			}
+			listed = true
+		}
+		if slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool { return r.SessionID == m.SessionID }) {
+			continue
+		}
+		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: session %s's job directory %s is still there, and only its session record in the workspace leads to it; remove it with niwa cleanup %s, then run %s again", m.SessionID, dir, m.SessionID, next), clidoc.AnswerHeld)
+	}
+	return nil
+}
+
 // destroySessions is the sessions destroy will pass to claude rm: every
 // mapped Claude session of instanceDirs that the listing holds, stopped. A
 // listing or a session store that can't be read passes no session to claude

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -738,6 +739,19 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		return guardStop(err, "run niwa destroy again once it is done")
 	}
 
+	// The session records go with the root, and one can be the last thing that
+	// leads to a job directory Claude Code left.
+	if !destroyKeepSession {
+		cc := newClaudeCalls(workspaceRoot)
+		defer cc.Close()
+		ctx := removalpass.WithClaudeCalls(context.Background(), cc)
+		finisher, closeFinisher := newHandFinisher(cc, workspaceRoot, false)
+		defer closeFinisher()
+		if err := refuseRecordsLeftWithRoot(ctx, finisher, nil, listClaudeSessionsOnce(cc), "niwa destroy"); err != nil {
+			return err
+		}
+	}
+
 	judgment := newRootJudgment(workspaceRoot)
 	defer func() {
 		if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
@@ -981,6 +995,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		var closeFinisher func()
 		finisher, closeFinisher = newHandFinisher(cc, workspaceRoot, false)
 		defer closeFinisher()
+		inInstances := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instances)
+		if err := refuseRecordsLeftWithRoot(ctx, finisher, inInstances, listSessions, "niwa destroy --workspace"); err != nil {
+			return err
+		}
 		sessions, byInstance = destroySessionsByInstance(ctx, workspaceRoot, instances, listSessions)
 		// With them, the directories Claude Code left of sessions it no
 		// longer lists, which destroy removes itself.
@@ -1141,6 +1159,13 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 			// commands take time, so the root is checked again after them.
 			if err := guard(); err != nil {
 				return err
+			}
+			// A claude rm that failed can still have dropped the session's
+			// entry, and that session's record goes with the root too.
+			if !destroyKeepSession {
+				if err := refuseRecordsLeftWithRoot(ctx, finisher, settleMappings, listClaudeSessionsOnce(cc), "niwa destroy"); err != nil {
+					return err
+				}
 			}
 			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
 			if err := guard(); err != nil {

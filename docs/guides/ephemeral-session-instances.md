@@ -1797,6 +1797,13 @@ a pass runs out of time, they stay too, the message names the directory and the
 reason, and the next run goes on with what is left. A reap settles a stored
 session record with such a directory after those without one.
 
+Destroying a whole workspace takes its session records along, those of instances
+that are already gone too. When one of those still leads to a job directory of a
+session Claude Code no longer lists, `niwa destroy --workspace`, and `niwa
+destroy` in a workspace with no instances, keep the workspace, name the directory
+and the `niwa cleanup` command that removes it. A record that can't be read keeps
+the workspace too. With `--keep-session` neither looks.
+
 When Claude Code's sessions can't be listed, `niwa destroy` and `niwa destroy
 --workspace` stop before they remove anything. `niwa destroy --force` still
 removes the instance. It names each job directory it leaves and keeps the session
