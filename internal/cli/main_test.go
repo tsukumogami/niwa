@@ -230,6 +230,14 @@ func runWithAgentStubs(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "prepending the agent stubs to PATH: %v\n", err)
 		return 1
 	}
+	// niwa asks gh for a token whenever no variable carries one, so many
+	// tests start gh without meaning to. They get a stand-in nobody is signed
+	// in to, never the developer's own.
+	ghInvocations, err := stubGh(filepath.Join(dir, "gh-stub"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "putting the gh stand-in on PATH: %v\n", err)
+		return 1
+	}
 	// A test that starts an installed koto with a session backend in its
 	// environment fails the run.
 	kotoLeaks, err := kotoenv.Guard(filepath.Join(dir, "koto-guard"))
@@ -313,6 +321,12 @@ func runWithAgentStubs(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "FAIL: a test in this package ran an agent binary instead of a fake.\n"+
 			"On a machine with that agent installed it would have started a real session.\n"+
 			"Stub the launcher (dispatchLaunch) or empty PATH in the test. Invocations:\n%s", log)
+		return 1
+	}
+	if calls := ghInvocations(); calls != "" {
+		fmt.Fprintf(os.Stderr, "FAIL: a test in this package ran gh with no fake of its own.\n"+
+			"On a developer's machine that would have been their real gh.\n"+
+			"Put a fake gh first on PATH in the test. Invocations:\n%s", calls)
 		return 1
 	}
 	if leaks := kotoLeaks(); leaks != "" {
