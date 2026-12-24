@@ -244,7 +244,41 @@ All six calls are in the outside program and in one tree since step 4, so both c
 
 ### Step 6: the release-notes check refuses draft notes that leave out a declared break
 
-`go run ./compat/check release-notes --notes <file>`, given the draft notes for a range with a declared break, exits non-zero naming each declared name missing under "Breaking changes", and exits 0 once the notes carry it; missing or empty notes fail when a break is declared and pass when none is. The command and its tests are this step; running it ahead of a tag is the follow-up pull request's.
+**Goal**: `go run ./compat/check release-notes --notes <file>` reads the draft notes of the release being made and fails when a break declared since the last release isn't in them. It names each declared name missing under a `## Breaking changes` heading, and passes once the notes carry them all. The command and its tests are this step; running it ahead of a tag is the follow-up pull request's.
+
+What step 5 left to build on. `compat/check/ledger.go` reads the ledger: `readLedger(root, pkg)` gives a tree's declarations and refuses a malformed line or two lines for one name, and `live(now, shipped)` gives the ones the last release doesn't hold. A declaration's `Name` is without the import path. `earlierRelease` in `compat/check/main.go` finds the last release among the commit's ancestors, leaves out a tag on the commit itself, and answers `no-earlier-release` when none holds the outside program. `extract` in `compat/check/compare.go` writes a release's files to a folder. `newComparison` joins these, but it also serves both trees as modules, which this command has no use for.
+
+Four things this step settles:
+
+- `readLedger` needs the module path. The comparison gets it from `modserve`, which serves a whole tree to find it. The command needs a lighter way to read it from a `go.mod`, on both sides, with `GOTOOLCHAIN=local` as `modserve` reads it. When the two paths differ, the compatibility check fails before it reads a ledger, and this command says the same rather than read one tree's lines under the other's path.
+- With no earlier release that holds the program, `compatibility` stops before it reads the ledger. A malformed line exits 0 there, and only `TestReadLedger` catches it in the committed file. Here every line of the ledger is live then, because no release has shipped one, and the ledger is read.
+- A tag on the commit itself is left out of the search for the last release. That is right for the release commit, where this command runs. It also means that uncommitted edits on a tagged commit are compared with the release before it, so a break that release already shipped is asked for again until the edits are committed. The guide says to commit first; it doesn't today.
+- `main` takes one argument today and prints one usage line. The new command adds a flag and a second usage line, and keeps exit status 2 for wrong usage.
+
+**Acceptance Criteria**:
+
+- [ ] With a declared break and notes that don't name it, the command exits 1 and prints the declared name, written as the ledger writes it (`<import path>.<Name>` or `<import path>.<Type>.<Member>`), the words "Breaking changes" and the notes file.
+- [ ] With two declared breaks and notes that carry one, it names the other and not the first. With both missing, it names both.
+- [ ] A name counts only under a `## Breaking changes` heading. In another section, before the heading, or after the next heading of the same or a higher level, it is missing. Under a deeper heading inside that section it counts.
+- [ ] A name counts only whole: `example.com/lib.AnswerAll` or `example.com/lib.Answer.Field` in the notes doesn't carry a declared `example.com/lib.Answer`. The name is matched as fixed text, so a `.` in it matches only a `.`.
+- [ ] Notes with Windows line endings, and a name written in backquotes or in a list item, are read the same way.
+- [ ] A missing notes file and an empty one each fail when a break is declared, naming every declared name, and each pass when none is.
+- [ ] A line the last release holds asks nothing of the notes. A name declared again with a new sentence does.
+- [ ] A tag on the commit itself changes no result, so the command gives the same answer before and after the release is tagged.
+- [ ] With no earlier release that holds the outside program, every line of the ledger has to be in the notes, and an empty ledger passes. The command prints no `did not run` line for this, and declares nothing new in `compat/did-not-run.txt`.
+- [ ] When the newest release has no outside program and an older one has it, the command fails as `compatibility` does, naming the newer.
+- [ ] A malformed ledger and two lines for one name fail as they do in `compatibility`.
+- [ ] A missing `--notes`, an unknown subcommand and an extra argument each exit 2 and print both usage lines. `compatibility` takes no flag and prints what it prints today.
+- [ ] The command builds nothing, reaches no network, and writes only under a temporary folder it makes and removes. The notes' text is searched and never run, and the error quotes none of it.
+- [ ] `docs/guides/library.md` says how to run the command and when: "Declaring a break" says that the notes carry the declared names, and "What the checks don't cover yet" no longer says that nothing holds the notes to the ledger. It says instead that no workflow runs this check yet.
+- [ ] The compatibility check serves each tracked file once when the index still holds a merge's sides of it. `git ls-files` lists such a path once for each side, and today the check then fails on a zip with two entries of one name.
+- [ ] The tests make their repositories in temporary folders with release tags of their own, and none names a real niwa release.
+
+**Check**: In a throwaway repository made from the checkout's tracked files, with a release tag on its first commit: rename one exported function, edit the outside program to match and declare the break in `compat/breaking.txt`. Run `go run ./compat/check release-notes --notes <file>` with notes that have no "Breaking changes" section: it exits non-zero and prints the declared name. Add the section with the name and run it again: it exits zero.
+
+**Dependencies**: Step 5
+
+**Files**: `compat/check/main.go`, `compat/check/ledger.go`, `compat/check/compare.go`, a new file for the command and its test in `compat/check/`, `internal/modserve/`, `docs/guides/library.md`, `CLAUDE.md` (the index line for the guide)
 
 ### Step 7: writing a published format with an unpublished version, or changing it under an old version, fails the format check by name
 
