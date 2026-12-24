@@ -22,7 +22,7 @@
         {
           "workflow": ".github/workflows/test.yml",
           "job": "Test (ubuntu-latest)",
-          "runs": "go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./..."
+          "runs": "scripts/ci/unit-suite.sh"
         }
       ],
       "max_procs": 1024
@@ -59,7 +59,7 @@
         {
           "workflow": ".github/workflows/test.yml",
           "job": "Test (ubuntu-latest)",
-          "runs": "go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./..."
+          "runs": "scripts/ci/unit-suite.sh"
         }
       ]
     },
