@@ -424,6 +424,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		name string
 		do   func(s fixturews.Session, held *InstanceLock, shared bool)
 	}
+	const withALock = "RemovalVerdict with a lock"
 	calls := []call{
 		{"ListSessions", func(fixturews.Session, *InstanceLock, bool) {
 			if got := sessions(); got != wantSessions {
@@ -442,7 +443,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 				t.Errorf("RemovalVerdict gave\n%s\nalone\n%s\nand beside a holder\n%s", got, alone[s.Dir], beside[s.Dir])
 			}
 		}},
-		{"RemovalVerdict with a lock", func(s fixturews.Session, held *InstanceLock, _ bool) {
+		{withALock, func(s fixturews.Session, held *InstanceLock, _ bool) {
 			if got := verdict(s, held); got != alone[s.Dir] {
 				t.Errorf("RemovalVerdict with a lock gave\n%s\nand alone\n%s", got, alone[s.Dir])
 			}
@@ -461,13 +462,13 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	}
 	overlapped := []string{"CallerStanding"} // TestCallerStandingBesideEveryCall
 	for _, c := range calls {
-		if c.name != calls[3].name {
+		if c.name != withALock {
 			overlapped = append(overlapped, c.name)
 		}
 	}
 	overlapsEvery(t, overlapped)
 	takesTheLock := func(c call) bool {
-		return slices.Contains([]string{"LockInstance", "RemovalVerdict", calls[3].name}, c.name)
+		return slices.Contains([]string{"LockInstance", "RemovalVerdict", withALock}, c.name)
 	}
 	for i, a := range calls {
 		for _, b := range calls[i:] {
@@ -478,7 +479,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 					call
 					s fixturews.Session
 				}{{a, w.Stopped}, {b, second}} {
-					if c.name == calls[3].name && locked[c.s.Dir] == nil {
+					if c.name == withALock && locked[c.s.Dir] == nil {
 						l, err := LockInstance(c.s.Dir, "overlap")
 						must(t, err)
 						locked[c.s.Dir] = l
@@ -487,7 +488,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 				var both sync.WaitGroup
 				both.Add(2)
 				meet = func() { both.Done(); both.Wait() }
-				if a.name == calls[3].name && b.name == a.name && second == w.Stopped {
+				if a.name == withALock && b.name == a.name && second == w.Stopped {
 					// Verdicts under one lock take turns. The first goes on
 					// once the second waits for it.
 					var once sync.Once
