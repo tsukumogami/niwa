@@ -2,9 +2,12 @@ package admission
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
 )
 
@@ -67,6 +70,50 @@ func TestCheckDisabledReadsNothing(t *testing.T) {
 	}
 	if read {
 		t.Fatal("a disabled check must not read the disk")
+	}
+}
+
+// TestReadTakesTheFloorFromBothConfigurations: the machine's floor wins over
+// the workspace's, the off switch reads nothing, and a workspace configuration
+// that can't be read sets no floor.
+func TestReadTakesTheFloorFromBothConfigurations(t *testing.T) {
+	withFree(t, 10*gib, nil)
+	workspace := func(body string) string {
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, ".niwa"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".niwa", "workspace.toml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	floored := workspace("[workspace]\nname = \"ws\"\n\n[session.admission]\ndisk_floor_gib = 7\n")
+	machine := &config.GlobalConfig{}
+	machine.Global.Admission = &config.AdmissionSettings{DiskFloorGiB: 20}
+	off := false
+	disabled := &config.GlobalConfig{}
+	disabled.Global.Admission = &config.AdmissionSettings{Enabled: &off}
+
+	for _, c := range []struct {
+		name  string
+		gc    *config.GlobalConfig
+		root  string
+		floor int
+		from  Level
+		short bool
+	}{
+		{"the workspace's floor", &config.GlobalConfig{}, floored, 7, LevelWorkspace, false},
+		{"the machine's floor wins", machine, floored, 20, LevelMachine, true},
+		{"a configuration that can't be read", &config.GlobalConfig{}, workspace("not toml ["), 15, LevelBuiltin, true},
+	} {
+		vs := Read(c.gc, c.root)
+		if len(vs) != 1 || vs[0].FloorGiB != c.floor || vs[0].FloorFrom != c.from || vs[0].Short != c.short {
+			t.Errorf("%s: got %+v", c.name, vs)
+		}
+	}
+	if vs := Read(disabled, floored); len(vs) != 0 {
+		t.Errorf("a check turned off gave %+v", vs)
 	}
 }
 
