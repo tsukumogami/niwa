@@ -1,0 +1,294 @@
+package removal
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// endedLine is statLine for a process or thread that has ended.
+func endedLine(id int, startTicks uint64) string {
+	return fmt.Sprintf("%d (make) Z 500 0 0 0 -1 %d 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", id, pfExiting, startTicks)
+}
+
+const (
+	endedPID   = 501
+	endedTicks = 7
+)
+
+// endedFirstThread builds a fake /proc tree holding process 500, which reads
+// as usual, and process 501 of user uid, whose first thread has ended. It
+// returns the tree's root and 501's directory; its other threads are the
+// test's to add with fakeThread.
+func endedFirstThread(t *testing.T, uid int) (root, dir string) {
+	t.Helper()
+	root = t.TempDir()
+	fakeProc(t, root, 500, statLine(500, "sh", 1, 1), "/", map[string]string{"0": "/dev/null"})
+	dir = fakeProc(t, root, endedPID, endedLine(endedPID, endedTicks), "", nil)
+	status := fmt.Sprintf("Name:\tmake\nUid:\t%d\t%d\t%d\t%d\n", uid, uid, uid, uid)
+	if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeThread(t, dir, endedPID, endedLine(endedPID, endedTicks), "")
+	return root, dir
+}
+
+// fakeThread adds a thread to a fake process, with one open file when it has
+// a working directory.
+func fakeThread(t *testing.T, dir string, tid int, stat, cwd string) string {
+	t.Helper()
+	var fds map[string]string
+	if cwd != "" {
+		fds = map[string]string{"3": filepath.Join(cwd, "out.o")}
+	}
+	return fakeProc(t, filepath.Join(dir, "task"), tid, stat, cwd, fds)
+}
+
+// onProcRead calls f with the name of each /proc file about to be read, for
+// the rest of the test. When f returns an error, the read fails with it.
+func onProcRead(t *testing.T, f func(name string) error) {
+	t.Helper()
+	origFile, origLink := procReadFile, procReadlink
+	t.Cleanup(func() { procReadFile, procReadlink = origFile, origLink })
+	procReadFile = func(name string) ([]byte, error) {
+		if err := f(name); err != nil {
+			return nil, &fs.PathError{Op: "read", Path: name, Err: err}
+		}
+		return origFile(name)
+	}
+	procReadlink = func(name string) (string, error) {
+		if err := f(name); err != nil {
+			return "", &fs.PathError{Op: "readlink", Path: name, Err: err}
+		}
+		return origLink(name)
+	}
+}
+
+func rewrite(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func removeAll(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wantListed reads the tree and checks that 501 is listed in cwd, or left out
+// when cwd is empty, and that 500 is listed either way.
+func wantListed(t *testing.T, root, cwd string) {
+	t.Helper()
+	got, err := readProc(root, time.Unix(0, 0), 100)
+	if err != nil {
+		t.Fatalf("the listing failed: %v", err)
+	}
+	if len(got) == 0 || got[0].PID != 500 {
+		t.Fatalf("read %+v, want process 500 first", got)
+	}
+	if cwd == "" {
+		if len(got) != 1 {
+			t.Errorf("read %+v, want only process 500", got)
+		}
+		return
+	}
+	if len(got) != 2 {
+		t.Fatalf("read %+v, want processes 500 and 501", got)
+	}
+	p := got[1]
+	start := time.Unix(0, 0).Add(endedTicks * 10 * time.Millisecond)
+	if p.PID != endedPID || p.PPID != 500 || !p.Start.Equal(start) || p.Cwd != cwd ||
+		len(p.Files) != 1 || p.Files[0] != filepath.Join(cwd, "out.o") {
+		t.Errorf("read %+v, want 501 of parent 500, started %v, in %s with its open file", p, start, cwd)
+	}
+}
+
+// wantFailed reads the tree and checks that the listing fails with want.
+func wantFailed(t *testing.T, root, want string) {
+	t.Helper()
+	got, err := readProc(root, time.Unix(0, 0), 100)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("read %+v with error %v, want an error with %q", got, err, want)
+	}
+}
+
+func TestReadProcReadsAProcessFromAThreadThatStillRuns(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	fakeThread(t, dir, 601, endedLine(601, 8), "")
+	fakeThread(t, dir, 602, statLine(602, "make", 500, 9), "/ws")
+	wantListed(t, root, "/ws")
+}
+
+func TestReadProcLeavesOutAProcessWhoseEveryThreadEnded(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	fakeThread(t, dir, 601, endedLine(601, 8), "")
+	wantListed(t, root, "")
+}
+
+// Another user's process is left out whatever its threads do: here its task
+// directory couldn't be read at all.
+func TestReadProcLeavesOutAnotherUsersProcessWithoutLookingAtItsThreads(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every user's processes")
+	}
+	root, dir := endedFirstThread(t, os.Geteuid()+1)
+	removeAll(t, filepath.Join(dir, "task"))
+	rewrite(t, filepath.Join(dir, "task"), "")
+	wantListed(t, root, "")
+}
+
+func TestReadProcFailsWhenAProcesssThreadsCannotBeRead(t *testing.T) {
+	t.Run("the task directory", func(t *testing.T) {
+		root, dir := endedFirstThread(t, os.Geteuid())
+		removeAll(t, filepath.Join(dir, "task"))
+		rewrite(t, filepath.Join(dir, "task"), "")
+		wantFailed(t, root, "reading process 501 threads")
+	})
+	t.Run("the task directory is refused", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("permissions don't hold for root")
+		}
+		root, dir := endedFirstThread(t, os.Geteuid())
+		task := filepath.Join(dir, "task")
+		if err := os.Chmod(task, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(task, 0o755) })
+		wantFailed(t, root, "reading process 501 threads")
+	})
+	t.Run("a thread's status", func(t *testing.T) {
+		root, dir := endedFirstThread(t, os.Geteuid())
+		thread := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+		failProcRead(t, filepath.Join(thread, "stat"), syscall.EIO)
+		wantFailed(t, root, "reading process 601 status")
+	})
+	t.Run("a thread's working directory", func(t *testing.T) {
+		root, dir := endedFirstThread(t, os.Geteuid())
+		thread := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+		failProcRead(t, filepath.Join(thread, "cwd"), syscall.EIO)
+		wantFailed(t, root, "reading process 501 working directory")
+	})
+}
+
+// A thread that runs and refuses the read: the process is left out, and the
+// listing stands (see readHeldByThread).
+func TestReadProcLeavesOutAProcessWhoseRunningThreadRefusesTheRead(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	thread := fakeThread(t, dir, 601, statLine(601, "ssh-agent", 500, 8), "/ws")
+	failProcRead(t, filepath.Join(thread, "cwd"), syscall.EACCES)
+	wantListed(t, root, "")
+}
+
+// The refusal of a thread that has begun to end says nothing about the
+// process, so the next thread is asked.
+func TestReadProcAsksTheNextThreadWhenOneEndsDuringItsRead(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	first := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/gone")
+	fakeThread(t, dir, 602, statLine(602, "make", 500, 9), "/ws")
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(first, "cwd") {
+			rewrite(t, filepath.Join(first, "stat"), endedLine(601, 8))
+			return syscall.EACCES
+		}
+		return nil
+	})
+	wantListed(t, root, "/ws")
+}
+
+// A thread can start another and end while the list is read. The new one is
+// found by reading the list again.
+func TestReadProcFindsAThreadStartedDuringTheLook(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	old := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/gone")
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(old, "stat") {
+			fakeThread(t, dir, 602, statLine(602, "make", 500, 9), "/ws")
+			removeAll(t, old)
+		}
+		return nil
+	})
+	wantListed(t, root, "/ws")
+}
+
+// Threads that change under every look leave no answer, and no answer isn't
+// a process that has ended.
+func TestReadProcFailsWhenTheThreadsChangeUnderEveryLook(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	tid, looks := 601, 0
+	thread := fakeThread(t, dir, tid, statLine(tid, "make", 500, 8), "/ws")
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(thread, "stat") {
+			looks++
+			removeAll(t, thread)
+			tid++
+			thread = fakeThread(t, dir, tid, statLine(tid, "make", 500, 8), "/ws")
+			return syscall.ESRCH
+		}
+		return nil
+	})
+	wantFailed(t, root, "process 501: its threads changed")
+	if looks != threadLooks {
+		t.Errorf("looked %d times, want %d", looks, threadLooks)
+	}
+}
+
+// A thread that calls exec takes over the pid: its own id is gone and the
+// process's first thread runs again.
+func TestReadProcFindsAProcessWhoseThreadTookOverThePidByExec(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	thread := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/gone")
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(thread, "stat") {
+			removeAll(t, thread)
+			removeAll(t, filepath.Join(dir, "task", "501"))
+			fakeThread(t, dir, endedPID, statLine(endedPID, "cc", 500, endedTicks), "/ws")
+			rewrite(t, filepath.Join(dir, "stat"), statLine(endedPID, "cc", 500, endedTicks))
+		}
+		return nil
+	})
+	wantListed(t, root, "/ws")
+}
+
+// A process that is gone, or whose pid has gone to a later process, has
+// exited: it is left out, and the listing stands.
+func TestReadProcLeavesOutAProcessThatGoesDuringTheLook(t *testing.T) {
+	stages := map[string]string{
+		"before its threads are listed": "status",
+		"as a thread is looked at":      filepath.Join("task", "601", "stat"),
+		"as a thread is read":           filepath.Join("task", "601", "cwd"),
+	}
+	for name, stage := range stages {
+		t.Run("gone "+name, func(t *testing.T) {
+			root, dir := endedFirstThread(t, os.Geteuid())
+			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+			gone := false
+			onProcRead(t, func(name string) error {
+				if name == filepath.Join(dir, stage) && !gone {
+					gone = true
+					removeAll(t, dir)
+				}
+				return nil
+			})
+			wantListed(t, root, "")
+		})
+		t.Run("reused "+name, func(t *testing.T) {
+			root, dir := endedFirstThread(t, os.Geteuid())
+			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+			onProcRead(t, func(name string) error {
+				if name == filepath.Join(dir, stage) {
+					rewrite(t, filepath.Join(dir, "stat"), endedLine(endedPID, endedTicks+1))
+				}
+				return nil
+			})
+			wantListed(t, root, "")
+		})
+	}
+}

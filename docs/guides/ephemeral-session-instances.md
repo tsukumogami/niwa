@@ -2373,6 +2373,11 @@ long as a background process its session started outlives it, such as a
 watch, a dev server or a keep-alive loop. `niwa helper` registers such a
 process so the reap leaves it out of that check.
 
+On Linux, a process counts as live while any of its threads runs, even when its
+first thread has ended. One limit: a process that refuses to have its working
+directory read, as some key agents and browsers do on Linux, isn't seen by this
+check and doesn't keep the unit.
+
 Run it from inside the instance, right after starting the process, from the
 program that started it:
 
