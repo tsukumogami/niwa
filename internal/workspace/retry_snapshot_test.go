@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,8 +193,12 @@ func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
 		filepath.Join(made, "b"): {fresh: true},
 		filepath.Join(busy, "c"): {fresh: true},
 	}
-	if named, err := restoreFailedRetry(snap, writes, targets); err != nil || len(named) != 0 {
-		t.Fatalf("restoreFailedRetry = %v, %v, want nothing named", named, err)
+	named, err := restoreFailedRetry(snap, writes, targets)
+	if err != nil {
+		t.Fatalf("restoreFailedRetry: %v", err)
+	}
+	if want := []string{`"busy" (added)`}; !slices.Equal(named, want) {
+		t.Errorf("named = %v, want %v", named, want)
 	}
 	if _, err := os.Lstat(made); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the group directory the run made is still there: %v", err)

@@ -730,9 +730,13 @@ named on standard error, after the failure itself: paths only, the first twenty
 and a count of the rest. An instance-level write that a step doesn't log is
 left and named too, so a missed one costs a leftover file, not somebody's work.
 
-Two short gaps remain. A change something else makes to one of a step's own
-paths while that step is writing counts as niwa's, and a change that lands
-between the last look at a path and its undo is lost.
+Some gaps remain. A change something else makes to one of a step's own paths
+while that step is writing counts as niwa's. That is short except for a
+marketplace fetched into the instance, whose own folder is watched across the
+download. A change that lands between the last look at a path and its undo is
+lost. And when a path niwa writes is a symlink, or is under one, that leads out
+of the instance or into a repository, what niwa wrote through it is neither
+undone nor named.
 
 The state file is left as it was. A failed clone removes the partial directory
 and saves state with the repository still `cloned: false` (R26). A retry never

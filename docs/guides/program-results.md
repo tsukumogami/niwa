@@ -1240,7 +1240,9 @@ tell a script's files from anyone else's. Standard error names those paths after
 the failure, each with `added`, `changed`, `removed` or `can't be read`: the
 first twenty, then how many more. An added folder is named once, without what
 is in it. The JSON refusal doesn't list them. Look through them before the next
-try, since niwa won't remove them.
+try, since niwa won't remove them. If a file niwa writes is a link that leads out
+of the instance or into a repository, what the retry wrote through it is neither
+taken back nor named.
 
 A retry whose instance holds more than 64 MiB outside the repository directories
 refuses with `failed` before it changes anything.

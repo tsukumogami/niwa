@@ -483,7 +483,7 @@ func TestRetryRepo_RestoresTheInstanceWhenAContentStepFails(t *testing.T) {
 				t.Fatal(err)
 			}
 			repoDirs := []string{filepath.Join("all", "alpha"), filepath.Join("all", "beta")}
-			growRetryConfig(t, h)
+			growRetryConfig(t, h, instanceRoot)
 			before := retryTreeOutside(t, instanceRoot, repoDirs...)
 			alphaBefore := retrySnapshotTree(t, filepath.Join(instanceRoot, "all", "alpha"))
 			outsideBefore := retrySnapshotTree(t, outside)

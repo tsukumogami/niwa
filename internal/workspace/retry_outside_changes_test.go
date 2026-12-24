@@ -89,7 +89,7 @@ type retryPluginClient struct {
 // growRetryConfig gives h's configuration something for every step that
 // writes at the instance level, none of which the instance has yet. It turns
 // the shared git history off, so the retry builds no mirror from the network.
-func growRetryConfig(t *testing.T, h *setupVerdictHarness) {
+func growRetryConfig(t *testing.T, h *setupVerdictHarness, instanceRoot string) {
 	t.Helper()
 	noStableRelease(t)
 	putBody := func(rel, body string) {
@@ -149,6 +149,27 @@ url = "https://docs.example.com"
 		t.Fatal(err)
 	}
 	h.applier.GlobalConfigDir = globalDir
+
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	state, err := LoadState(instanceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.OverlayURL = "acme/overlay"
+	if err := SaveState(instanceRoot, state); err != nil {
+		t.Fatal(err)
+	}
+	h.applier.headSHA = func(string) (string, error) { return strings.Repeat("2", 40), nil }
+	h.applier.cloneOrSync = func(_ context.Context, _, dir string) (bool, int, error) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return true, 0, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), nil, 0o644); err != nil {
+			return true, 0, err
+		}
+		return true, 1, os.WriteFile(filepath.Join(dir, "CLAUDE.overlay.md"), []byte("# overlay\n"), 0o644)
+	}
+
 	h.applier.DeveloperHome = t.TempDir()
 	h.applier.SkipPluginInstall = true
 	h.applier.GitHubClient = &retryPluginClient{
@@ -166,7 +187,7 @@ url = "https://docs.example.com"
 }
 
 // Every step that writes at the instance level runs, changing or adding its
-// files, and then a repository's step fails. All of it is undone, and with
+// files, and then the run fails at its end. All of it is undone, and with
 // nothing changed from outside, the error names no path. A step that stops
 // logging its writes fails this test.
 func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
@@ -176,25 +197,27 @@ func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 	if err := os.WriteFile(root, []byte("# the old root document\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	growRetryConfig(t, h)
+	growRetryConfig(t, h, instanceRoot)
 	repoDirs := []string{filepath.Join("all", "alpha"), filepath.Join("all", "beta")}
 	before := retryTreeOutside(t, instanceRoot, repoDirs...)
 
 	var cloned []string
 	cloneRetriedInto(h, &cloned)
 	var during map[string]string
-	h.applier.Materializers = append(h.applier.Materializers, &retryStep{repo: "beta", do: func(string) error {
+	h.applier.afterPipeline = func() error {
 		during = retryTreeOutside(t, instanceRoot, repoDirs...)
 		return errRetryStep
-	}})
+	}
 
 	_, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{})
 	if !errors.Is(err, errRetryStep) {
-		t.Fatalf("RetryRepo = %v, want the content step's failure\n%s", err, h.out.String())
+		t.Fatalf("RetryRepo = %v, want the late failure\n%s", err, h.out.String())
 	}
 	for _, rel := range []string{
 		"CLAUDE.md", "CLAUDE.global.md", "all/CLAUDE.md", ".claude/hooks/pre_tool_use/check.sh",
 		".claude/settings.json", "made/by-niwa/shared.json", ".niwa/marketplaces/tools",
+		"CLAUDE.overlay.md", ".claude/rules/workspace-imports.md",
+		".codex/skills/niwa", ".niwa/launch-plugins.json",
 	} {
 		if got, ok := during[filepath.FromSlash(rel)]; !ok || got == before[filepath.FromSlash(rel)] {
 			t.Errorf("no step wrote %s before the failure, so nothing here shows it is undone", rel)
@@ -406,5 +429,62 @@ func TestRetryRepo_KeepsAndNamesASetupScriptsFile(t *testing.T) {
 	}
 	if !strings.HasSuffix(err.Error(), `: "from-script.txt" (added)`) {
 		t.Errorf("RetryRepo = %q, want it to name the script's file alone", err)
+	}
+}
+
+// A folder niwa put where a file was, and somebody then added to, stays, and
+// keeping it isn't an error.
+func TestRetryWrites_UndoKeepsAFolderThatReplacedAFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "swapped")
+	if err := os.WriteFile(path, []byte("before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := takeRetrySnapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := &retryWrites{root: snap.root}
+	done := writes.begin(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done()
+	theirs := filepath.Join(path, "theirs.txt")
+	if err := os.WriteFile(theirs, []byte("a person"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writes.undo(); err != nil {
+		t.Errorf("undo: %v", err)
+	}
+	if got, err := os.ReadFile(theirs); err != nil || string(got) != "a person" {
+		t.Errorf("the added file holds %q, %v", got, err)
+	}
+	if got, want := snap.changed(), []string{`"swapped" (changed)`}; !slices.Equal(got, want) {
+		t.Errorf("changed = %v, want %v", got, want)
+	}
+}
+
+// A folder that can't be listed any more is named once.
+func TestRetrySnapshot_NamesAnUnreadableFolderOnce(t *testing.T) {
+	skipAsRoot(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "dir")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := takeRetrySnapshot(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if got, want := snap.changed(), []string{`"dir" (changed)`}; !slices.Equal(got, want) {
+		t.Errorf("changed = %v, want %v", got, want)
 	}
 }

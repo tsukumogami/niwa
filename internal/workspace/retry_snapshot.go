@@ -133,22 +133,14 @@ func takeRetrySnapshot(root string, repoDirs map[string]bool) (*retrySnapshot, e
 	return s, nil
 }
 
-// holdsRepository reports whether dir is a repository directory or holds one.
-func (s *retrySnapshot) holdsRepository(dir string) bool {
-	for repoDir := range s.repoDirs {
-		if pathUnder(dir, repoDir) {
-			return true
-		}
-	}
-	return false
-}
-
 // changed names every path outside the repository directories that isn't what
 // the snapshot recorded, relative to root, quoted, with what happened to it.
 // A directory that was added or removed is named once, without what is in it.
 func (s *retrySnapshot) changed() []string {
 	var named []string
+	var last string
 	name := func(path, what string) {
+		last = path
 		rel, err := filepath.Rel(s.root, path)
 		if err != nil {
 			rel = path
@@ -170,15 +162,16 @@ func (s *retrySnapshot) changed() []string {
 		}
 		if err != nil {
 			// Without a listing, nothing below path can be called removed.
+			// The walk has already been here once for a directory, which may
+			// have been named as changed.
 			gone[path] = true
-			name(path, "can't be read")
+			if path != last {
+				name(path, "can't be read")
+			}
 			return nil
 		}
 		was, recorded := s.entries[path]
 		if !recorded {
-			if d.IsDir() && s.holdsRepository(path) {
-				return nil
-			}
 			name(path, "added")
 			if d.IsDir() {
 				return filepath.SkipDir

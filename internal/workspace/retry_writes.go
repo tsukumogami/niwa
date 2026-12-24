@@ -22,10 +22,11 @@ import (
 // running is taken for niwa's.
 //
 // When the log falls short, a file is left in place, never lost: a write no
-// step logged, one that goes through a symlink, and one whose path couldn't
-// be read or compared are not undone, and retrySnapshot.changed names the
-// path. Keep it that way: a step that forgets to log costs a leftover file,
-// not somebody's work.
+// step logged, and one whose path couldn't be read or compared, are not
+// undone, and retrySnapshot.changed names the path. Keep it that way: a step
+// that forgets to log costs a leftover file, not somebody's work. A write that
+// goes through a symlink isn't undone either, and it is named only when the
+// file it lands on is under root and outside the repository directories.
 type retryWrites struct {
 	root     string
 	repoDirs map[string]bool
@@ -245,7 +246,12 @@ func (w *retryWrites) undo() error {
 				errs = append(errs, err)
 				continue
 			}
-			if !(now.same(c.after) || (now == nil && cleared[c.path])) || !w.reachable(c.path) {
+			ours := now.same(c.after)
+			if ours && now != nil && now.mode.Type() != c.before.mode.Type() {
+				// The loop above left it there: somebody added to it.
+				continue
+			}
+			if !ours && !(now == nil && cleared[c.path]) || !w.reachable(c.path) {
 				continue
 			}
 			if err := c.before.put(c.path); err != nil {
