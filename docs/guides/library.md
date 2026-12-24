@@ -183,8 +183,9 @@ the fields do.
 with, `none` when that launch passed no mode, and `PermissionModeSource` says
 where niwa read it. Both describe the launch and grant nothing. A mode someone
 switches to inside the session isn't seen. An empty `PermissionMode` means "not
-known", never "no limit": niwa has no usable launch record for the session, or
-didn't dispatch it.
+known", never "no limit". Only a session whose `State` is `AuthorityBound` has
+the two, and `PermissionModeSource` is `unrecorded` when no usable launch record
+gives the mode.
 
 ### What the answer rests on
 
@@ -198,19 +199,26 @@ The answer reads your program's environment as the command reads its own:
 
 - `HOME` and `XDG_CONFIG_HOME` say where niwa's settings are.
 - An agent's own variable, such as `CLAUDE_CONFIG_DIR`, says where its session
-  records are.
+  files are.
 - `CLAUDE_PROJECT_DIR` and niwa's dispatch-mode variable, `NIWA_DISPATCH_MODE`,
   decide what a session niwa didn't dispatch is told about the machine and its
   roles. When `CLAUDE_PROJECT_DIR` names the instance's root, that answer also
   looks at the processes above yours.
 
+The records that tie a session resumed under a new id to its dispatch are looked
+for in the home directory the user database names, whatever `HOME` and the
+agent's variable say.
+
 ## Launch records
 
 `ReadLaunchRecords` takes the absolute path of a workspace's root, which needn't
-be registered, and returns one record for each session niwa dispatched there:
-the dispatch id, the instance's name, the agent and the session's id. niwa keeps
-more about a launch, the worker's environment among it, and the library leaves
-that out. A workspace that has launched nothing gives no records and no error.
+be registered, and returns the launch records its store holds, one for each
+dispatch: the dispatch id, the instance's name, the agent and the session's id.
+The name or the id is empty when the record holds no valid one. The instance may
+be gone, and niwa removes a record once the agent's transcript of the session is
+gone. niwa keeps more about a launch, the worker's environment among it, and the
+library leaves that out. A workspace that has launched nothing gives no records
+and no error.
 
 A file in the launch store that gives no record is in `Unread`, with one of
 these reasons:
@@ -224,7 +232,8 @@ these reasons:
 | `later-version` | was written by a later niwa; `LaterNiwa` is true too |
 | `read-failed` | couldn't be read |
 
-The reason never quotes the file. A store that is itself a symlink, or that
+The reason never quotes the file. A directory in the store, and the temporary
+file of a write that didn't finish (its name ends in `.tmp`), aren't listed. A store that is itself a symlink, or that
 another account can open, gives an error and no list.
 
 Neither this call nor `SessionAuthority` writes anything or sets a time limit.

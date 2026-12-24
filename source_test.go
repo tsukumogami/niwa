@@ -210,6 +210,13 @@ func TestSharedPartsHaveOneOwner(t *testing.T) {
 			{"TakesClaudeModes", "takesClaudeModes"},
 			{"MachineIdentity", "machineIdentity"},
 			{"MachineRoleReads", "machineRoleReads"},
+			{"LoadPolicy"},
+			{"LoadPolicyLayers", "loadPolicyLayers"},
+			{"ReadLineage", "readLineage"},
+			{"ScanLineageFor", "scanLineageFor"},
+			{"MatchRecordByCwd", "matchRecordByCwd"},
+			{"SessionNameRe", "dispatchSessionNameRe"},
+			{".Held"},
 		},
 		"internal/instancelock": {{"TryFunc", "tryInstanceLockFunc"}, {"Try", "tryInstanceLock"}},
 		"internal/removalpass": {

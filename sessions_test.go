@@ -118,6 +118,11 @@ func fill(v reflect.Value, n *int) {
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
 		fill(v.Index(0), n)
 	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[time.Time]() {
+			*n++
+			v.Set(reflect.ValueOf(time.Unix(int64(*n)*3600, 0).UTC()))
+			return
+		}
 		for i := range v.NumField() {
 			if v.Type().Field(i).IsExported() {
 				fill(v.Field(i), n)
@@ -136,6 +141,10 @@ func leaves(v reflect.Value, name string, fn func(string, reflect.Value)) {
 	case reflect.Slice:
 		leaves(v.Index(0), name, fn)
 	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[time.Time]() {
+			fn(name, v)
+			return
+		}
 		for i := range v.NumField() {
 			tag, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
 			if tag == "-" || !v.Type().Field(i).IsExported() {

@@ -85,6 +85,34 @@ func TestLaunchRecords(t *testing.T) {
 	}
 }
 
+// A refresh of the configuration moves .niwa aside and leaves the store.
+func TestLaunchRecordsDuringARefresh(t *testing.T) {
+	w := inside(t)
+	config := filepath.Join(w.Root, ".niwa")
+	must(t, os.Rename(config, config+".prev"))
+	got, err := ReadLaunchRecords(t.Context(), w.Root)
+	must(t, err)
+	if want := []LaunchRecord{launchOf(w.Running), launchOf(w.Stopped)}; !slices.Equal(got.Records, want) {
+		t.Errorf("got %+v, want %+v", got.Records, want)
+	}
+}
+
+// A record whose instance name or session id isn't one comes back without it.
+func TestLaunchRecordThatNamesNoInstanceOrSession(t *testing.T) {
+	w := inside(t)
+	path := fixturews.LaunchPath(w.Running)
+	body, err := os.ReadFile(path)
+	must(t, err)
+	damaged := strings.NewReplacer(w.Running.Instance, "../elsewhere", w.Running.ID, "../"+w.Running.ID).Replace(string(body))
+	must(t, os.WriteFile(path, []byte(damaged), 0o600))
+	got, err := ReadLaunchRecords(t.Context(), w.Root)
+	must(t, err)
+	want := []LaunchRecord{{DispatchID: w.Running.DispatchID, Agent: "claude"}, launchOf(w.Stopped)}
+	if !slices.Equal(got.Records, want) || len(got.Unread) != 0 {
+		t.Errorf("got %+v, want the records %+v", *got, want)
+	}
+}
+
 func TestLaunchRecordsOfAWorkspaceThatLaunchedNothing(t *testing.T) {
 	w := inside(t)
 	for _, leave := range []func(string) error{func(dir string) error { return os.Mkdir(dir, 0o700) }, func(string) error { return nil }} {

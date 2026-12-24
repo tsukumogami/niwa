@@ -137,6 +137,8 @@ a point name not matching ` + authority.NamePatternText + `.`,
 				if err != nil {
 					return err
 				}
+				// The watchdog is the limit. A deadline here could end the
+				// check first, with another message.
 				doc, err := authcheck.Check(context.Background(), sessionID, found, points)
 				if err != nil {
 					return readError("%v", err)

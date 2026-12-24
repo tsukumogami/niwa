@@ -46,8 +46,9 @@ type Authority struct {
 	// "unrecorded" when no usable launch record gives the mode.
 	//
 	// They describe the launch and grant nothing. A mode switched inside the
-	// session isn't seen. An empty PermissionMode means niwa doesn't know the
-	// mode, never that nothing limits the session.
+	// session isn't seen. Only a session whose State is AuthorityBound has
+	// them. An empty PermissionMode means niwa doesn't know the mode, never that
+	// nothing limits the session.
 	PermissionMode       string
 	PermissionModeSource string
 
@@ -90,11 +91,13 @@ type PointAnswer struct {
 //
 // The answer depends on the calling process's environment as the command's
 // does: HOME and XDG_CONFIG_HOME say where niwa's settings are, an agent's own
-// variable, such as CLAUDE_CONFIG_DIR, where its session records are, and
+// variable, such as CLAUDE_CONFIG_DIR, where its session files are, and
 // CLAUDE_PROJECT_DIR and NIWA_DISPATCH_MODE decide what a session that niwa
 // didn't dispatch is told about the machine and its roles. With
 // CLAUDE_PROJECT_DIR naming the instance's root, that answer also looks at the
-// processes above this one.
+// processes above this one. The records that tie a session resumed under a new
+// id to its dispatch are looked for in the home directory the user database
+// names, whatever HOME and the agent's variable say.
 //
 // The error is an *Error. A path that isn't an instance's root has the reason
 // not-instance-root, and an id that isn't a lowercase UUID session-id-invalid.

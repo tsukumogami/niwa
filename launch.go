@@ -30,15 +30,18 @@ type LaunchRecords struct {
 }
 
 // LaunchRecord is one session niwa dispatched. niwa keeps more about a launch,
-// the session's environment among it, and none of that is here.
+// the session's environment among it, and none of that is here. Instance and
+// SessionID are empty when the record holds no valid one.
 type LaunchRecord struct {
 	DispatchID string
-	Instance   string // the instance's name
+	Instance   string // the instance's name; niwa may have removed the instance
 	Agent      string
 	SessionID  string // the id niwa recorded for the session
 }
 
-// UnreadRecord is a file in the launch store that gave no record.
+// UnreadRecord is a file in the launch store that gave no record. A directory
+// in the store, and the temporary file of a write that didn't finish, whose name
+// ends in .tmp, aren't listed.
 type UnreadRecord struct {
 	Name   string // the file's name
 	Reason string // one of the Unread constants, never text from the file
@@ -47,8 +50,10 @@ type UnreadRecord struct {
 }
 
 // ReadLaunchRecords reads the launch records of the workspace whose root is
-// workspaceRoot, an absolute path. The workspace needn't be registered. It
-// changes nothing.
+// workspaceRoot, an absolute path. The workspace needn't be registered, and
+// its configuration may be part way through a refresh. It returns what the store
+// still holds: niwa removes a record once the agent's transcript of the session
+// is gone. It changes nothing.
 //
 // The error is an *Error. A path that isn't absolute, or that holds no
 // workspace, has the reason workspace-unknown. A launch store that fails
@@ -83,12 +88,15 @@ func ReadLaunchRecords(ctx context.Context, workspaceRoot string) (*LaunchRecord
 	for _, e := range entries {
 		switch {
 		case e.Err == nil:
-			l.Records = append(l.Records, LaunchRecord{
-				DispatchID: e.Record.DispatchID,
-				Instance:   e.Record.InstanceName,
-				Agent:      enginebase.Text(e.Record.Agent),
-				SessionID:  e.Record.SessionID,
-			})
+			r := LaunchRecord{DispatchID: e.Record.DispatchID, Agent: enginebase.Text(e.Record.Agent)}
+			// Reading a record doesn't check these two.
+			if enginebase.ValidInstanceName(e.Record.InstanceName) {
+				r.Instance = e.Record.InstanceName
+			}
+			if workspace.ValidSessionID(e.Record.SessionID) {
+				r.SessionID = e.Record.SessionID
+			}
+			l.Records = append(l.Records, r)
 		case errors.Is(e.Err, fs.ErrNotExist):
 			// Removed since the store was listed.
 		default:
