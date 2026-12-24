@@ -470,13 +470,15 @@ until a person clears it. That is accepted, because a missed holder loses work a
 cleanup doesn't. The answer names the entry's folder in `JobEntry`. When several are damaged
 it names one, and the next answer names another once that is cleared.
 
-Nobody has read the entry of a session that runs under a different second id. None was found
-to look at. Making one takes a real Claude Code session, on a person's account, that comes
-back under a new id, and the hand checks have no steps that bring that about. So it stays
-unmeasured (row 14 under "Facts Nobody Has Measured"). In the entries looked at, the
-folder's name is the first eight characters of `sessionId`, and `resumeSessionId` is there
-and equals it. That a different id appears in the same field is what niwa's `claudestub` and
-its other readers of the field already assume.
+One job entry with two different ids has been seen. On 2026-12-24, on one Linux machine,
+`sessionId` and `resumeSessionId` differed in 1 of 55 entries, and that entry's folder was
+named for the first eight characters of `sessionId`. Only those two fields and the folder's
+name were read. That is the shape niwa's `claudestub` and its other readers of the field
+already assume. Two things still aren't known: whether the running session really uses the
+second id, and what the entry holds after the session is continued a second time. Seeing
+either takes a real Claude Code session, on a person's account, that comes back under a new
+id, and the hand checks have no steps that bring that about (row 14 under "Facts Nobody Has
+Measured").
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -870,7 +872,7 @@ and `outside_test.go`, which compares a whole row before and after a takeover an
 | 11 | A `claude attach` process writes no record, or one under its own process id | Force refuses until that terminal is closed | D, a person |
 | 12 | A worker's parent process doesn't work in the session's folder, or isn't Claude Code | Force refuses a running session, and names that process | D |
 | 13 | A `claude attach` terminal ends when its session is stopped, and doesn't carry on the conversation | Leaving it out after a stop would miss a program that has the session open: retask and `niwa watch decide` keep refusing, and the removals that stop the worker first have to as well | D, a person |
-| 14 | The job entry of a session that runs under a second id keeps the first in `sessionId` and has the second in `resumeSessionId` | niwa doesn't know the second id, and a program that has the session open under it isn't seen | none written: when such an entry turns up, a person reads its folder's name and those two fields |
+| 14 | A session whose job entry has a different id in `resumeSessionId` runs under that id, and after a second continuation the entry still leads to the id it runs under | niwa asks about an id nobody uses or doesn't know the one in use, and a program that has the session open under that one isn't seen | none written: when a session comes back under a new id, a person compares the id in its running process's record with those two fields, and again after a second continuation |
 
 ### Checks by Hand
 
