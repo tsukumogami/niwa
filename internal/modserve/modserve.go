@@ -23,10 +23,10 @@ import (
 // Version is the version a served checkout has. No release has it.
 const Version = "v0.0.0-checkout"
 
-// Serve writes a module proxy under dir that lists one version, Version, of
-// the module at root: a zip of the files git tracks there, as they are in
-// the working tree. It returns the module's path.
-func Serve(ctx context.Context, root, dir string) (modPath string, err error) {
+// serve writes a module proxy under dir that lists one version, Version, of
+// the module at root: a zip of files, as they are there. It returns the
+// module's path.
+func serve(ctx context.Context, root string, files []string, dir string) (modPath string, err error) {
 	mod, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
 		return "", err
@@ -38,10 +38,6 @@ func Serve(ctx context.Context, root, dir string) (modPath string, err error) {
 	modPath = desc.Module.Path
 	if modPath != strings.ToLower(modPath) {
 		return "", fmt.Errorf("the module path %s has a capital letter, which this proxy doesn't escape", modPath)
-	}
-	files, err := trackedFiles(ctx, root)
-	if err != nil {
-		return "", err
 	}
 	v := filepath.Join(dir, filepath.FromSlash(modPath), "@v")
 	if err := os.MkdirAll(v, 0o755); err != nil {
@@ -57,17 +53,33 @@ func Serve(ctx context.Context, root, dir string) (modPath string, err error) {
 			return "", err
 		}
 	}
-	return modPath, writeZip(filepath.Join(v, Version+".zip"), root, modPath+"@"+Version+"/", files)
+	return modPath, writeZip(filepath.Join(v, Version+".zip"), root, modPath+"@"+Version+"/", ownFiles(files))
 }
 
-// trackedFiles lists what git tracks under root, less the files of a module
-// nested in it, which a module's zip never holds.
+// trackedFiles lists what git tracks under root.
 func trackedFiles(ctx context.Context, root string) ([]string, error) {
 	out, err := output(ctx, root, nil, "git", "ls-files", "-z")
 	if err != nil {
 		return nil, err
 	}
-	all := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+}
+
+// everyFile lists the files under root.
+func everyFile(root string) ([]string, error) {
+	var files []string
+	err := fs.WalkDir(os.DirFS(root), ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, name)
+		}
+		return err
+	})
+	return files, err
+}
+
+// ownFiles is all less the files of a module nested in the one they are of,
+// which a module's zip never holds.
+func ownFiles(all []string) []string {
 	nested := map[string]bool{}
 	for _, f := range all {
 		if dir, base := path.Split(f); base == "go.mod" && dir != "" {
@@ -88,7 +100,7 @@ func trackedFiles(ctx context.Context, root string) ([]string, error) {
 			files = append(files, f)
 		}
 	}
-	return files, nil
+	return files
 }
 
 func writeZip(name, root, prefix string, files []string) (err error) {
@@ -132,25 +144,95 @@ func addFile(z *zip.Writer, file, name string) error {
 	return err
 }
 
-// Consumer is a copy of a module that uses the served one, ready to build.
+// Module is a module served as a published version. Its go command runs in an
+// empty module that requires it.
+type Module struct {
+	Path string // the served module's import path
+	Consumer
+	goLine string
+	sums   []byte
+}
+
+// Consumer is a module that requires the served one, ready to build.
 type Consumer struct {
-	Dir string // the copy
+	Dir string
 	env []string
 }
 
-// Prepare copies the consumer module at src, whose go.mod requires the module
-// at root at any version, under work and points the copy at root as Serve
-// publishes it. Only the copy's go.mod and go.sum change: the requirement, the
-// go line, and what the go command completes from root's own. Every module
-// but the served one is checked against the checksum database or root's
-// go.sum, and the downloads go to a cache under work.
-func Prepare(ctx context.Context, root, src, work string) (*Consumer, error) {
+// Publish serves the files git tracks at root, as they are in the working
+// tree. What it writes and downloads is under work.
+func Publish(ctx context.Context, root, work string) (*Module, error) {
+	files, err := trackedFiles(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	return publish(ctx, root, files, work)
+}
+
+// PublishAll serves every file at root, which git needn't know: the tree of a
+// release, taken out of its archive.
+func PublishAll(ctx context.Context, root, work string) (*Module, error) {
+	files, err := everyFile(root)
+	if err != nil {
+		return nil, err
+	}
+	return publish(ctx, root, files, work)
+}
+
+func publish(ctx context.Context, root string, files []string, work string) (*Module, error) {
 	proxy := filepath.Join(work, "proxy")
-	modPath, err := Serve(ctx, root, proxy)
+	modPath, err := serve(ctx, root, files, proxy)
 	if err != nil {
 		return nil, fmt.Errorf("serving the checkout: %w", err)
 	}
-	c := &Consumer{Dir: filepath.Join(work, "consumer")}
+	served, err := readMod(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	m := &Module{Path: modPath, goLine: served.Go}
+	if m.env, err = environ(ctx, modPath, proxy, filepath.Join(work, "modcache")); err != nil {
+		return nil, err
+	}
+	m.sums, err = os.ReadFile(filepath.Join(root, "go.sum"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	m.Dir = filepath.Join(work, "empty")
+	if err := os.Mkdir(m.Dir, 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(m.Dir, "go.mod"), []byte("module example.com/empty\n"), 0o644); err != nil {
+		return nil, err
+	}
+	return m, m.require(ctx, m.Consumer)
+}
+
+// require points the module c at the served one. Only c's go.mod and go.sum
+// change.
+func (m *Module) require(ctx context.Context, c Consumer) error {
+	if err := os.WriteFile(filepath.Join(c.Dir, "go.sum"), m.sums, 0o644); err != nil {
+		return err
+	}
+	_, err := c.Go(ctx, nil, "mod", "edit", "-require="+m.Path+"@"+Version, "-go="+m.goLine)
+	return err
+}
+
+// Prepare is Publish and Use at once, for a caller with one consumer.
+func Prepare(ctx context.Context, root, src, work string) (*Consumer, error) {
+	m, err := Publish(ctx, root, work)
+	if err != nil {
+		return nil, err
+	}
+	return m.Use(ctx, src, filepath.Join(work, "consumer"))
+}
+
+// Use copies the consumer module at src, whose go.mod requires the served
+// module at any version, to dir and points the copy at the served one. Only
+// the copy's go.mod and go.sum change: the requirement, the go line, and what
+// the go command completes from the served module's own. Every module but that
+// one is checked against the checksum database or its go.sum.
+func (m *Module) Use(ctx context.Context, src, dir string) (*Consumer, error) {
+	c := &Consumer{Dir: dir, env: m.env}
 	if err := os.CopyFS(c.Dir, os.DirFS(src)); err != nil {
 		return nil, err
 	}
@@ -161,27 +243,22 @@ func Prepare(ctx context.Context, root, src, work string) (*Consumer, error) {
 	if len(desc.Replace) > 0 {
 		return nil, errors.New("the consumer's go.mod has a replace directive, so it wouldn't build what a release publishes")
 	}
-	served, err := readMod(ctx, root)
-	if err != nil {
+	if err := m.require(ctx, *c); err != nil {
 		return nil, err
 	}
-	if c.env, err = environ(ctx, modPath, proxy, filepath.Join(work, "modcache")); err != nil {
-		return nil, err
-	}
-	sums, err := os.ReadFile(filepath.Join(root, "go.sum"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(c.Dir, "go.sum"), sums, 0o644); err != nil {
-		return nil, err
-	}
-	if _, err := c.Go(ctx, nil, "mod", "edit", "-require="+modPath+"@"+Version, "-go="+served.Go); err != nil {
-		return nil, err
-	}
-	if _, err := c.Go(ctx, nil, "list", "-deps", "./..."); err != nil {
+	if _, err := c.Go(ctx, nil, "list", "-deps", "./..."); err != nil && !m.lacksItsPackage(ctx) {
 		return nil, fmt.Errorf("the consumer's module couldn't be resolved: %w", err)
 	}
 	return c, nil
+}
+
+// lacksItsPackage reports whether no program can import the package at the
+// served module's root here: it isn't there, or it is a command. A consumer
+// that imports it then fails to build, and that is no fault of its modules.
+func (m *Module) lacksItsPackage(ctx context.Context) bool {
+	out, err := m.Go(ctx, nil, "list", "-e", "-f", "{{.Name}}", m.Path)
+	name := strings.TrimSpace(string(out))
+	return err == nil && (name == "" || name == "main")
 }
 
 // environ is the environment the consumer's go commands run in: this
