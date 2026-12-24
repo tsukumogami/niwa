@@ -433,7 +433,12 @@ func (c *APIClient) RepoForkInfo(ctx context.Context, owner, repo string) (fork 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false, "", fmt.Errorf("GitHub repository GET returned status %d", resp.StatusCode)
+		return false, "", &StatusError{
+			StatusCode: resp.StatusCode,
+			URL:        reqURL,
+			Message:    fmt.Sprintf("GitHub repository GET returned status %d", resp.StatusCode),
+			Refusal:    refusalOf(resp),
+		}
 	}
 	var body struct {
 		Fork   bool `json:"fork"`
@@ -493,8 +498,14 @@ func (c *APIClient) ListPullsByHead(ctx context.Context, repoOwner, repo, headOw
 			return nil, fmt.Errorf("querying pull requests: %w", err)
 		}
 		if resp.StatusCode != http.StatusOK {
+			refusal := refusalOf(resp)
 			resp.Body.Close()
-			return nil, fmt.Errorf("GitHub pull request list returned status %d", resp.StatusCode)
+			return nil, &StatusError{
+				StatusCode: resp.StatusCode,
+				URL:        reqURL,
+				Message:    fmt.Sprintf("GitHub pull request list returned status %d", resp.StatusCode),
+				Refusal:    refusal,
+			}
 		}
 		var body []struct {
 			Number   int     `json:"number"`
@@ -608,6 +619,7 @@ func (c *APIClient) getProofJSON(ctx context.Context, what, reqURL string, out a
 			StatusCode: resp.StatusCode,
 			URL:        reqURL,
 			Message:    fmt.Sprintf("GitHub %s returned status %d", what, resp.StatusCode),
+			Refusal:    refusalOf(resp),
 		}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxProofResponse+1))

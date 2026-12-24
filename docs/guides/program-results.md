@@ -1235,6 +1235,7 @@ stays empty.
 | `schema` | `niwa.verdicts/v1` |
 | `judgment` | The families of checks every unit was judged with, in this order: `scan`, `hand`, `gate`, `session`, `liveness`. A reader that needs all five checks the list is whole; one that doesn't ignores it |
 | `units` | One object per instance the preview judged, each with the fields below |
+| `lookups_stopped` | Present only when the run stopped asking GitHub about pull requests with branches still to look up. `reason` is a word from [Lookup stop reasons](#lookup-stop-reasons); `not_checked` is an array of the names of the instances with a branch it didn't look up. A name there is no verdict: each instance's verdict is the one in `units`, normally `keep` with a `forge` check answered `could-not-check`. Don't rely on that `forge` check being there. When a recorded release covers the branch, or another branch on the remote holds its commits and GitHub had already answered for that one, the missing lookup keeps nothing: the unit has no `forge` check for it and can be `reap`. When the instance's own time ran out, the unit is `keep` with `reached` `false`, `out_of_time` says what ran out, and `checks` is empty. When the commits are checked out without a branch, the unit is `keep` with a `scan` check answered `held` whose item has the kind `detached`. When git refuses to count a branch's commits, it is `keep` with a `scan` check answered `could-not-check` whose item has the kind `scan-error` |
 
 Each unit:
 
@@ -2658,6 +2659,16 @@ The `kind` of an item on a `niwa.verdicts/v1` `scan` or `forge` check is one of 
 | `stash` | Stash entries |
 | `detached` | A detached HEAD with commits no local branch holds |
 | `external-wt` | A linked worktree outside the instance |
+
+## Lookup stop reasons
+
+The `reason` of a `niwa.verdicts/v1` document's `lookups_stopped` is one of these.
+
+| Word | Meaning |
+|---|---|
+| `rate-limit` | GitHub answered with a rate limit, a secondary one included |
+| `credentials` | GitHub refused the login |
+| `limit` | The run reached niwa's own limit of 300 requests |
 
 ## Steps
 

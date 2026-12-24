@@ -63,6 +63,30 @@ import (
 // returns how many worktrees it removed; keeps and failures are reported on
 // stderr and skipped.
 func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.Writer) int {
+	return sweepWorkspaceWorktrees(workspaceRoot, jobsDir, now, stderr, &askBudget{limit: sweepRequestLimit})
+}
+
+// sweepBeforeLaunch is sweepHookWorktrees in front of a launch. While free
+// disk is under the launch floor it asks GitHub nothing, so a launch refused
+// or deferred for low disk sends no pull request lookups. The finished
+// worktrees still go, since that frees disk. A branch only a pull request
+// could prove merged stays, and no later sweep looks at it, since its worktree
+// is gone.
+//
+// A launch with --skip-admission goes ahead under the floor, so its sweep
+// asks. One the sweep itself brings over the floor goes ahead too, with those
+// branches kept: each branch is judged as its worktree goes, before the sweep
+// can know how much disk it will have freed.
+func sweepBeforeLaunch(workspaceRoot string, skipAdmission ...bool) {
+	budget := &askBudget{limit: sweepRequestLimit}
+	skipped := len(skipAdmission) > 0 && skipAdmission[0]
+	if !skipped && underLaunchFloor(workspaceRoot) {
+		budget.stop = lookupsOff
+	}
+	sweepWorkspaceWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr, budget)
+}
+
+func sweepWorkspaceWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.Writer, budget *askBudget) int {
 	instances, err := workspace.EnumerateInstances(workspaceRoot)
 	if err != nil {
 		return 0
@@ -70,11 +94,18 @@ func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.
 	if workspace.IsSingleInstanceLayout(workspaceRoot) {
 		instances = append(instances, workspaceRoot)
 	}
-	return sweepHookWorktreesIn(workspaceRoot, instances, jobsDir, now, stderr)
+	return sweepHookWorktreesIn(workspaceRoot, instances, jobsDir, now, stderr, budget)
 }
 
 // sweepHookWorktreesIn is sweepHookWorktrees over a given list of instances.
-func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir string, now time.Time, stderr io.Writer) int {
+// One budget covers the whole sweep, so a refusal that covers every question
+// stops the proofs after it too: the caller's when it gives one, and otherwise
+// a new one with the sweep's own limit.
+func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir string, now time.Time, stderr io.Writer, given ...*askBudget) int {
+	budget := &askBudget{limit: sweepRequestLimit}
+	if len(given) > 0 {
+		budget = given[0]
+	}
 	grace := reapIdleGrace()
 	ctx := context.Background()
 	// One gate per sweep, so the whole sweep shares one time budget, as each
@@ -162,6 +193,9 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			// `niwa worktree destroy`. git's error text can quote the
 			// worktree too.
 			prover, closeProver := newWorktreeBranchProver(ctx, instance, st.Repo)
+			if prover.forge != nil {
+				prover.forge = underBudget(prover.forge, budget)
+			}
 			ended, err := worktree.DestroySessionProving(ctx, instance, st.SessionID, swept, swept, prover)
 			if err != nil || ended.BranchWarning != "" {
 				prover.takeBack(stderr)
@@ -180,6 +214,16 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 		}
 	}
 	live.report(stderr)
+	switch reason := budget.stopped(); {
+	case reason == "":
+	case reason == lookupsOff:
+		if budget.turnedAway() {
+			fmt.Fprintln(stderr, "niwa: free disk is under the launch floor, so this sweep asked GitHub nothing about pull requests; every branch nothing else proved merged was kept")
+		}
+	default:
+		fmt.Fprintf(stderr, "niwa: %s, so this sweep stopped asking about pull requests; every branch nothing else proved merged was kept\n",
+			removal.ScrubEvidence(lookupStopText(reason, budget.limit), 400))
+	}
 	return removed
 }
 

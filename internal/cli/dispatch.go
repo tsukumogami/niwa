@@ -787,7 +787,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// way runCreate does, before creating the new instance (R12), then print
 	// the dispatch line with what the unit records say waits on a person.
 	// The line is printed below, once admission has answered.
-	countLine := reapBeforeDispatch(workspaceRoot)
+	countLine := reapBeforeDispatch(workspaceRoot, dispatchSkipAdmission)
 
 	// (5a) Admission: the reading is what's free once the reap has run. A
 	// launch under the machine's free-disk floor stops here, before the

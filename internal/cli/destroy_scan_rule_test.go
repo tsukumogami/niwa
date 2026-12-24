@@ -156,7 +156,7 @@ func TestDestroyScanRule_ATrackedFileRenamedInCaseOnDiskIsNotLoss(t *testing.T) 
 	_, statErr := os.Lstat(filepath.Join(clone, "caseprobe"))
 	os.Remove(probe)
 	if statErr != nil {
-		t.Skip("the file system is case-sensitive")
+		notSpelledHere(t, statErr)
 	}
 	if err := os.Rename(filepath.Join(clone, "Readme.md"), filepath.Join(clone, "README.md")); err != nil {
 		t.Fatal(err)

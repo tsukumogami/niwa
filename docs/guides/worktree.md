@@ -1030,6 +1030,21 @@ succeeds. The rollback appends it to the error it returns. A reap sweep in
 which every read of the default failed the same way, with more than one read,
 says so once more at the end, so a network failure reads as one cause.
 
+A reap sweep sends GitHub at most 60 requests, and none after GitHub answers
+with a rate limit or refuses the login. After that it keeps each branch only a
+pull request could prove merged, and still deletes one it can prove without
+asking, by the default branch or a release. One line at the end says why the
+sweep stopped asking. The sweep in front of
+a launch (`niwa dispatch`, `niwa create` and `niwa watch`) asks GitHub nothing
+while free disk is under the [launch floor](launch-admission.md), unless the
+launch has `--skip-admission`: it still removes the worktrees, but keeps each
+branch only a pull request could prove merged. That holds too when the sweep
+frees enough disk for the launch to go ahead. No later sweep looks at a branch
+a sweep kept, whatever the reason, since its worktree is gone; delete it with
+the `git branch -D` command below once you know it's merged.
+`niwa worktree destroy`, the hook teardown and the rollback look at one worktree
+each and have no such limit.
+
 `niwa release add` refuses to run inside an instance or from a dispatched
 session, so run it from a person's shell outside the workspace's instances,
 such as the workspace root. A later removal of the instance then lets the

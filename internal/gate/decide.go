@@ -542,6 +542,10 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonGateWriteSpace
 		case op.Reason == ReasonTildeUnexpanded:
 			it.why = reasonGateWriteTilde
+		case op.Reason == ReasonLineDir:
+			it.why = reasonLineDir
+		case op.Reason == ReasonLineBounds:
+			it.why = reasonLineBounds
 		case op.Reason == ReasonParallelName:
 			it.why = reasonParallelName
 		case shellops.IsInterpreterVia(op.Via):
