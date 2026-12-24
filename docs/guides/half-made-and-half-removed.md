@@ -83,7 +83,8 @@ as a ready instance and judges its half-deleted clones as they stand.
 
 niwa keeps an instance, and says why, when it can't use the marker or `.niwa/`:
 
-- the marker can't be read or parsed;
+- the marker is missing from a directory that holds other files, or can't be
+  read or parsed;
 - a clone can't be read;
 - `.niwa/` or `.niwa/instance.json` is a symbolic link. niwa never follows
   one there. A link anywhere else in the instance is removed as a link.

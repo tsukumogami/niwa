@@ -364,7 +364,7 @@ func TestSessionStart_SecondStartReportsAnInstanceThatIsNotReady(t *testing.T) {
 				t.Errorf("the context should say %q and not send the session there:\n%s", want, ctx)
 			}
 			finishes := state == workspace.LifecycleProvisioning || state == workspace.LifecycleRemoving
-			if named := strings.Contains(ctx, "copy out anything changed there since, then run: niwa destroy "+m.InstanceName); named != finishes {
+			if named := strings.Contains(ctx, "\nniwa destroy --keep-session "+m.InstanceName); named != finishes {
 				t.Errorf("the context names niwa destroy = %v, want %v:\n%s", named, finishes, ctx)
 			}
 			if named := strings.Contains(ctx, byHandGuide); named != strings.HasSuffix(state, " marker") {
@@ -544,6 +544,17 @@ func TestSessionStart_OccupiedFolderMakesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "is half-made", true},
+		"half-removed": {func(t *testing.T, record string, m workspace.SessionMapping) {
+			removeRecord(t, record)
+			st, err := workspace.LoadState(m.InstancePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Lifecycle = workspace.LifecycleRemoving
+			if err := workspace.SaveState(m.InstancePath, st); err != nil {
+				t.Fatal(err)
+			}
+		}, "is half-removed", true},
 		"record removed": {func(t *testing.T, record string, _ workspace.SessionMapping) {
 			removeRecord(t, record)
 		}, "looks like a whole instance", false},
@@ -570,6 +581,15 @@ func TestSessionStart_OccupiedFolderMakesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "is half-made", false},
+		"a file": {func(t *testing.T, record string, m workspace.SessionMapping) {
+			removeRecord(t, record)
+			if err := os.RemoveAll(m.InstancePath); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(m.InstancePath, []byte("edited by hand"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "it's a link or a file", false},
 		"a link": {func(t *testing.T, record string, m workspace.SessionMapping) {
 			removeRecord(t, record)
 			away := filepath.Join(t.TempDir(), "moved")
@@ -589,6 +609,9 @@ func TestSessionStart_OccupiedFolderMakesNothing(t *testing.T) {
 			}
 			tc.arrange(t, filepath.Join(workspace.SessionsDir(root), testSessionID+".json"), m)
 			marker := filepath.Join(m.InstancePath, workspace.StateDir, workspace.StateFile)
+			if name == "a file" {
+				guidance, marker = m.InstancePath, m.InstancePath
+			}
 			before, err := os.ReadFile(marker)
 			if err != nil {
 				t.Fatal(err)
@@ -610,6 +633,10 @@ func TestSessionStart_OccupiedFolderMakesNothing(t *testing.T) {
 					t.Errorf("the context lacks %q:\n%s", want, ctx)
 				}
 			}
+			// The command ends the notice, so nothing after it reads as part of it.
+			if tc.destroy && !strings.Contains(ctx+"\n", "then run: niwa destroy "+m.InstanceName+"\n") {
+				t.Errorf("the destroy command doesn't end its line:\n%s", ctx)
+			}
 			if named := strings.Contains(ctx, "niwa destroy"); named != tc.destroy {
 				t.Errorf("the context names niwa destroy = %v, want %v:\n%s", named, tc.destroy, ctx)
 			}
@@ -630,5 +657,92 @@ func TestSessionStart_EmptyFolderStillProvisions(t *testing.T) {
 	}
 	if st, err := workspace.LoadState(dir); err != nil || !st.IsReady() {
 		t.Errorf("the instance isn't ready (%v)", err)
+	}
+}
+
+// A refused create over an empty folder keeps it, and the session is told so.
+func TestSessionStart_RefusedCreateKeepsAnEmptyFolder(t *testing.T) {
+	root, jobsDir := secondStartWorkspace(t)
+	setStrict(t, root)
+	dir := mkdir(t, filepath.Join(root, "fb-cli-"+testSessionID[:sessionNamePrefixLen]))
+	out, stderr, err := startAtRoot(t, root, jobsDir)
+	if err != nil {
+		t.Fatalf("start: %v\n%s", err, stderr)
+	}
+	ctx := decodeContext(t, out)
+	for _, want := range []string{"The folder " + dir + " was there before this create", "may have been overwritten"} {
+		if !strings.Contains(ctx, want) {
+			t.Errorf("the context lacks %q:\n%s", want, ctx)
+		}
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Errorf("the found folder is gone: %v", err)
+	}
+}
+
+// A dispatch or watch mapping written while the start waited for the session's
+// lock ends the start, as one found before the lock does.
+func TestSessionStart_MappingWrittenDuringTheWait(t *testing.T) {
+	for _, origin := range []string{workspace.MappingOriginDispatch, workspace.MappingOriginWatch} {
+		t.Run(origin, func(t *testing.T) {
+			root, jobsDir := secondStartWorkspace(t)
+			m := workspace.SessionMapping{
+				SessionID: testSessionID, InstanceName: "gone", InstancePath: filepath.Join(root, "gone"), Origin: origin, Ephemeral: true,
+			}
+			origTry := tryInstanceLockFunc
+			t.Cleanup(func() { tryInstanceLockFunc = origTry })
+			tryInstanceLockFunc = func(path, holder string) (func(), error) {
+				if err := workspace.WriteSessionMapping(root, m); err != nil {
+					t.Error(err)
+				}
+				return origTry(path, holder)
+			}
+			failIfProvisioned(t)
+			if _, stderr, err := startAtRoot(t, root, jobsDir); err != nil {
+				t.Fatalf("start: %v\n%s", err, stderr)
+			}
+			if after, err := workspace.ReadSessionMapping(root, testSessionID); err != nil || after.Origin != origin {
+				t.Errorf("the mapping = %+v, %v; want the %s one", after, err, origin)
+			}
+		})
+	}
+}
+
+// The folder can be built while the start waits for the instance's lock, as a
+// reset does. The start checks it again once it has the lock.
+func TestSessionStart_FolderBuiltDuringTheLockWait(t *testing.T) {
+	root, jobsDir := secondStartWorkspace(t)
+	dir := filepath.Join(root, "fb-cli-"+testSessionID[:sessionNamePrefixLen])
+	guidance := filepath.Join(dir, "CLAUDE.md")
+	origTry := tryInstanceLockFunc
+	t.Cleanup(func() { tryInstanceLockFunc = origTry })
+	built := false
+	tryInstanceLockFunc = func(path, holder string) (func(), error) {
+		if path == dir {
+			built = true
+			mkdir(t, dir)
+			if err := os.WriteFile(guidance, []byte("edited by hand"), 0o644); err != nil {
+				t.Error(err)
+			}
+			if err := workspace.SaveState(dir, &workspace.InstanceState{
+				SchemaVersion: workspace.SchemaVersion, InstanceName: filepath.Base(dir), Root: root,
+			}); err != nil {
+				t.Error(err)
+			}
+		}
+		return origTry(path, holder)
+	}
+	out, stderr, err := startAtRoot(t, root, jobsDir)
+	if err != nil {
+		t.Fatalf("start: %v\n%s", err, stderr)
+	}
+	if !built {
+		t.Fatal("the start never tried the instance's lock")
+	}
+	if got, err := os.ReadFile(guidance); err != nil || string(got) != "edited by hand" {
+		t.Errorf("CLAUDE.md = %q, %v; want it unchanged", got, err)
+	}
+	if ctx := decodeContext(t, out); !strings.Contains(ctx, dir+" is already there") {
+		t.Errorf("the session isn't told of the folder:\n%s", ctx)
 	}
 }

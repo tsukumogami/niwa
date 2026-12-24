@@ -284,7 +284,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	//
 	// A dispatched session's start is also where koto's dispatcher record is
 	// put back to the one its launch record names (correctKotoDispatcher);
-	// its notice rides the same payload.
+	// what it reports goes to a log, never into this payload.
 	//
 	// A niwa watch review's mapping ends the hook the same way: the review
 	// already has its instance, and the mapping is how reap and discard find
@@ -292,7 +292,8 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	endForOrigin := func(m workspace.SessionMapping) (ended bool, err error) {
 		switch m.Origin {
 		case workspace.MappingOriginDispatch:
-			return true, writeHookMirrorNotices(cmd, workspaceRoot, hookKotoNotice(workspaceRoot, payload))
+			runHookKotoCorrection(workspaceRoot, payload)
+			return true, writeHookMirrorNotices(cmd, workspaceRoot)
 		case workspace.MappingOriginWatch:
 			return true, writeHookMirrorNotices(cmd, workspaceRoot)
 		}
@@ -355,9 +356,10 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// The launch floor. The hook never refuses: under it the instance is still
 	// provisioned and the session's context carries a warning. The check runs
 	// only here, on the provisioning path, so a hook that declined, or found
-	// the session's instance or a record it can't read, reads no disk. A
-	// failed reading's skip line goes to stderr, since stdout is the one JSON
-	// document.
+	// the session's instance or a record it can't read, reads no disk. The
+	// exception is a start with no usable mapping whose folder is occupied:
+	// provisioning finds that out, after this check. A failed reading's skip
+	// line goes to stderr, since stdout is the one JSON document.
 	floorVerdict, floorWarning, floorShort := admitHookStart(cmd.ErrOrStderr(), workspaceRoot)
 
 	namePrefix := payload.SessionID[:sessionNamePrefixLen]
@@ -515,7 +517,7 @@ func unreadMappingNotice(workspaceRoot, sessionID, problem, why string) string {
 		filepath.Join(workspace.SessionsDir(workspaceRoot), sessionID+".json") + " (" + removal.ScrubEvidence(why, 200) + "). " +
 		"The record may name an instance that holds this session's work. Report this and stop. A person should repair the record, " +
 		"or the access to the folder it names. If they remove the record instead, the session still gets no new instance " +
-		"while its folder is in the workspace root: they should look at what's in it and move it away first."
+		"while its folder is in the workspace root: they should look at what's in it and move it out of there first."
 }
 
 // byHandGuide is where a person reads what to do with a folder niwa can't
@@ -526,7 +528,9 @@ const byHandGuide = "https://github.com/tsukumogami/niwa/blob/main/docs/guides/h
 // person does about it; both are "" for a ready one. st and err are what
 // loading its state gave. niwa destroy is named only for the two states it
 // finishes, and not when .niwa or the marker is a link, which it refuses.
-func instanceProblem(path string, st *workspace.InstanceState, err error) (what, next string) {
+// mapped says a session's record names the instance: destroy refuses while
+// that session runs and removes it too unless told to keep it.
+func instanceProblem(path string, st *workspace.InstanceState, err error, mapped bool) (what, next string) {
 	byHand := "A person should look at what's in it first; " + byHandGuide + " says how to remove one by hand."
 	if errors.Is(err, fs.ErrNotExist) {
 		return "has no instance marker, so niwa can't tell what it holds", byHand
@@ -551,13 +555,23 @@ func instanceProblem(path string, st *workspace.InstanceState, err error) (what,
 			return what, byHand
 		}
 	}
-	return what, "A person should copy out anything changed there since, then run: " + destroyWay(filepath.Base(path))
+	name := filepath.Base(path)
+	next = "A person should copy out anything changed there since, "
+	if !mapped {
+		return what, next + "then run: " + destroyWay(name)
+	}
+	command, ok := destroyPasteCommand(name, "--keep-session")
+	if !ok {
+		command = "niwa destroy --keep-session, naming the instance; " + noCommandNote
+	}
+	return what, next + "stop this session, then run the command below. The session's next start then makes a new instance. " +
+		"Without --keep-session, the command removes the session too.\n" + command
 }
 
 // notReadyMappingNotice tells a session its instance isn't whole, and is ""
 // for a ready one.
 func notReadyMappingNotice(m workspace.SessionMapping, st *workspace.InstanceState, err error) string {
-	what, next := instanceProblem(m.InstancePath, st, err)
+	what, next := instanceProblem(m.InstancePath, st, err, true)
 	if what == "" {
 		return ""
 	}
@@ -581,6 +595,15 @@ type occupiedFolderError struct{ path, what, next string }
 
 func (e *occupiedFolderError) Error() string {
 	return e.path + " is already there: it " + e.what
+}
+
+// checkFreeFolderOnly is checkFolderFree for a ctx that asked for it
+// (withFreeFolderOnly), and nil for any other.
+func checkFreeFolderOnly(ctx context.Context, path string) error {
+	if ctx == nil || ctx.Value(freeFolderOnlyKey{}) == nil {
+		return nil
+	}
+	return checkFolderFree(path)
 }
 
 // checkFolderFree returns an occupiedFolderError unless nothing is at path, or
@@ -609,10 +632,10 @@ func checkFolderFree(path string) error {
 		return nil
 	}
 	st, stErr := workspace.LoadState(path)
-	what, next := instanceProblem(path, st, stErr)
+	what, next := instanceProblem(path, st, stErr, false)
 	if what == "" {
 		what = "looks like a whole instance"
-		next = "A person should look at what's in it first, then repair the session's record to use it again, or move the folder away."
+		next = "A person should look at what's in it first, then restore or rewrite the session's record to use it again, or move the folder out of the workspace root."
 	}
 	return &occupiedFolderError{path, what, next}
 }
@@ -621,8 +644,8 @@ func checkFolderFree(path string) error {
 // record says it's the session's, so nothing was made.
 func occupiedFolderNotice(e *occupiedFolderError) string {
 	return "niwa made no instance for this session: " + e.path + " is already there, and the session has no usable record of it. " +
-		"It " + e.what + ", and it may hold work. Don't work in it or at the launch directory: report this and stop. " + e.next +
-		" Once it's gone, the session's next start makes a new instance."
+		"It " + e.what + ", and it may hold work. Don't work in it or at the launch directory: report this and stop. " +
+		"The session's next start makes a new instance once nothing is there. " + e.next
 }
 
 // writeMappedInstanceContext tells a session that already has an instance
@@ -937,12 +960,12 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
 	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, bool, error) {
-		if ctx != nil && ctx.Value(freeFolderOnlyKey{}) != nil {
-			name, err := computeInstanceName(configName, namePrefix, sep, workspaceRoot)
-			if err != nil {
+		// Asked before anything waits for the instance's lock, so a folder
+		// that is already there is reported at once.
+		if name, err := computeInstanceName(configName, namePrefix, sep, workspaceRoot); namePrefix != "" && err == nil {
+			if err := checkFreeFolderOnly(ctx, filepath.Join(workspaceRoot, name)); err != nil {
 				return "", false, err
 			}
-			return name, false, checkFolderFree(filepath.Join(workspaceRoot, name))
 		}
 		// An empty prefix gets a numbered name, claimed so two overlapping
 		// provisions can't both take it (issue #1030); Create populates the
@@ -1066,6 +1089,12 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, busyInstanceError(filepath.Join(workspaceRoot, name), lockErr)
 		}
 		defer releaseInstance()
+		// The name was checked before the wait for the lock, and its holder
+		// may have built there since (a reset deletes the folder and makes it
+		// again), so it is checked again now that nothing else can.
+		if err := checkFreeFolderOnly(ctx, filepath.Join(workspaceRoot, name)); err != nil {
+			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
+		}
 	}
 	instancePath, err := applier.Create(ctx, cfg, configDir, workspaceRoot, name)
 	if err != nil {
@@ -1107,15 +1136,10 @@ func mirrorNoticeText(notices []string) string {
 // whose log was written, or one with no mirrors, prints nothing, so the
 // session starts exactly as it did before. Nothing here fails the hook.
 //
-// extra holds notices of the hook's own to print with them; an empty one is
-// skipped.
+// extra holds what the hook tells a session it made no instance for, printed
+// after the mirror notices.
 func writeHookMirrorNotices(cmd *cobra.Command, workspaceRoot string, extra ...string) error {
-	notices := mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot))
-	for _, n := range extra {
-		if n != "" {
-			notices = append(notices, n)
-		}
-	}
+	notices := append(mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot)), extra...)
 	if len(notices) == 0 {
 		return nil
 	}
