@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# cli-shard.sh -- picks one macOS unit shard's internal/cli tests.
+# cli-shard.sh -- picks one half of internal/cli's tests.
+#
+# The macOS unit job runs each half in a shard of its own; on Linux
+# scripts/ci/unit-suite.sh runs one after the other.
 #
 # Usage: scripts/ci/cli-shard.sh <index> <sorted-list> <pinned-file>
 #
-#   <index>        0 or 1, the shard (CLI_INDEX in .github/workflows/test.yml)
+#   <index>        0 or 1, the half (CLI_INDEX in .github/workflows/test.yml)
 #   <sorted-list>  internal/cli's top-level test names, one per line, sorted
 #   <pinned-file>  "<half> <TestName>" lines (scripts/ci/cli-pinned-tests.txt);
 #                  "#" starts a comment
 #
-# Prints the shard's test names on stdout, in list order. A name in the
+# Prints the half's test names on stdout, in list order. A name in the
 # pinned file goes to its half. Every other name goes by its index modulo 2
-# over the list with the pinned names removed. Together the two shards hold
+# over the list with the pinned names removed. Together the two halves hold
 # every name in the list exactly once.
 #
 # Nothing in the pinned file stops the run. A pinned name that isn't in the
