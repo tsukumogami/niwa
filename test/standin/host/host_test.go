@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 )
 
 // realEnv opts in to the real-mode case. It is off by default because the case
@@ -25,6 +27,11 @@ var hostBin, childBin string
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
+		// The real-mode case starts a session whose hooks can run koto; it
+		// mustn't use the session backend the calling shell names.
+		if err := kotoenv.Clear(); err != nil {
+			panic(err)
+		}
 		dir, err := os.MkdirTemp("", "niwa-standin-")
 		if err != nil {
 			panic(err)

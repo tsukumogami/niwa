@@ -58,6 +58,21 @@ func (s *shape) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// longestLabel is the most bytes a JSON string can take and still be one of
+// the words shape is read by (message, content, type and tool_result): the
+// longest of them with every letter written as an escape.
+const longestLabel = len(`\u0000`) * len("tool_result")
+
+// holdsToolResult reports whether the message on line is a tool result. line
+// is one the decoder took. Tool results are most of a transcript, so the
+// message text is emptied before the decoder runs again.
+func holdsToolResult(p *projector, line []byte) bool {
+	var m struct {
+		Message shape `json:"message"`
+	}
+	return json.Unmarshal(p.emptied(bytes.TrimSpace(line), longestLabel), &m) == nil && m.Message.toolResult
+}
+
 // othersOrigins are the turnOrigin values, and othersKinds the origin.kind
 // values on a build that writes no turnOrigin, that say something other than a
 // person wrote the prompt. A value outside them and labelHuman is a doubt: a
@@ -67,9 +82,9 @@ var (
 	othersKinds   = []string{"task-notification"}
 )
 
-// noteDoubt records what line e adds to r's doubts and its first time. ok is
-// false for a line that couldn't be decoded.
-func (r *Result) noteDoubt(e entry, ok bool) {
+// noteDoubt records what line, decoded through p as e, adds to r's doubts and
+// its first time. ok is false for a line that couldn't be decoded.
+func (r *Result) noteDoubt(p *projector, line []byte, e entry, ok bool) {
 	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
 	dated := ok && err == nil
 	if dated {
@@ -80,14 +95,14 @@ func (r *Result) noteDoubt(e entry, ok bool) {
 			r.Doubts[i].At = at
 		}
 	}
-	if !ok || isDoubt(e, dated) {
+	if !ok || isDoubt(p, line, e, dated) {
 		r.Doubts = append(r.Doubts, Doubt{At: at})
 	}
 }
 
-// isDoubt reports whether a decoded line might have been a person's turn or
-// answer without the line settling it.
-func isDoubt(e entry, dated bool) bool {
+// isDoubt reports whether line, decoded through p as e, might have been a
+// person's turn or answer without the line settling it.
+func isDoubt(p *projector, line []byte, e entry, dated bool) bool {
 	if e.Type != "user" || e.IsSidechain {
 		return false
 	}
@@ -96,7 +111,7 @@ func isDoubt(e entry, dated bool) bool {
 		if strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
 			return !dated
 		}
-		return !e.Message.toolResult
+		return !holdsToolResult(p, line)
 	case isHuman(e):
 		return !dated
 	case e.TurnOrigin != "":

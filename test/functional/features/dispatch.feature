@@ -91,6 +91,67 @@ Feature: niwa dispatch: provision, rollback, and reaper reclamation
     And the launched claude was not invoked with "bypassPermissions"
     And the launched claude was invoked with "--permission-mode" exactly 1 time
 
+  # A worker's mode is held within its dispatcher's. The first dispatch is
+  # started in auto; dispatches made from inside its instance then meet a
+  # machine setting, and a flag, that are wider than auto.
+  @critical
+  Scenario: a worker's permission mode is held within its dispatcher's
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table holds 'dispatch_permission_mode = "bypassPermissions"'
+    And a fake claude for dispatch with session "15151515-1515-4515-8515-151515151515"
+    When I run "niwa dispatch lead-task --permission-mode auto --detach" from the workspace root
+    Then the exit code is 0
+    And the launched claude was invoked with "--permission-mode auto"
+    Given I keep the dispatch instance as the first dispatch
+    And a fake claude for dispatch with session "16161616-1616-4616-8616-161616161616"
+    And I remember the workspace before the next dispatch
+    When I dispatch with "--permission-mode bypassPermissions" from inside the first dispatch instance
+    Then the dispatch was refused at authority resolution with '--permission-mode "bypassPermissions" isn't within the dispatcher's own permission mode, and a worker's never goes past it: dispatch '
+    When I dispatch with "" from inside the first dispatch instance
+    Then the exit code is 0
+    And the error output contains "the worker launches with --permission-mode auto, not in bypassPermissions from [global] dispatch_permission_mode"
+    And the launched claude was invoked with "--permission-mode auto"
+    And the launched claude was not invoked with "bypassPermissions"
+
+  # A Codex session has no permission mode, so as a dispatcher it counts as
+  # default. That is too narrow to start another Codex worker, whose sandbox
+  # niwa can't compare with a mode, but it can still start a Claude Code one.
+  @critical
+  Scenario: a dispatcher running Codex is refused a Codex worker and allowed a Claude Code one
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the niwa machine config global table holds 'dispatch_permission_mode = "bypassPermissions"'
+    And a fake codex for dispatch with session "01d10000-0000-7000-8000-00000000c0d1"
+    When I run "niwa dispatch lead-task --harness codex --detach" from the workspace root
+    Then the exit code is 0
+    And the dispatch mapping for session "01d10000-0000-7000-8000-00000000c0d1" records agent "codex"
+    Given I keep the dispatch instance as the first dispatch
+    And I remember the workspace before the next dispatch
+    When I dispatch with "--harness codex" from inside the first dispatch instance
+    Then the dispatch was refused at authority resolution with 'only a dispatcher in bypassPermissions can start a codex worker, since niwa can't compare that agent's sandbox with a permission mode: dispatch '
+    And the error output contains "it is a codex session, which has no permission mode"
+    Given a fake claude for dispatch with session "17171717-1717-4717-8717-171717171717"
+    When I dispatch with "--harness claude" from inside the first dispatch instance
+    Then the exit code is 0
+    And the error output contains "the worker launches with --permission-mode default, not in bypassPermissions from [global] dispatch_permission_mode"
+    And the launched claude was invoked with "--permission-mode default"
+    And the launched claude was not invoked with "bypassPermissions"
+
   # The rest of the declared-posture matrix: the scenarios S1-S9 from the
   # expected-value table in docs/prds/PRD-inert-defaultmode-key.md. Every
   # posture comes from the config repo's workspace.toml or from a personal

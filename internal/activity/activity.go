@@ -4,12 +4,15 @@
 //
 // The scan decodes each line into a struct that holds only the labels and the
 // timestamp, so message text (`message`, `origin.body`) is never kept and
-// can't reach any output: of `message` only the kind of its content is read
-// (shape). It reads at most the last MaxRead bytes of a
-// transcript, opens it without following a symlink and without blocking on a
-// FIFO, and refuses anything but a regular file: the scan runs inside
-// lock-free reads like niwa sessions, which must neither hang nor follow a
-// path some other process planted.
+// can't reach any output. A projector (project.go) drops most of that text
+// before the decoder runs, since having the decoder step over it is most of
+// what a scan would cost. The one thing read of a `message` is the kind of its
+// content, and only on a user entry that carries no label (shape).
+// The scan reads at most the last MaxRead bytes of a transcript, opens it
+// without following a symlink and without blocking on a FIFO, and refuses
+// anything but a regular file: it runs inside lock-free reads like niwa
+// sessions, which must neither hang nor follow a path some other process
+// planted.
 //
 // What the labels say, as captured from live sessions (testdata/README.md has
 // the fixtures): a person's typing, whether at a terminal or through Remote
@@ -25,7 +28,6 @@ package activity
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -96,8 +98,10 @@ type Result struct {
 }
 
 // entry is the projection a transcript line is decoded into. It holds the
-// labels, the timestamp and the kind of content the message holds, and nothing
-// else.
+// labels and the timestamp and nothing else. A new field also goes in
+// trackedNames (project.go), or the projector drops it before the decoder runs.
+// `message` stays out of both, since it is most of a line: holdsToolResult
+// reads its kind from the line, for the entries that need it.
 type entry struct {
 	Type         string `json:"type"`
 	IsSidechain  bool   `json:"isSidechain"`
@@ -109,7 +113,6 @@ type entry struct {
 	PermissionDecision struct {
 		Source string `json:"source"`
 	} `json:"permissionDecision"`
-	Message   shape  `json:"message"`
 	Timestamp string `json:"timestamp"`
 }
 
@@ -159,17 +162,21 @@ func Scan(path string, maxBytes int64) (Result, error) {
 		}
 	}
 
+	var (
+		buf  []byte
+		proj projector
+	)
 	for {
-		line, tooLong, err := readLine(r)
+		line, tooLong, err := readLine(r, &buf)
 		if len(line) > 0 || tooLong {
-			e, ok := decodeLine(line, tooLong)
-			switch t, kind := turnOf(e, ok); kind {
+			e, ok := decodeLine(&proj, line, tooLong)
+			switch t, kind := judge(e, ok); kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
 			case lineAnswer:
 				res.Answers = append(res.Answers, t.At)
 			}
-			res.noteDoubt(e, ok)
+			res.noteDoubt(&proj, line, e, ok)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -194,16 +201,17 @@ func skipLine(r *bufio.Reader) error {
 }
 
 // readLine returns the next line without its newline. A line over MaxLine is
-// consumed but not returned: tooLong is set and line is nil.
-func readLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
-	var buf []byte
+// consumed but not returned: tooLong is set and line is nil. The line is in
+// buf, which the next call reuses, so it's valid only until then.
+func readLine(r *bufio.Reader, buf *[]byte) (line []byte, tooLong bool, err error) {
+	*buf = (*buf)[:0]
 	for {
 		chunk, err := r.ReadSlice('\n')
 		if !tooLong {
-			if len(buf)+len(chunk) > MaxLine+1 {
-				tooLong, buf = true, nil
+			if len(*buf)+len(chunk) > MaxLine+1 {
+				tooLong = true
 			} else {
-				buf = append(buf, chunk...)
+				*buf = append(*buf, chunk...)
 			}
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
@@ -212,11 +220,11 @@ func readLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
 		if tooLong {
 			return nil, true, err
 		}
-		return bytes.TrimSuffix(buf, []byte("\n")), false, err
+		return bytes.TrimSuffix(*buf, []byte("\n")), false, err
 	}
 }
 
-// What turnOf found on a line.
+// What judge found on a line.
 const (
 	// lineOther is anything that is neither a prompt nor a person's answer.
 	lineOther = iota
@@ -230,23 +238,24 @@ const (
 
 // decodeLine decodes one line. ok is false for a line that can't be decoded or
 // was too long to try; a blank line is an entry with nothing in it.
-func decodeLine(line []byte, tooLong bool) (e entry, ok bool) {
+func decodeLine(p *projector, line []byte, tooLong bool) (e entry, ok bool) {
 	if tooLong {
 		return entry{}, false
 	}
 	if line = bytes.TrimSpace(line); len(line) == 0 {
 		return entry{}, true
 	}
-	if err := json.Unmarshal(line, &e); err != nil {
+	e, err := p.decode(line)
+	if err != nil {
 		return entry{}, false
 	}
 	return e, true
 }
 
-// turnOf says what a decoded line is. A line that can't be decoded,
+// judge says what a decoded line is. A line that can't be decoded,
 // or was too long to try, is kept as an unreadable turn: it might have been a
 // prompt, and whatever it was it isn't counted as a person's.
-func turnOf(e entry, ok bool) (Turn, int) {
+func judge(e entry, ok bool) (Turn, int) {
 	if !ok {
 		return Turn{}, lineTurn
 	}

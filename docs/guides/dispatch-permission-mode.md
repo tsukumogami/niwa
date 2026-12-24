@@ -6,7 +6,8 @@ runs the same workspaces on a corporate laptop and on a personal machine may
 want auto mode on the first and bypass on the second. The machine setting
 described here records that answer once per machine, and every dispatch there
 follows it from any workspace, with no flag and no change to the shared
-workspace config.
+workspace config. A session that dispatches a worker of its own also [limits
+that worker's mode](#held-within-the-dispatchers-mode) to its own.
 
 ## The key and where it lives
 
@@ -24,8 +25,8 @@ snapshot replaced on the next refresh, and it's shared with everyone who clones
 the workspace, so it's the wrong place for a per-machine answer.
 
 A missing key, an empty string, and a string of only whitespace all mean no
-machine setting. With none, dispatch behaves exactly as it did before the
-setting existed.
+machine setting. With none, the flag or the workspace posture decides (see
+[Precedence](#precedence)).
 
 ## Accepted values
 
@@ -57,6 +58,10 @@ For a Claude dispatch, the forwarded `--permission-mode` is the first of:
    (`[claude.settings] permissions`) is `bypass`.
 4. Nothing. The worker starts in Claude Code's default mode.
 
+When the dispatch has a dispatcher, the result is then held within the
+dispatcher's own mode: see [Held within the dispatcher's
+mode](#held-within-the-dispatchers-mode).
+
 The machine setting outranks the workspace posture in both directions. A
 stricter value (`auto`, `default`) replaces a `bypass` posture, and a looser one
 (`bypassPermissions`) applies where the workspace declares `ask` or nothing.
@@ -81,7 +86,121 @@ niwa dispatch: derived --permission-mode bypassPermissions from the workspace's 
 ```
 
 A mode from the flag prints nothing, since you typed it, and so does a dispatch
-that forwards no mode.
+that forwards no mode. A mode narrowed to the dispatcher's prints the line in
+the next section instead.
+
+## Held within the dispatcher's mode
+
+A session that runs `niwa dispatch` is the new worker's dispatcher, and the
+worker's mode is held within the one the dispatcher was last launched with, as
+its launch record has it:
+
+| Dispatcher's mode | Modes its worker may have |
+|-------------------|---------------------------|
+| `plan` | `plan` |
+| `default`, or none passed | `plan`, `default` |
+| `acceptEdits` | `plan`, `default`, `acceptEdits` |
+| `auto` | `plan`, `auto` |
+| `dontAsk` | `plan`, `dontAsk` |
+| `bypassPermissions` | any |
+
+`auto` and `dontAsk` each allow and refuse things the others don't, so niwa
+doesn't rank them against `default` or `acceptEdits`.
+
+**A setting that's wider is narrowed.** When the machine setting or the
+workspace posture gives a mode the dispatcher's doesn't allow, the worker gets
+the dispatcher's mode, and one line names both modes and the source:
+
+```
+niwa dispatch: the worker launches with --permission-mode auto, not in bypassPermissions from [global] dispatch_permission_mode in /home/you/.config/niwa/config.toml, because a worker's mode is held within its dispatcher's: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root, with --permission-mode bypassPermissions. niwa resume and niwa retask refuse a worker launched in auto, so continue its work with a new dispatch
+```
+
+**A flag that's wider is refused**, before anything is created:
+
+```
+niwa: error: --permission-mode "bypassPermissions" isn't within the dispatcher's own permission mode, and a worker's never goes past it: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root, with --permission-mode bypassPermissions
+```
+
+**No mode from any source counts as `default`.** Under a dispatcher in
+`plan`, `auto` or `dontAsk` the worker launches in the dispatcher's mode. Under
+one in `default` or `acceptEdits`, or one whose mode is unknown, niwa passes
+`--permission-mode default` and prints nothing: with no flag, Claude Code would
+take the `permissions.defaultMode` your own settings name, which can be wider
+than the dispatcher's. A dispatcher in `bypassPermissions` changes nothing.
+
+**Two dispatchers both apply.** The calling session's dispatch and the
+instance's can differ. The worker is held within both modes, and two that
+don't compare, such as `auto` and `acceptEdits`, leave `plan`.
+
+### When the dispatcher's mode is unknown
+
+When something ties the caller to a dispatch but niwa has no usable mode for
+it, the mode counts as `default`. The refusal or the narrowing line says why,
+and what a person can do about it. The causes include:
+
+- a launch record that's missing or fails its checks;
+- session variables that disagree with Claude Code's own records, or a process
+  above the caller that niwa can't read;
+- a chat running in an instance `niwa dispatch` made;
+- a dispatched Codex session, which has no Claude Code permission mode;
+- a session mapping or launch record niwa can't read in any workspace on this
+  machine, since it may be the caller's. The message gives the file's path;
+- an account machine config niwa can't read, since it names the workspaces to
+  look in.
+
+The usual way out is to run the dispatch from a terminal outside any agent
+session, or to dispatch the calling session's work again, to Claude Code, so
+its mode is recorded.
+
+### Scheduled jobs
+
+A caller with no controlling terminal (cron, a systemd unit, a CI runner, a
+desktop app) counts as `default` too, since niwa can't tell it from a process
+an agent session detached. If the job's workers need a wider mode, let it
+dispatch as you do from a terminal:
+
+```toml
+[global]
+unattended_person_commands = ["dispatch"]
+```
+
+That's a trade, and it covers more than the mode: read [Who is
+calling](authority-grants.md#who-is-calling) before you set it.
+
+### Which dispatches have no dispatcher
+
+A person at a terminal outside any agent session has none, and neither does an
+interactive chat a person opened there with no dispatched session above it.
+Those dispatches follow [Precedence](#precedence) alone, and with no mode from
+any source niwa passes none. Two cases still have one:
+
+- a dispatch run from inside a dispatched instance, or tied to one with
+  `--parent-from`, is held to that instance's mode, whoever runs it;
+- a chat that holds a variable from another agent session that started it, or
+  that runs under a different agent, counts as `default`.
+
+### What the limit doesn't reach
+
+- **A chat niwa can't tie to a dispatch.** Nothing records which session
+  started a Claude Code background session or a Codex session. With no sign of
+  a dispatch, it dispatches with no limit, and one line says so:
+
+  ```
+  niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: it is a background session, or runs under one, and nothing records which session started it
+  ```
+
+  Issue #1681 stays open for these chats.
+- **A mode switched inside a session.** niwa compares the mode the dispatcher
+  was last launched with, which `niwa resume` can lower. It doesn't see a mode
+  a person switches to afterwards.
+- **`niwa resume`, `niwa retask` and `niwa watch`.** The limit is applied by
+  `niwa dispatch` only. Whoever wakes a session, `niwa resume` relaunches it in
+  its recorded mode, or in the one current settings give when that's stricter,
+  and `niwa retask` keeps the recorded mode, or refuses when current settings
+  are stricter. Neither can compare `auto` or `dontAsk` with current settings,
+  so both refuse a session recorded in one, a worker narrowed to it included:
+  dispatch its work again instead. `niwa watch` sessions run under their own
+  containment setting.
 
 ## Codex
 
@@ -92,9 +211,22 @@ would have with the setting removed. Codex workers already get their trust
 through the workdir grant, and Codex's `--sandbox` takes an unrelated set of
 values, so routing a Claude mode there would be wrong.
 
-The explicit flag is unchanged for every agent. `niwa dispatch --harness codex
---permission-mode workspace-write` still reaches Codex as
-`--sandbox workspace-write`, unvalidated, whatever the machine setting says.
+The explicit flag still reaches Codex: `niwa dispatch --harness codex
+--permission-mode workspace-write` becomes `--sandbox workspace-write`,
+unvalidated, whatever the machine setting says.
+
+niwa can't compare a Codex sandbox with a permission mode, so a dispatcher
+starts a Codex worker only when it's recorded in `bypassPermissions`. Any other
+is refused before anything is created, with or without the flag:
+
+```
+niwa: error: only a dispatcher in bypassPermissions can start a codex worker, since niwa can't compare that agent's sandbox with a permission mode: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root
+```
+
+A dispatched Codex session has no permission mode of its own, so it counts as
+`default`: its Claude workers are held to `default` or `plan`, and it can't
+start a Codex one. A Codex chat with no sign of a dispatch [isn't
+limited](#what-the-limit-doesnt-reach).
 
 One thing does reach a Codex dispatch: a value outside the accepted set stops
 it, the same as a Claude one. See below.
@@ -198,3 +330,31 @@ The setting is read by `niwa dispatch` only. `niwa watch` review sessions run
 under their own containment setting and forward no permission mode, and
 ephemeral sessions provisioned by the SessionStart hook aren't launched by
 dispatch, so neither is affected.
+
+The limit a dispatcher sets has gaps of its own: see [What the limit doesn't
+reach](#what-the-limit-doesnt-reach).
+
+## Upgrading
+
+A niwa older than this limit let a session start a worker in any mode.
+
+- Before you upgrade, for each long-running session that dispatches, run
+  `niwa authority check --session <full session id> -C <instance folder>`.
+  `niwa sessions --json` lists both, as `session_id` and `instance_path`. If it
+  prints `permission mode: unknown from unrecorded` or `none from
+  launch-record`, the session counts as `default`, and a wider setting is
+  narrowed to that for its workers. An older niwa also prints `unknown` for a
+  session launched in `auto` or `dontAsk`; the new one reads that mode from the
+  same record. To get a wider mode, dispatch the session's work again with that
+  mode, or dispatch the worker yourself from a terminal at the workspace root.
+- With no mode from any source, a worker started by a dispatched session, or by
+  a caller niwa can't rule out as one, such as one with no terminal, now starts
+  in `default`, or in the dispatcher's mode when `default` isn't within it,
+  rather than in the mode your own Claude Code settings name, `plan` included.
+  A dispatcher in `bypassPermissions` changes nothing.
+- Scheduled jobs and other callers with no controlling terminal get workers in
+  `default` when the setting is wider. See [Scheduled jobs](#scheduled-jobs).
+- A session dispatched in `auto` or `dontAsk` now has that mode on record. If a
+  person later switches it to a mode that prompts, the gate denies a step it
+  would have asked about before (see [The ask
+  rule](gate-policy.md#the-ask-rule)).

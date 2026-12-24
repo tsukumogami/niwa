@@ -1166,7 +1166,8 @@ writes the act's decision line:
   `cant-tell` with retask's state word. No attempt is counted. A wake that
   was sent but couldn't be confirmed (`copy-started`, `copy-left`,
   `wake-unconfirmed`, `woke-with-drift`) counts against the daily limit and
-  is never sent again.
+  is never sent again. `open-elsewhere`, a session another program has open,
+  is not one of those: no wake was sent.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
   finishes it with no second stop, once the decision table allows it again,
@@ -1956,7 +1957,9 @@ alone and never stopped (a live idle one is held `running`, as below), with
 one exception, a session waiting on a settled need's question dialog on an
 armed host, which it stops and wakes as below. A
 session whose instance lock another niwa command holds is refused, with no
-record written, and a later pass tries again. The turn reads:
+record written, and a later pass tries again. So is a stopped session that
+another program has open (`open-elsewhere`): the wait isn't spent, and a
+pass after the session is closed there wakes it. The turn reads:
 
 ```text
 niwa wake: wait w-3f9a1c2b7d4e has a met item.
@@ -2058,6 +2061,15 @@ limit above passes, the quiet period included; it isn't a niwa watch review;
 retask's checks of the transcript, the hooks and the trust pass; and all of
 it reads the same again under the instance lock right before the stop. A
 dispatch prompt isn't a person's turn, so it starts no quiet period.
+
+A session another program has open beside its running job isn't stopped
+either: the pass refuses it before the stop (`open-elsewhere`), the wait isn't
+spent, and a pass after the session is closed there wakes it. An armed
+observer refuses it the same way. A wait held back like this shows only in
+`niwa wake status` and the wake log: it's logged once and alerts nobody, so it
+can stay unsent for as long as the other program is open. If the other program
+opens the session between that check and the stop, the stop counts as
+unconfirmed, as below, and `niwa wake on` frees it.
 
 A session with a terminal attached is never stopped. The pass stops a live
 idle session only when no `claude attach <handle>` process for it is
