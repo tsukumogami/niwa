@@ -21,12 +21,19 @@ Several goroutines may make any of these calls at once.
 
 ## The compatibility promise
 
-A program that builds against one release of niwa builds against the next, as
-long as it names the fields when it writes a struct literal, doesn't compare
-results with `==`, and doesn't convert one of niwa's structs to a type of its
-own. A release keeps every name the root package exports, with
-the same signature, type or value, on every platform niwa releases for. It may
-add a function, a type, a field or a constant.
+A program that builds against one release of niwa builds against the next. A
+release keeps every name the root package exports, with the same signature, type
+or value, on every platform niwa releases for. It may add names: a function, a
+type, a field, a method, a constant or a variable.
+
+An added name can break a program that does one of these, so the promise leaves
+them out:
+
+- writes one of niwa's structs as a literal without naming the fields
+- compares results with `==`
+- converts one of niwa's structs to a type of its own
+- embeds one of niwa's types in a struct of its own
+- imports niwa with a dot (`import . "github.com/tsukumogami/niwa"`)
 
 When a name does have to change, the change declares it in
 `compat/breaking.txt`, and the [compatibility check](#running-the-checks-by-hand)
@@ -429,6 +436,8 @@ A line that covers no break fails the check, so take it out when you undo the
 change. Once a release holds a line, the line has done its work: it covers no
 later break and it can be deleted. Breaking the same name again needs a line with
 a new sentence.
+
+### The format check
 
 The format check is a Go test:
 
