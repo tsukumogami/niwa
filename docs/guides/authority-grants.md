@@ -1640,7 +1640,7 @@ dispatched from it beyond the grant ceiling.
 | `schema` | `niwa.authority.record/v1` |
 | `record` | `true` for a record, `false` for the no-record answer |
 | `dispatch_id` | the dispatch's id, a UUID |
-| `parent_session_id` | the dispatching session's id, empty outside any session |
+| `parent_session_id` | the dispatching session's id, as niwa recorded it; empty when it recorded none |
 | `parent_dispatch_id`, `parent_dispatch_source` | the parent link above: the source is `cwd`, `anchor`, `keyed` or `none` |
 | `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `keyed`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
 | `principal` | the person the dispatch acts for, as niwa recorded it, `{"name", "source", "trust"}`, the same value its lineage entry holds |

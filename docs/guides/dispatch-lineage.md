@@ -165,7 +165,7 @@ attributes either.
 
 ## Seeing a dispatch's identity
 
-`niwa list --json` shows `dispatch_id` and, when there was one,
+`niwa list --json` shows `dispatch_id` and, when niwa recorded one,
 `parent_session_id` for an instance whose dispatched session is still mapped.
 Both are part of its output and keep their names and meaning. The worker
 doesn't read them. `parent_session_id` names a session on this machine and is

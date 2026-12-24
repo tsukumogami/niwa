@@ -523,8 +523,9 @@ no draft or an empty one; `niwa sessions --json` marks the same review with
 Like the list, it reads only niwa's records and the draft file: no network
 call, no koto call and no lock. `--json` prints one `niwa.watch.draft/v1`
 document; see [program results](program-results.md#niwawatchdraftv1).
-`niwa sessions <handle>` shows the review's mode and when a person last
-typed in it, and `niwa sessions <handle> --last-message` its last reply.
+`niwa sessions <handle>` shows the mode niwa recorded for the review and the
+last time niwa found a person active in it, and
+`niwa sessions <handle> --last-message` its last reply.
 
 ## Keeping a copy of a draft the session can't change
 
