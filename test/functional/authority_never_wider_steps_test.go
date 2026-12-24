@@ -140,7 +140,9 @@ func aHookRunsNiwaBinCheck(ctx context.Context, sessionID string) error {
 	hook := `command -v niwa >/dev/null 2>&1 && { echo "niwa is on PATH" >&2; exit 3; }
 "$NIWA_BIN" authority check --json --session "$1" -C "$2" --point merge-pr`
 	cmd := exec.Command("/bin/sh", "-c", hook, "hook", sessionID, s.lastDispatchInstancePath)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + s.homeDir, "NIWA_BIN=" + bin}
+	// The suite's gh first: a machine can have a real one in /usr/bin.
+	cmd.Env = []string{"PATH=" + ghStubDir + ":/usr/bin:/bin", "HOME=" + s.homeDir, "NIWA_BIN=" + bin}
+	noteStrayGh(cmd.Env)
 	out, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("the hook failed (%v):\n%s", err, out)

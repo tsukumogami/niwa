@@ -8,7 +8,8 @@
 // are read, so nothing there would notice the job running something else. This
 // test holds the text that decides what the job runs to the text someone
 // compared with the local commands: any edit to it fails here until someone
-// compares them again.
+// compares them again. That text is the workflow's and, for the unit suite,
+// the scripts in unitScripts, which are held by hash.
 //
 // Nothing there would notice that a change doesn't start the workflow either:
 // the command would be left to a job that never runs. So checkFilter proves,
@@ -25,6 +26,7 @@
 package verificationmap
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -80,8 +82,7 @@ const (
         env:
           NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
         run: |
-          echo "functional suite not run: covered by the functional job"
-          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./...
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" scripts/ci/unit-suite.sh
 `
 
 	functionalStep = `      - name: Functional tests
@@ -89,7 +90,18 @@ const (
 `
 )
 
-const unitCommand = `go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./...`
+const unitCommand = "scripts/ci/unit-suite.sh"
+
+// unitScripts are the scripts that decide which tests the unit step runs and
+// whether a failure fails it, with the SHA-256 of each one's text without its
+// comments. go-test-report.sh isn't here: it only prints, and unit-suite.sh
+// keeps go test's own status. Nor is the list of pinned tests, which can move
+// a test from one half to the other but not out of both.
+var unitScripts = map[string]string{
+	"scripts/ci/unit-suite.sh":  "8a46fc079339da4e9f30426a798a4b80d1b7546ae871cbf32e82db4cfbf9bd37",
+	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
+	"scripts/ci/cli-shard.sh":   "640695dd379094c0bf598d3046c9aeb7846bb1a27bf58bf4e2f3e3c1b2145952",
+}
 
 // pairing is a local command and the hosted one that was compared with it.
 // The differences found are listed in the prose half of the map.
@@ -99,7 +111,7 @@ type pairing struct {
 	steps []string // the steps that together run the same tests
 }
 
-// The hosted unit command leaves two tests out by name. They need the niwa
+// The hosted unit script leaves two tests out by name. They need the niwa
 // binary, and the functional step runs them.
 var compared = map[string]pairing{
 	"go-test-race": {
@@ -178,14 +190,28 @@ func TestHostedEntriesMatchTheWorkflow(t *testing.T) {
 	if err := checkKotoTests(m); err != nil {
 		t.Error(err)
 	}
+	for path := range unitScripts {
+		if err := checkScript(path, readRepo(t, path)); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
-// alwaysStart are the files whose edits this package checks, and the action
-// the workflow's downloads go through. The recipes are here because they
-// always started it: the map's own check of one runs only on a developer's
-// machine. A change to one of these alone has to start the workflow, whatever
+// checkScript says that a script of the unit step isn't the one compared with
+// the local commands, or nil when it is.
+func checkScript(path, text string) error {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(withoutComments(text)))); got != unitScripts[path] {
+		return fmt.Errorf("%s changed. Compare what the unit step runs with the local commands, list any new difference in %s, then put its new hash in `unitScripts`: %s", path, prosePath, got)
+	}
+	return nil
+}
+
+// alwaysStart are the files whose edits this package checks, the rest of
+// scripts/ci, whose tests the job runs, and the action the workflow's
+// downloads go through. The recipes are here because they always started it:
+// the map's own check of one runs only on a developer's machine. A change to one of these alone has to start the workflow, whatever
 // the map selects for it.
-var alwaysStart = []string{mapPath, prosePath, testsYML, "internal/verificationmap/**", ".github/actions/ci-download/**", ".tsuku-recipes/**"}
+var alwaysStart = []string{mapPath, prosePath, testsYML, "internal/verificationmap/**", "scripts/ci/**", ".github/actions/ci-download/**", ".tsuku-recipes/**"}
 
 // checkFilter says which path can select a command the map leaves to the
 // hosted job without starting its workflow, or nil when none can.
@@ -418,8 +444,8 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		{"defaults follow the steps", "functional", "  macos-unit:\n", "    defaults:\n      run:\n        shell: bash {0}\n  macos-unit:\n", "test job"},
 		{"pull requests no longer start it", "go-test-race", "  pull_request:\n", "  pull_request_target:\n", "pull_request trigger"},
 		{"a second filter joins the paths", "go-test-race", "ready_for_review]\n", "ready_for_review]\n    paths-ignore: ['docs/**']\n", "pull_request trigger"},
-		{"the command runs one package", "go-test-race", "NonZeroDirect)$' ./...", "NonZeroDirect)$' ./internal/watch", "Test (sentinel HOME)"},
-		{"the command skips another test", "docs-cli-scan", "-skip '^(TestFeatures|", "-skip '^(TestApply|TestFeatures|", "Test (sentinel HOME)"},
+		{"the step runs one package", "go-test-race", " scripts/ci/unit-suite.sh\n", " go test -race ./internal/watch\n", "Test (sentinel HOME)"},
+		{"the step ignores the script's result", "docs-cli-scan", " scripts/ci/unit-suite.sh\n", " scripts/ci/unit-suite.sh || true\n", "Test (sentinel HOME)"},
 		{"the script can exit before the command", "docs-cli-scan", "          umask 0002", "          if git diff --quiet; then exit 0; fi\n          umask 0002", "Test (sentinel HOME)"},
 		{"nothing runs the two tests skipped by name", "go-test-race", "make test-functional\n", "make test-functional-critical\n", "Functional tests"},
 		{"the job checks out another commit", "functional", "persist-credentials: false\n", "persist-credentials: false\n          ref: main\n", "name: Checkout"},
@@ -446,6 +472,35 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 			c := readMap(t).Commands["go-test-race"]
 			tc.edit(&c)
 			wantError(t, checkHosted("go-test-race", c, workflow), tc.want)
+		})
+	}
+}
+
+// TestScriptCheckCatchesDrift edits a copy of a script of the unit step the
+// ways that would leave a test out or hide a failure. A comment can change.
+func TestScriptCheckCatchesDrift(t *testing.T) {
+	const suite, split, shard = "scripts/ci/unit-suite.sh", "scripts/ci/check-split.sh", "scripts/ci/cli-shard.sh"
+	for _, tc := range []struct{ name, path, old, new, want string }{
+		{"the first run skips another test", suite, "-skip '^(TestFeatures|", "-skip '^(TestApply|TestFeatures|", "changed"},
+		{"one half isn't run", suite, "for half in 1 2; do\n  run=", "for half in 1; do\n  run=", "changed"},
+		{"a failed run passes", suite, `exit "$failed"`, "exit 0", "changed"},
+		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
+		{"the split drops tests", shard, "rest % 2 == k", "rest % 3 == k", "changed"},
+		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := readRepo(t, tc.path)
+			if !strings.Contains(text, tc.old) {
+				t.Fatalf("%s no longer has %q; update this case", tc.path, tc.old)
+			}
+			err := checkScript(tc.path, strings.Replace(text, tc.old, tc.new, 1))
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			wantError(t, err, tc.want)
 		})
 	}
 }
@@ -493,6 +548,7 @@ func TestFilterCheckCatchesDrift(t *testing.T) {
 		{"the filter leaves out the recipe", leftOut(".tsuku-recipes/**"), ".tsuku-recipes/** alone has to start the workflow"},
 		{"its own file is put back too early", early("      - '.github/workflows/test.yml'\n"), testsYML + " alone has to start the workflow"},
 		{"the download action is put back too early", early("      - '.github/actions/ci-download/**'\n"), "ci-download/** alone has to start the workflow"},
+		{"the unit step's scripts are put back too early", early("      - 'scripts/ci/**'\n"), "scripts/ci/** alone has to start the workflow"},
 		{"the filter lists every path the map names", func(w string, m *verificationMap) string {
 			var list strings.Builder
 			for _, e := range append([]entry{{Paths: alwaysStart}}, m.Entries...) {
@@ -505,7 +561,7 @@ func TestFilterCheckCatchesDrift(t *testing.T) {
 		{"the filter has a wildcard the map lacks", leftOut("doc?/**"), "read differently"},
 		{"the filter has a pattern the map reads otherwise", leftOut("**/README.md"), "read differently"},
 		{"the paths are gone", replace("    paths:\n      - '**'\n", "    paths-ignore:\n      - 'docs/**'\n"), "no paths this test can read"},
-		{"an entry selects a check for a script", selects("go-test-race", "scripts/ci/**"), "scripts/ci/** selects go-test-race"},
+		{"an entry selects a check for a script", selects("go-test-race", "scripts/hooks/**"), "scripts/hooks/** selects go-test-race"},
 		{"an entry selects a check for a workflow", selects("docs-cli-scan", ".github/workflows/release.yml"), ".github/workflows/release.yml selects docs-cli-scan"},
 		{"an entry no longer names what the filter leaves out", func(w string, m *verificationMap) string {
 			m.Entries = m.Entries[:len(m.Entries)-1]

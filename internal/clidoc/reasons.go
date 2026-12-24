@@ -26,6 +26,11 @@ const (
 	ReasonEnvironmentUnusable = "environment-unusable"
 )
 
+// ReasonGitHubAPIURLInvalid is the reason a command gives when it is about to
+// build a GitHub client and NIWA_GITHUB_API_URL fails niwa's check: dispatch,
+// resume, workspace make and workspace retry.
+const ReasonGitHubAPIURLInvalid = "github-api-url-invalid"
+
 // The reasons niwa wait gives.
 const (
 	ReasonUnboundSession = "unbound-session"
@@ -293,6 +298,7 @@ var reasons = []Reason{
 	{ReasonSessionUnknown, "The worker was launched but niwa couldn't identify its session; the refusal's session names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it."},
 	{ReasonDiskFloor, "Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing."},
 	{ReasonEnvironmentUnusable, "The --environment document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch, stop and wake nothing."},
+	{ReasonGitHubAPIURLInvalid, "NIWA_GITHUB_API_URL is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so niwa won't send GitHub a request there; nothing was made or changed."},
 
 	// The host-wide listings.
 	{ReasonGlobalConfigUnreadable, "niwa's global config can't be read."},

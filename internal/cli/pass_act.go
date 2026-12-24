@@ -971,9 +971,10 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 // checkWorktrees is the pass's read of the worktrees inside the unit, on the
 // instance's own path, with nothing removed: for every linked worktree
 // niwa's walk found there, its repository's configuration, its HEAD and
-// refs against the re-read's snapshot and a git status that must report no
-// entry, then the no-follow walk's dry run, which must find nothing it would
-// stop at. It returns the worktrees, or the reason the unit keeps.
+// refs against the re-read's snapshot and a git status that must report
+// nothing the kept-set move won't take, then the no-follow walk's dry run,
+// which must find nothing it would stop at. It returns the worktrees, or the
+// reason the unit keeps.
 func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.Snapshot) ([]removal.Worktree, keepWhy) {
 	var worktrees []removal.Worktree
 	for _, r := range v.Repos {

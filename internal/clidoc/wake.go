@@ -10,6 +10,7 @@ const (
 	WakeUnknownRefInvalid           = "ref-invalid"
 	WakeUnknownRepoOutsideWorkspace = "repo-outside-workspace"
 	WakeUnknownConfigUnreadable     = "config-unreadable"
+	WakeUnknownAPIURLInvalid        = "api-url-invalid"
 	WakeUnknownNoToken              = "no-token"
 	WakeUnknownRateLimited          = "rate-limited"
 	WakeUnknownForbidden            = "forbidden"
@@ -27,6 +28,7 @@ var wakeUnknownReasons = []Reason{
 	{WakeUnknownRefInvalid, "The item's ref isn't exactly https://github.com/<owner>/<repo>/pull/<n>"},
 	{WakeUnknownRepoOutsideWorkspace, "The pull request's repository isn't one the session's workspace declares"},
 	{WakeUnknownConfigUnreadable, "The session's workspace configuration can't be read, so its repositories can't be told"},
+	{WakeUnknownAPIURLInvalid, "NIWA_GITHUB_API_URL is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so the pass made no GitHub request"},
 	{WakeUnknownNoToken, "No GitHub token could be found on the host"},
 	{WakeUnknownRateLimited, "The forge's rate limit was reached, or the last answer left under 20% of it before its reset"},
 	{WakeUnknownForbidden, "The forge refused the read: a 401, a 403 that isn't a rate limit, or another 4xx"},

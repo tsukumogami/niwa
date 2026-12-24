@@ -2,9 +2,11 @@ package removal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +91,45 @@ func TestWorktreeStatus_AKeyAddedAfterTheFirstReadSaysAProgramMayHaveRun(t *test
 				t.Fatalf("status err = %v; want the key named and that a program may have run", err)
 			}
 		})
+	}
+}
+
+// unnamed leaves out only the untracked files the keep record names, at the
+// worktree they are in.
+func TestKeepRead_Unnamed(t *testing.T) {
+	const quoted = "r\u00e9sultats du \"jour\".csv"
+	inst := keptInstance(t, map[string]string{"wt/results.csv": "1,2\n", "wt/out/a.csv": "3\n", "wt/" + quoted: "4\n"})
+	recordKeep(t, inst,
+		KeepFile{Path: "wt/results.csv", SHA256: sumOf("1,2\n")},
+		KeepFile{Path: "wt/out/a.csv", SHA256: sumOf("3\n")},
+		KeepFile{Path: "wt/" + quoted, SHA256: sumOf("4\n")})
+	k := ReadKeep(Base{Instance: inst})
+	if k.Err != nil {
+		t.Fatal(k.Err)
+	}
+	tests := []struct {
+		name         string
+		rel          string
+		status, want []string
+	}{
+		{"a named file", "wt", []string{"untracked results.csv"}, nil},
+		{"a named file with spaces, quotes and a letter outside ASCII", "wt", []string{"untracked " + quoted}, nil},
+		{"one beside it", "wt", []string{"untracked late.csv", "untracked results.csv"}, []string{"untracked late.csv"}},
+		{"a named file staged since", "wt", []string{"staged results.csv"}, []string{"staged results.csv"}},
+		{"a named file that is tracked and changed", "wt", []string{"changed results.csv"}, []string{"changed results.csv"}},
+		{"a directory holding a named file", "wt", []string{"untracked out/"}, []string{"untracked out/"}},
+		{"a directory where the named file was", "wt", []string{"untracked results.csv/"}, []string{"untracked results.csv/"}},
+		{"the same name in another worktree", "wt2", []string{"untracked results.csv"}, []string{"untracked results.csv"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := k.unnamed(tc.rel, tc.status); !slices.Equal(got, tc.want) {
+				t.Fatalf("unnamed = %q; want %q", got, tc.want)
+			}
+		})
+	}
+	unread := KeepRead{Err: errors.New("damaged"), Files: k.Files}
+	if got := unread.unnamed("wt", []string{"untracked results.csv"}); len(got) != 1 {
+		t.Fatalf("a record that can't be read left out a file: %q", got)
 	}
 }

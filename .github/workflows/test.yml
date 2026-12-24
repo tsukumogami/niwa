@@ -12,6 +12,7 @@ on:
       - 'test/functional/**'
       - '.github/workflows/test.yml'
       - '.github/actions/ci-download/**'
+      - 'scripts/ci/**'
       - '.tsuku-recipes/**'
       - 'docs/guides/**'
       - 'docs/designs/DESIGN-session-watcher.md'
@@ -35,6 +36,7 @@ on:
       - '**.go'
       - '.github/workflows/test.yml'
       - '.github/actions/ci-download/**'
+      - 'scripts/ci/**'
   # The release dispatches this workflow on the release commit when a
   # required Test check is missing there (a push that changed no path in
   # push's own, shorter list ran nothing), so every job below runs on a
@@ -195,17 +197,32 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
 
-      # The two tests that run the niwa binary fail under CI without it, so
-      # this command leaves them out by name; the Functional tests step below
-      # runs them with the binary. The echo puts the not-run line in the log,
-      # since go test hides a passing package's output.
+      # The tests of the scripts that pick and run the unit suite, below and in
+      # macos-unit, where a failing one only warns. Here it fails the job
+      # before the suite: these take seconds, and a suite picked or judged by a
+      # broken script says nothing either way.
+      - name: Test the unit suite's scripts
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          scripts/ci/cli-shard_test.sh
+          scripts/ci/check-split_test.sh
+          scripts/ci/go-test-report_test.sh
+          scripts/ci/unit-suite_test.sh
+
+      # The whole race suite in three go test runs, one after the other: every
+      # package but internal/cli, then internal/cli in the two halves the macOS
+      # shards use, since -timeout applies to each package on its own and
+      # internal/cli came close to it. They share this job because its name has
+      # to mean that the whole suite ran: the release's required checks and the
+      # /work-on verification map rely on that. The script's header has the
+      # rest: the limits, the check that no test is lost, the tests left out by
+      # name.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
         env:
           NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
         run: |
-          echo "functional suite not run: covered by the functional job"
-          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./...
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" scripts/ci/unit-suite.sh
 
       # Record what the checkout looks like before the functional suite runs, so
       # the check after it can prove the suite left it alone. rev-parse rather
