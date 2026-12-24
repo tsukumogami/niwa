@@ -923,9 +923,10 @@ func TestTheOutsideProgramInsideAnAgent(t *testing.T) {
 	}
 }
 
-// The guide's table has each call's reasons, as the call's documentation does,
+// The guide's table and the design's have each call's reasons, as its documentation does,
 // and every reason that is the library's own.
 func TestTheGuideListsEveryReason(t *testing.T) {
+	designed := designedReasons(t)
 	_, section, _ := strings.Cut(string(contents(t, "docs/guides/library.md")), "### Why a call refused")
 	section, _, _ = strings.Cut(section, "\n### ")
 	listed := map[string][]string{}
@@ -943,6 +944,9 @@ func TestTheGuideListsEveryReason(t *testing.T) {
 		if words = slices.Compact(words); len(words) == 0 || !slices.Equal(words, listed[short]) {
 			t.Errorf("%s documents the reasons %q, and the guide lists %q", call, words, listed[short])
 		}
+		if !slices.Equal(words, designed[short]) {
+			t.Errorf("%s documents the reasons %q, and the design's table gives it %q", call, words, designed[short])
+		}
 		for _, w := range words {
 			named[w] = true
 		}
@@ -952,6 +956,40 @@ func TestTheGuideListsEveryReason(t *testing.T) {
 			t.Errorf("no call documents the reason %s", w)
 		}
 	}
+}
+
+// designedReasons reads the design's table of reasons: the words each built
+// call has a cross for, sorted. A design that is done moves to a folder of its
+// own under docs/designs.
+func designedReasons(t *testing.T) map[string][]string {
+	t.Helper()
+	const name = "DESIGN-niwa-composed-launch.md"
+	var data []byte
+	for _, dir := range []string{"docs/designs", "docs/designs/current"} {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+			data = b
+		}
+	}
+	_, section, ok := strings.Cut(string(data), "\n### Reasons\n")
+	if !ok {
+		t.Fatalf("no table of reasons in %s", name)
+	}
+	section, _, _ = strings.Cut(section, "\n### ")
+	words := map[string][]string{}
+	for _, row := range regexp.MustCompile(`(?m)^\| ([^|]*`+"`"+`[^|]*) \|([^|]*)\|([^|]*)\|([^|]*)\|`).FindAllStringSubmatch(section, -1) {
+		for i, call := range []string{"prepare", "register", "compose"} {
+			if strings.TrimSpace(row[i+2]) != "x" {
+				continue
+			}
+			for _, w := range regexp.MustCompile("`([a-z-]+)`").FindAllStringSubmatch(row[1], -1) {
+				words[call] = append(words[call], w[1])
+			}
+		}
+	}
+	for _, w := range words {
+		slices.Sort(w)
+	}
+	return words
 }
 
 // A setting the trial doesn't apply is named in a warning.

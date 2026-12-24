@@ -477,10 +477,13 @@ and not a link.
 
 It returns after write 7 and then removes the pending marker. A failed launch
 record is an error here; dispatch only warns. On any failure it undoes its writes
-in reverse, the holder record last, and touches nothing it didn't write.
+in reverse, the holder record last, and touches nothing it didn't write, except that
+a lineage entry it replaced is gone: undoing removes the new one and doesn't bring
+the old one back.
 
 The dispatch id is made at prepare, so a retry writes the same files. A lineage
-entry with the same id counts as written.
+entry with the same dispatch id is one an earlier try couldn't take back, since a
+finished registration would have been refused before this point. It's replaced.
 
 **ComposeLaunch** renders the authority text, writes the settings file and returns
 the launch. It can be called again. The settings file is a new file with mode 0600
@@ -760,10 +763,15 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`niwa-path-missing`** | x | | | | no `NiwaPath` |
 | **`niwa-path-invalid`** | x | | | x | not an absolute path to a runnable `niwa` |
 | `not-workspace-root` | x | | | | no niwa configuration there |
-| `config-*` | x | | | | a configuration niwa can't use, by the commands' words |
+| `folder-missing` | x | | | | `WorkspaceRoot` isn't there |
+| `mid-refresh` | x | | | | the workspace's configuration is being refreshed |
+| `config-unreadable`, `config-syntax`, `config-invalid` | x | | | | a workspace configuration niwa can't use, by the commands' words |
+| `global-config-unreadable`, `global-config-invalid` | x | | | | the same for the machine's |
 | `disk-floor` | x | | | | too little room. `*LowDiskError` has both amounts |
 | **`claude-not-found`** | x | | | x | none on the PATH in `Env` |
 | **`environment-mismatch`** | x | | | x | a variable that must equal the process's doesn't. `*VariableError` has its name |
+| **`inside-agent-session`** | x | | | | the program runs in an agent's session. A trial name: it may change |
+| **`caller-unplaced`** | x | | | | niwa can't tell whether it does. A trial name: it may change |
 | **`permission-mode-unsupported`** | x | | | | the launch would use `auto` or `dontAsk`. `*PermissionModeError` has the modes the request may name |
 | **`permission-mode-too-loose`** | x | | | | the request names a looser mode than the machine and workspace settle on |
 | **`authority-unsupported`** | x | | | | the request asks for a level or grants |
@@ -774,6 +782,7 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`instance-gone`** | | x | x | x | the folder isn't there, or isn't the one prepared |
 | **`session-id-in-use`** | | x | | | registered to another instance or holder, or another session or conversation has it |
 | **`instance-in-use`** | | x | | | another session is registered there |
+| `concurrency` | | x | | | another registration, or a removal, is at work on the instance |
 | **`session-not-registered`** | | | x | x | no finished registration |
 | **`session-started`** | | | | x | `NotStarted`, and a conversation exists |
 | `transcript-gone` | | | | x | not said to be `NotStarted`, and no conversation exists |
