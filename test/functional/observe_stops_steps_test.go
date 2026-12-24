@@ -2,6 +2,7 @@ package functional
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,13 +13,17 @@ import (
 	"github.com/cucumber/godog"
 )
 
-// The steps of session-watcher-stops.feature: a session that died on a usage
-// limit or was stopped, and the decision line that names its cause.
+// The steps of session-watcher-stops.feature: a session that died, stalled on
+// an error or was stopped, and the decision line that names its cause.
 
 func registerObserveStopsSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the runner lists session "([^"]*)" as failed with no process$`, theRunnerListsSessionAsFailed)
 	ctx.Step(`^session "([^"]*)" left a transcript whose last turn is a usage limit that resets in an hour$`, sessionHitALimitResettingInAnHour)
 	ctx.Step(`^session "([^"]*)" left a transcript whose last turn is a usage limit that reset an hour ago$`, sessionHitALimitResetAnHourAgo)
+	ctx.Step(`^session "([^"]*)" left a transcript whose last turn is a server error$`, sessionHitAServerError)
+	ctx.Step(`^session "([^"]*)" left a transcript whose last turn ended normally$`, sessionEndedItsTurn)
+	ctx.Step(`^session "([^"]*)" has a question open in its job record$`, sessionHasAnOpenQuestion)
+	ctx.Step(`^the runner lists session "([^"]*)" as idle with a live process$`, theRunnerListsSessionAsIdle)
 	ctx.Step(`^the daemon log shows session "([^"]*)" being given a process$`, theDaemonLogStartsSession)
 	ctx.Step(`^the runner's own stop is run on session "([^"]*)"$`, theRunnersOwnStopIsRun)
 	ctx.Step(`^the session watcher's next pass decides "([^"]*)" with reason "([^"]*)" for session "([^"]*)", stopped by "([^"]*)"$`, theNextPassDecidesAboutTheStop)
@@ -31,10 +36,16 @@ func theRunnerListsSessionAsFailed(ctx context.Context, sessionID string) error 
 	return listRow(ctx, sessionID, map[string]any{"state": "failed"})
 }
 
-// limitTranscript writes the session's transcript: a task three hours ago,
-// ended by the runner's usage-limit line, whose limit resets at resets. The
-// task is old enough that nobody counts as active.
-func limitTranscript(ctx context.Context, sessionID string, resets time.Time) error {
+// theRunnerListsSessionAsIdle is a session whose turn is over and whose
+// process is still there, as one that stalled on an error is listed.
+func theRunnerListsSessionAsIdle(ctx context.Context, sessionID string) error {
+	return listRow(ctx, sessionID, map[string]any{"state": "blocked", "pid": 4242, "status": "idle"})
+}
+
+// oldTranscript writes the session's transcript: a task three hours ago and
+// the assistant line that ended it, whose fields after its type and timestamp
+// are last. The task is old enough that nobody counts as active.
+func oldTranscript(ctx context.Context, sessionID, last string) error {
 	s, _, err := observeState(ctx)
 	if err != nil {
 		return err
@@ -49,9 +60,48 @@ func limitTranscript(ctx context.Context, sessionID string, resets time.Time) er
 	}
 	at := time.Now().UTC().Add(-3 * time.Hour)
 	body := fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":"run the tests"}}`+"\n"+
-		`{"type":"assistant","timestamp":%q,"isApiErrorMessage":true,"error":"rate_limit","quotaLimits":{"resetsAt":%d,"rateLimitType":"five_hour"},"message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"limit reached"}]}}`+"\n",
-		at.Format(time.RFC3339Nano), at.Add(time.Minute).Format(time.RFC3339Nano), resets.Unix())
+		`{"type":"assistant","timestamp":%q,%s}`+"\n",
+		at.Format(time.RFC3339Nano), at.Add(time.Minute).Format(time.RFC3339Nano), last)
 	return os.WriteFile(path, []byte(body), 0o600)
+}
+
+// runnerErrorMessage is the message of a line the runner writes in a reply's
+// place.
+const runnerErrorMessage = `"message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"request failed"}]}`
+
+func limitTranscript(ctx context.Context, sessionID string, resets time.Time) error {
+	return oldTranscript(ctx, sessionID, fmt.Sprintf(`"isApiErrorMessage":true,"error":"rate_limit","quotaLimits":{"resetsAt":%d,"rateLimitType":"five_hour"},%s`, resets.Unix(), runnerErrorMessage))
+}
+
+func sessionHitAServerError(ctx context.Context, sessionID string) error {
+	return oldTranscript(ctx, sessionID, `"isApiErrorMessage":true,"error":"server_error",`+runnerErrorMessage)
+}
+
+func sessionEndedItsTurn(ctx context.Context, sessionID string) error {
+	return oldTranscript(ctx, sessionID, `"message":{"role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"Which branch?"}]}`)
+}
+
+// sessionHasAnOpenQuestion adds an open question to the job record the
+// dispatch fake wrote, and leaves the rest of it as it was.
+func sessionHasAnOpenQuestion(ctx context.Context, sessionID string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(s.homeDir, ".claude", "jobs", sessionID[:8], "state.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var job map[string]any
+	if err := json.Unmarshal(data, &job); err != nil {
+		return fmt.Errorf("the job record at %s: %w", path, err)
+	}
+	job["needsAsk"] = map[string]any{"question": "Which branch?"}
+	if data, err = json.Marshal(job); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
 }
 
 func sessionHitALimitResettingInAnHour(ctx context.Context, sessionID string) error {

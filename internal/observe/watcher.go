@@ -214,6 +214,13 @@ type Config struct {
 	// supplies it. Nil, or an answer that isn't Configured, leaves niwa's
 	// own mode as it is.
 	Mode func(m Marker, d Dialog, now time.Time) ModeAnswer
+	// BringBackMode asks the same command about a stopped or stalled session,
+	// which stands on no dialog. With finalSay set it asks only a command that
+	// has final_say, whose answer is the session's mode; without, only one
+	// that doesn't, whose interactive answer holds the session back. An answer
+	// that isn't Configured is the other kind of command, or none. Package cli
+	// supplies it. Nil asks nothing.
+	BringBackMode func(m Marker, finalSay bool, now time.Time) ModeAnswer
 	// NeedsConnected reports whether m's workspace configures a needs read
 	// ([session.answers.needs]), without running it; a configuration that
 	// can't be read configures none, as for the mode command with final_say.
@@ -733,7 +740,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 	}
 	stops := make([]stopDecision, 0, len(markers))
-	for i, m := range markers {
+	for _, i := range decideOrder(markers, first) {
+		m := markers[i]
 		d := w.decideStop(m, seen[i], decided[m.SessionID], &host)
 		if d.line != nil {
 			values = append(values, *d.line)

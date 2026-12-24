@@ -510,6 +510,9 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// about a session the table would get moving.
 		Answers: answers.decide,
 		Mode:    answers.mode,
+		// The mode command alone, about a stopped or stalled session
+		// (answers_bringback.go).
+		BringBackMode: answers.bringBackMode,
 		// The workspace's needs read, asked before the table about a
 		// session whose mode reads auto (answers_needs.go).
 		Needs:          answers.needs,

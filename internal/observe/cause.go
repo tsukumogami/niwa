@@ -57,16 +57,16 @@ var causeTable = []causeRow{
 	{CauseRetaskStopped, "no", "a niwa retask stopped the session in order to wake it, and no turn is known to have come since; the command that did it has already said the wake didn't go through"},
 	{CauseHandover, "no", "a handoff record says the stop handed the work to a successor; nothing writes such a record yet, so no line carries this word"},
 	{CauseContextFull, "no", "the session ran out of context; niwa has no way to read that yet, so no line carries this word"},
-	{CauseStalledOnPerson, "no", "the session ended a turn on an error while a person's answer was owed to it; not recorded yet"},
-	{CauseWaitingOnPerson, "no", "the session was retired, died or was stopped by a host restart while a person's answer was owed to it; not recorded yet"},
+	{CauseStalledOnPerson, "no", "the session ended a turn on an error while a person's answer was owed to it, whether its process is still there or not"},
+	{CauseWaitingOnPerson, "no", "the session was retired, died or was stopped by a host restart while a person's answer was owed to it, and its last turn didn't end on an error"},
 	{CauseUsageLimit, "yes", "the session's last turn is the runner's usage-limit error, with a reset time niwa can read; it is due 2 minutes after that time"},
 	{CauseResetUnknown, "no", "the session's last turn is the runner's usage-limit error, and it gives no reset time niwa can use: none at all, one no later than the error itself, or one more than 8 days after the error or after the pass"},
-	{CauseRequestFailed, "yes", "the session's last turn is a server error a retry can fix; not recorded yet"},
-	{CauseNeedsPerson, "no", "the session's last turn is a failed request only a person can fix; not recorded yet"},
-	{CauseHostRestarted, "yes", "the host restarted while the session was working; not recorded yet"},
-	{CauseIdleRetired, "yes, once work is queued for it", "the runner retired the session while it was idle, or the host restarted while it was; not recorded yet"},
-	{CauseProcessDied, "yes", "the session's process died with no host restart; not recorded yet"},
-	{CauseUnknown, "no", "niwa can't tell what stopped the session, whether it stopped at all when it is listed more than once, or can't rule out that somebody stopped it; the reason says which where it can"},
+	{CauseRequestFailed, "yes", "the session's last turn is a server error a retry can fix; it is due 5 minutes after it was first seen, 15 after one bring-back that didn't hold and 45 after two"},
+	{CauseNeedsPerson, "no", "the session's last turn is a failed request only a person can fix: a failed sign-in, or a request that was refused"},
+	{CauseHostRestarted, "yes", "the host restarted while the session was working; it is due at the first pass after that"},
+	{CauseIdleRetired, "yes, once work is queued for it", "the runner retired the session while it was idle, or the host restarted while it was"},
+	{CauseProcessDied, "yes", "the session's process died with no host restart; it is due at the second pass in a row that finds it dead"},
+	{CauseUnknown, "no", "niwa can't tell what stopped the session, whether it stopped at all when it is listed more than once, or whether a person's answer is owed to it, or can't rule out that somebody stopped it; the reason says which where it can"},
 }
 
 const (
@@ -143,10 +143,8 @@ type WakeFact struct {
 // reads. Each is unreadable at its zero value, so a reader that isn't wired in
 // never reads as a session that may be woken.
 type StopFacts struct {
-	StopNote NoteFact
-	Over     OverFact
-	// WakeRecord is for the rows that leave a session to the wake pass, which
-	// aren't in the table yet. It is read, and no decision uses it so far.
+	StopNote   NoteFact
+	Over       OverFact
 	WakeRecord WakeFact
 }
 
@@ -162,16 +160,21 @@ type stopReading struct {
 	Job     sources.DaemonJob
 	TurnEnd sources.TurnEnd
 	Record  sources.JobRecord
-	Now     time.Time
+	// Ran says the pass before this one read the session as anything but a
+	// stop, an unreadable listing aside: a process that may have been its, or
+	// a relaunch. A death has to be seen on two passes in a row.
+	Ran bool
+	Now time.Time
 }
 
 // stopCause is a session's cause with what the decision table needs of it.
 //
 // A cause that is never brought back has Never set and gives its own
-// Decision and Reason. One that is brought back has Due, the time from which
-// it is, and Wait, the reason word until then. Settle is the runner's word
-// for how the job ended, kept only for a stop niwa can't rule somebody out
-// of; Resets and LimitType are a usage limit's.
+// Decision and Reason. One that is brought back waits either for a time, Due,
+// or for something else to happen: NotYet is then the decision until it has,
+// and empty once it has. Wait is the reason word for either. Settle is the
+// runner's word for how the job ended, kept only for a stop niwa can't rule
+// somebody out of; Resets and LimitType are a usage limit's.
 type stopCause struct {
 	Cause     Cause
 	Never     bool
@@ -179,6 +182,7 @@ type stopCause struct {
 	Reason    DecisionReason
 	Settle    string
 	Due       time.Time
+	NotYet    Decision
 	Wait      DecisionReason
 	Resets    time.Time
 	LimitType string
@@ -221,11 +225,22 @@ func causeOf(r stopReading, stop StopFacts, kept BringBackState) stopCause {
 	if r.Reading.Class == ClassCantTell {
 		return never(CauseUnknown, DecisionCantTell, WhyCauseUnknown)
 	}
+	// A wake would take a question away from the person it was put to, so an
+	// answer that is owed, or that can't be ruled out, comes before every
+	// cause that is brought back.
+	onError, turnRead := errorEnd(src.TurnEnd)
+	switch owed := owedAnswer(r.Record, kept.LastLive); {
+	case onError && owed == answerIsOwed:
+		return never(CauseStalledOnPerson, DecisionLeave, WhyStalledOnPerson)
+	case turnRead && owed == answerIsOwed && (r.Reading.Class == ClassRetired || r.Reading.Class == ClassProcessDied):
+		return never(CauseWaitingOnPerson, DecisionLeave, WhyWaitingOnPerson)
+	case !turnRead || owed == answerUnknown:
+		return never(CauseUnknown, DecisionCantTell, WhyCauseUnknown)
+	}
 	// The error line decides whatever took the process afterwards: a session
-	// that hit its limit and then crashed still waits for the limit. Whether a
-	// person's answer is owed to it isn't read yet; the rows for that belong
-	// above this one, and have to be here before anything is brought back.
-	if src.TurnEnd == sources.TurnEndRateLimit {
+	// that hit its limit and then crashed still waits for the limit.
+	switch src.TurnEnd {
+	case sources.TurnEndRateLimit:
 		if !resetReadable(src, r.Now) {
 			return never(CauseResetUnknown, DecisionCantTell, WhyResetUnknown)
 		}
@@ -234,8 +249,216 @@ func causeOf(r stopReading, stop StopFacts, kept BringBackState) stopCause {
 			Due: src.LimitResets.Add(ResetGrace), Wait: WhyBeforeReset,
 			Resets: src.LimitResets, LimitType: limitWord(src.LimitType),
 		}
+	case sources.TurnEndRequestError:
+		return requestCause(src.ErrorKind, kept, r.Now)
+	case sources.TurnEndUnknownError:
+		return never(CauseUnknown, DecisionCantTell, WhyCauseUnknown)
+	}
+	switch {
+	case r.Reading.Reason == ReasonStoppedByReboot:
+		// With no error line, what the session was doing is only in the store.
+		// One last seen stalled has moved on since, to nobody knows what.
+		switch kept.lastWord() {
+		case LiveWorking:
+			return stopCause{Cause: CauseHostRestarted, Reason: WhyHostRestarted}
+		case LiveIdle:
+			return idleCause(r.Record.Queued)
+		}
+	case r.Reading.Class == ClassRetired:
+		return idleCause(r.Record.Queued)
+	case r.Reading.Class == ClassProcessDied:
+		c := stopCause{Cause: CauseProcessDied, Reason: WhyProcessDied, Wait: WhyTooSoon}
+		if r.Ran || kept.Cause != CauseProcessDied || !kept.FirstSeen.Before(r.Now) {
+			// The runner may be about to start it again itself.
+			c.NotYet = DecisionLeave
+		}
+		return c
 	}
 	return never(CauseUnknown, DecisionCantTell, WhyCauseUnknown)
+}
+
+// errorEnd reports whether a last turn that ended as end is an error the
+// runner wrote in the reply's place, of a kind niwa knows or not, and whether
+// how it ended was read at all.
+func errorEnd(end sources.TurnEnd) (onError, read bool) {
+	switch end {
+	case sources.TurnEndRateLimit, sources.TurnEndRequestError, sources.TurnEndUnknownError:
+		return true, true
+	case sources.TurnEndClean, sources.TurnEndNotClean:
+		return false, true
+	}
+	return false, false
+}
+
+// answerOwed is whether a stopped or stalled session waits for a person's
+// answer. The zero value is that it can't be told.
+type answerOwed int
+
+const (
+	answerUnknown answerOwed = iota
+	answerNotOwed
+	answerIsOwed
+)
+
+// owedAnswer works that out from the session's job state and what it was last
+// seen doing, which for a stall is what it was doing before the stall.
+//
+// The runner writes a stated need into the job state of a session its usage
+// limit stopped, so a need by itself says neither: what the session was doing
+// decides, and with nothing known of that, it can't be told.
+func owedAnswer(job sources.JobRecord, last *LastLive) answerOwed {
+	var before LiveWord
+	if last != nil {
+		before = last.What
+		if before == LiveStalled {
+			before = last.Before
+		}
+	}
+	switch {
+	case job.Ask == sources.AskAsked, job.Block == sources.JobBlockRecord,
+		before == LiveDialog, before == LiveAsked:
+		return answerIsOwed
+	case job.Ask != sources.AskNone:
+		return answerUnknown
+	}
+	switch job.Block {
+	case sources.JobBlockNone, sources.JobBlockStateBlocked:
+		return answerNotOwed
+	case sources.JobBlockNeeds:
+		if before == LiveWorking || before == LiveIdle {
+			return answerNotOwed
+		}
+	}
+	return answerUnknown
+}
+
+// The runner's words for the failed requests niwa knows what to do about.
+const (
+	errorServer         = "server_error"
+	errorAuthentication = "authentication_failed"
+	errorInvalidRequest = "invalid_request"
+)
+
+// requestBackoff is how long after it was first seen a session down on a
+// server error is due, by how many times it was already brought back for one.
+var requestBackoff = [MaxAttempts]time.Duration{5 * time.Minute, 15 * time.Minute, 45 * time.Minute}
+
+// requestCause is the cause of a session whose last turn is a failed request
+// of the runner's kind.
+func requestCause(kind string, kept BringBackState, now time.Time) stopCause {
+	switch kind {
+	case errorServer:
+		first := now
+		if kept.Cause == CauseRequestFailed && !kept.FirstSeen.IsZero() {
+			first = kept.FirstSeen
+		}
+		wait := requestBackoff[min(kept.Attempts[CauseRequestFailed], MaxAttempts-1)]
+		return stopCause{Cause: CauseRequestFailed, Reason: WhyRequestFailed, Due: first.Add(wait), Wait: WhyBackingOff}
+	case errorAuthentication, errorInvalidRequest:
+		return never(CauseNeedsPerson, DecisionLeave, WhyNeedsPerson)
+	}
+	return never(CauseUnknown, DecisionCantTell, WhyCauseUnknown)
+}
+
+// idleCause is the cause of a session that went down with nothing to do: it
+// is due once work is queued for it.
+func idleCause(queued sources.Queued) stopCause {
+	c := stopCause{Cause: CauseIdleRetired, Reason: WhyIdleRetired}
+	switch {
+	case !queued.Known:
+		c.NotYet, c.Wait = DecisionCantTell, WhyQueueUnreadable
+	case queued.Count <= 0:
+		c.NotYet, c.Wait = DecisionLeave, WhyNoWork
+	}
+	return c
+}
+
+// wakeOwnedFor is how long a wake the wake pass has claimed or held keeps a
+// session its own while the record's state and reason stay the same. A wake
+// pass that runs settles each sooner.
+const wakeOwnedFor = 60 * time.Minute
+
+// The states of the wake pass's record the observer tells apart. Package wake
+// owns the words; the observer can't import it, and a test in package cli
+// holds the two together.
+const (
+	wakeClaimed = "claimed"
+	wakeHeld    = "held"
+)
+
+// wakeHoldKind is what a reason a wake is held for says about the session.
+type wakeHoldKind int
+
+const (
+	// holdOther is no reason to leave the session to the wake pass: most
+	// never clear by themselves, so waiting could keep it down for good.
+	holdOther wakeHoldKind = iota + 1
+	// holdQuiet clears by itself soon.
+	holdQuiet
+	// holdRunning was about the session's process, and clears once that has
+	// gone and the wake pass looks again.
+	holdRunning
+)
+
+// wakeHolds is every reason a wake record can carry. A reason that isn't here
+// leaves the session to the wake pass for as long as the record holds it.
+var wakeHolds = map[string]wakeHoldKind{
+	"quiet-period": holdQuiet,
+
+	"running": holdRunning, "running-overdue": holdRunning,
+	"kept-up": holdRunning, "kept-up-overdue": holdRunning,
+	"attached": holdRunning, "attached-overdue": holdRunning,
+	"attach-unknown": holdRunning, "attach-unknown-overdue": holdRunning,
+
+	"switch-off": holdOther, "stops-blocked": holdOther, "turn-unconfirmed": holdOther,
+	"transcript-dir-gone": holdOther, "hooks-missing": holdOther, "dir-not-trusted": holdOther,
+	"not-armed": holdOther, "own-task": holdOther, "head-moved": holdOther, "pull-closed": holdOther,
+	"already-woken": holdOther, "outcome-lost": holdOther, "wait-changed": holdOther, "not-met": holdOther,
+	"cant-tell": holdOther, "record-unreadable": holdOther, "stopped-on-purpose": holdOther,
+	"release-unknown": holdOther, "stop-note-unreadable": holdOther, "wake-limit": holdOther,
+	"unit-over": holdOther, "pass-full": holdOther, "wait-cleared-unsent": holdOther,
+	"wait-clear-unknown": holdOther, "own-words": holdOther, "answer-mismatch": holdOther,
+	"koto-unreadable": holdOther, "no-session-id": holdOther, "invalid-record": holdOther,
+	"options-drift": holdOther, "settings-drift": holdOther,
+}
+
+// wakeOwnership is how the wake pass's record stands to a session.
+type wakeOwnership int
+
+const (
+	// wakeOwned is the zero value: a record niwa can't read, or can't make
+	// out, is a wake waiting for as long as it is there.
+	wakeOwned wakeOwnership = iota
+	// wakeOwnedAWhile is one that counts for wakeOwnedFor.
+	wakeOwnedAWhile
+	// wakeNotOwned leaves the session to the observer.
+	wakeNotOwned
+)
+
+// ownership reads w for a session that has no live process when down is set.
+func (w WakeFact) ownership(down bool) wakeOwnership {
+	switch {
+	case !w.Known:
+		return wakeOwned
+	case !w.Found || w.Settled:
+		return wakeNotOwned
+	case w.State == wakeClaimed:
+		return wakeOwnedAWhile
+	case w.State != wakeHeld:
+		return wakeOwned
+	}
+	switch wakeHolds[w.Reason] {
+	case holdQuiet:
+		return wakeOwnedAWhile
+	case holdRunning:
+		if down {
+			return wakeOwnedAWhile
+		}
+		return wakeNotOwned
+	case holdOther:
+		return wakeNotOwned
+	}
+	return wakeOwned
 }
 
 // nobodyStopped reports whether the runner's own record rules out that

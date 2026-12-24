@@ -19,6 +19,16 @@ func dueInput() bringBackInput {
 	}
 }
 
+// actsAt is n acts, the latest a minute before now and each a minute before
+// the next.
+func actsAt(now time.Time, n int) []time.Time {
+	var acts []time.Time
+	for i := range n {
+		acts = append(acts, now.Add(-time.Duration(i+1)*time.Minute))
+	}
+	return acts
+}
+
 // bringBackRows are the table's rows in its order: what makes each apply, and
 // what it answers.
 var bringBackRows = []struct {
@@ -28,6 +38,7 @@ var bringBackRows = []struct {
 	reason   DecisionReason
 }{
 	{"over mark unreadable", func(in *bringBackInput) { in.Over = OverUnreadable }, DecisionCantTell, WhyOverUnreadable},
+	{"a mode command that can't answer", func(in *bringBackInput) { in.ModeFail = WhyAnswerTimeout }, DecisionCantTell, WhyAnswerTimeout},
 	{"mode unreadable", func(in *bringBackInput) { in.Facts.Mode.OK = false }, DecisionCantTell, WhyModeUnreadable},
 	{"wait record unreadable", func(in *bringBackInput) { in.Facts.Wait.OK = false }, DecisionCantTell, WhyHoldUnreadable},
 	{"kept state unreadable", func(in *bringBackInput) { in.StateOK = false }, DecisionCantTell, WhyAttemptsUnreadable},
@@ -49,12 +60,25 @@ var bringBackRows = []struct {
 		in.Cause = never(CauseStoppedOnPurpose, DecisionLeave, WhyStoppedOnPurpose)
 	}, DecisionLeave, WhyStoppedOnPurpose},
 	{"held", func(in *bringBackInput) { in.Facts.Wait.Value = true }, DecisionLeave, WhyHeld},
+	{"a wake of the wake pass's", func(in *bringBackInput) { in.WakeOwns = true }, DecisionLeave, WhyWakeOwned},
+	{"three attempts", func(in *bringBackInput) { in.Attempts = MaxAttempts }, DecisionLeave, WhyAttemptsUsed},
+	{"three undelivered in a row", func(in *bringBackInput) { in.Undelivered = MaxAttempts }, DecisionLeave, WhyGaveUp},
+	{"one undelivered lately", func(in *bringBackInput) {
+		in.LastUndelivered = in.Now.Add(-AttemptLapse + time.Second)
+	}, DecisionLeave, WhyRetryWait},
+	{"six wakes in a day", func(in *bringBackInput) { in.Wakes = actsAt(in.Now, DailyWakes) }, DecisionLeave, WhyDailyLimit},
+	{"twelve acts on the host in an hour", func(in *bringBackInput) { in.HostActs = actsAt(in.Now, HostActs) }, DecisionLeave, WhyHostLimit},
 	{"a person active", func(in *bringBackInput) {
 		in.Facts.LastPersonActivity.Value = in.Now.Add(-PersonWindow + time.Second)
 	}, DecisionLeave, WhyPersonActive},
 	{"an unattributed turn", func(in *bringBackInput) {
 		in.Facts.LastUnattributedActivity.Value = in.Now.Add(-PersonWindow + time.Second)
 	}, DecisionLeave, WhyUnattributedActive},
+	{"waiting for something to happen", func(in *bringBackInput) {
+		if !in.Cause.Never {
+			in.Cause.NotYet, in.Cause.Wait = DecisionLeave, WhyNoWork
+		}
+	}, DecisionLeave, WhyNoWork},
 	{"not due yet", func(in *bringBackInput) {
 		if !in.Cause.Never {
 			in.Cause.Due = in.Now.Add(time.Second)
@@ -86,6 +110,34 @@ func TestBringBackTakesTheFirstRowThatApplies(t *testing.T) {
 		}
 		if d, why := decideBringBack(all); d != row.decision || why != row.reason {
 			t.Errorf("%s with every later row: %s %s, want %s %s", row.name, d, why, row.decision, row.reason)
+		}
+	}
+}
+
+// TestTheCountsStopAtTheirBounds takes each count one short of its row and
+// each time exactly at its window's end, both of which let the session
+// through, and the smallest step past them that doesn't.
+func TestTheCountsStopAtTheirBounds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(in *bringBackInput)
+		want DecisionReason
+	}{
+		"two attempts":            {func(in *bringBackInput) { in.Attempts = 2 }, WhyUsageLimit},
+		"four attempts":           {func(in *bringBackInput) { in.Attempts = 4 }, WhyAttemptsUsed},
+		"two undelivered":         {func(in *bringBackInput) { in.Undelivered = 2 }, WhyUsageLimit},
+		"undelivered 30 min ago":  {func(in *bringBackInput) { in.LastUndelivered = in.Now.Add(-30 * time.Minute) }, WhyUsageLimit},
+		"undelivered just now":    {func(in *bringBackInput) { in.LastUndelivered = in.Now }, WhyRetryWait},
+		"five wakes in a day":     {func(in *bringBackInput) { in.Wakes = actsAt(in.Now, 5) }, WhyUsageLimit},
+		"five and one in flight":  {func(in *bringBackInput) { in.Wakes, in.InFlight = actsAt(in.Now, 5), in.Now }, WhyDailyLimit},
+		"four and one in flight":  {func(in *bringBackInput) { in.Wakes, in.InFlight = actsAt(in.Now, 4), in.Now }, WhyUsageLimit},
+		"six, the oldest a day":   {func(in *bringBackInput) { in.Wakes = append(actsAt(in.Now, 5), in.Now.Add(-24*time.Hour)) }, WhyUsageLimit},
+		"eleven acts on the host": {func(in *bringBackInput) { in.HostActs = actsAt(in.Now, 11) }, WhyUsageLimit},
+		"twelve, one an hour old": {func(in *bringBackInput) { in.HostActs = append(actsAt(in.Now, 11), in.Now.Add(-time.Hour)) }, WhyUsageLimit},
+	} {
+		in := dueInput()
+		tc.edit(&in)
+		if _, why := decideBringBack(in); why != tc.want {
+			t.Errorf("%s: %s, want %s", name, why, tc.want)
 		}
 	}
 }
@@ -135,6 +187,7 @@ func TestACantTellStopIsNeverALimit(t *testing.T) {
 	r := stopReading{
 		Reading: Reading{Class: ClassCantTell, Reason: ReasonNoCleanTurnEnd, Sources: Sources{State: "failed", TurnEnd: sources.TurnEndRateLimit, ErrorAt: limitAt, LimitResets: limitResets}},
 		Job:     sources.DaemonJob{Event: sources.DaemonCrashed, Claimed: claimedAt},
+		Record:  nobodyAsked,
 		Now:     limitResets,
 	}
 	facts := StopFacts{StopNote: NoteFact{Kind: NoteNone}, Over: OverNo}
@@ -197,6 +250,7 @@ func TestOwnStopsNeedEveryPart(t *testing.T) {
 	reading := stopReading{
 		Reading: Reading{Class: ClassUsageLimit, Sources: Sources{State: stateStopped, TurnEnd: sources.TurnEndRateLimit, ErrorAt: limitAt, LimitResets: limitResets}},
 		Job:     sources.DaemonJob{Event: sources.DaemonKilled, Claimed: claimedAt, SettledAt: note.Add(time.Second), OpenEnd: sources.DaemonKilled},
+		Record:  nobodyAsked,
 		Now:     note.Add(time.Minute),
 	}
 	facts := StopFacts{StopNote: NoteFact{Kind: NoteRetask, WrittenAt: note, ByObserver: true}, Over: OverNo}
@@ -246,8 +300,7 @@ func TestCauseTableNamesEveryConstant(t *testing.T) {
 var otherLineReasons = []DecisionReason{
 	WhyPromptOwned, WhyPromptOwnerUnreadable, WhyAgeUnknown, WhyNeedsUnreadable, WhyBlockingNeed,
 	WhyNobodyThere, WhyOutcomeLost, WhyWakeStale, WhyDisarmed, WhyNoAuthority, WhyAuthorityUnreadable,
-	WhyTranscriptUndecided, WhyWorkspaceHeld, WhyAnswerFailed, WhyAnswerTimeout, WhyAnswerUndecided,
-	WhyAnswerUnreadable, WhyModeChanged, WhyCaseChanged, WhyAnswersConfigUnreadable, WhyLineageUnreadable,
+	WhyTranscriptUndecided, WhyModeChanged, WhyCaseChanged, WhyLineageUnreadable,
 	WhyParentUnknown, WhyParentLive, WhyParentCantTell, WhyParentGoneWaiting, WhyQuestionOwnerUnconfigured,
 	WhyNoOpenQuestion, WhyOwnerLive, WhyAncestorLive, WhyAncestorCantTell, WhyOrphaned, WhyStateUnreadable,
 }

@@ -139,6 +139,13 @@ func ReadUnstickState(home, sessionID string) (UnstickState, error) {
 	if st.Attempts < 0 {
 		return UnstickState{}, fmt.Errorf("the unstick state %s has a negative attempt count", path)
 	}
+	if st.BringBack != nil {
+		for cause, n := range st.BringBack.Attempts {
+			if n < 0 {
+				return UnstickState{}, fmt.Errorf("the unstick state %s has a negative attempt count for %q", path, cause)
+			}
+		}
+	}
 	return st, nil
 }
 

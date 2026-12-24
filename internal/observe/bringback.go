@@ -2,7 +2,10 @@ package observe
 
 import (
 	"fmt"
+	"slices"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 // The bring-back decision: for every dispatched session a pass finds stopped
@@ -56,11 +59,17 @@ type ConfirmedStop struct {
 // Cause and FirstSeen are the stop or stall as the last pass found it, and
 // the pass that first found it so; Decision, Reason and Resets what the last
 // decision line written for it carried. They go when the session is seen
-// running again. StartedAt is when the last bring-back began and
-// ConfirmedStop the stop it made; no bring-back is wired in yet, so nothing
-// writes them. LastLive and the time in FirstSeen are recorded for the causes
-// that depend on them, which aren't told apart yet, so no decision reads
-// either.
+// doing anything else.
+//
+// Attempts is how many times the session was brought back for each cause; a
+// turn that ends normally puts every count back to none. Undelivered is when
+// each bring-back since the session last ran ended without delivery, and
+// RetryFrom the latest such time from before that, so the wait after one
+// outlives the count. StartedAt is when the last bring-back began and
+// ConfirmedStop the stop it made. No bring-back is wired in yet, so nothing
+// writes any of these five.
+//
+// Wake is the wake pass's claim on the session as the last pass found it.
 type BringBackState struct {
 	Cause         Cause          `json:"cause,omitempty"`
 	FirstSeen     time.Time      `json:"first_seen,omitzero"`
@@ -68,8 +77,58 @@ type BringBackState struct {
 	Reason        DecisionReason `json:"reason,omitempty"`
 	Resets        time.Time      `json:"resets,omitzero"`
 	LastLive      *LastLive      `json:"last_live,omitempty"`
+	Attempts      map[Cause]int  `json:"attempts,omitempty"`
+	Undelivered   []time.Time    `json:"undelivered,omitempty"`
+	RetryFrom     time.Time      `json:"retry_from,omitzero"`
 	StartedAt     time.Time      `json:"started_at,omitzero"`
 	ConfirmedStop *ConfirmedStop `json:"confirmed_stop,omitempty"`
+	Wake          *WakeClaim     `json:"wake,omitempty"`
+}
+
+// WakeClaim is a wake the wake pass has claimed or held for a stopped session
+// that counts for only so long: the state and reason on its record, and the
+// first pass that found the two so.
+type WakeClaim struct {
+	State  string    `json:"state"`
+	Reason string    `json:"reason,omitempty"`
+	Since  time.Time `json:"since"`
+}
+
+// lastWord is what the session was last seen doing, "" when no pass saw it.
+func (b BringBackState) lastWord() LiveWord {
+	if b.LastLive == nil {
+		return ""
+	}
+	return b.LastLive.What
+}
+
+// lastUndelivered is when the latest bring-back that wasn't delivered ended,
+// zero when none did.
+func (b BringBackState) lastUndelivered() time.Time {
+	at := b.RetryFrom
+	for _, t := range b.Undelivered {
+		if t.After(at) {
+			at = t
+		}
+	}
+	return at
+}
+
+// wakeOwns notes how the wake pass's record w stands at now, for a session
+// with no process when down is set, and reports whether the session is the
+// wake pass's. changed says b differs from what the store holds.
+func (b *BringBackState) wakeOwns(w WakeFact, down bool, now time.Time) (owns, changed bool) {
+	owned := w.ownership(down)
+	if owned != wakeOwnedAWhile {
+		changed = b.Wake != nil
+		b.Wake = nil
+		return owned == wakeOwned, changed
+	}
+	if b.Wake == nil || b.Wake.State != w.State || b.Wake.Reason != w.Reason {
+		b.Wake = &WakeClaim{State: w.State, Reason: w.Reason, Since: now}
+		changed = true
+	}
+	return now.Sub(b.Wake.Since) < wakeOwnedFor, changed
 }
 
 // startedBefore reports whether note is from the bring-back the store holds:
@@ -81,6 +140,17 @@ func (b BringBackState) startedBefore(note NoteFact) bool {
 // utc is b with every time in UTC, for the store.
 func (b BringBackState) utc() BringBackState {
 	b.FirstSeen, b.Resets, b.StartedAt = b.FirstSeen.UTC(), b.Resets.UTC(), b.StartedAt.UTC()
+	b.RetryFrom = b.RetryFrom.UTC()
+	var undelivered []time.Time
+	for _, t := range b.Undelivered {
+		undelivered = append(undelivered, t.UTC())
+	}
+	b.Undelivered = undelivered
+	if b.Wake != nil {
+		c := *b.Wake
+		c.Since = c.Since.UTC()
+		b.Wake = &c
+	}
 	if b.LastLive != nil {
 		l := *b.LastLive
 		l.At = l.At.UTC()
@@ -93,10 +163,19 @@ func (b BringBackState) utc() BringBackState {
 	return b
 }
 
-// sawLive notes that a pass at now saw the session's process doing what r
-// says. A session that isn't stalled has left its last stop behind.
-func (b *BringBackState) sawLive(r Reading, stalled bool, now time.Time) {
-	next := LastLive{What: liveWord(r), At: now}
+// sawLive notes what a pass that saw the session's process says it is doing.
+// A session seen doing anything but standing on the same error has left its
+// last stop behind. A pass that can't tell ends no stop, since it doesn't say
+// the session moved on, and about a stalled one it changes nothing: the next
+// pass that can read it finds the same stall. It reports whether b changed.
+func (b *BringBackState) sawLive(seen stopReading, stalled bool) bool {
+	class := seen.Reading.Class
+	turnEnded := class == ClassTurnEndedIdle || class == ClassTurnEndedAsked
+	if b.lastWord() == LiveStalled && !stalled &&
+		(class == ClassCantTell || turnEnded && !seen.turnRead()) {
+		return false
+	}
+	next := LastLive{What: liveWord(seen), At: seen.Now}
 	if stalled {
 		next.What = LiveStalled
 		if last := b.LastLive; last != nil {
@@ -105,16 +184,35 @@ func (b *BringBackState) sawLive(r Reading, stalled bool, now time.Time) {
 				next.Before = last.Before
 			}
 		}
-	} else {
-		b.Cause, b.FirstSeen = "", time.Time{}
-		b.Decision, b.Reason, b.Resets = "", "", time.Time{}
 	}
 	b.LastLive = &next
+	if stalled || class == ClassCantTell {
+		return true
+	}
+	b.Cause, b.FirstSeen, b.Wake = "", time.Time{}, nil
+	b.Decision, b.Reason, b.Resets = "", "", time.Time{}
+	normally := turnEnded && seen.TurnEnd == sources.TurnEndClean
+	if normally {
+		b.Attempts = nil
+	}
+	if normally || class == ClassWorking {
+		b.RetryFrom, b.Undelivered = b.lastUndelivered(), nil
+	}
+	return true
+}
+
+// turnRead reports whether the pass read how the session's last turn ended.
+func (seen stopReading) turnRead() bool {
+	_, read := errorEnd(seen.TurnEnd)
+	return read
 }
 
 // liveWord is what a live reading says the session is doing. A turn that ended
-// with a need stated for a person counts as one that asked.
-func liveWord(r Reading) LiveWord {
+// with a need stated for a person counts as one that asked, unless the need is
+// all there is to go by and the last turn couldn't be read: the runner states
+// one for a session its usage limit stopped, too.
+func liveWord(seen stopReading) LiveWord {
+	r := seen.Reading
 	switch r.Class {
 	case ClassWorking:
 		return LiveWorking
@@ -123,25 +221,41 @@ func liveWord(r Reading) LiveWord {
 	case ClassTurnEndedAsked:
 		return LiveAsked
 	case ClassTurnEndedIdle:
-		if r.WaitingOnPerson {
-			return LiveAsked
+		switch {
+		case !r.WaitingOnPerson:
+			return LiveIdle
+		case !seen.turnRead() && seen.Record.Block == sources.JobBlockNeeds && seen.Record.Ask != sources.AskAsked:
+			return LiveCantTell
 		}
-		return LiveIdle
+		return LiveAsked
 	}
 	return LiveCantTell
 }
 
 // bringBackInput is everything the bring-back table reads. StateOK and HostOK
 // say whether the session's kept state and the host's act history could be
-// read.
+// read, and ModeFail is why the workspace's mode command with final_say
+// couldn't answer, empty when it did or there is none. Attempts counts the
+// bring-backs for this cause alone, and Undelivered and LastUndelivered the
+// ones in a row that ended without delivery. Wakes, InFlight and HostActs are
+// the dialog's own counts too, so a session gets one allowance a day and the
+// host one an hour, whichever kind of act spends it.
 type bringBackInput struct {
-	Cause   stopCause
-	Facts   SessionFacts
-	Over    OverFact
-	StateOK bool
-	HostOK  bool
-	Holder  Holder
-	Now     time.Time
+	Cause           stopCause
+	Facts           SessionFacts
+	ModeFail        DecisionReason
+	Over            OverFact
+	StateOK         bool
+	HostOK          bool
+	WakeOwns        bool
+	Attempts        int
+	Undelivered     int
+	LastUndelivered time.Time
+	Wakes           []time.Time
+	InFlight        time.Time
+	HostActs        []time.Time
+	Holder          Holder
+	Now             time.Time
 }
 
 // decideBringBack runs the bring-back table in its order and returns the first
@@ -153,6 +267,8 @@ func decideBringBack(in bringBackInput) (Decision, DecisionReason) {
 	switch {
 	case in.Over != OverNo && in.Over != OverYes:
 		return DecisionCantTell, WhyOverUnreadable
+	case in.ModeFail != "":
+		return DecisionCantTell, in.ModeFail
 	case !in.Facts.Mode.OK:
 		return DecisionCantTell, WhyModeUnreadable
 	case !in.Facts.Wait.OK:
@@ -171,10 +287,24 @@ func decideBringBack(in bringBackInput) (Decision, DecisionReason) {
 		return in.Cause.Decision, in.Cause.Reason
 	case in.Facts.Wait.Value:
 		return DecisionLeave, WhyHeld
+	case in.WakeOwns:
+		return DecisionLeave, WhyWakeOwned
+	case in.Attempts >= MaxAttempts:
+		return DecisionLeave, WhyAttemptsUsed
+	case in.Undelivered >= MaxAttempts:
+		return DecisionLeave, WhyGaveUp
+	case !in.LastUndelivered.IsZero() && in.Now.Sub(in.LastUndelivered) < AttemptLapse:
+		return DecisionLeave, WhyRetryWait
+	case in.wakes() >= DailyWakes:
+		return DecisionLeave, WhyDailyLimit
+	case within(in.HostActs, in.Now, HostWindow) >= HostActs:
+		return DecisionLeave, WhyHostLimit
 	case activeWithin(in.Facts.LastPersonActivity.Value, in.Now):
 		return DecisionLeave, WhyPersonActive
 	case activeWithin(in.Facts.LastUnattributedActivity.Value, in.Now):
 		return DecisionLeave, WhyUnattributedActive
+	case in.Cause.NotYet != "":
+		return in.Cause.NotYet, in.Cause.Wait
 	case in.Now.Before(in.Cause.Due):
 		return DecisionLeave, in.Cause.Wait
 	}
@@ -185,6 +315,16 @@ func decideBringBack(in bringBackInput) (Decision, DecisionReason) {
 		return DecisionLeave, WhyHeldElsewhere
 	}
 	return DecisionCantTell, WhyHolderUnreadable
+}
+
+// wakes is how many wakes the session had in the last DailyWindow, one still
+// in flight included.
+func (in bringBackInput) wakes() int {
+	n := within(in.Wakes, in.Now, DailyWindow)
+	if !in.InFlight.IsZero() {
+		n++
+	}
+	return n
 }
 
 // activeWithin reports whether at, when there is one, is less than
@@ -206,8 +346,9 @@ type stopDecision struct {
 }
 
 // decideStop decides about m's session's stop or stall from seen, what this
-// pass read about it. It writes nothing: the caller records the line and only then keeps the state
-// (keepStop), so a pass that couldn't be recorded decides and writes again.
+// pass read about it. It writes nothing: the caller records the line and only
+// then keeps the state (keepStop), so a pass that couldn't be recorded decides
+// and writes again.
 //
 // A session whose act is queued or running is left to that act, and one decided
 // already this pass gets no second decision. A reading that says neither that
@@ -224,10 +365,6 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
 		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
-		if kind == stopLive {
-			delete(w.stopUnkept, m.SessionID)
-			return out
-		}
 		out.unkept = true
 	}
 	var kept BringBackState
@@ -238,8 +375,15 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 		kept = w.stopUnkept[m.SessionID]
 	}
 	if kind == stopLive || kind == stopStalled {
-		kept.sawLive(r, kind == stopStalled, now)
-		out.keep = &kept
+		if kept.sawLive(seen, kind == stopStalled) {
+			out.keep = &kept
+		}
+	}
+	if kind == stopLive && out.unkept && kept.Cause == "" {
+		// The stop is over, and nothing else is remembered for a session
+		// whose state can't be read.
+		delete(w.stopUnkept, m.SessionID)
+		out.keep = nil
 	}
 	if kind == stopLive || decided {
 		return out
@@ -249,7 +393,11 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	if w.cfg.StopFacts != nil {
 		facts = w.cfg.StopFacts(m, now)
 	}
-	in := bringBackInput{Over: facts.Over, StateOK: !out.unkept, HostOK: w.hostFor(host).ok, Now: now}
+	acts := w.hostFor(host)
+	in := bringBackInput{
+		Over: facts.Over, StateOK: !out.unkept, HostOK: acts.ok, HostActs: acts.acts,
+		Wakes: st.Wakes, InFlight: st.InFlight, Now: now,
+	}
 	read := w.cfg.BringBackFacts
 	if read == nil {
 		read = w.cfg.Facts
@@ -257,12 +405,45 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	if read != nil {
 		in.Facts = read(m, now)
 	}
+	if prev, ok := w.last[m.SessionID]; ok && prev.Reason != ReasonListingUnreadable {
+		was := stopKindOf(prev)
+		seen.Ran = was != stopDown && was != stopTwice
+	}
 	in.Cause = causeOf(seen, facts, kept)
+	in.Attempts = kept.Attempts[in.Cause.Cause]
+	in.Undelivered, in.LastUndelivered = len(kept.Undelivered), kept.lastUndelivered()
+	owns, changed := kept.wakeOwns(facts.WakeRecord, kind == stopDown, now)
+	in.WakeOwns = owns
+	if changed {
+		out.keep = &kept
+	}
+	// A mode command with final_say answers for the session's mode, so it is
+	// asked before the table. A unit that is over, or that can't be read,
+	// never gets as far as its mode.
+	var mode ModeAnswer
+	if in.Over == OverNo && w.cfg.BringBackMode != nil {
+		mode = w.cfg.BringBackMode(m, true, now)
+		in.ModeFail = mode.Fail
+		if mode.Decides() {
+			in.Facts.Mode = Fact[string]{Value: mode.Mode, OK: true}
+		}
+	}
 	decision, reason := decideBringBack(in)
 	if reason == WhyHolderUnreadable && w.cfg.Holder != nil {
 		// Asked only about a session every other row lets through.
 		in.Holder = w.cfg.Holder(m)
 		decision, reason = decideBringBack(in)
+	}
+	// Any other mode command can only hold back a session the table lets
+	// through.
+	if (decision == DecisionAct || decision == DecisionWouldAct) && !mode.Configured && w.cfg.BringBackMode != nil {
+		mode = w.cfg.BringBackMode(m, false, now)
+		switch {
+		case mode.Fail != "":
+			decision, reason = DecisionCantTell, mode.Fail
+		case mode.Configured && mode.Mode == ModeInteractive:
+			decision, reason = DecisionLeave, WhyWorkspaceHeld
+		}
 	}
 
 	if kept.Cause != in.Cause.Cause || kept.FirstSeen.IsZero() {
@@ -276,13 +457,39 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	kept.Decision, kept.Reason, kept.Resets = decision, reason, in.Cause.Resets
 	out.line = &DecisionLine{
 		T: now, Kind: kindDecision, Session: m.SessionID, Class: r.Class,
-		Decision: decision, Reason: reason,
-		Cause: in.Cause.Cause, Resets: in.Cause.Resets, LimitType: in.Cause.LimitType,
+		Decision: decision, Reason: reason, Attempts: in.Attempts,
+		Cause: in.Cause.Cause, Settle: in.Cause.Settle, Resets: in.Cause.Resets, LimitType: in.Cause.LimitType,
 	}
-	if reason == WhyStopNotRuledOut {
-		out.line.Settle = in.Cause.Settle
-	}
+	out.line.showMode(mode)
 	return out
+}
+
+// showMode puts on a stop's line what the workspace's mode command said, as a
+// dialog's line carries it: the command is named when it couldn't answer,
+// handed the session to niwa's own record, decided the mode, or held the
+// session back.
+func (l *DecisionLine) showMode(mode ModeAnswer) {
+	if !mode.Configured {
+		return
+	}
+	l.Answers = slices.Clone(mode.Answers)
+	l.Basis, l.Holder = mode.Basis, mode.Holder
+	if mode.FinalSay && mode.Fail == "" {
+		l.ModeSource = ModeSourceNiwa
+		if mode.Decides() {
+			l.ModeSource = ModeSourceWorkspace
+		}
+	}
+	held := l.Reason == WhyWorkspaceHeld
+	switch {
+	case mode.Command == "":
+		l.Detail = mode.Detail
+	case held || mode.Fail != "" || mode.Mode == ModeOwnRecord || mode.Decides():
+		l.Question, l.Command, l.Detail = QuestionMode, mode.Command, mode.Detail
+	}
+	if held {
+		l.Detail = "answered interactive"
+	}
 }
 
 // keepStop keeps what d says about its session, once its line is on the

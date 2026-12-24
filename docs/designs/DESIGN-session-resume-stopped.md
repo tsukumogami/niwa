@@ -926,6 +926,11 @@ A stop note with no `by`, a `niwa stop` note a deliberate wake came after, and
 a retask's note older than the last turn match none of rows 1 to 3 and fall
 through to the rest, row 5 included.
 
+A session the runner lists more than once is `cause-unknown`, as row 6's are,
+whatever each of its listings would give alone. niwa can't tell which listing
+is the session, or whether it runs. It's checked right after row 2, so
+somebody's own recorded stop still names itself.
+
 Rows 4 and 7 have no evidence this build can read: `handover` waits on the
 handoff record and `context-full` on a captured sample of the runner's
 field. Each is one row and one fact added by the work that supplies it.

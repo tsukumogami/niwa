@@ -2885,16 +2885,16 @@ told.
 | `retask-stopped` | A niwa retask stopped the session to wake it, and no turn is known to have come since |
 | `handover` | The stop handed the session's work to a successor; no line carries it yet |
 | `context-full` | The session ran out of context; no line carries it yet |
-| `stalled-on-person` | A turn ended on an error while a person's answer was owed to the session; no line carries it yet |
-| `waiting-on-person` | The session stopped while a person's answer was owed to it; no line carries it yet |
+| `stalled-on-person` | A turn ended on an error while a person's answer was owed to the session |
+| `waiting-on-person` | The session stopped while a person's answer was owed to it, and its last turn didn't end on an error |
 | `usage-limit` | The session hit a usage limit, with a reset time niwa can read |
 | `reset-unknown` | The session hit a usage limit, and its error gives no reset time niwa can use |
-| `request-failed` | The session's last request failed on a server error; no line carries it yet |
-| `needs-person` | The session's last request failed in a way only a person can fix; no line carries it yet |
-| `host-restarted` | The host restarted while the session was working; no line carries it yet |
-| `idle-retired` | The session was retired, or its host restarted, while it was idle; no line carries it yet |
-| `process-died` | The session's process died with no host restart; no line carries it yet |
-| `cause-unknown` | niwa can't tell what stopped the session, whether it stopped at all, or whether somebody stopped it |
+| `request-failed` | The session's last request failed on a server error |
+| `needs-person` | The session's last request failed in a way only a person can fix |
+| `host-restarted` | The host restarted while the session was working |
+| `idle-retired` | The session was retired, or its host restarted, while it was idle |
+| `process-died` | The session's process died with no host restart |
+| `cause-unknown` | niwa can't tell what stopped the session, whether it stopped at all, whether somebody stopped it, or whether a person's answer is owed to it |
 
 ## Stop decision reasons
 
@@ -2922,24 +2922,30 @@ session watcher guide](session-watcher.md#decision-lines).
 | `cause-unknown` | niwa can't tell what stopped the session, or the listing holds more than one row for it |
 | `handover` | The cause of the same name; no line carries it yet |
 | `context-full` | The cause of the same name; no line carries it yet |
-| `stalled-on-person` | The cause of the same name; no line carries it yet |
-| `waiting-on-person` | The cause of the same name; no line carries it yet |
-| `needs-person` | The cause of the same name; no line carries it yet |
+| `stalled-on-person` | The cause of the same name |
+| `waiting-on-person` | The cause of the same name |
+| `needs-person` | The cause of the same name |
 | `reset-unknown` | The session hit a usage limit, and its error gives no reset time niwa can use |
 | `held` | The session holds a wait record |
-| `wake-owned` | The wake pass has a wake of its own waiting for the session; no line carries it yet |
-| `attempts-used` | 3 bring-backs for the same cause were delivered and none held; no stop's line carries it yet |
-| `gave-up` | 3 tries in a row ended without a delivered wake; no line carries it yet |
-| `retry-wait` | The last try ended without a delivered wake too short a while ago; no line carries it yet |
-| `daily-limit` | The session had 6 delivered wakes in the last 24 hours; no stop's line carries it yet |
-| `host-limit` | The host began 12 acts in the last hour; no stop's line carries it yet |
+| `wake-owned` | The wake pass has a wake of its own waiting for the session |
+| `attempts-used` | The session was sent 3 bring-backs for the same cause, or may have been, with no turn ending normally since |
+| `gave-up` | 3 tries in a row ended without a delivered wake |
+| `retry-wait` | The last try ended without a delivered wake too short a while ago |
+| `daily-limit` | The observer sent the session 6 wakes in the last 24 hours, counting those it couldn't confirm, those for a dialog and an act still in flight |
+| `host-limit` | The host began 12 observer acts in the last hour, those for a dialog included |
 | `person-active` | A person was active in the session within the last 30 minutes |
 | `unattributed-active` | The session had a turn within the last 30 minutes that may be a person's |
 | `before-reset` | It is earlier than 2 minutes after the usage limit's reset time |
-| `backing-off` | The wait after a server error isn't over; no line carries it yet |
-| `too-soon` | The session was first seen stopped too short a while ago; no stop's line carries it yet |
-| `no-work` | The session stopped while idle, and nothing is queued for it; no line carries it yet |
-| `queue-unreadable` | The session stopped while idle, and whether anything is queued for it can't be read; no line carries it yet |
+| `backing-off` | The wait after a server error isn't over |
+| `too-soon` | The session's process died, and only one pass in a row has found it dead |
+| `no-work` | The session stopped while idle, and nothing is queued for it |
+| `queue-unreadable` | The session stopped while idle, and whether anything is queued for it can't be read |
+| `workspace-held` | Nothing niwa reads keeps the session down, and the workspace's mode command answered interactive |
+| `answer-failed` | The workspace's mode command exited non-zero or couldn't be started |
+| `answer-timeout` | The workspace's mode command ran past its time limit, or the pass had no time left for it |
+| `answer-undecided` | The workspace's mode command answered undecided |
+| `answer-unreadable` | The workspace's mode command gave an answer niwa can't read |
+| `answers-config-unreadable` | The workspace's configuration can't be read, so whether it has a mode command can't be told |
 | `holder-unreadable` | Nothing else keeps the session down, and whether another program holds it can't be read |
 | `held-elsewhere` | Nothing else keeps the session down, and another program has it open or is driving it; no line carries it yet |
 | `work-in-flight` | A stalled session still has work of its own running; no line carries it yet |

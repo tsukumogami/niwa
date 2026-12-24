@@ -44,7 +44,8 @@ const (
 const maxModeWord = 64
 
 // modeRequest is the mode question's request. Dialog is the dialog the
-// session stands on, null when the removal rule asks. Hold is always null.
+// session stands on, null when the removal rule asks or when the question is
+// about a stopped or stalled session. Hold is always null.
 // Record is niwa's own mode record, null when niwa holds none;
 // RecordUnreadable says niwa's record is there but couldn't be read. Activity
 // is when a person was last active, null when niwa read none.
@@ -149,6 +150,9 @@ func (g *answerGate) mode(m observe.Marker, d *observe.Dialog, own func() (clido
 // an auto answer must give since, and AutoSince is when the mode last turned
 // auto (the answer's since, a future one read as now, or the time on niwa's
 // own record when niwa's record decides).
+//
+// A d with no kind is a stopped or stalled session, which stands on no dialog
+// (bringBackMode): its request's dialog is null, and final_say's rules hold.
 func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.Time, own func() (clidoc.ModeFact, clidoc.Activity)) (observe.ModeAnswer, observe.AnswerVerdict) {
 	var v observe.AnswerVerdict
 	l := g.load(m.WorkspaceRoot)
@@ -170,7 +174,7 @@ func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 			DispatchID: req.DispatchID, WorkspaceRoot: req.WorkspaceRoot, Instance: req.Instance,
 			Activity: modeActivityFor(act),
 		}
-		if d != nil {
+		if d != nil && d.Kind != "" {
 			mr.Dialog = &answerRequestDialog{Kind: d.Kind, CallID: d.CallID, FirstSeen: d.FirstSeen.UTC()}
 		}
 		mr.Record, mr.RecordUnreadable = modeRecordFor(fact)

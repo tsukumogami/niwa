@@ -415,6 +415,11 @@ everyone else gets them back at the next niwa command run on the host.
   with the cause word as the reason unless the row names another; every
   other never-brought-back cause gives `leave`.
 
+  A session the runner lists more than once is one the observer can't tell
+  about, whatever each listing would give alone: `cause-unknown`, decision
+  `cant-tell`. This is checked right after row 2, so a stop somebody recorded
+  still names itself.
+
   Rows 11 to 15 come before the deaths and the retirement on purpose. A
   session that stalled and was then retired, crashed, or was cut off by a
   host restart keeps the cause its stall had, with that cause's own wait, so
