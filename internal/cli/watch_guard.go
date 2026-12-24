@@ -2,11 +2,28 @@ package cli
 
 import (
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/watch"
 )
+
+// watchGuardCmds are the `niwa watch guard-*` commands, the PreToolUse hooks of
+// review and document sessions. The root's hook skips its setup for them (see
+// isWatchGuardCommand), so each is registered with addWatchGuards.
+var watchGuardCmds []*cobra.Command
+
+// addWatchGuards registers cmds under `niwa watch` as guards.
+func addWatchGuards(cmds ...*cobra.Command) {
+	watchGuardCmds = append(watchGuardCmds, cmds...)
+	watchCmd.AddCommand(cmds...)
+}
+
+// isWatchGuardCommand reports whether cmd is one of the guards.
+func isWatchGuardCommand(cmd *cobra.Command) bool {
+	return slices.Contains(watchGuardCmds, cmd)
+}
 
 // guardFsRoot is the instance root the review-session hook bakes in via --root;
 // it is the authoritative containment root the guard confines writes to.
@@ -61,7 +78,7 @@ func init() {
 	guardFsCmd.Flags().StringVar(&guardFsApprove, "approve", "",
 		"the writes to approve, every other one being denied: inside (the instance) or draft (the review's draft files)")
 	guardFsCmd.MarkFlagsMutuallyExclusive("approve", "ask-outside")
-	watchCmd.AddCommand(guardFsCmd)
+	addWatchGuards(guardFsCmd)
 }
 
 // guardToolsDocument selects a document session's tool list.
@@ -107,7 +124,7 @@ func init() {
 		"the session's instance root")
 	guardSkillCmd.Flags().StringVar(&guardSkillPlugin, "plugin", "",
 		"the plugin whose skills the session may run")
-	watchCmd.AddCommand(guardToolsCmd, guardSkillCmd)
+	addWatchGuards(guardToolsCmd, guardSkillCmd)
 }
 
 // The read guard's paths, baked in by the document-session hook: the
@@ -144,7 +161,7 @@ func init() {
 		"the directory every handle's koto store sits under")
 	guardReadCmd.Flags().StringVar(&guardReadKotoHome, "koto-home", "",
 		"the developer's own koto home")
-	watchCmd.AddCommand(guardReadCmd)
+	addWatchGuards(guardReadCmd)
 }
 
 // guardBashCmd is the session-command deny for contained review sessions. It is not
@@ -166,5 +183,5 @@ var guardBashCmd = &cobra.Command{
 }
 
 func init() {
-	watchCmd.AddCommand(guardBashCmd)
+	addWatchGuards(guardBashCmd)
 }

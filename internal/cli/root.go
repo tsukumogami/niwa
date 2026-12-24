@@ -81,6 +81,11 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	if isGateCommand(cmd) {
 		return nil
 	}
+	// So do the guards, for the same reason. A session reads what a refusing
+	// guard prints, so nothing but the refusal may be there.
+	if isWatchGuardCommand(cmd) {
+		return nil
+	}
 	noColor = os.Getenv("NO_COLOR") != ""
 	home := userHomeDir()
 	restartWatcher(cmd.ErrOrStderr(), home)
