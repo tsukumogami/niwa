@@ -761,14 +761,15 @@ Some of these need care.
   is missing or empty. It stops no session, ends no process, and removes no instance, session
   record or job entry. When the clone or a later step fails, or the run is cancelled, it
   clears that repository's folder, with anything added there meanwhile. A file that turns up
-  there between two clone attempts is the exception: niwa then leaves the folder as it is.
+  there before a clone attempt starts is the exception: niwa then leaves the folder as it is.
   Unless only the clone failed, it also takes back what niwa's own steps wrote outside the
   repositories, each file only while it is still what niwa left. What something else added,
   changed or deleted there during the run stays, a setup script's files included, and
-  standard error names it, the first twenty paths and a count of the rest. When every step
-  worked and only saving the instance's record fails, nothing is taken back. Asking would
-  cover only a session open elsewhere, while an editor or niwa's own session can change a
-  file the same way, so the protection is in retry itself (tsukumogami/niwa#1796).
+  standard error names it, the first twenty paths and a count of the rest. Nothing at all is
+  taken back, the clone included, when the only failure is delivering niwa's own plugin or
+  its launch plugin list, or saving the instance's record. Asking would cover only a session
+  open elsewhere, while an editor or niwa's own session can change a file the same way, so
+  the protection is in retry itself (tsukumogami/niwa#1796).
 - **The rollbacks of `niwa create`, `niwa init` and `niwa workspace make` don't ask.** Each
   removes only a folder, worktree or branch that its own run made or claimed, before any
   session is recorded there. A file someone adds to that folder meanwhile goes with it, held

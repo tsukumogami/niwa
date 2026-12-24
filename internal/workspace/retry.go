@@ -38,8 +38,8 @@ import (
 // and stops with an error, having changed nothing, when that would hold more
 // than retrySnapshotLimit. It also logs what niwa's own steps write or remove
 // outside the repository directories as they do it (retryWrites). When the
-// pipeline fails, after the clone (a content, materializer or setup step) or
-// before it, that log is undone and the snapshot is only compared with: a
+// pipeline fails, after the clone (a content or materializer step) or before
+// it, that log is undone and the snapshot is only compared with: a
 // path niwa wrote goes back to what it was just before the write, but only
 // while it is still what niwa left. A path something else added, changed or
 // deleted during the run stays as it is, one niwa wrote first included, and
@@ -50,6 +50,12 @@ import (
 // only when the run made it, a group directory the run made goes once it is
 // empty, and the state file is left as it was, so it still records the
 // repository not cloned.
+//
+// Two failures take nothing back when no other step fails. When niwa's own
+// plugin or the launch plugin list can't be delivered, the state is saved with
+// repo cloned and the failure is returned after it, as in Apply. When the
+// state itself can't be saved, the clone and the files stay with no record of
+// them.
 //
 // opts.Progress hears the clone step's start, the repository list (repo
 // alone), repo's start and finish, the clone step's finish, the content

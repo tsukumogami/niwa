@@ -738,9 +738,14 @@ lost. And when a path niwa writes is a symlink, or is under one, that leads out
 of the instance or into a repository, what niwa wrote through it is neither
 undone nor named.
 
-The state file is left as it was. A failed clone removes the partial directory
-and saves state with the repository still `cloned: false` (R26). A retry never
-removes an instance.
+Two failures take nothing back when no other step fails. When niwa's own plugin or the launch
+plugin list can't be delivered, the state is saved with the repository cloned,
+and the run then fails. When the state can't be saved, the clone and the files
+stay, unrecorded.
+
+After any other failure the state file is left as it was. A failed clone isn't
+one: it removes the partial directory and saves state with the repository still
+`cloned: false` (R26). A retry never removes an instance.
 
 The retry removes a repository directory only when it created that directory
 in this run. It records whether the directory existed before the clone, and

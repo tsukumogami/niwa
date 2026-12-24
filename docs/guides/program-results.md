@@ -1244,6 +1244,13 @@ try, since niwa won't remove them. If a file niwa writes is a link that leads ou
 of the instance or into a repository, what the retry wrote through it is neither
 taken back nor named.
 
+Two failures take nothing back. When only niwa's own plugin
+or its launch plugin list can't be delivered, the repository is recorded cloned
+and everything stays, and the run still refuses with `failed`. When only
+`.niwa/instance.json` can't be saved, the clone and the files stay too, but the
+repository is still recorded not cloned: move or remove its directory before
+the next try.
+
 A retry whose instance holds more than 64 MiB outside the repository directories
 refuses with `failed` before it changes anything.
 

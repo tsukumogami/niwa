@@ -297,7 +297,10 @@ the instance root, outside every repository's directory.
   repository stays recorded as not cloned. A file something other than niwa
   added, changed or removed during the retry is left as it is and named on
   standard error, and so is one niwa can't tell about, such as a setup script's.
-  A retry never removes an instance.
+  Two failures take nothing back when no other step fails: delivering niwa's
+  own plugin or its launch plugin list, after which the repository is recorded
+  as cloned, and saving the instance's record. A retry never removes an
+  instance.
 - **R27.** A retry is refused, with nothing changed, in each of these cases,
   each with a reason word of its own: the instance doesn't exist; the workspace
   doesn't list the repository; the repository is already cloned.
