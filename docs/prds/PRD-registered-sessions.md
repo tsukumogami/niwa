@@ -11,7 +11,8 @@ goals: |
   the folder, starts no copy, and says who has the session, whether or not the
   program is open. That ends when someone says so with one command, never because
   time passed.
-upstream: docs/briefs/BRIEF-registered-sessions.md
+absorbed:
+  - docs/briefs/BRIEF-registered-sessions.md
 ---
 
 # PRD: Registered Sessions
@@ -19,6 +20,29 @@ upstream: docs/briefs/BRIEF-registered-sessions.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-registered-sessions](docs/briefs/BRIEF-registered-sessions.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+This document absorbed the feature's brief, which framed why the work matters
+before any requirement was written.
+
+**The problem.** When a program that runs Claude Code sessions itself closes, niwa sees a
+finished session. A launch elsewhere in the workspace may delete the folder, and
+`niwa resume` or a grant change may start the conversation a second time. The program's
+author can only keep a process alive for each folder or work outside niwa.
+
+**The outcome.** Someone closes the program on Friday, reboots, opens it on Monday, and
+finds every session and file where they left them. Anyone who looks in niwa meanwhile sees
+which program has the session and since when. An operator whose program was uninstalled
+ends the hold with the one command the listing names. A coordinator that tries to hand the
+session a task is refused and told who has it. A grant narrowed while the program is closed
+applies at once.
+
+**The boundary.** Telling niwa, what niwa then keeps, refuses and shows, two programs or
+copies side by side, how it ends, what a crash leaves, older releases, and programs not
+written in Go. Out of Scope below lists the rest.
 
 ## Problem Statement
 
