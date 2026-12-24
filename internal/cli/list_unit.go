@@ -56,7 +56,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 		MarkNote:       removal.ScrubEvidence(u.MarkNote, unitEvidenceMax),
 		Verdict:        u.Verdict,
 		KeptBy:         []clidoc.UnitKeep{},
-		KeptReason:     removal.ScrubEvidence(u.KeptReason, unitEvidenceMax),
+		KeptReason:     removal.ScrubEvidence(u.KeptReason, gateReasonMax),
 	}
 	if u.StoppedSince != nil {
 		s := int64(now.Sub(*u.StoppedSince) / time.Second)

@@ -172,7 +172,7 @@ func buildUnitRecord(o unitOutcome, prev *removal.UnitRecord, stopped time.Time,
 		}
 		if o.Kind == outcomeKept && o.Keep == nil && o.Reason != "" {
 			// The rule let the unit go and an acting step kept it.
-			r.KeptReason = removal.ScrubEvidence(o.Reason, unitEvidenceMax)
+			r.KeptReason = removal.ScrubEvidence(o.Reason, gateReasonMax)
 			if o.ReasonClass == clidoc.AnswerCouldNotCheck {
 				r.KeptReasonClass = removal.UnitClassCouldNotCheck
 			}
@@ -244,7 +244,7 @@ func scrubDisagreement(d *removal.Disagreement) *removal.Disagreement {
 	}
 	c := *d
 	c.Step = removal.ScrubEvidence(c.Step, 80)
-	c.Message = removal.ScrubEvidence(c.Message, unitEvidenceMax)
+	c.Message = removal.ScrubEvidence(c.Message, gateReasonMax)
 	c.At = c.At.UTC()
 	return &c
 }
@@ -500,7 +500,7 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 		switch {
 		case u.Disagreement != nil:
 			return []string{fmt.Sprintf("%s by a disagreement: %s refused: %s", prefix,
-				removal.ScrubEvidence(u.Disagreement.Step, 80), removal.ScrubEvidence(u.Disagreement.Message, unitEvidenceMax))}
+				removal.ScrubEvidence(u.Disagreement.Step, 80), removal.ScrubEvidence(u.Disagreement.Message, gateReasonMax))}
 		case len(u.KeptBy) > 0:
 			out := []string{fmt.Sprintf("%s by %s: %s", prefix, removal.ScrubEvidence(string(u.KeptBy[0].Check), 40), keepDetail(u.KeptBy[0]))}
 			for _, k := range u.KeptBy[1:] {
@@ -508,7 +508,7 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 			}
 			return out
 		case u.KeptReason != "":
-			return []string{prefix + ": " + removal.ScrubEvidence(u.KeptReason, unitEvidenceMax)}
+			return []string{prefix + ": " + removal.ScrubEvidence(u.KeptReason, gateReasonMax)}
 		}
 		return nil
 	}

@@ -133,7 +133,7 @@ func preflightChecks(kept []destroyKept) []removal.Check {
 			}
 			items = append(items, removal.Check{
 				Name:     it.Check,
-				Evidence: removal.ScrubEvidence(it.Reason, verdictEvidenceMax),
+				Evidence: removal.ScrubEvidence(it.Reason, checkEvidenceMax(it.Check)),
 				Sessions: it.Sessions,
 				Class:    class,
 			})

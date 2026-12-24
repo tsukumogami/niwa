@@ -721,7 +721,7 @@ func reportKeptUnit(w io.Writer, k keptUnit) {
 	if k.Reason != "" {
 		fmt.Fprintf(w, "niwa: kept %s: %s\n",
 			removal.ScrubEvidence(k.Name, 80),
-			removal.ScrubEvidence(k.Reason, 400))
+			removal.ScrubEvidence(k.Reason, gateReasonMax))
 		return
 	}
 	fmt.Fprintf(w, "niwa: kept %s: %s\n",
@@ -737,7 +737,7 @@ func reportReapKept(w io.Writer, k keptUnit) {
 	if k.Reason != "" {
 		fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
 			removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(keptWord(k.answer()), 20),
-			removal.ScrubEvidence(k.Reason, 400))
+			removal.ScrubEvidence(k.Reason, gateReasonMax))
 		return
 	}
 	fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
@@ -750,7 +750,7 @@ func reportReapKept(w io.Writer, k keptUnit) {
 // kept line is "niwa: kept <name>: " followed by this, and destroy's refusal
 // prints the same text for each check that keeps the instance.
 func keptCheckLine(c removal.Check) string {
-	return fmt.Sprintf("%s check: %s", c.Name, removal.ScrubEvidence(c.Evidence, 400))
+	return fmt.Sprintf("%s check: %s", c.Name, removal.ScrubEvidence(c.Evidence, checkEvidenceMax(c.Name)))
 }
 
 // selectVerdictUnits is every instance of the workspace a verdict-only pass

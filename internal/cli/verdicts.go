@@ -22,6 +22,22 @@ const (
 	verdictEvidenceMax = 400
 )
 
+// gateReasonMax bounds the reason the removal gate or another acting step
+// gave for keeping a path, wherever niwa prints or records it. What the
+// before_remove command said is cut far shorter where the gate quotes it; the
+// room is for the names of missing secrets, why each has no value and what to
+// do, which are lost at the end of the line when it is cut like evidence.
+const gateReasonMax = 2400
+
+// checkEvidenceMax bounds the evidence of the check named name: the gate's is
+// its reason.
+func checkEvidenceMax(name removal.CheckName) int {
+	if name == removal.CheckGate {
+		return gateReasonMax
+	}
+	return verdictEvidenceMax
+}
+
 // unitVerdict is one unit a verdict-only pass judged: its name, whether the
 // pass reached it, and the rule's whole verdict.
 type unitVerdict struct {
@@ -95,7 +111,7 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 			fmt.Fprintln(w, line)
 		}
 		for _, c := range u.Verdict.Checks {
-			fmt.Fprintf(w, "  %s check: %s\n", c.Name, removal.ScrubEvidence(c.Evidence, verdictEvidenceMax))
+			fmt.Fprintf(w, "  %s check: %s\n", c.Name, removal.ScrubEvidence(c.Evidence, checkEvidenceMax(c.Name)))
 			for _, p := range c.Paths {
 				fmt.Fprintf(w, "    %s\n", removal.ScrubEvidence(p, verdictPathMax))
 			}
@@ -237,7 +253,7 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 				jc := verdictCheckJSON{
 					Check:    string(c.Name),
 					Paths:    []string{},
-					Evidence: removal.ScrubEvidence(c.Evidence, verdictEvidenceMax),
+					Evidence: removal.ScrubEvidence(c.Evidence, checkEvidenceMax(c.Name)),
 					Due:      c.Due,
 					Answer:   clidoc.AnswerHeld,
 				}

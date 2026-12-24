@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -186,6 +187,69 @@ func TestReapAndVerdictOnlyGiveTheSameMissingSecretReason(t *testing.T) {
 			}
 			assertNoStoredValue(t, preview, pass)
 		})
+	}
+}
+
+// A reason naming many keys reaches every place niwa prints or records it
+// whole: the preview's text and JSON, the pass, and what niwa list shows.
+func TestMissingSecretReasonIsNeverCutShort(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	useFailingVault(t, failingVault{err: loggedOut()}, 300*time.Millisecond)
+	var decls, listed strings.Builder
+	var names []string
+	decls.WriteString("\n[vault.provider]\nkind = \"hookfailing\"\n\n[env.secrets]\n")
+	for i := range 20 {
+		name := fmt.Sprintf("WORKSPACE_REMOTE_STORE_CREDENTIAL_NUMBER_%02d", i)
+		names = append(names, name)
+		fmt.Fprintf(&decls, "%s = \"vault://key-%d\"\n", name, i)
+		fmt.Fprintf(&listed, "%q, ", name)
+	}
+	appendConfigText(t, f.root, decls.String())
+	appendBeforeRemoveConfig(t, f.root, "command = \"exit 0\"\nsecrets = ["+listed.String()+"]")
+
+	run := func(args ...string) string {
+		f.stderr.Reset()
+		out, errOut, err := runReapCommand(t, f.root, args...)
+		if err != nil {
+			t.Fatalf("niwa reap %v: %v\n%s", args, err, errOut)
+		}
+		return out + errOut + f.stderr.String()
+	}
+	texts := map[string]string{
+		"the preview":        run("--verdict-only"),
+		"the preview's JSON": run("--verdict-only", "--json"),
+		"the pass":           run(),
+	}
+	if len(*f.destroyed) != 0 {
+		t.Errorf("destroyed %v; a gate that couldn't check removes nothing", *f.destroyed)
+	}
+	// What the pass recorded is what niwa list reads, as text and as JSON.
+	recorded := 0
+	dirs, err := filepath.Glob(filepath.Join(f.root, "test-ws*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range dirs {
+		r := removal.ReadUnit(removal.NewLedgerStore(userHomeDir(), f.root), dir)
+		if r.Kind != removal.UnitValid || r.Record.KeptReason == "" {
+			continue
+		}
+		recorded++
+		texts["the list line for "+filepath.Base(dir)] = strings.Join(unitStateLines(r, time.Now()), "\n")
+		doc, _ := unitDoc(r, time.Now())
+		texts["the list JSON for "+filepath.Base(dir)] = doc.KeptReason
+	}
+	if recorded == 0 {
+		t.Error("the pass recorded no unit as kept by the gate")
+	}
+	for what, text := range texts {
+		reason := missingReasonIn(t, what, text)
+		for _, want := range append(names, "infisical login") {
+			if !strings.Contains(reason, want) {
+				t.Errorf("%s leaves out %s:\n%s", what, want, reason)
+			}
+		}
 	}
 }
 

@@ -2058,7 +2058,7 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   removed and cut at 40 characters.
 - A `removal-gate` refusal from cleanup quotes the reason the workspace's
   before-removal gate stated, with escape sequences, control characters and
-  anything shaped like a credential removed, cut at 300 bytes.
+  anything shaped like a credential removed, cut at 2400 bytes.
 - An `instance-in-use` refusal from cleanup names each process by its
   program's name and first argument, which whoever started it chose, with
   invisible characters, leading combining marks and anything shaped like a
@@ -2093,7 +2093,7 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   or `failed` when the workspace configuration or the global config won't
   load or carries a bad dispatch mode or authority key, and cleanup's
   `removal-gate` when it can't read the workspace's before-removal gate
-  setting (no gate ran then; the message is scrubbed and cut at 300 bytes as
+  setting (no gate ran then; the message is scrubbed and cut at 2400 bytes as
   a gate's reason is). Workspace check's warning that registry names were
   left out quotes the same message.
 
