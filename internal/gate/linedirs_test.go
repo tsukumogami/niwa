@@ -591,3 +591,77 @@ func TestLineDirectoryPastBounds(t *testing.T) {
 		}
 	}
 }
+
+// Each rule of the second reading decides a line of its own here: the first
+// reading lets every line through, and the last column is the answer the
+// second one gives.
+func TestLineDirectoryEachRule(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	writeFile(t, filepath.Join(inst, ".claude", "hooks", "a.sh"), "")
+	if err := os.Symlink(filepath.Join(inst, ".claude", "hooks"), filepath.Join(inst, "docs", "link")); err != nil {
+		t.Fatal(err)
+	}
+	// The line's own directory counts as one of the directories.
+	for i := range maxLineDirs {
+		for dir, n := range map[string]int{"most": maxLineDirs - 1, "over": maxLineDirs} {
+			if i < n {
+				writeFile(t, filepath.Join(inst, dir, strconv.Itoa(i), "x"), "")
+			}
+		}
+	}
+	for i := range MaxGlobMatches + 1 {
+		writeFile(t, filepath.Join(inst, "files", strconv.Itoa(i)), "")
+	}
+	// moves spells the line's own directory n ways, and so makes one move
+	// more: the directory the line reader places the commands in.
+	moves := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString("cd " + strings.Repeat("./", i%17+1) + "." + strings.Repeat("/", i/17) + "; ")
+		}
+		return `f() { ` + b.String() + `rm -f a.txt; }; f`
+	}
+	// judged makes n writes, each judged from 32 directories.
+	judged := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString("rm -f a" + strconv.Itoa(i) + ".txt; ")
+		}
+		for i := range 31 {
+			b.WriteString("cd " + filepath.Join(inst, "most", strconv.Itoa(i)) + "; ")
+		}
+		return `f() { ` + b.String() + `}; f`
+	}
+	for _, c := range []struct{ rule, dir, cmd, want string }{
+		{"a pattern is each protected name it matches", "docs", `cd "$X"; rm -f .niw*/authority.json`, VerdictDeny},
+		{"parallel's names count as well", "docs", `cd "$X"; cp x .paralle*rc`, VerdictDeny},
+		{"parallel's names count as well", "docs", `f() { cp x .config/paral*/config; }; f`, VerdictDeny},
+		{"interpreter code may only read a directory", "docs", `f() { python3 -c "import os; os.listdir('.claude')"; }; f`, VerdictNone},
+		{"a directory commands are placed in counts", "", `cd "$PWD"/.claude; f() { rm -f settings.json; }; f`, VerdictDeny},
+		{"chdir moves", "", `f() { chdir .claude; rm -f settings.json; }; f`, VerdictDeny},
+		{"a cd on its own goes to the home", "docs", `f() { cp x .config/niwa/config.toml; }; f; cd`, VerdictDeny},
+		{"a cd on its own goes to the home", "docs", `for i in a b; do cp x .config/niwa/config.toml; cd; done`, VerdictDeny},
+		{"a .. after a link is read both ways", "", `f() { cd docs/link/..; rm -f settings.json; }; f`, VerdictDeny},
+		{"a .. leads back from a directory not there", "", `f() { cd new; cd ../docs/link; rm -f a.sh; }; f`, VerdictDeny},
+		{"the way down from a directory above is read", "", `f() { cd ../..; cp x */.config/niwa/config.toml; }; f`, VerdictDeny},
+		{"and nothing else there is", "", `f() { cd ../..; cp x **/notes.md; }; f`, VerdictNone},
+		{"and nothing else there is", "", `for d in a b; do cd "$d"; rm -rf **/node_modules; cd ..; done`, VerdictNone},
+		{"a ** from there is read below the root", "", `f() { cd ../..; cp x **/workspace.toml; }; f`, VerdictDeny},
+		{"a program is named by its path as well", "", `f() { /usr/bin/env -C .claude rm -f settings.json; }; f`, VerdictDeny},
+		{"a program is named by its path as well", "", `f() { /usr/bin/git -C .claude rm -f settings.json; }; f`, VerdictDeny},
+		{"as many moves as are followed", "", moves(maxLineMoves - 1), VerdictNone},
+		{"one move more", "", moves(maxLineMoves), VerdictDeny},
+		{"as many directories as are followed", "", `f() { cd most/*; rm -f a.txt; }; f`, VerdictNone},
+		{"one directory more", "", `f() { cd over/*; rm -f a.txt; }; f`, VerdictDeny},
+		{"as many judgments as are made", "", judged(maxLineJudged / 32), VerdictNone},
+		{"one write more", "", judged(maxLineJudged/32 + 1), VerdictDeny},
+		{"a cd to a glob past its bounds", "", `f() { cd files/*; rm -f a.txt; }; f`, VerdictDeny},
+	} {
+		for _, shell := range sedWriteShells {
+			first, both := decideLineDirs(t, c.cmd, shell, filepath.Join(inst, c.dir), env, bound(authority.Autonomous, authority.PermissionModeNone))
+			if first.Verdict != VerdictNone || both.Verdict != c.want {
+				t.Errorf("%s: %s: %.120q gives %q and then %q (%s), want none and then %q", shell, c.rule, c.cmd, first.Verdict, both.Verdict, both.Reason, c.want)
+			}
+		}
+	}
+}

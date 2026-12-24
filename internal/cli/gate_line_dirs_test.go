@@ -48,3 +48,25 @@ func TestGateHookRelativePatterns(t *testing.T) {
 		}
 	}
 }
+
+// With a policy that can't load, a line keeps the two commands that say why
+// and the plain reads only while the second reading finds no write either.
+func TestGateHookRelativePatternsPolicyFailure(t *testing.T) {
+	inst, _ := policyFailureWorkspace(t, gateBadOperation, "")
+	watchdog := gateWatchdog
+	gateWatchdog = time.Minute
+	t.Cleanup(func() { gateWatchdog = watchdog })
+	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
+		t.Setenv("CLAUDE_CODE_SHELL", shell)
+		for _, before := range []string{``, `niwa version; `, `git log; `} {
+			c := before + `f() { rm -f .claude/set*; }; f`
+			if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
+				t.Errorf("%s: %s: doc = %+v, want deny with failure policy", shell, c, doc)
+			}
+			c = before + `f() { rm -f *.o; }; f`
+			if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict != gate.VerdictNone || doc.Failure != "" {
+				t.Errorf("%s: %s: doc = %+v, want none", shell, c, doc)
+			}
+		}
+	}
+}
