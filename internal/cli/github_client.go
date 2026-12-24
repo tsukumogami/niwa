@@ -62,8 +62,9 @@ func loopbackHTTPURL(v string) bool {
 // checkGitHubAPIURL refuses a NIWA_GITHUB_API_URL newGitHubClient would
 // refuse. A command that makes something before it needs the client calls it
 // first, on the paths that go on to build one, so a refusal leaves nothing
-// behind. A command with --json gives the refusal its reason word,
-// clidoc.ReasonGitHubAPIURLInvalid. The error never holds the value.
+// behind. The error carries no reason word: dispatch, resume, workspace make
+// and workspace retry add clidoc.ReasonGitHubAPIURLInvalid to their own
+// refusals. Its text never holds the value.
 func checkGitHubAPIURL() error {
 	if _, err := checkedGitHubAPIURL(); err != nil {
 		return fmt.Errorf("%w, so niwa sent it no request; correct it, or unset it to use GitHub's own API", err)
