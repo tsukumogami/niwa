@@ -905,9 +905,11 @@ everyone else gets them back at the next niwa command run on the host.
   the limit type when the cause is `usage-limit`, for an act its outcome,
   and for `gave-up` the reason of the last act (R19). It writes one when a
   session's decision or reason differs from the last one recorded for it (R3)
-  or the reset time on it changed, and one for every act outcome, and no other. An act writes its outcome line and no
-  line before it. Decision lines don't change the stop, can't-tell and
-  correction counts `niwa observe summary` reports.
+  or the reset time on it changed, and one for every act outcome, and no other.
+  The one exception is a pass with no time left to ask the workspace's mode
+  command, which writes no line about a stop that already has one (R5a). An act
+  writes its outcome line and no line before it. Decision lines don't change
+  the stop, can't-tell and correction counts `niwa observe summary` reports.
 - **R25.** The classes, cause words, decision words and reason words this
   feature adds, and their meanings, are listed in
   `docs/guides/session-watcher.md`, and a test fails when the list there

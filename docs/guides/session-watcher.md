@@ -818,9 +818,7 @@ line holds:
 - `cause`, `settle`, `resets` and `limit_type`: on a stopped or stalled
   session's line only. `cause` is what stopped it, from the table under
   [Stopped and stalled sessions](#stopped-and-stalled-sessions). `settle` is
-  on the line of a session somebody may have stopped, whether its reason is
-  `stop-not-ruled-out` or a check that comes before the cause, such as a fact
-  that couldn't be read: the runner's word for how the job ended, as
+  on a `stop-not-ruled-out` line: the runner's word for how the job ended, as
   its daemon log gives it (`killed`, `done`, `crashed`, `retired`, `retiring`,
   `running`, `unknown-settle`), `none` when the log says nothing of the job,
   or `unreadable`. It can name an earlier end that niwa couldn't rule out

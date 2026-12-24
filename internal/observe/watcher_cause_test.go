@@ -781,16 +781,58 @@ func TestAnActTheHostRestartCutShortCounts(t *testing.T) {
 	}
 }
 
-// TestAnUnreadableFactKeepsTheRunnersWord keeps how the runner says a job
-// ended on the line, whatever outranks the stop it points to.
-func TestAnUnreadableFactKeepsTheRunnersWord(t *testing.T) {
+// TestTheRunnersWordGoesWithItsReason leaves how the runner says a job ended
+// off a line whose reason is an earlier check, and puts it on once that check
+// passes and the stop itself is the reason.
+func TestTheRunnersWordGoesWithItsReason(t *testing.T) {
 	r := openRig(t)
 	r.killed()
 	r.stop.Over = OverUnreadable
 	r.at(limitResets.Add(time.Hour))
 	r.want("cause-unknown/cant-tell/over-unreadable")
+	if l := r.last(); l["settle"] != nil {
+		t.Fatalf("line = %v, want no settle word", l)
+	}
+	r.stop.Over = OverNo
+	r.at(limitResets.Add(time.Hour + 2*time.Minute))
+	r.want("cause-unknown/cant-tell/over-unreadable", notRuledOut)
 	if l := r.last(); l["settle"] != "killed" {
-		t.Fatalf("line = %v", l)
+		t.Fatalf("line = %v, want the settle word", l)
+	}
+}
+
+// TestAStopEndsWithItsSession ends a kept stop on a pass that finds the
+// session finished or gone. The state normally goes with the marker right after
+// that pass; here it stays, as it does when the marker can't be removed, and a
+// later death is still a new one.
+func TestAStopEndsWithItsSession(t *testing.T) {
+	for name, reading := range map[string]Reading{
+		"finished": {Class: ClassFinished, Reason: ReasonDoneQuietTree},
+		"gone":     {Class: ClassGone, Reason: ReasonRemovalGone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := openRig(t)
+			r.says(errCleanReply)
+			r.rows(busy(sessA, sessA[:8]))
+			r.at(limitAt)
+			r.crashes()
+			r.at(limitAt.Add(2 * time.Minute))
+			r.want(tooSoon)
+
+			now := limitAt.Add(4 * time.Minute)
+			var host *hostHistory
+			d := r.w.decideStop(Marker{SessionID: sessA}, stopReading{Reading: reading, Now: now}, false, &host)
+			if d.line != nil {
+				t.Fatalf("line = %+v, want none", d.line)
+			}
+			r.w.keepStop(d, now)
+			if k := r.kept(); k.Cause != "" || !k.FirstSeen.IsZero() || k.Reason != "" {
+				t.Fatalf("kept = %+v, want no stop", k)
+			}
+
+			r.at(limitAt.Add(6 * time.Minute))
+			r.want(tooSoon, tooSoon)
+		})
 	}
 }
 

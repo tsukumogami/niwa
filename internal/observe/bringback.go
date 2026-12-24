@@ -189,8 +189,7 @@ func (b *BringBackState) sawLive(seen stopReading, stalled bool) bool {
 	if stalled || class == ClassCantTell {
 		return true
 	}
-	b.Cause, b.FirstSeen, b.Wake = "", time.Time{}, nil
-	b.Decision, b.Reason, b.Resets = "", "", time.Time{}
+	b.endStop()
 	normally := turnEnded && seen.TurnEnd == sources.TurnEndClean
 	if normally {
 		b.Attempts = nil
@@ -199,6 +198,13 @@ func (b *BringBackState) sawLive(seen stopReading, stalled bool) bool {
 		b.RetryFrom, b.Undelivered = b.lastUndelivered(), nil
 	}
 	return true
+}
+
+// endStop forgets the last stop, so a later one is first seen anew and gets a
+// line of its own.
+func (b *BringBackState) endStop() {
+	b.Cause, b.FirstSeen, b.Wake = "", time.Time{}, nil
+	b.Decision, b.Reason, b.Resets = "", "", time.Time{}
 }
 
 // turnRead reports whether the pass read how the session's last turn ended.
@@ -351,15 +357,19 @@ type stopDecision struct {
 // and writes again.
 //
 // A session whose act is queued or running is left to that act, and one decided
-// already this pass gets no second decision. A reading that says neither that
-// the session runs nor that it stopped changes nothing. A session listed twice
-// is decided as one niwa can't tell about, so a decision written before its
-// second row appeared doesn't stay the last word on the record.
+// already this pass gets no second decision. A session that finished or is gone
+// has left its last stop behind: its state normally goes with its marker right
+// after the pass, but a marker that can't be removed keeps both. Any other
+// reading that says neither that the session runs nor that it stopped changes
+// nothing. A session listed twice is decided as one niwa can't tell about, so a
+// decision written before its second row appeared doesn't stay the last word on
+// the record.
 func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **hostHistory) stopDecision {
 	r, now := seen.Reading, seen.Now
 	out := stopDecision{marker: m}
 	kind := stopKindOf(r)
-	if kind == stopNeither || w.actor.holds(m.SessionID) {
+	ended := r.Class == ClassFinished || r.Class == ClassGone
+	if kind == stopNeither && !ended || w.actor.holds(m.SessionID) {
 		return out
 	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
@@ -379,13 +389,17 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 			out.keep = &kept
 		}
 	}
-	if kind == stopLive && out.unkept && kept.Cause == "" {
+	if ended && kept.Cause != "" {
+		kept.endStop()
+		out.keep = &kept
+	}
+	if (kind == stopLive || ended) && out.unkept && kept.Cause == "" {
 		// The stop is over, and nothing else is remembered for a session
 		// whose state can't be read.
 		delete(w.stopUnkept, m.SessionID)
 		out.keep = nil
 	}
-	if kind == stopLive || decided {
+	if kind == stopLive || ended || decided {
 		return out
 	}
 
@@ -466,7 +480,10 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	out.line = &DecisionLine{
 		T: now, Kind: kindDecision, Session: m.SessionID, Class: r.Class,
 		Decision: decision, Reason: reason, Attempts: in.Attempts,
-		Cause: in.Cause.Cause, Settle: in.Cause.Settle, Resets: in.Cause.Resets, LimitType: in.Cause.LimitType,
+		Cause: in.Cause.Cause, Resets: in.Cause.Resets, LimitType: in.Cause.LimitType,
+	}
+	if reason == WhyStopNotRuledOut {
+		out.line.Settle = in.Cause.Settle
 	}
 	out.line.showMode(mode)
 	return out
