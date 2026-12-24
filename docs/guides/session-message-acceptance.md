@@ -275,9 +275,10 @@ Its limits:
   which grants no unix-socket allowance of any kind.
 - It covers the built-in tools named above. It does not cover MCP tools.
 - Hooks load when a session starts, so a review staged before this shipped runs
-  without the hook, and watch doesn't resume it. Discard such a review with
-  `niwa watch discard <handle>` before you turn the behavior on. A later pass
-  stages a fresh review once the pull request's head moves.
+  without the hook, and watch doesn't resume it. Before you turn the behavior
+  on, read such a review's draft with `niwa watch draft <handle>`, then discard
+  the review with `niwa watch discard <handle>`, which removes the draft too. A
+  later pass stages a fresh review once the pull request's head moves.
 - It runs only while hooks are on. niwa sets `disableAllHooks` to `false` in the
   review instance's `.claude/settings.json`, and refuses to launch a review whose
   `.claude/settings.json` or `.claude/settings.local.json` sets it to anything
