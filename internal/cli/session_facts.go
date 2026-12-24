@@ -125,12 +125,18 @@ func sessionModeFact(root string, c sessionCandidate) clidoc.ModeFact {
 // reads at now. The hold is the document's wait, so the session object
 // carries none.
 func buildSessionFacts(c sessionCandidate, now time.Time) clidoc.SessionFacts {
+	return sessionFactsWith(c, sessionActivity(c, now))
+}
+
+// sessionFactsWith is buildSessionFacts for a caller that has already read
+// c's activity.
+func sessionFactsWith(c sessionCandidate, a clidoc.Activity) clidoc.SessionFacts {
 	return clidoc.SessionFacts{
 		Schema:   clidoc.KindSessionFacts,
 		Session:  sessionIdentity(c),
 		Mode:     sessionModeFact(c.WorkspaceRoot, c),
 		Wait:     sessionHold(c.WorkspaceRoot, c.SessionID),
-		Activity: sessionActivity(c, now),
+		Activity: a,
 	}
 }
 

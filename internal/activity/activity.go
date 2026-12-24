@@ -3,10 +3,11 @@
 // Claude Code writes on each transcript entry.
 //
 // The scan decodes each line into a struct that holds only the labels and the
-// timestamp, so message text (`message`, `origin.body`) is never decoded and
+// timestamp, so message text (`message`, `origin.body`) is never kept and
 // can't reach any output. A projector (project.go) drops most of that text
 // before the decoder runs, since having the decoder step over it is most of
-// what a scan would cost.
+// what a scan would cost. The one thing read of a `message` is the kind of its
+// content, and only on a user entry that carries no label (shape).
 // The scan reads at most the last MaxRead bytes of a transcript, opens it
 // without following a symlink and without blocking on a FIFO, and refuses
 // anything but a regular file: it runs inside lock-free reads like niwa
@@ -89,6 +90,11 @@ type Result struct {
 	// Start is the offset the read began at: 0 for a whole read, Size minus
 	// the read's limit otherwise. Every byte from Start to Size was read.
 	Start int64
+	// Doubts are the lines that might have been a person's turn or answer and
+	// that nothing on them settles (see Doubt), in file order. Released reads
+	// them, as does the observer's check that a session ran after a retask's
+	// stop. Resolve, Unattributed and QuietBeyondRead don't.
+	Doubts []Doubt
 	// FirstAt is the time of the first dated line the scan could decode,
 	// whatever kind of line it is; zero when there is none.
 	FirstAt time.Time
@@ -109,6 +115,8 @@ type Result struct {
 // entry is the projection a transcript line is decoded into. It holds the
 // labels and the timestamp and nothing else. A new field also goes in
 // trackedNames (project.go), or the projector drops it before the decoder runs.
+// `message` stays out of both, since it is most of a line: holdsToolResult
+// reads its kind from the line, for the entries that need it.
 type entry struct {
 	Type             string `json:"type"`
 	IsSidechain      bool   `json:"isSidechain"`
@@ -180,17 +188,16 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	for {
 		line, tooLong, err := readLine(r, &buf)
 		if len(line) > 0 || tooLong {
-			if !tooLong && (res.FirstAt.IsZero() || unplaced > 0) {
-				if at := lineTime(&proj, line); !at.IsZero() {
-					if res.FirstAt.IsZero() {
-						res.FirstAt = at
-					}
-					for ; unplaced > 0; unplaced-- {
-						res.Turns[len(res.Turns)-unplaced].By = at
-					}
+			e, ok := decodeLine(&proj, line, tooLong)
+			if at := lineTime(e, ok); !at.IsZero() {
+				if res.FirstAt.IsZero() {
+					res.FirstAt = at
+				}
+				for ; unplaced > 0; unplaced-- {
+					res.Turns[len(res.Turns)-unplaced].By = at
 				}
 			}
-			switch t, kind := turnOf(&proj, line, tooLong); kind {
+			switch t, kind := judge(e, ok); kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
 				if !t.Readable {
@@ -205,6 +212,7 @@ func Scan(path string, maxBytes int64) (Result, error) {
 					res.Continued = true
 				}
 			}
+			res.noteDoubt(&proj, line, e, ok)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -252,11 +260,10 @@ func readLine(r *bufio.Reader, buf *[]byte) (line []byte, tooLong bool, err erro
 	}
 }
 
-// lineTime is when a line of any kind was written, zero when it can't be read
-// or carries no time.
-func lineTime(p *projector, line []byte) time.Time {
-	e, err := p.decode(line)
-	if err != nil {
+// lineTime is when a line of any kind was written, zero when it couldn't be
+// decoded or carries no time.
+func lineTime(e entry, ok bool) time.Time {
+	if !ok {
 		return time.Time{}
 	}
 	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
@@ -266,7 +273,7 @@ func lineTime(p *projector, line []byte) time.Time {
 	return at
 }
 
-// What turnOf found on a line.
+// What judge found on a line.
 const (
 	// lineOther is anything that is neither a prompt nor a person's answer.
 	lineOther = iota
@@ -282,19 +289,27 @@ const (
 	lineSummary
 )
 
-// turnOf reads one line and says what it is. A line that can't be decoded,
-// or was too long to try, is kept as an unreadable turn: it might have been a
-// prompt, and whatever it was it isn't counted as a person's.
-func turnOf(p *projector, line []byte, tooLong bool) (Turn, int) {
+// decodeLine decodes one line. ok is false for a line that can't be decoded or
+// was too long to try; a blank line is an entry with nothing in it.
+func decodeLine(p *projector, line []byte, tooLong bool) (e entry, ok bool) {
 	if tooLong {
-		return Turn{}, lineTurn
+		return entry{}, false
 	}
-	line = bytes.TrimSpace(line)
-	if len(line) == 0 {
-		return Turn{}, lineOther
+	if line = bytes.TrimSpace(line); len(line) == 0 {
+		return entry{}, true
 	}
 	e, err := p.decode(line)
 	if err != nil {
+		return entry{}, false
+	}
+	return e, true
+}
+
+// judge says what a decoded line is. A line that can't be decoded,
+// or was too long to try, is kept as an unreadable turn: it might have been a
+// prompt, and whatever it was it isn't counted as a person's.
+func judge(e entry, ok bool) (Turn, int) {
+	if !ok {
 		return Turn{}, lineTurn
 	}
 	if e.Type != "user" || e.IsSidechain {
@@ -377,10 +392,15 @@ type Activity struct {
 // dropped without proof that no turn rested on them, the newest dated At:
 // it claims no turn of its own, and every turn no other entry claims, dated
 // at or before At plus ClaimWindow, reads unattributed.
+//
+// Deliberate marks an entry somebody's own command wrote (niwa retask, niwa
+// resume) rather than a program acting by itself. It changes no claim; only
+// Released reads it.
 type Entry struct {
 	At             time.Time
 	OutsideResume  bool
 	EvictedThrough bool
+	Deliberate     bool
 }
 
 // ProgramEntries is the entries of programs that put a prompt in at each of
@@ -671,12 +691,21 @@ func candidates(res Result, now time.Time) []candidate {
 // can't leave a turn unclaimed: each one past the first pairing claims a turn
 // of its own and marks it unattributed.
 func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed []bool) {
+	claimed, ambiguous, unattributed, _ = claimBy(turns, ledger)
+	return claimed, ambiguous, unattributed
+}
+
+// claimBy is claim with the entry that claimed each turn: the zero Entry for
+// an unclaimed one, and the outside-resume or evicted entry for a turn one of
+// those claimed on its own.
+func claimBy(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed []bool, by []Entry) {
 	sends := slices.Clone(ledger)
 	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
 
 	claimed = make([]bool, len(turns))
 	ambiguous = make([]bool, len(turns))
 	unattributed = make([]bool, len(turns))
+	by = make([]Entry, len(turns))
 	// claimOf is the turn each entry's claim landed on, through its partner
 	// for a paired entry, or -1. paired marks the niwa entries an
 	// outside-resume entry has already paired with.
@@ -707,6 +736,7 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 		for _, i := range in {
 			if !claimed[i] {
 				claimed[i] = true
+				by[i] = s
 				claimOf[k] = i
 				if s.OutsideResume {
 					unattributed[i] = true
@@ -730,11 +760,12 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 		for i, t := range turns {
 			if !claimed[i] && !t.at.After(end) {
 				claimed[i] = true
+				by[i] = s
 				unattributed[i] = true
 			}
 		}
 	}
-	return claimed, ambiguous, unattributed
+	return claimed, ambiguous, unattributed, by
 }
 
 // Spent reports, for each entry of ledger, whether it is an outside-resume

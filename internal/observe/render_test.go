@@ -37,6 +37,7 @@ func TestGuideTablesMatchTheCode(t *testing.T) {
 		"class-table":           RenderClassMarkdown(),
 		"reason-table":          RenderReasonMarkdown(),
 		"decision-table":        RenderDecisionMarkdown(),
+		"cause-table":           RenderCauseMarkdown(),
 		"decision-reason-table": RenderDecisionReasonMarkdown(),
 	} {
 		if got := between(t, doc, name); got != want {

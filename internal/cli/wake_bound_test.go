@@ -233,7 +233,7 @@ func TestWakePassSendsEightAtOnceAndDefersTheRest(t *testing.T) {
 // nine due wakes whose first is held, the eight after it are all sent.
 func TestWakePassAnEarlierHoldLeavesItsSlot(t *testing.T) {
 	b := newBoundFixture(t)
-	wakeStoppedOnPurpose = func(s workerSnapshot) (bool, error) { return s.View.SessionID == boundSession(1), nil }
+	wakeStanding = standingFor(func(id string) bool { return id == boundSession(1) })
 	b.add(t, 1, 9, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
 	b.run(t)
 	if b.sent != 8 {
@@ -370,7 +370,7 @@ func TestWakePassAStuckEarlierWakeLeavesFreeSlots(t *testing.T) {
 func TestWakePassHeldWakesTakeNoSend(t *testing.T) {
 	b := newBoundFixture(t)
 	held := map[string]bool{boundSession(1): true, boundSession(4): true, boundSession(7): true}
-	wakeStoppedOnPurpose = func(s workerSnapshot) (bool, error) { return held[s.View.SessionID], nil }
+	wakeStanding = standingFor(func(id string) bool { return held[id] })
 	b.add(t, 1, 9, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
 	b.run(t)
 	if b.sent != 6 {
@@ -583,5 +583,16 @@ func TestWakeEarliestMetTime(t *testing.T) {
 	}
 	if earliestMetTime(wake.Answer{Items: []wake.Item{{Kind: "checks", Met: true}}}) != nil {
 		t.Fatal("a wait with no met time item has an earliest time")
+	}
+}
+
+// standingFor is a wakeStanding that answers stopped-on-purpose for the
+// sessions stopped names, and no stop for any other.
+func standingFor(stopped func(sessionID string) bool) func(workerSnapshot, time.Time) standingStop {
+	return func(s workerSnapshot, _ time.Time) standingStop {
+		if stopped(s.View.SessionID) {
+			return standingStop{Word: retaskStoppedOnPurpose, Detail: "niwa stop stopped it"}
+		}
+		return standingStop{}
 	}
 }

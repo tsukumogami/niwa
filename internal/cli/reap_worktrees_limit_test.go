@@ -73,6 +73,33 @@ func TestSweepLimit_ARefusalStopsTheSweepAsking(t *testing.T) {
 	}
 }
 
+// A rate limit that starts between a branch's pull request list and the reads
+// that prove it stops the sweep as one on the list does.
+func TestSweepLimit_ARefusedProofReadStopsTheSweepAsking(t *testing.T) {
+	f, sts, jobs := newSweepLimitFixture(t, 2)
+	gh := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/pulls") {
+			refusing(http.StatusTooManyRequests, "slow down")(w, r)
+			return
+		}
+		_, branch, _ := strings.Cut(r.URL.Query().Get("head"), ":")
+		_, _ = fmt.Fprintf(w, `[{"number": 1, "state": "closed", "merged_at": "2026-01-02T03:04:05Z", "head": {"ref": %q}}]`, branch)
+	})
+
+	n, out := sweep(t, f, jobs)
+	if n != len(sts) {
+		t.Fatalf("removed %d unchanged worktrees, want %d\n%s", n, len(sts), out)
+	}
+	got := gh.asked()
+	if len(got) != 2 || !strings.Contains(got[1], "/pulls/1") {
+		t.Errorf("the sweep sent %d requests, want the first branch's list and its refused pull request read: %q", len(got), got)
+	}
+	assertBranchesKept(t, f, sts)
+	if c := strings.Count(out, "GitHub's rate limit was reached"); c != 1 {
+		t.Errorf("the sweep gives the reason %d times, want once:\n%s", c, out)
+	}
+}
+
 // A refusal about one repository doesn't stop the sweep.
 func TestSweepLimit_ANotFoundDoesNotStopTheSweep(t *testing.T) {
 	f, sts, jobs := newSweepLimitFixture(t, 3)
