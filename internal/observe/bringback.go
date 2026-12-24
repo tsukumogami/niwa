@@ -445,6 +445,14 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 			decision, reason = DecisionLeave, WhyWorkspaceHeld
 		}
 	}
+	if mode.Skipped && kept.Cause == in.Cause.Cause && kept.Resets.Equal(in.Cause.Resets) {
+		// Nobody was asked, so the last line about this stop still holds.
+		// Writing answer-timeout here would have more stops than one pass
+		// has time for take turns at it with nothing changed. The session is
+		// no more let through than with that word: this pass only says
+		// nothing new.
+		return out
+	}
 
 	if kept.Cause != in.Cause.Cause || kept.FirstSeen.IsZero() {
 		kept.Cause, kept.FirstSeen = in.Cause.Cause, now

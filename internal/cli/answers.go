@@ -488,6 +488,7 @@ func (g *answerGate) exec(v *observe.AnswerVerdict, m observe.Marker, question s
 		if !slices.Contains(g.skipped, m.SessionID) {
 			g.skipped = append(g.skipped, m.SessionID)
 		}
+		v.Skipped = true
 		return fail(observe.WhyAnswerTimeout, detailBudgetSpent)
 	}
 	req := answerRequest{

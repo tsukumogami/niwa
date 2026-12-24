@@ -377,8 +377,12 @@ everyone else gets them back at the next niwa command run on the host.
   the command is asked only when the table gives `act` or `would-act`, and
   can only hold the session back: `interactive` gives `leave`
   `workspace-held`. A command that can't answer leaves the session alone
-  with the dialog work's word for it, as `cant-tell`. The workspace's other
-  questions are about a dialog that is standing and aren't asked here.
+  with the dialog work's word for it, as `cant-tell`. A pass that has no time
+  left to ask it leaves the session alone too, and writes no line when the
+  session already has one for the same cause and reset time, so sessions
+  about which nothing changed don't take turns at `answer-timeout`. The
+  workspace's other questions are about a dialog that is standing and aren't
+  asked here.
 
 - **R6.** The cause decides whether a stop or stall is ever brought back,
   and when. The rows are checked in order and the first that applies is the

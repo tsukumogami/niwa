@@ -1131,6 +1131,12 @@ can't answer leaves the session as it is with its own `cant-tell` word, as it
 does for a dialog. The workspace's other questions are about a dialog that is
 standing and aren't asked.
 
+Stops are asked about after every dialog, from what is left of the pass's 30s.
+A stop the time doesn't reach goes ahead of the other stops on the next pass.
+Until then the last line about it stands and no new one is written; a stop with
+no line yet, or one whose cause or reset time changed, gets `answer-timeout`
+with the detail `pass budget spent`.
+
 [program-results.md](program-results.md#stop-causes) lists the cause and
 reason words for programs that read the record.
 

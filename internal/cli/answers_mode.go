@@ -182,7 +182,7 @@ func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 	}, callID)
 	out := observe.ModeAnswer{Configured: true, FinalSay: c.FinalSay, Command: answerCommandName(c), Answers: v.Answers}
 	if !ok {
-		out.Fail, out.Detail = v.Reason, v.Detail
+		out.Fail, out.Skipped, out.Detail = v.Reason, v.Skipped, v.Detail
 		return out, v
 	}
 	out.Mode, out.Basis, out.Holder = a.Answer, deref(a.Basis), deref(a.Holder)

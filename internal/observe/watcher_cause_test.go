@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 // The tests in this file run whole passes over sessions that ended in each of
@@ -888,5 +889,89 @@ func TestStopsAreDecidedInThePassesOrder(t *testing.T) {
 	r.at(limitAt.Add(12 * time.Minute))
 	if want := []string{sessA, sessB, sessB, sessA}; !slices.Equal(asked, want) {
 		t.Fatalf("asked about %v, want %v", asked, want)
+	}
+}
+
+// TestAStopThePassHadNoTimeForKeepsItsLine skips the workspace's mode command
+// for want of time. A stop with a line keeps it and writes nothing; one with
+// no line, or whose cause or reset time changed, says it couldn't be asked.
+// Neither is ever recorded as let through, and a command that ran and failed
+// is still written.
+func TestAStopThePassHadNoTimeForKeepsItsLine(t *testing.T) {
+	const timeout = "usage-limit/cant-tell/answer-timeout"
+	due := limitResets.Add(time.Hour)
+	auto := ModeAnswer{Mode: ModeAuto}
+	skip := ModeAnswer{Fail: WhyAnswerTimeout, Skipped: true}
+	type step struct {
+		at     time.Time
+		answer ModeAnswer
+		change func(*stopRig)
+	}
+	for name, tc := range map[string]struct {
+		steps []step
+		want  []string
+	}{
+		"let through before": {[]step{{due, auto, nil}, {due.Add(2 * time.Minute), skip, nil}, {due.Add(4 * time.Minute), auto, nil}}, []string{limitDue}},
+		"no line yet":        {[]step{{due, skip, nil}, {due.Add(2 * time.Minute), skip, nil}, {due.Add(4 * time.Minute), auto, nil}}, []string{timeout, limitDue}},
+		"due since":          {[]step{{limitAt.Add(10 * time.Minute), auto, nil}, {due, skip, nil}, {due.Add(2 * time.Minute), auto, nil}}, []string{beforeReset, limitDue}},
+		"another reset time": {[]step{{due, auto, nil}, {due.Add(2 * time.Minute), skip, func(r *stopRig) {
+			r.says(limitLine(limitAt, limitResets.Add(time.Minute), "five_hour"))
+		}}}, []string{limitDue, timeout}},
+		// Neither cause has a reset time, so only the cause tells them apart.
+		"another cause": {[]step{{due, auto, func(r *stopRig) { r.says(errCleanReply) }}, {due.Add(2 * time.Minute), skip, func(r *stopRig) {
+			r.stop.StopNote.Kind = NoteStanding
+		}}}, []string{tooSoon, "stopped-on-purpose/cant-tell/answer-timeout"}},
+		"a run past its time": {[]step{{due, auto, nil}, {due.Add(2 * time.Minute), ModeAnswer{Fail: WhyAnswerTimeout}, nil}}, []string{limitDue, timeout}},
+	} {
+		for _, final := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, final say %v", name, final), func(t *testing.T) {
+				want := tc.want
+				if !final && name == "another cause" {
+					// Without final_say the table's own leave stands and
+					// nobody is asked.
+					want = []string{tooSoon, "stopped-on-purpose/leave/stopped-on-purpose"}
+				}
+				r := openRig(t)
+				for _, s := range tc.steps {
+					r.mode = func(asked bool, _ time.Time) ModeAnswer {
+						if asked != final {
+							return ModeAnswer{}
+						}
+						a := s.answer
+						a.Configured, a.FinalSay = true, final
+						return a
+					}
+					if s.change != nil {
+						s.change(r)
+					}
+					r.at(s.at)
+				}
+				r.want(want...)
+			})
+		}
+	}
+}
+
+// TestANeedAloneIsNoOwedAnswer reads a need the runner states with nothing
+// asked. Once the last turn was read as ended it counts as an answer owed;
+// while that turn can't be read it doesn't, since the runner states one for a
+// session its usage limit stopped too.
+func TestANeedAloneIsNoOwedAnswer(t *testing.T) {
+	idle := Reading{Class: ClassTurnEndedIdle, WaitingOnPerson: true}
+	needs := sources.JobRecord{Ask: sources.AskNone, Block: sources.JobBlockNeeds}
+	asked := sources.JobRecord{Ask: sources.AskAsked, Block: sources.JobBlockNeeds}
+	for name, tc := range map[string]struct {
+		record sources.JobRecord
+		turn   sources.TurnEnd
+		want   LiveWord
+	}{
+		"a need, the turn unread":  {needs, sources.TurnEndUnreadable, LiveCantTell},
+		"a need, the turn ended":   {needs, sources.TurnEndClean, LiveAsked},
+		"a question, turn unread":  {asked, sources.TurnEndUnreadable, LiveAsked},
+		"no need, the turn unread": {sources.JobRecord{Ask: sources.AskNone}, sources.TurnEndUnreadable, LiveAsked},
+	} {
+		if got := liveWord(stopReading{Reading: idle, Record: tc.record, TurnEnd: tc.turn}); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
 }
