@@ -16,8 +16,8 @@ decision: |
   generated workspace.toml with setup scripts off, registers the workspace and
   calls a new `Applier.CreateWith` with zero-value-safe options for keep-going,
   a progress sink and withheld agent trust. Retry runs the same pipeline
-  narrowed to one repository, under the instance lock, restoring a snapshot of
-  instance-level files on failure. Both print `niwa.create.progress/v1` lines
+  narrowed to one repository, under the instance lock, taking back only its
+  own instance-level writes on failure. Both print `niwa.create.progress/v1` lines
   under `--json`, then one final result or refusal, and exit 0, 1, 2 or 7 for
   incomplete. Failed clones get a reason word from git's kept error text, git
   runs with no prompts, and rollback removes only what the run recorded.
@@ -683,7 +683,7 @@ Key assumptions:
 - Reporting the instance-level writes inside `content` meets the PRD's third
   retry step, since that's where the pipeline makes them.
 
-#### Chosen: A repository filter on the apply pipeline, carried-forward state, and a snapshot for rollback
+#### Chosen: A repository filter on the apply pipeline, carried-forward state, and a log of its writes for rollback
 
 `Applier.RetryRepo(ctx, cfg, configDir, instanceRoot, repo string, opts
 CreateOptions) (CreateOutcome, error)` runs `runPipeline` the way `Apply` does,
@@ -707,24 +707,45 @@ through make's checks, and each path component below the instance root is
 checked with `Lstat`, so a symlinked group directory can't redirect the clone
 or a removal outside the instance.
 
-Before the content step the retry copies every file under the instance root
-that isn't inside a repository's directory into a snapshot under the
-instance's own `.niwa` directory, in a `0700` directory made with
-`os.MkdirTemp`, so `niwa destroy` removes a snapshot a crash left behind. The
-copy keeps symlinks as symlinks, never follows them, and keeps each file's
-mode. It copies only regular files, symlinks and directories (checked with
-`Lstat`), skips anything else such as a FIFO or socket, skips its own directory
-and the instance lock file, and records the list of paths it saw. If the files
-to copy pass 64 MiB, the retry stops before it clones, as a `failed` refusal
-that has changed nothing, rather than fill the disk. A failure after the clone removes the retried
-repository's directory, restores the snapshot, and removes exactly the paths
-the run's own steps report as written (the managed-file list the pipeline
-already builds) that weren't in the snapshot, checked with `Lstat` and never
-followed through a link. A file some other process added during the run is
-left alone, the same rule the make path's rollback keeps. The state file is
-left as it was. A failed clone removes the partial directory and saves state
-with the repository still `cloned: false` (R26). The snapshot is deleted on
-every exit path. A retry never removes an instance.
+Before anything changes, the retry reads every regular file, symlink and
+directory under the instance root that isn't inside a repository's directory
+into a snapshot in memory. It never follows a symlink. If the files hold more
+than 64 MiB, the retry stops before it clones, as a `failed` refusal that has
+changed nothing.
+
+The snapshot is only compared with, never written back, because it can't say
+who changed a file. What niwa wrote comes from a log instead: around each
+instance-level write or removal, the step looks at the paths it is about to
+touch, before and after, and logs each one that changed. When the run fails,
+the retried repository's directory is cleared and the log is undone, the newest
+entry first. A path goes back to what it was just before niwa's write, and only
+while it is still what niwa left, checked with `Lstat` and never through a
+link. A folder niwa made goes only when it is empty.
+
+Everything else stays as it is. That covers a file something else added,
+changed or deleted during the run, one niwa wrote first included, and a file a
+setup script wrote outside the repository directories, which niwa can't tell
+from anyone else's. What still differs from the snapshot after the undo is
+named on standard error, after the failure itself: paths only, the first twenty
+and a count of the rest. An instance-level write that a step doesn't log is
+left and named too, so a missed one costs a leftover file, not somebody's work.
+
+Some gaps remain. A change something else makes to one of a step's own paths
+while that step is writing counts as niwa's. That is short except for a
+marketplace fetched into the instance, whose own folder is watched across the
+download. A change that lands between the last look at a path and its undo is
+lost. And when a path niwa writes is a symlink, or is under one, that leads out
+of the instance or into a repository, what niwa wrote through it is neither
+undone nor named.
+
+Two failures take nothing back when no other step fails. When niwa's own plugin or the launch
+plugin list can't be delivered, the state is saved with the repository cloned,
+and the run then fails. When the state can't be saved, the clone and the files
+stay, unrecorded.
+
+After any other failure the state file is left as it was. A failed clone isn't
+one: it removes the partial directory and saves state with the repository still
+`cloned: false` (R26). A retry never removes an instance.
 
 The retry removes a repository directory only when it created that directory
 in this run. It records whether the directory existed before the clone, and
@@ -746,10 +767,10 @@ what a hand-placed checkout looks like.
 
 A filter keeps one code path for setting up a repository, so a retried
 repository ends up as a first-time success would have left it and the
-instance-level files come from the same full list. The snapshot makes "leaves
-the instance as it was" exact without each pipeline step learning to undo
-itself; outside the repository directories an instance holds only a handful of
-context and settings files.
+instance-level files come from the same full list. The steps don't each learn
+to undo themselves: they say which paths they are about to write, and one undo
+serves them all. For every other command the log is absent and nothing is
+looked at.
 
 #### Alternatives Considered
 
@@ -761,8 +782,10 @@ context and settings files.
 - **An `instance-files` step around the instance-level writes**: those writes
   come before and around the repository's content, so the step lines would nest.
   Rejected.
-- **Undoing each pipeline step on failure**: every step would need an undo where
-  one snapshot of a few files covers them all. Rejected.
+- **Undoing each pipeline step on failure**: every step would need an undo of its
+  own, where one log of the paths they write covers them all. Rejected.
+- **Writing the whole snapshot back**: it deletes a file something else added
+  during the run and reverts one something else edited. Rejected.
 
 ### Decision 6: How the make run claims its folder
 
@@ -1160,15 +1183,16 @@ Deliverables:
 
 ### Phase 4: `niwa workspace retry`
 
-Add `onlyRepos`, `RetryRepo`, the instance-root snapshot and the command.
+Add `onlyRepos`, `RetryRepo`, the instance-root snapshot, the write log and the
+command.
 
 Deliverables:
 - internal/workspace: `RetryRepo`, the `onlyRepos` branches, managed-file carry
-  forward, the snapshot and restore
+  forward, the snapshot, the write log and its undo
 - The retry command and tests covering success, a repeated failure,
   `not-tried`, a restored content failure, each refusal (a hand-placed checkout
-  left untouched), other repositories and their remotes untouched, and the
-  snapshot's handling of links and its removal
+  left untouched), other repositories and their remotes untouched, the
+  handling of links, and files changed from outside during the run
 - The hostile-repository test from Phase 2, run through a retry
 - A functional scenario for the retry; README row
 
@@ -1233,13 +1257,12 @@ workspace in any empty or missing folder the user can write.
 Rollback removes what the run recorded, by name, after checking the folder's
 identity and that each path is a strict child. A folder that existed before the
 run is never removed as a tree. The retry removes a repository directory only
-if it created it, and removes only files it wrote. The snapshot lives in a
-`0700` directory under the instance's `.niwa`, copies only regular files,
-symlinks and directories, excludes itself and the lock file, never follows
-links, stops the retry before it clones when the copy would pass 64 MiB, and is
-removed on every exit path. It holds a second copy of materialized settings
-and environment files while it exists; a crash leaves that copy until
-`niwa destroy` removes the instance.
+if it created it. Outside the repository directories it takes back only what
+its own steps logged and nothing else has changed since, and names the rest.
+The snapshot is held in memory, never on disk, takes only regular files,
+symlinks and directories, never follows links, and stops the retry before it
+clones when it would pass 64 MiB. The kept paths are named without their
+contents, which can hold settings and environment values.
 
 ### Data exposure
 

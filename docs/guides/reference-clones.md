@@ -72,9 +72,9 @@ you run apply again: when it includes a `.git`, the next apply takes it for a
 finished clone. A symlink further up the path changes nothing.
 
 Until a `niwa workspace retry` has finished, don't add files to the folder of the
-repository it's setting up. When the clone works but a later step fails, niwa puts
-the workspace back as it was, and that removes the new clone with everything in
-its folder, files you added included. A setup script has no time limit, so this
+repository it's setting up. When the clone works but a later step fails, niwa takes
+back what it wrote, and that removes the new clone with everything in its folder,
+files you added included. A setup script has no time limit, so this
 can take as long as the repository's own scripts do.
 
 ## When a lost mirror held the only copy of a commit
