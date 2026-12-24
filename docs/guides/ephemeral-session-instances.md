@@ -1780,10 +1780,13 @@ session's id. So right before anything in it is removed, niwa checks that:
   belong to, and no other session record of the workspace could name it;
 - no process works in it or holds a file in it open;
 - it passes the same check for links, owners and modes as before a `claude rm`;
-- the rule that judges every job directory lets it go.
+- the rule that judges every job directory lets it go;
+- on Linux, nothing is mounted in it. A folder mounted from elsewhere looks like
+  any other, but its files live outside the job directory. The message names the
+  mount point, which has to be unmounted first.
 
 Anything that can't be read keeps it. `niwa destroy --force` and `niwa cleanup
---discard-unpushed` waive the last of these and no other. The removal then works
+--discard-unpushed` waive the rule's judgment and nothing else. The removal then works
 from an open descriptor of the directory, follows no link and doesn't leave its
 filesystem. It gives a read-only directory below it the owner's write permission,
 which a Go module cache needs.

@@ -37,7 +37,10 @@ const removingGitName = "git.niwa-removing"
 //  3. judge;
 //  4. the tree read again and compared, so anything added, changed or removed
 //     while judge ran keeps the directory with nothing removed;
-//  5. the removal, which compares each entry once more right before it goes.
+//  5. on Linux, the list of mounts: a mount point in the directory keeps it
+//     with nothing removed, since the files there may live outside it, and so
+//     does a list that can't be read (noMountUnder);
+//  6. the removal, which compares each entry once more right before it goes.
 //     What it can't see is a write to a file in the moment between that
 //     comparison and the unlink, or through a descriptor opened earlier.
 //
@@ -92,6 +95,9 @@ func RemoveJobDir(ctx context.Context, jobsRoot, home, id string, judge func(dir
 	name := filepath.Base(vetted.path)
 	if !namesDir(parent, name, st) {
 		return false, changed(".")
+	}
+	if err := noMountUnder(vetted.path); err != nil {
+		return false, err
 	}
 	if err := w.unmark(fd, tree); err != nil {
 		return w.began, err
