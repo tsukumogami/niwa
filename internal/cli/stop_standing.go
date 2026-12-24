@@ -96,8 +96,9 @@ func readStopNote(v workerView) stopNoteRead {
 func (r stopNoteRead) missing() bool    { return errors.Is(r.err, fs.ErrNotExist) }
 func (r stopNoteRead) unreadable() bool { return r.err != nil && !r.missing() }
 
-// same reports whether both reads found no note, or the same one. A read that
-// failed is the same as nothing.
+// same reports whether both reads found no note, or the same one. A note that
+// couldn't be read isn't the same as any other read, another unreadable one
+// included.
 func (r stopNoteRead) same(o stopNoteRead) bool {
 	if r.err != nil || o.err != nil {
 		return r.missing() && o.missing()

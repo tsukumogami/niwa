@@ -4,12 +4,13 @@ import "time"
 
 // The observer decides, for every dispatched session a pass classes as
 // standing on a dialog, whether the dialog should be got moving, and records
-// the decision with its reason word on a decision line. Stopped and stalled
-// sessions have a table of their own (bringback.go), which shares the words
-// here. The decision is a
+// the decision with its reason word on a decision line. The decision is a
 // pure function of the session's facts, its kept state and the clock; it
 // changes nothing. Its last row is act only on a host that is armed and has
 // an acting function (DecideInput.CanAct), and would-act everywhere else.
+//
+// Stopped and stalled sessions have a table of their own (bringback.go),
+// which shares the words here.
 
 // Decision is what the observer decided for a session standing on a dialog.
 type Decision string

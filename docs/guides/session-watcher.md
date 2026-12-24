@@ -905,8 +905,9 @@ back on any host, armed or not, so the line never says `act`.
 
 The line is written when the decision, its reason or the reset time changes.
 Passes that find the same as before write nothing, across a restart of the
-observer too. A session that finished, or that the runner no longer lists,
-gets none.
+observer too. A new cause or settle word alone writes no line either, so the
+last line can name an older one. A session that finished, or that the runner no
+longer lists, gets none.
 
 The cause is the first of these that applies. Everything that could be
 somebody's own stop comes before anything that is brought back, so a usage

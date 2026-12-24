@@ -591,7 +591,12 @@ set is written as `other`. It holds no path, instance name, workspace name
 or log line. A replay test feeds fixtures through the production cause and
 decision functions at named clock times. Replayed stops never enter a host's
 record. The fixture carries the five error and restart fields in `sources`,
-the settle word and the queued count.
+the settle word and the queued count. It also carries three fields of the
+daemon job's record that `sources` doesn't hold: the earlier end that isn't
+ruled out, the time of the last settle and the time of the last claim. Without
+the claim time every replayed stop would be `stop-not-ruled-out`, and without
+the earlier end a stop that was left alone live could replay as one nobody
+made.
 
 *Alternative: hand-written fixtures.* Rejected: the point is the
 runner's real field shapes.
@@ -630,12 +635,16 @@ a kill would read as a retirement, so it also keeps the last such end since
 the last claim, a kill before the others. The decision line's settle word is
 that end's when there is one.
 
+The reader takes only the last part of a long log. When that part holds no
+start of the job, none of the three cases rules out a stop, because an earlier
+end may lie before it.
+
 Everything else gives `cause-unknown` with reason `stop-not-ruled-out`:
 `killed`, `done`, an unknown settle, a retirement not yet settled, no line in
-the part of the log read, and a log that can't be read. The decision line
-carries the settle word, so a person reading it sees that a kill is what
-niwa couldn't explain. The classes and session lines stay as they are; only
-the cause differs.
+the part of the log read, no start of the job in that part, and a log that
+can't be read. The decision line carries the settle word, so a person reading
+it sees that a kill is what niwa couldn't explain. The classes and session
+lines stay as they are; only the cause differs.
 
 Two things pass the row. The first is a session whose process is alive: a
 stall hasn't been stopped by anyone. The second is the observer's own stop.
@@ -904,7 +913,8 @@ the table again.
 - **`internal/observe/cause.go` (new).** `StopFacts`, `Cause`, and
   `causeOf(reading, stop, state) Cause`, where `reading` is the raw
   `Reading` with its `Sources` (class, reason, settle, listing state,
-  `errorKind`, `limitResets`, `limitType`, `errorAt`), `stop` is
+  `errorKind`, `limitResets`, `limitType`, `errorAt`), the daemon job's
+  record beside it and the pass's clock, `stop` is
   `StopFacts`, and `state` is the store entry (first seen, last live class,
   a bring-back's confirmed stop). Pure.
 - **`internal/observe/bringback.go` (new).** `decideBringBack(cause,
@@ -922,8 +932,8 @@ the table again.
 - **`internal/observe/sources/daemonlog.go`.** The end since the job's last
   claim that a later retirement or crash doesn't rule out (a kill, an unknown
   settle, or `done` with no retirement before it), and the time of the last
-  settle. Those and the claim
-  time, which the reader has already, go into `Sources`.
+  settle. Those and the claim time, which the reader has already, stay in the
+  daemon job's record, which `causeOf` reads next to `Sources`.
 - **`internal/observe/sources/jobstate.go`.** The job record reader
   gains the queued count, which `Sources` carries to `StopFacts.Queued`, and
   the pass reads the open question and block record for a session with no

@@ -512,11 +512,16 @@ everyone else gets them back at the next niwa command run on the host.
   already settled, changes nothing. The decision line's settle word names the
   end that isn't ruled out, `killed` when there was a kill.
 
+  The observer reads only the last part of a long log. When that part holds
+  no start of the job, nothing in it rules out a stop, because an earlier end
+  may lie before it.
+
   Every other stop is `cause-unknown` with `stop-not-ruled-out`: a job
   settled `killed`, one settled `done` with no retirement before it, one
   with a settle niwa doesn't know, one retired and not settled yet, one the
   log says nothing about, or nothing in the part of it the observer reads,
-  and one whose log can't be read. A usage-limit or failed-request line at the
+  one whose last start isn't in that part, whatever comes after it there, and
+  one whose log can't be read. A usage-limit or failed-request line at the
   end of the transcript changes none of this. It says why the session
   stalled, not who stopped it.
 
@@ -1052,13 +1057,14 @@ Stalled sessions:
       made with the runner's own stop looks like, and the line says why the
       session was left. It holds as well when the log's last word is crashed,
       retired or started, each with the listing showing `stopped`; when the
-      log shows a crash, a new start and then a kill; and when the log can't
-      be read. A job settled `killed`, settled with a word niwa doesn't know,
-      or settled `done` with no retirement before it, and then retired or
-      crashed, reads the same in every one of those orders, and the line's
-      settle word names the earlier end. A new start after such an end clears
-      it, and a `retire: settled` line after a crash leaves the crash ruling
-      out a stop.
+      log shows a crash, a new start and then a kill; when the part of the
+      log the observer reads holds a crash or a retirement but no start of the
+      job; and when the log can't be read. A job settled `killed`, settled
+      with a word niwa doesn't know, or settled `done` with no retirement
+      before it, and then retired or crashed, reads the same in every one of
+      those orders, and the line's settle word names the earlier end. A new
+      start after such an end clears it, and a `retire: settled` line after a
+      crash leaves the crash ruling out a stop.
 - [ ] Fake: a session stalled on a usage limit whose process then crashes,
       and one the runner then retires, each keep cause `usage-limit` and are
       not woken before 2 minutes past the reset time.

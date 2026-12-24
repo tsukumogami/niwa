@@ -17,8 +17,9 @@ import (
 // wake pass's record for it. Every read here leaves what it reads as it was,
 // and one that fails gives the fact's unreadable value.
 
-// observerStopFacts is observe.Config's StopFacts for the user whose home is
-// home.
+// observerStopFacts is observe.Config's StopFacts. The wake pass's record is
+// read under home; the transcript and the over mark's ledger are read under
+// the current user's home, which is the same one when the observer runs.
 func observerStopFacts(home string) func(observe.Marker, time.Time) observe.StopFacts {
 	return func(m observe.Marker, now time.Time) observe.StopFacts {
 		return observe.StopFacts{
