@@ -28,7 +28,7 @@ func (d Doubt) after(since time.Time) bool {
 
 // shape is what kind of content a user entry's message holds, read so a
 // prompt with no label can be told from a tool result. The text is never
-// kept.
+// kept. A longer word looked for here also raises longestShapeWord.
 type shape struct {
 	toolResult bool
 }
@@ -58,10 +58,10 @@ func (s *shape) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// longestLabel is the most bytes a JSON string can take and still be one of
-// the words shape is read by (message, content, type and tool_result): the
-// longest of them with every letter written as an escape.
-const longestLabel = len(`\u0000`) * len("tool_result")
+// longestShapeWord is the most bytes a JSON string can take and still be one
+// of the words a shape is found by (message, content, type and tool_result):
+// the longest of them with every letter written as an escape.
+const longestShapeWord = len(`\u0000`) * len("tool_result")
 
 // holdsToolResult reports whether the message on line is a tool result. line
 // is one the decoder took. Tool results are most of a transcript, so the
@@ -70,7 +70,7 @@ func holdsToolResult(p *projector, line []byte) bool {
 	var m struct {
 		Message shape `json:"message"`
 	}
-	return json.Unmarshal(p.emptied(bytes.TrimSpace(line), longestLabel), &m) == nil && m.Message.toolResult
+	return json.Unmarshal(p.emptied(bytes.TrimSpace(line), longestShapeWord), &m) == nil && m.Message.toolResult
 }
 
 // othersOrigins are the turnOrigin values, and othersKinds the origin.kind

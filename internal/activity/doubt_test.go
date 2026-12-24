@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// turnOf is what a scan makes of one line's turn: the line decoded through p,
-// then judged.
+// turnOf is what a scan makes of one line's turn, for project_test.go: the
+// line decoded through p, then judged. The rules refTurnOf repeats are judge's.
 func turnOf(p *projector, line []byte, tooLong bool) (Turn, int) {
 	return judge(decodeLine(p, line, tooLong))
 }
@@ -88,7 +88,15 @@ func messageLines() []string {
 		return b.String()
 	}
 	long := strings.Repeat(`a \"type\":\"tool_result\" \\ `, 50)
+	// Nested past what the projector follows, so the entry is decoded in full.
+	deep := strings.Repeat(`[`, maxProjectDepth) + `"` + long + `"` + strings.Repeat(`]`, maxProjectDepth)
 	return []string{
+		// Deep lines: a tool result, no doubt, and a prompt, a doubt.
+		user(`,"message":{"content":[{"type":"tool_result","content":` + deep + `}]}`),
+		user(`,"message":{"content":[{"type":"text","text":` + deep + `}]}`),
+		// Bytes that aren't UTF-8 in the text: a tool result, then a prompt.
+		user(`,"message":{"content":[{"type":"tool_result","content":"` + "\xff" + `"}]}`),
+		user(`,"message":{"content":[{"type":"text","text":"` + "\xff" + `"}]}`),
 		// Tool results with long text around the words that say so.
 		user(`,"message":{"content":[{"type":"text","text":"` + long + `"},{"type":"tool_result","content":"` + long + `"}]},"` + long + `":"` + long + `"`),
 		user(`,"` + escaped("message") + `":{"` + escaped("content") + `":[{"` + escaped("type") + `":"` + escaped("tool_result") + `"}]}`),
@@ -141,6 +149,33 @@ func TestDoubtsMatchDecoder(t *testing.T) {
 		check(l, l+"\n")
 	}
 	check("all lines", strings.Join(all, "\n")+"\n")
+}
+
+// An unlabelled tool result is no doubt up to the longest line the scan
+// decodes. One byte more and nobody can tell what the line is: a doubt, dated
+// by the next line with a time.
+func TestTooLongToolResultIsADoubt(t *testing.T) {
+	const (
+		head = `{"type":"user","timestamp":"2026-12-07T11:00:00Z","message":{"content":[{"type":"tool_result","content":"`
+		tail = `"}]}}`
+		next = `{"type":"assistant","timestamp":"2026-12-07T11:05:00Z"}`
+	)
+	for _, tc := range []struct {
+		size int
+		want []Doubt
+	}{
+		{MaxLine, nil},
+		{MaxLine + 1, []Doubt{{At: time.Date(2026, 12, 7, 11, 5, 0, 0, time.UTC)}}},
+	} {
+		long := head + strings.Repeat("x", tc.size-len(head)-len(tail)) + tail
+		res, err := Scan(writeTranscript(t, long+"\n"+next+"\n"), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.EqualFunc(res.Doubts, tc.want, func(a, b Doubt) bool { return a.At.Equal(b.At) }) {
+			t.Errorf("a tool result of %d bytes: doubts %v, want %v", tc.size, res.Doubts, tc.want)
+		}
+	}
 }
 
 // An unlabelled tool result after a stop is no doubt, however its message is

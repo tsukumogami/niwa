@@ -30,7 +30,8 @@ import (
 type projector struct {
 	line []byte
 	pos  int
-	// kept is an object of the members that could match a field.
+	// kept is the output, reused: project's object of the members that could
+	// match a field, or emptied's copy of the line.
 	kept []byte
 }
 
@@ -106,8 +107,10 @@ func (p *projector) project(line []byte) bool {
 }
 
 // emptied returns line, which must be valid JSON, with every string of more
-// than most bytes made "". It decodes as line does, except that those strings
-// are empty, and it is good only until p is used again.
+// than most bytes between its quotes made "", member names included. It
+// decodes as line does, except that those strings are empty, and it is good
+// only until p is used again. A string it can't step over, which valid JSON
+// has none of, gets the line back as it was: slower to decode, never wrong.
 func (p *projector) emptied(line []byte, most int) []byte {
 	p.line, p.pos, p.kept = line, 0, p.kept[:0]
 	for {
