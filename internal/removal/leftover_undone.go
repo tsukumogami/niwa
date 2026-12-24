@@ -19,21 +19,29 @@ import (
 // before it lets a line go.
 //
 // A commit counts as taken back, which keeps it, when a later one of the line
-// does either of these and none after that makes its change again:
+// does any of these and none after that makes its change again:
 //
 //   - its message has git's own words, "This reverts commit <id>", for it, or
 //     for the commit it replaced in an amend or a rebase. What else the later
 //     one does makes no difference.
+//   - all it does is give files back exactly the content they had earlier, and
+//     every file the earlier commit gave new content is one of them. Pushed
+//     work taken back along with it makes no difference (leftover_files.go).
 //   - every line it changes puts back a line an earlier commit changed, and
 //     each of those commits is put back whole. That is told by the file and the
 //     line alone, without what stands around it or how often it is there: a
 //     neighbour may have changed in between. When the lines fit more commits
 //     than were meant, all of them count.
 //
-// Taking back a merge takes back everything the merge brought. Taking back a
-// take-back brings its commits back. A merge that has no line of what one of
-// its sides changed took that side back, whatever else was put in it by hand. A
-// read that fails or doesn't parse keeps everything.
+// Taking back a merge takes back everything the merge brought. A merge that
+// shows nothing of what one of its sides changed took that side back, whatever
+// else was put in it by hand.
+//
+// A change counts as made again only when its files have exactly the content
+// it left them with, or when git's own words say that what took it back was
+// itself reverted. A line like it somewhere in the file is no proof: files
+// repeat their lines. So work that was taken back and then done again in
+// another way keeps, and so does everything when a read fails or doesn't parse.
 //
 // Nothing else counts, so one kind goes unseen: a commit that takes out part of
 // an earlier one, or takes work out while it does something else, and doesn't
@@ -44,9 +52,9 @@ import (
 
 // takeBack is what is read of one leftover to find what it took back.
 type takeBack struct {
-	// takes are the leftovers it takes back, and remakes those whose whole
-	// change it makes, both by its lines. Neither says which came first.
-	takes, remakes []string
+	// takes are the leftovers it takes back by its lines. That doesn't say
+	// which came first.
+	takes []string
 	// only is set when what it takes back is all it does.
 	only bool
 	// reverts are the leftovers its message says it reverts.
@@ -57,9 +65,8 @@ type takeBack struct {
 
 // lineSet is a change as a sorted set of hashes: of each line it adds and each
 // it removes, with the file and the direction. Two lines with one hash can
-// only make more commits look taken back, which keeps. telling are the ones of
-// does that aren't a line with no letter or digit, which any change can have.
-type lineSet struct{ does, undoes, telling []uint64 }
+// only make more commits look taken back, which keeps.
+type lineSet struct{ does, undoes []uint64 }
 
 // undone are the commits of line whose change the line's end doesn't have,
 // because a later one took it back and none made it again. One that only took
@@ -76,8 +83,8 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		in[id] = true
 	}
 	out, before := map[string]bool{}, map[string]bool{}
-	// took are the commits each one took back. Taking that one back in turn
-	// brings them back.
+	// took are the commits each one took back. Taking that one back in turn,
+	// by git's own words, brings them back.
 	took := map[string][]string{}
 	// dropped are the commits a merge never took in, so taking back what took
 	// back the merge doesn't bring them back.
@@ -96,20 +103,31 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		if !in[id] {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		tb := j.takeBacks[id]
 		earlier := func(ids []string) []string {
 			return slices.DeleteFunc(slices.Clone(ids), func(c string) bool { return !before[c] })
 		}
-		for _, c := range earlier(tb.remakes) {
-			delete(dropped, c)
-			set(c, false)
+		for c, gone := range out {
+			if (gone || dropped[c]) && j.madeAgain(id, c) {
+				delete(dropped, c)
+				out[c] = false
+			}
 		}
 		targets := earlier(tb.reverts)
-		if tb.only {
-			targets = uniq(append(targets, earlier(tb.takes)...))
-		}
 		for _, c := range targets {
 			set(c, true)
+		}
+		if tb.only {
+			// Lines alone don't show that this took back a take-back, so what
+			// that one took back stays so.
+			byLine := earlier(tb.takes)
+			for _, c := range byLine {
+				out[c] = true
+			}
+			targets = uniq(append(targets, byLine...))
 		}
 		for _, c := range earlier(tb.dropped) {
 			set(c, true)
@@ -119,8 +137,14 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		before[id] = true
 	}
 	for id := range out {
-		if tb := j.takeBacks[id]; tb.only && slices.ContainsFunc(tb.takes, func(c string) bool { return slices.Contains(took[id], c) }) {
+		tb := j.takeBacks[id]
+		if len(j.files.fresh[id]) == 0 && len(j.facts[id].parents) < 2 || tb.only && slices.ContainsFunc(tb.reverts, func(c string) bool { return slices.Contains(took[id], c) }) {
 			delete(out, id)
+		}
+	}
+	for _, id := range line {
+		if j.gone(id, line[0]) {
+			out[id] = true
 		}
 	}
 	return out, nil
@@ -130,6 +154,9 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 func (j *leftoverJudge) readTakeBacks(ctx context.Context) error {
 	if j.takeBacks != nil {
 		return nil
+	}
+	if err := j.readFiles(ctx); err != nil {
+		return err
 	}
 	sets, err := j.lineSets(ctx)
 	if err != nil {
@@ -175,7 +202,6 @@ func (j *leftoverJudge) readTakeBacks(ctx context.Context) error {
 			}
 			tb.takes = uniq(tb.takes)
 			tb.only = len(whole) > 0 && len(covered) == len(s.undoes)
-			tb.remakes = within(id, s.does)
 		} else if tb.dropped, err = j.sidesDropped(ctx, id); err != nil {
 			return err
 		}
@@ -185,8 +211,11 @@ func (j *leftoverJudge) readTakeBacks(ctx context.Context) error {
 	return nil
 }
 
-// sidesDropped are the leftovers of each side of merge m whose change m has
-// nothing of. A side that changed only what the other one did too isn't one.
+// sidesDropped are the leftovers of each side of merge m whose change m shows
+// nothing of. It shows some when a file has exactly what the side made of it,
+// or when one place in a file changed in m as it did on the side, with the
+// same lines around it. A side that changed only what the other one did too
+// isn't dropped.
 func (j *leftoverJudge) sidesDropped(ctx context.Context, m string) ([]string, error) {
 	var out []string
 	parents := j.facts[m].parents
@@ -208,42 +237,104 @@ func (j *leftoverJudge) sidesDropped(ctx context.Context, m string) ([]string, e
 			out = append(out, mine...)
 			continue
 		}
-		did, err := j.changed(ctx, bases[0], side)
+		did, err := j.places(ctx, bases[0], side)
 		if err != nil {
 			return nil, err
 		}
-		has, err := j.changed(ctx, other, m)
+		has, err := j.places(ctx, other, m)
 		if err != nil {
 			return nil, err
 		}
-		if len(did.does) == 0 || slices.ContainsFunc(did.telling, has.holds) {
+		took := false
+		for f, d := range did {
+			h, ok := has[f]
+			took = took || ok && (h.is == d.is || slices.ContainsFunc(d.at, func(p uint64) bool { return slices.Contains(h.at, p) }))
+		}
+		if len(did) == 0 || took {
 			continue
 		}
-		both, err := j.changed(ctx, bases[0], other)
+		both, err := j.places(ctx, bases[0], other)
 		if err != nil {
 			return nil, err
 		}
-		if !subset(did.does, both.does) {
-			out = append(out, mine...)
+		for f, d := range did {
+			if b, ok := both[f]; !ok || b.is != d.is {
+				out = append(out, mine...)
+				break
+			}
 		}
 	}
 	return out, nil
 }
 
-// changed reads the change from one commit to another as lines.
-func (j *leftoverJudge) changed(ctx context.Context, from, to string) (lineSet, error) {
-	var sets map[string]lineSet
-	err := j.stream(ctx, "", func(r io.Reader) (err error) {
-		sets, err = readLineSets(io.MultiReader(strings.NewReader("commit "+to+"\n"), r))
-		return err
-	}, append(append([]string{"diff-tree", "-r", "-p"}, diffFlags...), "-U0", from, to)...)
-	return sets[to], err
+// filePlaces is one file's change: its mode and content id after it, and a
+// hash of each place in it that changed, with the lines around it. A place
+// where only lines with no letter or digit changed isn't among them, since any
+// change can have one.
+type filePlaces struct {
+	is string
+	at []uint64
 }
 
-// holds reports whether h is one of the lines the change makes.
-func (s lineSet) holds(h uint64) bool {
-	_, ok := slices.BinarySearch(s.does, h)
-	return ok
+// places reads the change from one commit to another, by file.
+func (j *leftoverJudge) places(ctx context.Context, from, to string) (map[string]filePlaces, error) {
+	var out map[string]filePlaces
+	err := j.stream(ctx, "", func(r io.Reader) (err error) {
+		out, err = readPlaces(r)
+		return err
+	}, append(append([]string{"diff-tree", "-r", "-p"}, diffFlags...), "-U10", from, to)...)
+	return out, err
+}
+
+// readPlaces reads git's patch output.
+func readPlaces(r io.Reader) (map[string]filePlaces, error) {
+	out := map[string]filePlaces{}
+	file, cur := "", filePlaces{}
+	h, inHunk, telling := fnv.New64a(), false, false
+	place := func() {
+		if inHunk && telling {
+			cur.at = append(cur.at, h.Sum64())
+		}
+		h.Reset()
+		inHunk, telling = false, false
+	}
+	flush := func() {
+		place()
+		if file != "" {
+			out[file] = cur
+		}
+	}
+	br := bufio.NewReaderSize(r, 1<<16)
+	for {
+		s, err := br.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		// In a hunk every line starts with a sign, so none looks like these.
+		switch {
+		case s == "":
+		case strings.HasPrefix(s, "diff --git "):
+			flush()
+			file, cur = s, filePlaces{}
+		case strings.HasPrefix(s, "@@ "):
+			place()
+			inHunk = true
+		case inHunk:
+			_, _ = io.WriteString(h, s)
+			telling = telling || (s[0] == '+' || s[0] == '-') && strings.ContainsFunc(s[1:], func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+		case strings.HasPrefix(s, "index "):
+			f := strings.Fields(s)
+			_, is, _ := strings.Cut(f[1], "..")
+			cur.is += is + strings.Join(f[2:], "")
+		case strings.HasPrefix(s, "new mode "), strings.HasPrefix(s, "new file mode "), strings.HasPrefix(s, "deleted file mode "):
+			cur.is += s
+		}
+		if err == io.EOF {
+			break
+		}
+	}
+	flush()
+	return out, nil
 }
 
 // brought is c, and for a merge the leftovers it brought to its first parent.
@@ -358,7 +449,7 @@ func readLineSets(r io.Reader) (map[string]lineSet, error) {
 	var cur lineSet
 	flush := func() {
 		if id != "" {
-			for _, s := range []*[]uint64{&cur.does, &cur.undoes, &cur.telling} {
+			for _, s := range []*[]uint64{&cur.does, &cur.undoes} {
 				slices.Sort(*s)
 				*s = slices.Clip(slices.Compact(*s))
 			}
@@ -378,9 +469,6 @@ func readLineSets(r io.Reader) (map[string]lineSet, error) {
 		}
 		cur.does = append(cur.does, hash(sign, kind, text))
 		cur.undoes = append(cur.undoes, hash(other, kind, text))
-		if kind == "file" || kind == "binary" || strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-			cur.telling = append(cur.telling, hash(sign, kind, text))
-		}
 	}
 	br := bufio.NewReaderSize(r, 1<<16)
 	// left is how many lines of the hunk are still to come: what looks like a

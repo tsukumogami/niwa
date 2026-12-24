@@ -229,10 +229,8 @@ func (a *passActor) recheckJobDirs(unit removal.Unit, dirs unitJobDirs, chosen [
 		if c, ok := v.First(); ok {
 			return keepWhy{Reason: "changed during the pass: " + c.Evidence, Answer: verdictAnswer(v)}
 		}
-		for _, c := range v.LetGo {
-			if !slices.ContainsFunc(letGo, func(l release.LetGo) bool { return l.Commit == c.Commit }) {
-				return heldWhy("changed during the pass: " + j.label() + "a commit was left behind in it, which the removal record wouldn't list")
-			}
+		if len(letGoNotIn(v.LetGo, letGo)) > 0 {
+			return heldWhy("changed during the pass: " + j.label() + "a commit was left behind in it, which the removal record wouldn't list")
 		}
 	}
 	return keepWhy{}

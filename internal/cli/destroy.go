@@ -590,7 +590,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			restoreMarker()
 			return &releaseRefusal{
 				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
-				Detail: fmt.Sprintf("the removal record of the released and waived items couldn't be written, so the instance was kept with nothing removed: %v", err),
+				Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the instance was kept with nothing removed: %v", err),
 			}
 		}
 		record = name

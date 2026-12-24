@@ -46,8 +46,9 @@ import (
 // the work back (leftover_undone.go says what shows it), when the end result
 // is held, a commit changed while a rebase conflict was resolved or settled by
 // a rebase's own options, a stash that was dropped, a commit made with git
-// commit-tree that was only checked out or reset onto, and a commit whose only
-// log went with git worktree remove.
+// commit-tree that was only checked out, reset onto or merged by a fast-forward,
+// one made under a GIT_REFLOG_ACTION that reads as a move, and a commit whose
+// only log went with git worktree remove.
 //
 // A pass remembers what these rules said (leftover_memory.go). A change to
 // any of them, readMade's reading of the logs included, needs a new
@@ -126,8 +127,10 @@ type leftoverJudge struct {
 	// tree (readPast).
 	past      map[string]pastCommit
 	treeCount map[string]int
-	// takeBacks is what each leftover took back, read once (readTakeBacks).
+	// takeBacks is what each leftover took back, read once (readTakeBacks),
+	// and files what each file of theirs held, read once (readFiles).
 	takeBacks map[string]takeBack
+	files     *fileStates
 }
 
 type pastCommit struct {
@@ -149,7 +152,7 @@ type madeLogs struct {
 }
 
 // rebaseRun is one rebase a log of HEAD tells of, other than an aborted one:
-// the tip it started from, the commit it moved the work onto and the commits
+// the tip its branch had before, the commit it moved the work onto and the commits
 // made while it ran.
 type rebaseRun struct {
 	from, onto string
@@ -159,10 +162,12 @@ type rebaseRun struct {
 // rebaseRuns finds the rebases in one log of HEAD. finished maps a branch and
 // the tip a rebase gave it to the tip it had, by the branch's own log.
 //
-// Only a run that finished on a named branch counts. Without that line, which a
-// detached HEAD's rebase never writes, the log doesn't say what was rebased:
-// git rebase <onto> <branch> starts from whatever HEAD was on, and that may
-// hold work of its own.
+// Only a run that finished on a named branch counts, and only while that
+// branch's own log says which tip it had. A log of HEAD doesn't say what was
+// rebased: git rebase <onto> <branch> starts from whatever HEAD was on, which
+// may hold work of its own, and a branch can be renamed, or HEAD moved to
+// another, with no line that tells. So a detached HEAD's rebase doesn't count,
+// and neither does one of a branch that was deleted since.
 //
 // Only what the rebase itself committed counts as made by it. A plain commit
 // made while it was stopped can be new work with the author, time and subject
@@ -170,43 +175,26 @@ type rebaseRun struct {
 func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 	var runs []rebaseRun
 	var run *rebaseRun
-	on, startedOn := "", ""
 	for _, line := range lines {
 		action, rest := logAction(line.message)
 		switch {
 		case strings.HasSuffix(action, "(start)"):
-			// HEAD is detached until the rebase ends, and stays so when it is
-			// given up, which writes no line.
-			run, startedOn, on = &rebaseRun{from: line.old, onto: line.new}, on, ""
+			run = &rebaseRun{onto: line.new}
 		case strings.HasSuffix(action, "(abort)"):
 			run = nil
-			on, _ = strings.CutPrefix(rest, "returning to refs/heads/")
 		case strings.HasSuffix(action, "(reset)"):
 			// With --rebase-merges, a step back to a commit already there.
 		case strings.HasSuffix(action, "(finish)"):
 			branch, named := strings.CutPrefix(rest, "returning to refs/heads/")
 			if run != nil && named && len(run.made) > 0 {
-				was, ok := finished[branch+" "+line.new]
-				if ok {
+				if was, ok := finished[branch+" "+line.new]; ok {
 					run.from = was
-				}
-				// Started from another branch, its first tip isn't what was
-				// rebased.
-				if ok || startedOn == branch {
 					runs = append(runs, *run)
 				}
 			}
 			run = nil
-			if named {
-				on = branch
-			}
 		case onlyMoves(line):
 			run = nil
-			if action == "checkout" {
-				if i := strings.LastIndex(rest, " to "); i >= 0 {
-					on = rest[i+len(" to "):]
-				}
-			}
 		case run != nil && (byRebase(action) || strings.HasSuffix(action, "(amend)") && slices.Contains(run.made, line.old)):
 			run.made = append(run.made, line.new)
 		}

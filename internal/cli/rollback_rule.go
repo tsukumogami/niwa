@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,6 +106,18 @@ func recordLeftoversLetGo(workspaceRoot, instancePath string, letGo []release.Le
 		return "", fmt.Errorf(removalRecordUnwritten+": the removal record of the commits let go couldn't be written: %w", err)
 	}
 	return name, nil
+}
+
+// letGoNotIn returns the commits of letGo that listed doesn't hold for the
+// same repository.
+func letGoNotIn(letGo, listed []release.LetGo) []release.LetGo {
+	var out []release.LetGo
+	for _, c := range letGo {
+		if !slices.ContainsFunc(listed, func(l release.LetGo) bool { return l.Repo == c.Repo && l.Commit == c.Commit }) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // A removal record is taken back only while everything it lists is still

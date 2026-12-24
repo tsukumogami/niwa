@@ -231,7 +231,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 				restoreMarker()
 				return resetRefused(workspaceRoot, instanceDir, &releaseRefusal{
 					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
-					Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
+					Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the instance was kept with nothing removed: %v", err),
 				})
 			}
 		}

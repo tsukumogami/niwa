@@ -51,8 +51,8 @@ type LetGo struct {
 	Reason  string `json:"reason"`
 }
 
-// Removal is the record of one removal that let released or waived items go.
-// It outlives the instance it names.
+// Removal is the record of one removal that let released or waived items, or
+// leftover commits, go. It outlives the instance it names.
 type Removal struct {
 	Instance      string
 	Created       time.Time

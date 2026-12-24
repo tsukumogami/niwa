@@ -588,6 +588,9 @@ type discarder struct {
 	// letGo is the leftover commits the rule let go when it last allowed the
 	// removal of the review discardWhy is on.
 	letGo []release.LetGo
+	// recorded is the part of letGo already in a removal record, written
+	// before the review's session was removed.
+	recorded []release.LetGo
 	// leftJobDirs is the job directories discardWhy left alone for the review
 	// it is on (noteLeftJobDirs).
 	leftJobDirs []string
@@ -635,7 +638,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 // couldn't finish.
 func (d *discarder) discardWhy(row discardRow) keepWhy {
 	rec := row.rec
-	d.step, d.edited, d.leftJobDirs, d.letGo = clidoc.DiscardStepChecks, row.edited, nil, nil
+	d.step, d.edited, d.leftJobDirs, d.letGo, d.recorded = clidoc.DiscardStepChecks, row.edited, nil, nil, nil
 	// An earlier discard, or another command, may have removed the instance.
 	// Nothing in it is left to lock or judge then.
 	present := true
@@ -786,7 +789,8 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	record := ""
 	if present {
 		var err error
-		if record, err = recordLeftoversLetGo(d.root, rec.InstancePath, d.letGoIn(false)); err != nil {
+		// What was left behind since the session's removal recorded the rest.
+		if record, err = recordLeftoversLetGo(d.root, rec.InstancePath, letGoNotIn(d.letGo, d.recorded)); err != nil {
 			return failedWhy("its session is gone, but its instance was kept, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
 		}
 	}
@@ -972,18 +976,6 @@ func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, cou
 	return keepWhy{Reason: strings.Join(lines, "; "), Answer: verdictAnswer(verdict)}
 }
 
-// letGoIn is the part of d.letGo in the session's job directory, which claude
-// rm deletes, or the part in the instance, which the destroy does.
-func (d *discarder) letGoIn(jobDir bool) []release.LetGo {
-	var out []release.LetGo
-	for _, c := range d.letGo {
-		if strings.HasPrefix(c.Repo, "job:") == jobDir {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
 // removeSession stops the review's Claude Code session when it is running and
 // removes it from the agent view, never with the option that discards unpushed
 // work. A session that was running could have written work since the rule was
@@ -1035,23 +1027,28 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 			return why
 		}
 	}
-	record, err := recordLeftoversLetGo(d.root, rec.InstancePath, d.letGoIn(true))
+	// All of it, the instance's too: claude rm can delete a worktree there.
+	record, err := recordLeftoversLetGo(d.root, rec.InstancePath, d.letGo)
 	if err != nil {
 		d.noteLeftStopped(rec)
 		return failedWhy(removal.ScrubEvidence(err.Error(), 400))
 	}
+	d.recorded = d.letGo
 	out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
 	if err == nil {
 		return keepWhy{}
 	}
 	d.noteLeftStopped(rec)
-	var ve *removal.VetError
-	if !errors.As(err, &ve) {
-		// It ran, so part of the job directory may be gone: the record stays.
+	if !claudeRmNeverRan(err) {
+		// It may have run, so what the record lists may be gone: it stays.
 		return heldWhy("Claude Code's removal refused it: " + removal.ScrubEvidence(firstLine(out, err), 400))
 	}
-	// niwa's own check refused the job directory before Claude Code's removal ran.
 	takeBackRemovalRecord(d.out, d.root, record)
+	var ve *removal.VetError
+	if !errors.As(err, &ve) {
+		return heldWhy("niwa didn't start Claude Code's removal: " + removal.ScrubEvidence(err.Error(), 400))
+	}
+	// niwa's own check refused the job directory.
 	reason := "niwa's check before Claude Code's removal refused it: " + removal.ScrubEvidence(err.Error(), 400)
 	if p := removal.VetWritablePath(err); p != "" {
 		// The fix is named once for every review it applies to, after the

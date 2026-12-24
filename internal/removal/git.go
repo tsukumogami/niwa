@@ -41,7 +41,8 @@ const killWait = 2 * time.Second
 // report every untracked file whatever the repository asks, read from the
 // directories rather than from a cache the agent could have written, and the
 // two stat pins stop a repository from making git trust its index's cached
-// stat data more than it does by default.
+// stat data more than it does by default. The log and diff settings decide
+// which changes the leftover rules see, so they are git's own defaults.
 var gitOverrides = []string{
 	"core.fsmonitor=false",
 	"core.hooksPath=/dev/null",
@@ -52,6 +53,10 @@ var gitOverrides = []string{
 	"core.useReplaceRefs=false",
 	"core.commitGraph=false",
 	"log.showSignature=false",
+	"log.showRoot=true",
+	"log.diffMerges=separate",
+	"diff.context=3",
+	"diff.interHunkContext=0",
 	"status.showUntrackedFiles=all",
 	"core.untrackedCache=false",
 	"http.proxy=",

@@ -30,7 +30,7 @@ import (
 // leftoverMemorySchema names the file's form and the rules' version. A
 // change to a rule changes it, so no judgment outlives the rule it was made
 // by.
-const leftoverMemorySchema = "niwa.leftovers/v1"
+const leftoverMemorySchema = "niwa.leftovers/v2"
 
 // maxLeftoverMemoryBytes bounds the file.
 const maxLeftoverMemoryBytes = 8 << 20
