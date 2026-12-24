@@ -14,6 +14,42 @@ const (
 	procStartLayout       = "Mon Jan 2 15:04:05 2006"
 )
 
+// StartMatch is what CompareProcStart says of a record's procStart.
+type StartMatch int
+
+const (
+	// StartUnknown: the two can't be compared. The text is missing or in a
+	// form niwa doesn't compare on this system, or the machine's boot time
+	// couldn't be read.
+	StartUnknown StartMatch = iota
+	// StartSame: the text names the process's start.
+	StartSame
+	// StartOther: the text names another start.
+	StartOther
+)
+
+// CompareProcStart compares a session record's procStart text with start, the
+// ProcInfo Start of the process that has the record's number now, by
+// procStartMatches' rules.
+func CompareProcStart(text string, start uint64) StartMatch {
+	switch {
+	case procStartMatches(text, start):
+		return StartSame
+	case !procStartKnown(text):
+		return StartUnknown
+	}
+	if _, err := strconv.ParseUint(strings.TrimSpace(text), 10, 64); err != nil {
+		if _, ok := procStartWall(start); !ok {
+			return StartUnknown
+		}
+	}
+	return StartOther
+}
+
+// ProcStartWall is the wall time a process started at, in UTC, from its
+// ProcInfo Start; false when it can't be worked out.
+func ProcStartWall(start uint64) (time.Time, bool) { return procStartWall(start) }
+
 // procStartMatches reports whether a session record's procStart text names
 // the start of the process whose ProcInfo Start is start: the start's wall
 // time, to the second, or, where the platform's start value is one Claude

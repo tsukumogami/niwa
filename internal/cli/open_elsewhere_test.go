@@ -447,13 +447,13 @@ func newIdleWakePass(t *testing.T, rf *retaskFixture) *idleWakePass {
 	if _, err := wake.TurnOn(rf.home, by, nil, time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	oldPerson, oldOver, oldPurpose, oldAttached := wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose, wakeAttachedFunc
+	oldPerson, oldOver, oldStanding, oldAttached := wakePersonTurn, wakeUnitOver, wakeStanding, wakeAttachedFunc
 	t.Cleanup(func() {
-		wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose, wakeAttachedFunc = oldPerson, oldOver, oldPurpose, oldAttached
+		wakePersonTurn, wakeUnitOver, wakeStanding, wakeAttachedFunc = oldPerson, oldOver, oldStanding, oldAttached
 	})
 	wakePersonTurn = func(workerSnapshot, time.Time) activity.Activity { return activity.Activity{State: activity.StateNone} }
 	wakeUnitOver = func(workerSnapshot, time.Time) bool { return false }
-	wakeStoppedOnPurpose = func(workerSnapshot) (bool, error) { return false, nil }
+	wakeStanding = func(workerSnapshot, time.Time) standingStop { return standingStop{} }
 	wakeAttachedFunc = func(workerView, workerSnapshot) attachRead { return attachRead{} }
 	return &idleWakePass{rf: rf, v: observeView(t, rf)}
 }

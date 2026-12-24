@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 // SessionEnvVar is the environment variable Claude Code sets to its session's
@@ -124,6 +125,33 @@ func judgeOwnership(ident processIdentity, ids []string, uid uint32) (Ownership,
 		}
 	}
 	return NotOwned, "its environment names another Claude Code session"
+}
+
+// processState is what one look at the kernel's process table says of a pid:
+// when the process holding it started (zero when the table gives no start
+// time) and whether that process is exiting or a zombie.
+type processState struct {
+	start  time.Time
+	ending bool
+}
+
+// endedSince reports whether the process that held pid and started at first is
+// gone, from a fresh look at the process table. It is for a read of the process
+// that failed: the failure alone never says the process ended, since a live
+// one's read can fail too. It is gone when the table no longer lists the pid,
+// when the process holding it is exiting or a zombie, or when that process
+// started at another time, so the pid was reused. A look that fails, or a
+// running process with no start time to compare, says nothing, and the caller
+// keeps its error.
+func endedSince(pid int, first time.Time, look func(pid int) (processState, error)) bool {
+	now, err := look(pid)
+	if err != nil {
+		return errors.Is(err, ErrNoProcess)
+	}
+	if now.ending {
+		return true
+	}
+	return !first.IsZero() && !now.start.IsZero() && !now.start.Equal(first)
 }
 
 // parseProcArgs2 reads the environment out of a KERN_PROCARGS2 buffer: a

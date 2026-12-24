@@ -63,15 +63,15 @@ func newReviewWakeFixture(t *testing.T, sandbox bool, mod func(*watchContinueFix
 	f.sources(t, "widget")
 
 	oldNow := wakeNow
-	oldPerson, oldOver, oldPurpose := wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose
+	oldPerson, oldOver, oldStanding := wakePersonTurn, wakeUnitOver, wakeStanding
 	t.Cleanup(func() {
 		wakeNow = oldNow
-		wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose = oldPerson, oldOver, oldPurpose
+		wakePersonTurn, wakeUnitOver, wakeStanding = oldPerson, oldOver, oldStanding
 	})
 	wakeNow = func() time.Time { return f.clock }
 	wakePersonTurn = func(workerSnapshot, time.Time) activity.Activity { return activity.Activity{State: activity.StateNone} }
 	wakeUnitOver = func(workerSnapshot, time.Time) bool { return false }
-	wakeStoppedOnPurpose = func(workerSnapshot) (bool, error) { return false, nil }
+	wakeStanding = func(workerSnapshot, time.Time) standingStop { return standingStop{} }
 	return f
 }
 

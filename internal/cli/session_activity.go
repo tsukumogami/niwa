@@ -59,11 +59,13 @@ func lastPersonTurn(c sessionCandidate, now time.Time) (person, unattributed act
 // or answered a permission prompt there, at now, with the latest
 // unattributed turn the same read found beside it and the scan it judged,
 // which is empty when there was no transcript to read. The callers of
-// lastPersonTurn and the wake pass's quiet period and wake limit all go
-// through it, so none of them can disagree with another on what counts as a
-// person typing. The wake pass also takes a beyond-read answer as none when
-// activity.QuietBeyondRead settles it. A turn the session-state ledger claims,
-// a wake or a retask among them, is never a person's.
+// lastPersonTurn, the wake pass's quiet period and wake limit, and the
+// observer's facts all go through it, so none of them can disagree with
+// another on what counts as a person typing. The wake pass, and the observer
+// when it decides about a stopped or stalled session, also take a beyond-read
+// answer as none when activity.QuietBeyondRead settles it. A turn the
+// session-state ledger claims, a wake or a retask among them, is never a
+// person's.
 //
 // An agent other than Claude reads unknown with agent-unsupported; a
 // transcript that isn't there or can't be read, unknown with no-transcript;
@@ -113,7 +115,7 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 	if c.InstancePath == "" {
 		return activity.Result{}, false
 	}
-	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""), activity.MaxRead)
+	res, err := c.transcripts.scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""))
 	if err != nil {
 		return activity.Result{}, false
 	}
@@ -170,7 +172,11 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 func activityLedger(st workspace.SessionState) []activity.Entry {
 	entries := make([]activity.Entry, 0, len(st.Ledger)+1)
 	for _, e := range st.Ledger {
-		entries = append(entries, activity.Entry{At: e.At, OutsideResume: e.Kind == workspace.LedgerKindOutsideResume})
+		entries = append(entries, activity.Entry{
+			At:            e.At,
+			OutsideResume: e.Kind == workspace.LedgerKindOutsideResume,
+			Deliberate:    e.Kind == workspace.LedgerKindRetask || e.Kind == workspace.LedgerKindResume,
+		})
 	}
 	if w := st.HookEvictedThrough; w != nil {
 		entries = append(entries, activity.Entry{At: *w, EvictedThrough: true})

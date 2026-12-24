@@ -35,8 +35,9 @@ var (
 	verdictRequestLimit = 300
 	// sweepRequestLimit is how many requests one sweep of the session
 	// worktrees sends. It is lower than a verdict-only run's because the sweep
-	// runs unasked, in front of a dispatch among others: 60 proves about ten
-	// merged branches, at up to six requests each.
+	// runs unasked, in front of a dispatch among others: 60 proves about
+	// twelve merged branches, at up to five requests each when a branch's
+	// pull requests fit on one page.
 	sweepRequestLimit = 60
 )
 
