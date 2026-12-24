@@ -242,7 +242,9 @@ from real work.
 **Its cleanup deletes a held session's launch record** when the record is over an hour old
 and the session has no conversation yet. With one, the record stays. So in a workspace
 the release also works in, start a session within the hour. **Its removal pass leaves the
-held folder alone.**
+held folder alone.** But it may still remove an unchanged worktree that niwa's worktree
+hook made in a held instance, and a session whose worktree is gone can't be resumed. So
+never run the installed `niwa reap` in the trial's workspace.
 
 **Cleaning up afterwards,** for each session, in this order. `<session>` and
 `<dispatch>` are its two ids.

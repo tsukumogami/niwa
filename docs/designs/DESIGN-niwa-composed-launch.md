@@ -639,7 +639,7 @@ without them are removed as today.
 | The program dies | Left behind | Taken by |
 |------------------|-------------|----------|
 | during prepare | an instance with a pending marker, perhaps partial | the ordinary pass, after the wait. If a setup script had left a file of its own there, a person |
-| after prepare | a prepared instance | the same |
+| after prepare | a prepared instance | the ordinary pass, after the wait |
 | registering, after write 1 | the same, and an unfinished holder record | the next pass after the wait clears the record and takes the folder |
 | registering, after writes 2 to 6 | the same, held, with some records | the same. Clearing removes the records, then the hold, then the holder record |
 | after write 7 | a registered session | nothing. `ComposeResume` with `NotStarted` returns its launch |
@@ -766,7 +766,6 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`permission-mode-unsupported`** | x | | | | the launch would use `auto` or `dontAsk`. `*PermissionModeError` has the modes the request may name |
 | **`permission-mode-too-loose`** | x | | | | the request names a looser mode than the machine and workspace settle on |
 | **`authority-unsupported`** | x | | | | the request asks for a level or grants |
-| **`program-not-admitted`** | | | | | reserved: no call returns it yet |
 | **`open-elsewhere`**, **`open-elsewhere-unknown`** | | | | | reserved for `ComposeResume`: no call returns them yet |
 | **`request-invalid`** | x | | | x | another field, named in the message |
 | `session-id-invalid` | | x | | x | not a lowercase UUID |
@@ -871,8 +870,8 @@ after the start.
   the sixth call, which is where `niwa dispatch` writes them today.
 - *Crashes.* A program that dies between the start and the sixth call leaves a
   session niwa doesn't know in a held folder. The hold mustn't expire there,
-  because the session may be running, so a person has to end it. That's a second
-  exception to R39.
+  because the session may be running, so a person has to end it. That's one
+  more exception to R39, beside those it names.
 - *Work.* The registration step is written again in part, and its crash tests in
   full. It's about one more step of the plan. Provisioning, the launch and the
   resume stand.
@@ -932,7 +931,11 @@ worktree need it there, and `launchreg` and `provision` import `internal/workspa
 - `(*StepError).Output()` can hold the person's secrets and is untrusted text. Show it
   to the person with control sequences removed. Don't log, store or send it.
 - `PrepareOptions`, `ResumeOptions` and `Launch` hold the person's variables and must
-  not be logged or stored.
+  not be logged or stored. Every type that holds them leaves them out when it's
+  printed, encoded as JSON or logged with `log/slog`, and step 1 tests each form on
+  each type.
+- A program that passes a launch on must pass `Env` too. With none, Go starts the
+  process with the program's own variables, credentials included.
 - `niwa resume`, `niwa retask`, `niwa wake run`, an armed session watcher and an
   authority change could each start a second copy of a held session, until they check for
   a holder. `ComposeResume` doesn't yet notice a session that's open elsewhere either, so

@@ -11,8 +11,9 @@ import (
 // without them. Every method has a value receiver, so a value passed on its own
 // is covered as a pointer is.
 //
-// One form can't be: fmt prints a struct's fields itself for %p, a verb go vet
-// refuses there, and gives no method a say.
+// Two forms can't be: fmt prints a struct's fields itself for %p, and for %w
+// with a value that isn't an error, and gives no method a say. go vet refuses
+// both.
 
 const notShown = "(not shown)"
 
