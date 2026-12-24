@@ -430,12 +430,12 @@ func showHeldNow(ans dispatchAnswer) string {
 	if err != nil {
 		return "unknown (the workspace config can't be read)"
 	}
-	return authority.GrantListText(grantResolver{root: found.WorkspaceRoot, policy: p}.grant(ans.Record))
+	return authority.GrantListText(authcheck.GrantResolver{Root: found.WorkspaceRoot, Policy: p}.Grant(ans.Record))
 }
 
 // showPassable is the live passable set of the shown dispatch: what it may
 // pass on to the sessions it dispatches without holding it, as niwa authority
-// check reads it (grantResolver.passable, from the workspace-root copy, never
+// check reads it (authcheck.GrantResolver.Passable, from the workspace-root copy, never
 // the record's stored pass_on member). It is empty when the instance's
 // workspace or its config can't be read, so nothing reads as passable that
 // check wouldn't confirm.
@@ -451,7 +451,7 @@ func showPassable(ans dispatchAnswer) []authority.Authority {
 	if err != nil {
 		return nil
 	}
-	return grantResolver{root: found.WorkspaceRoot, policy: p}.passable(ans.Record.DispatchID, map[string]bool{})
+	return authcheck.GrantResolver{Root: found.WorkspaceRoot, Policy: p}.Passable(ans.Record.DispatchID, map[string]bool{})
 }
 
 // showLaunchPermission reads the permission mode the shown dispatch's worker

@@ -241,7 +241,7 @@ func wakeNote(mode string) string {
 // to, and the calling session's own. No cap is no dispatcher, and so is an
 // agent session that shows no sign of one (placeUnkeyedCaller). Every other
 // caller niwa can't verify has an unknown mode.
-func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.DispatcherCap, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
+func dispatcherModes(grants authcheck.GrantResolver, caller callerSession, cap *authority.DispatcherCap, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
 	if cap == nil {
 		return nil
 	}
@@ -252,12 +252,12 @@ func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.
 	case anchored.DispatchID == "":
 		c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: "niwa can't tell which dispatch made the instance this runs in"})
 	default:
-		c.dispatchers = append(c.dispatchers, launchedMode(grants.root, anchored.DispatchID))
+		c.dispatchers = append(c.dispatchers, launchedMode(grants.Root, anchored.DispatchID))
 	}
 	switch {
 	case cap.Stripped == "":
 		if anchored == nil || cap.DispatchID != anchored.DispatchID {
-			c.dispatchers = append(c.dispatchers, launchedMode(grants.root, cap.DispatchID))
+			c.dispatchers = append(c.dispatchers, launchedMode(grants.Root, cap.DispatchID))
 		}
 	case caller.Unattended:
 		c.dispatchers = append(c.dispatchers, dispatcherMode{
@@ -265,7 +265,7 @@ func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.
 			wayOut:  dispatchUnattendedRoute,
 		})
 	default:
-		origin := placeUnkeyedCaller(grants.root, caller)
+		origin := placeUnkeyedCaller(grants.Root, caller)
 		c.unplaced = origin.unplaced
 		if origin.unknown != "" {
 			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: origin.unknown})

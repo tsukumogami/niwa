@@ -314,7 +314,7 @@ func rootSessionFact(instance string) (id string, bound, ok bool) {
 }
 
 // addPassOn records a bound answer's live passable set (CheckDoc.SetPassOn):
-// what grantResolver.passable reads for its dispatch from the workspace-root
+// what authcheck.GrantResolver.Passable reads for its dispatch from the workspace-root
 // copy, bounded by the ceiling and the dispatchers, under the policy the
 // grant was resolved with. The record's stored pass_on member is never the
 // answer, so a right written into the instance copy alone reads as none.
@@ -329,7 +329,7 @@ func addPassOn(doc *authority.CheckDoc, root string, r cliBindReader) {
 		doc.SetPassOn(nil)
 		return
 	}
-	doc.SetPassOn(grantResolver{root: root, policy: policy}.passable(doc.DispatchID, map[string]bool{}))
+	doc.SetPassOn(authcheck.GrantResolver{Root: root, Policy: policy}.Passable(doc.DispatchID, map[string]bool{}))
 }
 
 // checkGatePolicy loads the workspace's gate policy the way the gate does
@@ -529,7 +529,7 @@ func (r cliBindReader) Grant(root string, rec authority.Record) ([]authority.Gra
 	if err != nil {
 		return nil, unwrapExit(err)
 	}
-	return grantResolver{root: root, policy: policy}.grant(rec), nil
+	return authcheck.GrantResolver{Root: root, Policy: policy}.Grant(rec), nil
 }
 
 func (cliBindReader) LaunchPermission(root, dispatchID string) authority.LaunchPermission {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -22,7 +23,7 @@ func callerCapFor(t *testing.T, root, dir string, caller callerSession) *authori
 		t.Fatal(err)
 	}
 	all := authority.Authorities()
-	grants := grantResolver{root: root, policy: authority.Policy{BaseCeiling: &all}}
+	grants := authcheck.GrantResolver{Root: root, Policy: authority.Policy{BaseCeiling: &all}}
 	return callerCap(grants, caller, parent, cwdInstance, cwdInInstance)
 }
 

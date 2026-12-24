@@ -500,11 +500,11 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// exists. With no --level it takes the dispatcher's when that is narrower.
 	caller = caller.atRoot(workspaceRoot).attended(warn, "dispatch", workspaceRoot, dispatchUnattendedRoute)
 	auth.callerAgent = caller.RootAgent && !caller.Unattended
-	auth.cap = callerCap(grantResolver{root: workspaceRoot, policy: policy}, caller, parent, cwdInstance, cwdInInstance)
+	auth.cap = callerCap(authcheck.GrantResolver{Root: workspaceRoot, Policy: policy}, caller, parent, cwdInstance, cwdInInstance)
 	if auth.resolved, err = authority.CapByDispatcher(resolved, req, auth.cap); err != nil {
 		return nil, authorityRefusal{err}
 	}
-	auth.modes = dispatcherModes(grantResolver{root: workspaceRoot, policy: policy}, caller, auth.cap, parent, cwdInstance, cwdInInstance)
+	auth.modes = dispatcherModes(authcheck.GrantResolver{Root: workspaceRoot, Policy: policy}, caller, auth.cap, parent, cwdInstance, cwdInInstance)
 	// With no dispatcher to cap it, the root share does: a dispatch with no
 	// parent session starts from it, as a watch-started session does.
 	if auth.cap == nil {
@@ -718,7 +718,7 @@ func dispatchParent(cwd, workspaceRoot string) (*authority.Record, string, works
 // A dispatch from outside every instance that names an instance with
 // --parent-from takes both: the named instance's cap and the calling
 // session's, so the anchor can narrow what the child gets but never widen it.
-func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance)
 	if cwdInInstance {
 		return anchored
@@ -749,14 +749,14 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 // capped by the narrower of the instance's record and its own dispatch, and
 // an agent session nothing identifies, in an instance no dispatch made,
 // holds none, as it would at the workspace root.
-func callerCap(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+func callerCap(grants authcheck.GrantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if !cwdInInstance || caller.Stripped() {
 		return callerCapAt(grants, caller, parent, cwdInstance, cwdInInstance)
 	}
 	anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance)
 	placed := caller
 	if !placed.rooted {
-		placed = placed.atRoot(grants.root)
+		placed = placed.atRoot(grants.Root)
 	}
 	if !placed.RootAgent {
 		return anchored
@@ -824,11 +824,11 @@ var dispatchAccountHome = callerplace.AccountHome
 // roles that config's entries give the root. noProcStart is set when the
 // config gives entries and the session record has no procStart, so the
 // caller can't be named.
-func boundRootCallerRoles(grants grantResolver, caller callerSession, inst workspace.FoundInstance) (roles []string, noProcStart bool) {
+func boundRootCallerRoles(grants authcheck.GrantResolver, caller callerSession, inst workspace.FoundInstance) (roles []string, noProcStart bool) {
 	if os.Getenv(config.DispatchModeEnv) != "" {
 		return nil, false
 	}
-	entries := accountInstanceRoles(grants.policy)
+	entries := accountInstanceRoles(grants.Policy)
 	if len(entries) == 0 {
 		return nil, false
 	}
@@ -889,7 +889,7 @@ func accountInstanceRoles(policy authority.Policy) []authority.InstanceRoleEntry
 
 // callerCapAt is callerCap outside every instance, and for a stripped caller
 // anywhere.
-func callerCapAt(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+func callerCapAt(grants authcheck.GrantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	// holdsNone is the cap of a caller that can't be identified: no named
 	// authority and no tool server. It carries an anchored instance's
 	// withheld-dispatch note, so that refusal still wins.
@@ -901,7 +901,7 @@ func callerCapAt(grants grantResolver, caller callerSession, parent *authority.R
 		return none
 	}
 	if !cwdInInstance && !caller.rooted {
-		caller = caller.atRoot(grants.root)
+		caller = caller.atRoot(grants.Root)
 	}
 	if !cwdInInstance && caller.RootAgent {
 		if caller.KeySession == "" {
@@ -1083,9 +1083,9 @@ func (c callerSession) resumedAs(id string) bool {
 // instanceCap is the cap of the instance the dispatch runs from or names:
 // its record's grant, nothing for a dispatched instance whose record is gone,
 // and nil for an instance nothing dispatched or no instance at all.
-func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+func instanceCap(grants authcheck.GrantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if parent != nil {
-		cap := grants.recordShare(*parent)
+		cap := grants.RecordShare(*parent)
 		cap.RecordDispatch(*parent)
 		cap.WithheldByInstance = cap.WithheldBy != ""
 		cap.RecordMCPServers(*parent)
@@ -1105,7 +1105,7 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	if instance == "" {
 		return nil
 	}
-	m, ok, err := dispatchMappingNaming(grants.root, instance)
+	m, ok, err := dispatchMappingNaming(grants.Root, instance)
 	if err != nil {
 		return &authority.DispatcherCap{Stripped: fmt.Sprintf("niwa can't list the workspace's session mappings (%v), so it can't tell whether a dispatch made this instance", err)}
 	}
@@ -1115,34 +1115,15 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	return nil
 }
 
-// recordShare is the share of the dispatch rec records, for its child: what
-// it holds now and the part it holds only through pass-on sources, what it
-// may pass on without holding (from its workspace-root copy, see
-// grantResolver.passable), and its level.
-func (r grantResolver) recordShare(rec authority.Record) *authority.DispatcherCap {
-	grant := r.grant(rec)
-	cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grant), Derived: authority.DerivedAuthorities(grant), Level: authority.CapLevel(rec.Level)}
-	inHeld := map[authority.Authority]bool{}
-	for _, a := range cap.Held {
-		inHeld[a] = true
-	}
-	for _, a := range r.passable(rec.DispatchID, map[string]bool{}) {
-		if !inHeld[a] {
-			cap.PassOn = append(cap.PassOn, a)
-		}
-	}
-	return cap
-}
-
 // sessionCap is the cap of the dispatch the session id variable's
 // dispatch-written mapping names: that dispatch's record's grant, nothing
 // when the record is missing, unusable or names another dispatch, and nil
 // when the variable names no such mapping.
-func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCap {
+func sessionCap(grants authcheck.GrantResolver, sessionVar string) *authority.DispatcherCap {
 	if !workspace.ValidSessionID(sessionVar) {
 		return nil
 	}
-	m, err := workspace.ReadSessionMapping(grants.root, sessionVar)
+	m, err := workspace.ReadSessionMapping(grants.Root, sessionVar)
 	if err != nil || m.Origin != workspace.MappingOriginDispatch {
 		return nil
 	}
@@ -1150,7 +1131,7 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 		if found, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
 			rec, present, err := workspace.ReadAuthorityRecord(found.Instance)
 			if err == nil && present && rec.DispatchID == m.DispatchID {
-				cap := grants.recordShare(rec)
+				cap := grants.RecordShare(rec)
 				cap.RecordDispatch(rec)
 				cap.RecordMCPServers(rec)
 				cap.RecordRoles(rec)
