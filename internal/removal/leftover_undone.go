@@ -107,6 +107,18 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 			return
 		}
 		out[id] = gone
+		if _, ok := remade[id]; !ok {
+			// Worked out only for one that was taken back: few are.
+			remade[id] = nil
+			for _, c := range slices.Backward(j.left) {
+				if c == id {
+					break
+				}
+				if in[c] && j.madeAgain(id, c) {
+					remade[id] = append(remade[id], c)
+				}
+			}
+		}
 		for _, t := range took[id] {
 			hold(t, id, !gone)
 			set(t, len(by[t]) > 0)
@@ -142,7 +154,6 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		for _, c := range again {
 			by[c], out[c] = nil, false
 		}
-		remade[id] = again
 		targets := earlier(tb.reverts)
 		for _, c := range targets {
 			hold(c, id, true)

@@ -101,16 +101,25 @@ func (j *leftoverJudge) gone(c, tip string) bool {
 
 // madeAgain reports whether commit id gave back every file of c as c left it.
 func (j *leftoverJudge) madeAgain(id, c string) bool {
-	did := j.files.at[c]
-	touched := false
+	did, touched := j.files.at[c], false
+	// What id itself changed is looked up at once, so it goes first.
+	for f, now := range j.files.at[id] {
+		if s := did[f]; s != nil {
+			if now.blob != s.blob {
+				return false
+			}
+			touched = true
+		}
+	}
+	if !touched {
+		return false
+	}
 	for f, s := range did {
-		now := j.state(id, f)
-		if now == nil || now.blob != s.blob {
+		if now := j.state(id, f); now == nil || now.blob != s.blob {
 			return false
 		}
-		touched = touched || j.files.at[id][f] != nil
 	}
-	return touched
+	return true
 }
 
 // readFiles reads files, once.
