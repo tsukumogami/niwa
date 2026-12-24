@@ -289,10 +289,11 @@ func TestWaitSetRecordsNoTurnForAnotherCaller(t *testing.T) {
 	}
 }
 
-// waitTries is how many refused tries at a lock a test waits to see before it
-// calls the other side waiting. More than one, so a side that tries once and
-// then goes on without the lock is caught too.
-const waitTries = 4
+// waitTries is how many refused tries at a hold's lock a test waits to see
+// before it calls the other side waiting. At a try every 50 ms that takes at
+// least 250 ms, so a side that tries once and goes on without the lock is
+// caught, and so is one that gives up early.
+const waitTries = 6
 
 // triesContext counts the refused tries of a filelock wait: the wait asks for
 // Done only after the lock was refused, once each time.

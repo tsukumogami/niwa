@@ -502,14 +502,17 @@ func TestSessionStart_WaitsForAConfigRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Each try at the store's lock that is refused writes tried and, once
-	// goOn exists, tries again. The store comes back after waitTries of them.
+	// goOn exists, tries again. The store comes back after 26 of them: at a
+	// try every 20 ms that is at least 500 ms, so a start that gives up early
+	// is caught too.
+	const refusals = 26
 	goOn := filepath.Join(t.TempDir(), "wait")
 	tried := goOn + ".held"
 	t.Setenv("NIWA_TEST_FAULT", "hold:"+goOn+"@snapshot-lock-wait")
 	ended := make(chan struct{})
 	refresh := func() error {
 		defer release()
-		for n := range waitTries {
+		for n := range refusals {
 			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 				if err := os.Remove(tried); err == nil {
 					break

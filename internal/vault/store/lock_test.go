@@ -250,12 +250,13 @@ func TestUpdateWaitsForTheLock(t *testing.T) {
 			t.Fatal("Update hasn't returned, and no goroutine is asleep in acquireLock; if the wait for the lock moved, waitingForLock has to look there")
 		}
 	}
-	// It has been refused once. Held for a few more tries, well inside its
-	// limit, the lock also stops an Update that waits a moment and goes on.
+	// It has been refused once. Held for longer, but well inside its limit,
+	// the lock also stops an Update that waits a moment and goes on, or gives
+	// up early.
 	select {
 	case err := <-done:
 		t.Fatalf("Update returned with the lock held (err %v), want it still waiting", err)
-	case <-time.After(5 * lockPoll):
+	case <-time.After(500 * time.Millisecond):
 	}
 	released.Store(true)
 	release()
