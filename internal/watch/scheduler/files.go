@@ -139,7 +139,12 @@ func EnsureLog(home, key string) error {
 	if err := ensureKeyDir(home, key); err != nil {
 		return fmt.Errorf("creating %s: %w", LogName, err)
 	}
-	path := LogPath(home, key)
+	return ensureLogFile(LogPath(home, key))
+}
+
+// ensureLogFile is EnsureLog's step on the file itself, in a directory that
+// is already there and private.
+func ensureLogFile(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return fileError("creating", path, err)

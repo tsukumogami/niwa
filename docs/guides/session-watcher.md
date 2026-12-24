@@ -161,6 +161,73 @@ standard input on `/dev/null`, whichever command started it, so it never
 holds a workspace or an instance open, and `niwa reap` removes the same
 units with it running as without it.
 
+### Starting at login
+
+A restart of the host ends the watcher, and it comes back with the next niwa
+command anyone runs. On a host with a `niwa watch schedule` that is the first
+scheduled pass after the restart, so such a host already gets its watcher
+back. On any other host, `niwa observe at-login on` installs a login item
+that does it. It is off until a person turns it on.
+
+```
+niwa observe at-login on      # install it, or replace the one there
+niwa observe at-login status  # what is installed, and where its output goes
+niwa observe at-login off     # remove it
+```
+
+The item runs `niwa observe ensure`, which is the check every other niwa
+command makes and nothing else: with no marker, or with a current watcher
+running, it does nothing. It exits 1 when the watcher couldn't be checked or
+started, and also when it stopped an older watcher and couldn't start the new
+one. An older watcher it leaves running gets a line and exit 0. A start in
+the 60 seconds before it is left alone, as for any command.
+
+**It arms nothing.** A watcher started at login acts only on a host a person
+armed, like any other (see [Turning acting on and
+off](#turning-acting-on-and-off)). `on` and `off` refuse a caller in an agent
+session, since what starts at login is a person's decision. They ask for no
+code, and `status` is open to every caller.
+
+There is one item per user on a host. `on` uses the first scheduler the host
+has, by the same test as `niwa watch schedule install`, and refuses a host
+that test refuses with the same message:
+
+| Scheduler | What `on` installs | When it runs |
+|-----------|--------------------|--------------|
+| launchd | `~/Library/LaunchAgents/dev.niwa.observe.at-login.plist` | at each login to the desktop |
+| systemd | `~/.config/systemd/user/niwa-observe-at-login.service`, enabled for the user's default target | at the first login, or at boot for a user with lingering on |
+| cron | an `@reboot` line in a block of its own in the crontab | when the host starts, whether or not anyone logs in |
+
+On a systemd host without lingering, a watcher the item started ends when you
+log out for the last time, and the next login starts it again.
+
+`on` finds niwa on your `PATH` and keeps `PATH`, `CLAUDE_CONFIG_DIR`,
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
+entry others can write, which it names. Run it again after one of them
+changes or niwa moves. It then runs the item once, which starts the watcher
+when a session is watched and none is running. When that run fails, it
+removes everything it wrote and exits 1. An item installed earlier is removed
+before the new one goes in, so when the new one fails there is none. When `on`
+refuses before that, as when niwa isn't on your `PATH`, the earlier one stays.
+
+That run shows that the item's command works and, when it starts a watcher,
+that the process started; `niwa observe log` shows whether the watcher is
+recording. On launchd, a run that gives no exit code within 30 seconds
+doesn't count as failed: the item stays, and `on` says so.
+
+The install record is `~/.niwa/observer/at-login.json`, readable by its owner
+only. A host where `on` never ran has no record and no item. Under systemd
+the item's output goes to the journal; under launchd and cron it goes to
+`~/.niwa/observer/at-login.log`. Each time `on` or `off` changes the crontab,
+it first saves the one it read to `~/.niwa/observer/at-login-crontab.bak`,
+replacing the last copy.
+
+`off` removes the item from every scheduler it finds one on, with the record
+and the log. A watcher that is running keeps running. The item and a watch
+schedule don't touch each other: removing one, or destroying the workspace a
+schedule belongs to, leaves the other, and `niwa watch schedule status` lists
+watch schedules only.
+
 ## What a session line holds
 
 A session line is written when a session's class, reason or deciding source

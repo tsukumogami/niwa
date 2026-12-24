@@ -96,6 +96,20 @@ var expectedSkips = []expectedSkip{
 		GOOS:     "darwin",
 		Reason:   "the cron scheduler driver runs only on linux",
 	},
+	{
+		Feature:  "features/observe-at-login.feature",
+		Scenario: "on, status and off with cron, beside a watch schedule",
+		GOOS:     "darwin",
+		Reason:   "the cron scheduler driver runs only on linux",
+	},
+	// Without the stand-in crontab a broken refusal would install a real
+	// launch agent; TestAtLogin_OnAndOffRefuseAnAgentSession runs on macOS.
+	{
+		Feature:  "features/observe-at-login.feature",
+		Scenario: "a dispatched session can't turn the login item on or off",
+		GOOS:     "darwin",
+		Reason:   "the cron scheduler driver runs only on linux",
+	},
 	// macOS ships no timeout command; the background-job row covers the bound.
 	{
 		Feature:  "features/authority-gate-contract.feature",
