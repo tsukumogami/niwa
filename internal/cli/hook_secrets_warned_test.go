@@ -20,8 +20,10 @@ import (
 
 // Every command that asks [session.before_remove] prints what resolving its
 // secrets ran into: that stored values may be stale, and which file couldn't be
-// read. These are the ones that ask it for a whole instance or workspace;
-// niwa cleanup and the removal pass have tests of their own.
+// read. These tests cover niwa destroy, an unforced niwa reset and
+// niwa reap --verdict-only. niwa cleanup has tests of its own for both lines,
+// and an acting removal pass only for the unreadable file; niwa retire and
+// niwa watch have none.
 
 // askingCommand is a command that asks the gate: setup makes its workspace and
 // returns the root, run runs it once, and asks is how often one run starts the

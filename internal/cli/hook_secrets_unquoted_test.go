@@ -66,9 +66,10 @@ func placeUnquotedPersonalConfig(t *testing.T, _ string) {
 }
 
 // unquotedFiles are the files a removal reads, each with an unquoted value, and
-// what niwa says of it. The personal vault refuses a key beside the first
-// three, so there is a missing secret to warn about; an unquoted personal
-// config leaves every listed secret without a value by itself.
+// what niwa says of it. The personal vault refuses a key beside the first two,
+// so there is a missing secret to warn about. The others need no refusal: niwa
+// stops at a workspace.toml it can't parse before it asks a vault, and an
+// unquoted personal config leaves every listed secret without a value.
 var unquotedFiles = []struct {
 	name  string
 	place func(t *testing.T, root string)

@@ -124,12 +124,15 @@ func TestHookSecretsAskTimeFollowsTheLimit(t *testing.T) {
 
 // A very short limit still reaches the stored value, and still ends.
 //
-// This isn't a plain retry against flakiness. Of 100ms, only 20 are left for
-// reading the stored value, and a machine that stalls that long misses them
-// through no fault of niwa's, so a try that ends without the value is made
-// again, three in all. A fault in the code misses it every time and still fails
-// the test. The two things a stall can't excuse get no second try: a wrong
-// value, and a call that outlasts its limit by far.
+// Of 100ms, only 20 are left for reading the stored value, and a machine that
+// stalls that long misses them through no fault of niwa's, so a try that ends
+// without the value is made again, three in all. What a stall can't excuse gets
+// no second try: a wrong value, a wrong notice, and a call that outlasts its
+// limit by far.
+//
+// Don't rely on this test for the time held back for stored values: with none
+// held back, a try can still get the value, and the test then passes.
+// TestHookSecretsAskTimeFollowsTheLimit checks that time itself.
 func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 	isolateHookEnv(t)
 	const stored, limit, tries = "fake-stored-short-7b", 100 * time.Millisecond, 3

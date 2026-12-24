@@ -1620,11 +1620,11 @@ niwa: reaped 0 units, trimmed 1 build tree, kept 1 (1 held, 0 could not check); 
 
 Every kept line starts with the unit's answer after its name: `held` when
 something in the instance keeps it, or `could not check` when a check couldn't
-run (a before_remove command that timed out, couldn't start or had an
-unreadable setting, or a lock that couldn't be taken). A unit with both reads
-as held. The count line splits the kept units the same way, as `kept N (H held,
-C could not check)`, and counts each unit once, including one the before_remove
-command kept.
+run (a before_remove command that timed out, couldn't start, had an
+unreadable setting or lacked a secret it lists, or a lock that couldn't be
+taken). A unit with both reads as held. The count line splits the kept units
+the same way, as `kept N (H held, C could not check)`, and counts each unit
+once, including one the before_remove command kept.
 
 `niwa reap --verdict-only` shows each tree the trim would remove on a
 `trim:` line, and each it would keep on a `build tree kept:` line with why;
@@ -2838,10 +2838,11 @@ A command that asks `before_remove` prints that line on standard error, also
 when it then removes the instance: `niwa cleanup`, `niwa destroy`,
 `niwa reset`, a removal pass, `niwa retire`, and `niwa reap --verdict-only`,
 which prints each such line once however many instances it judges. `niwa watch`
-prints it on standard output, among its own lines. A forced reset doesn't ask
-the command, so it has no such line. The list a launch refused for low disk
-space prints leaves out this line and the one about a file niwa couldn't read
-(below), and names `niwa reap --verdict-only`, which prints both.
+prints it on standard output, among its own lines, except that
+`niwa watch discard --json` prints both on standard error. A forced reset
+doesn't ask the command, so it has no such line. The list a launch refused for
+low disk space prints leaves out this line and the one about a file niwa
+couldn't read (below), and names `niwa reap --verdict-only`, which prints both.
 
 A provider that answers is believed: a key it says doesn't exist, or refuses
 access to, gets no stored value.
@@ -2924,9 +2925,9 @@ There are two ways out. Store a value: sign in and run `niwa apply`, which
 stores what the vault gives it, or give the key a value in a configuration
 layer. Or, when the command can answer without the key, take it off
 `[session.before_remove]`'s `secrets` list. When the reason says a
-configuration layer couldn't be read, repair that first: until then the keys
-the reason names get no value, a stored one included. An unreadable workspace
-overlay costs only the keys nothing else gives.
+configuration layer couldn't be read, repair that first: until then the keys it
+gives that cause for get no value, a stored one included. An unreadable
+workspace overlay costs only the keys nothing else gives.
 
 The reason tells these apart: the sign-in is missing or expired, the vault
 didn't answer in time, it can't be reached, it has no such key, it refused
