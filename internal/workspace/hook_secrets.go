@@ -320,7 +320,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 			}
 			personal = pruneGlobalOverride(parsed, req.Config.Workspace.Name, want)
 		case !errors.Is(err, os.ErrNotExist):
-			return unreadable(fmt.Errorf("the personal config could not be read: %w", err))
+			return unreadable(fmt.Errorf("the personal config could not be read: %w", config.PathLast(err)))
 		}
 	}
 
@@ -334,7 +334,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 			// It only fills gaps, so a name the workspace config has keeps
 			// its value.
 			overlayUnreadable = true
-			problems = append(problems, fmt.Errorf("the workspace overlay could not be read: %w", config.ParseProblem(overlayLayer, err)))
+			problems = append(problems, fmt.Errorf("the workspace overlay could not be read: %w", config.PathLast(config.ParseProblem(overlayLayer, err))))
 		} else if ov != nil {
 			env := pruneEnv(ov.Env, want)
 			if hasValues(env.Secrets) {
@@ -519,7 +519,7 @@ func hookCredentialPool(ctx context.Context, personal *config.GlobalConfigOverri
 	if dir, err := NiwaConfigDir(); err == nil {
 		e, err := LoadProviderAuth(dir)
 		if err != nil {
-			return nil, nil, fmt.Errorf("reading the provider credentials file: %w", config.ParseProblem(providerAuthFile, err))
+			return nil, nil, fmt.Errorf("reading the provider credentials file: %w", config.PathLast(config.ParseProblem(providerAuthFile, err)))
 		}
 		entries = e
 	}

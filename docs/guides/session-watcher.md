@@ -203,7 +203,10 @@ log out for the last time, and the next login starts it again.
 
 `on` finds niwa on your `PATH` and keeps `PATH`, `CLAUDE_CONFIG_DIR`,
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
-entry others can write, which it names. Run it again after one of them
+entry others can write, which it names. When a vault's client, such as
+`infisical`, is only in an entry left out, a watcher the item starts can't find
+it, and the secrets an answers command lists from that vault have no value:
+stored values don't stand in for a missing client. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
 removes everything it wrote and exits 1. An item installed earlier is removed

@@ -164,8 +164,7 @@ func readInstanceLock(instancePath string) (held bool, holder string, err error)
 	return held, holder, err
 }
 
-// onceWriter passes each distinct write on to w once. A verdict-only pass
-// builds a gate per unit, and each one's secrets warn of the same thing.
+// onceWriter passes each distinct write on to w once.
 type onceWriter struct {
 	w    io.Writer
 	seen map[string]bool

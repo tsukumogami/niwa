@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -34,6 +35,23 @@ func TestParseProblemNamesFileAndLineOnly(t *testing.T) {
 		})
 	}
 	if ParseProblem("some.toml", nil) != nil {
+		t.Error("no error became one")
+	}
+}
+
+func TestPathLastSaysTheCauseFirst(t *testing.T) {
+	missing := fmt.Errorf("reading: %w", &fs.PathError{Op: "open", Path: "/some/file.toml", Err: fs.ErrNotExist})
+	got := PathLast(missing)
+	if want := "file does not exist (/some/file.toml)"; got.Error() != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if !errors.Is(got, fs.ErrNotExist) {
+		t.Error("the cause can't be unwrapped")
+	}
+	if other := errors.New("no home directory"); PathLast(other) != other {
+		t.Error("an error without a path changed")
+	}
+	if PathLast(nil) != nil {
 		t.Error("no error became one")
 	}
 }

@@ -1620,7 +1620,7 @@ niwa: reaped 0 units, trimmed 1 build tree, kept 1 (1 held, 0 could not check); 
 
 Every kept line starts with the unit's answer after its name: `held` when
 something in the instance keeps it, or `could not check` when a check couldn't
-run (a before_remove command that timed out, couldn't start, had an
+run (such as a before_remove command that timed out, couldn't start, had an
 unreadable setting or lacked a secret it lists, or a lock that couldn't be
 taken). A unit with both reads as held. The count line splits the kept units
 the same way, as `kept N (H held, C could not check)`, and counts each unit
@@ -2839,10 +2839,11 @@ when it then removes the instance: `niwa cleanup`, `niwa destroy`,
 `niwa reset`, a removal pass, `niwa retire`, and `niwa reap --verdict-only`,
 which prints each such line once however many instances it judges. `niwa watch`
 prints it on standard output, among its own lines, except that
-`niwa watch discard --json` prints both on standard error. A forced reset
-doesn't ask the command, so it has no such line. The list a launch refused for
-low disk space prints leaves out this line and the one about a file niwa
-couldn't read (below), and names `niwa reap --verdict-only`, which prints both.
+`niwa watch discard --json` prints it on standard error. The line about a file
+niwa couldn't read (below) goes to the same place in each of them. A forced
+reset doesn't ask the command, so it has neither line. The list a launch
+refused for low disk space prints leaves both lines out, and names
+`niwa reap --verdict-only`, which prints them.
 
 A provider that answers is believed: a key it says doesn't exist, or refuses
 access to, gets no stored value.
@@ -2852,7 +2853,8 @@ give its value, the name has no value, and niwa doesn't use a lower layer's in
 its place: that may be another credential, and an answer obtained with the
 wrong one could remove an instance. So:
 
-- When your personal config sets a listed name and its vault refuses, has no
+- When your personal config (`niwa.toml` in `~/.config/niwa/global`, or in
+  `$XDG_CONFIG_HOME/niwa/global`) sets a listed name and its vault refuses, has no
   such key, or gives no answer and nothing is stored, the workspace's value for
   that name isn't used. `niwa apply` doesn't use it then either. The exception
   is a name the workspace has in `[claude.env.secrets]` and yours only in
@@ -2940,9 +2942,9 @@ step, usually says what niwa ran into. When `workspace.toml`,
 `workspace-overlay.toml`, `provider-auth.toml` or your personal config doesn't
 parse, the gate and the commands here say which file and which line, and
 nothing the parser quoted from it: a secret pasted without its quotes is
-exactly what doesn't parse. An entry of the wrong type, such as a number where
-niwa wants a string, reads the same, and the line can be that of its table's
-header. `niwa apply` gives the full message, which can quote the value.
+exactly what doesn't parse. An entry of the wrong type in a secrets table, such
+as a number where niwa wants a string, reads the same, and the line can be that
+of its table's header. `niwa apply` gives the full message, which can quote the value.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
 that. `niwa status --check-vault`, run in an instance, asks the vaults

@@ -236,7 +236,21 @@ func TestDestroyAndResetNeverQuoteAnUnquotedValue(t *testing.T) {
 	}
 }
 
+// useLongPaths makes every temporary directory the test's subtests get a path
+// longer than any limit a warning is cut at, so a path said before the cause
+// would push it out. A subtest's own path is this long on some systems anyway.
+func useLongPaths(t *testing.T) {
+	t.Helper()
+	name := strings.Repeat("long-folder-name-", 13)
+	dir := filepath.Join(t.TempDir(), name, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", dir)
+}
+
 func TestOnReapNeverQuotesAnUnquotedValue(t *testing.T) {
+	useLongPaths(t)
 	for _, c := range unquotedFiles {
 		t.Run(c.name, func(t *testing.T) {
 			probeRegistry(t, "")
@@ -251,6 +265,68 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
 			newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
 			assertSaysWhere(t, buf.String(), c.says)
 			assertUnquotedNowhere(t, []string{buf.String()})
+		})
+	}
+}
+
+// A file that can't be read is reported with the cause before its path, so a
+// long path, which the warning's limit cuts, doesn't hide it. A folder in the
+// file's place can't be read as a file anywhere, for any user.
+func TestOnReapSaysWhyAFileWithALongPathCannotBeRead(t *testing.T) {
+	useLongPaths(t)
+	for _, c := range []struct {
+		name string
+		path func(t *testing.T, root string) string
+		says string
+	}{
+		{"workspace.toml", func(_ *testing.T, root string) string {
+			return workspaceConfigPath(root)
+		}, "could not read [session.on_reap]: is a directory (/"},
+		{"workspace state", func(_ *testing.T, root string) string {
+			return filepath.Join(root, workspace.StateDir, workspace.StateFile)
+		}, "the personal config could not be looked for: reading the workspace's state: is a directory (/"},
+		{"personal config", func(t *testing.T, _ string) string {
+			dir, err := config.GlobalConfigDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, workspace.GlobalConfigOverrideFile)
+		}, "the personal config could not be read: is a directory (/"},
+		{"workspace overlay", func(t *testing.T, root string) string {
+			placeUnquotedOverlay(t, root)
+			dir, err := config.OverlayDir(authorityOverlayURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "workspace-overlay.toml")
+		}, "the workspace overlay could not be read: is a directory (/"},
+		{"provider-auth.toml", func(t *testing.T, _ string) string {
+			dir, err := workspace.NiwaConfigDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "provider-auth.toml")
+		}, "reading the provider credentials file: is a directory (/"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			probeRegistry(t, "")
+			root := setupHookWorkspace(t, true)
+			useTwoVaults(t, refusedPersonalConfig)
+			appendConfigText(t, root, teamVaultDecls)
+			appendOnReapConfig(t, root, `command = "true"
+secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
+			path := c.path(t, root)
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			// The credentials file is read only with this mode.
+			if err := os.Mkdir(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var buf bytes.Buffer
+			newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+			assertSaysWhere(t, buf.String(), []string{c.says})
 		})
 	}
 }

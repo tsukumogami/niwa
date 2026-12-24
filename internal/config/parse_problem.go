@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/BurntSushi/toml"
 )
@@ -21,4 +22,17 @@ func ParseProblem(file string, err error) error {
 		return fmt.Errorf("%s could not be parsed (line %d)", file, perr.Position.Line)
 	}
 	return fmt.Errorf("%s could not be parsed", file)
+}
+
+// PathLast is err for output that is cut at its end: when err holds a file
+// operation's error, the result says the cause first and the path after it, so
+// a long path doesn't push the cause out. What wrapped that error is left out;
+// the caller says what niwa was doing. The cause itself is still wrapped. Any
+// other error is returned as it is.
+func PathLast(err error) error {
+	var perr *fs.PathError
+	if !errors.As(err, &perr) {
+		return err
+	}
+	return fmt.Errorf("%w (%s)", perr.Err, perr.Path)
 }

@@ -46,7 +46,7 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 func personalConfigDir(workspaceRoot string) (string, error) {
 	state, err := workspace.LoadState(workspaceRoot)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("reading the workspace's state: %w", err)
+		return "", fmt.Errorf("reading the workspace's state: %w", config.PathLast(err))
 	}
 	skip := err == nil && state.SkipGlobal
 	dir, err := config.GlobalConfigDir()

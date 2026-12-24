@@ -170,7 +170,11 @@ func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 }
 
 // longestStall wakes every millisecond until the returned function is called,
-// which gives the longest time a wake-up came late.
+// which gives the longest time a wake-up came late. Its clock starts when its
+// goroutine first runs, so a wait before that isn't counted, and it sees only
+// late timers: a slow disk or a slow provider doesn't show. Ten milliseconds
+// late is half of the 20 that a limit of 100 ms leaves for the stored value,
+// enough to have cost the try its value on a busy machine.
 func longestStall() func() time.Duration {
 	stop, longest := make(chan struct{}), make(chan time.Duration)
 	go func() {

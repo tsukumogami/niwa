@@ -176,8 +176,8 @@ func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) 
 	assertNoStoredValue(t, out, errOut)
 }
 
-// The control: the same provider, answering inside the limit, gets its stored
-// values used today. Only the time it takes differs from the test above.
+// The control: when the same provider fails inside the limit, its stored values
+// are used too. Only the time it takes differs from the test above.
 func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderFailsInTime(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
