@@ -144,8 +144,8 @@ func TestDispatchLineage_NeverKeyedWithoutAKeyMatch(t *testing.T) {
 			t.Setenv("NIWA_CALLER_KEY", "")
 			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
 		}, lineage.Link{ID: callerSessionID, Source: lineage.SourceHanded}, lineage.Link{ID: parentDispatchID, Source: lineage.SourceMapped}},
-		// Inside an instance the instance's record and mapping decide the
-		// links; the caller's matching key changes nothing.
+		// Inside its own instance the key's session is the one the instance
+		// maps to, so the link is observed.
 		{"in-instance caller with its matching key", func(t *testing.T, root string) {
 			inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
 			keyedMapping(t, root, callerSessionID, inst, callerTestKey)
@@ -218,6 +218,7 @@ func renameMappingSession(t *testing.T, root, from, to string) {
 func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
 	const (
 		sess        = "c0c0c0c0-1111-4111-8111-c0c0c0c0c0c0"
+		otherSess   = "d0d0d0d0-2222-4222-8222-d0d0d0d0d0d0"
 		mappedID    = "0f5c2a1e-9b7d-4e3f-8a6b-1c2d3e4f5a6b"
 		otherMapped = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 		anchorID    = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
@@ -253,6 +254,15 @@ func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
 		{"keyed session, no parent dispatch, no mapping", "", ptr(""),
 			link(sess, lineage.SourceKeyed), link("", lineage.SourceNone),
 			link(sess, lineage.SourceHanded), link("", lineage.SourceNone), true, nil},
+		// Inside another session's instance a keyed session link carries the
+		// session that instance's mapping names, and caps as the unverified
+		// link it replaces did.
+		{"another session's instance, the key's session has its own dispatch", mappedID, ptr(anchorID),
+			lineage.Link{ID: sess, Source: lineage.SourceKeyed, MappedSessionID: otherSess}, link(anchorID, lineage.SourceObserved),
+			lineage.Link{ID: sess, Source: lineage.SourceUnverified, MappedSessionID: otherSess}, link(anchorID, lineage.SourceObserved), true, []string{anchorID}},
+		{"another session's instance with no record", mappedID, ptr(""),
+			lineage.Link{ID: sess, Source: lineage.SourceKeyed, MappedSessionID: otherSess}, link("", lineage.SourceNone),
+			lineage.Link{ID: sess, Source: lineage.SourceUnverified, MappedSessionID: otherSess}, link("", lineage.SourceNone), false, nil},
 		{"record and keyed link disagree", mappedID, ptr(anchorID),
 			link(sess, lineage.SourceKeyed), link(mappedID, lineage.SourceKeyed),
 			link(sess, lineage.SourceHanded), link(mappedID, lineage.SourceMapped), false, nil},

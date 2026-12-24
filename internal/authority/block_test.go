@@ -131,6 +131,9 @@ func TestBlockParentForms(t *testing.T) {
 			`Parent: session "` + blockParentID + `" (link unknown), no address recorded`, `Escalation target: session "` + blockParentID + `"`},
 		{"no source", &authority.CheckParent{SessionID: blockParentID},
 			`Parent: session "` + blockParentID + `" (link unknown), no address recorded`, `Escalation target: session "` + blockParentID + `"`},
+		// An unverified link names no session as the escalation target.
+		{"unverified", &authority.CheckParent{DispatchID: blockParentDp, SessionID: blockParentID, SessionSource: "unverified"},
+			`Parent: session "` + blockParentID + `" (link unverified), no address recorded`, `Escalation target: an unrecorded session`},
 		{"stripped", &authority.CheckParent{SessionSource: "stripped"},
 			`Parent: an unrecorded session`, `Escalation target: an unrecorded session`},
 		{"none", nil, `Parent: the person who ran the dispatch`, `Escalation target: the person who ran the dispatch`},
