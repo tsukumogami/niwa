@@ -414,7 +414,8 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 	}
 	// A signal between the look at ctx above and makeWorkspace's own still
 	// fails the run. A directory that isn't the create's stays then too, but
-	// as a finished instance, and the error doesn't mention it.
+	// as a finished instance, though the error says what the run made is taken
+	// back. The gap is too short to be worth more code.
 	if outcome.KeepFound != nil {
 		rb.dropTree(instancePath)
 	}

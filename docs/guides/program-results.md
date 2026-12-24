@@ -89,9 +89,10 @@ with the git commands they run, and niwa then ends by that signal, which a
 shell reads as 130 or 143. Before that it cleans up as for any other failure: a
 make takes back what it made, and a retry leaves the repository recorded not
 cloned, so the same command can run again. A make leaves an instance folder that
-something else was already using, as [`niwa.refusal/v1`](#niwarefusalv1)
-describes, and is then refused until that is gone. Under `--json` the last line
-is then the `failed` refusal, and a repository whose clone was cut short has a
+something else was already using, and anything else it finds in the workspace
+folder that isn't its own, as [`niwa.refusal/v1`](#niwarefusalv1) describes. The
+same make is then refused until that is gone. Under `--json` the last line is
+then the `failed` refusal, and a repository whose clone was cut short has a
 `repo-started` line and no `repo-finished`. A signal that comes once a retry has
 started to record its clone changes nothing: the retry prints its result. In the
 moment between the end of the work and the result, a signal ends niwa at once: the
