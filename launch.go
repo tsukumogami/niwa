@@ -90,8 +90,8 @@ func ReadLaunchRecords(ctx context.Context, workspaceRoot string) (*LaunchRecord
 		case e.Err == nil:
 			r := LaunchRecord{DispatchID: e.Record.DispatchID, Agent: enginebase.Text(e.Record.Agent)}
 			// Reading a record doesn't check these two.
-			if enginebase.ValidInstanceName(e.Record.InstanceName) {
-				r.Instance = e.Record.InstanceName
+			if name, ok := clidoc.Clean(e.Record.InstanceName); ok && enginebase.ValidInstanceName(name) {
+				r.Instance = name
 			}
 			if workspace.ValidSessionID(e.Record.SessionID) {
 				r.SessionID = e.Record.SessionID

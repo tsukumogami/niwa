@@ -233,8 +233,9 @@ these reasons:
 | `read-failed` | couldn't be read |
 
 The reason never quotes the file. A directory in the store, and the temporary
-file of a write that didn't finish (its name ends in `.tmp`), aren't listed. A store that is itself a symlink, or that
-another account can open, gives an error and no list.
+file of a write that didn't finish (its name ends in `.tmp`), aren't listed. A
+store that is itself a symlink, or that another account can open, gives an error
+and no list.
 
 Neither this call nor `SessionAuthority` writes anything or sets a time limit.
 End `ctx` to stop either.

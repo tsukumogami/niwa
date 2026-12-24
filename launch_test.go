@@ -103,13 +103,15 @@ func TestLaunchRecordThatNamesNoInstanceOrSession(t *testing.T) {
 	path := fixturews.LaunchPath(w.Running)
 	body, err := os.ReadFile(path)
 	must(t, err)
-	damaged := strings.NewReplacer(w.Running.Instance, "../elsewhere", w.Running.ID, "../"+w.Running.ID).Replace(string(body))
-	must(t, os.WriteFile(path, []byte(damaged), 0o600))
-	got, err := ReadLaunchRecords(t.Context(), w.Root)
-	must(t, err)
 	want := []LaunchRecord{{DispatchID: w.Running.DispatchID, Agent: "claude"}, launchOf(w.Stopped)}
-	if !slices.Equal(got.Records, want) || len(got.Unread) != 0 {
-		t.Errorf("got %+v, want the records %+v", *got, want)
+	for _, name := range []string{"../elsewhere", `fixture\u001b[2J`} {
+		damaged := strings.NewReplacer(w.Running.Instance, name, w.Running.ID, "../"+w.Running.ID).Replace(string(body))
+		must(t, os.WriteFile(path, []byte(damaged), 0o600))
+		got, err := ReadLaunchRecords(t.Context(), w.Root)
+		must(t, err)
+		if !slices.Equal(got.Records, want) || len(got.Unread) != 0 {
+			t.Errorf("name %s: got %+v, want the records %+v", name, *got, want)
+		}
 	}
 }
 
