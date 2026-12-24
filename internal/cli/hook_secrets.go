@@ -53,13 +53,18 @@ func hookSecretsBound(left time.Duration) time.Duration {
 // on the first run that needs them, and every later run in the step reuses
 // them, so a reap of many sessions asks each provider once.
 type stepSecrets struct {
-	done    bool
-	secrets *workspace.HookSecrets
+	// required says the command isn't started without every listed value. The
+	// caller then reports what is missing itself (missingReason), and get
+	// prints no line saying the command runs without it.
+	required bool
+	done     bool
+	secrets  *workspace.HookSecrets
 }
 
 // get resolves names once and returns the result. what names the table for
-// the warning line ("on-reap", "before_remove"); warn prints that line, once,
-// when a name didn't resolve. The line names keys and why, never a value.
+// the warning lines ("on-reap", "before_remove"); warn prints them, once: one
+// for each vault project whose stored values were used in its place, and one
+// when a name didn't resolve. The lines name keys and why, never a value.
 func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, names []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
 	if len(names) == 0 || cfg == nil {
 		return nil
@@ -74,15 +79,40 @@ func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, nam
 	}
 	s.done = true
 	s.secrets = resolveHookSecrets(hookSecretsRequest(workspaceRoot, cfg, names, hookSecretsBound(left)))
-	if s.secrets != nil && len(s.secrets.Missing) > 0 {
-		line := fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets", what, strings.Join(s.secrets.Missing, ", "))
+	if s.secrets == nil {
+		return nil
+	}
+	for _, stale := range s.secrets.Stale {
+		warn(fmt.Sprintf("niwa: warning: %s: %s", what, scrubOnReapText(stale, maxStaleNoticeBytes)))
+	}
+	if len(s.secrets.Missing) > 0 && !s.required {
+		why := s.secrets.MissingCauses()
 		if s.secrets.Problem != "" {
-			line += " (" + scrubOnReapText(s.secrets.Problem, 400) + ")"
+			why += "; " + scrubOnReapText(s.secrets.Problem, 400)
 		}
-		line += "; the command runs without them"
-		warn(line)
+		warn(fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets (%s); the command runs without them",
+			what, strings.Join(s.secrets.Missing, ", "), why))
 	}
 	return s.secrets
+}
+
+// maxStaleNoticeBytes bounds one line about stored values. It holds the
+// longest line the notice's own field limits allow in practice.
+const maxStaleNoticeBytes = 1200
+
+// missingReason is why a command that needs every listed value isn't started,
+// or empty when it has them all or none was resolved yet. table names the
+// command's table. It depends only on what resolving found, never on a run of
+// the command, so a preview that doesn't run the command can give the same
+// reason. Every part is niwa's own words or a listed name, which config load
+// checked against the name pattern.
+func (s *stepSecrets) missingReason(table string) string {
+	if !s.done || s.secrets == nil || len(s.secrets.Missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s was not started: its secrets list names keys with no value: %s. "+
+		"Either store a value (`niwa apply` does once the vault gives one) or take the key off that list",
+		table, s.secrets.DescribeMissing())
 }
 
 // redactor returns the secrets' Redact, or nil with no secrets.

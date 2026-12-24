@@ -1118,13 +1118,14 @@ Each table takes `command` (run with `sh -c` from the workspace root),
 `PATH`, `/usr/local/bin:/usr/bin:/bin` when left out), `env` (names of
 variables to pass through from niwa's environment, each listed once) and
 `secrets` (names of workspace secrets the command receives). `secrets` works
-exactly as on `[session.on_reap]` and `[session.before_remove]` (see
+exactly as on `[session.on_reap]` (see
 "Secrets for the removal commands" in the ephemeral session instances guide):
 each name must be declared in this file's `[env.secrets]` or
 `[claude.env.secrets]` and can't also be in the table's `env`; the names
 resolve from the same layers, once per pass or act for each table, inside the
 pass's or act's budget, with one warning line naming any that didn't resolve
-(the command then runs without them); the values reach only the command's
+(the command then runs without them) and one for each vault project whose
+stored values were used in its place; the values reach only the command's
 process environment, never its command line or request; and every value is
 replaced by `***` in what niwa keeps of the command's stderr, in any detail
 or reason a line or the kept state carries, and in a question-owner's lists.

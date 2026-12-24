@@ -1,0 +1,281 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/vault"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// bothStored is a value for each of the two keys the failing provider
+// supplies.
+var bothStored = map[string]string{"store-access": storedAccessValue, "store-secret": storedSecretValue}
+
+func classified(class vault.FailureKind, reason vault.Reason, status int) error {
+	return vault.Classify(errors.New(failingProviderText), vault.FailureClass{Class: class, Reason: reason, HTTPStatus: status})
+}
+
+// missingSecretCases are the failures that leave a listed secret without a
+// value. The ones where the provider answered hold stored values too, which
+// must not be used against its answer.
+var missingSecretCases = []struct {
+	name   string
+	vault  failingVault
+	stored map[string]string
+	cause  workspace.MissingSecretCause
+}{
+	{"slow provider", failingVault{answers: 5 * time.Second, err: loggedOut()}, nil, workspace.CauseSecretTimedOut},
+	{"expired sign-in", failingVault{err: loggedOut()}, nil, workspace.CauseSecretLoggedOut},
+	{"provider unreachable", failingVault{err: classified(vault.ClassUnreachable, vault.ReasonUnreachable, 0)}, nil, workspace.CauseSecretUnreachable},
+	{"no such key", failingVault{err: fmt.Errorf("%s: %w", failingProviderText, vault.ErrKeyNotFound)}, bothStored, workspace.CauseSecretNotFound},
+	{"no access", failingVault{err: classified(vault.ClassAnswered, 0, 403)}, bothStored, workspace.CauseSecretRefused},
+	{"client missing", failingVault{err: fmt.Errorf("%s: %w", failingProviderText, vault.ErrClientNotInstalled)}, bothStored, workspace.CauseSecretNoClient},
+}
+
+// assertMissingReason checks what a kept instance's reason has to say: the
+// table, the keys, the cause and both ways out.
+func assertMissingReason(t *testing.T, text string, cause workspace.MissingSecretCause) {
+	t.Helper()
+	for _, want := range []string{
+		"[session.before_remove] was not started",
+		"STORE_ACCESS_KEY, STORE_SECRET_KEY (" + string(cause) + ")",
+		"store a value", "take the key off that list",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the reason lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "runs without them") {
+		t.Errorf("niwa says the command runs, and it doesn't:\n%s", text)
+	}
+}
+
+// With a listed secret and no value for it, the command isn't started and
+// the instance stays: couldn't check, never held, with the keys and why.
+func TestCleanupDoesNotStartTheGateWithoutItsSecrets(t *testing.T) {
+	for _, c := range missingSecretCases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			useFailingVault(t, c.vault, 300*time.Millisecond)
+			if c.stored != nil {
+				storeValues(t, time.Hour, c.stored)
+			}
+			body, log := lengthsGate(t)
+			appendConfigText(t, f.root, failingVaultDecls)
+			appendBeforeRemoveConfig(t, f.root, body)
+
+			out, errOut, err := f.run(t, "--json", tgtAlpha.sessionID)
+			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
+			if doc.RemovalAnswer != clidoc.AnswerCouldNotCheck {
+				t.Errorf("removal answer = %q, want %q", doc.RemovalAnswer, clidoc.AnswerCouldNotCheck)
+			}
+			assertMissingReason(t, doc.Detail, c.cause)
+			if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the command was started (%v)", err)
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			assertNoStoredValue(t, out, errOut, err.Error())
+		})
+	}
+}
+
+// One missing key is enough, and only that key is named.
+func TestCleanupNamesOnlyTheMissingSecret(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	useFailingVault(t, failingVault{err: loggedOut()}, 300*time.Millisecond)
+	storeValues(t, time.Hour, map[string]string{"store-access": storedAccessValue})
+	body, log := lengthsGate(t)
+	appendConfigText(t, f.root, failingVaultDecls)
+	appendBeforeRemoveConfig(t, f.root, body)
+
+	out, errOut, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
+	if !strings.Contains(doc.Detail, "STORE_SECRET_KEY (") || strings.Contains(doc.Detail, "STORE_ACCESS_KEY") {
+		t.Errorf("want only STORE_SECRET_KEY named:\n%s", doc.Detail)
+	}
+	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the command was started (%v)", err)
+	}
+	assertNoStoredValue(t, out, errOut)
+}
+
+// A command that lists no secrets asks no provider and runs as it did.
+func TestCleanupGateWithoutSecretsAsksNoProvider(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	prev := resolveHookSecrets
+	resolveHookSecrets = func(workspace.HookSecretsRequest) *workspace.HookSecrets {
+		t.Error("secrets were resolved for a command that lists none")
+		return nil
+	}
+	t.Cleanup(func() { resolveHookSecrets = prev })
+	log := filepath.Join(t.TempDir(), "ran.log")
+	appendConfigText(t, f.root, failingVaultDecls)
+	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf(`command = "echo ran >> '%s'"`, log))
+
+	out, errOut, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("cleanup failed: %v\n%s%s", err, out, errOut)
+	}
+	if got := readCleanupLog(t, log); got != "ran\n" {
+		t.Errorf("the command's log = %q, want one run", got)
+	}
+}
+
+// missingReasonIn is the gate's reason in text, from its first word through
+// the last of the two ways out.
+func missingReasonIn(t *testing.T, what, text string) string {
+	t.Helper()
+	const from, to = "[session.before_remove] was not started", "take the key off that list"
+	i := strings.Index(text, from)
+	if i < 0 {
+		t.Fatalf("%s gives no missing-secret reason:\n%s", what, text)
+	}
+	j := strings.Index(text[i:], to)
+	if j < 0 {
+		t.Fatalf("%s cuts the reason short:\n%s", what, text)
+	}
+	return text[i : i+j+len(to)]
+}
+
+// A removal pass and niwa reap --verdict-only give one reason for one
+// instance, whatever kept its secrets from it.
+func TestReapAndVerdictOnlyGiveTheSameMissingSecretReason(t *testing.T) {
+	for _, c := range missingSecretCases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPassFixture(t)
+			t.Setenv("HOME", filepath.Dir(f.jobsDir))
+			useFailingVault(t, c.vault, 300*time.Millisecond)
+			if c.stored != nil {
+				storeValues(t, time.Hour, c.stored)
+			}
+			body, log := lengthsGate(t)
+			appendConfigText(t, f.root, failingVaultDecls)
+			appendBeforeRemoveConfig(t, f.root, body)
+
+			previewOut, previewErr, err := runReapCommand(t, f.root, "--verdict-only")
+			if err != nil {
+				t.Fatalf("niwa reap --verdict-only: %v\n%s", err, previewErr)
+			}
+			f.stderr.Reset()
+			passOut, passErr, err := runReapCommand(t, f.root)
+			if err != nil {
+				t.Fatalf("niwa reap: %v\n%s", err, passErr)
+			}
+			preview, pass := previewOut+previewErr, passOut+passErr+f.stderr.String()
+			got, want := missingReasonIn(t, "the pass", pass), missingReasonIn(t, "the preview", preview)
+			if got != want {
+				t.Errorf("the pass says\n  %s\nand the preview\n  %s", got, want)
+			}
+			assertMissingReason(t, got, c.cause)
+			if len(*f.destroyed) != 0 {
+				t.Errorf("destroyed %v; a gate that couldn't check removes nothing", *f.destroyed)
+			}
+			if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the command was started (%v)", err)
+			}
+			assertNoStoredValue(t, preview, pass)
+		})
+	}
+}
+
+// The pass asks once per instance, and a gate that found a secret missing
+// says so each time, resolving once.
+func TestRemovalGateRepeatsTheMissingSecretReason(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	useFailingVault(t, failingVault{err: loggedOut()}, 300*time.Millisecond)
+	inner, asked := resolveHookSecrets, 0
+	resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		asked++
+		return inner(req)
+	}
+	body, _ := lengthsGate(t)
+	appendConfigText(t, root, failingVaultDecls)
+	appendBeforeRemoveConfig(t, root, body)
+
+	var buf bytes.Buffer
+	gate := newRemovalGate(root, "reap", &buf)
+	for i := range 2 {
+		allowed, reason := gate.check(filepath.Join(root, "test-ws-1"), nil)
+		if allowed || !gate.lastCouldNotCheck {
+			t.Errorf("ask %d: allowed %v, could not check %v", i, allowed, gate.lastCouldNotCheck)
+		}
+		assertMissingReason(t, reason, workspace.CauseSecretLoggedOut)
+	}
+	if asked != 1 {
+		t.Errorf("resolved %d times, want once", asked)
+	}
+}
+
+// The on-reap command gets stored values the same way, with the notice, and
+// a command that prints one has it redacted, stored or not.
+func TestOnReapRunsWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	useFailingVault(t, failingVault{answers: 5 * time.Second, err: loggedOut()}, 300*time.Millisecond)
+	storeValues(t, 3*time.Hour, bothStored)
+	log := filepath.Join(t.TempDir(), "lengths.log")
+	appendConfigText(t, root, failingVaultDecls)
+	appendOnReapConfig(t, root, fmt.Sprintf(`command = "echo ${#STORE_ACCESS_KEY} ${#STORE_SECRET_KEY} >> '%s'; echo $STORE_ACCESS_KEY; echo key $STORE_SECRET_KEY >&2; exit 3"
+secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
+
+	var buf bytes.Buffer
+	newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+	want := fmt.Sprintf("%d %d\n", len(storedAccessValue), len(storedSecretValue))
+	if got := readCleanupLog(t, log); got != want {
+		t.Errorf("the command saw secrets of lengths %q, want the stored values' %q", got, want)
+	}
+	out := buf.String()
+	if n := strings.Count(out, "niwa: warning: on-reap: using stored values that may be stale"); n != 1 {
+		t.Errorf("want one line saying the values may be stale, got %d:\n%s", n, out)
+	}
+	if !strings.Contains(out, "key ***") {
+		t.Errorf("the command's own output isn't quoted redacted, so the leak check below shows nothing:\n%s", out)
+	}
+	assertNoStoredValue(t, out)
+}
+
+// The on-reap command keeps running without a secret that has no value: the
+// removal is done, and the warning says why the value is missing.
+func TestOnReapStillRunsWithoutAMissingSecret(t *testing.T) {
+	for _, c := range missingSecretCases {
+		t.Run(c.name, func(t *testing.T) {
+			root := setupHookWorkspace(t, true)
+			useFailingVault(t, c.vault, 300*time.Millisecond)
+			if c.stored != nil {
+				storeValues(t, time.Hour, c.stored)
+			}
+			log := filepath.Join(t.TempDir(), "lengths.log")
+			appendConfigText(t, root, failingVaultDecls)
+			appendOnReapConfig(t, root, fmt.Sprintf(`command = "echo ${#STORE_ACCESS_KEY} ${#STORE_SECRET_KEY} >> '%s'"
+secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
+
+			var buf bytes.Buffer
+			if got := newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != onReapSucceeded {
+				t.Fatalf("the run did not succeed: %s", buf.String())
+			}
+			if got := readCleanupLog(t, log); got != "0 0\n" {
+				t.Errorf("the command saw secrets of lengths %q, want none", got)
+			}
+			out := buf.String()
+			want := "niwa: warning: on-reap: no value for STORE_ACCESS_KEY, STORE_SECRET_KEY from the workspace's secrets (" + string(c.cause)
+			if !strings.Contains(out, want) || !strings.Contains(out, "the command runs without them") {
+				t.Errorf("want a warning starting %q:\n%s", want, out)
+			}
+			for _, v := range []string{storedAccessValue, storedSecretValue} {
+				if strings.Contains(out, v) {
+					t.Errorf("a stored value reached niwa's output:\n%s", out)
+				}
+			}
+		})
+	}
+}

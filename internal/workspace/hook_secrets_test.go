@@ -217,7 +217,7 @@ STORE_ACCESS_KEY = "declared only"
 
 // TestResolveHookSecretsStalledProvider: a provider that blocks and ignores
 // its context is abandoned at the bound. Resolution returns promptly, the
-// name is missing, and the problem says why without any value.
+// name is missing, and its cause says why without any value.
 func TestResolveHookSecretsStalledProvider(t *testing.T) {
 	isolateHookEnv(t)
 	f := &recordingFactory{
@@ -244,8 +244,8 @@ STORE_ACCESS_KEY = "vault://team/store-access"
 	if !slices.Equal(h.Missing, []string{"STORE_ACCESS_KEY"}) || h.Resolved() != 0 {
 		t.Errorf("missing = %v, resolved = %d", h.Missing, h.Resolved())
 	}
-	if !strings.Contains(h.Problem, "longer than 150ms") {
-		t.Errorf("problem = %q, want it to name the bound", h.Problem)
+	if want := "STORE_ACCESS_KEY (" + string(CauseSecretTimedOut) + ")"; h.DescribeMissing() != want {
+		t.Errorf("described as %q, want %q", h.DescribeMissing(), want)
 	}
 	if len(h.Env([]string{"STORE_ACCESS_KEY"})) != 0 {
 		t.Error("a stalled name still reached the environment")

@@ -34,8 +34,9 @@ const (
 
 	// maxCleanupGateReasonBytes bounds the gate's stated reason a removal-gate
 	// refusal quotes, after credentials and escape sequences are scrubbed
-	// from it.
-	maxCleanupGateReasonBytes = 300
+	// from it. The command's own words are cut far shorter where they are
+	// quoted; the room is for the names and causes of missing secrets.
+	maxCleanupGateReasonBytes = 1200
 )
 
 // The refusal words only cleanup prints. The others it shares with retask

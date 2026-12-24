@@ -114,13 +114,13 @@ var printScrubAllow = []printAllow{
 		file: "on_reap.go", fn: "onReapStep.run", what: "the secrets warning line",
 		args: []string{"line"},
 		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
-			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+			"against the name pattern; the parts from outside, a stored-values notice and the resolution problem, pass scrubOnReapText there",
 	},
 	{
 		file: "removal_gate.go", fn: "removalGate.checkEnded", what: "the secrets warning line",
 		args: []string{"line"},
 		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
-			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+			"against the name pattern; the parts from outside, a stored-values notice and the resolution problem, pass scrubOnReapText there",
 	},
 	{
 		file: "removal_gate.go", fn: "removalGate.askEnded", what: "the spare line's reason",

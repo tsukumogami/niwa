@@ -2684,10 +2684,12 @@ group, with stdin at `/dev/null` and this environment and nothing else:
 starting `NIWA_` or a credential-shaped name among them), and a `timeout`
 that doesn't parse or isn't positive is refused at load.
 
-A secret that doesn't resolve never changes the answer by itself: the command
-runs without it, and what it exits with decides, as always. A command that
-can't answer without its credential should exit non-zero, which keeps the
-path.
+niwa doesn't start the command when a listed secret has no value. The path is
+kept as "could not check", never as held, and the reason names the table, the
+keys, why each has no value and what to do about it (see "Secrets for the
+removal commands" below). So a listed secret that has no value on a machine,
+one declared optional included, keeps every instance there. List only the
+secrets the command can't answer without.
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read
@@ -2797,9 +2799,17 @@ read: a personal value has to sit in `[env.secrets]` or `[claude.env.secrets]`
 of one of those tables, and personal `[env.vars]` and env files don't supply
 a listed name. A value in `[claude.env.secrets]`
 wins over one in `[env.secrets]`, as it does in an instance's settings.
-Provider credentials come from the same places apply takes them, and a
-provider that can't be reached falls back to the value apply last stored, as
-apply does. Each layer is cut down to the listed names before anything is
+Provider credentials come from the same places apply takes them. When a
+provider's sign-in has expired, or it can't be reached or doesn't answer in
+time, niwa uses the value apply last stored for that project and key, by the
+rules apply and dispatch use, and prints one line for the project:
+
+```
+niwa: warning: before_remove: using stored values that may be stale for infisical project 1234 (env dev, path /, https://app.infisical.com): the provider timed out; the oldest value is 3 hours old. Run `infisical login` to refresh them.
+```
+
+A provider that answers is believed: a key it says doesn't exist, or refuses
+access to, gets no stored value. Each layer is cut down to the listed names before anything is
 resolved, so niwa asks a provider only for the listed keys, and a layer
 that holds none of them opens no provider. What a provider fetches to answer
 is its own: Infisical, for one, exports the whole folder a key sits in and
@@ -2822,19 +2832,44 @@ there. A dialog outside niwa's control, such as an operating system keyring
 asking to unlock, can still appear; nothing waits on it past the bound
 below. It may take at most half of the time
 the step has left, and never more than 5 seconds; that time comes out of the
-step's budget, not out of the command's own `timeout`. A provider that hasn't
-answered by then is abandoned.
+step's budget, not out of the command's own `timeout`. The providers get four
+fifths of it (4 of the 5 seconds), and the rest is for reading the stored
+values. A provider that hasn't answered by then counts as timed out, however
+long its own limits are.
 
-**A name that doesn't resolve.** The command still runs, without it, and the
-step prints one line naming the keys and why, never a value:
+**A name with no value.** The two commands differ here, because one runs before
+the removal and the other after it.
+
+`before_remove` isn't started. Without its credential it could only fail, and
+its failure would read as a decision to keep the path. The path is kept as
+"could not check" (`"removal_answer": "could-not-check"` in
+`niwa cleanup --json`), and a removal pass and `niwa reap --verdict-only` give
+the same reason:
 
 ```
-niwa: warning: on-reap: no value for MY_TOOL_ACCESS_KEY from the workspace's secrets (resolving took longer than 5s and was abandoned); the command runs without them
+niwa: kept <instance>: [session.before_remove] was not started: its secrets list names keys with no value: MY_TOOL_ACCESS_KEY (the vault sign-in is missing or expired and no earlier value is stored; run `infisical login`). Either store a value (`niwa apply` does once the vault gives one) or take the key off that list
 ```
 
-The command then decides as it always does: an on-reap run that fails for the
-missing credential counts as a failed run, and a `before_remove` command that
-exits non-zero keeps the path.
+There are two ways out. Store a value: sign in and run `niwa apply`, which
+stores what the vault gives it, or give the key a value in a configuration
+layer. Or, when the command can answer without the key, take it off
+`[session.before_remove]`'s `secrets` list.
+
+The reason tells these apart: the sign-in is missing or expired, the vault
+didn't answer in time, it can't be reached, it has no such key, it refused
+access, its client isn't installed, and no configuration layer gives the key a
+value. niwa can't tell why a vault stayed silent. An expired sign-in can look
+like that, and `niwa status --check-vault`, run in an instance, asks the vault
+without niwa's short limit and shows what it says.
+
+`on_reap` still runs, without the missing name. The session it is about is
+already removed, so not starting it could leave its work undone for good. The
+step prints one line naming the keys and why, never a value, and a run that
+fails for the missing credential counts as a failed run and is tried again:
+
+```
+niwa: warning: on-reap: no value for MY_TOOL_ACCESS_KEY from the workspace's secrets (the vault has no such key); the command runs without them
+```
 
 **Limits.** The values are workspace secrets handed to a command the workspace
 configuration installs, with that command's trust. niwa keeps them out of its
