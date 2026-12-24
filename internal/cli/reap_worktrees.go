@@ -84,6 +84,9 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 	// once, for the first worktree whose session has ended.
 	var env *removal.Env
 	var live liveReads
+	// One budget for the whole sweep: a refusal that covers every question
+	// stops the proofs after it too.
+	budget := &askBudget{limit: sweepRequestLimit}
 	removed := 0
 	for _, instance := range instances {
 		// An opted-out instance's worktrees aren't niwa's to tear down, as
@@ -162,6 +165,9 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			// `niwa worktree destroy`. git's error text can quote the
 			// worktree too.
 			prover, closeProver := newWorktreeBranchProver(ctx, instance, st.Repo)
+			if prover.forge != nil {
+				prover.forge = budgetedProofForge{branchProofForge: prover.forge, budget: budget}
+			}
 			ended, err := worktree.DestroySessionProving(ctx, instance, st.SessionID, swept, swept, prover)
 			if err != nil || ended.BranchWarning != "" {
 				prover.takeBack(stderr)
@@ -180,6 +186,10 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 		}
 	}
 	live.report(stderr)
+	if reason := budget.stopped(); reason != "" {
+		fmt.Fprintf(stderr, "niwa: %s, so this sweep stopped asking about pull requests; every branch nothing else proved merged was kept\n",
+			removal.ScrubEvidence(lookupStopText(reason, budget.limit), 400))
+	}
 	return removed
 }
 
