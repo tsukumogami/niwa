@@ -30,6 +30,7 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^pull request (\d+) is open with branch "([^"]*)" of repo "([^"]*)" in the dispatch instance as its head$`, pullRequestIsOpen)
 	ctx.Step(`^the fake forge saw a read of pull request (\d+) and (\d+) compare calls?$`, theFakeForgeSaw)
 	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance is deleted, with "([^"]*)" checked out$`, branchIsDeleted)
+	ctx.Step(`^the change of the lost commit "([^"]*)" in repo "([^"]*)" of the dispatch instance is pushed as branch "([^"]*)", with "([^"]*)" checked out after$`, lostChangeIsPushed)
 	ctx.Step(`^the output names the worker's instance$`, theOutputNamesTheWorkersInstance)
 	ctx.Step(`^the https git server serves "([^"]*)" holding the fake forge's branches$`, theServerServesTheForgesBranches)
 	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance moves on by one commit$`, branchMovesOn)
@@ -365,6 +366,46 @@ func branchIsDeleted(ctx context.Context, branch, repo, keep string) (context.Co
 	}
 	_, err = proofGit(dir, "branch", "-q", "-D", branch)
 	return ctx, err
+}
+
+// lostChangeIsPushed finds the commit with the given subject in the log of
+// HEAD, makes its change again on main and pushes that as branch to the
+// repository the proof remote serves. The remote then has the change and none
+// of the commits it was made on, and the clone gains no local branch.
+func lostChangeIsPushed(ctx context.Context, subject, repo, branch, after string) (context.Context, error) {
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	ids, err := proofGit(dir, "log", "-g", "--format=%H", "--fixed-strings", "--grep="+subject, "HEAD")
+	if err != nil {
+		return ctx, err
+	}
+	id, _, _ := strings.Cut(strings.TrimSpace(ids), "\n")
+	if id == "" {
+		return ctx, fmt.Errorf("the log of HEAD has no commit %q", subject)
+	}
+	g, err := gitServerFrom(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	served, err := g.repoDir("acme/myapp.git")
+	if err != nil {
+		return ctx, err
+	}
+	for _, args := range [][]string{
+		{"checkout", "-q", "--detach", "origin/main"},
+		{"cherry-pick", id},
+		{"push", "-q", served, "HEAD:refs/heads/" + branch},
+		// A push by path moves no tracking branch; a push to proof would.
+		{"update-ref", "refs/remotes/proof/" + branch, "HEAD"},
+		{"checkout", "-q", after},
+	} {
+		if _, err := proofGit(dir, args...); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
 }
 
 func theOutputNamesTheWorkersInstance(ctx context.Context) error {

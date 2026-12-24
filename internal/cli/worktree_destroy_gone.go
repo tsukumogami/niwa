@@ -195,9 +195,12 @@ func releasedLine(r release.Release) string {
 
 // takeBackGoneRecord drops the removal record judgeGoneWorktree wrote, for a
 // destroy that then deleted nothing after all, so the log shows no removal
-// that didn't happen. A failure is said on w.
-func takeBackGoneRecord(w io.Writer, j goneJudgement) {
-	takeBackRemovalRecord(w, j.root, j.record)
+// that didn't happen. A branch that isn't there any more keeps its record. A
+// failure is said on w.
+func takeBackGoneRecord(w io.Writer, instanceRoot string, j goneJudgement) {
+	if branchesStillThere(instanceRoot, j.released) {
+		takeBackRemovalRecord(w, j.root, j.record)
+	}
 }
 
 // repoAbsentFromInstance returns "" only when repo is positively absent from
