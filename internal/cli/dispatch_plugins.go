@@ -104,7 +104,7 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// registry (~/.claude/plugins/known_marketplaces.json), never in the project
 	// settings that declare it, and only an interactive session registers those.
 	//
-	// A github source is cloned on every pre-warm -- the clone needs the network
+	// Adding a github source clones it -- the clone needs the network
 	// and is what races a session's startup. A directory source is already on
 	// disk, so it is only registered, and only when the registry has no entry by
 	// that name (#385): an add under a registered name with a different path

@@ -13,11 +13,19 @@ import (
 // The marketplace a Fixture pins and the plugin it enables from it.
 const (
 	Marketplace = "demo"
-	Repo        = "org/demo"
+	Repo        = "testorg/demo"
 	Ref         = "v1.0.0"
 	Version     = "1.0.0"
 	Plugin      = "demo@demo"
 )
+
+const source = `{"source": "github", "repo": "` + Repo + `", "ref": "` + Ref + `"}`
+
+// files are the plugin's files, by their path in its directory.
+var files = map[string]string{
+	".claude-plugin/plugin.json": `{"name": "demo", "version": "` + Version + `"}`,
+	"skills/demo/SKILL.md":       "# Demo\n",
+}
 
 // Fixture is a home and an instance with Plugin installed at Ref. Its files
 // can be edited to break one condition at a time.
@@ -27,8 +35,9 @@ type Fixture struct {
 	// Clone is the marketplace clone, detached at Commit, which tag Ref names.
 	Clone  string
 	Commit string
-	// Copy is the installed copy of the plugin.
-	Copy string
+	// Source is the plugin's directory in the clone, and Copy its installed
+	// copy.
+	Source, Copy string
 
 	Settings, LocalSettings, Registry, Installed string
 }
@@ -44,34 +53,49 @@ func New(t testing.TB) *Fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f := Install(t, home, instance)
+	settings := `{"enabledPlugins": {"` + Plugin + `": true},
+  "extraKnownMarketplaces": {"` + Marketplace + `": {"source": ` + source + `}}}`
+	Write(t, f.Settings, settings)
+	Write(t, f.LocalSettings, settings)
+	return f
+}
+
+// Install writes what home holds once Plugin is installed for instance, a path
+// with its links resolved, and leaves the instance's own files alone. It clears
+// the variables that move Claude Code's folders for the rest of the test.
+func Install(t testing.TB, home, instance string) *Fixture {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", "")
 	plugins := filepath.Join(home, ".claude", "plugins")
+	clone := filepath.Join(plugins, "marketplaces", Marketplace)
 	f := &Fixture{
 		Home:          home,
 		Instance:      instance,
-		Clone:         filepath.Join(plugins, "marketplaces", Marketplace),
+		Clone:         clone,
+		Source:        filepath.Join(clone, "plugins", "demo"),
 		Copy:          filepath.Join(plugins, "cache", Marketplace, "demo", Version),
 		Settings:      filepath.Join(instance, ".claude", "settings.json"),
 		LocalSettings: filepath.Join(instance, ".claude", "settings.local.json"),
 		Registry:      filepath.Join(plugins, "known_marketplaces.json"),
 		Installed:     filepath.Join(plugins, "installed_plugins.json"),
 	}
-	if err := os.MkdirAll(f.Clone, 0o755); err != nil {
-		t.Fatal(err)
+	Write(t, filepath.Join(clone, ".claude-plugin", "marketplace.json"),
+		`{"name": "`+Marketplace+`", "plugins": [{"name": "demo", "source": "./plugins/demo"}]}`)
+	for name, body := range files {
+		Write(t, filepath.Join(f.Source, filepath.FromSlash(name)), body)
+		Write(t, filepath.Join(f.Copy, filepath.FromSlash(name)), body)
 	}
 	f.Git(t, "init", "-q", "-b", "main")
-	f.Git(t, "commit", "-q", "--allow-empty", "-m", "release")
+	f.Git(t, "add", "-A")
+	f.Git(t, "commit", "-q", "-m", "release")
 	f.Git(t, "tag", "-a", Ref, "-m", Ref)
 	f.Git(t, "checkout", "-q", "--detach", Ref)
 	f.Commit = f.Git(t, "rev-parse", "HEAD")
 
-	source := `{"source": {"source": "github", "repo": "` + Repo + `", "ref": "` + Ref + `"}`
-	settings := `{"enabledPlugins": {"` + Plugin + `": true},
-  "extraKnownMarketplaces": {"` + Marketplace + `": ` + source + `}}}`
-	Write(t, f.Settings, settings)
-	Write(t, f.LocalSettings, settings)
-	Write(t, f.Registry, `{"`+Marketplace+`": `+source+`, "installLocation": "`+f.Clone+`"}}`)
+	Write(t, f.Registry, `{"`+Marketplace+`": {"source": `+source+`, "installLocation": "`+clone+`"}}`)
 	Write(t, f.Installed, `{"version": 2, "plugins": {"`+Plugin+`": [`+f.Record("local", instance, f.Commit)+`]}}`)
-	Write(t, filepath.Join(f.Copy, ".claude-plugin", "plugin.json"), `{"name": "demo", "version": "`+Version+`"}`)
 	return f
 }
 
@@ -107,6 +131,17 @@ func Write(t testing.TB, path, body string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Remove deletes path, which must exist, and all under it.
+func Remove(t testing.TB, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(path); err != nil {
 		t.Fatal(err)
 	}
 }

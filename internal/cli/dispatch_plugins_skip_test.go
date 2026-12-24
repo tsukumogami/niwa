@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/testutil/pinnedplugin"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // pinnedInstance is an instance with everything installed at its pin, under a
@@ -71,6 +74,14 @@ func TestPrewarm_RunsTheCommandsWithoutProof(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{name: "installed copy incomplete", spoil: func(t *testing.T, f *pinnedplugin.Fixture) {
+			pinnedplugin.Remove(t, filepath.Join(f.Copy, "skills"))
+		}},
+		{name: "instance removed and made again at the same path", spoil: func(t *testing.T, f *pinnedplugin.Fixture) {
+			// The record outlives the instance; what the commands wrote in it
+			// doesn't.
+			pinnedplugin.Remove(t, f.LocalSettings)
+		}},
 		{name: "changed pin", ref: "v2.0.0", spoil: func(t *testing.T, f *pinnedplugin.Fixture) {
 			replace(t, f.Settings, pinnedplugin.Ref, "v2.0.0")
 		}},
@@ -86,6 +97,13 @@ func TestPrewarm_RunsTheCommandsWithoutProof(t *testing.T) {
 			}
 		}},
 		{name: "installed plugins file unreadable", spoil: func(t *testing.T, f *pinnedplugin.Fixture) {
+			// Reading a directory fails for every user, root included.
+			pinnedplugin.Remove(t, f.Installed)
+			if err := os.Mkdir(f.Installed, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "installed plugins file not JSON", spoil: func(t *testing.T, f *pinnedplugin.Fixture) {
 			pinnedplugin.Write(t, f.Installed, `{not json`)
 		}},
 		{name: "installed plugins file in an unknown format", spoil: func(t *testing.T, f *pinnedplugin.Fixture) {
@@ -128,6 +146,63 @@ func TestPrewarm_OneMissingPluginRunsItsMarketplacesCommands(t *testing.T) {
 	}
 }
 
+// A skipped marketplace leaves settings.local.json and niwa's record of it as
+// they were, so the removal rule, which `niwa cleanup` follows, still takes the
+// file as niwa's own.
+func TestApply_ASkippedMarketplaceKeepsTheSettingsRecord(t *testing.T) {
+	w := newSettingsRecordWorkspace(t)
+	configDir := filepath.Join(w.root, config.ConfigDir)
+	cfg := w.config(t, pinnedplugin.Ref)
+	if _, err := w.applier.Create(context.Background(), cfg, configDir, w.root, "demo-ws"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	instance, err := filepath.EvalSymlinks(w.instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedplugin.Install(t, os.Getenv("HOME"), instance)
+	calls := recordPluginCalls(t, nil)
+	settings := filepath.Join(w.instance, ".claude", "settings.local.json")
+	before := hashOf(t, settings)
+	if got := settingsRecordHash(t, w.instance); got != before {
+		t.Fatalf("the new instance's record is %q for a file hashing to %q, so this test proves nothing", got, before)
+	}
+
+	if err := w.applier.Apply(context.Background(), cfg, configDir, w.instance); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	if len(*calls) != 0 {
+		t.Errorf("ran %v, want no command", *calls)
+	}
+	if hashOf(t, settings) != before {
+		t.Error("the apply changed settings.local.json")
+	}
+	if got := settingsRecordHash(t, w.instance); got != before {
+		t.Errorf("the record's hash is %q, want %q", got, before)
+	}
+	if got := w.outsideEvidence(t); got != "" {
+		t.Errorf("the removal rule keeps the instance: %s", got)
+	}
+}
+
+// settingsRecordHash is the content hash niwa's state records for the
+// instance's settings.local.json, or "" with no record.
+func settingsRecordHash(t *testing.T, instance string) string {
+	t.Helper()
+	state, err := workspace.LoadState(instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(instance, filepath.FromSlash(workspace.ProvisionedLocalSettingsRel))
+	for _, mf := range state.ManagedFiles {
+		if filepath.Clean(mf.Path) == want {
+			return mf.ContentHash
+		}
+	}
+	return ""
+}
+
 // Marketplaces that follow a branch or sit in a directory run what they always
 // did, beside a pinned one that is skipped.
 func TestPrewarm_UnpinnedMarketplacesKeepTheirCommands(t *testing.T) {
@@ -137,7 +212,7 @@ func TestPrewarm_UnpinnedMarketplacesKeepTheirCommands(t *testing.T) {
 	  "enabledPlugins": {"demo@demo": true, "branch@branch": true, "tools@tools": true},
 	  "extraKnownMarketplaces": {
 	    "branch": {"source": {"source": "github", "repo": "org/branch"}},
-	    "demo": {"source": {"source": "github", "repo": "org/demo", "ref": "v1.0.0"}},
+	    "demo": {"source": {"source": "github", "repo": "testorg/demo", "ref": "v1.0.0"}},
 	    "tools": {"source": {"source": "directory", "path": "`+dir+`"}}
 	  }
 	}`)

@@ -11,16 +11,21 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 )
 
 // installedPluginsVersion is the installed_plugins.json format
 // CheckPinnedInstall knows.
 const installedPluginsVersion = 2
 
-// pinnedGitTimeout bounds the one local git read CheckPinnedInstall makes.
+// pinnedGitTimeout bounds each local git read CheckPinnedInstall makes.
 const pinnedGitTimeout = 10 * time.Second
 
 // PinnedMarketplace is a GitHub marketplace an instance's settings pin, with
@@ -60,12 +65,21 @@ type installRecord struct {
 //   - Each plugin has a local-scope record for this instance, every record
 //     this instance has of it is at that commit, and the installed copy is
 //     there at the recorded version.
+//   - The plugin's directory in the clone, and the installed copy, hold every
+//     file the commit has there, at its size. A session may read either one.
 //
 // The tag is read from the local clone, so one moved on the remote afterwards
-// isn't noticed.
+// isn't noticed: a pin names a release, whose tag isn't expected to move. A
+// plugin that declares dependencies is never proven, since those aren't
+// checked.
 func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarketplace, opts ...Option) error {
 	if m.Repo == "" || m.Ref == "" {
 		return errors.New("the marketplace isn't pinned")
+	}
+	// Either one may send Claude Code to a plugin folder other than the one
+	// read here.
+	if os.Getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR") != "" || claudeconfig.IgnoredRelative(os.Getenv) {
+		return errors.New("the environment moves Claude Code's plugin folder")
 	}
 	want := githubSource{Source: "github", Repo: m.Repo, Ref: m.Ref}
 
@@ -82,7 +96,7 @@ func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarket
 		return fmt.Errorf("settings.local.json doesn't declare marketplace %q at %s", m.Name, m.Ref)
 	}
 
-	path, err := LocateMarketplaces(opts...)
+	file, err := LocateMarketplaces(opts...)
 	if err != nil {
 		return err
 	}
@@ -90,7 +104,7 @@ func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarket
 		Source          githubSource `json:"source"`
 		InstallLocation string       `json:"installLocation"`
 	}
-	if err := readJSON(path, &registry); err != nil {
+	if err := readJSON(file, &registry); err != nil {
 		return err
 	}
 	registered := registry[m.Name]
@@ -102,14 +116,14 @@ func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarket
 		return err
 	}
 
-	if path, err = Locate(opts...); err != nil {
+	if file, err = Locate(opts...); err != nil {
 		return err
 	}
 	var installed struct {
 		Version int                        `json:"version"`
 		Plugins map[string][]installRecord `json:"plugins"`
 	}
-	if err := readJSON(path, &installed); err != nil {
+	if err := readJSON(file, &installed); err != nil {
 		return err
 	}
 	if installed.Version != installedPluginsVersion {
@@ -119,48 +133,121 @@ func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarket
 		if local.EnabledPlugins[plugin] != true {
 			return fmt.Errorf("settings.local.json doesn't enable plugin %q", plugin)
 		}
-		if err := checkInstallRecords(instanceRoot, installed.Plugins[plugin], commit); err != nil {
+		copies, err := checkInstallRecords(instanceRoot, installed.Plugins[plugin], commit)
+		if err != nil {
+			return fmt.Errorf("plugin %q: %w", plugin, err)
+		}
+		if err := checkPluginFiles(ctx, registered.InstallLocation, commit, strings.TrimSuffix(plugin, "@"+m.Name), copies); err != nil {
 			return fmt.Errorf("plugin %q: %w", plugin, err)
 		}
 	}
 	return nil
 }
 
-// checkInstallRecords checks one plugin's records against the pinned commit.
-// Records of other projects are passed over.
-func checkInstallRecords(instanceRoot string, records []installRecord, commit string) error {
+// checkPluginFiles checks that the plugin's directory in the clone, and each
+// of copies, has every file the commit has in that directory, at its size.
+func checkPluginFiles(ctx context.Context, clone, commit, plugin string, copies []string) error {
+	manifest, err := gitOutput(ctx, clone, "cat-file", "blob", commit+":.claude-plugin/marketplace.json")
+	if err != nil {
+		return fmt.Errorf("reading the marketplace manifest: %w", err)
+	}
+	var marketplace struct {
+		Plugins []struct {
+			Name   string          `json:"name"`
+			Source json.RawMessage `json:"source"`
+		} `json:"plugins"`
+	}
+	if err := json.Unmarshal(manifest, &marketplace); err != nil {
+		return fmt.Errorf("parsing the marketplace manifest: %w", err)
+	}
+	dir := ""
+	for _, p := range marketplace.Plugins {
+		if p.Name != plugin {
+			continue
+		}
+		// A source that isn't a string is another repository or a package.
+		if err := json.Unmarshal(p.Source, &dir); err != nil {
+			return errors.New("the plugin doesn't come from the marketplace's own files")
+		}
+	}
+	if !strings.HasPrefix(dir, "./") || !filepath.IsLocal(filepath.FromSlash(dir)) {
+		return errors.New("the marketplace names no directory for the plugin")
+	}
+	dir = path.Clean(dir)
+	tree := commit + ":"
+	if dir != "." {
+		tree += dir
+	}
+	files, err := gitOutput(ctx, clone, "ls-tree", "-r", "-l", "-z", "--full-tree", tree)
+	if err != nil {
+		return fmt.Errorf("listing the plugin's files: %w", err)
+	}
+	if len(files) == 0 {
+		return errors.New("the plugin has no files")
+	}
+	roots := append([]string{filepath.Join(clone, filepath.FromSlash(dir))}, copies...)
+	for _, entry := range strings.Split(strings.TrimSuffix(string(files), "\x00"), "\x00") {
+		// "<mode> <type> <object> <size>\t<path>"
+		meta, name, ok := strings.Cut(entry, "\t")
+		fields := strings.Fields(meta)
+		if !ok || len(fields) != 4 || !strings.HasPrefix(fields[0], "100") {
+			return fmt.Errorf("the plugin holds something other than plain files: %s", name)
+		}
+		for _, root := range roots {
+			info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() || strconv.FormatInt(info.Size(), 10) != fields[3] {
+				return fmt.Errorf("%s isn't as released in %s", name, root)
+			}
+		}
+	}
+	return nil
+}
+
+// checkInstallRecords checks one plugin's records against the pinned commit
+// and returns the installed copies they name. Records of other projects are
+// passed over.
+func checkInstallRecords(instanceRoot string, records []installRecord, commit string) ([]string, error) {
 	// Claude Code records the working directory it ran in, which has its
 	// links resolved.
 	resolved, err := filepath.EvalSymlinks(instanceRoot)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	local := false
+	var copies []string
 	for _, r := range records {
 		if r.ProjectPath != instanceRoot && r.ProjectPath != resolved {
 			continue
 		}
 		if r.GitCommitSha != commit {
-			return fmt.Errorf("installed at commit %q, not the pinned %s", r.GitCommitSha, commit)
-		}
-		var manifest struct {
-			Version string `json:"version"`
+			return nil, fmt.Errorf("installed at commit %q, not the pinned %s", r.GitCommitSha, commit)
 		}
 		if !filepath.IsAbs(r.InstallPath) {
-			return errors.New("the record names no installed copy")
+			return nil, errors.New("the record names no installed copy")
+		}
+		var manifest struct {
+			Version      string          `json:"version"`
+			Dependencies json.RawMessage `json:"dependencies"`
 		}
 		if err := readJSON(filepath.Join(r.InstallPath, ".claude-plugin", "plugin.json"), &manifest); err != nil {
-			return err
+			return nil, err
 		}
 		if r.Version == "" || manifest.Version != r.Version {
-			return fmt.Errorf("the installed copy is version %q, recorded as %q", manifest.Version, r.Version)
+			return nil, fmt.Errorf("the installed copy is version %q, recorded as %q", manifest.Version, r.Version)
+		}
+		if manifest.Dependencies != nil {
+			return nil, errors.New("it declares dependencies")
 		}
 		local = local || r.Scope == "local"
+		copies = append(copies, r.InstallPath)
 	}
 	if !local {
-		return errors.New("not installed for this instance")
+		return nil, errors.New("not installed for this instance")
 	}
-	return nil
+	return copies, nil
 }
 
 // checkedOutTag returns the commit the clone at dir has checked out, when it
@@ -169,12 +256,8 @@ func checkedOutTag(ctx context.Context, dir, tag string) (string, error) {
 	if !filepath.IsAbs(dir) {
 		return "", errors.New("the marketplace has no clone")
 	}
-	ctx, cancel := context.WithTimeout(ctx, pinnedGitTimeout)
-	defer cancel()
-	// --git-dir keeps git from looking for a repository above dir. The last
-	// line is "HEAD" when no branch is checked out.
-	out, err := exec.CommandContext(ctx, "git", "--git-dir="+filepath.Join(dir, ".git"), "rev-parse",
-		"refs/tags/"+tag+"^{commit}", "HEAD", "--symbolic-full-name", "HEAD").Output()
+	// The last line is "HEAD" when no branch is checked out.
+	out, err := gitOutput(ctx, dir, "rev-parse", "refs/tags/"+tag+"^{commit}", "HEAD", "--symbolic-full-name", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("reading tag %s in the marketplace clone: %w", tag, err)
 	}
@@ -183,6 +266,18 @@ func checkedOutTag(ctx context.Context, dir, tag string) (string, error) {
 		return "", fmt.Errorf("the marketplace clone isn't checked out at tag %s", tag)
 	}
 	return lines[0], nil
+}
+
+// gitOutput reads from the clone at dir. It never reaches the network.
+func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, pinnedGitTimeout)
+	defer cancel()
+	// --git-dir keeps git from looking for a repository above dir.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + filepath.Join(dir, ".git")}, args...)...)
+	// The caller's own GIT_* variables may point at another repository.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")
+	return cmd.Output()
 }
 
 func readJSON(path string, into any) error {
