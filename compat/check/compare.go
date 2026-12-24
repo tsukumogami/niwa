@@ -37,23 +37,26 @@ type comparison struct {
 // points its outside program at now, all under work.
 func newComparison(ctx context.Context, root, tag string, now *modserve.Module, work string) (*comparison, error) {
 	c := &comparison{tag: tag, tree: filepath.Join(work, "tree"), now: now}
+	err := extract(ctx, root, tag, c.tree)
+	if err != nil {
+		return nil, fmt.Errorf("taking out %s: %w", tag, err)
+	}
+	if c.was, err = modserve.PublishAll(ctx, c.tree, work); err != nil {
+		return nil, fmt.Errorf("%s: %w", tag, err)
+	}
+	// Both ledgers write names under the module's path, so this comes before
+	// they are read. No line can declare it: a line is about one name.
+	if c.was.Path != now.Path {
+		return nil, fmt.Errorf("the library is %s at %s and %s now, which takes every name it had from its callers and breaks niwa's compatibility promise (%s)", c.was.Path, tag, now.Path, promisePage)
+	}
 	declared, err := readLedger(root, now.Path)
 	if err != nil {
 		return nil, err
-	}
-	if err := extract(ctx, root, tag, c.tree); err != nil {
-		return nil, fmt.Errorf("taking out %s: %w", tag, err)
 	}
 	if c.shipped, err = readLedger(c.tree, now.Path); err != nil {
 		return nil, fmt.Errorf("in %s: %w", tag, err)
 	}
 	c.live = live(declared, c.shipped)
-	if c.was, err = modserve.PublishAll(ctx, c.tree, work); err != nil {
-		return nil, err
-	}
-	if c.was.Path != now.Path {
-		return nil, fmt.Errorf("the library is %s at %s and %s now, which takes every name it had from its callers and breaks niwa's compatibility promise (%s)", c.was.Path, tag, now.Path, promisePage)
-	}
 	if c.program, err = now.Use(ctx, filepath.Join(c.tree, filepath.FromSlash(consumerDir)), filepath.Join(work, "program")); err != nil {
 		return nil, fmt.Errorf("%s's outside program: %w", tag, err)
 	}
@@ -108,8 +111,38 @@ func extract(ctx context.Context, root, tag, dir string) error {
 // check doesn't.
 type broken struct {
 	name      string
-	was, now  string // on the first platform; now is empty when the name is gone
 	platforms []string
+	changes   []change // one for each different change among the platforms
+}
+
+// change is what a name was and is on some platforms.
+type change struct {
+	was, now  string // now is "gone" when the name is
+	platforms []string
+}
+
+// add records that b's name was one line and is another on platform.
+func (b *broken) add(was, now, platform string) {
+	b.platforms = append(b.platforms, platform)
+	i := slices.IndexFunc(b.changes, func(c change) bool { return c.was == was && c.now == now })
+	if i < 0 {
+		i = len(b.changes)
+		b.changes = append(b.changes, change{was: was, now: now})
+	}
+	b.changes[i].platforms = append(b.changes[i].platforms, platform)
+}
+
+// text is what the check prints about b, whose package is pkg.
+func (b *broken) text(pkg string) string {
+	var s strings.Builder
+	fmt.Fprintf(&s, "  %s.%s on %s\n", pkg, b.name, strings.Join(b.platforms, ", "))
+	for _, c := range b.changes {
+		if len(b.changes) > 1 {
+			fmt.Fprintf(&s, "    on %s\n", strings.Join(c.platforms, ", "))
+		}
+		fmt.Fprintf(&s, "    was: %s\n    now: %s\n", c.was, c.now)
+	}
+	return s.String()
 }
 
 // breaks compares what the two export on every platform: each line of the
@@ -136,9 +169,9 @@ func (c *comparison) breaks(ctx context.Context) ([]*broken, error) {
 				continue
 			}
 			if all[f.Name] == nil {
-				all[f.Name] = &broken{name: f.Name, was: f.Line, now: line[f.Name]}
+				all[f.Name] = &broken{name: f.Name}
 			}
-			all[f.Name].platforms = append(all[f.Name].platforms, p)
+			all[f.Name].add(f.Line, cmp.Or(line[f.Name], "gone"), p)
 		}
 	}
 	if !covered {
@@ -205,15 +238,18 @@ func (c *comparison) run(ctx context.Context, out io.Writer) error {
 	var undeclared, wrong []string
 	used := map[string]bool{}
 	for _, b := range all {
-		if d := covering(c.live, b.name); d != nil {
-			used[d.Name] = true
+		// A type's line and its member's can both cover a break, and neither
+		// is then spare.
+		declared := false
+		for _, d := range c.live {
+			if d.covers(b.name) {
+				declared, used[d.Name] = true, true
+			}
+		}
+		if declared {
 			continue
 		}
-		now := b.now
-		if now == "" {
-			now = "gone"
-		}
-		text := fmt.Sprintf("  %s.%s on %s\n    was: %s\n    now: %s\n", c.was.Path, b.name, strings.Join(b.platforms, ", "), b.was, now)
+		text := b.text(c.was.Path)
 		if d := covering(c.shipped, b.name); d != nil {
 			text += fmt.Sprintf("    the line %q shipped in %s and covers no later break: this one needs a line with a new sentence\n", c.was.Path+"."+d.Name+": "+d.Sentence, c.tag)
 		}

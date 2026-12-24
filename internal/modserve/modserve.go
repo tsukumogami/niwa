@@ -183,7 +183,7 @@ func publish(ctx context.Context, root string, files []string, work string) (*Mo
 	proxy := filepath.Join(work, "proxy")
 	modPath, err := serve(ctx, root, files, proxy)
 	if err != nil {
-		return nil, fmt.Errorf("serving the checkout: %w", err)
+		return nil, fmt.Errorf("serving the module at its root: %w", err)
 	}
 	served, err := readMod(ctx, root)
 	if err != nil {

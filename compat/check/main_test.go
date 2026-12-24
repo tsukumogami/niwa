@@ -92,13 +92,12 @@ func TestTheFirstReleaseIsReportedAndDeclared(t *testing.T) {
 		if (err != nil) != c.fails {
 			t.Errorf("%s: the check returned %v", c.name, err)
 		}
-		if !strings.HasSuffix(out, "\n"+didNotRun+"no-earlier-release\n") {
-			t.Errorf("%s: the check printed\n%s", c.name, out)
+		want := ""
+		for _, p := range []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"} {
+			want += "the outside program builds and vets against the checkout for " + p + "\n"
 		}
-		for _, p := range platforms {
-			if !strings.Contains(out, p) {
-				t.Errorf("%s: the check doesn't say it built for %s:\n%s", c.name, p, out)
-			}
+		if want += didNotRun + "no-earlier-release\n"; out != want {
+			t.Errorf("%s: the check printed\n%swant\n%s", c.name, out, want)
 		}
 	}
 }

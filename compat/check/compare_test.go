@@ -383,6 +383,51 @@ func TestALastReleaseWithNoProgramFails(t *testing.T) {
 	}
 }
 
+// A type's line and its member's are both used when both broke, whichever
+// comes first.
+func TestATypeAndItsMemberDeclared(t *testing.T) {
+	const whole, field = "example.com/lib.T: removed.\n", "example.com/lib.T.F: removed.\n"
+	root := released(t, map[string]string{"t.go": "package lib\n\ntype T struct{ F, G int }\n"})
+	commit(t, root, map[string]string{"t.go": ""})
+	for _, ledger := range []string{whole + field, field + whole} {
+		commit(t, root, map[string]string{ledgerFile: ledger})
+		passing(t, root, ledger, strings.TrimSpace(whole), strings.TrimSpace(field))
+	}
+	commit(t, root, map[string]string{ledgerFile: whole + whole})
+	if _, err := check(t, root); err == nil || !strings.Contains(err.Error(), ledgerFile+":2: line 1 declares example.com/lib.T too") {
+		t.Errorf("with two lines for one name, the check returned %v", err)
+	}
+}
+
+// Where a name changed in one way on one system and another way on the other,
+// the check says both.
+func TestABreakThatDiffersByPlatform(t *testing.T) {
+	root := released(t, map[string]string{"count.go": "package lib\n\nfunc Count() int { return 1 }\n"})
+	commit(t, root, map[string]string{"count.go": "", "count_linux.go": "package lib\n\nfunc Count() string { return \"\" }\n"})
+	_, err := check(t, root)
+	const want = "  example.com/lib.Count" + everywhere +
+		"    on linux/amd64, linux/arm64\n    was: func Count() int\n    now: func Count() string\n" +
+		"    on darwin/amd64, darwin/arm64\n    was: func Count() int\n    now: gone\n"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the check returned %v, want it to hold\n%s", err, want)
+	}
+}
+
+// Another module path takes every name away. It is said once, whatever the
+// release's ledger holds.
+func TestAnotherModulePathBreaksThePromise(t *testing.T) {
+	root := released(t, map[string]string{ledgerFile: "example.com/lib.Old: removed.\n"})
+	moved := map[string]string{}
+	for name, body := range clone {
+		moved[name] = strings.ReplaceAll(body, "example.com/lib", "example.com/moved")
+	}
+	moved[ledgerFile] = ""
+	commit(t, root, moved)
+	if _, err := check(t, root); err == nil || !strings.Contains(err.Error(), "the library is example.com/lib at v1.1.0 and example.com/moved now") || !strings.Contains(err.Error(), "compatibility promise") {
+		t.Errorf("the check returned %v", err)
+	}
+}
+
 func TestReadLedger(t *testing.T) {
 	const pkg = "example.com/lib"
 	for text, want := range map[string]string{
