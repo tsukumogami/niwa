@@ -216,8 +216,10 @@ func TestDispatchRecorded(t *testing.T) {
 				t.Run("dispatch with a long task", func(t *testing.T) {
 					t.Parallel()
 					w := newLaunchFixture(t, niwa, agent, kind)
-					w.task = strings.Repeat(strings.Repeat("a long task ", 80)+"\n", 150)
-					check(t, "dispatch with a long task", change(dispatched, w.dispatch(t)))
+					w.task = longTask(t)
+					lines := w.dispatch(t)
+					checkLongTaskFiled(t, dispatched, lines, w.task)
+					check(t, "dispatch with a long task", change(dispatched, lines))
 				})
 				t.Run("dispatch attached", func(t *testing.T) {
 					t.Parallel()
@@ -249,6 +251,49 @@ type launchFixture struct {
 }
 
 const launchTask = "first line\n--second \"line\" 'quoted' é\n"
+
+// longTask can be passed to niwa on Linux, where one argument holds 131,072
+// bytes with its ending NUL, and is too long to be passed on with niwa's own
+// text ahead of it, about 1,550 bytes at the least. So niwa writes it to a
+// file, which is what the case with it records.
+func longTask(t *testing.T) string {
+	t.Helper()
+	const limit = 131072
+	task := strings.Repeat(strings.Repeat("a long task ", 80)+"\n", 136)
+	if size := len(task) + 1; size > limit {
+		t.Fatalf("the long task is %d bytes with its NUL, over the %d one argument holds on Linux", size, limit)
+	}
+	return task
+}
+
+// checkLongTaskFiled fails unless niwa's own text, as it goes ahead of every
+// task (dispatched holds it), makes task too long for one argument, and the
+// dispatch that got lines wrote the task to a file.
+func checkLongTaskFiled(t *testing.T, dispatched, lines []string, task string) {
+	t.Helper()
+	const limit = 131071
+	size := len(task)
+	for _, l := range dispatched {
+		_, quoted, ok := strings.Cut(l, "start claude --bg #1 --|")
+		if !ok {
+			continue
+		}
+		text, err := strconv.Unquote(quoted[strings.Index(quoted, " ")+1:])
+		must(t, err)
+		if strings.HasPrefix(launchTask, text+"\n") {
+			break
+		}
+		size += len(text) + 1
+	}
+	if size <= limit {
+		t.Errorf("niwa's text and the long task are %d bytes, which fit in the %d one argument carries, so no file is needed", size, limit)
+	}
+	if !slices.ContainsFunc(lines, func(l string) bool {
+		return strings.HasPrefix(l, "file ") && strings.Contains(l, "/.niwa/dispatch-prompts/")
+	}) {
+		t.Errorf("the long task wasn't written to a file; with niwa's text it's %d bytes, and one argument carries %d", size, limit)
+	}
+}
 
 func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *launchFixture {
 	t.Helper()
