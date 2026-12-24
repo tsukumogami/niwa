@@ -206,7 +206,9 @@ The session-to-instance binding is written at the workspace root under
 reaper, which joins each instance to its session by `session_id` and checks that
 session's job entry — never by cwd. (Keying on cwd would be wrong anyway: a hook's
 reported cwd is the launch root, not the instance, since the agent's `cd` moves
-only the Bash tool's directory.)
+only the Bash tool's directory.) These are the main members.
+`formats/session-mapping/v1.schema.json` defines every one, for a program that
+reads the file (see [Published formats](library.md#published-formats)).
 
 | Field | Description |
 |-------|-------------|

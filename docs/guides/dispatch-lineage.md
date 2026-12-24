@@ -181,7 +181,9 @@ nothing that tears an instance down touches it: a reap of any kind, `niwa
 destroy` with or without `--keep-session`, `niwa reset`, a failing on-reap
 command and `niwa apply` all leave entries as they were. Entries last until the
 workspace is destroyed; `niwa destroy --workspace` removes the store with it. A
-workspace that never dispatched has no store.
+workspace that never dispatched has no store. For a program that reads an entry,
+`formats/lineage-entry/v1.schema.json` defines every member (see
+[Published formats](library.md#published-formats)).
 
 An entry records the dispatcher at dispatch time and never changes after the
 worker's session id is filled in. Re-parenting a session by message, or a
