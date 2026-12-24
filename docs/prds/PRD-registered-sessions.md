@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A program that runs Claude Code sessions itself can put one in a niwa folder,
   but niwa takes the session for finished as soon as the program closes. A
@@ -18,7 +18,7 @@ upstream: docs/briefs/BRIEF-registered-sessions.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
