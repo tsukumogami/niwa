@@ -123,12 +123,13 @@ niwa, without its setup, its command gate and its record of who may do what.
   folder as it was before the call, or a held folder that `niwa sessions` lists with its
   program.
 - **R4. Registering again.** The same call for the same session, instance, program and
-  copy succeeds. It writes what is missing, changes nothing that is there apart from
-  completing a session mapping that niwa's hook wrote, and keeps the session's dispatch
-  id. When the session was known and had no hold, the answer says the hold was missing
-  and has been put back, starting now. It says so after a deliberate clear too, since
-  niwa can't tell the two apart. With no hold on it, a finished session can be
-  registered by any program, and keeps its dispatch id and grant.
+  copy succeeds. It writes what is missing, keeps the session's dispatch id, and changes
+  only two things that are there: a session mapping without a dispatch id is completed,
+  and an instance's copy of the authority record that has another id is written again
+  from the workspace's. When the session was known and had no hold, the answer says the
+  hold was missing and has been put back, starting now. It says so after a deliberate
+  clear too, since niwa can't tell the two apart. With no hold on it, a finished session
+  can be registered by any program, and keeps its dispatch id and grant.
 - **R25. Whether it runs.** Every answer says whether the session is running: yes, no or
   can't tell, with one of held sessions' fixed cause words and the process whose record
   is bad, if there is one. On yes it gives the process id and when that process started,
@@ -501,9 +502,10 @@ stands in for the session's process, as held sessions' tests do.
   it is decided)
 - [ ] **AC29.** A session in an instance from `niwa create` is registered and cleared.
   The clear doesn't say that a pass may remove the folder. `niwa resume` starts the
-  session, it finishes, and `niwa reap` leaves the folder, with its work pushed and past
-  the age a reap removes at. The same reap removes a twin that has the prepare call's
-  marker when it's registered. (R16, R28)
+  session, and once it has finished and left Claude Code's list, `niwa reap` leaves the
+  folder, with its work pushed and past the age a reap removes at. The same reap removes
+  a twin put through the same steps whose instance had the prepare call's marker when it
+  was registered. After such a resume `niwa retask` accepts the session too. (R16, R28)
 - [ ] **AC19.** For each stop in AC2 that left a hold, without registering again and with
   the clock a year on, `niwa reap` and the pass before a dispatch still keep the folder.
   (R17)

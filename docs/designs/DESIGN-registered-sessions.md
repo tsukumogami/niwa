@@ -494,9 +494,9 @@ does four things itself:
 - It saves the folder, the session id and its copy id before it registers.
 - It saves a note that it's about to start the session, then starts it, then saves the process
   id and start.
-- Before every start but the first, it looks for the process it may have left behind. It goes by
-  the id and start it saved. If it was stopped before it saved them, it looks for a process
-  with the session id among its arguments.
+- Before every try at a start but the very first, it looks for the process it may have left
+  behind. It goes by the id and start it saved. If it was stopped before it saved them, it
+  looks for a process with the session id among its arguments.
 
 A first start doesn't need `no`. When this very call created the registration, so `Existing`
 and `HoldRestored` are both false, and the program has just made the session id itself, nothing
@@ -587,8 +587,8 @@ So registering a session in a person's own folder never lets a pass remove that 
 `niwa resume` needs two changes for that. It writes true today. It has to keep the value it
 finds, and without a mapping write true only for an instance name of the form `niwa dispatch`
 gives. It also refuses a launch record whose instance name isn't of that form, and has to
-accept any valid name as long as the instance is there. It still never makes such an instance
-again.
+accept any valid name as long as the instance is there. `niwa retask` has the same check and
+gets the same change. Resume still never makes such an instance again.
 
 The launch record is what `niwa resume` needs after a clear. The prepare call leaves what it
 settled in `.niwa/launch-prepared.json`, a regular file of mode 0600: a `schema` of
@@ -789,7 +789,7 @@ so no released niwa can write a hold it doesn't fully honor. A plan may cut them
 each work from end to end, in another order.
 
 1. **niwa reads a registration**: `internal/hold`, the registration in the answer, the listing
-   and the library, and every row of the table.
+   and the library, and every row of the requirements' table.
 2. **The calls**: `internal/registration`, the two exported calls and the two shell commands.
    Tests stop the call after each write and make each write fail. They write the prepare call's
    file and marker themselves, so this doesn't wait for tsukumogami/niwa#1711.
@@ -878,8 +878,8 @@ agent-session check waits for the answer on whose act a call is, and may become 
 - The hold is inside the folder it protects, so the session can delete it.
 - An older niwa keeps the folder and little more. `niwa resume` there can still start a copy.
 - Clearing and removing are two commands, even for someone who is sure.
-- A program that loses its copy id can't take its sessions back, and between the clear and the
-  new registration nothing holds the folder.
+- A program that loses its copy id can't tell its sessions from another copy's, and between the
+  clear and the new registration nothing holds the folder.
 - niwa can't keep a program from starting a session twice. The program has to look for its own
   leftover process.
 - For now, a session that launched another can't clear its hold, and neither can a program
