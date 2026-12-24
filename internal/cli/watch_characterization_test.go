@@ -376,6 +376,9 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 			} else if fresh, err := watch.ReviewSettingsDigest(instancePath); err != nil || fresh != rec.SettingsDigest {
 				t.Errorf("record SettingsDigest = %q, fresh digest = %q (err %v)", rec.SettingsDigest, fresh, err)
 			}
+			if rec.GuardPath != watch.GuardPath() {
+				t.Errorf("record GuardPath = %q, want %q", rec.GuardPath, watch.GuardPath())
+			}
 			// It covers the settings file ApplyReviewSettings wrote.
 			if paths, err := watch.ReviewSettingsDigestChanges(`{"v":1,"f":{}}`, rec.SettingsDigest); err != nil || !slices.Contains(paths, ".claude/settings.json") {
 				t.Errorf("record SettingsDigest covers %v (err %v), want .claude/settings.json among them", paths, err)

@@ -2059,6 +2059,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		ShortID:        shortID,
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
+		GuardPath:      watch.GuardPath(),
 		Source:         watch.SourceGitHub,
 		CreatedAt:      pr.CreatedAt,
 		Draft:          pr.Draft,

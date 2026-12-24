@@ -141,6 +141,9 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	if err != nil {
 		return errors.New("its .claude/settings.json can't be read")
 	}
+	if err := acceptRecordedGuardPath(rec, merged); err != nil {
+		return err
+	}
 	checkOptions := watch.CheckSessionPermissionMode
 	if store != nil {
 		if watch.VerifyDocumentSettings(merged, rec.InstancePath, false, *store) != nil {
@@ -174,6 +177,29 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	if err := checkOptions(opts); err != nil {
 		return errors.New(savedOptionsReason(err))
 	}
+	return nil
+}
+
+// acceptRecordedGuardPath lets the settings check pass guard hooks that name
+// niwa by the path the staged record holds, as after an upgrade, while
+// .claude/settings.json is still the file recorded with it. An edited file is
+// left as it is and checked against the running niwa's path. A recorded niwa
+// that's gone is an error: its hooks would refuse the session's every call.
+func acceptRecordedGuardPath(rec watch.StagedRecord, merged map[string]any) error {
+	if rec.GuardPath == "" || rec.GuardPath == watch.GuardPath() {
+		return nil
+	}
+	current, err := watch.ReviewSettingsDigest(rec.InstancePath)
+	if err != nil {
+		return nil
+	}
+	if same, err := watch.ReviewSettingsDigestKeepsFile(rec.SettingsDigest, current, ".claude/settings.json"); err != nil || !same {
+		return nil
+	}
+	if _, err := exec.LookPath(rec.GuardPath); err != nil {
+		return fmt.Errorf("the niwa its hooks run, %s, is gone or can't be run, so they would refuse every tool call", rec.GuardPath)
+	}
+	watch.RenameGuardPath(merged, rec.GuardPath)
 	return nil
 }
 

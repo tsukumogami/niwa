@@ -493,6 +493,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		InstancePath:   instancePath,
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
+		GuardPath:      watch.GuardPath(),
 		Kind:           watch.RecordKindDocument,
 		Source:         watch.SourceDocuments,
 		Path:           p.entry.Path,

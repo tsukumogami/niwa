@@ -458,6 +458,7 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	nr := wc.rec
 	nr.ContinuationHalted = wc.head.SHA
 	nr.SettingsDigest = post
+	nr.GuardPath = watch.GuardPath()
 	if err := saveStagedRecordFunc(wc.root, nr); err != nil {
 		return watchDefer(watchDeferMarkerWrite, "the staged record can't be written, so the wake isn't sent")
 	}
@@ -534,7 +535,7 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 // runReviewWakeGate is the containment gate a review session passes before
 // every wake, in this order: seed the instance's trust; refuse when the
 // instance no longer matches pre at any path; re-apply the file layer
-// (watch.ApplyReviewSettings) and verify it from disk; refuse an .mcp.json,
+// (watch.ReapplyReviewSettings) and verify it from disk; refuse an .mcp.json,
 // and a .claude/settings.local.json other than the one the stage recorded
 // (checkReviewSettingsFiles); compare the recorded
 // settings digest with pre, the instance as it stood before the re-apply; and
@@ -570,7 +571,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 
 	// The errors of the re-apply and the verify can quote a settings value,
 	// so the defer line names the file and the kinds of cause instead.
-	if err := watch.ApplyReviewSettings(inst, sandbox, ask); err != nil {
+	if err := watch.ReapplyReviewSettings(inst, sandbox, rec.GuardPath); err != nil {
 		return false, "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json couldn't be re-applied; a settings file that doesn't parse, or one that sets disableAllHooks, refuses the wake")
 	}

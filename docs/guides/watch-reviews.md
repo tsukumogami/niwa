@@ -437,7 +437,10 @@ review as it was, when:
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged, and
   for a review staged under the other value of `watch_sandbox`. The message
-  names the `niwa watch discard` command for it.
+  names the `niwa watch discard` command for it,
+- the niwa that the session's hooks run is gone, as when an upgrade removed
+  the version that staged it. Its hooks would refuse every tool call. While
+  that version is still installed, open attaches as before.
 
 ### Where the check runs
 
@@ -1064,7 +1067,7 @@ any other. What a listed tool may do depends on `watch_sandbox`:
 | Tool | `required` | `off` |
 |---|---|---|
 | `Bash` | Approved, inside the OS sandbox | Only commands Claude Code runs without approval: read-only ones, and any that your Claude Code settings or the workspace's already allow. Other commands, builds and tests among them, are refused |
-| `Read`, `Glob`, `Grep` | Approved | Calls Claude Code needs no approval for |
+| `Read`, `Glob`, `Grep` | Approved, unless another of the session's hooks refuses the path | Calls Claude Code needs no approval for |
 | `Write`, `Edit` | Approved inside the instance, apart from the protected paths above. Refused outside it, except in a document session's own [koto store](#accepted-documents-watch-documents) | Only the two draft files at the instance root, `watch-review-draft.md` and `watch-review-draft.json`, and not when one is a link or has a second hard link |
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`, `TodoWrite` | Allowed, for the session's own task list | The same |
 | `TaskStop` | Allowed, to end a background shell the session started | The same |
@@ -1525,7 +1528,7 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 | `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open`. If it stopped because its stage needs an agent, it won't ask: read what it wrote in its instance, then run `niwa watch discard <handle>` |
 | `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded. The message says what the stop did first: how many of the session's processes it sent SIGKILL to, so some can already be gone, or that it killed none after Claude Code's stop ran or failed, or that it did neither and the session was left as it is | Find and end the process, then run decide again |
 | `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard --source documents` (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
-| `staged-earlier` | An older niwa, or one at another path, staged the session, and its settings aren't the ones this niwa requires. They are as they were staged | Read what it wrote in its instance, then run `niwa watch discard <handle>`; the record stays undecided until you do |
+| `staged-earlier` | An older niwa staged the session, and its settings aren't the ones this niwa requires. They are as they were staged | Read what it wrote in its instance, then run `niwa watch discard <handle>`; the record stays undecided until you do |
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |

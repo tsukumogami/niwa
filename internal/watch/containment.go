@@ -566,7 +566,15 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // (see workspace.RecordManagedFile), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
 func ApplyReviewSettings(instancePath string, sandbox, _ bool) error {
-	return applyContainedSettings(instancePath, sandbox, nil, "")
+	return applyContainedSettings(instancePath, sandbox, nil, "", "")
+}
+
+// ReapplyReviewSettings is ApplyReviewSettings before a wake. recorded is the
+// path the staged record says the review's guard hooks name niwa by, "" when it
+// holds none; hooks naming that path are replaced by this niwa's (see
+// dropGuardHooks).
+func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) error {
+	return applyContainedSettings(instancePath, sandbox, nil, "", recorded)
 }
 
 // ApplyDocumentSettings writes a staged document session's settings: the
@@ -586,10 +594,10 @@ func ApplyDocumentSettings(instancePath string, _ bool, store KotoStore, plugin 
 	if !config.DocumentPluginPattern.MatchString(plugin) {
 		return fmt.Errorf("apply document settings: plugin %q must match %s", plugin, config.DocumentPluginPattern)
 	}
-	return applyContainedSettings(instancePath, true, &store, plugin)
+	return applyContainedSettings(instancePath, true, &store, plugin, "")
 }
 
-func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore, plugin string) error {
+func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore, plugin, recordedGuard string) error {
 	// The instance's project .claude, not Claude Code's config directory, so
 	// CLAUDE_CONFIG_DIR doesn't apply.
 	claudeDir := filepath.Join(instancePath, ".claude")
@@ -669,6 +677,9 @@ func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore,
 		hooks = map[string]any{}
 	}
 	preToolUse, _ := hooks["PreToolUse"].([]any)
+	if recordedGuard != "" && recordedGuard != guardBinPath() {
+		preToolUse = dropGuardHooks(preToolUse, recordedGuard)
+	}
 
 	// Add each review hook this mode needs, deduped by matcher AND command so a
 	// same-matcher entry running something else can't stand in for it.

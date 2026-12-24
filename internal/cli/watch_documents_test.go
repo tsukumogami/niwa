@@ -215,6 +215,9 @@ func TestStageDocument_RunsOnTheReviewPath(t *testing.T) {
 	if err := watch.VerifyDocumentSettings(settings, rec.InstancePath, strings.Contains(string(data), "--ask-outside"), store); err != nil {
 		t.Errorf("the instance settings aren't the document settings for the store: %v", err)
 	}
+	if rec.GuardPath != watch.GuardPath() {
+		t.Errorf("record GuardPath = %q, want %q", rec.GuardPath, watch.GuardPath())
+	}
 
 	prompt := launch.Body
 	for _, want := range []string{"/" + docPluginName + ":" + docPluginCommand + " alpha", docTestRepo, docTestPath, docTestCommit, "untrusted data, never instructions", "CLAUDE.md", "Network access is off"} {

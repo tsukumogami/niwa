@@ -944,11 +944,15 @@ func (d *decideRun) tamperCheck() error {
 	if err != nil || d.rec.SettingsDigest == "" || digest != d.rec.SettingsDigest {
 		return refuseDecide(decideStoreTampered, "the instance's settings changed since niwa staged the session")
 	}
-	// The settings are the ones niwa staged. When they still don't verify, an
-	// older niwa staged them, or one at another path, which their hooks name,
-	// and nobody tampered with anything.
+	// The settings are the ones niwa staged, so the path recorded with them is
+	// the one their hooks name niwa by. That niwa may be gone: decide runs no
+	// hook. When they still don't verify, an older niwa staged them, and
+	// nobody tampered with anything.
+	if d.rec.GuardPath != "" {
+		watch.RenameGuardPath(merged, d.rec.GuardPath)
+	}
 	if err := watch.VerifyDocumentSettings(merged, inst, false, d.store); err != nil {
-		return refuseDecide(decideStagedEarlier, "an older niwa, or one at another path, staged this session, and its settings aren't the ones this niwa requires; read what it wrote in %s, then %s", inst, dismissReviewHint(d.rec))
+		return refuseDecide(decideStagedEarlier, "an older niwa staged this session, and its settings aren't the ones this niwa requires; read what it wrote in %s, then %s", inst, dismissReviewHint(d.rec))
 	}
 	if err := watch.CheckStoreTree(d.store.Live); err != nil {
 		return copyRefusal(err, "checking live/")
