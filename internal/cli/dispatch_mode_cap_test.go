@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -25,7 +26,7 @@ const (
 var allDispatcherModes = append(slices.Clone(config.DispatchPermissionModes), dispatcherNoMode, dispatcherUnknown)
 
 // allowedChildModes is the rule written out by hand, so the table doesn't
-// check modeWithin against itself.
+// check modecap against itself.
 var allowedChildModes = map[string][]string{
 	"plan":              {"plan"},
 	"default":           {"plan", "default"},
@@ -236,6 +237,11 @@ func TestDispatchModeCap_FlagWithinBeatsWiderSetting(t *testing.T) {
 	}
 }
 
+// heldUnder is the widest mode a worker under d alone gets.
+func heldUnder(d dispatcherMode) string {
+	return modecap.Widest((&modeCap{dispatchers: []dispatcherMode{d}}).modes())
+}
+
 // A launch record that fails its checks is no record, whatever mode it holds.
 func TestDispatchModeCap_FailingRecordIsUnknown(t *testing.T) {
 	path := func(root string) string {
@@ -268,11 +274,11 @@ func TestDispatchModeCap_FailingRecordIsUnknown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root, _ := authorityWorkspace(t, r8aExample, "")
 			recordLaunchMode(t, root, parentDispatchID, "bypassPermissions")
-			if d := launchedMode(root, parentDispatchID); d.held() != "bypassPermissions" {
+			if d := launchedMode(root, parentDispatchID); heldUnder(d) != "bypassPermissions" {
 				t.Fatalf("the intact record reads as %+v", d)
 			}
 			damage(t, root)
-			if d := launchedMode(root, parentDispatchID); d.unknown == "" || d.held() != "default" {
+			if d := launchedMode(root, parentDispatchID); d.unknown == "" || heldUnder(d) != "default" {
 				t.Errorf("the damaged record reads as %+v", d)
 			}
 		})
@@ -477,9 +483,20 @@ func TestStricterPermissionMode_NeverRaisesARecordedMode(t *testing.T) {
 	order := claudeLaunchSpec().PermissionModes
 	for _, recorded := range append([]string{""}, order...) {
 		for _, current := range append([]string{"", "auto", "dontAsk"}, order...) {
-			if mode, _ := stricterPermissionMode(order, recorded, current); !modeWithin(mode, recorded) {
+			if mode, _ := stricterPermissionMode(order, recorded, current); !modecap.Permits([]modecap.Dispatcher{{Mode: recorded}}, mode) {
 				t.Errorf("recorded %q under current policy %q gives %q", recorded, current, mode)
 			}
+		}
+	}
+}
+
+// wakeNote asks modecap which modes resume and retask can order, and they ask
+// the launch spec, so the two have to name the same ones.
+func TestWakeNote_MatchesTheModesResumeCanOrder(t *testing.T) {
+	order := claudeLaunchSpec().PermissionModes
+	for _, mode := range config.DispatchPermissionModes {
+		if got, want := wakeNote(mode) == "", slices.Contains(order, mode); got != want {
+			t.Errorf("%s: no note %v, but resume can order it: %v", mode, got, want)
 		}
 	}
 }
