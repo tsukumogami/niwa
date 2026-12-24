@@ -1189,6 +1189,10 @@ func TestCheckAndShowReportTheLaunchPermissionMode(t *testing.T) {
 	}{
 		{"bypass", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "bypassPermissions"},
 			"bypassPermissions", "launch-record", "permission mode: bypassPermissions from launch-record"},
+		{"auto", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "auto"},
+			"auto", "launch-record", "permission mode: auto from launch-record"},
+		{"dontAsk", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "dontAsk"},
+			"dontAsk", "launch-record", "permission mode: dontAsk from launch-record"},
 		{"no mode passed", &workspace.LaunchRecord{Agent: "claude"},
 			"", "launch-record", "permission mode: none from launch-record"},
 		{"mode the agent doesn't take", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "everything"},

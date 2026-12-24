@@ -107,9 +107,11 @@ func atBorrowStage(stage string) {
 //
 // A repo directory that already holds a clone is left as it is, borrowing or
 // not: only a new clone borrows. A borrowing attempt that fails never fails
-// the command. Its clone, when git made one, is removed and the repo is
-// cloned in full through cloneWithRetry, the same path a repo that doesn't
-// borrow takes; only a failure there fails the command, as it always has.
+// the command. Its clone, when git made one, is removed (but never through a
+// repo directory that is a symlink; the full clone then fails on what is left)
+// and the repo is cloned in full through cloneWithRetry, the same path a repo
+// that doesn't borrow takes; only a failure there fails the command, as it
+// always has.
 func (a *Applier) cloneNew(ctx context.Context, job cloneJob, r *Reporter) (cloned bool, retries int, borrowed bool, fallback string, err error) {
 	fallback = job.borrow.fallback
 	if job.borrow.source != nil && !repoAlreadyCloned(job.targetDir) {
@@ -129,7 +131,8 @@ func (a *Applier) cloneNew(ctx context.Context, job cloneJob, r *Reporter) (clon
 }
 
 // borrowingClone makes job's new clone borrow from its host mirror, or
-// returns the reason it couldn't with no clone left at the target.
+// returns the reason it couldn't with no clone left at the target, unless the
+// target is a symlink, which is never emptied.
 //
 // It holds the mirror's lock (mirror.LockPath, the lock a restore, a refresh
 // and the retired-store sweep take) from the first read of the stable link
@@ -182,7 +185,7 @@ func (a *Applier) borrowingClone(ctx context.Context, job cloneJob, r *Reporter)
 		if err == nil && after == before {
 			return ""
 		}
-		clearCloneTarget(job.targetDir, job.keepTarget)
+		job.target.clear(job.targetDir)
 		if attempt > 0 {
 			return fallbackStoreChanged
 		}
@@ -191,13 +194,11 @@ func (a *Applier) borrowingClone(ctx context.Context, job cloneJob, r *Reporter)
 
 // borrowOnce runs one borrowing clone of job into its target and rewrites the
 // clone's alternates file to the stable-path line. On any failure after git
-// made anything, what it made is removed. A target that already holds a
-// clone is never removed: git then makes nothing and borrowOnce returns an
-// error.
+// made anything, what it made is removed, unless the target is a symlink. A
+// target that already holds a clone is never removed: git then makes nothing
+// and borrowOnce returns an error.
 func (a *Applier) borrowOnce(ctx context.Context, job cloneJob, r *Reporter) error {
 	src := job.borrow.source
-	_, statErr := os.Lstat(job.targetDir)
-	existed := statErr == nil
 	cloned, err := a.Cloner.CloneWith(ctx, job.cloneURL, job.targetDir, CloneOptions{Ref: job.branch, Reference: src.stable}, r)
 	if err == nil && !cloned {
 		return errors.New("the repo directory already holds a clone")
@@ -210,14 +211,12 @@ func (a *Applier) borrowOnce(ctx context.Context, job cloneJob, r *Reporter) err
 		err = writeStableAlternates(job.targetDir, src.stable)
 	}
 	if err != nil {
-		// The target had no clone before this attempt, so a directory that
-		// wasn't there, or a .git in one that was (empty, as git requires),
-		// is this attempt's own. A directory that was there before the run
-		// (job.keepTarget) keeps itself and loses only what is in it.
-		if !existed {
-			_ = os.RemoveAll(job.targetDir)
-		} else if repoAlreadyCloned(job.targetDir) {
-			clearCloneTarget(job.targetDir, job.keepTarget)
+		// The target had no clone before this attempt, so a .git in it now is
+		// the attempt's own. Without one git made nothing or took it back, so
+		// what is there isn't the attempt's and stays, and so does a clone git
+		// found there when it started.
+		if repoAlreadyCloned(job.targetDir) && !gitFoundTargetOccupied(err) {
+			job.target.clear(job.targetDir)
 		}
 		return err
 	}

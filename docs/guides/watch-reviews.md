@@ -562,12 +562,12 @@ check before sending:
 Every line of the text sits behind the `| ` margin, so a line in the draft
 that looks like niwa's own output can't pass for it. The `check before
 sending` block after the text lists what a reader of the text could miss:
-every link and image with the host it points at (a non-ASCII host in its
-`xn--` form, so a look-alike shows), every mention and team mention, every
-cross-reference, every block GitHub hides (HTML comments, collapsed
-`<details>`, link definitions), every suggestion block, every line starting
-with a slash command a bot might act on, and every long run of characters
-that looks like a token.
+every link and image with the host it points at (an autolink such as
+`<https:evil.example>` among them, and a non-ASCII host in its `xn--` form, so
+a look-alike shows), every mention and team mention, every cross-reference,
+every block GitHub hides (HTML comments, collapsed `<details>`, link
+definitions), every suggestion block, every line starting with a slash command
+a bot might act on, and every long run of characters that looks like a token.
 
 It reads `watch-review-draft.json`, not the `watch-review-draft.md` that
 `niwa watch draft` shows. The review prompt asks only for the `.md` file
@@ -603,6 +603,22 @@ the draft. `open` refuses, and copies nothing, when:
 `--json` prints one `niwa.watch.review/v1` document; see
 [program results](program-results.md#niwawatchreviewv1), which lists the
 reason word for each refusal.
+
+Both `open` and `edit` refuse a caller in a staged review, or one niwa can't
+rule that out for, with `caller-in-staged-instance`. They settle the caller as
+[`niwa watch decide`](#deciding-a-staged-draft-niwa-watch-decide) does, with
+one difference. A program whose only mark is that it has no terminal may run
+them, with nothing listed in the machine config: it carries no agent variable
+and no caller key, and niwa can read the processes above it and finds no agent
+among them. Neither command posts anything. From inside a staged instance it's
+refused like any other caller.
+
+Any other caller niwa can't settle is refused with `caller-unplaced`. That
+covers a Claude Code chat you opened interactively at the workspace root, and a
+Codex chat. Run the commands from a plain terminal outside any agent session.
+`niwa watch draft <name>` checks no caller, so it still shows a review's draft
+from a chat. A caller key that one workspace doesn't know is no reason to
+refuse when another workspace names its session.
 
 ### Editing the copy
 
@@ -1434,8 +1450,9 @@ niwa watch decide doc_briefs_alpha-0a1b2c3d discard
 This is the only way a staged document's question gets answered. Two callers
 may decide:
 
-- **You, the developer, from a plain terminal** or from a chat no niwa command
-  started or provisioned.
+- **You, the developer, from a plain terminal**, or from your own Claude Code
+  chat when no niwa command started or provisioned it. At the workspace root
+  that has to be a background chat: one you opened interactively is refused.
 - **The one eligible coordinator** niwa's records tie to the session that
   authored the document. When a pass sees a document become Accepted, its
   read of the document also returns the path's newest commits and each one's
@@ -1469,6 +1486,33 @@ caller](authority-grants.md#placing-the-caller)). A coordinator's decision is re
 `person:<session name>` as the decider (its session id when it has no name)
 and authority `dispatcher:<dispatch id>`; yours keeps `person:owner` and
 authority `owner`. `--json` prints the same document either way.
+
+Decide settles its caller the same way at the workspace root and inside an
+instance:
+
+- A plain terminal, with no agent variable, no caller key and no agent process
+  above it, is you anywhere but inside a staged instance. So is a scheduled
+  `watch decide` your machine config lists.
+- A session `niwa dispatch` started is known by its caller key. At the
+  workspace root a key niwa knows is enough. Inside an instance, its session
+  variable, and its own record when it has one, have to name the session the
+  key does. After a resume the variable can hold a new id, which is accepted
+  only when the record says the session was resumed as that. At the workspace
+  root the key is enough, so a resumed coordinator that is refused inside an
+  instance can decide from there.
+- An agent session with no caller key, such as your own Claude Code chat, is
+  known by its session id, and the nearest `claude` process above the command
+  has to be running that session. niwa reads that from the record Claude Code
+  keeps for the process under `~/.claude/sessions/`. An agent with no caller
+  key and no `claude` process above it, such as a Codex chat, is refused.
+- At the workspace root, a chat you opened interactively is refused, since it
+  has no job record there to check. Inside an instance it's you, once the
+  process above confirms it.
+
+When two of these name different sessions, or niwa can't confirm from the
+processes above which session a caller with no key is, decide refuses with
+`not-eligible` and says which part it couldn't settle. Decide works from a
+plain terminal outside any agent session.
 
 Decide takes the workspace's watch lock, the one every pass takes, and holds
 it to the end. If a pass is running, decide waits up to 60 seconds and then

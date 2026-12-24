@@ -482,7 +482,10 @@ func decideCallerCheck(root, cwd string, coord *watch.EligibleCoordinator) (deci
 	return classifyDecideCaller(ans, err, coord)
 }
 
-// decideStagedCallerDetail words a staged caller the way decide always has.
+// decideWorksFrom is where decide works, for a caller it refuses.
+const decideWorksFrom = "decide works from a plain terminal outside any agent session"
+
+// decideStagedCallerDetail words decide's refusal of a staged caller.
 func decideStagedCallerDetail(f *stagedCallerFinding) string {
 	switch f.part {
 	case stagedCallerMarked:
@@ -491,6 +494,8 @@ func decideStagedCallerDetail(f *stagedCallerFinding) string {
 		return fmt.Sprintf("an ancestor of this process is a staged session (%s); only the developer or the eligible coordinator decides", f.detail)
 	case stagedCallerInInstance:
 		return fmt.Sprintf("the working directory is inside the staged instance %s; run decide from a terminal outside it", f.detail)
+	case stagedCallerUnreadable:
+		return f.detail + "; " + decideWorksFrom
 	}
 	return f.detail
 }
@@ -503,7 +508,7 @@ func decideStagedCallerDetail(f *stagedCallerFinding) string {
 // can't pass as the developer.
 func classifyDecideCaller(ans decideCallerAnswer, err error, coord *watch.EligibleCoordinator) (decideCaller, error) {
 	if err != nil {
-		return decideCaller{}, refuseDecide(decideNotEligible, "niwa can't tell whether this is the developer (%v); run decide from a terminal outside any agent session", err)
+		return decideCaller{}, refuseDecide(decideNotEligible, "niwa can't tell whether this is the developer (%v); %s", err, decideWorksFrom)
 	}
 	if ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonNoMapping {
 		return developerCaller, nil
@@ -513,19 +518,19 @@ func classifyDecideCaller(ans decideCallerAnswer, err error, coord *watch.Eligib
 		c := *coord
 		return decideCaller{Coordinator: &c}, nil
 	case ans.State == authority.StateBound && usableCoordinator(coord):
-		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started that isn't the eligible coordinator (%s); only the developer or the eligible coordinator decides", ans.State)
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started that isn't the eligible coordinator (%s); only the developer or the eligible coordinator decides, and %s", ans.State, decideWorksFrom)
 	case ans.State == authority.StateBound || ans.State == authority.StateRecordUnusable:
-		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started (%s); only the developer decides, from a terminal", ans.State)
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started (%s); only the developer decides, and %s", ans.State, decideWorksFrom)
 	case ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonHookMapping:
-		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session niwa provisioned an instance for (not-dispatched, hook-mapping); run decide from a terminal")
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session niwa provisioned an instance for (not-dispatched, hook-mapping); %s", decideWorksFrom)
 	case ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonWatchMapping:
-		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a niwa watch review session (not-dispatched, watch-mapping); run decide from a terminal")
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a niwa watch review session (not-dispatched, watch-mapping); %s", decideWorksFrom)
 	}
 	reason := string(ans.State)
 	if ans.Reason != "" {
 		reason += ", " + ans.Reason
 	}
-	return decideCaller{}, refuseDecide(decideNotEligible, "the caller check answered %s, not a terminal outside any session; run decide from a terminal", reason)
+	return decideCaller{}, refuseDecide(decideNotEligible, "the caller check answered %s, not a terminal outside any session; %s", reason, decideWorksFrom)
 }
 
 // usableCoordinator reports whether a record's eligible coordinator has
@@ -534,62 +539,189 @@ func usableCoordinator(c *watch.EligibleCoordinator) bool {
 	return c != nil && authority.ValidSessionID(c.SessionID) && authority.ValidDispatchID(c.DispatchID)
 }
 
-// realDecideCallerAuthority answers who the caller is the way niwa authority
-// check would. Inside an instance a caller with a session id is checked
-// against it; a plain terminal there belongs to no session. At the
-// workspace root the caller is read as dispatch reads it: no agent variable,
-// caller key or agent ancestor, and a controlling terminal, is the
-// developer's; a caller key naming a dispatched session is that session; and
-// a session record with no key is looked up in the session mappings. A caller
-// marked only by having no terminal is the developer's when the account's
-// machine config lists watch decide. Anything niwa can't verify is an error.
+// realDecideCallerAuthority answers who the caller is, by the same checks
+// inside an instance as at the workspace root (decideCallerAtRoot). A plain
+// terminal is the developer's in both places. Inside an instance a caller
+// with a session id is also checked against it as niwa authority check would,
+// and both have to name the same session: the answer is then the instance's,
+// or, for an id it has no mapping for, the root's. A caller the two place
+// differently, or that either can't place, is an error.
 func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 	c := readCallerSession(callerLaunchSpec(claudeLaunchSpec(), os.Getenv), os.Getenv)
 	_, inInstance, err := workspace.FindInstance(cwd)
 	if err != nil {
 		return decideCallerAnswer{}, err
 	}
-	if inInstance {
-		if id := c.ID(); id != "" {
-			doc, err := checkSession(id, cwd, nil)
-			if err != nil {
-				return decideCallerAnswer{}, err
-			}
-			ans := decideCallerAnswer{State: doc.State, Reason: doc.Reason}
-			if doc.State == authority.StateBound {
-				ans.SessionID = id
-			}
-			return ans, nil
+	if !inInstance {
+		ans, _, err := decideCallerAtRoot(root, c, false)
+		return ans, err
+	}
+	id := c.ID()
+	var inside decideCallerAnswer
+	if id != "" {
+		doc, err := checkSession(id, cwd, nil)
+		if err != nil {
+			return decideCallerAnswer{}, err
+		}
+		inside = decideCallerAnswer{State: doc.State, Reason: doc.Reason}
+		if doc.State == authority.StateBound {
+			inside.SessionID = id
+		}
+		if inside.Reason == authority.ReasonWatchMapping {
+			// Refused by decide and by niwa watch review whatever else is
+			// true of it, so there is nothing to settle.
+			return inside, nil
 		}
 	}
-	c = c.atRoot(root).attended(os.Stderr, "watch decide", root, unattendedRoute("watch decide"))
-	if inInstance && c.RootAgent && !c.Unattended {
+	atRoot, caller, err := decideCallerAtRoot(root, c, true)
+	switch {
+	case err != nil:
+		return decideCallerAnswer{}, err
+	case id == "" && caller != "":
 		return decideCallerAnswer{}, errors.New("this runs in an agent session whose id niwa can't read")
+	case id == "":
+		return atRoot, nil
+	}
+	mapped := inside.State != authority.StateNotDispatched || inside.Reason != authority.ReasonNoMapping
+	switch {
+	case caller == "" && mapped:
+		return decideCallerAnswer{}, fmt.Errorf("the session variable names session %s, and no caller key, session record or agent process shows that it's the one calling", id)
+	case caller != "" && caller != id && !(caller == c.RecordID && c.resumedAs(id)):
+		if c.Key != "" {
+			return decideCallerAnswer{}, fmt.Errorf("the caller key names session %s and the calling session's variables name %s, so niwa can't tell which session is calling", caller, id)
+		}
+		return decideCallerAnswer{}, errCallerDisagrees
+	case mapped:
+		return inside, nil
+	}
+	return atRoot, nil
+}
+
+// errCallerDisagrees is the refusal of a caller whose parts don't name one
+// session.
+var errCallerDisagrees = errors.New("the calling session's variables and record don't agree on which session is calling")
+
+// unknownCallerKeyError is the refusal of a caller key of the form dispatch
+// mints that no session mapping of the workspace records. The key may name a
+// session of another workspace, so niwa watch review looks there too.
+type unknownCallerKeyError struct{ reason string }
+
+func (e *unknownCallerKeyError) Error() string { return e.reason }
+
+// noTerminalCallerError is the refusal of a caller marked only by having no
+// terminal: no agent variable or caller key is set, and the processes above
+// it can be read and hold no agent. niwa watch review lets it through.
+type noTerminalCallerError struct{ reason string }
+
+func (e *noTerminalCallerError) Error() string { return e.reason }
+
+// decideCallerAtRoot settles the caller c, and names its session, or "" for
+// the developer's terminal. The caller is read as dispatch reads it: no agent
+// variable, caller key or agent ancestor, and a controlling terminal, is the
+// developer's; a caller key naming a dispatched session is that session; and
+// a session record with no key is looked up in the session mappings, and the
+// nearest claude process above niwa has to run that session
+// (keylessCallerRuns), except for a review's own, which is refused whatever
+// runs it. A caller marked only by having no terminal is the developer's when
+// the account's machine config lists watch decide. Anything niwa can't verify
+// is an error.
+//
+// Inside an instance a chat with no record of its own is taken by its session
+// variable, held to the same process check.
+func decideCallerAtRoot(root string, c callerSession, inInstance bool) (ans decideCallerAnswer, caller string, err error) {
+	c = c.atRoot(root).attended(os.Stderr, "watch decide", root, unattendedRoute("watch decide"))
+	id := c.RecordID
+	if inInstance && c.RecordDir == "" {
+		id = c.ID()
 	}
 	switch {
 	case !c.RootAgent:
-		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
+		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, "", nil
+	case c.KeySession != "" && inInstance && c.RecordID != "" && c.RecordID != c.KeySession:
+		return ans, "", fmt.Errorf("the caller key names session %s and the calling session's record names %s, so niwa can't tell which session is calling", c.KeySession, c.RecordID)
 	case c.KeySession != "":
-		return decideCallerAnswer{State: authority.StateBound, Detail: "the caller key names session " + c.KeySession, SessionID: c.KeySession}, nil
-	case c.Key != "":
-		return decideCallerAnswer{}, errors.New(c.RootReason)
-	case c.Marker == "":
-		return decideCallerAnswer{}, errors.New(c.RootReason)
-	case c.RecordElsewhere || c.RecordID == "" || (c.Var != "" && c.Var != c.RecordID && !c.resumedAs(c.Var)):
-		return decideCallerAnswer{}, errors.New("the calling session's variables and record don't agree on which session is calling")
+		return decideCallerAnswer{State: authority.StateBound, Detail: "the caller key names session " + c.KeySession, SessionID: c.KeySession}, c.KeySession, nil
+	case c.Unattended:
+		return ans, "", &noTerminalCallerError{unsettledReason(c)}
+	case c.Key != "" && callerKeyUnknown(root, c.Key):
+		return ans, "", &unknownCallerKeyError{unsettledReason(c)}
+	case c.Key != "" || c.Marker == "":
+		return ans, "", errors.New(unsettledReason(c))
+	case c.RecordDir == "" && id == "":
+		return ans, "", errors.New("the calling session has no session record niwa can check it by")
+	case c.RecordElsewhere || id == "" || (c.Var != "" && c.Var != id && !c.resumedAs(c.Var)):
+		return ans, "", errCallerDisagrees
 	}
-	m, err := workspace.ReadSessionMapping(root, c.RecordID)
+	m, err := workspace.ReadSessionMapping(root, id)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
+		ans = decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}
 	case err != nil:
-		return decideCallerAnswer{}, err
+		return ans, "", err
 	case m.Origin == workspace.MappingOriginDispatch:
-		return decideCallerAnswer{State: authority.StateBound, Detail: "a dispatch mapping names session " + c.RecordID, SessionID: c.RecordID}, nil
+		ans = decideCallerAnswer{State: authority.StateBound, Detail: "a dispatch mapping names session " + id, SessionID: id}
 	case m.Origin == workspace.MappingOriginWatch:
-		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonWatchMapping}, nil
+		// Refused whichever process runs it.
+		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonWatchMapping}, id, nil
+	default:
+		ans = decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}
 	}
-	return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil
+	if err := keylessCallerRuns(root, c, id, ans.State == authority.StateBound); err != nil {
+		return decideCallerAnswer{}, "", err
+	}
+	return ans, id, nil
+}
+
+// unsettledReason is why c can't be placed, without the advice for a dispatch
+// that atRoot's reasons end in. decide and niwa watch review say their own.
+func unsettledReason(c callerSession) string {
+	return strings.TrimSuffix(c.RootReason, "; "+callerWayOut)
+}
+
+// callerKeyUnknown reports whether key has the form dispatch mints and no
+// session mapping under root records it. Mappings that can't be listed, or
+// that record it more than once, don't make it unknown.
+func callerKeyUnknown(root, key string) bool {
+	hash := callerplace.KeyHash(key)
+	if hash == "" {
+		return false
+	}
+	mappings, err := workspace.ListSessionMappings(root)
+	if err != nil {
+		return false
+	}
+	for _, m := range mappings {
+		if m.CallerKeySHA256 == hash {
+			return false
+		}
+	}
+	return true
+}
+
+// keylessCallerRuns checks that the nearest claude process above niwa runs
+// session id, or the one c's record says it was resumed as, and otherwise
+// says what niwa found. The process's own session record names what it runs.
+// A dispatched session may also be placed as niwa stop places one started
+// before caller keys, whose processes carry marks NearestSessionRecord
+// refuses.
+func keylessCallerRuns(root string, c callerSession, id string, dispatched bool) error {
+	runs, noProcStart, ok := callerplace.NearestSessionRecord()
+	if ok && (runs == id || c.resumedAs(runs)) {
+		return nil
+	}
+	if dispatched && callerplace.PlaceWithSessionRecord(root).Session == id {
+		return nil
+	}
+	why := "no claude process above it has a session record niwa can read"
+	switch anc := callerplace.Ancestry(); {
+	case ok:
+		why = "the claude process above it runs another session"
+	case noProcStart:
+		why = callerplace.EvidenceNoProcStart
+	case anc.Verdict == callerplace.AncestryUnknown:
+		why = "the processes above it can't be read: " + anc.Detail
+	}
+	return fmt.Errorf("the calling session's variables name session %s and niwa can't confirm it (%s)", id, why)
 }
 
 // takeDecideLock takes the workspace's pass lock, waiting up to

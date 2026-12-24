@@ -12,9 +12,7 @@ The two commands that make a workspace, `niwa workspace make` and
 program can show the work as it happens. [Reading a stream](#reading-a-stream)
 says how to read them.
 
-Without `--json` nothing here applies. Each command prints the text it always
-has, and `niwa retask`, `niwa resume` and `niwa dispatch` print exactly what
-they printed before the flag existed.
+Without `--json` nothing here applies: each command prints its usual text.
 
 ## Reading a result
 
@@ -244,6 +242,7 @@ it. `held_for_person` is the one member that is an object.
 | `open_ask` | `true` when the worker's job state still held a question it had asked in its last turn (Claude Code's `needsAsk`), so the follow-up went to it as the answer; the question's text is never included |
 | `declined` | Left out when nothing was declined. Otherwise a list of `{"tool", "label"}` entries, one per call the stop left open and the worker's task names: `label` is `waiting` for a call that was waiting on a person's approval and didn't run, and `cut` for a call that was running and may have partly run. `tool` is the tool's name, or `(unnamed tool)` for a name outside letters, digits and `_.:-`. The call's input is never included |
 | `names_lost` | Left out unless `true`: niwa couldn't read the session's transcript after the stop, so calls it declined may not be named in `declined` or in the worker's task |
+| `models` | Left out when niwa can tell no difference between the model the worker was woken on and the one its session last ran on. Otherwise both, as the [models object](#the-models-object) gives them |
 
 A retask never approves, denies or answers a call a session left open, so a
 session waiting on a permission prompt, an open question or a plan to approve
@@ -302,6 +301,40 @@ records the declared plugins) is checked again before anything is stopped or
 woken: when a PATH or plugin directory its launch record names no longer passes dispatch's checks, the refusal line carries
 `environment-unusable` and so does the document.
 
+### The models object
+
+A retask wakes a worker on the `--model` Claude Code saved with its job, and a
+resume starts one on the model its launch record holds. A session switched to
+another model while it ran can come back on the earlier one, so a delivered
+`niwa.retask/v1` (a review follow-up's included) or `niwa.resume/v1` names both:
+
+```json
+"models": {"started_on": "sonnet", "last_ran_on": "claude-opus-5-5", "comparison": "different"}
+```
+
+| Field | Value |
+|---|---|
+| `started_on` | The model the worker was started on, as it was saved or recorded |
+| `last_ran_on` | The model of the last reply in the session's transcript before the start, leaving out subagents' replies |
+| `comparison` | `different` when they are two models; `unknown` when niwa can't tell whether the two names are one model, as with an alias such as `opusplan`, a provider's own id, an older id with the version first (`claude-3-5-sonnet-20241022`) or two snapshot dates of one version |
+
+The object only reports: it never comes with a refusal and never changes the
+exit code. niwa can't carry the switch over: to work on the switched model,
+switch again inside the session, or dispatch the work again with `--model`.
+
+Only these results carry the object. A wake from `niwa authority change`, the
+session watcher, `niwa wake` or a `niwa watch` pass that continues a review
+reports no models. No `models` means niwa can tell no difference, not that the
+models are the same:
+
+- A short name such as `opus` counts as the same model as any version in its
+  family. A full id is compared by family and version, and a snapshot date on
+  only one of the two is ignored.
+- Case and a suffix such as `[1m]` are ignored.
+- Nothing is reported when the worker was started with no `--model`, or when
+  the last 4 MiB of the transcript name no model, can't be read, or name
+  something that doesn't have a model name's shape.
+
 ### niwa.resume/v1
 
 | Field | Value |
@@ -311,6 +344,7 @@ woken: when a PATH or plugin directory its launch record names no longer passes 
 | `resumed_from` | The session id the resume continued, present when it differs from `session.session_id` |
 | `restored` | `true` when niwa restored the instance before resuming |
 | `permission_mode` | The permission mode the resumed session runs under, left out when resume passes none and the agent's default applies |
+| `models` | Left out when niwa can tell no difference between the model the worker was started on and the one its session last ran on. Otherwise both, as the [models object](#the-models-object) gives them |
 
 `restored` is `false` when the instance was already there. Under `--json` the
 lines resume prints about a restored instance go to standard error instead of
@@ -1166,9 +1200,11 @@ doesn't refresh the configuration snapshot.
 A clone that fails again isn't a refusal: the repository stays recorded not
 cloned, its `repo-finished` line and its entry in `repos` say `failed` with a
 clone reason word, and the run exits 7 after printing the result. When the
-directory was there before the retry, empty, it is still there afterwards; a
-failed attempt removes only what it put in it. The run also exits 7, with
-the retried repository cloned, when another repository is still `not-tried`.
+directory was there before the retry, empty, it is still there afterwards,
+emptied of what the failed attempt left and of any file added to it before that
+was cleared. A file added between attempts, once the last one has been cleared, is
+kept, and the repository fails because of it. The run also exits 7, with the
+retried repository cloned, when another repository is still `not-tried`.
 
 A step that fails after the clone, a content step for instance, ends the run
 with the `failed` refusal and exit 1, after the `step-finished` line with
@@ -1177,7 +1213,8 @@ instance: every file and symlink outside the repository directories is put
 back byte for byte with its mode, as a snapshot taken before the run
 recorded it, links kept as links; whatever the run created there is
 removed; the retried repository's directory is removed when the run made
-it and emptied when it was there before, and a group directory the run
+it and emptied when it was there before, with any file someone added to it
+while the retry ran, so add none until it has finished; and a group directory the run
 made goes once nothing is in it; and `.niwa/instance.json` is left
 as it was, so the repository is still recorded not cloned. The other
 repositories' directories aren't touched. A retry whose snapshot would hold
@@ -1671,7 +1708,8 @@ for each:
 | 1 | `draft-unsafe-path` | The draft is a link, has a second hard link, isn't a regular file of the user's inside the instance, or is larger than 1 MiB; for edit, the file the editor saved is a link, has a second hard link or isn't the user's |
 | 1 | `draft-invalid` | The draft isn't valid `niwa.review-draft/v1` JSON, names another commit, holds a character outside the allowlist or is over a cap; the detail names the field |
 | 1 | `draft-not-current` | The draft, or the captured copy, may be for another commit, or its session may still be writing it; for edit, the copy changed while the editor was open |
-| 1 | `caller-in-staged-instance` | The caller is in a staged review, or niwa can't rule it out |
+| 1 | `caller-in-staged-instance` | The caller is in a staged review, or niwa can't rule it out because something it checks can't be read |
+| 1 | `caller-unplaced` | The caller runs in an agent session, or may, and niwa can't identify it |
 | 1 | `instance-locked` | Another niwa command holds the instance |
 | 2 | `unknown-target`, `ambiguous-target`, `usage` | As for `niwa watch draft`; for edit, a `--verdict` other than the three, or `--editor` with `$EDITOR` unset, is `usage` too |
 | 8 | `draft-unreadable` | The draft opened but reading it failed |
@@ -2461,7 +2499,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire, stop, cleanup, sessions, destroy, reset, kept clear | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give; for `niwa destroy` and `niwa reset`, an agent session that named an instance one of whose sessions is outside its subtree, or for `niwa destroy` the whole workspace, which only a person destroys; for `niwa kept clear`, an agent session that named an entry not yet due, which only a person clears |
-| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key |
+| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear, watch review open, watch review edit | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key; for `niwa watch review open` and `edit`, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |
@@ -2517,7 +2555,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `draft-unsafe-path` | watch review open, watch review edit | The draft isn't a file niwa copies: a link, a hard link, a directory or other special file, a file outside the review's instance or not owned by the user, or one larger than 1 MiB; for edit, the file the editor saved is a link, a hard link or not the user's; nothing was written |
 | `draft-invalid` | watch review open, watch review edit | The draft isn't a `niwa.review-draft/v1` document for the commit under review, holds a character outside the allowlist, or is over a cap; the detail names the field, and for a character its line and column, and nothing was written |
 | `draft-not-current` | watch review open, watch review edit | The draft or its captured copy may not be for the commit under review: the review was continued or staged by an older niwa, the copy is of an earlier commit, the review session is still working or niwa can't tell, or the copy changed while edit's editor was open; the detail says which and what to do |
-| `caller-in-staged-instance` | watch review open, watch review edit | The command runs in a staged session, in or under a staged instance, or in a `niwa watch` review's own session, or niwa can't rule that out |
+| `caller-in-staged-instance` | watch review open, watch review edit | The command runs in a staged session, in or under a staged instance, or in a `niwa watch` review's own session, or niwa can't rule that out because the processes above it, the working directory or a staged record can't be read |
 | `release-not-merged` | release add | The pull request the proof names isn't merged; nothing was recorded |
 | `release-commit-not-in-pr` | release add | The item's commit isn't in the history of the pull request's last head, the forge doesn't know it, or it was already in the pull request's base; nothing was recorded |
 | `release-wrong-base` | release add | The pull request was merged into a branch other than its repository's default branch; nothing was recorded |
@@ -2664,13 +2702,16 @@ niwa picks the word from the error lines git printed, ignoring case, and checks
   key the host refused.
 - `network`: a host name that doesn't resolve, a refused connection, a port
   nothing listens on, an unreachable network and a timed-out connection.
-- `other`: anything else, a path that exists but isn't a repository included.
+- `other`: anything else, a path that exists but isn't a repository included,
+  and a repository's folder that held something already, which niwa left alone.
 
 A failed repository's `detail` is display text, not part of the contract: a
 program must not parse it or branch on it. It's the last error line git
-printed, with the user information cut from every URL in it, escape sequences
-and format characters removed, and cut to 300 bytes. It's left out when that
-leaves nothing, or leaves a line that still holds a control character.
+printed, or, for a folder that held something already, niwa's own message naming
+the folder and what to do. Either has the user information cut from every URL in
+it and escape sequences and format characters removed, and is cut to 300 bytes.
+It's left out when that leaves nothing, or leaves a line that still holds a
+control character.
 
 ## Wake unknown reasons
 

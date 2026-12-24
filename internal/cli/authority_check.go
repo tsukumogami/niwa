@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"time"
 
@@ -676,7 +675,7 @@ func recordLaunchPermission(rec workspace.LaunchRecord) authority.LaunchPermissi
 		return authority.LaunchPermission{}
 	}
 	spec, ok := dispatchLaunchSpec(ag)
-	if !ok || !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
+	if !ok || !takesPermissionMode(spec, rec.PermissionMode) {
 		return authority.LaunchPermission{}
 	}
 	return authority.LaunchPermission{Found: true, Mode: rec.PermissionMode}

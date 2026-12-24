@@ -378,3 +378,44 @@ Feature: Critical path: init, create, and apply
     And the error output contains "setup incomplete for 1 repo: myapp"
     And the instance "myws" exists
     And the file ".niwa/instance.json" exists in instance "myws"
+
+  # --- Regression: apply must not delete files in a repo folder that isn't a clone ---
+  # The config gains a repo whose folder already holds a person's files. Apply
+  # used to clear the folder after a first failed clone and clone into it.
+
+  @critical
+  Scenario: apply keeps the files in a repo folder that isn't a git clone
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa create myws"
+    Then the exit code is 0
+    When I write an executable file "notes/work.txt" in repo "tools/myapp" of instance "myws" with body:
+      """
+      my work
+      """
+    And the config repo "myws" is force-pushed to:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    And I run "niwa apply --cascade myws"
+    Then the exit code is not 0
+    And the error output contains "tools/myapp has files in it but isn't a git clone"
+    And the file "tools/myapp/notes/work.txt" in instance "myws" contains "my work"
+    And the file "tools/myapp/.git" does not exist in instance "myws"
