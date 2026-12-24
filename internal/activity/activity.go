@@ -415,11 +415,17 @@ const OwnPromptWindow = 30 * time.Second
 // MaybeAt is what MaybeNewer found beside a person's activity, whatever its
 // state: a person may have been active as late as then. Zero when nothing says
 // so. Resolve and Unattributed leave it zero; their caller sets it.
+//
+// DoubtAt is what LatestDoubt found beside a person's activity that is an
+// ambiguous claim: when the turn in doubt was. Zero for every other activity.
+// The caller sets it too, and only the wake pass's quiet period reads it. It has
+// nothing to do with Result.Doubts, the lines no label settles.
 type Activity struct {
 	State   string
 	At      time.Time
 	Reason  string
 	MaybeAt time.Time
+	DoubtAt time.Time
 }
 
 // Entry is one session-state ledger entry as the claim reads it: when a
@@ -650,6 +656,39 @@ func MaybeNewer(res Result, a Activity, now time.Time, ledger ...Entry) time.Tim
 		return time.Time{}
 	}
 	return latest
+}
+
+// LatestDoubt is the latest time a person may have typed the turn that makes
+// a, the person's activity at now, an ambiguous claim. It is zero for every
+// other activity.
+//
+// It is the time of the latest unclaimed turn, or of a later turn a ledger
+// entry claimed when the two are in doubt together: every turn from the
+// unclaimed one on is ambiguous and dated within ClaimWindow of the one
+// before. Which of those a person typed is what the read can't tell. With no
+// ledger, as when the state file can't be read and the caller answers
+// ambiguous-claim itself, no turn is claimed and it is the latest turn's time.
+//
+// The time stays put as now moves on, unless a turn is written or now reaches
+// one that was dated ahead of it, so a caller that waits a fixed period from
+// it waits no longer than that.
+func LatestDoubt(res Result, a Activity, now time.Time, ledger ...Entry) time.Time {
+	if a.State != StateUnknown || a.Reason != ReasonAmbiguousClaim {
+		return time.Time{}
+	}
+	turns := candidates(res, now)
+	claimed, ambiguous, _ := claim(turns, ledger)
+	i := len(turns) - 1
+	for i >= 0 && claimed[i] {
+		i--
+	}
+	if i < 0 {
+		return time.Time{}
+	}
+	for i+1 < len(turns) && ambiguous[i+1] && turns[i+1].at.Sub(turns[i].at) <= ClaimWindow {
+		i++
+	}
+	return turns[i].at
 }
 
 // latest is the latest time the entry may have been written, read at now, in a
