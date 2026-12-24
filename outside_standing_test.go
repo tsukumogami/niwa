@@ -136,7 +136,11 @@ func sessionSign(pid string) string {
 	case uid != "" && uid != strconv.Itoa(os.Getuid()):
 		return "" // Another user's process, as process 1 is.
 	case fields["Name"] == "systemd" && fields["PPid"] == "1":
-		return "" // The login's own, whose variables the kernel withholds.
+		// The login's own, which adopts orphans in a plain shell and whose
+		// variables the kernel withholds. niwa finds no sign of a session in
+		// it and goes on above it, so the cases hold below it. Where niwa
+		// answers otherwise, they have to fail, not be skipped.
+		return ""
 	default:
 		return who + " has variables that can't be read"
 	}
