@@ -2074,9 +2074,9 @@ This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied, as
 front of the pattern, in place of the `cd`: `rm -f /path/repo/src/**/*.json`,
 or `for d in a b; do rm -f "/path/repo/$d"/*.json; done`. A pattern that
 takes reading more than 10,000 directory entries is refused as well, so name a
-smaller folder in it. A line with more than 256 moves, 64 directories to judge from or 2,048
-judgments can have each relative write of this kind refused; a full path on
-it is checked as usual.
+smaller folder in it. A line with more than 256 moves, 64 directories to judge
+from or 2,048 judgments can have each relative write of this kind refused; a
+full path on it is checked as usual.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any

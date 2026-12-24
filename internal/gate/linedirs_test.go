@@ -722,6 +722,13 @@ func TestLineDirectoryAsPlainLine(t *testing.T) {
 		{"a second function", "", `f() { cd repo; }; g() { f; rm -f *.json; }; g`, VerdictDeny},
 		{"CDPATH on the line", "", `f() { CDPATH=docs; cd repo; rm -f *.json; }; f`, VerdictDeny},
 		{"CDPATH on the line", "", `f() { CDPATH=docs cd repo; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that may not run", "", "f() { if x; then\ncd repo; fi; rm -f *.json; }; f", VerdictDeny},
+		{"a cd that may not run", "", "f() { while x; do\ncd repo; done; rm -f *.json; }; f", VerdictDeny},
+		{"a cd that may not run", "", "f() { false && \\\ncd repo; rm -f *.json; }; f", VerdictDeny},
+		{"a call of another shape", "", `f() { rm -f *.json; }; eval f`, VerdictDeny},
+		{"a call of another shape", "", `f() { rm -f *.json; }; time f`, VerdictDeny},
+		{"a call of another shape", "", `f() { rm -f *.json; }; noglob f`, VerdictDeny},
+		{"a comment", "", "f() { echo # this &&\nrm -f *.json; cd repo; }; f", VerdictDeny},
 		{"a comment", "", "f() { cd docs # x; }; f\nrm -f *.json; }; f", VerdictDeny},
 	} {
 		for _, shell := range sedWriteShells {
