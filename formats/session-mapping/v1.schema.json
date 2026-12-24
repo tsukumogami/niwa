@@ -36,7 +36,7 @@
     },
     "handle": {
       "type": "string",
-      "description": "The short id niwa last recorded for the session. It can be out of date."
+      "description": "The handle niwa recorded for the session. It can be out of date."
     },
     "label": {
       "type": "string",

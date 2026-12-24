@@ -200,9 +200,9 @@ by it, and the person the dispatch acts for:
 | `handed` | the dispatcher supplied it and niwa took it as given |
 | `mapped` | niwa found it through a session mapping, without checking that the dispatcher owns it |
 | `keyed` | a caller key bound the caller at the workspace root: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and its dispatch |
-| `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names the one it does hold |
+| `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names one it does hold |
 | `stripped` | the caller ran in an agent session niwa couldn't verify, or had no controlling terminal and nothing else to say who it was, so the session it named isn't recorded; the link has no id |
-| `none` | there is no parent |
+| `none` | niwa recorded no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
 `keyed` included, and so is a value this niwa doesn't know yet. Like the
