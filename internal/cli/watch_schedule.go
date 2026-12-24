@@ -134,6 +134,9 @@ everything install wrote, prints the error and exits 1. No verdict within
 launchd the agent is armed from the bootstrap on, and a failed first pass
 boots it out.
 
+On cron, an install run by an agent session says that it runs no first pass
+and arms the timer without one. Run install from a plain terminal.
+
 The schedule id is the registry name (the root's base name when the
 workspace isn't registered) lowercased, with characters outside a-z, 0-9 and
 - replaced by -, cut to 40 characters, then - and the first 8 hex digits of

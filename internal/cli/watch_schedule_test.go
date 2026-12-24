@@ -620,24 +620,29 @@ func TestScheduleInstall_NoVerdictArms(t *testing.T) {
 
 // TestScheduleInstall_FirstPassByCaller: on cron the first pass is install's
 // own child, so install says why it doesn't run one for an agent session, and
-// arms at once. A person, and systemd whoever installs, get the pass as before.
+// arms at once. A person, and systemd and launchd whoever installs, get the pass
+// as before.
 func TestScheduleInstall_FirstPassByCaller(t *testing.T) {
 	agent := callerplace.Found{Terminal: true, Agent: attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}}
 	for _, tc := range []struct {
 		name    string
-		systemd bool
+		driver  watch.ScheduleDriver
 		caller  callerplace.Found
 		skipped bool
 	}{
-		{"cron, agent", false, agent, true},
-		{"cron, person", false, callerplace.Found{Terminal: true}, false},
-		{"cron, no terminal", false, callerplace.Found{}, false},
-		{"systemd, agent", true, agent, false},
-		{"systemd, person", true, callerplace.Found{Terminal: true}, false},
+		{"cron, agent", watch.DriverCron, agent, true},
+		{"cron, person", watch.DriverCron, callerplace.Found{Terminal: true}, false},
+		{"cron, no terminal", watch.DriverCron, callerplace.Found{}, false},
+		{"systemd, agent", watch.DriverSystemd, agent, false},
+		{"systemd, person", watch.DriverSystemd, callerplace.Found{Terminal: true}, false},
+		{"launchd, agent", watch.DriverLaunchd, agent, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newScheduleTestEnv(t)
-			e.fake.systemd = tc.systemd
+			e.fake.systemd = tc.driver == watch.DriverSystemd
+			if tc.driver == watch.DriverLaunchd {
+				scheduleGOOS = "darwin"
+			}
 			e.fake.proof = watch.OutcomeOK
 			prev := watchCaller
 			watchCaller = func(string) callerplace.Found { return tc.caller }
@@ -649,10 +654,10 @@ func TestScheduleInstall_FirstPassByCaller(t *testing.T) {
 			}
 			requireAll(t, out, "Installed schedule ")
 			calls := strings.Join(e.fake.calls, "\n")
-			if armed := e.fake.writes == 1 || strings.Contains(calls, "enable --now"); !armed {
+			if armed := e.fake.writes == 1 || strings.Contains(calls, "enable --now") || e.fake.loaded; !armed {
 				t.Errorf("not armed:\n%s", calls)
 			}
-			ran := len(e.fake.started) == 1 || strings.Contains(calls, "start --no-block")
+			ran := len(e.fake.started) == 1 || strings.Contains(calls, "start --no-block") || e.fake.loaded
 			if ran == tc.skipped {
 				t.Errorf("first pass ran = %v:\n%s", ran, calls)
 			}
