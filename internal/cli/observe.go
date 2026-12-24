@@ -481,6 +481,9 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		BootTime:    removal.BootTime,
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
+		// The same facts for a stopped or stalled session, where a long
+		// transcript can be settled as quiet.
+		BringBackFacts: observerBringBackFacts,
 		// Whether a PermissionRequest hook among the session's recorded
 		// plugin directories owns its dialogs (observe_prompt_owner.go).
 		PromptOwner: observerPromptOwner,
@@ -585,12 +588,24 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 // no lock and writes nothing. A session the workspace's records don't
 // resolve as a dispatched session reads every fact as unreadable.
 //
-// A turn that could only sit before the part of a long transcript the read
-// reached is no turn here once it can't be newer than observe.PersonWindow
-// (activity.QuietBeyondRead): the window is all a turn holds a session for.
-// Otherwise a long session nobody types in could never be acted on. Such a
-// fact has no time, so it starts no attempt count again either.
+// These are the facts a dialog is decided on, in the pass and again right
+// before an act. A turn that could sit before the part of a long transcript
+// the read reached leaves the activity unreadable, however old it would be.
 func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
+	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
+	if err != nil || c.SessionID != m.SessionID {
+		return observe.SessionFacts{}
+	}
+	return factsFromDocument(buildSessionFacts(c, now))
+}
+
+// observerBringBackFacts is observerFacts for the decision about a stopped or
+// stalled session, and differs from it in one thing. A turn that could only
+// sit before the part of a long transcript the read reached is no turn here
+// once it can't be newer than observe.PersonWindow (activity.QuietBeyondRead):
+// the window is all a turn holds a session for. Otherwise a long session
+// nobody types in could never be brought back. Such a fact has no time.
+func observerBringBackFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
 	if err != nil || c.SessionID != m.SessionID {
 		return observe.SessionFacts{}

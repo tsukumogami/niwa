@@ -783,10 +783,13 @@ turn was. An unreadable fact names the first one that couldn't be read, in
 the order mode, wait record, attempt count, person activity, unattributed
 turn, dialog age. The unattributed turn reads as unreadable when the
 document carries `unattributed_reason`, or a `last_unattributed_at` that
-doesn't parse; a document carrying neither has no unattributed turn. The
-rows after `nobody-there`, the last one it checks, are written outside it: by the
-acting path, for an idle worker, or for a stopped or stalled session, which
-has an order of its own ([Stopped and stalled
+doesn't parse; a document carrying neither has no unattributed turn. In a
+transcript longer than the 8 MiB niwa reads, with no person's turn in that
+part, person activity stays unreadable however old the part is, so a session
+on a dialog there is `cant-tell` with `activity-unreadable` and is left alone.
+The rows after `nobody-there`, the last one it checks, are written outside it:
+by the acting path, for an idle worker, or for a stopped or stalled session,
+which has an order of its own ([Stopped and stalled
 sessions](#stopped-and-stalled-sessions)). A
 `cant-tell` line after an act that didn't deliver its wake carries retask's
 own state word instead of a word listed here.
@@ -986,6 +989,9 @@ The decision is the first of these that applies:
 
 1. A fact couldn't be read: the over mark, the mode, the wait record, the kept
    state, a person's last activity, the last unattributed turn, in that order.
+   In a transcript too long to read whole, the last two count as read, with
+   nobody there, once no turn niwa couldn't reach can be newer than 30 minutes
+   ([the rule](#long-transcripts)).
 2. The session's unit is marked over (`over`).
 3. The session isn't in auto mode (`interactive`).
 4. The cause is one that is never brought back. The line gives its reason.
@@ -1802,12 +1808,12 @@ These release the stop, when they come after it:
 A task notification, a scheduled self-wake, a message from another session and
 the harness's own turns don't, and neither does a turn from the watcher or
 from `niwa watch`. A wake niwa sent before the stop doesn't either, whenever
-its turn lands. Anything niwa can't name leaves the session down as
-`release-unknown`: a turn with no label, one that could be either niwa's or a
-person's, a resume made outside niwa, and a transcript or ledger that can't be
-read or doesn't reach back to the stop. A stop note that is there and can't be
-read refuses with `stop-note-unreadable`, holds nothing, and stops and wakes
-nothing.
+its turn lands, and neither does the summary a compaction leaves. Anything
+niwa can't name leaves the session down as `release-unknown`: a turn with no
+label, one that could be either niwa's or a person's, a resume made outside
+niwa, and a transcript or ledger that can't be read or doesn't reach back to
+the stop. A stop note that is there and can't be read refuses with
+`stop-note-unreadable`, holds nothing, and stops and wakes nothing.
 
 niwa controls only itself. Claude Code or a person can still start the
 session, by attaching to it, resuming it or sending it a message, and niwa
@@ -2067,16 +2073,21 @@ says where it came from. So a wake can arrive while someone is in the session
 and has only typed commands
 ([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
 
-The session watcher uses the same rule with 30 minutes in place of the quiet
-period, for the last unattributed turn as well as a person's. Once no turn
-niwa couldn't reach can be newer than that, neither keeps the watcher from
-acting; until then it decides `cant-tell`. niwa's own last prompt holds here
-too, so the watcher leaves a long session alone for 30 minutes after niwa last
-woke it. That wait is only a delay, and it uses up none of the session's
-attempts. Once the 30 minutes are over, niwa still doesn't know when a person
-last typed, so the attempt count doesn't start again. A typed command such as
-`/model` isn't counted here either, so the watcher can act while someone is in
-the session and has only typed commands.
+<a id="long-transcripts"></a>
+The session watcher uses the same rule only when it decides about a [stopped
+or stalled session](#stopped-and-stalled-sessions), with 30 minutes in place of
+the quiet period, for the last unattributed turn as well as a person's. Once no
+turn niwa couldn't reach can be newer than that, neither is a reason to leave
+the session down; until then the decision is `cant-tell`. niwa's own last
+prompt holds here too, so a long session is left alone for 30 minutes after
+niwa last woke it. That wait is only a delay, and it uses up none of the
+session's attempts. A typed command such as `/model` isn't counted here either,
+so a session can be decided as one nobody is in while someone has only typed
+commands.
+
+For a session standing on a dialog the watcher doesn't use this rule, in the
+pass or in its check right before an act: when it can't tell when a person last
+typed, it leaves the session alone.
 
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.

@@ -91,8 +91,9 @@ type Result struct {
 	// the read's limit otherwise. Every byte from Start to Size was read.
 	Start int64
 	// Doubts are the lines that might have been a person's turn or answer and
-	// that nothing on them settles (see Doubt), in file order. Only Released
-	// reads them.
+	// that nothing on them settles (see Doubt), in file order. Released reads
+	// them, as does the observer's check that a session ran after a retask's
+	// stop. Resolve, Unattributed and QuietBeyondRead don't.
 	Doubts []Doubt
 	// FirstAt is the time of the first dated line the scan could decode,
 	// whatever kind of line it is; zero when there is none.

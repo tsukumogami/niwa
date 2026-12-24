@@ -252,8 +252,12 @@ func (w *Watcher) decideStop(m Marker, r Reading, job sources.DaemonJob, decided
 		facts = w.cfg.StopFacts(m, now)
 	}
 	in := bringBackInput{Over: facts.Over, StateOK: !out.unkept, HostOK: w.hostFor(host).ok, Now: now}
-	if w.cfg.Facts != nil {
-		in.Facts = w.cfg.Facts(m, now)
+	read := w.cfg.BringBackFacts
+	if read == nil {
+		read = w.cfg.Facts
+	}
+	if read != nil {
+		in.Facts = read(m, now)
 	}
 	in.Cause = causeOf(stopReading{Reading: r, Job: job, Now: now}, facts, kept)
 	decision, reason := decideBringBack(in)

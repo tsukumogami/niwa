@@ -30,8 +30,9 @@ the suite directly with `go test` if needed.
 
 On Linux, `make test-functional` first makes the same check as
 `make test-deciding-time`: how long the session watcher takes to decide,
-without the race detector that CI's unit tests run under. The suite runs whether or not that passes, and
-the target then fails if either did, naming which.
+without the race detector that CI's unit tests run under. The suite runs
+whether or not that passes, and the target then fails if either did, naming
+which.
 
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`

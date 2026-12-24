@@ -644,6 +644,33 @@ func TestReadersAreAskedOnlyAboutAStop(t *testing.T) {
 	}
 }
 
+// TestAStopIsDecidedOnItsOwnFacts reads BringBackFacts for a stopped session
+// and never for one on a dialog. With none set, a stop is decided on Facts,
+// the stricter read.
+func TestAStopIsDecidedOnItsOwnFacts(t *testing.T) {
+	r := newStopRig(t)
+	r.facts.LastPersonActivity = Fact[time.Time]{}
+	asked := 0
+	r.w.cfg.BringBackFacts = func(Marker, time.Time) SessionFacts { asked++; return readFacts() }
+	r.rows(waitingRowFor(sessA, "input needed"))
+	r.at(limitAt)
+	dialogs, _ := splitStopLines(decisionLines(t, r.home, sessA))
+	if len(dialogs) != 1 || dialogs[0]["reason"] != string(WhyActivityUnreadable) || asked != 0 {
+		t.Fatalf("a dialog's lines = %v, with the bring-back facts asked %d times", dialogs, asked)
+	}
+	r.rows(stopRow)
+	r.at(limitAt.Add(2 * time.Minute))
+	r.want(beforeReset)
+	if asked != 1 {
+		t.Fatalf("the bring-back facts were asked %d times about one stop", asked)
+	}
+
+	r = newStopRig(t)
+	r.facts.LastPersonActivity = Fact[time.Time]{}
+	r.at(limitAt.Add(2 * time.Minute))
+	r.want("usage-limit/cant-tell/activity-unreadable")
+}
+
 const (
 	benchSessions = 50
 	benchPasses   = 100

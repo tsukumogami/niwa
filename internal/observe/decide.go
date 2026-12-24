@@ -211,11 +211,11 @@ type Fact[T any] struct {
 
 // SessionFacts are the facts the session-facts document gives for a session:
 // its mode, whether it holds a wait record, when a person was last active in
-// it (the zero time, read, means no person has been, or none within
-// PersonWindow of a session whose earlier turns weren't read), and when its
-// last unattributed turn was, by the same rule: a human-labelled turn a resume started that niwa
+// it (the zero time, read, means no person has been), and when its last
+// unattributed turn was: a human-labelled turn a resume started that niwa
 // can't tell from a person's. Package cli supplies them; the observer reads
-// nothing of the kind itself.
+// nothing of the kind itself. From Config.BringBackFacts, a zero time can also
+// mean none within PersonWindow, in a transcript too long to read whole.
 //
 // An unattributed turn only ever holds: it leaves the session alone as a
 // person's turn does, and it never resets the attempt count, which a person's

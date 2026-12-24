@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +14,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -310,11 +314,12 @@ func TestObserverLeavesASessionWithAnUnattributedTurn(t *testing.T) {
 }
 
 // A transcript longer than the read hides any turn before its tail. The
-// observer still acts on the session once no such turn can be within its
-// window of 30 minutes, in the pass and in the re-read before an act; until
-// then it can't tell. A settled fact has no time, so it can't start the
-// attempt count again.
-func TestObserverSettlesALongTranscriptAfterItsWindow(t *testing.T) {
+// decision about a stopped or stalled session takes that as nobody there once
+// no such turn can be within the window of 30 minutes; until then it can't
+// tell. A settled fact has no time. The decision about a dialog never settles
+// it, however old the turn would be: neither the pass nor the re-read before
+// an act does.
+func TestObserverSettlesALongTranscriptOnlyForAStoppedSession(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	long := func(at time.Time) string { return fillerAt(int(activity.MaxRead)+1000, at) }
 	human := func(at time.Time) string { return transcriptTurn(at.Format(time.RFC3339Nano), "human", "x") }
@@ -358,24 +363,115 @@ func TestObserverSettlesALongTranscriptAfterItsWindow(t *testing.T) {
 				}
 			}
 
-			facts := observerFacts(m, now)
-			for which, got := range map[string]observe.Fact[time.Time]{"person": facts.LastPersonActivity, "unattributed": facts.LastUnattributedActivity} {
-				if got.OK != tc.settled || !got.Value.IsZero() {
-					t.Errorf("%s fact = %+v; want read %v, with no time", which, got, tc.settled)
+			// The facts as the observer is given them for each decision, and as
+			// the act reads them again.
+			cfg := observerConfig(userHomeDir(), "", io.Discard)
+			for _, r := range []struct {
+				name  string
+				facts observe.SessionFacts
+				ok    bool
+			}{
+				{"bring-back", cfg.BringBackFacts(m, now), tc.settled},
+				{"dialog", cfg.Facts(m, now), false},
+				{"re-read", observeFactsNow(m), false},
+			} {
+				for which, got := range map[string]observe.Fact[time.Time]{"person": r.facts.LastPersonActivity, "unattributed": r.facts.LastUnattributedActivity} {
+					if got.OK != r.ok || !got.Value.IsZero() {
+						t.Errorf("%s: %s fact = %+v; want read %v, with no time", r.name, which, got, r.ok)
+					}
 				}
 			}
-			in := observe.DecideInput{Class: observe.ClassPermissionPrompt, Facts: facts, StateOK: true, HostOK: true, CanAct: true,
+			in := observe.DecideInput{Class: observe.ClassPermissionPrompt, Facts: cfg.Facts(m, now), StateOK: true, HostOK: true, CanAct: true,
 				Now: now, FirstSeen: now.Add(-observe.DialogWait)}
-			want, why := observe.DecisionCantTell, observe.WhyActivityUnreadable
-			if tc.settled {
-				want, why = observe.DecisionAct, observe.WhyNobodyThere
+			if d, why := observe.Decide(in); d != observe.DecisionCantTell || why != observe.WhyActivityUnreadable {
+				t.Errorf("Decide = %s, %s; want cant-tell, activity-unreadable", d, why)
 			}
-			if d, r := observe.Decide(in); d != want || r != why {
-				t.Errorf("Decide = %s, %s; want %s, %s", d, r, want, why)
+			err = observeFactsRefusal(observeFactsNow(m), observe.ClassPermissionPrompt, now, nil)
+			if hr, ok := err.(*retaskHookRefusal); !ok || hr.Reason != string(observe.WhyActivityUnreadable) {
+				t.Errorf("re-read refusal = %v; want activity-unreadable", err)
 			}
-			err = observeFactsRefusal(facts, observe.ClassPermissionPrompt, now, nil)
-			if hr, ok := err.(*retaskHookRefusal); tc.settled && err != nil || !tc.settled && (!ok || hr.Reason != string(observe.WhyActivityUnreadable)) {
-				t.Errorf("re-read refusal = %v; want one only while the fact can't be read", err)
+		})
+	}
+}
+
+// Whole passes of the observer's own configuration over one long transcript
+// whose first read line is two hours old. A session that stopped on a usage
+// limit is decided past the activity rows, as far as the holder read nothing
+// supplies yet. One on a question dialog is left alone, since when a person
+// last typed can't be read.
+func TestAPassSettlesALongTranscriptOnlyForAStoppedSession(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	job := modeTestSession[:8]
+	limit := now.Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		tail  string
+		row   runner.Row
+		cause observe.Cause
+		why   observe.DecisionReason
+	}{
+		"stopped on a usage limit": {
+			fmt.Sprintf(`{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","timestamp":%q,"quotaLimits":{"resetsAt":%d,"rateLimitType":"five_hour"},"message":{"role":"assistant","stop_reason":"stop_sequence"}}`,
+				limit.Format(time.RFC3339Nano), limit.Add(10*time.Minute).Unix()) + "\n",
+			runner.Row{ID: job, SessionID: modeTestSession, State: "failed"},
+			observe.CauseUsageLimit, observe.WhyHolderUnreadable,
+		},
+		"on a question dialog": {
+			fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{}}]}}`,
+				limit.Format(time.RFC3339Nano)) + "\n",
+			runner.Row{ID: job, SessionID: modeTestSession, PID: 4243, Status: "waiting", State: "working", WaitingFor: "input needed"},
+			"", observe.WhyActivityUnreadable,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newModeFixture(t, "auto")
+			setConfigDir(t, false)
+			f.writeTranscript(t, fillerAt(int(activity.MaxRead)+1000, now.Add(-2*time.Hour))+tc.tail)
+			home := userHomeDir()
+			m := observe.Marker{SessionID: modeTestSession, DispatchID: modeTestDispatch, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode"), DispatchedAt: now.Add(-3 * time.Hour)}
+			if err := os.MkdirAll(hostdir.ObserverWatchedDir(home), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
+				t.Fatal(err)
+			}
+			daemon := filepath.Join(t.TempDir(), "daemon.log")
+			line := func(at time.Time, rest string) string {
+				return "[" + at.Format("2006-01-02T15:04:05.000Z") + "] [bg] bg " + rest + "\n"
+			}
+			if err := os.WriteFile(daemon, []byte(line(now.Add(-3*time.Hour), "claimed-spare "+job+" (shell)")+line(limit, "settled "+job+" (crashed): exit 1")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// The observer's own configuration, its two fact readers among it;
+			// the stand-ins are for the listing, the process tree and the
+			// records this fixture has none of.
+			cfg := observerConfig(home, "", io.Discard)
+			cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{tc.row}}}
+			cfg.Now = func() time.Time { return now }
+			cfg.DaemonLog = daemon
+			cfg.Trees = func(context.Context, []observe.TreeQuery) map[string]observe.TreeReading {
+				return map[string]observe.TreeReading{modeTestSession: {Tree: observe.TreeQuiet, Process: observe.ProcessGone}}
+			}
+			cfg.StopFacts = func(observe.Marker, time.Time) observe.StopFacts {
+				return observe.StopFacts{StopNote: observe.NoteFact{Kind: observe.NoteNone}, Over: observe.OverNo, WakeRecord: observe.WakeFact{Known: true}}
+			}
+			cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
+			cfg.FillIn = nil
+			cfg.Unstick = nil
+			if err := observe.NewWatcher(cfg, "v").Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+
+			entries, err := observe.ReadLog(home, observe.LogFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []observe.DecisionLine
+			for _, e := range entries {
+				got = append(got, e.Decisions...)
+			}
+			if len(got) != 1 || got[0].Cause != tc.cause || got[0].Decision != observe.DecisionCantTell || got[0].Reason != tc.why {
+				t.Fatalf("decision lines = %+v; want one, cause %q, cant-tell, %s", got, tc.cause, tc.why)
 			}
 		})
 	}

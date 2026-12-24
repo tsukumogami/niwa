@@ -146,6 +146,12 @@ type Config struct {
 	// supplies it, since those records aren't the watcher's to read. Nil
 	// reads every fact as unreadable, so every decision is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
+	// BringBackFacts is Facts for the decision about a stopped or stalled
+	// session. Package cli's differs in one thing: activity that could only
+	// sit before the part of a long transcript it read is none once it can't
+	// be within PersonWindow, where Facts leaves it unreadable. Nil asks
+	// Facts, the stricter read.
+	BringBackFacts func(m Marker, now time.Time) SessionFacts
 	// PromptOwner reads whether a PermissionRequest hook among the plugin
 	// directories m's session was dispatched with owns its dialogs, or that
 	// this couldn't be read. A pass reads it for a session it classes as
