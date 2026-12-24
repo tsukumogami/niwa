@@ -52,7 +52,7 @@ func TestTheGuideNamesTheCoveredPackage(t *testing.T) {
 	must(t, err)
 	page := string(contents(t, libraryPage))
 	if fault := coverageFault(page, want); fault != "" {
-		t.Error(fault)
+		t.Fatal(fault)
 	}
 	covered := "covers one package, `" + want + "`."
 	other := want + "/other"
@@ -93,8 +93,10 @@ func formatFaults(page string, want []string) []string {
 		}
 	}
 	for i, row := range rows {
-		if !slices.Contains(want, row) || slices.Contains(rows[:i], row) {
-			found = append(found, "the page's table has the row "+row+", which formats/index.json doesn't give, or gives once")
+		if !slices.Contains(want, row) {
+			found = append(found, "the page's table has the row "+row+", which formats/index.json doesn't give")
+		} else if slices.Contains(rows[:i], row) {
+			found = append(found, "the page's table has the row "+row+" twice")
 		}
 	}
 	return found
@@ -109,8 +111,8 @@ func TestTheGuideListsThePublishedFormats(t *testing.T) {
 		want = append(want, fmt.Sprintf("| `%s` | %d | `formats/%s` |", e.Format, e.Version, e.File))
 	}
 	page := string(contents(t, libraryPage))
-	for _, f := range formatFaults(page, want) {
-		t.Error(f)
+	if faults := formatFaults(page, want); len(faults) != 0 {
+		t.Fatal(strings.Join(faults, "\n"))
 	}
 	last := want[len(want)-1]
 	format := index.Entries[len(want)-1].Format
