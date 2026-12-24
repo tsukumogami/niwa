@@ -5,17 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/watch/scheduler"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -42,12 +47,15 @@ type heldDir struct {
 	restorable bool
 }
 
-// instanceRecordPlan is a listed instance whose removal lets a release go: the
-// removal record of those items is written before the first removal.
+// instanceRecordPlan is a listed instance or an unlisted directory whose
+// removal lets a release or a leftover commit go: the removal record of those
+// items is written before the first removal. dir has the name it is known by,
+// never a holding name.
 type instanceRecordPlan struct {
 	dir     string
 	created time.Time
 	rels    []release.Release
+	letGo   []release.LetGo
 }
 
 // rootJudgment is what a whole-workspace destroy found: every refusal of a
@@ -62,6 +70,36 @@ type rootJudgment struct {
 	letGo []string
 	// records holds the removal records to write, one per instance.
 	records []instanceRecordPlan
+	// clean holds what was judged safe to remove, for lookAgain.
+	clean []judgedDir
+	// onReapRan is set once the instances are gone, nothing else was in the
+	// root, and an on-reap command ran.
+	onReapRan bool
+	// left are the files found at removed instances' paths after that, by the
+	// instance's name.
+	left map[string][]string
+}
+
+// judgedDir is an instance or directory with nothing to keep.
+type judgedDir struct {
+	name string
+	// path is where it is now: a holding name for an unlisted directory.
+	path     string
+	unlisted bool
+	// judge makes the rule's judgment again, and letGo is the leftover
+	// commits the first one let go.
+	judge func(context.Context, *removal.Env) removal.Verdict
+	letGo []release.LetGo
+	// worktrees are the linked ones, removed before the instance; nil for an
+	// unlisted directory.
+	worktrees *destroyWorktrees
+
+	// outside is what lay outside every repository right before the second
+	// judgment, second that judgment, and snapshot what unchanged read of its
+	// repositories after it. stillUnchanged compares with all three.
+	outside  map[string]string
+	second   removal.Verdict
+	snapshot removal.Snapshot
 }
 
 // newRootJudgment starts the judgment of the root at root.
@@ -74,6 +112,7 @@ func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspac
 		workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
 		workspace.WithRepositoryWalk(walk),
 		workspace.WithGitCommand(scanEnv.ScanCommand),
+		workspace.WithRecheck(scanEnv.ScanRecheck),
 		workspace.WithCaseTwins(removal.DropCaseTwins),
 		workspace.WithRemoteFetch(scanEnv.ScanFetch),
 	}
@@ -87,18 +126,22 @@ func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspac
 // instance's sessions that will be passed to claude rm.
 func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst string, scan workspace.InstanceScan,
 	w *destroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []doomedJobDir) {
-	verdict := handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
+	judge := func(ctx context.Context, env *removal.Env) removal.Verdict {
+		return handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
+	}
+	verdict := judge(ctx, env)
 	released, rels := handReleased(scan, verdict)
 	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.listed)
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
 		return
 	}
+	j.clean = append(j.clean, judgedDir{name: filepath.Base(inst), path: inst, worktrees: w, judge: judge, letGo: verdict.LetGo})
 	for _, r := range released {
 		j.letGo = append(j.letGo, cleanupReleasedLine("lets go", r))
 	}
-	if len(rels) > 0 {
-		j.records = append(j.records, instanceRecordPlan{dir: inst, created: created, rels: rels})
+	if len(rels) > 0 || len(verdict.LetGo) > 0 {
+		j.records = append(j.records, instanceRecordPlan{dir: inst, created: created, rels: rels, letGo: verdict.LetGo})
 	}
 }
 
@@ -157,10 +200,18 @@ func (j *rootJudgment) judgeHeld(ctx context.Context, env *removal.Env, h *heldD
 	if err != nil {
 		scan.Repos = append(scan.Repos, workspace.RepoScan{Name: h.name, Skipped: fmt.Sprintf("the scan couldn't finish: %s", removal.ScrubEvidence(err.Error(), 200))})
 	}
-	verdict := handVerdictUnlisted(ctx, env, j.root, h.name, h.path, judgedWorktreePaths(found))
+	judge := func(ctx context.Context, env *removal.Env) removal.Verdict {
+		return handVerdictUnlisted(ctx, env, j.root, h.name, h.path, judgedWorktreePaths(found))
+	}
+	verdict := judge(ctx, env)
 	refusal := newHandRefusal(h.name, scan, verdict).asUnlisted()
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
+		return
+	}
+	j.clean = append(j.clean, judgedDir{name: h.name, path: h.path, unlisted: true, judge: judge, letGo: verdict.LetGo})
+	if len(verdict.LetGo) > 0 {
+		j.records = append(j.records, instanceRecordPlan{dir: filepath.Join(j.root, h.name), letGo: verdict.LetGo})
 	}
 }
 
@@ -298,7 +349,7 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 		}
 		held := j.heldPaths()
 		for _, d := range dirs {
-			if !held[d] {
+			if !held[d] && !j.leftByOnReap(d) {
 				return withAnswer(fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80)), clidoc.AnswerHeld)
 			}
 		}
@@ -306,17 +357,210 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 	}
 }
 
-// writeRecords writes the removal record of each instance whose removal lets
-// a released item go, before the first removal. A record that can't be written
-// keeps everything.
-func (j *rootJudgment) writeRecords() error {
+// leftByOnReap reports whether dir is a removed instance's path that an on-reap
+// command, which is handed that path, made again to write files in. Those go
+// with the root, or such a command would keep every root. A repository there,
+// or a path that can't be read, still keeps it. What was there before the
+// commands ran isn't theirs: the check before them refused it.
+func (j *rootJudgment) leftByOnReap(dir string) bool {
+	name := filepath.Base(dir)
+	if !j.onReapRan || !slices.ContainsFunc(j.clean, func(d judgedDir) bool { return !d.unlisted && d.name == name }) {
+		return false
+	}
+	files, ok := plainFiles(dir)
+	if !ok {
+		return false
+	}
+	if j.left == nil {
+		j.left = map[string][]string{}
+	}
+	j.left[name] = files
+	return true
+}
+
+// maxLeftNamed is how many files reportLeftByOnReap names for one instance.
+const maxLeftNamed = 10
+
+// reportLeftByOnReap says which files at removed instances' paths go with the
+// root: niwa can't tell whether a command wrote them or somebody else did.
+func (j *rootJudgment) reportLeftByOnReap(w io.Writer) {
+	for _, name := range slices.Sorted(maps.Keys(j.left)) {
+		files := j.left[name]
+		if len(files) == 0 {
+			continue
+		}
+		what := fmt.Sprintf("%d files", len(files))
+		if len(files) <= maxLeftNamed {
+			for i, f := range files {
+				files[i] = removal.ScrubEvidence(f, 200)
+			}
+			what = strings.Join(files, ", ")
+		}
+		fmt.Fprintf(w, "niwa: removing with the workspace what was written in %s while the on-reap commands ran: %s\n", removal.ScrubEvidence(name, 80), what)
+	}
+}
+
+// lookAgain judges everything the judgment let go once more, and refuses all of
+// the destroy when any of it now keeps, or leaves a commit behind that the
+// removal record wouldn't list. The judgment came before the prompt, which can
+// be open for long while work goes on. It takes an environment of its own, since
+// the first one remembers what the remotes held.
+func (j *rootJudgment) lookAgain(ctx context.Context) error {
+	if len(j.clean) == 0 {
+		return nil
+	}
+	env := newRemovalEnv(j.root, userHomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	for i, d := range j.clean {
+		j.clean[i].outside = outsideFiles(d.path)
+		v := d.judge(ctx, env)
+		j.clean[i].second = v
+		refusal := newHandRefusal(d.name, workspace.InstanceScan{InstanceName: d.name}, v)
+		refusal.unlisted = d.unlisted
+		if !refusal.empty() {
+			j.keep(ctx, env, refusal)
+			continue
+		}
+		if len(letGoNotIn(v.LetGo, d.letGo)) > 0 {
+			return withAnswer(fmt.Errorf("nothing was destroyed: a commit was left behind in %s while destroy ran; run the same command again",
+				removal.ScrubEvidence(d.name, 80)), clidoc.AnswerHeld)
+		}
+	}
+	if err := j.refusal(); err != nil {
+		return err
+	}
+	if afterDestroyLook != nil {
+		afterDestroyLook(j.root)
+	}
+	return nil
+}
+
+// afterDestroyLook, when set, runs once lookAgain has let everything go. A
+// variable so a test can change a clone there.
+var afterDestroyLook func(workspaceRoot string)
+
+// unchanged reads everything lookAgain judged once more, right before the
+// first removal, and refuses all of the destroy on any difference in a
+// repository's refs, HEADs, logs or files, on a file or repository that is new
+// or changed outside them, or on a read that fails. lookAgain asks the remotes
+// and can take minutes, and the session and worktree checks after it don't
+// look at a clone. These reads are local. The schedule is gone by now, so the
+// refusal doesn't say nothing was. A repository cloned into a directory git
+// already ignored isn't seen here, nor is a record written under .niwa.
+func (j *rootJudgment) unchanged(ctx context.Context) error {
+	if len(j.clean) == 0 {
+		return nil
+	}
+	env := newRemovalEnv(j.root, userHomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	for i, d := range j.clean {
+		for n, v := range append([]removal.Verdict{d.second}, d.second.Jobs...) {
+			snap := env.TakeSnapshot(ctx, v, d.path, d.path, nil)
+			diffs := snap.RuleDifferences(v)
+			if n == 0 {
+				j.clean[i].snapshot = snap
+				diffs = append(diffs, outsideWork(d.outside, outsideFiles(d.path))...)
+			}
+			if len(diffs) > 0 {
+				why := changeKeep(diffs, snap.Failed())
+				return withAnswer(fmt.Errorf("every instance and directory was kept: %s had changed or couldn't be read right before the removal: %s; run the same command again",
+					removal.ScrubEvidence(d.name, 80), strings.TrimPrefix(why.Reason, "changed during the pass: ")), why.Answer)
+			}
+		}
+	}
+	return nil
+}
+
+// instanceUnchanged compares one instance with what unchanged read, right
+// before it is removed: the worktrees, the sessions and the instances before it
+// went in the meantime.
+func (j *rootJudgment) instanceUnchanged(ctx context.Context, instanceDir string) error {
+	if beforeInstanceGoes != nil {
+		beforeInstanceGoes(instanceDir)
+	}
+	for _, d := range j.clean {
+		if !d.unlisted && d.name == filepath.Base(instanceDir) {
+			return j.stillUnchanged(ctx, d, d.worktrees.toRemove())
+		}
+	}
+	return withAnswer(fmt.Errorf("instance %s was kept: destroy didn't judge it", removal.ScrubEvidence(filepath.Base(instanceDir), 80)), clidoc.AnswerCouldNotCheck)
+}
+
+// beforeInstanceGoes, when set, runs before instanceUnchanged compares an
+// instance. A variable so a test can change the root while its instances go.
+var beforeInstanceGoes func(instanceDir string)
+
+// unlistedUnchanged is instanceUnchanged for the directories niwa doesn't list,
+// which go with the root.
+func (j *rootJudgment) unlistedUnchanged(ctx context.Context) error {
+	for _, d := range j.clean {
+		if d.unlisted {
+			if err := j.stillUnchanged(ctx, d, nil); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkWorktrees has each worktree's removal compare its instance first, for
+// the commit on a detached HEAD that only the worktree's own log names.
+func (j *rootJudgment) checkWorktrees(ctx context.Context) {
+	for _, d := range j.clean {
+		if d.worktrees != nil {
+			d.worktrees.before = func(gone []removal.Worktree) error { return j.stillUnchanged(ctx, d, gone) }
+		}
+	}
+}
+
+// stillUnchanged compares d with what unchanged read, once the worktrees in
+// gone were removed. The repositories in job directories are left out: claude
+// rm may have removed those by now.
+func (j *rootJudgment) stillUnchanged(ctx context.Context, d judgedDir, gone []removal.Worktree) error {
+	var skip []string
+	for _, w := range gone {
+		skip = append(skip, w.Rel)
+	}
+	for _, r := range d.second.Repos {
+		if !r.InInstance() {
+			skip = append(skip, r.Rel)
+		}
+	}
+	env := newRemovalEnv(j.root, userHomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	snap := env.TakeSnapshot(ctx, d.second, d.path, d.path, skip)
+	diffs := append(snap.WorkSince(d.snapshot, gone), outsideWork(d.outside, outsideFiles(d.path))...)
+	if len(diffs) == 0 {
+		return nil
+	}
+	why := changeKeep(diffs, snap.Failed())
+	// With no instance in the workspace, nothing went before.
+	rest, mayBeGone := "", ""
+	if slices.ContainsFunc(j.clean, func(d judgedDir) bool { return !d.unlisted }) {
+		rest = ", with everything not removed before it"
+		mayBeGone = "clean worktrees may be gone and sessions removed already, in every instance; "
+	}
+	return withAnswer(fmt.Errorf("%s was kept%s: it had changed or couldn't be read right before its removal: %s; %srun the same command again",
+		removal.ScrubEvidence(d.name, 80), rest, strings.TrimPrefix(why.Reason, "changed during the pass: "), mayBeGone), why.Answer)
+}
+
+// writeRecords writes the removal record of each instance or directory whose
+// removal lets something go, before the first removal. A record that can't be
+// written keeps everything, and the ones written before it are taken back.
+func (j *rootJudgment) writeRecords(w io.Writer) error {
+	var written []string
 	for _, rec := range j.records {
-		if _, err := writeInstanceRemovalRecord(j.root, rec.dir, rec.created, rec.rels, nil); err != nil {
+		name, err := writeInstanceRemovalRecord(j.root, rec.dir, rec.created, rec.rels, nil, rec.letGo)
+		if err != nil {
+			for _, name := range written {
+				takeBackRemovalRecord(w, j.root, name)
+			}
 			return withAnswer(&releaseRefusal{
 				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalRecordUnwritten,
-				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the workspace was kept with nothing removed: %v", err),
+				Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the workspace was kept with nothing removed: %v", err),
 			}, clidoc.AnswerCouldNotCheck)
 		}
+		written = append(written, name)
 	}
 	return nil
 }
@@ -382,4 +626,36 @@ func joinRestoreError(err, restoreErr error) error {
 		return err
 	}
 	return answerOr(fmt.Errorf("%w\na directory could not be renamed back, so it is still under its holding name; rename it back by hand:\n%v", err, restoreErr), clidoc.AnswerCouldNotCheck)
+}
+
+// removeScheduleFor removes the workspace's watch schedule for a destroy. put
+// says on w, when the destroy then kept the root, that the schedule is gone and
+// how to put it back.
+func removeScheduleFor(ctx context.Context, out, w io.Writer, root string) (put func(), err error) {
+	var rec *watch.ScheduleRecord
+	if home, err := watchHomeDir(); err == nil {
+		rec, _ = watch.LoadScheduleRecordForKey(home, scheduler.KeyFor(filelock.CanonicalPath(root)))
+	}
+	if err := destroyRemoveSchedule(ctx, out, w, root); err != nil {
+		return nil, err
+	}
+	return func() {
+		if rec == nil {
+			return
+		}
+		if _, err := os.Lstat(root); os.IsNotExist(err) {
+			return
+		}
+		again := "niwa watch schedule install"
+		if every := rec.Interval(); every > 0 {
+			again += " --every " + every.String()
+		}
+		if rec.AllowUncontained {
+			again += " --allow-uncontained"
+		}
+		if rec.AllowEndpoints {
+			again += " --allow-endpoints"
+		}
+		fmt.Fprintf(w, "niwa: the workspace was kept, but its watch schedule was already removed; to put it back, run in %s: %s\n", watch.ShowPath(root), again)
+	}, nil
 }

@@ -55,6 +55,31 @@ func TestCheckTextLinksABrowserReadsOffSite(t *testing.T) {
 	}
 }
 
+// TestCheckTextLinksAutolinks: a link in angle brackets needs no "//" and may
+// lead to the host it names, so each form is listed with that host, and one
+// that another pattern already finds is still listed once.
+func TestCheckTextLinksAutolinks(t *testing.T) {
+	for link, host := range map[string]string{
+		"<https:evil.example>":            "evil.example",
+		"<https:/evil.example>":           "evil.example",
+		"<HTTPS:evil.example/a?b#c>":      "evil.example",
+		"<http:&#101;vil.example>":        "evil.example",
+		"<https://evil.example>":          "evil.example",
+		"[a](<https:evil.example>)":       "evil.example",
+		"<a href=\"https:evil.example\">": "evil.example",
+		"<mailto:a@b.example>":            "mailto:",
+	} {
+		got := CheckText("see "+link+" here", nil).Links
+		want := []CheckLink{linkAt("body", 1, LinkKindLink, host)}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: links = %+v, want %+v", link, got, want)
+		}
+	}
+	if got := CheckText("a < b: c > d and <b>x</b> and <not a link: x>", nil).Links; len(got) != 0 {
+		t.Errorf("text with no link lists %+v", got)
+	}
+}
+
 // TestCheckTextLinksNothingHides covers destinations whose markup would
 // otherwise hide or misplace the host: an unclosed angle bracket, character
 // references, backslash escapes, a srcset of several URLs, and link

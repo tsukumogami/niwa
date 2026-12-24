@@ -117,6 +117,12 @@ type MaterializeContext struct {
 	// target name not matched by the base "*.local*" pattern.
 	EnvOutputs []string
 
+	// PrewarmDeclared is set by RootSettingsMaterializer to the plugins and
+	// marketplaces of the document it built, from memory rather than from the
+	// file it wrote, so an apply can tell what its plugin pre-warm writes
+	// without trusting anything in the instance (see prewarmDeclarations).
+	PrewarmDeclared map[string]any
+
 	// SourceTuples, when non-nil, is populated by materializers with
 	// the per-file list of SourceEntry tuples describing which inputs
 	// contributed bytes to each written file. apply.go wires a shared

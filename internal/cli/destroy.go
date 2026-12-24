@@ -384,6 +384,9 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			// listed as unpushed work under the worktree's own name.
 			workspace.WithRepositoryWalk(walkOf(cleanupScanWalk(destroyScanWalk(scanEnv), res.judging.found))),
 			workspace.WithGitCommand(gitCmd),
+			workspace.WithRecheck(func(_ context.Context, dir, call string) error {
+				return scanEnv.ScanRecheck(ctx, dir, call)
+			}),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(fetch),
 			// A remote two instances share is asked once per pass: the Env
@@ -580,17 +583,17 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// unrecorded; a write that fails keeps the instance, its worktrees and
 	// its sessions. The record is taken back only when nothing was removed
 	// after all: no worktree was due to go and the directory's removal
-	// failed before it began, and no waived work was in a session's job
-	// directory, which claude rm deletes first. Otherwise it stays, since
-	// the work may already be gone.
+	// failed before it began, and no claude rm, which comes first, was due
+	// (rollback_rule.go). Otherwise it stays, since the work may already be
+	// gone.
 	var record string
-	if len(releasedRels) > 0 || len(waived) > 0 {
-		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels, waived)
+	if len(releasedRels) > 0 || len(waived) > 0 || len(judged.letGo) > 0 {
+		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels, waived, judged.letGo)
 		if err != nil {
 			restoreMarker()
 			return &releaseRefusal{
 				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
-				Detail: fmt.Sprintf("the removal record of the released and waived items couldn't be written, so the instance was kept with nothing removed: %v", err),
+				Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the instance was kept with nothing removed: %v", err),
 			}
 		}
 		record = name
@@ -600,7 +603,9 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 
 	if err := worktrees.removeChecked(cmd.ErrOrStderr()); err != nil {
 		if !worktrees.removedAny {
-			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+			if len(waived) == 0 && !removalRecordStays(true, false, releasedRels, judged.letGo) {
+				takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+			}
 			restoreMarker()
 		}
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
@@ -615,7 +620,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	testhook.RemovalBeforeDelete(instanceDir)
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir, workspace.WithDestroyReporter(reporter)); err != nil {
 		var started *workspace.RemovalStartedError
-		if !worktreesDue && len(jobWaived(waived)) == 0 && !errors.As(err, &started) {
+		rmDue := !destroyKeepSession && len(sessions) > 0
+		if !worktreesDue && !rmDue && !errors.As(err, &started) {
 			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
 		}
 		return withAnswer(err, clidoc.AnswerCouldNotCheck)
@@ -841,22 +847,38 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if afterDestroyJudgment != nil {
 		afterDestroyJudgment(workspaceRoot)
 	}
+	if err := judgment.lookAgain(context.Background()); err != nil {
+		return err
+	}
 	guard = judgment.appearedCheck(guard)
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy again once it is done")
 	}
-	if err := destroyRemoveSchedule(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
+	scheduleGone, err := removeScheduleFor(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot)
+	if err != nil {
 		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
+	}
+	defer scheduleGone()
+	if err := judgment.unchanged(context.Background()); err != nil {
+		return err
+	}
+	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
+		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
 	// Read before the root goes, removed after: see destroyedRegistryEntries.
 	entries := registryEntriesFor(workspaceRoot)
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
-		Instances:         []string{},
-		BeforeRootRemoval: guard,
-		Home:              home,
-		StoreOut:          cmd.ErrOrStderr(),
+		Instances: []string{},
+		BeforeRootRemoval: func() error {
+			if err := guard(); err != nil {
+				return err
+			}
+			return judgment.unlistedUnchanged(context.Background())
+		},
+		Home:     home,
+		StoreOut: cmd.ErrOrStderr(),
 	}); err != nil {
 		return workspaceRemovalAnswer(err)
 	}
@@ -1088,6 +1110,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if afterDestroyJudgment != nil {
 		afterDestroyJudgment(workspaceRoot)
 	}
+	// The prompt may have been open for long, so everything is judged again.
+	if err := judgment.lookAgain(ctx); err != nil {
+		return err
+	}
 
 	parent := filepath.Dir(workspaceRoot)
 
@@ -1095,9 +1121,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// timer started now would run in a workspace being taken apart. A pass
 	// still running after the wait stops the destroy with the schedule
 	// disarmed and every instance kept.
-	if err := destroyRemoveSchedule(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
+	scheduleGone, err := removeScheduleFor(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot)
+	if err != nil {
 		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
 	}
+	defer scheduleGone()
 
 	// The locks above cover only the instances enumerated before the scan
 	// and the prompt. An instance restored or provisioned since (a resume
@@ -1136,13 +1164,17 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 			return err
 		}
 	}
-	// The removal record of the released items is written after the last read
+	if err := judgment.unchanged(ctx); err != nil {
+		return err
+	}
+	// The removal record of what it lets go is written after the last read
 	// and before the first removal, so no released work goes unrecorded; a
 	// write that fails keeps the workspace. The record stays if the removal
 	// then fails part way, since released work may already be gone.
-	if err := judgment.writeRecords(); err != nil {
+	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
+	judgment.checkWorktrees(ctx)
 	for _, w := range worktrees {
 		if err := w.removeChecked(cmd.ErrOrStderr()); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
@@ -1162,16 +1194,25 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// Read before the root goes, removed after: see destroyedRegistryEntries.
 	entries := registryEntriesFor(workspaceRoot)
 	err = workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
-		Reporter:    reporter,
-		ProgressOut: cmd.ErrOrStderr(),
-		Instances:   instances,
+		Reporter:              reporter,
+		ProgressOut:           cmd.ErrOrStderr(),
+		Instances:             instances,
+		BeforeInstanceRemoval: func(dir string) error { return judgment.instanceUnchanged(ctx, dir) },
 		BeforeRootRemoval: func() error {
+			// Every instance is gone and the root, with the on-reap
+			// configuration, is not yet: the command and the records. The
+			// commands take time, so the root is checked again after them.
 			if err := guard(); err != nil {
 				return err
 			}
-			// Every instance is gone and the root, with the on-reap
-			// configuration, is not yet: the command and the records.
-			settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
+			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
+			if err := guard(); err != nil {
+				return err
+			}
+			if err := judgment.unlistedUnchanged(ctx); err != nil {
+				return err
+			}
+			judgment.reportLeftByOnReap(cmd.ErrOrStderr())
 			return nil
 		},
 		Home:     home,

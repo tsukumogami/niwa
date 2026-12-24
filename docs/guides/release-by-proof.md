@@ -137,12 +137,11 @@ refused with `release-item-unknown`.
 
 ## What a removal does with a release
 
-The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance, an
-unforced `niwa reset`, a forced `niwa worktree destroy` of a worktree whose
+The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance or of
+the workspace, an unforced `niwa reset`, a forced `niwa worktree destroy` of a worktree whose
 directory is already gone, and `niwa worktree destroy` without `--force` all
 read the instance's releases. An item a release covers keeps nothing; it is
-listed as released, never as a loss. `niwa destroy --workspace` doesn't read releases yet, so it
-judges each instance as if it had none.
+listed as released, never as a loss.
 
 `niwa worktree destroy` without `--force`, the hook teardown, the failed-create
 rollback and the reap sweep delete a session branch only when deleting it
@@ -156,17 +155,21 @@ bare or in single quotes; when one wouldn't show in a terminal as it is, the
 warning prints no command and gives the branch's name with escapes.
 
 Before it deletes anything, the removal writes a removal record naming every
-item a release let go. When that record can't be written, nothing is removed:
+item a release let go and every
+[leftover commit](ephemeral-session-instances.md) it lets go. When that record can't be written, nothing is removed:
 destroy, cleanup and the reap keep the instance, worktree destroy keeps the
 branch, and the refusal word is `removal-record-unwritten`. When the removal
 then fails and deletes nothing, the record is taken back, so the log names no
-removal that didn't happen. A reap that stops after it began removing an
-instance's worktrees keeps the record when a released item is a detached HEAD,
-since that HEAD may already be gone with its worktree.
+removal that didn't happen. It stays once anything it lists may be gone: after
+`claude rm` ran, which can delete a session's own directory, after the removal
+of a worktree was tried when the record lists a leftover commit or a released
+detached HEAD, and when a branch can't be shown to be where it was.
 
 `niwa release log` lists the records, newest first, one line per released
 item: the instance, the item, its commit, the proof, whether it was checked,
-and who released it. A record is kept for 30 days after its removal, and it
+and who released it. The records also name each
+[leftover commit](ephemeral-session-instances.md#leftover-commits) a removal
+let go, one line per commit with the reason. A record is kept for 30 days after its removal, and it
 outlives the instance it names. With an instance argument the log shows that
 instance's records only.
 

@@ -142,6 +142,58 @@ On passing the guard, the SessionStart branch:
    instance's guidance without a re-root), and an explicit instruction to `cd`
    into the instance before any work.
 
+When the create fails, the folder it made is removed, so nothing is left
+behind. An empty folder that was already there under that name is kept, with
+whatever the create wrote into it, and the error says so. The hook makes nothing
+over a folder that holds anything: see the next section.
+
+### A session's second start
+
+A session can start at the workspace root more than once; a resume does. When
+its mapping names a folder that's still there, directly under the workspace
+root, the hook makes nothing: it clones nothing, changes nothing in the folder
+and leaves the mapping as it is. The session is told again where its instance
+is, with the instance's `CLAUDE.md` and the `cd` instruction. What the first
+start said about making the instance isn't repeated: the missing keys, the
+fallback notices and the low-disk warning.
+
+When the instance's marker says it's half-made or half-removed, or can't be
+read, the session is told that instead, and not to work there. For the first
+two a person should copy out anything changed there since, stop the session and
+run `niwa destroy --keep-session <name>`; the session's next start then makes a
+new instance. Without `--keep-session`, destroy removes the session too. When
+the marker is missing, can't be read or is reached through a link, see
+[Removing one by hand](half-made-and-half-removed.md#removing-one-by-hand). A
+state this niwa doesn't know is for a person to look at, with a newer niwa if
+one made it.
+
+If that folder is gone, or the mapping names a path anywhere else, the hook
+goes on as it does on a first start. A mapping that's there but can't be read,
+or whose instance path can't be resolved, may name an instance with work in it.
+The hook then makes nothing, leaves the record alone and tells the session which
+file it is (see
+[When a session record is damaged](#when-a-session-record-is-damaged)).
+
+The hook makes an instance only where nothing stands in the way. A session's
+folder has the same name at every start, so it can be there with no usable
+mapping: the first start was killed before it wrote one, the record was
+removed, or the record names no instance. An empty folder is used. Anything
+else there, a link or a file included, is left as it is: the hook makes nothing,
+and tells the session what it found, not to work there, and what a person should
+do. For a folder a killed start left half-made, that's `niwa destroy <name>`;
+the next start doesn't finish it by itself. For a whole instance a person looks
+first, then restores or rewrites the session's record, or moves the folder out
+of the workspace root. Under another name inside the root, niwa would still take
+it for an instance, one no session owns.
+
+When two starts of one session overlap, the later one waits up to 20 seconds
+for the earlier one, then finds its instance, or makes one if the earlier one
+failed and left nothing. If the earlier one still isn't done, the later one
+makes nothing and tells the session so. A start that can't take the session's
+lock for another reason, or the lock on the mapping store, does the same.
+
+### Why the context is injected
+
 The injection is needed because a mid-session `cd` moves only the Bash tool's
 working directory and does not reload `CLAUDE.md`. Injecting the instance's
 guidance plus the cd instruction is how the agent enters and operates inside its
@@ -210,7 +262,10 @@ record without one reads as Claude's.
 
 Remove the file only once you've checked that no session still uses the
 instance it might have named. With the file gone, that instance reads as one no
-session owns, and the next command removes it if nothing else keeps it.
+session owns, and the next command removes it if nothing else keeps it. For a
+session the start hook serves, removing the file isn't enough to get a new
+instance: while the session's folder is still in the workspace root, the hook
+makes nothing. Look at what's in the folder and move it out of the root first.
 
 An instance can have several records. When a readable one names it and that
 session is gone, niwa removes the instance even if a damaged record belongs to
@@ -225,7 +280,8 @@ the workspace's config with a newer copy, whichever command does it: only
 regular files are carried over. niwa writes no record as a link.
 
 A record that parses but holds no `instance_path` isn't damaged in this sense.
-It names no instance, and keeps none.
+It names no instance, and keeps none. The start hook still makes nothing over
+the session's folder when that's there.
 
 ## Teardown
 
@@ -437,7 +493,50 @@ review's edited settings files with its instance, after naming them (see
 remove an instance that holds nothing else. A later `niwa apply` in the
 instance keeps each record while its file still holds those bytes and never
 deletes the file; once a file has changed, its record goes and the rule
-keeps the instance on it. If niwa can't record every file (the record is
+keeps the instance on it.
+
+An apply records new bytes for one file only, the instance-root
+`.claude/settings.local.json`, because its own plugin pre-warm writes each
+new plugin version there. Right after the pre-warm it reads the file once,
+and records the new hash, size and time in one of two cases:
+
+- The file held its recorded bytes right before the pre-warm, and now holds
+  those settings plus only what the pre-warm writes: the plugins and
+  marketplaces the workspace declares.
+- The file holds exactly the plugins and marketplaces the workspace
+  declares, and nothing else, whatever was recorded before. Only a
+  marketplace in a directory may be missing, since the pre-warm skips one
+  Claude Code already has registered.
+
+The second case frees an instance that lost its record to an earlier apply:
+run `niwa apply` in it, and the rule stops keeping it on the file. An apply
+that skips the pre-warm (`--no-install-plugins`, or a workspace that sets
+`leave_user_config`) doesn't. What the workspace declares is taken from the
+run itself, never from a file in the instance.
+
+A setting of anyone else's that is still in the file keeps the instance,
+whether it was written before the pre-warm or while it ran. An edit can be
+recorded when it leaves the same settings (other spacing or key order), or
+when nothing of it is left: the pre-warm wrote over it, or it only took out
+an entry the workspace doesn't declare and left exactly the declared ones.
+
+The record is saved with the rest of the apply, so an apply that fails or is
+stopped before that records nothing. The next one that finishes records the
+file if the second case holds. When the record is gone, any of these in the
+file keeps the instance, and `niwa apply` doesn't free it:
+
+- a plugin or marketplace the workspace no longer declares;
+- an old ref on a marketplace the workspace now declares without one;
+- a marketplace that is served from a clone inside the instance rather than
+  from the workspace's managed copy, since a session could have changed the
+  name it gives itself;
+- a GitHub marketplace under a name other than its repository's (a new
+  version of one also drops a record that is still there).
+
+So does a declared plugin or GitHub marketplace that is missing from the file
+because its install or clone failed, until an apply installs it.
+
+If niwa can't record every file (the record is
 bounded in time and in file count), it warns that the rule will keep the
 instance on any file left unrecorded.
 
@@ -455,10 +554,14 @@ What a reap decides depends on files outside the instance it's judging, and on
 programs those files name. A workspace whose agents could write them should
 deny that; [What to deny the agent writes to](#what-to-deny-the-agent-writes-to)
 lists each place and why it matters. A repository's own configuration and
-hooks inside the instance can't make a reap run a program: every git call the
-reap, `niwa destroy` and `niwa reset` make goes through the removal pass's git,
-which keeps (or refuses) on a key that names a program and sets hooks aside.
-That isn't true of every git call niwa makes in an instance. The worktree
+hooks inside the instance can't make a reap run a program, with one exception:
+every git call the reap, `niwa destroy` and `niwa reset` make goes through the
+removal pass's git, which keeps (or refuses) on a key that names a program and
+sets hooks aside. The exception is a key added between that check and the git
+call after it, which can run a program; the entry on what the reap's worktree
+sweep, `niwa destroy` and `niwa reset` read, in
+[What to deny the agent writes to](#what-to-deny-the-agent-writes-to), says
+what is kept then. That isn't true of every git call niwa makes in an instance. The worktree
 hook's teardowns, `niwa worktree destroy` and `niwa apply`'s check that a clone
 registers a worktree still run bare `git`, with the repository's own
 configuration and hooks.
@@ -551,6 +654,183 @@ may be the only copy:
   `GIT_REFLOG_ACTION` or by fetching from a directory whose name starts with
   the remote's name and a space.
 - Logs somebody edited or expired by hand.
+
+### Leftover commits
+
+A commit can be in a clone with nothing pointing at it: one made on a detached
+`HEAD` that was then left, one reset away, or one on a branch that was deleted.
+Git's logs still name it, and they go with the instance. The removal rule looks
+for such commits in every clone of the instance, and one that is work found
+nowhere else keeps the instance:
+
+```text
+repository check: tools/app: commit 1a2b3c4d5e6f "parse the header" is on no branch, tag, stash or remote; to save it: git -C <clone> push origin 1a2b3c4d5e6f:refs/heads/<name>
+```
+
+It names the newest commit of a line and says how many more are under it. When
+the remote couldn't be asked, the line says the commit `couldn't be checked
+against the clone URL` instead.
+
+The same check runs for `niwa reap`, `niwa retire`, `niwa destroy`, `niwa
+cleanup` and an unforced `niwa reset`.
+
+Amending and rebasing leave commits behind too, and those are not lost work.
+So niwa compares each leftover with what the clone's branches, tags, stashes
+and `HEAD`s hold, and lets it go when one of these is true:
+
+- A held commit outside its own history has exactly the same files.
+- A held commit makes the same change. The change is compared line by line,
+  white space included, wherever in the file it sits.
+- All it changes since it left the default branch is in one held commit, as
+  after a squash merge, or in one held branch. As with the same files, the
+  commits before it on its line go with it, except those niwa finds a sign were
+  [taken back](#work-that-was-taken-back) later. Those aren't in the result, so
+  each is judged on its own.
+- The log says it was amended, squashed, fixed up or reworded, and what
+  replaced it is held or was itself let go.
+- A rebase of a branch made a commit with its author, time and subject, and
+  that commit is held or was itself let go. The branch's own log has to say
+  which commit the rebase started from, so a branch renamed or deleted since
+  doesn't count. A rebase that didn't finish doesn't
+  count, and neither does one of a detached `HEAD`, a commit it skipped, one of
+  two it moved that have the same author, time and subject, or a merge something
+  was added in by hand.
+- A remote niwa checks pushes against holds it, or its content.
+- A person discarded it with [`niwa discard`](#niwa-discard). Only `niwa reap`
+  and `niwa retire` go by that.
+
+When the logs leave it in doubt, the commit keeps the instance. So an instance
+can stay although its work is pushed. That happens after commits are squashed
+with `git reset --soft` or a fixup and the result is amended with more, after a
+conflict in a rebase is committed with `git commit` instead of `git rebase
+--continue`, after a rebase that isn't finished or ran on a detached `HEAD`,
+after a rebase with a conflict whose branch was renamed or deleted since,
+after a cherry-pick with a conflict, when a temporary file was edited in
+several commits and then deleted, when work was reverted and then done again in
+another way, and when all that one side of a merge
+changed was rewritten by hand in the merge. `niwa discard` or a push lets it go.
+
+`niwa destroy --workspace` judges everything again after the prompt, since the
+prompt can stay open while work goes on. It compares each instance with that
+judgment right before it removes one of its worktrees and again right before it
+removes the instance. A new commit, ref, stash, file or clone there keeps the
+instance and everything not removed yet. By then clean worktrees may be gone
+and sessions removed, in every instance. The refusal says so.
+
+Those comparisons don't see a repository cloned into a directory that git
+already ignored, or a file written under the instance's own `.niwa/`. And
+work that arrives in the moment between a comparison and the removal it
+guards is lost.
+
+The on-reap commands run once the instances are gone. A new directory found in
+the root before they run keeps the root, at a removed instance's path too.
+Directories with a name of niwa's own, such as `.niwa`, and `.claude` don't.
+After a command has run, plain files at such a path go with the workspace,
+since the command may have written them. niwa names them first, or gives their
+number when there are more than ten. A repository there still keeps the root,
+and so does a new directory anywhere else in it.
+
+A branch let go on a [release](release-by-proof.md) still counts as holding a
+commit, so releasing an amended branch doesn't bring its older versions back.
+
+A rewritten copy of a commit counts once the clone has it. One pushed from
+another clone lets the commit go after a `git fetch`, unless the remote's
+default branch already has its content.
+
+Only commits made in the clone count. Checking out or fetching somebody else's
+branch and leaving it again keeps nothing here.
+
+A removal writes each commit it lets go into its removal record with the
+reason, before it deletes anything, and keeps the instance when it can't write
+the record. A dispatch or a review that niwa takes back after a failure does the
+same. `niwa destroy --force` looks too, and records what it lets go and what it
+overrides. `niwa reset --force` doesn't look and records nothing, and neither
+does `niwa watch` when it removes the instance of a draft its decider discarded.
+`niwa release log` lists the commits for 30 days.
+
+A record stays once anything it lists may be gone. So a removal that stopped
+part way can leave a record of commits that are still there.
+
+**The record holds a commit's id and subject, not its content.** Once the
+instance is gone, so is the content, unless something else holds the commit:
+
+- Another clone that had fetched it. There, `git branch <name> <id>` brings it
+  back, even when no branch of that clone shows it, until git's garbage
+  collection drops it.
+- The remote, when the commit was pushed once. `git fetch <remote> <id>` gets it
+  if the server still has it and hands out commits by id. GitHub also keeps the
+  commits of a pull request under `refs/pull/<number>/head` after its branch is
+  deleted.
+
+A commit that was never pushed or fetched anywhere can't be brought back.
+
+When niwa can't finish the comparison, it keeps the instance and says
+`commits only its logs hold couldn't be checked`, with the reason. That covers
+a log that is damaged, unreadable or too large, a clone whose refs aren't
+stored as files, more than 5000 leftovers in one clone, and a clone that takes
+longer than 12 seconds. A log's age alone never keeps an instance.
+
+A clone or worktree with no log of `HEAD`, as when `core.logAllRefUpdates` is
+off, doesn't say what was made in it. niwa then judges every commit the clone
+stores itself, and none that it borrows from another object store. The last look
+before a removal then compares what the clone stores.
+
+A pass remembers what it found, in `~/.niwa/w-<key>/ledger/<instance>.leftovers`,
+so a unit that stays isn't compared again every time. That answer counts only
+while the clone's logs, every ref, every `HEAD` and every stash are what they
+were; after any change, the whole clone is judged again. What a remote holds
+and what a person discarded are never remembered. The last look `niwa reap` and
+`niwa retire` take before a removal reads git again and doesn't use the
+remembered answer.
+
+#### Work that was taken back
+
+Work can be committed and then taken out again on the same branch. A squash
+merge of that branch doesn't have it, so the leftover commit may be its only
+copy. niwa looks for signs that work was taken back. When it finds one, it judges
+that work on its own, so the instance stays unless something else holds the
+work. The plain cases are:
+
+- a commit reverted with `git revert`
+- a commit that does nothing but delete files, when the commits that added those
+  files did nothing else
+- a merge that took nothing from one side, as `git merge -s ours` makes
+
+niwa can't recognise every history. Merges, squashes and reverts mixed together
+can hide that work was taken back. So can a commit that takes out only part of
+an earlier one, or takes work out while it does something else. niwa then
+removes the instance, and the content of that work goes with it.
+
+**Work you want to keep belongs on a branch that is pushed.** For work that was
+taken back, make the branch at a commit that still has it
+(`git branch <name> <id>`), and push it before the instance is removed.
+
+#### Other work this check misses
+
+The same advice holds for these:
+
+- An amend that drops a file or a change. niwa trusts an amend, so what the
+  new commit left out goes with the old one.
+- A stash that was dropped. Only the stashes still listed are looked at.
+- A change dropped or altered while resolving a conflict in a rebase, or by a
+  rebase option that settles conflicts, such as `-X ours`. The rebased commit
+  keeps the author, time and subject of the first one. The same goes for an
+  amended commit whose older version was put in the rebase's list by hand.
+- A commit made with `git commit-tree` that was only checked out, reset onto or
+  merged by a fast-forward. The log can't tell it from a commit that was
+  fetched. The same goes for one made while `GIT_REFLOG_ACTION` was set to a
+  word git logs for a move, such as `checkout`.
+- A commit whose copy is on another branch that later took the change back, when
+  that branch is itself let go or was deleted on the remote.
+- A commit let go because a remote holds it, when somebody deletes it there
+  before the removal ends, a moment later.
+- A commit made in a worktree that `git worktree remove` has since taken away.
+  The worktree's log of `HEAD` went with it.
+- A commit whose log lines git has already dropped, as `git gc` does from 30
+  days on.
+
+Removing a single worktree, rather than its instance, doesn't make this check
+yet.
 
 ### The liveness rule
 
@@ -682,6 +962,8 @@ keeps the unit for any of these:
   ends with the window and is never shown due. The transcript read is
   bounded: a person's turn earlier than the last 8 MiB of the transcript
   isn't seen, unless a writing command saved a checkpoint the read reaches.
+  The summary Claude Code writes when it compacts a conversation isn't a
+  person's turn, though it carries the label of the turn it interrupted.
 - **An unattributed turn.** The session had an unattributed turn within the
   last 72 hours: a human-labelled turn a resume carried, which niwa can't
   tell from a person's (see [the resumed-turn
@@ -1040,7 +1322,11 @@ niwa can't tell that nobody wants it. `niwa discard` is how a person says so:
 
 ```text
 niwa discard [--workspace <root-or-name>] [--patch <file>] <instance> <path>...
+niwa discard [--workspace <root-or-name>] <instance> --repo <repo> --commit <id>
 ```
+
+The first form is for files, and the second for a
+[leftover commit](#leftover-commits).
 
 It deletes nothing. It writes `.niwa/discard.json`, and when a later `niwa
 reap` or `niwa retire` removes the instance, the discarded files that would
@@ -1080,8 +1366,18 @@ leave the kept set, and asks for a code typed at the controlling terminal. Any
 other answer writes nothing, and so does a run with no terminal. No flag skips
 the code. Running it again adds paths to the ones already recorded.
 
-These still keep the unit, whatever is discarded: an unpushed commit, a
-stash, a staged, renamed or conflicted change, a link, a file with a second
+With `--repo` and `--commit`, niwa looks for the commit first. It takes only one
+that keeps the instance, named by its id or the first four or more characters
+of it, in the repository at that path in the instance. The lost commits in its
+history, and the versions an amend or a rebase replaced, go with it. The terminal shows how
+many there are and the ten newest, with ids and subjects, and asks for the code
+in the same way. Those commits then stop keeping the unit, and no others: one
+that is lost later, as when a branch is deleted, keeps it again. Nothing is
+saved: the commits don't go to the kept set, and the removal deletes them for
+good.
+
+These still keep the unit, whatever is discarded: a commit on a branch that
+isn't pushed, a stash, a staged, renamed or conflicted change, a link, a file with a second
 hard link, and a patch that changed after the confirmation. So do files the
 kept set has no room for, under the same size limit and free-disk floor as
 named files. A file the keep record names goes to `files/` with the keep
@@ -1742,6 +2038,17 @@ Bash gets past it.
   The sweep and the scan destroy and reset share make every git call
   through the removal pass's git: the filtered `PATH`, no global or system configuration, the overrides for keys that name a
   program, hooks set aside, and the configuration check before git runs.
+  The unpushed-work scan can run a filter program added to a repository's
+  configuration between the scan's check and its `git status`. The instance is
+  kept if that filter is still in the configuration when the scan reads it
+  again. Only someone who can already write to that repository's
+  configuration can add one. The scan reads the configuration once more after
+  its `git status`, and after each `git merge-tree`, which can run a merge
+  driver the same way. It skips that read only when the call failed because
+  the scan's time ran out. When the read finds such a change, or fails, the
+  reason says a program may have run; the read can't undo what the program
+  did. The removal rule's own `git status` has the same gap, and the same read
+  after a status that succeeds.
   Before the sweep makes a git call at a worktree, it checks that the path
   the session record names is inside the instance. The check is textual,
   apart from resolving links at the record path itself, and follows no link
@@ -2650,8 +2957,13 @@ It writes the session mapping, with the original dispatch id, before it
 launches anything, then runs `claude --bg --resume <session id>` from the
 instance with the recorded `--permission-mode`, `--name=`, `--model=` and
 `--settings`, the recorded environment, and `--` before the prompt when one is
-given. It prints the session id and the permission mode it launched with. If
-Claude Code reports the conversation under a new id, the mapping and the
+given. It prints the session id and the permission mode it launched with. The
+recorded model isn't always the one the session last ran on, since a switch
+made while it ran isn't in the record; when niwa can tell the two differ, or
+can't tell whether they do, resume prints both on a `model:` line and changes
+nothing else (see [the models
+object](program-results.md#the-models-object)).
+If Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
 the new id and nothing is left under the old one. The state file moves first,
@@ -2953,11 +3265,11 @@ still refused. Under the instance's lock, it:
 The check compares the saved `--permission-mode`, `--settings` and
 `--plugin-dir` values with the launch record, and refuses any flag niwa never
 launches a worker with. It doesn't compare `--model` or `--name`. A person can
-switch a session's model or rename it after launch, and retask honours the
-session's current setup rather than its original one: the wake re-applies the
-saved name and carries the saved model, whatever the launch record says. The
-launch record keeps the values the session was dispatched with, so the
-recorded session name still addresses the worker after a rename.
+switch a session's model or rename it after launch, and neither is a reason to
+refuse: the wake re-applies the saved name and carries the saved model,
+whatever the launch record says. The launch record keeps the values the
+session was dispatched with, so the recorded session name still addresses the
+worker after a rename.
 
 The check runs again after the wake because a wake re-applies whatever Claude
 Code saved, and a session must not come back on a permission mode, settings
@@ -2967,8 +3279,14 @@ worker's own session) and refuses with `woke-with-drift`, naming the flag but
 never its value.
 
 A wake that continues the session keeps its saved `--model` whatever
-`ANTHROPIC_MODEL` says. A copy keeps only the flags on its command line, and
-takes its model from `ANTHROPIC_MODEL`, else the machine's default (observed
+`ANTHROPIC_MODEL` says. Claude Code doesn't always save a switch made while the
+session ran, so that can be an earlier model than the one it last ran on.
+Retask can't change it and doesn't refuse: it reads the last model from the
+transcript after the stop, and prints both on a `model:` line when niwa can
+tell they differ or can't tell whether they do (see [the models
+object](program-results.md#the-models-object), which also says what isn't
+compared). A copy keeps only the flags on its command line, and takes its
+model from `ANTHROPIC_MODEL`, else the machine's default (observed
 on Claude Code 2.1.336). So retask sets the variable from the saved
 `--model`. A session saved with no `--model` runs on the machine's default in
 place, so its wake drops any `ANTHROPIC_MODEL` from your environment and a
@@ -3030,6 +3348,8 @@ keep-alive self-wake and the remote-control setting stay attached to the
 session they already name. On success it prints the session id, the instance
 and two niwa lines for following the worker: `niwa sessions <target>
 --last-message`, which prints what it said last, and `niwa stop <target>`.
+When niwa can tell the saved model and the one the worker last ran on differ,
+or can't tell, a `model:` line names both.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
 ends. A worker is busy when the listing says so, or when its job state shows a
@@ -3327,8 +3647,9 @@ its own, starts a copy under a new session id. That copy keeps only the flags
 on its resume command line, so the dispatched name, settings and permission
 mode are gone, and with no `--model` it runs on the machine's default model.
 A hand resume also skips every check above. Retask waits for the stop to
-settle, wakes with no flags, removes a copy if one starts anyway, and checks
-the model afterwards.
+settle, wakes with no flags, removes a copy if one starts anyway, and names
+the saved model and the one the worker last ran on when niwa can tell they
+differ, or can't tell.
 
 Every refusal names one state word, right after the target:
 `niwa: error: cannot retask "<target>": <state>: ...`. The words are stable,
@@ -3472,15 +3793,19 @@ and writes the pointer under the recorded dispatcher. Running the hook twice
 leaves one correction, because the second run finds the first. A session with
 no launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
-hook: the hook's context says what koto command failed and why.
+hook.
+
+The session is told nothing about any of this. The record of who dispatched it
+isn't the worker's to look into or repair, so whatever the hook has to report
+goes to a log for a person or the dispatcher to read:
+[The koto dispatcher log](#the-koto-dispatcher-log).
 
 `koto session origin` doesn't print the prefix of a dispatcher that hasn't
 changed since the anchor was opened. When the launch record has a prefix, the
 hook therefore runs `koto session anchor correct` even if the anchor names the
-right dispatcher, and koto compares the prefix it holds. The hook's context
-reports a correction only when koto prints `corrected=yes`. It says nothing
-in two cases where the dispatcher was already right and only its prefix
-wasn't:
+right dispatcher, and koto compares the prefix it holds. The hook logs a
+correction only when koto prints `corrected=yes`. It logs nothing in two cases
+where the dispatcher was already right and only its prefix wasn't:
 
 - koto's local backend doesn't keep the prefix. It still appends a
   `dispatcher_corrected` entry, and `koto session origin` reports `changed_by`
@@ -3488,12 +3813,12 @@ wasn't:
 - koto refuses to set the prefix because the dispatcher's own anchor isn't
   there, and `koto config get session.backend` says `local`. Nothing is
   written. On the cloud backend, or when koto doesn't name its backend, the
-  context says that the dispatcher is right but koto couldn't check its prefix,
+  log says that the dispatcher is right but koto couldn't check its prefix,
   because a wrong one can keep the worker's questions off its dispatcher's
   list.
 
-When koto writes the prefix but the read that checks it fails, the context
-says that instead of reporting a correction.
+When koto writes the prefix but the read that checks it fails, the log line
+says so.
 
 koto's own start hook opens the anchor, and it can run at the same time as
 niwa's. niwa waits up to two seconds for the anchor to exist, and goes on as
@@ -3501,15 +3826,16 @@ soon as it does. The whole correction gets six seconds, inside the hook's own
 ten. While an open is still running, `koto session origin` can read
 `unrecorded` although koto's record names the dispatcher. niwa then goes by
 the dispatcher koto's refusal says is recorded: it corrects a wrong one, and
-says nothing about the right one once the open has linked it.
+logs nothing about the right one once the open has linked it.
 
 An open that was cut short can leave the origin `unrecorded` from then on,
 because it never wrote the link from the anchor to its dispatcher. The
 dispatcher's list of open questions can then leave out the worker's. When niwa
 writes a correction, koto goes by that and the link isn't needed. When there is
-nothing to correct, the hook's context says at every start that the dispatcher
-is right but the link to it is missing, with koto's reason. For
-`link not found` it also names the command that writes the link:
+nothing to correct, the hook logs at every start that the dispatcher is right
+but the link to it is missing, with koto's reason. For `link not found` the
+line also names the command that writes the link, for a person or the
+dispatcher to run:
 
 ```bash
 koto session link anchor-<session id> --dispatched-by <dispatcher>
@@ -3519,16 +3845,16 @@ That command doesn't help when the reason is `link write failed`: koto goes by
 the failure it recorded, whatever links the anchor has.
 
 On the cloud backend koto can write a correction on this host and still fail to
-push it to the bucket. The context then reports the correction as written, and
-says which of two things happened. When koto exits 3 the push is still owed,
+push it to the bucket. The log then has the correction as written, and says
+which of two things happened. When koto exits 3 the push is still owed,
 and `koto session flush anchor-<session id>` tries it again. With any other
 exit code the bucket refused it, because the session was migrated, superseded
 or rebound, so a flush doesn't help.
 
-When koto refuses for another reason, the hook's context names the koto
-command and the error it gave, with the home directory shown as `~`. The text
-of a storage error is left out, because it can name an endpoint or a
-credential; the notice says so.
+When koto refuses for another reason, the log line has the koto command and the
+error it gave, with the home directory shown as `~`. That's only for a refusal,
+exit 2. The error of any other exit, a storage failure's included, is left out,
+because it can name an endpoint or a credential; the line says so.
 
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
@@ -3572,6 +3898,66 @@ When several sessions took over from one another, repair the earliest one
 first and work forward. Each later session copied its dispatcher from the one
 it replaced, so it can hold the wrong dispatcher too, yet it reads
 `changed_by` `continues` and doesn't look damaged.
+
+#### The koto dispatcher log
+
+Each session start that has something to report about the correction adds one
+line of JSON to `~/.niwa/koto-dispatcher.log`. A start that finds everything
+right adds none. To see what happened to one session:
+
+```bash
+grep -h '"session_id":"<session id>"' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto-dispatcher.log | jq .
+```
+
+| Field | What it holds |
+|-------|---------------|
+| `time` | when the hook ran, in UTC |
+| `session_id` | the session that was starting |
+| `source` | `startup`, `resume`, `clear` or `compact`; left out when the hook was given anything else |
+| `dispatcher` | the dispatcher the launch record names |
+| `stands` | which dispatcher koto's record names now: `right`, the launch record's; `wrong`, another one or none; `unknown`, niwa couldn't tell |
+| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing was written, and `left` says what may still need it), or `unknown` (the correction ran out of time or was stopped by a signal, so koto may have written it) |
+| `left` | what is still open, in a list; left out when nothing is |
+| `command` | the koto command the line rests on, without its flags: `koto session origin anchor-<session id>` or `koto session anchor correct`; left out when koto isn't on `PATH` |
+| `exit_code` | that command's exit code; left out when it couldn't be started or didn't exit by itself |
+| `message` | the same in a sentence, with the commands that repair it where there are any |
+
+`left` can hold:
+
+- `prefix-unchecked`: the dispatcher's workspace prefix couldn't be checked.
+- `link-missing`: koto has no link from the session to its dispatcher.
+- `link-unchecked`: niwa couldn't check for that link.
+- `push-owed`: the record is right on this host and koto still has to push it.
+- `push-refused`: the record is right on this host and the bucket refused it.
+
+A worker is fine when `stands` is `right` and there is no `left`. With `wrong`,
+its questions go to another session's list or to none. With `unknown`, or with
+anything in `left`, they may be missing from its dispatcher's list. This prints
+every line that isn't fine:
+
+```bash
+jq -c 'select(.stands != "right" or .left)' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto-dispatcher.log
+```
+
+There is no `.1` file until the log first rotates; both commands say so and
+still read the other.
+
+A later line for the same session replaces what an earlier one says. A session
+whose last line isn't fine can also have been put right since without a line,
+because a start that finds everything right adds none, so check with
+`koto session origin anchor-<session id>` before you repair anything.
+
+A correction that failed is tried again at the session's next start. A push
+that is still owed after a correction was written can be logged only once: when
+the next start finds koto's record matching the launch record, it doesn't run
+the correction again.
+
+The file is readable by its owner only. At 1 MiB it is renamed to
+`koto-dispatcher.log.1`, over the one before it, so there are at most the two.
+Several sessions can start at once: each line is written whole. When the log
+can't be written the session starts all the same, and its context still says
+nothing. The hook then prints a warning on standard error, which Claude Code
+discards, so that start leaves no trace.
 
 ### The koto wake watcher
 
@@ -3721,7 +4107,8 @@ those sessions is `--permission-mode` on the developer's own launch, for
 example `claude --permission-mode bypassPermissions`. Workers launched by
 `niwa dispatch` are covered separately: niwa records the declared posture in
 each instance's state, and dispatch passes `--permission-mode bypassPermissions`
-to the worker when the workspace declared `bypass`.
+to the worker when the workspace declared `bypass`, unless the [dispatcher's own
+mode](dispatch-permission-mode.md#held-within-the-dispatchers-mode) is stricter.
 
 ### Workspace plugins and skills at the root
 

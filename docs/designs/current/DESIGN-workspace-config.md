@@ -53,7 +53,7 @@ Key assumptions: most workspaces pull from one or two GitHub orgs. Group names m
 
 Repos come from **sources** (GitHub orgs). By default, niwa auto-discovers all repos in a source org via the GitHub API. Groups are **filters** that classify repos by metadata (e.g., visibility) or by explicit listing — they don't contain repo declarations.
 
-Auto-discovery has a threshold (default: 10 repos per source, configurable via `max_repos`). If an org exceeds the threshold, niwa errors and requires explicit repo listing in the source.
+Auto-discovery has a threshold (default: 10 repos per source, configurable via `max_repos`). If an org exceeds the threshold, niwa errors and requires explicit repo listing in the source. niwa skips GitHub's temporary private forks when it lists an organisation's repositories.
 
 **Classification rules:**
 - A repo matching no group is **excluded** with a warning

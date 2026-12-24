@@ -21,6 +21,11 @@ projected with `jq` and tallied, without reading any message text.
 | `self-wake.jsonl` | a keep-alive self-wake | `turnOrigin: scheduled`, with `wakeupSource` `schedule_wakeup` or `loop_wakeup` on older builds and no other label on 2.1.332 | no |
 | `origins.jsonl` | another session, a task notification, the harness, the SDK, a sidechain, a tool result | `peer`, `task_notification` (or only `origin.kind: task-notification`), `system`, `sdk`, `isSidechain: true`, no labels | no |
 | `permission.jsonl` | the tool result that follows a permission prompt | no origin labels; `permissionDecision.source` is `user_temporary` (a person approved, `grantScope: once`) or `user_reject` (a person refused) when a person answered, and `config` (a setting, the permission mode or the classifier) or `hook` (a PreToolUse hook) otherwise | yes for a `user_` source, as activity, never as a typed turn |
+| none; built in `compact_summary_test.go` | the summary Claude Code writes when it compacts a conversation | `isCompactSummary: true`, with the `turnOrigin` of the turn that was running | no |
+
+The summary's row comes from issue 1702, not from the captures above: in the
+sessions it reports (Claude Code 2.1.357), each summary's `turnOrigin` matched
+the latest prompt before the compaction.
 
 A self-wake never carries `turnOrigin: human`, so `turnOrigin` alone tells it
 from typing. Remote Control typing carries exactly the labels local typing

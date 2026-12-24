@@ -27,7 +27,7 @@ const RemovalSchema = "niwa.removal/v1"
 const Retention = 30 * 24 * time.Hour
 
 // maxRemovalFile caps the removal record the reader reads.
-const maxRemovalFile = 1 << 20
+const maxRemovalFile = 16 << 20
 
 // Waived is one item a forced removal let go without a release: a check of
 // the removal rule that would have kept the instance, or a finding of the
@@ -41,8 +41,18 @@ type Waived struct {
 	Paths    []string `json:"paths,omitempty"`
 }
 
-// Removal is the record of one removal that let released or waived items go.
-// It outlives the instance it names.
+// LetGo is one commit only a clone's logs held that the removal rule let go,
+// and the rule's reason. Repo is the repository's path relative to the
+// instance.
+type LetGo struct {
+	Repo    string `json:"repo"`
+	Commit  string `json:"commit"`
+	Subject string `json:"subject"`
+	Reason  string `json:"reason"`
+}
+
+// Removal is the record of one removal that let released or waived items, or
+// leftover commits, go. It outlives the instance it names.
 type Removal struct {
 	Instance      string
 	Created       time.Time
@@ -50,6 +60,7 @@ type Removal struct {
 	RemovedAt     time.Time
 	Released      []Release
 	Waived        []Waived
+	LetGo         []LetGo
 }
 
 // removalFile is a removal record on disk.
@@ -61,6 +72,7 @@ type removalFile struct {
 	RemovedAt     time.Time `json:"removed_at"`
 	Released      []entry   `json:"released"`
 	Waived        []Waived  `json:"waived,omitempty"`
+	LetGo         []LetGo   `json:"let_go,omitempty"`
 }
 
 // WriteRemoval writes r as a new record under ~/.niwa/w-<key>/removals/,
@@ -81,8 +93,8 @@ func WriteRemoval(home, workspaceRoot string, r Removal) (string, error) {
 	if r.RemovedAt.IsZero() {
 		return "", errors.New("the removal has no time")
 	}
-	if len(r.Released) == 0 && len(r.Waived) == 0 {
-		return "", errors.New("a removal record lists at least one released or waived item")
+	if len(r.Released) == 0 && len(r.Waived) == 0 && len(r.LetGo) == 0 {
+		return "", errors.New("a removal record lists at least one released or waived item, or a commit let go")
 	}
 	f := removalFile{
 		Schema:        RemovalSchema,
@@ -91,6 +103,7 @@ func WriteRemoval(home, workspaceRoot string, r Removal) (string, error) {
 		WorkspaceRoot: r.WorkspaceRoot,
 		RemovedAt:     r.RemovedAt.UTC(),
 		Waived:        r.Waived,
+		LetGo:         r.LetGo,
 	}
 	f.Released = []entry{}
 	for _, rel := range r.Released {
@@ -177,7 +190,7 @@ func Removals(home, workspaceRoot string, now time.Time, instance string) ([]Rem
 		if instance != "" && rf.Instance != instance {
 			continue
 		}
-		rec := Removal{Instance: rf.Instance, Created: rf.Created, WorkspaceRoot: rf.WorkspaceRoot, RemovedAt: rf.RemovedAt, Waived: rf.Waived}
+		rec := Removal{Instance: rf.Instance, Created: rf.Created, WorkspaceRoot: rf.WorkspaceRoot, RemovedAt: rf.RemovedAt, Waived: rf.Waived, LetGo: rf.LetGo}
 		for _, e := range rf.Released {
 			if r, ok := e.release(); ok {
 				rec.Released = append(rec.Released, r)

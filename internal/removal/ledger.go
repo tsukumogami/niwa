@@ -142,17 +142,31 @@ func (s LedgerStore) path(name string) (string, error) {
 	return filepath.Join(s.Dir, name+".json"), nil
 }
 
-// Remove removes the ledger of the instance named name. A missing ledger is
-// no error.
+// leftoversPath is the file beside the ledger that holds what a pass
+// remembers of the instance's leftover commits.
+func (s LedgerStore) leftoversPath(name string) (string, error) {
+	p, err := s.path(name)
+	return strings.TrimSuffix(p, ".json") + hostdir.LeftoversSuffix, err
+}
+
+// Remove removes the ledger of the instance named name and the leftovers
+// file beside it. A missing file is no error.
 func (s LedgerStore) Remove(name string) error {
 	p, err := s.path(name)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	left, err := s.leftoversPath(name)
+	if err != nil {
 		return err
 	}
-	return nil
+	var errs []error
+	for _, p := range []string{p, left} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Load reads the ledger of the instance at instancePath. A missing ledger
@@ -203,17 +217,10 @@ func emptyLedger(name string, created time.Time) Ledger {
 	return Ledger{Schema: LedgerSchema, Instance: name, InstanceCreated: created, Records: map[string]LedgerEntry{}}
 }
 
-// save writes the ledger atomically: a temp file made exclusively in the
-// ledger directory, mode 0600, then a rename. The directory is made 0700.
+// save writes the ledger.
 func (s LedgerStore) save(l Ledger) error {
 	p, err := s.path(l.Instance)
 	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.Dir), 0o700); err != nil {
-		return fmt.Errorf("creating the ledger directory: %w", err)
-	}
-	if err := hostdir.EnsurePrivateDir(s.Dir); err != nil {
 		return err
 	}
 	l.Schema = LedgerSchema
@@ -221,8 +228,20 @@ func (s LedgerStore) save(l Ledger) error {
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	tmp, err := os.CreateTemp(s.Dir, "."+l.Instance+".*.tmp")
+	return s.writeFile(p, append(b, '\n'))
+}
+
+// writeFile writes the file at p, in the ledger directory, atomically: a
+// temp file made exclusively beside it, mode 0600, then a rename. The
+// directory is made 0700.
+func (s LedgerStore) writeFile(p string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(s.Dir), 0o700); err != nil {
+		return fmt.Errorf("creating the ledger directory: %w", err)
+	}
+	if err := hostdir.EnsurePrivateDir(s.Dir); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.Dir, "."+strings.TrimSuffix(filepath.Base(p), ".json")+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("writing the ledger: %w", err)
 	}

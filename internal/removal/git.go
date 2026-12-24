@@ -41,7 +41,8 @@ const killWait = 2 * time.Second
 // report every untracked file whatever the repository asks, read from the
 // directories rather than from a cache the agent could have written, and the
 // two stat pins stop a repository from making git trust its index's cached
-// stat data more than it does by default.
+// stat data more than it does by default. The log and diff settings decide
+// which changes the leftover rules see, so they are git's own defaults.
 var gitOverrides = []string{
 	"core.fsmonitor=false",
 	"core.hooksPath=/dev/null",
@@ -52,6 +53,10 @@ var gitOverrides = []string{
 	"core.useReplaceRefs=false",
 	"core.commitGraph=false",
 	"log.showSignature=false",
+	"log.showRoot=true",
+	"log.diffMerges=separate",
+	"diff.context=3",
+	"diff.interHunkContext=0",
 	"status.showUntrackedFiles=all",
 	"core.untrackedCache=false",
 	"http.proxy=",
@@ -736,7 +741,8 @@ func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (
 // A key that names a program refuses the call with an error naming the key,
 // and a read that fails refuses it too; either way the call isn't started.
 // For a status the read also decides the excludes override, as on the
-// removal path.
+// removal path. The check and the call are separate processes, so the
+// caller runs ScanRecheck once either call has ended.
 func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("the scan's git call needs an absolute directory, not %q", dir)
@@ -766,6 +772,7 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 		}
 		if args[0] == "status" {
 			o.excludesUnset = rc.excludesUnset
+			testhook.RemovalBeforeStatus(testhook.StageScan, r.GitDir, r.WorkTree)
 		}
 	}
 	scratchWrites := e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree"
@@ -1153,8 +1160,9 @@ func (e *Env) refusal(rc repoConfig) (key, why string) {
 // changedDuringThePass prefixes what a re-check found during the pass.
 const changedDuringThePass = "changed during the pass: "
 
-// configRefused is the error a status call returns when the configuration
-// read right before it keeps the repository: the call isn't started.
+// configRefused is the error for a configuration, read again beside a call,
+// that keeps the repository. Read before the call, the call isn't started;
+// read after it, the call may have run the program.
 type configRefused struct {
 	key, why string
 }
@@ -1162,8 +1170,8 @@ type configRefused struct {
 func (c *configRefused) Error() string { return changedDuringThePass + c.why }
 
 // recheckConfig runs the configuration read on a repository again, under
-// the same bound as the first, right before a call that could start a
-// program the configuration names. It returns what it read and nil when
+// the same bound as the first, right before or after a call that could
+// start a program the configuration names. It returns what it read and nil when
 // nothing keeps, a *configRefused naming the key when the configuration now
 // keeps the repository, and the read's own error when it fails, which keeps
 // too.
@@ -1176,6 +1184,35 @@ func (e *Env) recheckConfig(ctx context.Context, r repoDirs) (repoConfig, error)
 		return rc, &configRefused{key: key, why: why}
 	}
 	return rc, nil
+}
+
+// recheckAfter runs the configuration read on a repository once more after a
+// git call there, call being its subcommand. A key that keeps may have been
+// written before the call read it, and a read that fails can't tell, so either
+// error says a program may have run, ahead of any name, since evidence is cut
+// at a length. The key's error is still a *configRefused, whose why says it.
+func (e *Env) recheckAfter(ctx context.Context, r repoDirs, call string) error {
+	_, err := e.recheckConfig(ctx, r)
+	var refused *configRefused
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &refused):
+		refused.why = fmt.Sprintf("a program may have run during git %s: %s", call, refused.why)
+		return refused
+	default:
+		return fmt.Errorf("a program may have run during git %s: the repository configuration can't be read again: %w", call, err)
+	}
+}
+
+// ScanRecheck is the read after a status or a merge-tree ScanCommand built for
+// the working tree at dir. An error keeps the repository, in place of what the
+// call printed. It reports a program that may have run, and can't undo it.
+func (e *Env) ScanRecheck(ctx context.Context, dir, call string) error {
+	if e == nil {
+		return errors.New("no git on the filtered PATH")
+	}
+	return e.recheckAfter(ctx, scanDirs(dir), call)
 }
 
 // RecheckConfig runs the configuration read on the repository at gitDir,

@@ -22,6 +22,14 @@ existed are ready.
 With `--json` the same instances carry `state` set to `half-made`,
 `being-made` or `half-removed`.
 
+A create that fails, rather than being killed, cleans up after itself. It
+removes the directory if it made it, or claimed it while it was empty. A
+directory that was there before the create is kept: its own marker goes back as
+it was, and the error says the folder was kept. That doesn't mean nothing in it
+changed. Files the create had already written stay, and those niwa writes, such
+as the root `CLAUDE.md`, may have replaced yours. A repository folder that holds
+files but no `.git` isn't protected either: the clone step can clear it.
+
 ## How a removal goes
 
 Every removal route (`niwa destroy`, `niwa cleanup`, `niwa reset`, the reap
@@ -75,7 +83,8 @@ as a ready instance and judges its half-deleted clones as they stand.
 
 niwa keeps an instance, and says why, when it can't use the marker or `.niwa/`:
 
-- the marker can't be read or parsed;
+- the marker is missing from a directory that holds other files, or can't be
+  read or parsed;
 - a clone can't be read;
 - `.niwa/` or `.niwa/instance.json` is a symbolic link. niwa never follows
   one there. A link anywhere else in the instance is removed as a link.

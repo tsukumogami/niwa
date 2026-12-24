@@ -74,6 +74,14 @@ func strictApplier(t *testing.T, strict bool) (*Applier, *keyreport.Collector) {
 func TestStrictModeTurnsACollectedMarkFatal(t *testing.T) {
 	cfg, niwaDir, workspaceRoot, instanceRoot := strictWorkspaceFixture(t, "strict-ws")
 	applier, _ := strictApplier(t, true)
+	// The fixture makes the instance folder, and a failed create keeps a
+	// folder it found, so this create starts with none.
+	if err := os.RemoveAll(instanceRoot); err != nil {
+		t.Fatal(err)
+	}
+	applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+		return true, os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+	}
 
 	_, err := applier.Create(context.Background(), cfg, niwaDir, workspaceRoot, cfg.Workspace.Name)
 	if err == nil {

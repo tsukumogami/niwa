@@ -50,9 +50,10 @@ func init() {
 // A dispatched worker starts at its instance root, so this is the niwa hook
 // every one of its session starts runs. When payload names a session with a
 // launch record in the instance's workspace, the koto dispatcher correction
-// runs here (see correctKotoDispatcher), and what it reports is appended to
-// the context. On a resume, clear or compact the session's authority block
-// follows, once (see hookAuthorityBlock). Neither ever fails the hook.
+// runs here (see correctKotoDispatcher). What it reports goes to a log, never
+// into the context (see runHookKotoCorrection). On a resume, clear or compact
+// the session's authority block follows the layout, once (see
+// hookAuthorityBlock). Neither ever fails the hook.
 func writeInstanceContext(w io.Writer, dir string, payload instanceHookPayload) error {
 	if dir == "" {
 		return nil
@@ -69,9 +70,7 @@ func writeInstanceContext(w io.Writer, dir string, payload instanceHookPayload) 
 		if payload.Cwd == "" {
 			payload.Cwd = instanceRoot
 		}
-		if notice := hookKotoNotice(workspaceRoot, payload); notice != "" {
-			text = strings.TrimRight(text, "\n") + "\n\n" + notice + "\n"
-		}
+		runHookKotoCorrection(workspaceRoot, payload)
 		if block := hookAuthorityBlock(workspaceRoot, instanceRoot, payload); block != "" {
 			text = strings.TrimRight(text, "\n") + "\n\n" + block
 		}

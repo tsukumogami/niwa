@@ -115,10 +115,13 @@ func (p *worktreeBranchProver) keptHint(warning string) string {
 }
 
 // takeBack drops the removal record ProveBranch wrote, for a branch that
-// was kept after all.
+// was kept after all. A branch that isn't there any more keeps its record.
 func (p *worktreeBranchProver) takeBack(w io.Writer) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !branchesStillThere(p.instanceRoot, p.released) {
+		return
+	}
 	takeBackRemovalRecord(w, p.root, p.record)
 	p.record, p.released = "", nil
 }

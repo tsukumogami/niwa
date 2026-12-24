@@ -3,6 +3,9 @@ package testhook
 // The points on the removal path RemovalBeforeStatus is called at: between
 // a repository's configuration read and the git status after it.
 const (
+	// StageScan is the unpushed-work scan's status in a repository, after the
+	// scan's own configuration read right before it.
+	StageScan = "scan"
 	// StageRule is the rule's own status in a repository, after the pass's
 	// first configuration read there.
 	StageRule = "rule"

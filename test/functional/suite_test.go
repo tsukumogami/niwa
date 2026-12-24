@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 )
 
 type stateKeyType struct{}
@@ -34,6 +36,12 @@ func TestMain(m *testing.M) {
 	// koto_need_standin_test.go.
 	if os.Getenv(kotoStandInEnv) == "1" {
 		os.Exit(runKotoStandIn(os.Args[1:], os.Stdout, os.Stderr))
+	}
+	// No koto a scenario reaches may use the session backend the calling
+	// shell names, which a sandboxed home doesn't keep it off (niwa#1654).
+	if err := kotoenv.Clear(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	// Every scenario runs under umask 022, whatever the shell's is. The
 	// fake agents and fixtures take their modes from it, and niwa's check

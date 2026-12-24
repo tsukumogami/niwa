@@ -97,6 +97,8 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	}
 	var repos []opened
 	var shares heldShares
+	memory := openLeftoverMemory(p.LeftoverMemory, u.InstancePath)
+	defer memory.save()
 	for _, r := range f.repos {
 		if p.ConfigError != nil {
 			keeps = append(keeps, Check{Paths: []string{r.Rel}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("%s: configuration unreadable: %v", r.Rel, p.ConfigError)})
@@ -119,9 +121,12 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			repo:       r,
 			discards:   discards.inJobDir(),
 			shared:     shares.of(r.Common),
+
+			leftoverMemory: memory,
 		}
 		if inInstance(r) {
 			t.discards = discards.inInstance()
+			t.discardedCommits = discards.commitsIn(filepath.ToSlash(r.Rel))
 		}
 		if inInstance(r) && u.Releases.Len() > 0 {
 			t.releaseRepo, t.releases = cloneRel[filepath.Clean(r.Common)], u.Releases
@@ -156,6 +161,8 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		r, res := o.r, results[i]
 		repoKeeps := res.keeps
 		s.addReleased(res.released)
+		s.letGo = append(s.letGo, res.letGo...)
+		s.lost = append(s.lost, res.lost...)
 		read := RepoRead{
 			Rel: r.Rel, dirs: r.dirs(), base: r.Base,
 			inInstance: inInstance(r),
@@ -163,6 +170,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			wtInfo: r.wtInfo, gitInfo: r.gitInfo,
 			read:   res.configRead && res.workTreeRead,
 			status: res.status, index: res.index, prints: res.prints,
+			logs: res.logs, refs: res.refs, heads: res.heads,
 		}
 		if res.configRead && r.Prunable {
 			staged, keeps := p.Env.checkPrunedIndex(ctx, r)
@@ -290,10 +298,21 @@ type repoTarget struct {
 	// this repository, by where it was found. The zero value, for a
 	// repository judged apart from a walk, releases nothing.
 	discards discardsIn
+	// discardedCommits are the commits the unit's discard record names in
+	// this repository.
+	discardedCommits []string
+	// leftoverMemory is what earlier passes remember of the unit's leftover
+	// commits, nil for a caller that remembers nothing.
+	leftoverMemory *leftoverMemory
 	// shared are the answers the repository shares with the others of its
 	// common git directory in one repository check; nil for a repository
 	// judged on its own, which shares nothing.
 	shared *heldShare
+}
+
+// discardedCommit reports whether a person discarded the commit id here.
+func (t repoTarget) discardedCommit(id string) bool {
+	return slices.Contains(t.discardedCommits, id)
 }
 
 // reviewHeadsFor is the recorded heads whose repository is rel, the
@@ -458,6 +477,16 @@ type repoResult struct {
 	prints map[string]string
 	// released are the releases that let a ref go no check held.
 	released []release.Release
+	// letGo are the commits only the clone's logs hold that the rules let
+	// go.
+	letGo []release.LetGo
+	// lost are the ones that keep.
+	lost []LostCommit
+	// logs is the digest of the logs they were judged by, and refs and heads
+	// are the refs and worktree HEADs.
+	logs  string
+	refs  map[string]string
+	heads []string
 }
 
 // stopRepo is a repository's whole result when a check before its reads
@@ -580,6 +609,10 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 			keepAt(&errs, "the ref listing reported a problem: "+warn)
 			gitDirClass = ClassUnique
 		}
+		res.refs = map[string]string{}
+		for _, rf := range refs {
+			res.refs[rf.Name] = rf.OID
+		}
 		// Every worktree's HEAD counts like a ref, a detached one included,
 		// so a commit that only HEAD reaches is judged too.
 		entries, headErr := listWorktrees(ctx, e, t.Dirs, opts)
@@ -591,6 +624,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		}
 		if nw == nil {
 			for _, h := range headsOf(entries) {
+				res.heads = append(res.heads, h.OID)
 				refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h), Worktree: t.releaseWorktree(h.Path)})
 			}
 		} else if headErr == nil && !listsWorktree(entries, t.Dirs.WorkTree) {
@@ -638,6 +672,32 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		res.released = held.released
 		if len(held.errs) > 0 || len(held.keeps) > 0 {
 			gitDirClass = ClassUnique
+		}
+		// A clone's logs, its worktrees' among them, are read once, with
+		// the clone. The verdict on one worktree doesn't read them.
+		if nw == nil && !t.repo.Linked && headErr == nil {
+			// A ref that is let go itself holds nothing for them. One a
+			// person released still does, or releasing an amended branch
+			// would bring its older versions back to keep the instance.
+			staying := slices.DeleteFunc(slices.Clone(judged), func(rf ref) bool { return held.letGo[rf.Name] })
+			left := e.checkLeftovers(ctx, t, opts, staying, ps)
+			// No path in the instance: the evidence names the repository
+			// and the commits, and niwa list prints a keep's paths in the
+			// evidence's place. A job directory's keep is told by its path.
+			var paths []string
+			if strings.HasPrefix(t.Rel, jobPrefix) {
+				paths = []string{t.Rel}
+			}
+			if left.err != "" {
+				errs = append(errs, Check{Paths: paths, Class: KeepCouldNotCheck, Evidence: t.Rel + ": " + left.err})
+			}
+			if left.keep != "" {
+				refKeeps = append(refKeeps, Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + left.keep})
+			}
+			if left.err != "" || left.keep != "" {
+				gitDirClass = ClassUnique
+			}
+			res.letGo, res.lost, res.logs = left.letGo, left.lost, left.logs
 		}
 	}
 	gitRel := ".git/"
@@ -767,8 +827,8 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	entries, warn, statusErr := repoStatus(ctx, e, t.Dirs, opts)
 	var refused *configRefused
 	if errors.As(statusErr, &refused) {
-		// The re-check right before the status found a key that keeps: the
-		// status wasn't started, and nothing more runs here.
+		// The read right before the status, or the one right after it, found a
+		// key that keeps: no status answer is used, and nothing more runs here.
 		keepAt(&w.errs, statusErr.Error(), nil)
 		w.classes = append(w.classes, PathClass{Path: dirPath(rel), Class: ClassUnique})
 		return w
@@ -1295,7 +1355,8 @@ func (e *Env) RepoStatus(ctx context.Context, gitDir, workTree string, excludesU
 // A key that keeps returns a *configRefused, and the status isn't started.
 // The re-check and the status are separate processes, so the configuration
 // is read once more right after the status too, and a key that keeps there
-// returns a *configRefused in place of what the status printed.
+// returns a *configRefused in place of what the status printed, saying a
+// program may have run.
 func repoStatus(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]statusEntry, string, error) {
 	if e == nil {
 		return nil, "", errors.New("git can't be run for this pass")
@@ -1316,7 +1377,7 @@ func repoStatus(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]statusEn
 	if err != nil {
 		return nil, "", fmt.Errorf("reading status: %v", err)
 	}
-	if _, err := e.recheckConfig(ctx, r); err != nil {
+	if err := e.recheckAfter(ctx, r, "status"); err != nil {
 		return nil, "", err
 	}
 	entries, err := parseStatus(out)

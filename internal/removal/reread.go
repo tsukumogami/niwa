@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,8 +29,8 @@ import (
 // removal the pass reads every repository the walk found again (a fresh
 // configuration check, git status, the index flags and a prunable
 // worktree's staged entries), compares that with what the rule read, and
-// records a snapshot of each repository's refs, HEADs and stashes and a hash
-// of every record under .niwa. The records are compared too, with the hash
+// records a snapshot of each repository's refs, HEADs, stashes and git logs and
+// a hash of every record under .niwa. The records are compared too, with the hash
 // the pass took before the rule judged the unit (ReadRecords), so a keep
 // record written while the gate ran keeps the unit. After the flip it takes
 // the same snapshot again, with the marker's own change to instance.json
@@ -73,6 +74,14 @@ type RepoRead struct {
 	// paths it counted as unique, keyed by the path status printed. The
 	// re-read takes the same paths again.
 	prints map[string]string
+	// logs is the digest of the clone's logs the rule judged its leftover
+	// commits by, empty for a linked worktree, whose log the clone's covers.
+	// refs, by name, and heads, the commit of every worktree's HEAD, are what
+	// it took as held: a leftover let go for a branch's sake must not go once
+	// that branch has.
+	logs  string
+	refs  map[string]string
+	heads []string
 }
 
 // Linked reports whether the repository is a linked worktree's admin
@@ -90,11 +99,13 @@ func (r RepoRead) Prunable() bool { return r.prunable }
 // repoState is one repository as one snapshot read it.
 type repoState struct {
 	workTree bool
+	// inJobDir is true for a repository in the job directory.
+	inJobDir bool
 	// program is the key the snapshot's own configuration read flagged.
 	program string
-	// rechecked is why the configuration read right before the snapshot's
-	// status kept the repository, a key written after the snapshot's own
-	// read; the status wasn't started.
+	// rechecked is why the configuration read right before or right after the
+	// snapshot's status kept the repository, a key written after the
+	// snapshot's own read. It says so when the status had run.
 	rechecked string
 	status    []string
 	index     []string
@@ -106,6 +117,10 @@ type repoState struct {
 	refs      map[string]string
 	worktrees map[string]string
 	stashes   []string
+	logs      string
+	// gitDir is where the repository was read, and logSums madeLogs.sums.
+	gitDir  string
+	logSums map[string]string
 }
 
 // Snapshot is a unit's repositories and records as one read saw them.
@@ -270,7 +285,7 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		return nil, err
 	}
 	key, _ := e.refusal(rc)
-	st := &repoState{workTree: dirs.WorkTree != "", program: key}
+	st := &repoState{workTree: dirs.WorkTree != "", inJobDir: !r.inInstance, program: key, gitDir: dirs.GitDir}
 	if key != "" {
 		// Nothing else runs in a repository whose configuration names a
 		// program; the flagged key is the difference.
@@ -282,9 +297,10 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		entries, warn, err := repoStatus(ctx, e, dirs, opts)
 		var refused *configRefused
 		if errors.As(err, &refused) {
-			// The re-check right before the status found a key written
-			// since this read's own configuration read: the status wasn't
-			// started, and the reason is the difference.
+			// The read right before the status, or the one right after it,
+			// found a key written since this read's own configuration
+			// read. The reason is the difference, and one found after the
+			// status says a program may have run.
 			st.rechecked = refused.why
 			return st, nil
 		}
@@ -344,6 +360,15 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		return nil, err
 	}
 	st.stashes = stashes
+	if r.logs != "" {
+		// A commit made and left since the rule's read moves no ref and no
+		// HEAD: only a log has it, or in a clone with none, its objects.
+		m, err := e.readLogs(ctx, dirs, opts, dirs.GitDir)
+		if err != nil {
+			return nil, err
+		}
+		st.logs, st.logSums = m.digest, m.sums
+	}
 	return st, nil
 }
 
@@ -504,6 +529,26 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 		out = append(out, printDiffs(r.Rel, r.prints, st.prints)...)
 		out = append(out, pathDiffs(r.Rel, indexKeys(r.index), st.index)...)
 		out = append(out, pathDiffs(r.Rel, sortedCopy(r.staged), st.staged)...)
+		if r.logs != st.logs {
+			out = append(out, "git's logs in "+r.Rel)
+		}
+		if r.logs != "" {
+			out = append(out, mapDiffs("ref ", r.Rel, r.refs, st.refs, nil)...)
+			out = append(out, listDiffs("HEAD at ", r.Rel, r.heads, worktreeHeads(st.worktrees))...)
+		}
+	}
+	return out
+}
+
+// worktreeHeads are the commits the HEADs in a readWorktrees answer name.
+func worktreeHeads(worktrees map[string]string) []string {
+	var out []string
+	for _, fields := range worktrees {
+		for _, f := range strings.Split(fields, "; ") {
+			if id, ok := strings.CutPrefix(f, "HEAD "); ok && !zeroID(id) {
+				out = append(out, id)
+			}
+		}
 	}
 	return out
 }
@@ -556,6 +601,9 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 		out = append(out, mapDiffs("ref ", rel, b.refs, a.refs, nil)...)
 		out = append(out, mapDiffs("worktree ", rel, b.worktrees, a.worktrees, gone)...)
 		out = append(out, listDiffs("stash ", rel, b.stashes, a.stashes)...)
+		if b.logs != a.logs {
+			out = append(out, "git's logs in "+rel)
+		}
 	}
 	for rel := range after.repos {
 		if _, ok := before.repos[rel]; !ok {
@@ -564,6 +612,48 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 	}
 	out = append(out, mapDiffs("", "", before.records, after.records, nil)...)
 	return out
+}
+
+// WorkSince returns every difference between before, taken before a removal
+// began, and s, taken of the same unit after its worktrees in removed and its
+// sessions' job directories went. What those took with them is no difference,
+// and neither is a path git status no longer lists, nor a record under .niwa:
+// the removal changes those itself.
+func (s Snapshot) WorkSince(before Snapshot, removed []Worktree) []string {
+	var lost []string
+	for _, w := range removed {
+		lost = append(lost, w.Rel)
+	}
+	b, a := Snapshot{repos: map[string]*repoState{}}, Snapshot{repos: map[string]*repoState{}, failed: s.failed}
+	var logs []string
+	for rel, was := range before.repos {
+		if was.inJobDir {
+			continue
+		}
+		now, ok := s.repos[rel]
+		then := *was
+		if ok {
+			gone := func(k string) bool { return !slices.Contains(now.status, k) }
+			then.status = slices.DeleteFunc(slices.Clone(was.status), gone)
+			// The logs are compared one by one: a removed worktree's is gone,
+			// and so may be the only one that had none (ownCommits).
+			may := map[string]bool{ownCommits: len(removed) > 0}
+			for _, w := range removed {
+				if admin, err := filepath.Rel(was.gitDir, w.AdminDir); err == nil {
+					may[filepath.ToSlash(admin)+"/logs/HEAD"] = true
+				}
+			}
+			logs = append(logs, mapDiffs("git's log ", rel, was.logSums, now.logSums, may)...)
+			then.logs = now.logs
+		}
+		b.repos[rel] = &then
+	}
+	for rel, now := range s.repos {
+		if !now.inJobDir {
+			a.repos[rel] = now
+		}
+	}
+	return append(CompareSnapshots(b, a, lost), logs...)
 }
 
 // failedNames reports whether a failed read names the repository rel.

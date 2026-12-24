@@ -19,8 +19,8 @@ import (
 // their directories. A failed clone is a result, as with KeepGoing (which
 // RetryRepo always sets): the failure is classified, repo stays cloned:
 // false, the instance is kept and the outcome's Failed names it. And the
-// directory is left in place when it was there before the clone, so a retry
-// removes only what it made.
+// directory is left in place when it was there before the clone. What is in it
+// goes, a file somebody added while the retry ran included.
 //
 // The other repositories' entries in the state are carried forward unchanged,
 // and so is every managed file the previous state lists outside repo's
@@ -73,7 +73,7 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 	if err != nil {
 		return CreateOutcome{}, fmt.Errorf("snapshotting the instance before the retry: %w", err)
 	}
-	cloneTargets := map[string]bool{}
+	cloneTargets := map[string]cloneTarget{}
 
 	result, err := a.runPipeline(ctx, cfg, configDir, instanceRoot, now, &pipelineOpts{
 		command:              "retry",

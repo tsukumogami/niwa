@@ -102,7 +102,7 @@ func TestCreateWith_MarkerPrecedesClaimDrop(t *testing.T) {
 
 // A create that fails without being killed leaves nothing behind.
 func TestCreateWith_FailedCreateLeavesNothing(t *testing.T) {
-	h := newSetupVerdictHarness(t, []string{"alpha"}, nil)
+	h, _ := newCreateHarness(t)
 	boom := errors.New("boom")
 	orig := createStepHook
 	t.Cleanup(func() { createStepHook = orig })
