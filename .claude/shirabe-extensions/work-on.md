@@ -166,10 +166,10 @@ the others for every pull request that leaves one of the three to the hosted job
 
 The other differences: the hosted job runs `scripts/ci/unit-suite.sh`, three `go test` runs in turn:
 every package but `internal/cli`, then `internal/cli` in two halves. The script fails before any
-test runs unless each package and each `internal/cli` test is in exactly one of them, and when the
-test names of a half reach 120,000 bytes, a little under what one argument can hold on Linux. Each
-run has `-timeout 20m`, not 30, and leaves out `-count=1`, so Go may reuse a cached result;
-`docs-cli-scan`'s tests also run under the race detector there. The script does the same here when it gets the umask
+test runs unless each package and each `internal/cli` test is in exactly one of them. A half gets
+its test names in a file, through that package's test flag `-tests-from`, and fails when the tests
+that finished aren't the ones in it. Each run has `-timeout 20m`, not 30, and leaves out
+`-count=1`, so in the first one Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. The script does the same here when it gets the umask
 and the environment the step gives it. The step fails, rather than skips, without zsh, and uses
 sentinel `HOME` and `XDG_*` directories. It skips `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
 suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.

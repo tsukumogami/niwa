@@ -5,9 +5,9 @@
 # tests and three packages, records each test run and fails the ones a case
 # names. Checks that the three runs hold every package and every test once,
 # that a failed run doesn't stop the others and still fails the script, that
-# each run's time and limit are printed, and that a selection that loses or
-# repeats a test, or a half whose names get too long, fails before any test
-# runs.
+# each run's time and limit are printed, that a selection that loses or repeats
+# a test fails before any test runs, that a half can have more names than one
+# argument holds, and that a half that runs other tests than it was given fails.
 #
 # Usage: scripts/ci/unit-suite_test.sh   (exit 0 when every case passes)
 
@@ -23,8 +23,9 @@ mkdir -p "$tree/scripts/ci" "$work/bin"
 cat > "$work/bin/go" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in for go. FAKE holds what a case sets: fail-list, fail-other,
-# fail-<TestName>, and long-test, the name of a sixth test. Test runs are
-# recorded in $FAKE/runs, one line each.
+# fail-<TestName>, skip-<TestName>, more-tests with names beside the five, and
+# ran, the names a half runs whatever it was given. Test runs are recorded in
+# $FAKE/runs, one line each, a half with the names in its file.
 set -euo pipefail
 cli=example.com/niwa/internal/cli
 case "$*" in
@@ -36,16 +37,17 @@ case "$*" in
       exit 1
     fi
     printf '%s\n' TestE TestB TestD TestA TestC
-    if [ -e "$FAKE/long-test" ]; then cat "$FAKE/long-test"; fi
+    if [ -e "$FAKE/more-tests" ]; then cat "$FAKE/more-tests"; fi
     printf '%s\n' "ok  	$cli	0.01s"
     ;;
-  "test -race -timeout 20m -json -run "*" ./internal/cli")
-    echo "$*" >> "$FAKE/runs"
-    names=${7#^(}
-    names=${names%)\$}
+  "test -race -timeout 20m -json ./internal/cli -tests-from=/"*)
+    names=$(cat "${7#-tests-from=}")
+    echo "${*:1:6}" $names >> "$FAKE/runs"
+    if [ -e "$FAKE/ran" ]; then names=$(cat "$FAKE/ran"); fi
     result=ok
-    for name in ${names//|/ }; do
+    for name in $names; do
       action=pass
+      if [ -e "$FAKE/skip-$name" ]; then action=skip; fi
       if [ -e "$FAKE/fail-$name" ]; then
         action=fail
         result=FAIL
@@ -135,13 +137,15 @@ expect "three runs pass, each with its time and its limit" 0 3 \
   '^every package but internal/cli: passed in [0-9]+ s; slowest package example.com/niwa/internal/cliextra took 40 s, limit 1200 s for each package$' \
   '^internal/cli 1 of 2: passed in [0-9]+ s; slowest package example.com/niwa/internal/cli took 901 s, limit 1200 s for each package$' \
   '^internal/cli 2 of 2: passed in [0-9]+ s;' \
+  '^internal/cli 1 of 2, asked for and finished: 2 = 2, each in exactly one part$' \
+  '^internal/cli 2 of 2, asked for and finished: 3 = 3, each in exactly one part$' \
   '^Slowest 25 top-level tests:$'
 
 # The pinned TestA goes to the second half, the rest in turn.
 cat > "$work/want" <<EOF
 test -race -timeout 20m $skip example.com/niwa/cmd example.com/niwa/internal/cliextra
-test -race -timeout 20m -json -run ^(TestB|TestD)\$ ./internal/cli
-test -race -timeout 20m -json -run ^(TestA|TestC|TestE)\$ ./internal/cli
+test -race -timeout 20m -json ./internal/cli TestB TestD
+test -race -timeout 20m -json ./internal/cli TestA TestC TestE
 EOF
 if diff "$work/want" "$work/fake/runs" > "$work/out"; then
   echo "PASS: the runs hold every package and every test once"
@@ -207,35 +211,59 @@ printf '#!/bin/sh\nexit 2\n' > "$tree/scripts/ci/cli-shard.sh"
 suite
 expect "a selection that fails stops it" 1 0 'cli-shard.sh failed for half 1. No test ran.$'
 
-# long_test <length>: adds a sixth test to the list, with a name of this many
-# bytes. It sorts last, so the first half gets it: ^(TestB|TestD|<name>)$ is 16
-# bytes and the name. Pinned to the second, it makes ^(TestA|TestC|TestE|<name>)$
-# there, 22 bytes and the name.
-long_test() {
-  long=$(printf 'TestZ%*s' $(($1 - 5)) '' | tr ' ' z)
-  printf '%s\n' "$long" > "$work/fake/long-test"
-}
+setup
+select_first TestB
+: > "$work/fake/half-0"
+suite
+expect "an empty half fails before any test runs" 1 0 \
+  '^::error::check-split.sh: internal/cli tests: the part tests-1 is empty$' \
+  'No test ran.$'
+
+# 4,000 more names of 79 bytes: each half's come to about 160,000, and Linux
+# lets one argument hold 131,072.
+setup
+awk 'BEGIN { for (i = 0; i < 4000; i++) printf "TestZ%04d%070d\n", i, 0 }' > "$work/fake/more-tests"
+suite
+expect "names past what one argument holds run" 0 3 \
+  '^internal/cli 1 of 2, asked for and finished: 2002 = 2002, each in exactly one part$' \
+  '^internal/cli 2 of 2, asked for and finished: 2003 = 2003, each in exactly one part$'
+
+setup skip-TestB
+suite
+expect "a skipped test counts as run" 0 3 '^internal/cli 1 of 2: passed'
+
+# As when the flag stops doing anything: go test runs everything and passes.
+setup
+printf '%s\n' TestA TestB TestC TestD TestE > "$work/fake/ran"
+suite
+expect "a half that runs more than its tests fails" 1 3 \
+  '^::error::check-split.sh: internal/cli 1 of 2, asked for and finished: the full list lacks these:$' \
+  '^  TestA$' \
+  "^internal/cli 1 of 2: FAILED \\(it didn't run the tests it was given\\)" \
+  "^internal/cli 2 of 2: FAILED \\(it didn't run the tests it was given\\)"
 
 setup
-long_test $((120000 - 16))
+echo TestB > "$work/fake/ran"
 suite
-expect "a first half whose names reach the limit fails before any test runs" 1 0 \
-  '^::error::unit-suite.sh: internal/cli 1 of 2: the test names take 120000 bytes, and this stops at 120000 of the 131072 one argument can hold: split internal/cli into more than two parts. No test ran.$'
+expect "a half that leaves a test out fails" 1 3 \
+  '^::error::check-split.sh: internal/cli 1 of 2, asked for and finished: no part has these:$' \
+  '^  TestD$' \
+  '^internal/cli 1 of 2: FAILED'
+
+setup ran
+suite
+expect "a half that runs nothing fails" 1 3 \
+  '^::error::check-split.sh: internal/cli 1 of 2, asked for and finished: the part finished is empty$' \
+  '^internal/cli 1 of 2: FAILED'
 
 setup
-long_test $((120000 - 22))
-printf '1 %s\n' "$long" >> "$tree/scripts/ci/cli-pinned-tests.txt"
+printf '#!/bin/sh\nexit 5\n' > "$work/bin/jq"
+chmod +x "$work/bin/jq"
 suite
-expect "a second half whose names reach the limit fails before any test runs" 1 0 \
-  '^::error::unit-suite.sh: internal/cli 2 of 2: the test names take 120000 bytes'
-
-setup
-long_test $((120000 - 16 - 1))
-suite
-expect "names one byte short of the limit run" 0 3 \
-  '^== internal/cli 1 of 2: the test names take 119999 of the 131072 bytes one argument can hold$' \
-  '^== internal/cli 2 of 2: the test names take 21 of the 131072 bytes one argument can hold$' \
-  '^internal/cli 2 of 2: passed'
+rm "$work/bin/jq"
+expect "a half whose finished tests can't be read fails" 1 3 \
+  "^internal/cli 1 of 2: FAILED \\(the tests that finished couldn't be read\\)" \
+  "^internal/cli 2 of 2: FAILED \\(the tests that finished couldn't be read\\)"
 
 # The report only prints: its failure must not hide or change a result.
 setup

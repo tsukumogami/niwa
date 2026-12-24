@@ -14,8 +14,12 @@
 #
 # Before any test runs, check-split.sh compares the parts with the full list
 # of packages and of internal/cli tests, and the script exits 1 unless each is
-# in exactly one part. Nothing else would notice a test that no run picked. It
-# also exits 1 there when a half's test names get too long for one argument.
+# in exactly one part. Nothing else would notice a test that no run picked.
+#
+# Each half gets its test names in a file, through internal/cli's own test flag
+# -tests-from (internal/cli/tests_from_test.go): in one -run argument they'd
+# outgrow what Linux lets an argument hold. After a half that passed, the tests
+# that finished are compared with that file, and a difference fails the half.
 #
 # All three run even when one fails; the script then exits 1 at the end. The
 # last lines give each run's result, how long it took, and the time of its
@@ -39,12 +43,6 @@
 set -uo pipefail
 
 limit_minutes=20
-# The most one argument can hold on Linux (MAX_ARG_STRLEN). Each half's test
-# names go to go test in one, and past this the run fails to start. The script
-# stops at names_max, short of it: tests get added all the time, and splitting
-# the suite further takes a while.
-arg_max=131072
-names_max=120000
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 work=$(mktemp -d) || exit 1
@@ -73,26 +71,16 @@ scripts/ci/check-split.sh "packages" "$work/packages" "$work/packages-other" "$w
 scripts/ci/check-split.sh "internal/cli tests" "$work/tests" "$work/tests-1" "$work/tests-2" || whole=false
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"
 
-# names holds the -run argument that picks each half's tests, and names_size
-# its length in bytes, which ${#names[half]} wouldn't give in every locale.
-names=()
-names_size=()
-for half in 1 2; do
-  names[half]="^($(paste -s -d '|' "$work/tests-$half"))\$"
-  names_size[half]=$(($(printf '%s' "${names[half]}" | wc -c)))
-  [ "${names_size[half]}" -lt "$names_max" ] ||
-    stop "internal/cli $half of 2: the test names take ${names_size[half]} bytes, and this stops at $names_max of the $arg_max one argument can hold: split internal/cli into more than two parts"
-done
-
 failed=0
 : > "$work/summary"
 
-# finish <run> <exit status> <start, in SECONDS> <log>: adds the run's line to
-# the summary. The log holds go test's package lines, which give each time.
+# finish <run> <fault> <start, in SECONDS> <log>: adds the run's line to the
+# summary. The fault is empty for a run that passed. The log holds go test's
+# package lines, which give each time.
 finish() {
   local result=passed slowest
-  if [ "$2" -ne 0 ]; then
-    result="FAILED (exit $2)"
+  if [ -n "$2" ]; then
+    result="FAILED ($2)"
     failed=1
     echo "::error::unit-suite.sh: $1 failed"
   fi
@@ -108,18 +96,29 @@ echo
 echo "== every package but internal/cli"
 echo "functional suite not run: covered by the functional job"
 start=$SECONDS
-status=0
+fault=""
 xargs go test -race -timeout "${limit_minutes}m" -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' \
-  < "$work/packages-other" | tee "$work/log" || status=$?
-finish "every package but internal/cli" "$status" "$start" "$work/log"
+  < "$work/packages-other" | tee "$work/log" || fault="exit $?"
+finish "every package but internal/cli" "$fault" "$start" "$work/log"
+
+# finished_tests <go test -json stream>: the top-level tests that passed, failed
+# or were skipped, one on each line. A line that isn't JSON holds none.
+finished_tests() {
+  jq -n -R -r '
+    inputs | try fromjson catch empty
+    | select(type == "object" and (.Test | type) == "string")
+    | select(.Action == "pass" or .Action == "fail" or .Action == "skip")
+    | .Test | select(contains("/") | not)
+  ' "$1"
+}
 
 for half in 1 2; do
   run="internal/cli $half of 2"
   echo
-  echo "== $run: the test names take ${names_size[half]} of the $arg_max bytes one argument can hold"
+  echo "== $run"
   start=$SECONDS
-  status=0
-  go test -race -timeout "${limit_minutes}m" -json -run "${names[half]}" ./internal/cli > "$work/json" || status=$?
+  fault=""
+  go test -race -timeout "${limit_minutes}m" -json ./internal/cli -tests-from="$work/tests-$half" > "$work/json" || fault="exit $?"
   # 1 means the report printed the stream raw; past that it printed nothing.
   report=0
   scripts/ci/go-test-report.sh "$work/json" 25 > "$work/log" || report=$?
@@ -128,7 +127,15 @@ for half in 1 2; do
     echo "::warning::go-test-report.sh failed (exit $report); the go test -json stream follows"
     cat "$work/json"
   fi
-  finish "$run" "$status" "$start" "$work/log"
+  # A run that failed may have stopped early, and is a failure as it is.
+  if [ -z "$fault" ]; then
+    if ! finished_tests "$work/json" > "$work/finished"; then
+      fault="the tests that finished couldn't be read"
+    elif ! scripts/ci/check-split.sh "$run, asked for and finished" "$work/tests-$half" "$work/finished"; then
+      fault="it didn't run the tests it was given"
+    fi
+  fi
+  finish "$run" "$fault" "$start" "$work/log"
 done
 
 echo
