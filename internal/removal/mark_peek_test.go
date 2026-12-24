@@ -115,18 +115,28 @@ func TestPeekMarkTellsUnreadableFromNoMarkAndChangesNothing(t *testing.T) {
 	}
 }
 
-// ReadMark still removes a ledger that belongs to another instance, as the
-// removal pass relies on. PeekMark, which the watcher uses, never does.
+// ReadMark still removes a ledger that belongs to another instance and the
+// leftovers file beside it, as the removal pass relies on. PeekMark, which the
+// watcher uses, never does.
 func TestOnlyReadMarkRemovesAStaleLedger(t *testing.T) {
 	f := newMarkFixture(t)
 	f.writeValidMark(t, nil)
 	foreignLedger(t, f)
+	leftovers, err := f.ledger.leftoversPath(filepath.Base(f.instance))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overwrite(t, leftovers, "{}")
 	PeekMark(f.ledger, f.instance, markNow.Add(time.Hour))
-	if _, err := os.Stat(f.ledgerPath()); err != nil {
-		t.Fatalf("PeekMark removed the ledger: %v", err)
+	for _, p := range []string{f.ledgerPath(), leftovers} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("PeekMark removed %s: %v", filepath.Base(p), err)
+		}
 	}
 	f.read(nil)
-	if _, err := os.Stat(f.ledgerPath()); !os.IsNotExist(err) {
-		t.Fatalf("ReadMark left another instance's ledger: %v", err)
+	for _, p := range []string{f.ledgerPath(), leftovers} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("ReadMark left another instance's %s: %v", filepath.Base(p), err)
+		}
 	}
 }

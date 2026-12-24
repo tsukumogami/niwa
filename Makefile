@@ -48,7 +48,8 @@ test-deciding-time:
 # the race detector, so this is where CI checks that limit. Neither one's
 # failure stops the other, and the target then fails and names what failed.
 # The check isn't run through $$(MAKE): make -n would then run this whole line,
-# the suite included.
+# the suite included. It runs before the suite's lock is tried, so a second run
+# in this checkout measures the time first and is refused after that.
 test-functional: build-test
 	@failed=; \
 	if [ "$$(uname -s)" = Linux ]; then $(DECIDING_TIME) || failed="test-deciding-time"; fi; \

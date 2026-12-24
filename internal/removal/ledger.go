@@ -172,8 +172,9 @@ func (s LedgerStore) Remove(name string) error {
 // Load reads the ledger of the instance at instancePath. A missing ledger
 // is an empty one. A ledger whose instance is gone, or whose instance name
 // or creation time isn't the instance's now, belongs to an instance that no
-// longer exists: it is removed and an empty ledger returned. A ledger that
-// can't be read or doesn't parse is an error, and vouches for nothing.
+// longer exists: it is removed, with the leftovers file beside it, and an empty
+// ledger returned. A ledger that can't be read or doesn't parse is an error,
+// and vouches for nothing.
 func (s LedgerStore) Load(instancePath string) (Ledger, error) {
 	l, stale, err := s.read(instancePath)
 	if stale {
