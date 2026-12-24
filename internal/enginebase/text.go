@@ -18,11 +18,12 @@ const maxText = 2048
 // has to stay what it names.
 func Text(s string) string { return scrub.ScrubEvidence(s, maxText) }
 
-// Reason is the reason value a command's JSON output gives for err.
+// Reason is the reason value the library gives for err: the one a command's
+// JSON output gives for it, or one of the library's own.
 func Reason(err error) string {
 	var r *Refusal
 	if errors.As(err, &r) {
-		return clidoc.ReasonWord(r.Reason)
+		return clidoc.LibraryReasonWord(r.Reason)
 	}
 	return clidoc.ReasonFailed
 }
