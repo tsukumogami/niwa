@@ -37,6 +37,7 @@ func TestFunctional_RemovalBeforeStatusRunsAtItsStageOnly(t *testing.T) {
 // test build waits for the scan when a command is planted at the rule's
 // status, and otherwise runs the scan and the rule at once as a release does.
 func TestFunctional_RemovalBeforeRuleWaitsOnlyForThePlantAtTheRule(t *testing.T) {
+	enableForTest(t)
 	for _, tc := range []struct {
 		stage, cmd string
 		want       bool

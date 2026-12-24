@@ -37,7 +37,7 @@ func RemovalBeforeStatus(stage, gitDir, workTree string) {
 // --verdict-only runs the two at once, so a key planted at the rule's point
 // could otherwise land between the scan's own check and its status.
 func RemovalBeforeRule(waitForScan func()) {
-	if os.Getenv(removalPlantCmdEnv) == "" || os.Getenv(removalPlantAtEnv) != StageRule {
+	if getenv(removalPlantCmdEnv) == "" || getenv(removalPlantAtEnv) != StageRule {
 		return
 	}
 	waitForScan()
