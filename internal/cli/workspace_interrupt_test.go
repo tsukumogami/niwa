@@ -192,7 +192,7 @@ func (p *interruptible) interrupt(t *testing.T, sig syscall.Signal, result strin
 	deadline := time.Now().Add(5 * time.Second)
 	for worktree.IsProcessAlive(p.git) || worktree.IsProcessAlive(p.helper) {
 		if time.Now().After(deadline) {
-			t.Errorf("still running 5s after niwa ended: git %t, its helper %t",
+			t.Errorf("git keeps running 5s after niwa ended: git %t, its helper %t",
 				worktree.IsProcessAlive(p.git), worktree.IsProcessAlive(p.helper))
 			break
 		}
