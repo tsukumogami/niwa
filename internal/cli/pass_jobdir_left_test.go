@@ -264,6 +264,26 @@ func TestPassKeepsAStoredRecordThatLeadsToAJobDirectory(t *testing.T) {
 	}
 }
 
+// Nothing lists a commit the rule lets go of when only the record is left, so
+// the pass keeps its directory and names it.
+func TestPassKeepsAStoredRecordsDirectoryWithALeftoverCommit(t *testing.T) {
+	f, dir, _ := storedLeft(t)
+	clone := f.jobDirClone(t, dir)
+	old := amendLeftover(t, clone)
+	passGit(t, clone, "push", "-q", "origin", "HEAD:refs/heads/work")
+	for range 2 {
+		f.run(t)
+		if out := f.stderr.String(); !names(out, dir) || !strings.Contains(out, "a commit was left behind in it") {
+			t.Errorf("no kept line names %s and the commit:\n%s", dir, out)
+		}
+		f.stderr.Reset()
+	}
+	passGit(t, clone, "cat-file", "-e", old)
+	if !mappingExists(t, f.root, passSessionID) {
+		t.Error("the record is gone, and it leads to the job directory")
+	}
+}
+
 // A record that leads to a directory waits behind those that lead to none,
 // so one directory that takes the whole share doesn't hold the others up.
 func TestSettleStoredMappingsTakesLeftJobDirectoriesLast(t *testing.T) {

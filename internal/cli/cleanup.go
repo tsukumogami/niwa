@@ -65,7 +65,7 @@ const (
 	cleanupRecordTranscript = "transcript"
 	// cleanupRecordJobDir is the session's job directory, listed only when
 	// it was still there with the agent's entry gone, so that niwa had to
-	// remove it itself.
+	// remove it itself, or when that couldn't be read after claude rm.
 	cleanupRecordJobDir = "job-directory"
 
 	cleanupRemoved       = "removed"
@@ -1395,10 +1395,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 		entry.Outcome, entry.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", entry.Name, reason))
 	case left != nil:
-		var err error = left
-		if left.Dir != "" {
-			err = finisher.Remove(ctx, removalpass.ClaudeSessionRow{ID: c.ShortID, SessionID: c.SessionID})
-		}
+		err := finisher.Finish(ctx, removalpass.ClaudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}, left)
 		if err == nil {
 			jobDir.Outcome = cleanupRemoved
 			return nil

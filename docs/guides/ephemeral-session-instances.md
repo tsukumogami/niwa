@@ -1814,6 +1814,10 @@ Its limits:
   report the removal as failed and name the directory, and discard keeps the
   review. The agent entry is gone by then, though discard says the session is
   still listed, and a second `niwa watch discard` doesn't look for the directory.
+- When the instance is already gone, a reap writes no removal record for the
+  directory. One with a commit that only its clone's logs hold then stays, also
+  where the rule would let the commit go, and every reap names it. `niwa cleanup`
+  removes it and records the commit.
 - niwa doesn't look for a job directory that no instance or session record of the
   workspace leads to.
 

@@ -79,10 +79,11 @@ func (a *PassActor) removeLeftJobDirs(f *JobDirFinisher, left []ClaudeSessionRow
 	return began, KeepWhy{}
 }
 
-// storedJobDirs removes the job directories left of stored session records
-// whose instance is gone. Its environment, policy and listings are made for
-// the first directory found, so a pass that finds none makes no scratch
-// directory and lists nothing.
+// storedJobDirs removes the job directory left of a stored session record whose
+// instance is gone. One is made for each record, and its environment, policy
+// and listings only once that record's directory is found, so a record without
+// one makes no scratch directory and lists nothing. The pass makes one more to
+// order the records, which only looks.
 type storedJobDirs struct {
 	root, jobsDir string
 	f             *JobDirFinisher
@@ -96,6 +97,8 @@ func (d *storedJobDirs) finisher() *JobDirFinisher {
 		policy := RemovalPolicy(cfg, d.env)
 		policy.ConfigError = cfgErr
 		policy.Now = time.Now()
+		// No LetGo: no removal record is written for a stored session record,
+		// so a directory where the rule lets go of a leftover commit stays.
 		d.f = &JobDirFinisher{Calls: passClaudeCalls(d.env, d.jobsDir), WorkspaceRoot: d.root, Policy: policy}
 	}
 	return d.f

@@ -251,6 +251,23 @@ func TestCleanupKeepsAnUnpushedCommitOfAnEntryThatIsGone(t *testing.T) {
 	assertNothingAt(t, dir, "the work was let go")
 }
 
+// With the instance gone too, a directory the pass keeps for a leftover commit
+// goes with cleanup, whose removal record lists the commit.
+func TestCleanupRecordsALeftoverCommitWhenTheInstanceIsGone(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	dir := leftJobDir(t, f, tgtAlpha.sessionID)
+	old := pushedAmendLeftover(t, cloneAt(t, f.root, dir, "tmp"))
+	if err := os.RemoveAll(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.run(t, tgtAlpha.sessionID); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	assertNothingAt(t, dir, "cleanup succeeded")
+	assertRecorded(t, f.root, tgtAlpha.instanceName, "job:tmp/app", old)
+}
+
 // A link that leaves the directory refuses, and what it points to is never
 // touched. One under tmp/ is unlinked, as before Claude Code's own removal.
 func TestCleanupOfAnEntryThatIsGoneNeverFollowsALink(t *testing.T) {

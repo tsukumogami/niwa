@@ -713,8 +713,9 @@ record: `kept` means cleanup left it alone, not that it exists.
 disk with its agent entry gone, so that cleanup had to remove it itself: because
 `claude rm` reported success and left it, or because the entry went before
 cleanup ran. It is `removed`, or in a `cleanup-incomplete` refusal `failed` or
-`not-attempted`. Usually Claude Code deletes the directory with the entry, and
-the record isn't listed.
+`not-attempted`. It is `failed` too when the jobs directory couldn't be read after
+`claude rm`, so that cleanup can't tell whether the directory is gone. Usually Claude Code
+deletes the directory with the entry, and the record isn't listed.
 
 A review `niwa watch` staged refuses with `not-dispatched`, and the `detail`
 names the `niwa watch discard` command that removes it. A review whose staged

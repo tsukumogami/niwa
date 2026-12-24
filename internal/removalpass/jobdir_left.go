@@ -219,18 +219,26 @@ func (f *JobDirFinisher) Remove(ctx context.Context, s ClaudeSessionRow) error {
 	return kept
 }
 
-// RemoveSession runs claude rm for s and, when that reports success with the
-// job directory still there, removes the directory, once. When that fails the
-// error is a *JobDirKeptError whatever stopped it, so the caller can tell that
-// the agent's entry is gone. A claude rm's other errors are returned as they
-// are.
+// RemoveSession runs claude rm for s and finishes the job directory it leaves.
+// A claude rm's other errors are returned as they are.
 func (f *JobDirFinisher) RemoveSession(ctx context.Context, s ClaudeSessionRow) error {
 	_, err := RemoveClaudeSessionFunc(WithRemovalSession(WithClaudeCalls(ctx, f.Calls), s.SessionID), s.ID)
 	var left *JobDirLeftError
-	if !errors.As(err, &left) || left.Dir == "" {
-		return err
+	if errors.As(err, &left) {
+		return f.Finish(ctx, s, left)
 	}
-	err = f.Remove(ctx, s)
+	return err
+}
+
+// Finish removes, once, the job directory a claude rm for s left. When it
+// can't, the error is a *JobDirKeptError that names the directory, whatever
+// stopped it. A left that names none, because the jobs root couldn't be read,
+// is returned as it is.
+func (f *JobDirFinisher) Finish(ctx context.Context, s ClaudeSessionRow, left *JobDirLeftError) error {
+	if left.Dir == "" {
+		return left
+	}
+	err := f.Remove(ctx, s)
 	var kept *JobDirKeptError
 	if err != nil && !errors.As(err, &kept) {
 		return f.unread(s, left.Dir, err.Error())

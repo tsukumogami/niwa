@@ -223,10 +223,14 @@ func holdsSession(rows []removalpass.ClaudeSessionRow, s removalpass.ClaudeSessi
 // no-follow walk, so a session is never removed ahead of a worktree removal
 // that could still stop the destroy.
 func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string) {
-	ctx := context.Background()
-	list := listClaudeSessionsOnce(nil)
+	cc := newClaudeCalls(workspaceRoot)
+	defer cc.Close()
+	ctx := removalpass.WithClaudeCalls(context.Background(), cc)
+	finisher, closeFinisher := newHandFinisher(cc, workspaceRoot, false)
+	defer closeFinisher()
+	list := listClaudeSessionsOnce(cc)
 	chosen := destroySessions(ctx, workspaceRoot, instanceDirs, list)
-	_, settle, err := removeOwningSessionsListed(ctx, reporter, workspaceRoot, instanceDirs, list, chosen, nil, false)
+	_, settle, err := removeOwningSessionsListed(ctx, reporter, workspaceRoot, instanceDirs, list, chosen, finisher, false)
 	if err != nil {
 		reporter.Warn("%v", err)
 	}
@@ -266,9 +270,7 @@ func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []works
 // because Claude Code left it or because the entry went earlier, is removed by
 // finisher. When it can't be, the error names it and nothing further is
 // removed: the caller keeps the instance and the session records, which are
-// what still leads to the directory. A nil finisher doesn't look for the
-// directory of an entry that went earlier, and one Claude Code left is the
-// error at once, with the owners after it not reached.
+// what still leads to the directory.
 //
 // The on-reap command and the record's deletion are not run here: the sessions
 // whose agent entry is gone are returned in settle, and the caller runs
@@ -289,18 +291,16 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 	rows, err := list(ctx)
 	if err != nil {
 		reporter.Warn("could not check the Claude sessions these instances own (%v); left them in place", err)
-		if finisher != nil {
-			// Only a forced destroy of one instance gets here: the check
-			// before any removal refuses every other one on this listing.
-			for _, m := range owners {
-				dir, err := finisher.Find(m.SessionID)
-				if err != nil {
-					reporter.Warn("could not look for their job directories (%v)", err)
-					break
-				}
-				if dir != "" {
-					reporter.Warn("the job directory of Claude session %s is still at %s", m.SessionID, dir)
-				}
+		// Only a forced destroy of one instance gets here: the check before
+		// any removal refuses every other one on this listing.
+		for _, m := range owners {
+			dir, err := finisher.Find(m.SessionID)
+			if err != nil {
+				reporter.Warn("could not look for their job directories (%v)", err)
+				break
+			}
+			if dir != "" {
+				reporter.Warn("the job directory of Claude session %s is still at %s", m.SessionID, dir)
 			}
 		}
 		return nil, nil, nil
@@ -318,28 +318,22 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 	// failed run keeps it for the next reap. destroy itself never retries one.
 	onReap := removalpass.NewOnReapStep(workspaceRoot, reporter.Writer())
 	for _, m := range owners {
-		var f *removalpass.JobDirFinisher
-		if finisher != nil {
-			of := *finisher
-			of.Unit = removal.Unit{Name: filepath.Base(m.InstancePath), InstancePath: m.InstancePath}
-			f = &of
-		}
+		f := *finisher
+		f.Unit = removal.Unit{Name: filepath.Base(m.InstancePath), InstancePath: m.InstancePath}
 		row, listed := byID[m.SessionID]
 		if !listed {
 			// Already deleted from the agents view; only the mapping is left,
 			// and its job directory when Claude Code didn't take that along.
-			if f != nil {
-				row = removalpass.MappedSessionRow(m.SessionID)
-				dir, err := f.Find(m.SessionID)
-				if err == nil && dir != "" {
-					err = f.Remove(ctx, row)
-				}
-				if err != nil {
-					return keptRunning, settle, err
-				}
-				if dir != "" {
-					reporter.Log("removed the job directory of Claude session %s, which was still there with its agent entry gone", row.ID)
-				}
+			row = removalpass.MappedSessionRow(m.SessionID)
+			dir, err := f.Find(m.SessionID)
+			if err == nil && dir != "" {
+				err = f.Remove(ctx, row)
+			}
+			if err != nil {
+				return keptRunning, settle, err
+			}
+			if dir != "" {
+				reporter.Log("removed the job directory of Claude session %s, which was still there with its agent entry gone", row.ID)
 			}
 			settle = append(settle, m)
 			continue
@@ -372,10 +366,7 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 		out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, row.SessionID), row.ID)
 		var left *removalpass.JobDirLeftError
 		if errors.As(err, &left) {
-			if f != nil && left.Dir != "" {
-				err = f.Remove(ctx, row)
-			}
-			if err != nil {
+			if err = f.Finish(ctx, row, left); err != nil {
 				return keptRunning, settle, err
 			}
 			reporter.Log("removed the job directory Claude Code left of session %s", row.ID)
