@@ -87,8 +87,8 @@ func runInspect(t *testing.T, tarball []byte, args ...string) (string, int, erro
 		// Reset --json so flag state doesn't leak between tests.
 		sourceInspectCmd.Flags().Set("json", "false")
 	})
-	newInspectFetcher = func() sourceInspectFetcher {
-		return &fakeInspectFetcher{tarball: tarball, status: 200}
+	newInspectFetcher = func() (sourceInspectFetcher, error) {
+		return &fakeInspectFetcher{tarball: tarball, status: 200}, nil
 	}
 	exitCode := 0
 	inspectExit = func(c int) { exitCode = c }

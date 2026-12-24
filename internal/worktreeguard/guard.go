@@ -5,7 +5,9 @@
 // a new clone of one of the instance's repos (`git clone` of its directory
 // or remote, `gh repo clone` of its remote). The refusal tells the agent the
 // form that works instead, and to report the refusal to whoever dispatched it
-// rather than look for another route.
+// rather than look for another route. The refusals for a hand-run worktree and
+// for a clone also name the one copy that is allowed, a git archive export for
+// tests or a build.
 //
 // The guard steers agents; it is not a security boundary. It reads simple
 // commands only (see splitSimpleCommands), and the WorktreeCreate hook stays
@@ -81,14 +83,14 @@ func Decide(p Payload, s Scope, resolve PathResolver) Decision {
 			return Decision{Allow: true}
 		}
 		if commandAddsWorktree(in.Command) {
-			return Decision{Reason: refusal(s, "a worktree built with git worktree add isn't one niwa manages")}
+			return Decision{Reason: refusal(s, "a worktree built with git worktree add isn't one niwa manages", copyLine)}
 		}
 		if r, ok := commandClonesGuarded(in.Command, p.Cwd, s, resolve); ok {
 			what := "one of this instance's repos"
 			if r.Name != "" {
 				what = "the " + r.Name + " repo"
 			}
-			return Decision{Reason: refusal(s, "a new clone of "+what+" is a checkout niwa doesn't track")}
+			return Decision{Reason: refusal(s, "a new clone of "+what+" is a checkout niwa doesn't track", copyLine)}
 		}
 	case toolEnterWorktree:
 		var in struct {
@@ -98,7 +100,7 @@ func Decide(p Payload, s Scope, resolve PathResolver) Decision {
 			return Decision{Allow: true}
 		}
 		if !underWorktrees(p.Cwd, in.Path, s.WorktreesDir, resolve) {
-			return Decision{Reason: refusal(s, "EnterWorktree with a path can't enter a worktree from here")}
+			return Decision{Reason: refusal(s, "EnterWorktree with a path can't enter a worktree from here", "")}
 		}
 	}
 	return Decision{Allow: true}
@@ -127,16 +129,24 @@ func underWorktrees(cwd, path, worktreesDir string, resolve PathResolver) bool {
 // maxListedInstances caps how many instance names a refusal lists.
 const maxListedInstances = 20
 
-// reportLine closes every refusal: the guard's purpose is a single tracked
-// checkout per repo, so a refused agent stops and reports rather than trying
-// another command that gets the same checkout.
-const reportLine = " If that form doesn't fit what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout."
+// copyLine names the copy that is allowed: a commit's files exported with git
+// archive, to read and run. It has no .git, so it isn't a second checkout. The
+// rule it states is in docs/guides/worktree.md, "A copy for tests or a build".
+const copyLine = " If you only need a commit's files to run tests or a build, export them with git archive into a new folder in your own temporary folder; never edit, commit or push from that copy."
 
 // refusal builds the reason text: what went wrong, the form that works, the
-// repos (or instances) available, and the instruction to report the refusal.
-// The example repo is the first in s.Repos, which callers sort, so the text
-// is stable across calls.
-func refusal(s Scope, why string) string {
+// repos (or instances) available, the copy sentence when the caller passes
+// one, and the instruction to report the refusal. That instruction closes
+// every refusal: the guard's purpose is a single tracked checkout per repo, so
+// a refused agent stops and reports rather than trying another command that
+// gets the same checkout. The example repo is the first in s.Repos, which
+// callers sort, so the text is stable across calls.
+func refusal(s Scope, why, copyForm string) string {
+	misfit := "that form doesn't fit"
+	if copyForm != "" {
+		misfit = "neither form fits"
+	}
+	closing := copyForm + " If " + misfit + " what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout."
 	if s.InstanceRoot == "" {
 		where := "this workspace has no instances"
 		if len(s.Instances) > 0 {
@@ -147,12 +157,12 @@ func refusal(s Scope, why string) string {
 			}
 			where = "cd into one of: " + strings.Join(names, ", ") + more
 		}
-		return fmt.Sprintf("niwa: %s. This session is at a workspace root; %s, then use EnterWorktree with name <repo>/<slug>.%s", why, where, reportLine)
+		return fmt.Sprintf("niwa: %s. This session is at a workspace root; %s, then use EnterWorktree with name <repo>/<slug>.%s", why, where, closing)
 	}
 	example := "<repo>"
 	if len(s.Repos) > 0 {
 		example = s.Repos[0]
 	}
 	return fmt.Sprintf("niwa: %s. Instead, use EnterWorktree with name %s/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: %s.%s",
-		why, example, strings.Join(s.Repos, ", "), reportLine)
+		why, example, strings.Join(s.Repos, ", "), closing)
 }

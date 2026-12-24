@@ -8,11 +8,14 @@ import (
 )
 
 // StepCap is how long one teardown step may run before it is abandoned and
-// reported, and teardown goes on to the next.
+// reported, and teardown goes on to the next. A step keeps the value StepCap
+// had when it was registered, so a test that lowers it for one step leaves
+// the steps registered before that alone.
 var StepCap = 60 * time.Second
 
 type step struct {
 	name string
+	cap  time.Duration
 	fn   func() error
 }
 
@@ -29,7 +32,7 @@ type Teardown struct {
 func (td *Teardown) Add(name string, fn func() error) {
 	td.mu.Lock()
 	defer td.mu.Unlock()
-	td.steps = append(td.steps, step{name: name, fn: fn})
+	td.steps = append(td.steps, step{name: name, cap: StepCap, fn: fn})
 }
 
 // AddFirst registers a step that runs before every step Add registered,
@@ -38,11 +41,11 @@ func (td *Teardown) Add(name string, fn func() error) {
 func (td *Teardown) AddFirst(name string, fn func() error) {
 	td.mu.Lock()
 	defer td.mu.Unlock()
-	td.first = append(td.first, step{name: name, fn: fn})
+	td.first = append(td.first, step{name: name, cap: StepCap, fn: fn})
 }
 
 // Run runs the AddFirst steps in order, then every Add step, last registered
-// first, each capped at StepCap, and returns one message per step that failed
+// first, each under its own cap, and returns one message per step that failed
 // or was abandoned. Only the first call runs the steps: a later call returns
 // nil once that first call has finished, so the signal hook and t.Cleanup can
 // both call it and neither moves on while the other is still tearing down.
@@ -81,8 +84,8 @@ func (td *Teardown) Run() []string {
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("teardown step %q: %v", s.name, err))
 			}
-		case <-time.After(StepCap):
-			problems = append(problems, fmt.Sprintf("teardown step %q didn't finish within %s; abandoned it and went on", s.name, StepCap))
+		case <-time.After(s.cap):
+			problems = append(problems, fmt.Sprintf("teardown step %q didn't finish within %s; abandoned it and went on", s.name, s.cap))
 		}
 	}
 	return problems
