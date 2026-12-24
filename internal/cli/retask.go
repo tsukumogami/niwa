@@ -80,8 +80,16 @@ wake whose saved options differ afterwards is stopped and refused. The check,
 before the stop and after the wake, compares the permission mode, the
 settings document and the plugin directories, and refuses a flag niwa never
 launches a worker with. It doesn't compare --model or --name: a session
-whose model was switched or which was renamed after launch is woken on its
-current model and under its current name.
+whose saved model or name changed after launch is woken with the saved ones.
+
+The wake runs on the saved --model, and Claude Code doesn't always save a
+switch made while the session ran, so a worker can come back on another model
+than the one it last ran on. Retask never refuses for that and can't change
+it: it names both models, on a "model:" line or in the --json document's
+models object. No such report means niwa can tell no difference, not that the
+two are the same: a short name such as opus counts as any version in its
+family, a suffix such as [1m] is ignored, and nothing is said when the worker
+has no saved --model or the end of its transcript names none.
 
 A worker waiting on a person isn't refused. One blocked on a permission
 prompt, with an AskUserQuestion or ExitPlanMode call still open, or whose job
@@ -217,6 +225,8 @@ func (e *commandLineError) RefusalReason() string { return clidoc.ReasonUsage }
 // lists the calls the stop declined, by tool and label and never by input, and
 // NamesLost says the transcript couldn't be read, so calls it doesn't list may
 // have been declined too. Both are left out when there is nothing to report.
+// Models names the model the worker was woken on and the one its session last
+// ran on, and is left out when niwa can tell no difference between them.
 type retaskDoc struct {
 	Schema       string            `json:"schema"`
 	Session      clidoc.Session    `json:"session"`
@@ -224,6 +234,7 @@ type retaskDoc struct {
 	OpenAsk      bool              `json:"open_ask"`
 	Declined     []declinedSummary `json:"declined,omitempty"`
 	NamesLost    bool              `json:"names_lost,omitempty"`
+	Models       *modelDifference  `json:"models,omitempty"`
 }
 
 // retaskSessionIdentity is the session object of a niwa.retask/v1 document:
@@ -749,6 +760,9 @@ type retaskResult struct {
 	// transcript couldn't be read, so calls it holds may be declined unnamed.
 	Declined  []declinedSummary
 	NamesLost bool
+	// Models is the model the worker was woken on and the one its session
+	// last ran on, nil when niwa can tell no difference (model_difference.go).
+	Models *modelDifference
 	// StoppedAt is when the stop this run made settled, and TurnID the uuid
 	// of the transcript's last turn as it read then. Both are set only once a
 	// stop settled and the hold re-check after it passed; a worker woken
@@ -818,10 +832,12 @@ func runRetask(cmd *cobra.Command, args []string) error {
 			OpenAsk:      res.OpenAsk,
 			Declined:     res.Declined,
 			NamesLost:    res.NamesLost,
+			Models:       res.Models,
 		})
 	}
 	fmt.Fprintf(out, "Retasked session %s\n", v.SessionID)
 	fmt.Fprintf(out, "  instance: %s\n", v.InstancePath)
+	printModelDifference(out, res.Models)
 	if res.OpenAsk {
 		fmt.Fprintf(out, "  open ask: the worker had asked a question in its last turn; the follow-up went to it as the answer\n")
 	}
@@ -1366,6 +1382,10 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	}
 	if retaskSendsResumeLine(c.Kind) {
 		task = withResumeLine(r.res.Stopped, task)
+	}
+	// Read here, after the stop and before the woken session adds its turns.
+	if saved, _, ok := savedModel(snap.Options); ok {
+		r.res.Models = readModelDifference(saved, r.transcript, v.Spec.KnownModels)
 	}
 	r.wakeOut = newWakeTail()
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)
@@ -2355,9 +2375,9 @@ func versionBefore(a, b [3]int) bool {
 // most once. Two of them, --permission-mode and --settings, are compared
 // with the launch record: each must be present exactly when the record has a
 // value, and equal to it. --model and --name aren't compared. A person can switch a
-// session's model or rename it after launch, and a wake honours the
-// session's current setup: it re-applies the saved name and carries the
-// saved model (see checkSavedModel), whatever the record says.
+// session's model or rename it after launch, and a wake re-applies the saved
+// name and carries the saved model (see checkSavedModel), whatever the record
+// says. A switch Claude Code didn't save is only reported (model_difference.go).
 //
 // retaskAllowedSavedOptions are the other flags a dispatch, or a resume of
 // one, can leave in a worker's saved options, with whether each takes a

@@ -2650,8 +2650,12 @@ It writes the session mapping, with the original dispatch id, before it
 launches anything, then runs `claude --bg --resume <session id>` from the
 instance with the recorded `--permission-mode`, `--name=`, `--model=` and
 `--settings`, the recorded environment, and `--` before the prompt when one is
-given. It prints the session id and the permission mode it launched with. If
-Claude Code reports the conversation under a new id, the mapping and the
+given. It prints the session id and the permission mode it launched with. The
+recorded model isn't always the one the session last ran on, since a switch
+made while it ran isn't in the record; when niwa can tell the two differ, or
+can't tell whether they do, resume prints both on a `model:` line and changes
+nothing else (see [the models
+object](program-results.md#the-models-object)). If Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
 the new id and nothing is left under the old one. The state file moves first,
@@ -2953,11 +2957,11 @@ still refused. Under the instance's lock, it:
 The check compares the saved `--permission-mode`, `--settings` and
 `--plugin-dir` values with the launch record, and refuses any flag niwa never
 launches a worker with. It doesn't compare `--model` or `--name`. A person can
-switch a session's model or rename it after launch, and retask honours the
-session's current setup rather than its original one: the wake re-applies the
-saved name and carries the saved model, whatever the launch record says. The
-launch record keeps the values the session was dispatched with, so the
-recorded session name still addresses the worker after a rename.
+switch a session's model or rename it after launch, and neither is a reason to
+refuse: the wake re-applies the saved name and carries the saved model,
+whatever the launch record says. The launch record keeps the values the
+session was dispatched with, so the recorded session name still addresses the
+worker after a rename.
 
 The check runs again after the wake because a wake re-applies whatever Claude
 Code saved, and a session must not come back on a permission mode, settings
@@ -2967,8 +2971,14 @@ worker's own session) and refuses with `woke-with-drift`, naming the flag but
 never its value.
 
 A wake that continues the session keeps its saved `--model` whatever
-`ANTHROPIC_MODEL` says. A copy keeps only the flags on its command line, and
-takes its model from `ANTHROPIC_MODEL`, else the machine's default (observed
+`ANTHROPIC_MODEL` says. Claude Code doesn't always save a switch made while the
+session ran, so that can be an earlier model than the one it last ran on.
+Retask can't change it and doesn't refuse: it reads the last model from the
+transcript after the stop, and prints both on a `model:` line when niwa can
+tell they differ or can't tell whether they do (see [the models
+object](program-results.md#the-models-object), which also says what isn't
+compared). A copy keeps only the flags on its command line, and takes its
+model from `ANTHROPIC_MODEL`, else the machine's default (observed
 on Claude Code 2.1.336). So retask sets the variable from the saved
 `--model`. A session saved with no `--model` runs on the machine's default in
 place, so its wake drops any `ANTHROPIC_MODEL` from your environment and a
@@ -3327,8 +3337,8 @@ its own, starts a copy under a new session id. That copy keeps only the flags
 on its resume command line, so the dispatched name, settings and permission
 mode are gone, and with no `--model` it runs on the machine's default model.
 A hand resume also skips every check above. Retask waits for the stop to
-settle, wakes with no flags, removes a copy if one starts anyway, and checks
-the model afterwards.
+settle, wakes with no flags, removes a copy if one starts anyway, and says so
+when the worker comes back on another model than it last ran on.
 
 Every refusal names one state word, right after the target:
 `niwa: error: cannot retask "<target>": <state>: ...`. The words are stable,

@@ -71,6 +71,14 @@ never more permissive than the one current policy gives a new dispatch: when
 the current one is stricter, resume launches with it and says so. An optional
 prompt is passed to the resumed session.
 
+The recorded model isn't always the one the session last ran on: a switch made
+while it ran isn't in the record. Resume never refuses for that and doesn't
+change it: it names both models, on a "model:" line or in the --json
+document's models object. No such report means niwa can tell no difference,
+not that the two are the same: a short name such as opus counts as any version
+in its family, a suffix such as [1m] is ignored, and nothing is said when the
+record has no model or the end of the transcript names none.
+
 A hold the session set with niwa wait set is kept and printed: another session
 can run resume, and starting a session again says nothing about whether its
 question was answered. The session lifts its own hold with niwa wait clear, and
@@ -96,13 +104,16 @@ error and the exit code are the same with or without it.`,
 // resumeDoc is the niwa.resume/v1 document. Session is the worker as it
 // stands after the resume; ResumedFrom is the recorded session id when Claude
 // Code reported the resumed conversation under a new one. Restored is true
-// only when resume restored a destroyed instance.
+// only when resume restored a destroyed instance. Models names the model the
+// worker was started on and the one its session last ran on, and is left out
+// when niwa can tell no difference between them.
 type resumeDoc struct {
-	Schema         string         `json:"schema"`
-	Session        clidoc.Session `json:"session"`
-	ResumedFrom    string         `json:"resumed_from,omitempty"`
-	Restored       bool           `json:"restored"`
-	PermissionMode string         `json:"permission_mode,omitempty"`
+	Schema         string           `json:"schema"`
+	Session        clidoc.Session   `json:"session"`
+	ResumedFrom    string           `json:"resumed_from,omitempty"`
+	Restored       bool             `json:"restored"`
+	PermissionMode string           `json:"permission_mode,omitempty"`
+	Models         *modelDifference `json:"models,omitempty"`
 }
 
 // resumeLaunchFunc starts the resumed worker: bin with args, from dir, with
@@ -816,6 +827,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		rec.PermissionMode = mode
 	}
+	// Read before the launch, since the resumed session writes to the same
+	// transcript.
+	models := readModelDifference(rec.Model, transcript.Path, spec.KnownModels)
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, launchDir, env); err != nil {
 		unrecordMode()
 		unmap()
@@ -985,6 +999,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			}),
 			Restored:       restored,
 			PermissionMode: mode,
+			Models:         models,
 		}
 		doc.Session.HeldForPerson = hold
 		if sessionID != recordedID {
@@ -998,6 +1013,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(out, "  session name: %s\n", rec.SessionName)
 	}
 	fmt.Fprintf(out, "  permission mode: %s\n", displayMode(mode))
+	printModelDifference(out, models)
 	if hold != nil {
 		fmt.Fprintf(out, "  held for a person: %s. Resume kept the hold. %s\n",
 			holdPhrase(root, holdID, hold, time.Now()), holdLiftText(holdID))

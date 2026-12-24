@@ -244,6 +244,7 @@ it. `held_for_person` is the one member that is an object.
 | `open_ask` | `true` when the worker's job state still held a question it had asked in its last turn (Claude Code's `needsAsk`), so the follow-up went to it as the answer; the question's text is never included |
 | `declined` | Left out when nothing was declined. Otherwise a list of `{"tool", "label"}` entries, one per call the stop left open and the worker's task names: `label` is `waiting` for a call that was waiting on a person's approval and didn't run, and `cut` for a call that was running and may have partly run. `tool` is the tool's name, or `(unnamed tool)` for a name outside letters, digits and `_.:-`. The call's input is never included |
 | `names_lost` | Left out unless `true`: niwa couldn't read the session's transcript after the stop, so calls it declined may not be named in `declined` or in the worker's task |
+| `models` | Left out when niwa can tell no difference between the model the worker was woken on and the one its session last ran on. Otherwise both, as the [models object](#the-models-object) gives them |
 
 A retask never approves, denies or answers a call a session left open, so a
 session waiting on a permission prompt, an open question or a plan to approve
@@ -302,6 +303,35 @@ records the declared plugins) is checked again before anything is stopped or
 woken: when a PATH or plugin directory its launch record names no longer passes dispatch's checks, the refusal line carries
 `environment-unusable` and so does the document.
 
+### The models object
+
+A retask wakes a worker on the `--model` Claude Code saved with its job, and a
+resume starts one on the model its launch record holds. A session switched to
+another model while it ran can come back on the earlier one, so a delivered
+`niwa.retask/v1` (a review follow-up's included) or `niwa.resume/v1` names both:
+
+```json
+"models": {"started_on": "sonnet", "last_ran_on": "claude-opus-5-5", "comparison": "different"}
+```
+
+| Field | Value |
+|---|---|
+| `started_on` | The model the worker was started on, as it was saved or recorded |
+| `last_ran_on` | The model of the last reply in the session's transcript before the start, leaving out subagents' replies |
+| `comparison` | `different` when they are two models; `unknown` when niwa can't tell whether the two names are one model, as with an alias such as `opusplan`, a provider's own id or two snapshot dates of one version |
+
+The object only reports: it never comes with a refusal and never changes the
+exit code, and niwa doesn't change the model. No `models` means niwa can tell
+no difference, not that the models are the same:
+
+- A short name such as `opus` counts as the same model as any version in its
+  family. A full id is compared by family and version, and a snapshot date on
+  only one of the two is ignored.
+- Case and a suffix such as `[1m]` are ignored.
+- Nothing is reported when the worker was started with no `--model`, or when
+  the last 4 MiB of the transcript name no model, can't be read, or name
+  something that doesn't have a model name's shape.
+
 ### niwa.resume/v1
 
 | Field | Value |
@@ -311,6 +341,7 @@ woken: when a PATH or plugin directory its launch record names no longer passes 
 | `resumed_from` | The session id the resume continued, present when it differs from `session.session_id` |
 | `restored` | `true` when niwa restored the instance before resuming |
 | `permission_mode` | The permission mode the resumed session runs under, left out when resume passes none and the agent's default applies |
+| `models` | Left out when niwa can tell no difference between the model the worker was started on and the one its session last ran on. Otherwise both, as the [models object](#the-models-object) gives them |
 
 `restored` is `false` when the instance was already there. Under `--json` the
 lines resume prints about a restored instance go to standard error instead of

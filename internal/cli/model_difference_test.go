@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -219,5 +223,148 @@ func TestReviewFollowupNamesBothModels(t *testing.T) {
 				checkModelsLine(t, stdout, want)
 			}
 		})
+	}
+}
+
+// TestCompareModels pins the comparison rule, both ways round.
+func TestCompareModels(t *testing.T) {
+	families := claudeLaunchSpec().KnownModels
+	for _, c := range []struct{ a, b, want string }{
+		{"opus", "opus", ""},
+		{"opus", "Opus", ""},
+		{"opus", "sonnet", modelsDifferent},
+		{"opus", "claude-opus-5-5", ""},
+		{"opus[1m]", "claude-opus-5-5", ""},
+		{"opus", "claude-opus-4-20250514", ""},
+		{"opus", "claude-sonnet-5-5", modelsDifferent},
+		{"claude-opus-5-5[1m]", "claude-opus-5-5", ""},
+		{"claude-opus-5-5", "claude-opus-5-6", modelsDifferent},
+		{"claude-opus-5", "claude-opus-5-5", modelsDifferent},
+		{"claude-opus-4-0", "claude-opus-4-20250514", ""},
+		{"claude-haiku-4-5", "claude-haiku-4-5-20251001", ""},
+		{"claude-haiku-4-5-20251001", "claude-haiku-4-5-20260101", modelsUnknown},
+		{"claude-haiku-4-5-20251001", "claude-haiku-5-5-20260101", modelsDifferent},
+		{"claude-opus-5-5", "claude-sonnet-5-5", modelsDifferent},
+		{"opusplan", "claude-opus-5-5", modelsUnknown},
+		{"claude-newfamily-1", "claude-opus-5-5", modelsUnknown},
+		{"us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5", modelsUnknown},
+		{"us.anthropic.claude-opus-5-5-v1:0", "us.anthropic.claude-opus-5-5-v1:0", ""},
+	} {
+		if got := compareModels(c.a, c.b, families); got != c.want {
+			t.Errorf("compareModels(%q, %q) = %q, want %q", c.a, c.b, got, c.want)
+		}
+		if got := compareModels(c.b, c.a, families); got != c.want {
+			t.Errorf("compareModels(%q, %q) = %q, want %q", c.b, c.a, got, c.want)
+		}
+	}
+}
+
+// TestReadModelDifferenceUnreadable: a transcript that isn't there, isn't a
+// regular file or names something without a model's shape says nothing.
+func TestReadModelDifferenceUnreadable(t *testing.T) {
+	families := claudeLaunchSpec().KnownModels
+	dir := canonicalTempDir(t)
+	file := filepath.Join(dir, "t.jsonl")
+	writeTestFile(t, file, tAssistantEnd("claude-opus-5-5")+"\n")
+	link := filepath.Join(dir, "link.jsonl")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	long := filepath.Join(dir, "long.jsonl")
+	writeTestFile(t, long, tAssistantEnd("claude-"+strings.Repeat("x", maxResumeTokenLen))+"\n")
+	if d := readModelDifference("sonnet", file, families); d == nil {
+		t.Fatal("a readable transcript gives no difference")
+	}
+	for _, p := range []string{"", filepath.Join(dir, "missing.jsonl"), dir, link, long} {
+		if d := readModelDifference("sonnet", p, families); d != nil {
+			t.Errorf("transcript %q gives %+v, want nothing", p, *d)
+		}
+	}
+	if d := readModelDifference("bad model", file, families); d != nil {
+		t.Errorf("a started model without a model's shape gives %+v, want nothing", *d)
+	}
+}
+
+// appendTranscriptLine adds one line to the transcript at path.
+func appendTranscriptLine(t *testing.T, path, line string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRetaskReadsTheLastModelBetweenStopAndWake: a reply the worker wrote
+// before its stop settled counts, and one the woken session writes doesn't.
+func TestRetaskReadsTheLastModelBetweenStopAndWake(t *testing.T) {
+	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+		s.Record.Model = "sonnet"
+		s.Session.Respawn = recordRespawn(s.Record)
+	})
+	rf.writeTranscriptLines(t, tUserPrompt("first task"), tAssistantEnd("claude-sonnet-5-5"))
+	path := sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID)
+	prevStop, prevWake := stopSessionFunc, retaskWakeFunc
+	t.Cleanup(func() { stopSessionFunc, retaskWakeFunc = prevStop, prevWake })
+	stopSessionFunc = func(ctx context.Context, id string) error {
+		appendTranscriptLine(t, path, tAssistantEnd("claude-opus-5-5"))
+		return prevStop(ctx, id)
+	}
+	retaskWakeFunc = func(ctx context.Context, bin string, argv []string, dir string, env []string, stderr io.Writer) error {
+		appendTranscriptLine(t, path, tAssistantEnd("claude-sonnet-5-5"))
+		return prevWake(ctx, bin, argv, dir, env, stderr)
+	}
+	stdout, stderr, code, err := runRetaskCommandLine(t, []string{"--" + retaskJSONFlag, resumeTestInstance, retaskTestPrompt})
+	if err != nil || code != 0 {
+		t.Fatalf("retask exited %d (%v)\n%s", code, err, stderr)
+	}
+	checkModelsJSON(t, stdout, &modelsMember{"sonnet", "claude-opus-5-5", modelsDifferent})
+}
+
+// TestResumeReadsTheLastModelBeforeTheLaunch: what the resumed session writes
+// doesn't count.
+func TestResumeReadsTheLastModelBeforeTheLaunch(t *testing.T) {
+	c := resumeGoldenCaseNamed(t, "present-instance")
+	c.mod = func(r *workspace.LaunchRecord) { r.Model = "sonnet" }
+	c.before = func(t *testing.T, f *resumeFixture) {
+		writeResumeTranscriptLines(t, f, []string{tAssistantEnd("claude-opus-5-5")})
+		path := sessionattach.TranscriptPath(f.home, f.instancePath(), resumeTestSessionID)
+		// runResumeCase has registered the restore of the real launch.
+		prev := resumeLaunchFunc
+		resumeLaunchFunc = func(ctx context.Context, bin string, argv []string, dir string, env []string) error {
+			appendTranscriptLine(t, path, tAssistantEnd("claude-sonnet-5-5"))
+			return prev(ctx, bin, argv, dir, env)
+		}
+	}
+	_, stdout, stderr, code, err := runResumeCase(t, c, "--json")
+	if err != nil || code != 0 {
+		t.Fatalf("resume exited %d (%v)\n%s", code, err, stderr)
+	}
+	checkModelsJSON(t, stdout, &modelsMember{"sonnet", "claude-opus-5-5", modelsDifferent})
+}
+
+// TestModelHelp: both commands say which model the worker runs on, that a
+// difference is reported and never refused, and what isn't compared.
+func TestModelHelp(t *testing.T) {
+	for name, help := range map[string]string{verbRetask: retaskCmd.Long, verbResume: resumeCmd.Long} {
+		text := strings.Join(strings.Fields(help), " ")
+		for _, want := range []string{
+			"never refuses for that",
+			"names both models",
+			"models object",
+			"niwa can tell no difference, not that the two are the same",
+			"a short name such as opus counts as any version in its family",
+			"a suffix such as [1m] is ignored",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("the %s help doesn't say %q", name, want)
+			}
+		}
+		if strings.Contains(text, "is woken on its current model") {
+			t.Errorf("the %s help still says a switched session keeps its current model", name)
+		}
 	}
 }
