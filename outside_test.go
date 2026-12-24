@@ -415,6 +415,33 @@ func TestAnotherModuleInTheListingIsNamed(t *testing.T) {
 	}
 }
 
+// unnamedFields is what go vet says of c, for structs of other packages built
+// without field names, and empty when it says nothing.
+func unnamedFields(t *testing.T, c *modserve.Consumer) string {
+	t.Helper()
+	if _, err := c.Go(t.Context(), nil, "vet", "-composites", "./..."); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// The outside program names the fields of each struct it builds, in the
+// folders below it too: a release may add a field to any exported struct.
+func TestTheOutsideProgramNamesItsFields(t *testing.T) {
+	c := prepared(t)
+	if found := unnamedFields(t, c); found != "" {
+		t.Error(found)
+	}
+	planted := *c
+	planted.Dir = t.TempDir()
+	must(t, os.CopyFS(planted.Dir, os.DirFS(c.Dir)))
+	must(t, os.Mkdir(filepath.Join(planted.Dir, "below"), 0o755))
+	replace(t, filepath.Join(planted.Dir, "below", "below.go"), "package below\n\nimport \""+module+"\"\n\nvar _ = []niwa.SessionsOptions{{\"\"}}\n")
+	if found := unnamedFields(t, &planted); !strings.Contains(found, "below.go:5:") || !strings.Contains(found, "unkeyed fields") {
+		t.Errorf("with a struct built without field names in a folder below the program, go vet says %q", found)
+	}
+}
+
 // copyCheckout copies the files git tracks here to a repository of its own.
 func copyCheckout(t *testing.T) string {
 	t.Helper()
