@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -26,7 +27,7 @@ var ownerEcho = fmt.Sprintf(`"question":"question-owner","session_id":"%s"`, ans
 // through a fresh pass gate.
 func ownerAsk(f *answerFixture, gone time.Time) observe.OwnerAnswer {
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
-	return newAnswerGate(f.home, answerPassBudget).owner(m, orphanParentS, gone)
+	return newAnswerGate(f.home, answerPassBudget).Owner(m, orphanParentS, gone)
 }
 
 func TestQuestionOwnerAnswers(t *testing.T) {
@@ -134,11 +135,11 @@ func TestQuestionOwnerUnconfigured(t *testing.T) {
 	// configures none, start nothing for question-owner.
 	for _, answers := range []string{"", answersTable("leave_standing", ".niwa/answers/leave.sh")} {
 		f := newAnswerFixture(t, answers)
-		before := configuredCommandStarts.Load()
+		before := removalpass.ConfiguredCommandStarts.Load()
 		if got := ownerAsk(f, time.Now()); got.Fail != observe.WhyQuestionOwnerUnconfigured || got.Command != "" {
 			t.Fatalf("answer = %+v", got)
 		}
-		if n := configuredCommandStarts.Load() - before; n != 0 {
+		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Fatalf("%d commands started", n)
 		}
 	}

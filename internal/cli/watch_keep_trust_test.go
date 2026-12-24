@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // A review instance the removal rule keeps, where the watch would have
@@ -68,7 +69,7 @@ func TestWatchKeptReviewInstance_WithdrawsItsTrust(t *testing.T) {
 		assertTrusted(t, claudeJSON, key)
 
 		var out bytes.Buffer
-		if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+		if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 			t.Errorf("the discard reports the review discarded although the rule kept its instance:\n%s", out.String())
 		}
 		assertInstanceListed(t, root, rec.InstancePath)

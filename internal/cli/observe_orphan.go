@@ -7,6 +7,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -93,7 +94,7 @@ func (o orphanFacts) parentEntry(m observe.Marker) (parent lineage.Entry, id str
 	if !readable {
 		return lineage.Entry{}, "", false
 	}
-	if !found || !observedAgentMapping(p.Agent) || (p.SessionID != "" && p.SessionID != link.ID) {
+	if !found || !removalpass.ObservedAgentMapping(p.Agent) || (p.SessionID != "" && p.SessionID != link.ID) {
 		return lineage.Entry{}, "", true
 	}
 	return p, link.ID, true
@@ -146,7 +147,7 @@ func (o orphanFacts) ancestors(m observe.Marker, parent string) observe.Ancestor
 				return observe.AncestorFacts{Unknown: observe.AncestorWalk}
 			}
 			if found {
-				if !observedAgentMapping(e.Agent) {
+				if !removalpass.ObservedAgentMapping(e.Agent) {
 					return observe.AncestorFacts{Unknown: link.ID}
 				}
 				next = &e

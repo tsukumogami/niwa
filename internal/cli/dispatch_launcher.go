@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // launchRequest is everything one launch needs: which agent, which process
@@ -48,10 +49,10 @@ type launchRequest struct {
 	// Env is the worker's environment. A nil Env means the worker inherits the
 	// full parent environment (os.Environ()); a non-nil Env is used verbatim.
 	// Every launch niwa makes, dispatch and watch alike, sets it through
-	// applyLaunchEnv: the parent environment with the declared unset names
+	// launchplan.ApplyEnv: the parent environment with the declared unset names
 	// removed, and the lineage value and the reap key set. The nil case is
 	// left for a test or a future caller; a new launch path should go
-	// through applyLaunchEnv too, or its worker inherits the shell's
+	// through launchplan.ApplyEnv too, or its worker inherits the shell's
 	// NIWA_REAP_KEY and the names the workspace asked to keep out.
 	Env []string
 
@@ -162,7 +163,7 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Dir = instanceDir
 		cmd.Env = worker
-		errOut := &tailBuffer{max: maxLaunchStderrTailBytes}
+		errOut := &removalpass.TailBuffer{Max: maxLaunchStderrTailBytes}
 		cmd.Stderr = errOut
 		cmd.WaitDelay = launchStderrWaitDelay
 		if err := cmd.Run(); err != nil {
@@ -396,16 +397,16 @@ const (
 )
 
 // launchFailureReason is what a launch refusal quotes of a refused hand-off's
-// error stream: its last non-blank line, through scrubGateText, so escape
+// error stream: its last non-blank line, through removalpass.ScrubGateText, so escape
 // sequences, control and bidi characters and credential-shaped text don't
 // reach the terminal or the refusal document, and it stays one bounded line.
 // An empty stream gives "".
 func launchFailureReason(stderr string) string {
-	line := lastLine(stderr)
+	line := removalpass.LastLine(stderr)
 	if line == "" {
 		return ""
 	}
-	return scrubGateText(line, maxLaunchFailureReasonBytes)
+	return removalpass.ScrubGateText(line, maxLaunchFailureReasonBytes)
 }
 
 // maxWorkerLogTailLines bounds how much of a failed worker's own output is
@@ -492,25 +493,6 @@ func buildLaunchArgs(spec agentplan.LaunchSpec, mode agentplan.LaunchMode, workd
 	}
 	args = append(args, prompt)
 	return args
-}
-
-// pluginDirArgs returns the agent's plugin directory flag and one directory
-// as two discrete elements, once per directory, in order. A launch adds them
-// after the settings document. No directories give nil. ok is false when there
-// are directories and the agent declares no flag for them: dropping one would
-// launch a worker without a plugin it was asked to load.
-func pluginDirArgs(spec agentplan.LaunchSpec, dirs []string) (args []string, ok bool) {
-	if len(dirs) == 0 {
-		return nil, true
-	}
-	if spec.Flags.PluginDir == "" {
-		return nil, false
-	}
-	args = make([]string, 0, 2*len(dirs))
-	for _, dir := range dirs {
-		args = append(args, spec.Flags.PluginDir, dir)
-	}
-	return args, true
 }
 
 // formatWorkdirGrant renders the arguments that grant this invocation the

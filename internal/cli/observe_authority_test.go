@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -114,12 +115,12 @@ func TestObserverUnstickRecordsWhoActed(t *testing.T) {
 	withFacts(t, autoFacts)
 	withAuthority(t, rf, authority.Autonomous)
 	var holders []string
-	prevLock := tryInstanceLockFunc
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	prevLock := instancelock.TryFunc
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		holders = append(holders, holder)
 		return prevLock(instancePath, holder)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prevLock })
+	t.Cleanup(func() { instancelock.TryFunc = prevLock })
 	actor := observe.Actor{Host: "host-1", PID: 4242, Started: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC), ArmedBy: observe.ArmedBy{User: "arming-user", Principal: "arming-principal"}}
 	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Actor: actor})
 	if res.State != observe.OutcomeDelivered {

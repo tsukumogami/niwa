@@ -27,10 +27,15 @@ import (
 // instance on "files outside every repository".
 const stateTempPrefix = "instance.json.tmp-"
 
+// launchSettingsTempPrefix does the same for the settings file of a launch
+// composed for a program (launchreg.WriteLaunchSettings).
+const launchSettingsTempPrefix = "launch-settings.json."
+
 // niwaGeneratedName reports whether name, an entry directly under an
 // instance's .niwa directory, is one niwa itself writes.
 func niwaGeneratedName(name string) bool {
-	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix)
+	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix) ||
+		strings.HasPrefix(name, launchSettingsTempPrefix) && strings.HasSuffix(name, ".tmp")
 }
 
 // niwaGenerated are the entries niwa itself writes directly under an
@@ -50,6 +55,7 @@ var niwaGenerated = map[string]bool{
 	DiscardName:            true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
+	"launch-settings.json": true,
 	"authority.json":       true,
 	"capture-pending.json": true,
 	"dispatch-pending":     true,

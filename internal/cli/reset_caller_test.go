@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 )
 
 // resetCallerFixture is destroyCallerFixture for reset, with a short lock
@@ -29,15 +30,15 @@ func resetCallerFixture(t *testing.T) string {
 // resetCallerFixtureHere is resetCallerFixture with HOME as the test set it.
 func resetCallerFixtureHere(t *testing.T) string {
 	t.Helper()
-	realLock := tryInstanceLockFunc
+	realLock := instancelock.TryFunc
 	root, _ := destroyCallerFixture(t)
 	// destroyCallerFixture stands in for the lock; reset's tests need the
 	// real one, so the probe's hold is one reset can see.
-	tryInstanceLockFunc = realLock
+	instancelock.TryFunc = realLock
 	prev, prevForce := resetPlace, resetForce
 	t.Cleanup(func() { resetPlace, resetForce = prev, prevForce })
 	for _, inst := range []string{destroyOwnInst, destroySibInst, destroyReapInst, destroyBareInst} {
-		release, err := takeInstanceLock(filepath.Join(root, inst), "probe")
+		release, err := instancelock.Take(filepath.Join(root, inst), "probe")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,7 +159,7 @@ func TestResetRefusesAWorkerItsParentsInstance(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		root := resetCallerFixture(t)
 		parent := "mgr-" + lineageManagerA[:8]
-		release, err := takeInstanceLock(filepath.Join(root, parent), "probe")
+		release, err := instancelock.Take(filepath.Join(root, parent), "probe")
 		if err != nil {
 			t.Fatal(err)
 		}

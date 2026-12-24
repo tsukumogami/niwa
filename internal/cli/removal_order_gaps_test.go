@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -17,13 +18,13 @@ import (
 func TestRemovalOrder_AWorktreeLockedAfterTheReReadIsKeptInPlace(t *testing.T) {
 	root, clone, wt := destroyWorktreeInstance(t)
 	inst := filepath.Join(root, "alpha")
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		// The seam: after the re-read, before the walk's own lock check.
 		passGit(t, clone, "worktree", "lock", workTree)
 		return prev.RemoveWorktree(instance, workTree, adminDir)
 	})
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	err := destroyAlpha(t, root)
 	if err == nil {
@@ -45,8 +46,8 @@ func TestRemovalRetry_ABegunWorktreeIsFinishedByTheNextDestroy(t *testing.T) {
 	inst := filepath.Join(root, "alpha")
 	admin := filepath.Join(clone, ".git", "worktrees", filepath.Base(wt))
 
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		// An attempt that began and stopped part way: the mark says begun and
 		// a file of the tree is gone.
 		if err := os.WriteFile(filepath.Join(adminDir, removal.WorktreeMarkName), []byte("begun\n"), 0o600); err != nil {
@@ -60,8 +61,8 @@ func TestRemovalRetry_ABegunWorktreeIsFinishedByTheNextDestroy(t *testing.T) {
 	if err := destroyAlpha(t, root); err == nil {
 		t.Fatal("the stopped attempt reported success")
 	}
-	worktreeRemover = prev
-	t.Cleanup(func() { worktreeRemover = prev })
+	removalpass.WorktreeRemover = prev
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	if got := listedAs(t, root, "alpha"); got != workspace.ListStateHalfRemoved {
 		t.Fatalf("after the stop alpha lists as %q, want half-removed", got)
 	}
@@ -155,8 +156,8 @@ func TestPassMarked_AClaudeRmRefusalAfterTheWorktreesAreGoneIsHalfRemoved(t *tes
 	if got := listedAs(t, f.root, filepath.Base(f.inst)); got != workspace.ListStateHalfRemoved {
 		t.Fatalf("the unit lists as %q, want half-removed", got)
 	}
-	if d := f.mark().Disagreement(); d == nil || d.Step != markStepClaudeRm {
-		t.Fatalf("disagreement %+v; want one recorded for %s", d, markStepClaudeRm)
+	if d := f.mark().Disagreement(); d == nil || d.Step != removalpass.MarkStepClaudeRm {
+		t.Fatalf("disagreement %+v; want one recorded for %s", d, removalpass.MarkStepClaudeRm)
 	}
 
 	f.fake.rmErr = nil

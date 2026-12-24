@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -72,7 +73,7 @@ func (f retireFixture) asCoordinator(t *testing.T, source string) string {
 	// whose working directory is there too.
 	guardGetwd = func() (string, error) { return coordInst, nil }
 	guardParentPID = func() int { return 700 }
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{
 			{PID: 700, PPID: 701, Cwd: coordInst},
 			{PID: 701, PPID: 1, Cwd: filepath.Join(coordInst, "tools")},

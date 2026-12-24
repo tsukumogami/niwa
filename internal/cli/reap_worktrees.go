@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -75,11 +78,11 @@ func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.
 
 // sweepHookWorktreesIn is sweepHookWorktrees over a given list of instances.
 func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir string, now time.Time, stderr io.Writer) int {
-	grace := reapIdleGrace()
+	grace := sessionlist.ReapIdleGrace(idleGraceWarning)
 	ctx := context.Background()
 	// One gate per sweep, so the whole sweep shares one time budget, as each
 	// reap pass does.
-	gate := newRemovalGate(workspaceRoot, removeStepWorktreeSweep, stderr)
+	gate := removalpass.NewRemovalGate(workspaceRoot, removeStepWorktreeSweep, stderr)
 	// The removal environment every git call of the sweep runs in, made
 	// once, for the first worktree whose session has ended.
 	var env *removal.Env
@@ -112,11 +115,11 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				// A record field that names a path outside the instance or a
 				// branch git would misread is something found.
 				fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s\n",
-					removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerHeld), removal.ScrubEvidence(err.Error(), 400))
+					removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerHeld), removal.ScrubEvidence(err.Error(), 400))
 				continue
 			}
 			if env == nil {
-				env = newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+				env = removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 				defer env.Close()
 			}
 			// The walk and the configuration check on every repository
@@ -141,13 +144,13 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				switch {
 				case err != nil:
 					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: check failed: %s\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerCouldNotCheck), removal.ScrubEvidence(err.Error(), 400))
+						removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerCouldNotCheck), removal.ScrubEvidence(err.Error(), 400))
 				case why != "":
 					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerHeld), removal.ScrubEvidence(why, 400))
+						removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerHeld), removal.ScrubEvidence(why, 400))
 				default:
 					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: no reason given\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerCouldNotCheck))
+						removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerCouldNotCheck))
 				}
 				continue
 			}
@@ -155,7 +158,7 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			if st.ClaudeSessionID != "" {
 				ids = []string{st.ClaudeSessionID}
 			}
-			if !gate.ask(st.WorktreePath, ids) {
+			if !gate.Ask(st.WorktreePath, ids) {
 				continue
 			}
 			// The branch goes only on worktreeBranchProver's proof, as in
@@ -234,7 +237,7 @@ func hookSessionEnded(st worktree.SessionLifecycleState, jobsDir string, now tim
 	if err != nil || now.Sub(created) < grace {
 		return false
 	}
-	return jobEntryGone(jobsDir, st.ClaudeSessionID)
+	return sessionlist.JobEntryGone(jobsDir, st.ClaudeSessionID)
 }
 
 // claudeSessionEnded reports whether the Claude Code session that asked for

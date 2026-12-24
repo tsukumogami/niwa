@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // withoutLineageSettings returns a launch's pass-through with the lineage
@@ -75,7 +77,7 @@ func stripResumedHook(doc map[string]json.RawMessage) error {
 	if err := json.Unmarshal(raw, &hooks); err != nil {
 		return err
 	}
-	delete(hooks, resumedHookEvent)
+	delete(hooks, launchplan.ResumedHookEvent)
 	if len(hooks) == 0 {
 		delete(doc, launchHooksKey)
 		return nil

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // captureSessionID recovers a launched background worker's session id and the
@@ -41,7 +42,7 @@ func captureSessionID(records agentplan.SessionRecords, root, instanceDir string
 		poll = 25 * time.Millisecond
 	}
 
-	targetDir := normalizePath(instanceDir)
+	targetDir := removalpass.NormalizePath(instanceDir)
 	deadline := now().Add(timeout)
 
 	for {

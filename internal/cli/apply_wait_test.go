@@ -11,17 +11,20 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// shortLockWait makes takeInstanceLockWait give up quickly and isolates the
+// shortLockWait makes provision.TakeLock give up quickly and isolates the
 // lock files under a temp home.
 func shortLockWait(t *testing.T, wait time.Duration) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	w, p := instanceLockWait, instanceLockPoll
-	instanceLockWait, instanceLockPoll = wait, 5*time.Millisecond
-	t.Cleanup(func() { instanceLockWait, instanceLockPoll = w, p })
+	w, p := provision.LockWait, provision.LockPoll
+	provision.LockWait, provision.LockPoll = wait, 5*time.Millisecond
+	t.Cleanup(func() { provision.LockWait, provision.LockPoll = w, p })
 }
 
 func setLifecycle(t *testing.T, dir, lifecycle string) {
@@ -39,14 +42,14 @@ func setLifecycle(t *testing.T, dir, lifecycle string) {
 func TestTakeInstanceLockWait_IsBounded(t *testing.T) {
 	shortLockWait(t, 150*time.Millisecond)
 	dir := t.TempDir()
-	hold, err := takeInstanceLock(dir, "holder")
+	hold, err := instancelock.Take(dir, "holder")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hold()
 
 	start := time.Now()
-	_, err = takeInstanceLockWait(dir, "waiter")
+	_, err = provision.TakeLock(dir, "waiter")
 	elapsed := time.Since(start)
 	if !errors.Is(err, workspace.ErrLockHeld) {
 		t.Fatalf("err = %v, want a held lock", err)
@@ -59,7 +62,7 @@ func TestTakeInstanceLockWait_IsBounded(t *testing.T) {
 func TestTakeInstanceLockWait_TakesALockReleasedMidWait(t *testing.T) {
 	shortLockWait(t, 5*time.Second)
 	dir := t.TempDir()
-	hold, err := takeInstanceLock(dir, "holder")
+	hold, err := instancelock.Take(dir, "holder")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +72,7 @@ func TestTakeInstanceLockWait_TakesALockReleasedMidWait(t *testing.T) {
 		released.Store(true)
 		hold()
 	}()
-	release, err := takeInstanceLockWait(dir, "waiter")
+	release, err := provision.TakeLock(dir, "waiter")
 	if err != nil {
 		t.Fatalf("takeInstanceLockWait: %v", err)
 	}
@@ -82,7 +85,7 @@ func TestTakeInstanceLockWait_TakesALockReleasedMidWait(t *testing.T) {
 func TestRunApply_WaitsForALockHeldBriefly(t *testing.T) {
 	shortLockWait(t, 5*time.Second)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +101,7 @@ func TestRunApply_WaitsForALockHeldBriefly(t *testing.T) {
 func TestRunApply_RefusesAfterTheWaitAndWritesNothing(t *testing.T) {
 	shortLockWait(t, 100*time.Millisecond)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +152,7 @@ func TestRunApply_RefusalNamesTheRemovalWhenTheMarkerSaysSo(t *testing.T) {
 	_, inst := setupRootScopeFixture(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	setLifecycle(t, inst, workspace.LifecycleRemoving)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +246,7 @@ func TestRunCreate_RefusesAHeldLockAndWritesNothing(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	root, _ := setupRootScopeFixture(t)
 	target := filepath.Join(root, "cascade-ws+held")
-	hold, err := takeInstanceLock(target, "removal")
+	hold, err := instancelock.Take(target, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,10 +280,10 @@ func TestBusyInstanceError_NamesARemovalOnlyWhenTheMarkerSaysSo(t *testing.T) {
 	plain := seedInstance(t, root, "plain", 2)
 	lockErr := errors.New("held")
 
-	if got := busyInstanceError(removing, lockErr).Error(); !strings.Contains(got, "being removed") {
+	if got := provision.BusyError(removing, lockErr).Error(); !strings.Contains(got, "being removed") {
 		t.Errorf("a removing marker's refusal = %q, want it to name the removal", got)
 	}
-	got := busyInstanceError(plain, lockErr).Error()
+	got := provision.BusyError(plain, lockErr).Error()
 	if strings.Contains(got, "being removed") || !strings.Contains(got, "busy") {
 		t.Errorf("a ready instance's refusal = %q, want plain busy", got)
 	}
@@ -294,7 +297,7 @@ func TestBusyInstanceError_NamesARemovalOnlyWhenTheMarkerSaysSo(t *testing.T) {
 func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
 	shortLockWait(t, 5*time.Second)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := takeInstanceLock(inst, "removal")
+	hold, err := instancelock.Take(inst, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +313,7 @@ func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
 
 	sawHeld := false
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		release, tryErr := tryApplyLockFunc(root)
+		release, tryErr := removalpass.TryApplyLockFunc(root)
 		if tryErr == nil {
 			release()
 			continue
@@ -332,7 +335,7 @@ func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("apply after the instance lock freed: %v", err)
 	}
-	release, err := tryApplyLockFunc(root)
+	release, err := removalpass.TryApplyLockFunc(root)
 	if err != nil {
 		t.Fatalf("the apply kept the apply lock after finishing: %v", err)
 	}

@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -20,19 +22,13 @@ import (
 // liveness reading that reap and the session watcher share. The names here
 // keep their old shape for this package's callers and tests, and resolve the
 // home directory and environment the way they always have: through
-// userHomeDir and os.Getenv, read on every call.
+// enginebase.HomeDir and os.Getenv, read on every call.
 //
 // Nothing in this file names an agent, and it must stay that way; the scan in
 // dispatch_layout_test.go is what enforces it.
 
 // sessionRecord is one decoded record from an agent's store.
 type sessionRecord = removal.SessionRecord
-
-// recordStoreRoot resolves the directory an agent keeps its session records
-// under; see removal.RecordStoreRoot.
-func recordStoreRoot(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
-	return removal.RecordStoreRoot(r, home, lookupEnv)
-}
 
 // writerLockDir resolves the directory an agent keeps its per-session advisory
 // locks in; see removal.WriterLockDir.
@@ -63,17 +59,6 @@ func withHandle(rec sessionRecord, dir string, r agentplan.SessionRecords) sessi
 	return removal.WithHandle(rec, dir, r)
 }
 
-// descend returns every directory exactly depth levels below root; see
-// removal.Descend.
-func descend(root string, depth int) ([]string, error) {
-	return removal.Descend(root, depth)
-}
-
-// stringAt walks a decoded document down a field path; see removal.StringAt.
-func stringAt(doc map[string]any, path []string) string {
-	return removal.StringAt(doc, path)
-}
-
 // matchRecordByCwd does a single pass over a store and returns the record whose
 // recorded working directory is targetDir, already normalized by the caller.
 //
@@ -94,7 +79,7 @@ func matchRecordByCwd(root string, r agentplan.SessionRecords, targetDir string)
 	var found sessionRecord
 	matches := 0
 	for _, candidate := range records {
-		if normalizePath(candidate.Cwd) != targetDir {
+		if removalpass.NormalizePath(candidate.Cwd) != targetDir {
 			continue
 		}
 		matches++
@@ -111,31 +96,5 @@ func matchRecordByCwd(root string, r agentplan.SessionRecords, targetDir string)
 // recordForInstance finds the record belonging to sessionID, confirming it was
 // started in the instance directory; see removal.RecordForInstance.
 func recordForInstance(r agentplan.SessionRecords, instancePath, sessionID string) (sessionRecord, bool) {
-	return removal.RecordForInstance(r, userHomeDir(), os.Getenv, instancePath, sessionID)
-}
-
-// instanceHasRecordedSession reports whether any agent niwa can launch has a
-// session record whose working directory is at or under instancePath; see
-// removal.InstanceHasRecordedSession.
-func instanceHasRecordedSession(instancePath string, now time.Time) (reason string, found bool) {
-	return removal.InstanceHasRecordedSession(userHomeDir(), os.Getenv, reapIdleGrace(), instancePath, now)
-}
-
-// normalizePath resolves symlinks then cleans path so two spellings of the same
-// directory compare equal; see removal.NormalizePath.
-func normalizePath(path string) string {
-	return removal.NormalizePath(path)
-}
-
-// livenessEnv is the liveness reading's environment as this package resolves
-// it: the given jobs directory, userHomeDir and os.Getenv read now, and the
-// reap's grace period.
-func livenessEnv(jobsDir string, now time.Time) removal.LivenessEnv {
-	return removal.LivenessEnv{
-		JobsDir:   jobsDir,
-		Home:      userHomeDir(),
-		LookupEnv: os.Getenv,
-		IdleGrace: reapIdleGrace(),
-		Now:       now,
-	}
+	return removal.RecordForInstance(r, enginebase.HomeDir(), os.Getenv, instancePath, sessionID)
 }

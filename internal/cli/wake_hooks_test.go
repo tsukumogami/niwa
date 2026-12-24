@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -564,18 +562,13 @@ func TestWakeRetaskKind(t *testing.T) {
 	}
 }
 
-// cliSources are the non-test Go files of this package, by name.
+// cliSources are the non-test Go files of this package and of the session
+// listing's, by path. The listing reads wake records, so the rules on who
+// writes them hold there too.
 func cliSources(t *testing.T) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	out := map[string]string{}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	for _, f := range commandSources(t) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -608,7 +601,7 @@ func TestWakeDeliversOnlyThroughRetaskCore(t *testing.T) {
 	}
 	around := regexp.MustCompile(`\b(retaskWakeFunc|realRetaskWake|defaultRetaskDeliverer|resumeWakeDeliverer|resumeWakeArgs|\.Deliver\(|exec\.Command|os/exec|syscall\.Exec)`)
 	src := cliSources(t)
-	for _, name := range []string{"wake.go", "wake_hooks.go", "answers_waits.go"} {
+	for _, name := range []string{"wake.go", "wake_hooks.go", "../removalpass/answers_waits.go"} {
 		body, ok := src[name]
 		if !ok {
 			t.Fatalf("%s is missing", name)

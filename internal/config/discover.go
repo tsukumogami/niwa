@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,15 @@ const (
 // Outside every instance the innermost .niwa/workspace.toml wins, as before.
 // A directory that reaches an instance through a link the walk doesn't see
 // is refused (LinkedInstanceError).
+//
+// A config directory it has to put back first (restoreWorkspaceConfigDir) is
+// said on stderr. DiscoverTo is the same walk with another place to say it.
 func Discover(startDir string) (configPath string, configDir string, err error) {
+	return DiscoverTo(os.Stderr, startDir)
+}
+
+// DiscoverTo is Discover with its one notice written to notices.
+func DiscoverTo(notices io.Writer, startDir string) (configPath string, configDir string, err error) {
 	dir, err := filepath.Abs(startDir)
 	if err != nil {
 		return "", "", fmt.Errorf("resolving start directory: %w", err)
@@ -52,7 +61,7 @@ func Discover(startDir string) (configPath string, configDir string, err error) 
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate, filepath.Join(dir, ConfigDir), nil
 		}
-		if found, err := restoreWorkspaceConfigDir(dir); err != nil {
+		if found, err := restoreWorkspaceConfigDir(notices, dir); err != nil {
 			return "", "", err
 		} else if found {
 			return candidate, filepath.Join(dir, ConfigDir), nil
@@ -203,7 +212,7 @@ func pathWithin(p, dir string) bool {
 // renames, so the restore takes the workspace's snapshot lock first and looks
 // again under it. A refresh that finished while we waited has put .niwa back,
 // and there's nothing to restore.
-func restoreWorkspaceConfigDir(dir string) (bool, error) {
+func restoreWorkspaceConfigDir(notices io.Writer, dir string) (bool, error) {
 	if err := testfault.Maybe(discoverPrevCheckMark); err != nil {
 		return false, err
 	}
@@ -222,7 +231,7 @@ func restoreWorkspaceConfigDir(dir string) (bool, error) {
 	}
 	restored, err := RestoreInterruptedSwap(configDir)
 	if restored {
-		ReportRestoredSwap(configDir)
+		ReportRestoredSwap(notices, configDir)
 		return true, nil
 	}
 	// Not restored, with or without an error: a refresh may have finished its

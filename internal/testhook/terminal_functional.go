@@ -2,8 +2,6 @@
 
 package testhook
 
-import "os"
-
 // callerTerminalEnv makes a dispatch read its caller as having a controlling
 // terminal in the test build.
 const callerTerminalEnv = "NIWA_TEST_CALLER_TERMINAL"
@@ -14,4 +12,4 @@ const callerTerminalEnv = "NIWA_TEST_CALLER_TERMINAL"
 // caller check, and the one watch decide and watch review open and edit share
 // with it, read it: every other command still sees the terminal the process
 // has.
-func CallerTerminal() bool { return os.Getenv(callerTerminalEnv) == "1" }
+func CallerTerminal() bool { return getenv(callerTerminalEnv) == "1" }

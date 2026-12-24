@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -128,7 +129,7 @@ func requireRecordedPosture(t *testing.T, instancePath, want string) {
 }
 
 // derivedArgv rebuilds, test-side, the steps runDispatch takes to turn an
-// instance's state into argv -- state load, derivePermissionMode,
+// instance's state into argv -- state load, launchplan.DerivePermissionMode,
 // buildDispatchPassthrough -- for a Claude launch with no explicit flag. It
 // shows what a fixture's state derives to. It is not runDispatch: that
 // runDispatch forwards a derived flag is pinned by
@@ -140,7 +141,7 @@ func derivedArgv(t *testing.T, instancePath string) []string {
 		t.Fatalf("LoadState: %v", err)
 	}
 	flags := claudeLaunchSpec().Flags
-	mode, _ := derivePermissionMode("", "", state.ClaudePermissions, flags)
+	mode, _ := launchplan.DerivePermissionMode("", "", state.ClaudePermissions, flags)
 	return buildDispatchPassthrough(flags, "", "", mode)
 }
 
@@ -181,10 +182,10 @@ func TestDerivePermissionMode(t *testing.T) {
 		t.Fatal("the Codex case needs an agent whose permission flag is not --permission-mode")
 	}
 	const (
-		none = permissionSourceNone
-		flag = permissionSourceFlag
-		host = permissionSourceHost
-		ws   = permissionSourceWorkspace
+		none = launchplan.PermissionSourceNone
+		flag = launchplan.PermissionSourceFlag
+		host = launchplan.PermissionSourceHost
+		ws   = launchplan.PermissionSourceWorkspace
 	)
 	cases := []struct {
 		name       string
@@ -193,7 +194,7 @@ func TestDerivePermissionMode(t *testing.T) {
 		recorded   string
 		flags      agentplan.LaunchFlags
 		wantMode   string
-		wantSource permissionSource
+		wantSource launchplan.PermissionSource
 	}{
 		// The rungs as they were before the machine setting existed.
 		{"explicit wins over bypass", "acceptEdits", "", "bypass", claude, "acceptEdits", flag},
@@ -224,7 +225,7 @@ func TestDerivePermissionMode(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			mode, source := derivePermissionMode(tc.explicit, tc.host, tc.recorded, tc.flags)
+			mode, source := launchplan.DerivePermissionMode(tc.explicit, tc.host, tc.recorded, tc.flags)
 			if mode != tc.wantMode || source != tc.wantSource {
 				t.Fatalf("derivePermissionMode(%q, %q, %q) = (%q, %v), want (%q, %v)",
 					tc.explicit, tc.host, tc.recorded, mode, source, tc.wantMode, tc.wantSource)
@@ -237,7 +238,7 @@ func TestDerivePermissionMode(t *testing.T) {
 	// past the guard would route a Claude mode into --sandbox here.
 	for _, m := range config.DispatchPermissionModes {
 		for _, recorded := range []string{"", "ask", "bypass"} {
-			if mode, source := derivePermissionMode("", m, recorded, codex); mode != "" || source != permissionSourceNone {
+			if mode, source := launchplan.DerivePermissionMode("", m, recorded, codex); mode != "" || source != launchplan.PermissionSourceNone {
 				t.Fatalf("Codex with host %q, recorded %q: got (%q, %v), want nothing", m, recorded, mode, source)
 			}
 		}
@@ -532,7 +533,7 @@ func TestWatchLaunches_CarryNoPermissionMode(t *testing.T) {
 	requireRecordedPosture(t, instancePath, "bypass")
 
 	for _, sandbox := range []bool{false, true} {
-		fresh := watchReviewLaunch(instancePath, "watch-o-r-1", "review", "", sandbox, launchEnvShape{})
+		fresh := watchReviewLaunch(instancePath, "watch-o-r-1", "review", "", sandbox, launchplan.EnvShape{})
 		if fresh.InstanceDir != instancePath {
 			t.Fatalf("fresh review: InstanceDir = %q, want %q", fresh.InstanceDir, instancePath)
 		}

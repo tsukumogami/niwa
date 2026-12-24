@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -35,9 +36,9 @@ func newSettingsRecordWorkspace(t *testing.T) *settingsRecordWorkspace {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	stubRegisteredMarketplaces(t, nil, nil)
-	prev := runClaudePluginCmd
-	runClaudePluginCmd = pluginCmdWritingLocalSettings
-	t.Cleanup(func() { runClaudePluginCmd = prev })
+	prev := provision.RunClaudePluginCmd
+	provision.RunClaudePluginCmd = pluginCmdWritingLocalSettings
+	t.Cleanup(func() { provision.RunClaudePluginCmd = prev })
 
 	w := &settingsRecordWorkspace{root: t.TempDir()}
 	w.instance = filepath.Join(w.root, "demo-ws")
@@ -50,7 +51,7 @@ func newSettingsRecordWorkspace(t *testing.T) *settingsRecordWorkspace {
 	w.applier.Reporter = workspace.NewReporterWithTTY(io.Discard, false)
 	w.applier.Cloner = &workspace.Cloner{}
 	w.applier.DeveloperHome = t.TempDir()
-	w.applier.PrewarmDeclaredPlugins = prewarmDeclaredPlugins
+	w.applier.PrewarmDeclaredPlugins = provision.PrewarmDeclaredPlugins
 	return w
 }
 

@@ -14,6 +14,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -88,7 +90,7 @@ func runProfileFixtureDispatch(t *testing.T, c profileFixtureCase, prep func(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	for i, el := range argv {
 		el = strings.ReplaceAll(el, got.root, profileFixtureRoot)
 		if home != "" {
@@ -399,7 +401,7 @@ func TestProfileEnvNamesAgreeAcrossPackages(t *testing.T) {
 
 // TestProfileDenyList: the deny list marshals to exactly {"deny":[...]},
 // inside a rendered document too, and refuses a name outside the tool-name
-// grammar, which makes renderLaunchSettings panic rather than send it.
+// grammar, which makes launchplan.RenderSettings panic rather than send it.
 func TestProfileDenyList(t *testing.T) {
 	got, err := json.Marshal(profileDenyList{names: []string{"Workflow", "Skill"}})
 	if err != nil || string(got) != `{"deny":["Workflow","Skill"]}` {
@@ -411,7 +413,7 @@ func TestProfileDenyList(t *testing.T) {
 	if _, err := json.Marshal(profileDenyList{names: []string{`Bash(rm -rf)`}}); err == nil {
 		t.Fatal("a name outside the tool-name grammar marshalled")
 	}
-	doc, ok := renderLaunchSettings(map[string]any{"permissions": profileDenyList{names: []string{"Workflow"}}})
+	doc, ok := launchplan.RenderSettings(map[string]any{"permissions": profileDenyList{names: []string{"Workflow"}}})
 	if !ok || doc != `{"permissions":{"deny":["Workflow"]}}` {
 		t.Fatalf("renderLaunchSettings = (%s, %v)", doc, ok)
 	}
@@ -420,7 +422,7 @@ func TestProfileDenyList(t *testing.T) {
 			t.Error("renderLaunchSettings did not panic on a deny name outside the grammar")
 		}
 	}()
-	renderLaunchSettings(map[string]any{"permissions": profileDenyList{names: []string{"allow"}}})
+	launchplan.RenderSettings(map[string]any{"permissions": profileDenyList{names: []string{"allow"}}})
 }
 
 // withNoProfile is a prep that passes --no-profile.

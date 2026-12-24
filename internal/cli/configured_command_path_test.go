@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -90,10 +91,10 @@ func envPATHs(t *testing.T, file string) []string {
 func runBoth(t *testing.T, root string) {
 	t.Helper()
 	var buf bytes.Buffer
-	if newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapSucceeded {
+	if removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != removalpass.OnReapSucceeded {
 		t.Fatalf("on_reap run failed: %s", buf.String())
 	}
-	if allowed, reason := newRemovalGate(root, removeStepReap, &buf).check(filepath.Join(root, "gone"), nil); !allowed {
+	if allowed, reason := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &buf).Check(filepath.Join(root, "gone"), nil); !allowed {
 		t.Fatalf("before_remove kept the path: %s", reason)
 	}
 }
@@ -119,12 +120,12 @@ func TestConfiguredCommandPATH_MatchesRemovalFilter(t *testing.T) {
 	sep := string(os.PathListSeparator)
 
 	t.Setenv("PATH", filepath.Join(root, "bin")+sep+"rel"+sep+outside)
-	if got, want := configuredCommandPATH(root), removal.FilteredPATH(os.Getenv("PATH"), root); got != want || want == "" {
+	if got, want := removalpass.ConfiguredCommandPATH(root), removal.FilteredPATH(os.Getenv("PATH"), root); got != want || want == "" {
 		t.Errorf("configuredCommandPATH = %q, want the filtered %q", got, want)
 	}
 
 	t.Setenv("PATH", filepath.Join(root, "bin")+sep+"rel")
-	if got := configuredCommandPATH(root); got != config.DefaultAnswerPath {
+	if got := removalpass.ConfiguredCommandPATH(root); got != config.DefaultAnswerPath {
 		t.Errorf("configuredCommandPATH with nothing surviving = %q, want %q", got, config.DefaultAnswerPath)
 	}
 }
@@ -242,7 +243,7 @@ func TestConfiguredCommands_DeclaredPATHIsIgnored(t *testing.T) {
 	}
 	sep := string(os.PathListSeparator)
 	t.Setenv("PATH", inRoot+sep+"rel-bin"+sep+os.Getenv("PATH"))
-	want := configuredCommandPATH(root)
+	want := removalpass.ConfiguredCommandPATH(root)
 	if want == os.Getenv("PATH") || strings.Contains(want, "rel-bin") {
 		t.Fatalf("filtered PATH %q kept an unfiltered entry", want)
 	}
@@ -281,7 +282,7 @@ func TestConfiguredCommands_OutsideAndAbsoluteRunAsToday(t *testing.T) {
 			appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q", tc.command(probe)))
 
 			var buf bytes.Buffer
-			if newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapSucceeded {
+			if removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != removalpass.OnReapSucceeded {
 				t.Fatalf("on_reap run failed: %s", buf.String())
 			}
 			if _, err := os.Stat(marker); err != nil {
@@ -290,7 +291,7 @@ func TestConfiguredCommands_OutsideAndAbsoluteRunAsToday(t *testing.T) {
 			if err := os.Remove(marker); err != nil {
 				t.Fatal(err)
 			}
-			if allowed, reason := newRemovalGate(root, removeStepReap, &buf).check(filepath.Join(root, "gone"), nil); !allowed {
+			if allowed, reason := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &buf).Check(filepath.Join(root, "gone"), nil); !allowed {
 				t.Fatalf("before_remove kept the path: %s", reason)
 			}
 			if _, err := os.Stat(marker); err != nil {

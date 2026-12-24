@@ -9,12 +9,14 @@ import (
 )
 
 // The named points of a create where a test can stop it, to reproduce a kill
-// there. Each is reached only after what its name says is on disk.
+// there. Each after the first is reached only once what its name says is on disk.
 const (
+	createStepLooked       = "looked"        // a create with RemoveOnFailure found nothing at its path
 	createStepMarker       = "marker"        // the provisioning marker is written
 	createStepGitignore    = "gitignore"     // the instance .gitignore is written
 	createStepClaimDropped = "claim-dropped" // the claim marker is removed
 	createStepClone        = "clone"         // a repository's clone finished
+	createStepRecorded     = "recorded"      // a create with RecordAsWritten recorded the files so far
 	createStepBeforeReady  = "before-ready"  // everything is written but the ready marker
 )
 
@@ -144,6 +146,23 @@ func (f createFolder) keep(err error) error {
 	return &KeptInstanceError{Path: f.path, Err: err}
 }
 
+// LeftoverError is the failure Err of a create that left something niwa made
+// and then couldn't remove. It's a type of its own so a caller that shortens
+// the error of a cancelled call still names what was left.
+type LeftoverError struct {
+	What   string // "folder" or "link"
+	Path   string
+	Err    error
+	Remove error
+}
+
+func (e *LeftoverError) Error() string {
+	return fmt.Sprintf("%v; niwa couldn't remove the %s %s it had made: %v", e.Err, e.What, e.Path, e.Remove)
+}
+
+// Unwrap returns both errors.
+func (e *LeftoverError) Unwrap() []error { return []error{e.Err, e.Remove} }
+
 // replaceMarker writes data over the instance marker at path through a rename,
 // as SaveState does, so a kill can't leave half of it. It keeps the file's
 // mode.
@@ -168,6 +187,47 @@ func replaceMarker(path string, data []byte) error {
 	}
 	if err != nil {
 		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// foundAtCreatePath is the refusal of a create with RemoveOnFailure that found
+// something at its folder's path.
+func foundAtCreatePath(path string) error {
+	what := "something"
+	if fi, err := os.Lstat(path); err == nil {
+		switch {
+		case fi.IsDir():
+			what = "a folder"
+		case fi.Mode()&fs.ModeSymlink != 0:
+			what = "a link"
+		case fi.Mode().IsRegular():
+			what = "a file"
+		}
+	}
+	return fmt.Errorf("%s is already at %s, and this create didn't make it, so niwa changed nothing there; look at what it holds and move or remove it", what, path)
+}
+
+// removeFailedCreate is what CreateOptions.RemoveOnFailure adds once a create
+// has failed with err. delivered says that the instance was finished and only
+// a delivery outside it failed: then the Claude Code trust it was given is
+// withdrawn with it. The caller still holds the instance's lock. The returned
+// error is err, or err with what niwa couldn't remove.
+func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, delivered bool, err error) error {
+	if errors.Is(err, errSimulatedKill) {
+		return err
+	}
+	var removeErr error
+	if delivered {
+		removeErr = DestroyInstance(workspaceRoot, instanceRoot, WithDestroyReporter(a.Reporter))
+	} else {
+		removeErr = os.RemoveAll(instanceRoot)
+	}
+	if removeErr != nil {
+		return &LeftoverError{What: "folder", Path: instanceRoot, Err: err, Remove: removeErr}
+	}
+	if linkErr := RemoveHookNiwa(workspaceRoot, filepath.Base(instanceRoot)); linkErr != nil {
+		return &LeftoverError{What: "link", Path: HookNiwaLink(workspaceRoot, filepath.Base(instanceRoot)), Err: err, Remove: linkErr}
 	}
 	return err
 }

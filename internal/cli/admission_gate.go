@@ -57,21 +57,12 @@ func recordAdmission(command, event string, v admission.Verdict) {
 	_ = admission.Record(command, event, v)
 }
 
-// readAdmission resolves the floor, level and off switch and takes the reading,
-// for every caller of the check. A failed reading prints the one skip line to w
+// readAdmission takes the reading (admission.Read) for every command that asks,
+// and prints what it says. A failed reading prints the one skip line to w
 // and counts as not short. The returned verdict is the first short one, when
 // there is one. With the check turned off nothing is read or printed.
 func readAdmission(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) (admission.Verdict, bool) {
-	settings := admission.Settings{
-		MachineDiskFloorGiB: gc.AdmissionDiskFloorGiB(),
-		Disabled:            !gc.AdmissionEnabled(),
-	}
-	if !settings.Disabled {
-		if cfg, err := loadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
-			settings.WorkspaceDiskFloorGiB = cfg.Session.Admission.DiskFloorGiB
-		}
-	}
-	verdicts := admission.Check(settings, workspaceRoot)
+	verdicts := admission.Read(gc, workspaceRoot)
 	for _, v := range verdicts {
 		if v.Err != nil {
 			fmt.Fprintln(w, admission.SkipLine(v))

@@ -13,6 +13,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -154,17 +156,17 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 		strconv.Quote(explicit), c.why(explicit))
 }
 
-// narrow holds the mode derivePermissionMode gave to every dispatcher's. A
+// narrow holds the mode launchplan.DerivePermissionMode gave to every dispatcher's. A
 // mode within them comes back as it was with its source, and nothing is
 // printed. Any other becomes the widest one allowed, with one line saying
-// what it would have been and why, and permissionSourceNone, so the line for
+// what it would have been and why, and launchplan.PermissionSourceNone, so the line for
 // the setting it replaces isn't printed too. With no mode from any source the
 // worker would start in the agent's default, and that is compared as one. It
 // is then passed as "default" spelled out, unless every dispatcher is in
 // bypassPermissions: with no flag, Claude Code takes the default mode its
 // settings name, which can be wider than the dispatcher's.
 // When no limit applies because niwa can't place the caller, one line says so.
-func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, flags agentplan.LaunchFlags, cfgPath string) (string, permissionSource) {
+func (c *modeCap) narrow(warn io.Writer, mode string, source launchplan.PermissionSource, flags agentplan.LaunchFlags, cfgPath string) (string, launchplan.PermissionSource) {
 	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
 		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.unplaced)
 	}
@@ -180,13 +182,13 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 	capped := modecap.Widest(c.modes())
 	from := fmt.Sprintf("not in %s, which a worker with no permission mode set starts in", modecap.Default)
 	switch source {
-	case permissionSourceFlag:
+	case launchplan.PermissionSourceFlag:
 		// refuseWider has already refused this one. It is narrowed here too,
 		// so the launch never depends on that call having run.
 		from = fmt.Sprintf("not in %s from --permission-mode", mode)
-	case permissionSourceHost:
+	case launchplan.PermissionSourceHost:
 		from = fmt.Sprintf("not in %s from [global] dispatch_permission_mode in %s", mode, cfgPath)
-	case permissionSourceWorkspace:
+	case launchplan.PermissionSourceWorkspace:
 		from = fmt.Sprintf("not in %s from the workspace's declared permissions posture", mode)
 	}
 	wanted := mode
@@ -195,7 +197,7 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 	}
 	fmt.Fprintf(warn, "niwa dispatch: the worker launches with --permission-mode %s, %s, because a worker's mode is held within its dispatcher's: %s%s\n",
 		capped, from, c.why(wanted), wakeNote(capped))
-	return capped, permissionSourceNone
+	return capped, launchplan.PermissionSourceNone
 }
 
 // wakeNote says what a worker narrowed to mode loses: resume and retask refuse
@@ -264,7 +266,7 @@ func launchedMode(root, dispatchID string) dispatcherMode {
 		d.unknown = "its launch record names an agent niwa doesn't know"
 		return d
 	}
-	if spec, ok := dispatchLaunchSpec(ag); !ok || !takesClaudeModes(spec.Flags) {
+	if spec, ok := enginebase.DispatchLaunchSpec(ag); !ok || !takesClaudeModes(spec.Flags) {
 		d.unknown = fmt.Sprintf("it is a %s session, which has no permission mode", ag)
 		return d
 	}

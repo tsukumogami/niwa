@@ -20,7 +20,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -84,7 +86,7 @@ func TestQuestionNamesEveryReasonAsAnItem(t *testing.T) {
 
 	res := runVerdictPass(t, f, "")
 	clean := verdictByName(t, res.Verdicts, "test-ws-pass")
-	if !clean.Reached || clean.Verdict.Kind != removal.Reap || verdictAnswer(clean.Verdict) != clidoc.AnswerRemoved {
+	if !clean.Reached || clean.Verdict.Kind != removal.Reap || removalpass.VerdictAnswer(clean.Verdict) != clidoc.AnswerRemoved {
 		t.Fatalf("clean unit %+v; want removable", clean)
 	}
 	kept := verdictByName(t, res.Verdicts, "test-ws-kept")
@@ -94,8 +96,8 @@ func TestQuestionNamesEveryReasonAsAnItem(t *testing.T) {
 	if len(checksNamed(kept.Verdict, removal.CheckScan)) == 0 {
 		t.Errorf("kept unit checks %s; want a scan item for the unpushed branch", describeItems(kept.Verdict.Checks))
 	}
-	if verdictAnswer(kept.Verdict) != clidoc.AnswerHeld {
-		t.Errorf("answer %s; want held", verdictAnswer(kept.Verdict))
+	if removalpass.VerdictAnswer(kept.Verdict) != clidoc.AnswerHeld {
+		t.Errorf("answer %s; want held", removalpass.VerdictAnswer(kept.Verdict))
 	}
 }
 
@@ -167,7 +169,7 @@ func TestQuestionReadsTheLockAndNeverTakesIt(t *testing.T) {
 	sameHashes(t, snapHome, treeHashes(t, home))
 
 	// A held lock: a could-not-check item, files unchanged.
-	release, err := takeInstanceLock(f.inst, "other")
+	release, err := instancelock.Take(f.inst, "other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +182,8 @@ func TestQuestionReadsTheLockAndNeverTakesIt(t *testing.T) {
 	if len(items) != 1 || items[0].Held() || !strings.Contains(items[0].Evidence, "the instance is being changed") {
 		t.Fatalf("held lock: checks %s; want one could-not-check lock item", describeItems(u.Verdict.Checks))
 	}
-	if verdictAnswer(u.Verdict) != clidoc.AnswerCouldNotCheck {
-		t.Errorf("answer %s; want could-not-check", verdictAnswer(u.Verdict))
+	if removalpass.VerdictAnswer(u.Verdict) != clidoc.AnswerCouldNotCheck {
+		t.Errorf("answer %s; want could-not-check", removalpass.VerdictAnswer(u.Verdict))
 	}
 	sameHashes(t, snapHome, afterHeld)
 	sameHashes(t, snapInst, treeHashes(t, f.inst))
@@ -192,12 +194,12 @@ func TestQuestionReadsTheLockAndNeverTakesIt(t *testing.T) {
 func TestQuestionCutByTheDeadlineIsNeverRemovable(t *testing.T) {
 	f := newPassFixture(t)
 	t.Setenv("HOME", t.TempDir())
-	prev := passDeadline
-	passDeadline = 0
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 0
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 	res := runVerdictPass(t, f, "")
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, res.Verdicts); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, res.Verdicts); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {
@@ -224,7 +226,7 @@ func TestVerdictsDocumentCarriesAnswersAndJudgment(t *testing.T) {
 	f.appendConfig(t, "\n[session.before_remove]\ncommand = \"/no/such/program-niwa-test\"\n")
 	res := runVerdictPass(t, f, "test-ws-kept")
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, res.Verdicts); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, res.Verdicts); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {
@@ -317,11 +319,11 @@ func TestQuestionKeepsGateWithinTheDeadline(t *testing.T) {
 	f := newPassFixture(t)
 	t.Setenv("HOME", t.TempDir())
 	f.appendConfig(t, "\n[session.before_remove]\ncommand = \"sleep 20\"\ntimeout = \"60s\"\n")
-	prev := passDeadline
-	passDeadline = 2 * time.Second
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 2 * time.Second
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 	start := time.Now()
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,14 +334,14 @@ func TestQuestionKeepsGateWithinTheDeadline(t *testing.T) {
 	if u.Verdict.Kind == removal.Reap && u.Reached {
 		t.Fatalf("a unit whose gate was cut off was answered removable")
 	}
-	if verdictAnswer(u.Verdict) == clidoc.AnswerRemoved && u.Reached {
+	if removalpass.VerdictAnswer(u.Verdict) == clidoc.AnswerRemoved && u.Reached {
 		t.Fatalf("answered removed")
 	}
 }
 
-func questionOver(t *testing.T, root string) []unitVerdict {
+func questionOver(t *testing.T, root string) []removalpass.UnitVerdict {
 	t.Helper()
-	res, err := runPass(context.Background(), root, passVerdictOnly, passScope{JobsDir: emptyJobsRoot(t), Now: time.Now()})
+	res, err := runPass(context.Background(), root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: emptyJobsRoot(t), Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +358,7 @@ func TestQuestionAndDestroyNameTheSameReasons(t *testing.T) {
 	instance := filepath.Join(root, "alpha")
 	mapNamedSession(t, root, ownerSID, instance, "fix-thing")
 	declareLoggingGate(t, root, "/alpha")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	stderr := quietDestroyCmd()
@@ -447,7 +449,7 @@ func TestQuestionAgreesWithDestroyOnAMappedNonEphemeralInstance(t *testing.T) {
 		}
 		fake := fakeClaudeSessions{}
 		if running {
-			fake.rows = []claudeSessionRow{runningRow(ownerSID)}
+			fake.rows = []removalpass.ClaudeSessionRow{runningRow(ownerSID)}
 		}
 		installFakeClaudeSessions(t, &fake)
 		return root
@@ -478,7 +480,7 @@ func TestQuestionAgreesWithDestroyOnAMappedNonEphemeralInstance(t *testing.T) {
 			t.Errorf("question checks %s; the selection class alone must not keep", describeItems(u.Verdict.Checks))
 		}
 		var doc bytes.Buffer
-		if err := printVerdictsJSON(&doc, []unitVerdict{u}); err != nil {
+		if err := removalpass.PrintVerdictsJSON(&doc, []removalpass.UnitVerdict{u}); err != nil {
 			t.Fatal(err)
 		}
 		var parsed struct {
@@ -689,7 +691,7 @@ func TestQuestionItemsClassifyForgeAndScanLosses(t *testing.T) {
 		{Kind: workspace.LossUnverified, Detail: "branch b: the forge didn't answer"},
 		{Kind: workspace.LossUntracked, Detail: "1 untracked file"},
 	}}}}
-	items := newHandRefusal("inst", scan, removal.Verdict{}).questionItems()
+	items := removalpass.QuestionItems(scan, nil)
 	var forge, scanItems, couldNot int
 	for _, c := range items {
 		switch c.Name {
@@ -769,10 +771,10 @@ func TestQuestionAndDestroyKeepABranchWhosePullRequestMergedWithoutItsCommits(t 
 	t.Cleanup(srv.Close)
 	t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
 	t.Setenv("GITHUB_TOKEN", "test-token")
-	extraScanOptions = []workspace.ScanOption{
+	removalpass.ExtraScanOptions = []workspace.ScanOption{
 		workspace.WithGitCommand(plainScanGit), workspace.WithRemoteFetch(plainScanFetch(t)),
 	}
-	t.Cleanup(func() { extraScanOptions = nil })
+	t.Cleanup(func() { removalpass.ExtraScanOptions = nil })
 
 	bare := strings.TrimSpace(passGitOut(t, f.clone, "remote", "get-url", "origin"))
 	bare = strings.TrimPrefix(bare, "file://")
@@ -830,7 +832,9 @@ func TestReapVerdictOnlyNoDocumentFailuresExitThree(t *testing.T) {
 
 	root := destroyTestSetup(t, []string{"alpha"})
 	prev := runPassFunc
-	runPassFunc = func(context.Context, string, passMode, passScope) (passResult, error) { return passResult{}, nil }
+	runPassFunc = func(context.Context, string, removalpass.PassMode, removalpass.PassScope) (removalpass.PassResult, error) {
+		return removalpass.PassResult{}, nil
+	}
 	t.Cleanup(func() { runPassFunc = prev })
 	ece = nil
 	err = runReapVerdicts(reapCmd, root, "alpha")
@@ -862,7 +866,7 @@ func TestVerdictsDocumentCarriesItemsFromTheScan(t *testing.T) {
 
 	res := runVerdictPass(t, f, "test-ws-kept")
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, res.Verdicts); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, res.Verdicts); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {

@@ -12,6 +12,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -327,7 +329,7 @@ func TestDispatchModeCap_CodexWorkerNeedsABypassDispatcher(t *testing.T) {
 		t.Run(dispatcher, func(t *testing.T) {
 			dispatchHarness = "codex"
 			t.Cleanup(func() { dispatchHarness = "" })
-			spec, ok := dispatchLaunchSpec(agent.AgentCodex)
+			spec, ok := enginebase.DispatchLaunchSpec(agent.AgentCodex)
 			if !ok {
 				t.Fatal("no Codex launch spec")
 			}
@@ -378,14 +380,14 @@ func TestDispatchModeCap_CodexDispatcherIsUnknown(t *testing.T) {
 
 // With no dispatcher, and with one in bypassPermissions, the command line and
 // what is printed are the ones a dispatch had before the cap: the mode is
-// what derivePermissionMode gives, untouched.
+// what launchplan.DerivePermissionMode gives, untouched.
 func TestDispatchModeCap_UnchangedCommandLines(t *testing.T) {
 	flags := claudeLaunchSpec().Flags
 	for _, c := range []*modeCap{nil, {}, {dispatchers: []dispatcherMode{{dispatchID: parentDispatchID, mode: "bypassPermissions"}}}} {
 		for _, explicit := range append([]string{"", "notAMode"}, config.DispatchPermissionModes...) {
 			for _, host := range append([]string{""}, config.DispatchPermissionModes...) {
 				for _, posture := range []string{"", "ask", "bypass"} {
-					mode, source := derivePermissionMode(explicit, host, posture, flags)
+					mode, source := launchplan.DerivePermissionMode(explicit, host, posture, flags)
 					if err := c.refuseWider(explicit, agent.AgentClaude, flags); err != nil {
 						t.Fatalf("refused %q: %v", explicit, err)
 					}

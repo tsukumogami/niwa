@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -452,9 +453,9 @@ func TestDispatchKeepsACopyOfTheRecordAtTheRoot(t *testing.T) {
 
 func TestDispatchRollbackRemovesTheCopy(t *testing.T) {
 	root, _ := authorityWorkspace(t, r8aExample, "")
-	prev := createLineageEntryFunc
-	createLineageEntryFunc = func(string, lineage.Entry) error { return errors.New("no space left on device") }
-	t.Cleanup(func() { createLineageEntryFunc = prev })
+	prev := launchreg.CreateLineageEntry
+	launchreg.CreateLineageEntry = func(string, lineage.Entry) error { return errors.New("no space left on device") }
+	t.Cleanup(func() { launchreg.CreateLineageEntry = prev })
 	if _, _, err := runDispatchCmd(t, "do a thing"); err == nil {
 		t.Fatal("dispatch succeeded with the lineage write failing")
 	}

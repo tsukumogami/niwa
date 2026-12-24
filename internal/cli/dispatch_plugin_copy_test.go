@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/pluginstore"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -106,12 +108,12 @@ func TestMergeDeclaredPlugins_RefusesALinkedCopy(t *testing.T) {
 			}
 			writeDeclaredTestList(t, inst, plugins, nil)
 
-			got, err := mergeDeclaredPlugins(nil, inst, nil)
+			got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 			if err == nil {
 				t.Fatalf("mergeDeclaredPlugins accepted %s and launched %q", listed, got.PluginDirs)
 			}
 			for _, want := range []string{
-				declaredPluginsErrorPrefix,
+				launchplan.DeclaredPluginsErrorPrefix,
 				`plugin "` + tc.plugin + `": its copy`,
 				tc.want,
 			} {
@@ -170,7 +172,7 @@ func TestMergeDeclaredPlugins_RealDirectoryInTheInstance(t *testing.T) {
 			niwa := niwaOwnTestTree(t, inst)
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
-			got, err := mergeDeclaredPlugins(nil, inst, map[string]bool{"mkt": true})
+			got, err := launchplan.MergeDeclaredPlugins(nil, inst, map[string]bool{"mkt": true})
 			if err != nil {
 				t.Fatalf("mergeDeclaredPlugins refused a real directory at the listed path, which dispatched before: %v", err)
 			}
@@ -191,7 +193,7 @@ func TestMergeDeclaredPlugins_LaunchesTheListedPath(t *testing.T) {
 	listed, _ := linkedDeclaredCopy(t, inst, hostStoreRelease(t, inst))
 	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
 
-	got, err := mergeDeclaredPlugins(nil, inst, nil)
+	got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -200,7 +202,7 @@ func TestMergeDeclaredPlugins_LaunchesTheListedPath(t *testing.T) {
 	}
 }
 
-// seamHomeStore points the userHomeDir seam at a fresh home and HOME at a
+// seamHomeStore points the enginebase.HomeDir seam at a fresh home and HOME at a
 // different fresh directory, so a lookup that skipped the seam would find the
 // other one. It returns both homes. Nothing here reaches the developer's own
 // home: both are temporary directories.
@@ -209,15 +211,15 @@ func seamHomeStore(t *testing.T) (seamHome, envHome string) {
 	seamHome = canonicalTempDir(t)
 	envHome = canonicalTempDir(t)
 	t.Setenv("HOME", envHome)
-	prev := userHomeDir
-	userHomeDir = func() string { return seamHome }
-	t.Cleanup(func() { userHomeDir = prev })
+	prev := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return seamHome }
+	t.Cleanup(func() { enginebase.HomeDir = prev })
 	return seamHome, envHome
 }
 
 // TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam checks the host
 // plugin store a link inside the instance may lead into is found through the
-// userHomeDir seam, so the rule can be tested entirely under a fixture home:
+// enginebase.HomeDir seam, so the rule can be tested entirely under a fixture home:
 // a link into the store under the seam's home is launched, and a link into
 // the same layout under HOME, when HOME names another directory, is refused
 // as outside the store. With no home from the seam there is no store, and
@@ -227,14 +229,14 @@ func TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam(t *testing.T) {
 		seamHome, _ := seamHomeStore(t)
 		inst := copyTestInstance(t)
 		store := pluginstore.Dir(seamHome, filepath.Dir(inst))
-		if got := hostPluginStoreDir(inst); got != store {
+		if got := launchplan.HostPluginStoreDir(inst); got != store {
 			t.Fatalf("hostPluginStoreDir = %q, want the store under the seam's home %q", got, store)
 		}
 		niwa := niwaOwnTestTree(t, inst)
 		listed, _ := linkedDeclaredCopy(t, inst, filepath.Join(store, "release"))
 		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
 
-		got, err := mergeDeclaredPlugins(nil, inst, nil)
+		got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 		if err != nil {
 			t.Fatalf("mergeDeclaredPlugins refused a link into the store under the seam's home: %v", err)
 		}
@@ -250,7 +252,7 @@ func TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam(t *testing.T) {
 		listed, _ := linkedDeclaredCopy(t, inst, filepath.Join(pluginstore.Dir(envHome, filepath.Dir(inst)), "release"))
 		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
 
-		got, err := mergeDeclaredPlugins(nil, inst, nil)
+		got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 		if err == nil {
 			t.Fatalf("mergeDeclaredPlugins accepted a link into a store under HOME rather than the seam's home and launched %q", got.PluginDirs)
 		}
@@ -261,16 +263,16 @@ func TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam(t *testing.T) {
 
 	t.Run("no home from the seam", func(t *testing.T) {
 		_, envHome := seamHomeStore(t)
-		userHomeDir = func() string { return "" }
+		enginebase.HomeDir = func() string { return "" }
 		inst := copyTestInstance(t)
-		if got := hostPluginStoreDir(inst); got != "" {
+		if got := launchplan.HostPluginStoreDir(inst); got != "" {
 			t.Fatalf("hostPluginStoreDir = %q with no home from the seam, want none", got)
 		}
 		niwa := niwaOwnTestTree(t, inst)
 		listed, _ := linkedDeclaredCopy(t, inst, filepath.Join(pluginstore.Dir(envHome, filepath.Dir(inst)), "release"))
 		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
 
-		if got, err := mergeDeclaredPlugins(nil, inst, nil); err == nil {
+		if got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil); err == nil {
 			t.Fatalf("mergeDeclaredPlugins accepted a linked copy with no host plugin store and launched %q", got.PluginDirs)
 		}
 	})
@@ -288,7 +290,7 @@ func TestMergeDeclaredPlugins_NiwaOwnTree(t *testing.T) {
 		niwa := niwaOwnTestTree(t, inst)
 		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, nil)
 
-		got, err := mergeDeclaredPlugins(nil, inst, nil)
+		got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 		if err != nil {
 			t.Fatalf("mergeDeclaredPlugins: %v", err)
 		}
@@ -321,11 +323,11 @@ func TestMergeDeclaredPlugins_NiwaOwnTree(t *testing.T) {
 			tc.spoil(t, niwa)
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, nil)
 
-			got, err := mergeDeclaredPlugins(nil, inst, nil)
+			got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 			if err == nil {
 				t.Fatalf("mergeDeclaredPlugins launched a changed copy of niwa's own plugin: %q", got.PluginDirs)
 			}
-			for _, want := range []string{declaredPluginsErrorPrefix, `plugin "niwa"`, tc.want, "niwa apply"} {
+			for _, want := range []string{launchplan.DeclaredPluginsErrorPrefix, `plugin "niwa"`, tc.want, "niwa apply"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error %q does not contain %q", err, want)
 				}
@@ -344,7 +346,7 @@ func TestMergeDeclaredPlugins_NiwaOwnTree(t *testing.T) {
 		}
 		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, nil)
 
-		got, err := mergeDeclaredPlugins(nil, inst, nil)
+		got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 		if err == nil {
 			t.Fatalf("mergeDeclaredPlugins accepted a linked niwa tree and launched %q", got.PluginDirs)
 		}

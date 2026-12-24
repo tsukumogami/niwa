@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 // resetLockFixture is a reset-able instance: a clean clone, a config the
@@ -40,7 +42,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 		// An apply started now waits for the lock the whole wait, then is
 		// refused: it does not get in between.
 		start := time.Now()
-		if release, err := takeInstanceLockWait(dir, "apply"); err == nil {
+		if release, err := provision.TakeLock(dir, "apply"); err == nil {
 			release()
 			t.Errorf("an apply got the lock between the reset's destroy and its create")
 		} else if took := time.Since(start); took < 90*time.Millisecond {
@@ -49,7 +51,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 		if _, err := os.Stat(dir); err == nil {
 			t.Errorf("the instance still exists at the seam: it is not between destroy and create")
 		}
-		if release, err := takeInstanceLock(dir, "probe"); err == nil {
+		if release, err := instancelock.Take(dir, "probe"); err == nil {
 			release()
 			t.Errorf("another taker got the lock between the reset's destroy and its create")
 		}
@@ -64,7 +66,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 		t.Fatal("the seam was never reached")
 	}
 	// The hold is released when the reset returns.
-	release, lockErr := takeInstanceLock(inst, "after")
+	release, lockErr := instancelock.Take(inst, "after")
 	if lockErr != nil {
 		t.Fatalf("the reset kept the lock after returning: %v", lockErr)
 	}
@@ -75,7 +77,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 // or destroys anything.
 func TestReset_WaitsForAHeldLockThenRefuses(t *testing.T) {
 	root, inst := resetLockFixture(t)
-	hold, err := takeInstanceLock(inst, "apply")
+	hold, err := instancelock.Take(inst, "apply")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +116,7 @@ func TestReset_RunsThroughItsCreateUnderOneHold(t *testing.T) {
 	}
 	name := "fb-cli+reset"
 	inst := filepath.Join(root, name)
-	if _, err := provisionInstance(context.Background(), root, root, 0, true, func(string) (string, bool, error) { return name, false, nil }); err != nil {
+	if _, err := provisionHere(context.Background(), root, root, 0, true, func(string) (string, bool, error) { return name, false, nil }); err != nil {
 		t.Fatal(err)
 	}
 	chdirTo(t, root)

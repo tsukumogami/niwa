@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -286,7 +287,7 @@ func reentryResumeArgs(spec agentplan.LaunchSpec, l resumeLaunch) []string {
 	}
 	// Each plugin directory is its own element after its flag; a recorded
 	// directory is an absolute path, so none can be read as a flag.
-	pluginArgs, ok := pluginDirArgs(spec, l.PluginDirs)
+	pluginArgs, ok := launchplan.PluginDirArgs(spec, l.PluginDirs)
 	if !ok {
 		return nil
 	}

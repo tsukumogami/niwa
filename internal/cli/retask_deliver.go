@@ -15,7 +15,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // deliverer hands a worker the core classified its next task. Accepts can only
@@ -134,7 +136,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		// left out of the wake.
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
-	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: wakeWatcherOnPath()}
+	shape := launchplan.EnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: launchplan.WakeWatcherOnPath()}
 	env := resumeEnvShaped(os.Environ(), shape, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.wakeDir(), env, stderr)
 }
@@ -177,7 +179,7 @@ func savedModel(opts []string) (value string, present, ok bool) {
 // the same values (the core refuses a wake whose saved --settings differs from
 // the record), so the wake's process environment and the saved settings env
 // agree, and the caller's own NIWA_DISPATCH_MODE and NIWA_DISPATCH_PURPOSE,
-// which shapeLaunchEnv drops, can't stand in for them. A record with no mode
+// which launchplan.ShapeEnv drops, can't stand in for them. A record with no mode
 // (written before dispatch set one) and a watch-staged worker put back
 // no mode or purpose. Tying the purpose to the mode check is deliberate: every
 // record that carries a purpose was written by a dispatch that also set a
@@ -230,7 +232,7 @@ func resumeWakeArgs(spec agentplan.LaunchSpec, sessionID, workdir, prompt string
 // that is where Claude Code says why it started a copy. The output could echo
 // the saved options, so whatever shows it scrubs it first (wakeTail).
 func realRetaskWake(ctx context.Context, bin string, args []string, dir string, env []string, stderr io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, claudeRemoveTimeout)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.ClaudeRemoveTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
@@ -263,11 +265,11 @@ const wakeStderrWaitDelay = 2 * time.Second
 // background, so this started a copy as ..."). Writes are locked, since one
 // can still arrive after a WaitDelay expiry.
 type wakeTail struct {
-	tailBuffer
+	removalpass.TailBuffer
 }
 
 func newWakeTail() *wakeTail {
-	return &wakeTail{tailBuffer{max: wakeTailBytes}}
+	return &wakeTail{removalpass.TailBuffer{Max: wakeTailBytes}}
 }
 
 // longHexRun is a run of 32 or more hex digits, a token shape ScrubEvidence
@@ -291,7 +293,7 @@ func (w *wakeTail) note() string {
 			raw = raw[i+1:]
 		}
 	}
-	text := strings.TrimSpace(scrubGateText(raw, wakeTailBytes))
+	text := strings.TrimSpace(removalpass.ScrubGateText(raw, wakeTailBytes))
 	text = longHexRun.ReplaceAllString(text, "[redacted]")
 	if text == "" {
 		return ""

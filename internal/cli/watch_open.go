@@ -12,6 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -118,7 +121,7 @@ func runWatchOpen(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("watch open: not inside a niwa workspace")
 	}
 	return openStagedReview(cmd.Context(), cmd.OutOrStdout(), class.WorkspaceRoot, args[0],
-		newWatchOpenClientFunc(resolveGitHubToken()))
+		newWatchOpenClientFunc(provision.GitHubToken()))
 }
 
 // openStagedReview is watch open's decision for one staged review. It mirrors
@@ -147,9 +150,9 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	// fresh path, so every return goes through this one guarded release.
 	release := func() {}
 	if rec.InstancePath != "" {
-		unlock, err := takeInstanceLock(rec.InstancePath, "watch open")
+		unlock, err := instancelock.Take(rec.InstancePath, "watch open")
 		if err != nil {
-			return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %s", pr, handle, instanceLockReason(err))
+			return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %s", pr, handle, instancelock.Reason(err))
 		}
 		var once sync.Once
 		release = func() { once.Do(unlock) }
@@ -157,9 +160,9 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	defer release()
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
-		gate := newRemovalGate(root, removeStepWatchDiscard, out)
+		gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, out)
 		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate) {
-			reapDiscardedReview(newOnReapStep(root, out), root, rec)
+			reapDiscardedReview(removalpass.NewOnReapStep(root, out), root, rec)
 		}
 		return fmt.Errorf("watch open: the review session for %s is gone; nothing to open", pr)
 	}

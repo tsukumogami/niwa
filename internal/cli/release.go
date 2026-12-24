@@ -17,9 +17,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/githubclient"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -159,7 +164,7 @@ func releaseUsage(format string, args ...any) error {
 // releaseDocEntry is rel as a release document lists it, in the shape of a
 // released entry, and false when a value doesn't pass clidoc.Clean.
 func releaseDocEntry(rel release.Release) (clidoc.Released, bool) {
-	docs := releasedDocs([]release.Release{rel})
+	docs := removalpass.ReleasedDocs([]release.Release{rel})
 	if len(docs) != 1 {
 		return clidoc.Released{}, false
 	}
@@ -339,11 +344,11 @@ var releaseAuthorizer release.Authorizer = release.AllowAll
 // releaseAPIURL returns the NIWA_GITHUB_API_URL release add sends the
 // person's GitHub token to and records on the release, "" when it is unset
 // (GitHub's own API). A set value that fails the check every command makes on
-// it (checkedGitHubAPIURL) is refused with release-api-url-invalid before the
+// it (githubclient.APIURL) is refused with release-api-url-invalid before the
 // forge is asked, --unchecked or not. The refusal names the variable and the
 // reason, never the value, which can hold a password.
 func releaseAPIURL(instance string) (string, error) {
-	v, err := checkedGitHubAPIURL()
+	v, err := githubclient.APIURL()
 	if err != nil {
 		return "", releaseRefuse(instance, releaseAPIURLInvalid, "%v, and release add won't send your GitHub token there; unset it to ask GitHub's own API; nothing was recorded", err)
 	}
@@ -359,7 +364,7 @@ var releaseForge = func(token func() string) release.Forge {
 
 // githubReleaseForge answers the proof check from the GitHub API. removal
 // is set for the worktree branch proof a destroy makes, which asks
-// GitHub's own API (removalGitHubClient); release add, run by a person,
+// GitHub's own API (removalpass.RemovalGitHubClient); release add, run by a person,
 // keeps NIWA_GITHUB_API_URL and records it on the release.
 type githubReleaseForge struct {
 	token   func() string
@@ -370,7 +375,7 @@ type githubReleaseForge struct {
 func (f *githubReleaseForge) api() (*github.APIClient, error) {
 	if f.client == nil {
 		if f.removal {
-			f.client = removalGitHubClient(f.token())
+			f.client = removalpass.RemovalGitHubClient(f.token())
 			return f.client, nil
 		}
 		client, err := newGitHubClient(f.token)
@@ -571,7 +576,7 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 		return releaseRefuse(instance, releaseItemUnknown, "%v", err)
 	}
 
-	unlock, err := takeInstanceLock(dir, "release add")
+	unlock, err := instancelock.Take(dir, "release add")
 	if err != nil {
 		return err
 	}
@@ -582,8 +587,8 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 		return releaseRefuse(instance, releaseItemUnknown, "instance %s records no creation time, so a release can't be bound to it", instance)
 	}
 
-	home := userHomeDir()
-	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	home := enginebase.HomeDir()
+	env := removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 	defer env.Close()
 	commit, err := releaseItemCommit(ctx, env, dir, instance, item)
 	if err != nil {
@@ -593,11 +598,11 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 	// The repository on the forge is the one the workspace configuration
 	// names, read from the root and never from the clone's own remote,
 	// which the instance's agent can rewrite.
-	cfg, err := loadWorkspaceConfig(root)
+	cfg, err := sessionlist.LoadWorkspaceConfig(root)
 	if err != nil {
 		return releaseRefuse(instance, releaseUnchecked, "the workspace configuration can't be read, so the repository's forge isn't known: %v", err)
 	}
-	cloneURL, _ := cloneURLsFromConfig(cfg)(path.Base(item.Repo))
+	cloneURL, _ := removalpass.CloneURLsFromConfig(cfg)(path.Base(item.Repo))
 
 	forge := releaseForge(func() string { return env.GitHubToken(ctx) })
 	rel, err := releaseCheckAndPut(ctx, releaseCheck{
@@ -761,7 +766,7 @@ func releaseList(cmd *cobra.Command, args []string, jsonOut bool) error {
 		return err
 	}
 	instance := filepath.Base(dir)
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	// An instance with no creation time can hold no release: Load binds
 	// every release file to it.
 	created, _ := removal.InstanceCreated(dir)
@@ -772,7 +777,7 @@ func releaseList(cmd *cobra.Command, args []string, jsonOut bool) error {
 	}
 	// The tips are read as release add reads them. The forge isn't asked
 	// anything, so no token is resolved.
-	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 	defer env.Close()
 	branches, err := env.ReadBranches(ctx, dir)
 	if err != nil {
@@ -891,7 +896,7 @@ func releaseWithdrawCommand(cmd *cobra.Command, args []string, jsonOut bool) err
 	if err != nil {
 		return err
 	}
-	if err := releaseWithdraw(userHomeDir(), root, dir, item); err != nil {
+	if err := releaseWithdraw(enginebase.HomeDir(), root, dir, item); err != nil {
 		return err
 	}
 	if jsonOut {
@@ -922,7 +927,7 @@ func releaseWithdraw(home, root, dir string, item release.Item) error {
 	if err := release.ValidateItem(item); err != nil {
 		return refuse(releaseItemUnknown, "%v", err)
 	}
-	unlock, err := takeInstanceLock(dir, "release withdraw")
+	unlock, err := instancelock.Take(dir, "release withdraw")
 	if err != nil {
 		return err
 	}
@@ -956,7 +961,7 @@ func releaseLog(cmd *cobra.Command, args []string, jsonOut bool) error {
 	if len(args) == 1 {
 		instance = args[0]
 	}
-	recs, err := release.Removals(userHomeDir(), root, time.Now(), instance)
+	recs, err := release.Removals(enginebase.HomeDir(), root, time.Now(), instance)
 	if err != nil {
 		return fmt.Errorf("niwa: error: reading the removal records: %w", err)
 	}

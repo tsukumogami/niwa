@@ -16,7 +16,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -57,10 +59,10 @@ func gateTestEnv(t *testing.T) string {
 	t.Setenv("NIWA_BIN", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	prevHome, prevRecords := userHomeDir, callerRecordsHome
-	userHomeDir = func() string { return home }
-	callerRecordsHome = func() string { return home }
-	t.Cleanup(func() { userHomeDir, callerRecordsHome = prevHome, prevRecords })
+	prevHome, prevRecords := enginebase.HomeDir, removalpass.CallerRecordsHome
+	enginebase.HomeDir = func() string { return home }
+	removalpass.CallerRecordsHome = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir, removalpass.CallerRecordsHome = prevHome, prevRecords })
 	return home
 }
 
@@ -444,8 +446,8 @@ func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
 		work := trackWatchdogWork(t)
 		entered := make(chan struct{}, 1)
 		release := make(chan struct{})
-		prev := authorityReadSessionMapping
-		authorityReadSessionMapping = func(string, string) (workspace.SessionMapping, error) {
+		prev := removalpass.AuthorityReadSessionMapping
+		removalpass.AuthorityReadSessionMapping = func(string, string) (workspace.SessionMapping, error) {
 			signalEntered(entered)
 			<-release
 			return workspace.SessionMapping{}, errors.New("released")
@@ -454,7 +456,7 @@ func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
 			<-entered
 			close(release)
 			work.wait()
-			authorityReadSessionMapping = prev
+			removalpass.AuthorityReadSessionMapping = prev
 			gateWatchdog = prevWatchdog
 		})
 		doc := hookDoc(t, inst, payload)

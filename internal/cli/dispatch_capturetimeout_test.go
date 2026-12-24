@@ -6,6 +6,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
 // foregroundRunnerAgent is a launchable agent whose runner executes the turn in
@@ -15,7 +16,7 @@ import (
 func foregroundRunnerAgent(t *testing.T) agent.Agent {
 	t.Helper()
 	for _, ag := range agentplan.LaunchableAgents() {
-		spec, ok := dispatchLaunchSpec(ag)
+		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if ok && spec.Runner == agentplan.RunnerForeground {
 			return ag
 		}

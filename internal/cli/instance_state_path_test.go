@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -207,7 +208,7 @@ func TestStatePathKeylessCallerGetsItsOwnFile(t *testing.T) {
 	}
 	resumedRecordDir(t, modeTestSession, statePathNewID, inst)
 	// The resume tie holds: niwa's writers would find the recorded id.
-	if original, _, ok := resumedTie(statePathNewID, inst, f.root); !ok || original != modeTestSession {
+	if original, _, ok := removalpass.ResumedTie(statePathNewID, inst, f.root); !ok || original != modeTestSession {
 		t.Fatalf("resumedTie = %q, %v; the fixture should tie the new id to the recorded one", original, ok)
 	}
 	t.Setenv(waitSessionEnv(), statePathNewID)
@@ -363,7 +364,7 @@ func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 		// Set on a prompted resume's launch.
 		"internal/cli/resume.go: runResume": true,
 		// Dropped from every inherited environment.
-		"internal/cli/dispatch_env.go: shapeLaunchEnv": true,
+		"internal/launchplan/env.go: ShapeEnv": true,
 		// state-path itself: its registration, its help text, the command
 		// and the reader.
 		"internal/cli/instance_state_path.go: init":                    true,
@@ -406,7 +407,7 @@ func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 	for _, want := range []string{
 		"internal/cli/instance_state_path.go: instanceStatePath",
 		"internal/cli/resume.go: runResume",
-		"internal/cli/dispatch_env.go: shapeLaunchEnv",
+		"internal/launchplan/env.go: ShapeEnv",
 	} {
 		if !seen[want] {
 			t.Errorf("found no reference in %s; the scan is broken or the code moved (found %v)", want, found)

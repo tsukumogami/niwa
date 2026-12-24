@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -120,10 +121,10 @@ var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.Check
 // dispatch wrote that mapping: the mapping the check binds through, read by
 // the reader it reads with. A session with no mapping of its own is tied to
 // the dispatch of the session it resumes under a new id, through the tie the
-// check follows too (resumedTie). ok is false for a session neither names,
+// check follows too (removalpass.ResumedTie). ok is false for a session neither names,
 // a mapping a hook wrote included, and for any read that fails.
 func hookMappedDispatch(workspaceRoot, instanceRoot, sessionID string) (string, bool) {
-	m, err := authorityReadSessionMapping(workspaceRoot, sessionID)
+	m, err := removalpass.AuthorityReadSessionMapping(workspaceRoot, sessionID)
 	if err == nil {
 		if m.Origin == workspace.MappingOriginDispatch && m.DispatchID != "" {
 			return m.DispatchID, true
@@ -133,7 +134,7 @@ func hookMappedDispatch(workspaceRoot, instanceRoot, sessionID string) (string, 
 	if !errors.Is(err, fs.ErrNotExist) {
 		return "", false
 	}
-	if _, rm, ok := resumedTie(sessionID, workspace.CanonicalPath(instanceRoot), workspaceRoot); ok && rm.DispatchID != "" {
+	if _, rm, ok := removalpass.ResumedTie(sessionID, workspace.CanonicalPath(instanceRoot), workspaceRoot); ok && rm.DispatchID != "" {
 		return rm.DispatchID, true
 	}
 	return "", false

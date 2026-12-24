@@ -15,7 +15,10 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 // TestLineageAttributeNamesArePinned pins the nine names and their order. Other
@@ -33,14 +36,14 @@ func TestLineageAttributeNamesArePinned(t *testing.T) {
 		"niwa.authority.grant",
 		"niwa.dispatch.purpose",
 	}
-	if !slices.Equal(lineageAttributeNames, want) {
-		t.Fatalf("lineage attribute names = %v, want exactly %v", lineageAttributeNames, want)
+	if !slices.Equal(launchplan.AttributeNames, want) {
+		t.Fatalf("lineage attribute names = %v, want exactly %v", launchplan.AttributeNames, want)
 	}
 }
 
 func TestLineageEntriesOrderAndOmission(t *testing.T) {
 	var warn bytes.Buffer
-	got := lineageEntries(lineageInputs{
+	got := launchplan.AttributeEntries(launchplan.AttributeInputs{
 		Workspace:  "acme",
 		DispatchID: "00000000-0000-4000-8000-000000000001",
 		BriefID:    "sha256:abc",
@@ -76,7 +79,7 @@ func TestLineageEntriesDropValuesOutsideTheAlphabet(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var warn bytes.Buffer
-			got := lineageEntries(lineageInputs{Workspace: c.value}, &warn)
+			got := launchplan.AttributeEntries(launchplan.AttributeInputs{Workspace: c.value}, &warn)
 			if c.kept {
 				if len(got) != 1 || warn.Len() != 0 {
 					t.Fatalf("value should be kept: entries %v, warning %q", got, warn.String())
@@ -99,11 +102,11 @@ func TestLineageEntriesDropValuesOutsideTheAlphabet(t *testing.T) {
 var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func TestNewDispatchIDIsAVersion4UUID(t *testing.T) {
-	a, err := newDispatchID(rand.Reader)
+	a, err := launchreg.NewDispatchID(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newDispatchID(rand.Reader)
+	b, err := launchreg.NewDispatchID(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,17 +121,17 @@ func TestNewDispatchIDIsAVersion4UUID(t *testing.T) {
 }
 
 func TestNewDispatchIDFailsOnAShortRead(t *testing.T) {
-	if _, err := newDispatchID(bytes.NewReader([]byte{1, 2, 3})); err == nil {
+	if _, err := launchreg.NewDispatchID(bytes.NewReader([]byte{1, 2, 3})); err == nil {
 		t.Fatal("a random source that runs dry must fail the dispatch id")
 	}
 }
 
 func TestLineageSlugMapsUnderscores(t *testing.T) {
-	slug := sanitizeInstanceSlug("auth layer")
-	if got := lineageSlug(slug); got != "auth-layer" {
+	slug := provision.Slug("auth layer")
+	if got := launchplan.AttributeSlug(slug); got != "auth-layer" {
 		t.Fatalf("lineageSlug(%q) = %q, want auth-layer", slug, got)
 	}
-	if got := lineageSlug(sanitizeInstanceSlug("!!!")); got != "" {
+	if got := launchplan.AttributeSlug(provision.Slug("!!!")); got != "" {
 		t.Fatalf("a slug with nothing usable must stay empty, got %q", got)
 	}
 }
@@ -181,8 +184,8 @@ func TestValidateRequestedSkill(t *testing.T) {
 func TestBriefDigest(t *testing.T) {
 	// sha256("hello\n")
 	const want = "sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
-	if got := briefDigest([]byte("hello\n")); got != want {
-		t.Fatalf("briefDigest = %s, want %s", got, want)
+	if got := launchplan.BriefDigest([]byte("hello\n")); got != want {
+		t.Fatalf("BriefDigest = %s, want %s", got, want)
 	}
 }
 
@@ -502,10 +505,10 @@ func TestComposeRefusesAnInheritedValueTheParserWouldReject(t *testing.T) {
 func TestLineageWorkspace(t *testing.T) {
 	var warn bytes.Buffer
 	cfg := &config.WorkspaceConfig{Workspace: config.WorkspaceMeta{Name: "acme"}}
-	if got := lineageWorkspace(cfg, &warn); got != "acme" || warn.Len() != 0 {
+	if got := launchplan.AttributeWorkspace(cfg, &warn); got != "acme" || warn.Len() != 0 {
 		t.Fatalf("configured name: %q, warning %q", got, warn.String())
 	}
-	if got := lineageWorkspace(nil, &warn); got != "" {
+	if got := launchplan.AttributeWorkspace(nil, &warn); got != "" {
 		t.Fatalf("an unreadable configuration must leave the attribute out, got %q", got)
 	}
 	if !strings.Contains(warn.String(), "niwa.workspace") {
@@ -604,9 +607,9 @@ func TestLineageGuideQuotesTheWarnings(t *testing.T) {
 	if !strings.Contains(guide, "niwa dispatch: "+quoted) {
 		t.Errorf("%s doesn't quote the warning as niwa prints it:\n%s", guidePath, quoted)
 	}
-	alphabet := fmt.Sprintf("niwa dispatch: %s left out: its value doesn't fit the attribute alphabet", attrWorkspace)
+	alphabet := fmt.Sprintf("niwa dispatch: %s left out: its value doesn't fit the attribute alphabet", launchplan.AttrWorkspace)
 	var warn bytes.Buffer
-	lineageEntries(lineageInputs{Workspace: "has space"}, &warn)
+	launchplan.AttributeEntries(launchplan.AttributeInputs{Workspace: "has space"}, &warn)
 	if strings.TrimSpace(warn.String()) != alphabet || !strings.Contains(guide, alphabet) {
 		t.Errorf("%s doesn't quote the alphabet warning as niwa prints it: %q", guidePath, warn.String())
 	}

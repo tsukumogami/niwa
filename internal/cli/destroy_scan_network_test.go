@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // niwa destroy's scan reads each remote the way the removal pass reads a
@@ -25,11 +26,11 @@ import (
 // the pass tests do.
 func scanFileRemotes(t *testing.T) {
 	t.Helper()
-	prev := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	prev := removalpass.NewRemovalEnv
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { newRemovalEnv = prev })
+	t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 }
 
 // rewoundRemoteInstance is destroyScanInstance with one more commit made in

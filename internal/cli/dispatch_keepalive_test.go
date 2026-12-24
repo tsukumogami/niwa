@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 func kaBoolPtr(v bool) *bool { return &v }
@@ -40,7 +41,7 @@ func TestResolveDispatchKeepAlive(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			global := config.GlobalSettings{KeepAliveOnDispatch: tc.host}
-			inst := &instanceSettings{KeepAliveOnDispatch: tc.downstream}
+			inst := &provision.InstanceSettings{KeepAliveOnDispatch: tc.downstream}
 			if got := resolveDispatchKeepAlive(tc.flag, global, inst); got != tc.want {
 				t.Errorf("resolveDispatchKeepAlive = %v, want %v", got, tc.want)
 			}
@@ -48,7 +49,7 @@ func TestResolveDispatchKeepAlive(t *testing.T) {
 	}
 }
 
-// A nil instanceSettings (settings unreadable) is treated as "downstream
+// A nil provision.InstanceSettings (settings unreadable) is treated as "downstream
 // unset": the host default still fills.
 func TestResolveDispatchKeepAlive_NilInstance(t *testing.T) {
 	global := config.GlobalSettings{KeepAliveOnDispatch: kaBoolPtr(true)}
@@ -62,7 +63,7 @@ func TestResolveDispatchKeepAlive_NilInstance(t *testing.T) {
 // rename fails here (mirrors TestInstanceSettings_TagMatchesKey for RC).
 func TestInstanceSettings_KeepAliveTagMatchesKey(t *testing.T) {
 	v := true
-	data, err := json.Marshal(instanceSettings{KeepAliveOnDispatch: &v})
+	data, err := json.Marshal(provision.InstanceSettings{KeepAliveOnDispatch: &v})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,15 +131,15 @@ func TestRemoteControlEnabled(t *testing.T) {
 	cases := []struct {
 		name       string
 		rcInjected bool
-		inst       *instanceSettings
+		inst       *provision.InstanceSettings
 		want       bool
 	}{
 		{"injected", true, nil, true},
-		{"downstream-true", false, &instanceSettings{RemoteControlAtStartup: kaBoolPtr(true)}, true},
-		{"downstream-false", false, &instanceSettings{RemoteControlAtStartup: kaBoolPtr(false)}, false},
-		{"downstream-unset", false, &instanceSettings{}, false},
+		{"downstream-true", false, &provision.InstanceSettings{RemoteControlAtStartup: kaBoolPtr(true)}, true},
+		{"downstream-false", false, &provision.InstanceSettings{RemoteControlAtStartup: kaBoolPtr(false)}, false},
+		{"downstream-unset", false, &provision.InstanceSettings{}, false},
 		{"nil-instance", false, nil, false},
-		{"injected-wins-over-downstream-false", true, &instanceSettings{RemoteControlAtStartup: kaBoolPtr(false)}, true},
+		{"injected-wins-over-downstream-false", true, &provision.InstanceSettings{RemoteControlAtStartup: kaBoolPtr(false)}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

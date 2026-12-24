@@ -12,6 +12,11 @@ standard output.
 Both are `package main`, so nothing here can be imported, and they aren't part
 of a niwa release. They register nothing with niwa and write no niwa record.
 
+A third program, `agent`, stands in for `claude` or `codex` where niwa starts one:
+it takes the name it's run under, writes down the arguments, environment and folder
+of each start in `runs.jsonl` beside itself, and leaves the session records niwa
+reads. The tests that compare what niwa hands an agent start it.
+
 ## The host
 
 ```

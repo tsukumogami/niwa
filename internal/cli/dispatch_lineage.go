@@ -1,14 +1,11 @@
 package cli
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -20,6 +17,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -36,47 +36,10 @@ import (
 // This file resolves the inputs, validates every value, and composes the list.
 // It does not decide where the value goes; the dispatch path does.
 
-// The lineage attribute names, in the order niwa writes them. They are fixed:
-// other tools read them by name, so a rename here breaks every reader
-// silently. lineageAttributeNames pins the order and a test pins the list.
-//
-// The two authority attributes carry the dispatch's resolved level and grant
-// as observability only; the authority record in the instance is what any
-// reader that decides something reads.
-const (
-	attrDispatchID      = "niwa.dispatch.id"
-	attrDispatchSlug    = "niwa.dispatch.slug"
-	attrParentSessionID = "niwa.parent.session.id"
-	attrRequestedSkill  = "niwa.requested.skill"
-	attrBriefID         = "niwa.brief.id"
-	attrWorkspace       = "niwa.workspace"
-	attrAuthorityLevel  = "niwa.authority.level"
-	attrAuthorityGrant  = "niwa.authority.grant"
-	attrDispatchPurpose = "niwa.dispatch.purpose"
-)
-
-var lineageAttributeNames = []string{
-	attrDispatchID,
-	attrDispatchSlug,
-	attrParentSessionID,
-	attrRequestedSkill,
-	attrBriefID,
-	attrWorkspace,
-	attrAuthorityLevel,
-	attrAuthorityGrant,
-	attrDispatchPurpose,
-}
-
 // lineageNamespace is the prefix niwa owns. An inherited entry under it is
 // replaced by niwa's own value, or dropped when niwa sets none, so a worker
 // never carries a stale lineage attribute from whatever launched niwa.
 const lineageNamespace = "niwa."
-
-// lineageValuePattern is the alphabet every niwa value must fit. It leaves out
-// the characters that would split or corrupt the list (',', '=', '%', spaces,
-// quotes), so no value niwa writes can add an attribute or break the ones
-// beside it. A value outside it is dropped, not truncated or encoded.
-var lineageValuePattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 
 // The calling session's id and the dispatch id are checked through
 // authority.ValidSessionID and authority.ValidDispatchID: the authority
@@ -90,93 +53,6 @@ var requestedSkillPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z
 // developer's settings file. Both are small documents; anything larger is not
 // what it claims to be, and reading it whole would be the wrong response.
 const maxLineageFileBytes = 1 << 20
-
-// lineageInputs are the values before validation. An empty field means the
-// value doesn't exist for this dispatch, and its attribute is left out.
-type lineageInputs struct {
-	DispatchID      string
-	Slug            string
-	ParentSessionID string
-	RequestedSkill  string
-	BriefID         string
-	Workspace       string
-	// AuthorityLevel is the resolved level's name. AuthorityGrant is the
-	// granted authorities joined with "/" (a comma would split the list), or
-	// "none" (see grantAttribute).
-	AuthorityLevel string
-	AuthorityGrant string
-	// Purpose is the purpose the dispatch's lineage entry records, "" when
-	// it records none.
-	Purpose string
-}
-
-// lineageEntries renders the inputs as `key=value` entries in the fixed order.
-// An empty value is left out. A value outside lineageValuePattern is left out
-// too, and warn gets one line naming the attribute -- never the value, which
-// may be input the developer didn't mean to publish.
-func lineageEntries(in lineageInputs, warn io.Writer) []string {
-	values := map[string]string{
-		attrDispatchID:      in.DispatchID,
-		attrDispatchSlug:    in.Slug,
-		attrParentSessionID: in.ParentSessionID,
-		attrRequestedSkill:  in.RequestedSkill,
-		attrBriefID:         in.BriefID,
-		attrWorkspace:       in.Workspace,
-		attrAuthorityLevel:  in.AuthorityLevel,
-		attrAuthorityGrant:  in.AuthorityGrant,
-		attrDispatchPurpose: in.Purpose,
-	}
-	entries := make([]string, 0, len(lineageAttributeNames))
-	for _, name := range lineageAttributeNames {
-		v := values[name]
-		if v == "" {
-			continue
-		}
-		if !lineageValuePattern.MatchString(v) {
-			fmt.Fprintf(warn, "niwa dispatch: %s left out: its value doesn't fit the attribute alphabet\n", name)
-			continue
-		}
-		entries = append(entries, name+"="+v)
-	}
-	return entries
-}
-
-// newDispatchID returns a version-4 UUID read from r, the dispatch's identity.
-// It is independent of the instance token: the token only has to be unique in
-// one workspace's directory, and this has to be unique everywhere the
-// dispatch's telemetry ends up.
-func newDispatchID(r io.Reader) (string, error) {
-	var b [16]byte
-	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return "", fmt.Errorf("reading randomness for the dispatch id: %w", err)
-	}
-	b[6] = (b[6] & 0x0f) | 0x40 // version 4
-	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
-	h := hex.EncodeToString(b[:])
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32], nil
-}
-
-// lineageSlug is the dispatch slug as an attribute value. The instance slug
-// separates words with '_', which the attribute alphabet leaves out, so each
-// '_' is written as '-'. The slug has no '-' of its own (sanitizeInstanceSlug
-// collapses every other character to '_'), so the mapping is one-to-one.
-func lineageSlug(slug string) string {
-	return strings.ReplaceAll(slug, "_", "-")
-}
-
-// lineageWorkspace is the workspace attribute's value: the name in the
-// workspace's own configuration, the same for every instance and every
-// machine -- not the instance's directory name, and not a local alias a
-// workspace was initialized under, which only names the instance directories.
-// A configuration that couldn't be read leaves the attribute out, and warn
-// says so.
-func lineageWorkspace(cfg *config.WorkspaceConfig, warn io.Writer) string {
-	if cfg == nil {
-		fmt.Fprintf(warn, "niwa dispatch: %s left out: the workspace configuration couldn't be read\n", attrWorkspace)
-		return ""
-	}
-	return cfg.Workspace.Name
-}
 
 // parentSessionVar is the raw value of the variable the agent's launch spec
 // names for the calling session, or "" when the spec names none. Dispatch
@@ -211,7 +87,7 @@ type callerSession struct {
 	RecordResumeID string
 	// RecordDir is the record variable's raw value, "" when it is unset.
 	// RecordElsewhere says it names a directory outside the agent's own
-	// record root (callerRecordsRoot), so its record was not read: the
+	// record root (removalpass.CallerRecordsRoot), so its record was not read: the
 	// variable is the caller's to set, and a record it wrote itself names
 	// whatever session it likes. RecordsRoot is that root, "" when it
 	// can't be found.
@@ -256,7 +132,7 @@ var callerHasTerminal = func() bool { return callerplace.Terminal() || testhook.
 // spec, and the child's is returned.
 func callerLaunchSpec(child agentplan.LaunchSpec, getenv func(string) string) agentplan.LaunchSpec {
 	for _, ag := range agent.All() {
-		spec, ok := dispatchLaunchSpec(ag)
+		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if !ok {
 			continue
 		}
@@ -283,7 +159,7 @@ func readCallerSession(spec agentplan.LaunchSpec, getenv func(string) string) ca
 		if dir := getenv(l.SessionRecordEnv); dir != "" {
 			c.Marker = l.SessionRecordEnv
 			c.RecordDir = dir
-			c.RecordsRoot = callerRecordsRoot(spec.Records)
+			c.RecordsRoot = removalpass.CallerRecordsRoot(spec.Records)
 			if inRecordsRoot(dir, c.RecordsRoot, spec.Records.Depth) {
 				c.RecordID, c.RecordResumeID = readCallerRecord(dir, spec.Records)
 			} else {
@@ -344,30 +220,6 @@ func (c callerSession) recordElsewhereReason() string {
 // it holds.
 const callerWayOut = "a session niwa dispatch didn't start, such as an interactive chat at the workspace root, holds no named authority to pass on; to dispatch a worker that holds one, run niwa dispatch with --role or --grant from a terminal outside any agent session"
 
-// callerRecordsHome is the home directory the caller's record root is under.
-// It comes from the user database, not from $HOME: the caller sets its own
-// environment, and a $HOME it chose would make any directory it owns the
-// record root. Tests replace it.
-var callerRecordsHome = func() string {
-	u, err := user.Current()
-	if err != nil {
-		return ""
-	}
-	return u.HomeDir
-}
-
-// callerRecordsRoot is the directory the agent keeps its session records in,
-// under callerRecordsHome, or "" when the agent declares none or the home
-// can't be found. The agent's relocation variable (HomeEnv) isn't read, for
-// the same reason $HOME isn't.
-func callerRecordsRoot(r agentplan.SessionRecords) string {
-	home := callerRecordsHome()
-	if home == "" || !filepath.IsAbs(home) || len(r.HomePath) == 0 {
-		return ""
-	}
-	return filepath.Join(append([]string{home}, r.HomePath...)...)
-}
-
 // inRecordsRoot reports whether dir is a record directory depth levels
 // directly below root (one level when depth is unset), compared by file
 // identity so a symlinked home still matches. An empty root matches nothing.
@@ -404,14 +256,6 @@ func inRecordsRoot(dir, root string, depth int) bool {
 	return os.SameFile(a, b)
 }
 
-// maxCallerRecordBytes caps the caller's session record read. A session's
-// own record is a small JSON object.
-const maxCallerRecordBytes = 1 << 20
-
-// callerRecordOwnerUID is the uid the caller's session record must belong
-// to. Tests replace it to check that a record someone else owns is not read.
-var callerRecordOwnerUID = os.Getuid
-
 // readCallerRecordID is readCallerRecord's session id alone.
 func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
 	id, _ := readCallerRecord(dir, r)
@@ -421,58 +265,17 @@ func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
 // readCallerRecord returns the session id in the record held by dir, laid
 // out as r declares, and the id the record says the session was resumed
 // under, when r declares one, or "" for both when it can't be read safely
-// (readSessionRecordDoc).
+// (removalpass.ReadSessionRecordDoc).
 func readCallerRecord(dir string, r agentplan.SessionRecords) (id, resumeID string) {
-	doc, ok := readSessionRecordDoc(dir, r)
+	doc, ok := removalpass.ReadSessionRecordDoc(dir, r)
 	if !ok {
 		return "", ""
 	}
-	id = stringAt(doc, r.IDPath)
+	id = removalpass.StringAt(doc, r.IDPath)
 	if len(r.ResumeIDPath) > 0 {
-		resumeID = stringAt(doc, r.ResumeIDPath)
+		resumeID = removalpass.StringAt(doc, r.ResumeIDPath)
 	}
 	return id, resumeID
-}
-
-// readSessionRecordDoc decodes the record held by dir, laid out as r
-// declares, or reports false when it can't be read safely. The directory may
-// come from the environment, so only an absolute path to a real directory is
-// read, the record is opened without following a symlink or blocking on a
-// fifo, and it must be a regular file the current user owns, no larger than
-// maxCallerRecordBytes.
-func readSessionRecordDoc(dir string, r agentplan.SessionRecords) (map[string]any, bool) {
-	if r.FileName == "" || !filepath.IsAbs(dir) {
-		return nil, false
-	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return nil, false
-	}
-	f, err := os.OpenFile(filepath.Join(dir, r.FileName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, false
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != callerRecordOwnerUID() {
-		return nil, false
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxCallerRecordBytes+1))
-	if err != nil || len(data) > maxCallerRecordBytes {
-		return nil, false
-	}
-	if r.FirstLineOnly {
-		if i := strings.IndexByte(string(data), '\n'); i >= 0 {
-			data = data[:i]
-		}
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, false
-	}
-	return doc, true
 }
 
 // validateRequestedSkill checks a --skill value.
@@ -481,12 +284,6 @@ func validateRequestedSkill(skill string) error {
 		return nil
 	}
 	return fmt.Errorf("--skill %q is not of the form <plugin>:<name> (lowercase letters, digits and dashes)", skill)
-}
-
-// briefDigest is a brief's content identity: never its path or file name.
-func briefDigest(content []byte) string {
-	sum := sha256.Sum256(content)
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // briefBeforeOpen runs between readBriefFile's checks and its open. It does
@@ -726,9 +523,9 @@ func composeResourceAttributes(settingsValue, envValue string, own []string) (st
 // then niwa's own. When an inherited value can't be carried it says so on
 // warn, quoting nothing, and returns "": the dispatch goes ahead and the
 // worker keeps exactly the attributes it would have had without niwa.
-func composeDispatchLineage(warn io.Writer, spec agentplan.LaunchSpec, in lineageInputs) string {
-	own := lineageEntries(in, warn)
-	settingsValue, err := userSettingsAttributes(spec, userHomeDir(), os.Getenv)
+func composeDispatchLineage(warn io.Writer, spec agentplan.LaunchSpec, in launchplan.AttributeInputs) string {
+	own := launchplan.AttributeEntries(in, warn)
+	settingsValue, err := userSettingsAttributes(spec, enginebase.HomeDir(), os.Getenv)
 	if err == nil {
 		var value string
 		value, err = composeResourceAttributes(settingsValue, os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), own)

@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -79,6 +80,67 @@ func checkLaunchStore(root string, subs ...string) error {
 		}
 	}
 	return nil
+}
+
+// PrepareStoreDirs is prepareLaunchStore, for a directory of the launch store
+// another package writes.
+func PrepareStoreDirs(root string, subs ...string) error { return prepareLaunchStore(root, subs...) }
+
+// CheckStoreDirs is checkLaunchStore, for a directory of the launch store
+// another package reads.
+func CheckStoreDirs(root string, subs ...string) error { return checkLaunchStore(root, subs...) }
+
+// WriteStoreFile writes data to path as a 0600 file, through a temporary file
+// beside it and a rename, so a reader finds the old file or the new one. The
+// caller has checked the directory.
+func WriteStoreFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	err = tmp.Chmod(0o600)
+	if err == nil {
+		_, err = tmp.Write(data)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	return err
+}
+
+// ReadStoreFile reads a file in the launch store the way a reader about to
+// act on it must: opened without following a symlink, a regular file of the
+// current user with mode 0600, at most max bytes. No file there is an error
+// that wraps fs.ErrNotExist.
+func ReadStoreFile(path string, max int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if err := checkOwnerMode(info, 0o600); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
+	}
+	return data, nil
 }
 
 // makeStoreDirPrivate opens dir without following a link, checks the open

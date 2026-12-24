@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,8 +13,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/tui"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -250,10 +252,10 @@ func runDestroy(cmd *cobra.Command, args []string) error {
 // the subcommand and a note that no command is printed.
 func forceDestroyWaiver(name string) string {
 	const lead = "--force destroys the instance anyway and deletes this work; from the workspace root: "
-	if cmd, ok := destroyPasteCommand(name, "--force"); ok {
+	if cmd, ok := removalpass.DestroyPasteCommand(name, "--force"); ok {
 		return lead + cmd
 	}
-	return lead + "niwa destroy --force, naming the instance; " + noCommandNote
+	return lead + "niwa destroy --force, naming the instance; " + removalpass.NoCommandNote
 }
 
 // destroyCommand is niwa destroy's body; runDestroy prints the refusal
@@ -261,7 +263,7 @@ func forceDestroyWaiver(name string) string {
 func destroyCommand(cmd *cobra.Command, args []string) error {
 	cwd, err := resolvedCwd()
 	if err != nil {
-		return withAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 
 	var nameArg string
@@ -328,118 +330,10 @@ func destroyCommand(cmd *cobra.Command, args []string) error {
 	return fmt.Errorf("internal error: unhandled cwd class %s", class.Class)
 }
 
-// destroyForceScanDeadline bounds a forced destroy's whole scan: the
-// repositories' reads, the linked worktrees' and what the removal rule's
-// verdict reads. It starts from the pass's budget for one unit. A variable so
-// a test can shorten it.
-var destroyForceScanDeadline = passDeadline
-
 // forcedScanCheck is the check name a forced destroy waives a scan that
 // couldn't finish under: the scan isn't one of the removal rule's checks, so
 // it has a name of its own beside theirs.
 const forcedScanCheck = "scan"
-
-// destroyScanResult is what a destroy's scan of one instance found.
-type destroyScanResult struct {
-	scan     workspace.InstanceScan
-	findings []workspace.RepoScan
-	// judging is the set of linked worktrees the scan judged; nil when the
-	// scan didn't finish in time to hand it back.
-	judging *destroyWorktrees
-	err     error
-}
-
-// runDestroyScan scans the instance at instanceDir for unpushed work and
-// reads its linked worktrees. Unforced, it runs on the caller's ctx and the
-// worktrees are the ones destroy will remove. Forced, it builds its own set
-// of worktrees to judge and runs everything under ctx's deadline: every git
-// call the scan makes is started on ctx, whatever the scan passes, and a scan
-// still running at the deadline is given up on, with its error saying so.
-func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, instanceDir string, worktrees *destroyWorktrees, releases release.Set, force bool) destroyScanResult {
-	run := func() destroyScanResult {
-		res := destroyScanResult{judging: worktrees}
-		gitCmd := workspace.GitCommandFunc(scanEnv.ScanCommand)
-		fetch := workspace.RemoteFetchFunc(scanEnv.ScanFetch)
-		walkOf := func(w workspace.RepositoryWalkFunc) workspace.RepositoryWalkFunc { return w }
-		if force {
-			// A forced destroy's own worktrees read nothing; a second set,
-			// read as an unforced destroy reads them, is what the scan judges.
-			res.judging = newDestroyWorktrees(ctx, workspaceRoot, instanceDir, false)
-			gitCmd = func(_ context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
-				return scanEnv.ScanCommand(ctx, dir, env, args...)
-			}
-			fetch = func(_ context.Context, dir, remote string, ids []string) (string, error) {
-				return scanEnv.ScanFetch(ctx, dir, remote, ids)
-			}
-			walkOf = func(w workspace.RepositoryWalkFunc) workspace.RepositoryWalkFunc {
-				return func(_ context.Context, dir string) []workspace.WalkedRepository { return w(ctx, dir) }
-			}
-		}
-		scanOpts := []workspace.ScanOption{
-			workspace.WithReleases(releases),
-			workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
-			// Each linked worktree is read once, through its repository's
-			// worktree list, as cleanup reads it: read again as a repository
-			// of its own, a detached HEAD a release lets go would still be
-			// listed as unpushed work under the worktree's own name.
-			workspace.WithRepositoryWalk(walkOf(cleanupScanWalk(destroyScanWalk(scanEnv), res.judging.found))),
-			workspace.WithGitCommand(gitCmd),
-			workspace.WithRecheck(func(_ context.Context, dir, call string) error {
-				return scanEnv.ScanRecheck(ctx, dir, call)
-			}),
-			workspace.WithCaseTwins(removal.DropCaseTwins),
-			workspace.WithRemoteFetch(fetch),
-			// A remote two instances share is asked once per pass: the Env
-			// is the pass's, and so is its cache.
-			workspace.WithRemoteReadCache(scanEnv.ScanRemoteReads(), func(_ context.Context, dir string, args []string) (string, bool) {
-				return scanEnv.ScanRemoteKey(ctx, dir, args)
-			}),
-			// Every git call of the scan ends with ctx, forced or not: a
-			// pass's unit whose budget ran out stops scanning there, rather
-			// than reading every repository to the end, and is kept with
-			// the scan named as what ran out of time.
-			workspace.WithContext(ctx),
-		}
-		scan, err := workspace.ScanInstance(instanceDir, append(scanOpts, extraScanOptions...)...)
-		res.scan = scan
-		if err != nil {
-			res.err = fmt.Errorf("scanning the instance's repositories: %w", err)
-			return res
-		}
-		res.findings, res.err = res.judging.scan(ctx)
-		if res.err == nil && ctx.Err() != nil {
-			// A call the deadline killed reads as a repository the scan
-			// couldn't read, not as an error: the scan as a whole still
-			// didn't finish, and a walk cut short may have listed fewer
-			// repositories than there are. Forced or not, that is an
-			// error, which keeps.
-			if force {
-				res.err = fmt.Errorf("the scan hit its deadline of %s", destroyForceScanDeadline)
-			} else {
-				res.err = fmt.Errorf("the scan was cut short: %w", ctx.Err())
-			}
-		}
-		return res
-	}
-	if !force {
-		return run()
-	}
-	done := make(chan destroyScanResult, 1)
-	go func() { done <- run() }()
-	select {
-	case res := <-done:
-		return res
-	case <-ctx.Done():
-		// Whatever the scan is waiting on, it doesn't hold the destroy.
-		// Its worktrees are closed once it returns.
-		go func() {
-			if res := <-done; res.judging != nil && res.judging != worktrees {
-				res.judging.close()
-			}
-		}()
-		return destroyScanResult{err: fmt.Errorf("the scan hit its deadline of %s: %w", destroyForceScanDeadline, ctx.Err())}
-	}
-}
 
 // runDestroyInstance destroys a single instance directory. Used for:
 //   - destroy from inside an instance (writes landing path = workspace root)
@@ -469,10 +363,10 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// the session, say) can act on the instance between the running-session
 	// check below and the `claude rm` and removal that follow it. --force
 	// overrides what the checks find, never another command's hold.
-	unlock, err := takeInstanceLock(instanceDir, "destroy")
+	unlock, err := instancelock.Take(instanceDir, "destroy")
 	if err != nil {
-		return withAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy again once it is done",
-			filepath.Base(instanceDir), instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy again once it is done",
+			filepath.Base(instanceDir), instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 	}
 	defer unlock()
 
@@ -482,7 +376,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	if err := markerUnreadableError(instanceDir); err != nil {
 		return err
 	}
-	if err := removalPrelude(instanceDir); err != nil {
+	if err := removalpass.RemovalPrelude(instanceDir); err != nil {
 		return err
 	}
 
@@ -490,13 +384,13 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// ~/.niwa/w-<key>/scratch/, and every claude rm waits on the vet of the
 	// session's job directory under the jobs root ResolveJobsRoot gives.
 	cc := newClaudeCalls(workspaceRoot)
-	defer cc.close()
-	ctx := withClaudeCalls(context.Background(), cc)
+	defer cc.Close()
+	ctx := removalpass.WithClaudeCalls(context.Background(), cc)
 
 	// Before any prompt: a running session or the pre-removal command keeps
 	// the instance unless --force overrides them, and then each is named.
 	listSessions := listClaudeSessionsOnce(cc)
-	if err := refuseStillNeeded(cmd.ErrOrStderr(), verbDestroy, workspaceRoot, instanceDir, listSessions, force); err != nil {
+	if err := refuseStillNeeded(cmd.ErrOrStderr(), removalpass.VerbDestroy, workspaceRoot, instanceDir, listSessions, force); err != nil {
 		return err
 	}
 
@@ -506,7 +400,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// pre-removal command has been asked.
 	if workspace.IsLeftoverShape(instanceDir) {
 		if err := workspace.DestroyInstance(workspaceRoot, instanceDir); err != nil {
-			return withAnswer(err, clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(err, clidoc.AnswerCouldNotCheck)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Destroyed instance: %s\n", instanceDir)
 		if landingPath != "" {
@@ -522,13 +416,13 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// below. A vet that fails refuses after the judgment. --keep-session
 	// passes no session, so nothing of theirs is at stake.
 	var (
-		sessions []claudeSessionRow
-		jobs     []doomedJobDir
+		sessions []removalpass.ClaudeSessionRow
+		jobs     []removalpass.DoomedJobDir
 		vetErr   error
 	)
 	if !destroyKeepSession {
 		sessions = destroySessions(ctx, workspaceRoot, []string{instanceDir}, listSessions)
-		if vetErr = vetBeforeRemoval(ctx, cc, sessions); vetErr == nil {
+		if vetErr = removalpass.VetBeforeRemoval(ctx, cc, sessions); vetErr == nil {
 			jobs, vetErr = vettedJobDirs(cc, sessions)
 		}
 	}
@@ -537,14 +431,14 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// are removed through the no-follow walk before the sessions, never by
 	// git; unforced, each one's configuration and status are read with the
 	// scan.
-	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, force)
-	defer worktrees.close()
+	worktrees := removalpass.NewDestroyWorktrees(ctx, workspaceRoot, instanceDir, force)
+	defer worktrees.Close()
 
 	// What the instance's releases let go and what a forced destroy waives,
 	// for the removal record written right before the directory is removed.
 	// A forced destroy runs the same scan and verdict, so what --force lets
 	// go is listed and recorded, but it refuses on none of it.
-	judged, err := judgeInstanceWork(ctx, cmd.ErrOrStderr(), verbDestroy, workspaceRoot, instanceDir, worktrees, jobs, force)
+	judged, err := judgeInstanceWork(ctx, cmd.ErrOrStderr(), removalpass.VerbDestroy, workspaceRoot, instanceDir, worktrees, jobs, force)
 	if err != nil {
 		return err
 	}
@@ -555,7 +449,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// removal step, with the instance and every session in place. --force
 	// doesn't skip it: what it guards lies outside the instance.
 	if vetErr != nil {
-		return withAnswer(destroyVetRefusal(vetErr), vetAnswer(vetErr))
+		return removalpass.WithAnswer(destroyVetRefusal(vetErr), removalpass.VetAnswer(vetErr))
 	}
 
 	// The flip to removing, after the last judgment and the hooks that can
@@ -565,8 +459,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// A worktree the walk won't remove goes with the instance directory. The
 	// sessions are read again too: only the ones judged may go. A re-read that
 	// finds something restores the marker.
-	restoreMarker, err := beginRemoval(instanceDir, func() error {
-		if err := worktrees.recheck(ctx); err != nil {
+	restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
+		if err := worktrees.Recheck(ctx); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
 		if destroyKeepSession {
@@ -584,7 +478,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// its sessions. The record is taken back only when nothing was removed
 	// after all: no worktree was due to go and the directory's removal
 	// failed before it began, and no claude rm, which comes first, was due
-	// (rollback_rule.go). Otherwise it stays, since the work may already be
+	// (internal/removalpass/record_stays.go). Otherwise it stays, since the work may already be
 	// gone.
 	var record string
 	if len(releasedRels) > 0 || len(waived) > 0 || len(judged.letGo) > 0 {
@@ -592,18 +486,18 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		if err != nil {
 			restoreMarker()
 			return &releaseRefusal{
-				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
+				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalpass.RemovalRecordUnwritten,
 				Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the instance was kept with nothing removed: %v", err),
 			}
 		}
 		record = name
 		printWaived(cmd.ErrOrStderr(), waived)
 	}
-	worktreesDue := len(worktrees.toRemove()) > 0
+	worktreesDue := len(worktrees.ToRemove()) > 0
 
-	if err := worktrees.removeChecked(cmd.ErrOrStderr()); err != nil {
-		if !worktrees.removedAny {
-			if len(waived) == 0 && !removalRecordStays(true, false, releasedRels, judged.letGo) {
+	if err := worktrees.RemoveChecked(cmd.ErrOrStderr()); err != nil {
+		if !worktrees.RemovedAny {
+			if len(waived) == 0 && !removalpass.RemovalRecordStays(true, false, releasedRels, judged.letGo) {
 				takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
 			}
 			restoreMarker()
@@ -624,7 +518,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		if !worktreesDue && !rmDue && !errors.As(err, &started) {
 			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
 		}
-		return withAnswer(err, clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(err, clidoc.AnswerCouldNotCheck)
 	}
 
 	// The on-reap command and the session record come after the directory,
@@ -677,7 +571,7 @@ func runDestroyAtRoot(cmd *cobra.Command, workspaceRoot, nameArg string, force b
 
 	instances, err := workspace.EnumerateInstances(workspaceRoot)
 	if err != nil {
-		return withAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 
 	// Named: today's flow. Even at the workspace root, force passes through
@@ -829,13 +723,13 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}()
 	unlisted, err := workspace.UnlistedDirs(workspaceRoot)
 	if err != nil {
-		return withAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	if len(unlisted) > 0 {
 		cc := newClaudeCalls(workspaceRoot)
-		defer cc.close()
-		ctx := withClaudeCalls(context.Background(), cc)
-		scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+		defer cc.Close()
+		ctx := removalpass.WithClaudeCalls(context.Background(), cc)
+		scanEnv := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 		defer scanEnv.Close()
 		if err := judgment.holdUnlisted(ctx, scanEnv, unlisted); err != nil {
 			return err
@@ -856,7 +750,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}
 	scheduleGone, err := removeScheduleFor(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot)
 	if err != nil {
-		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
 	}
 	defer scheduleGone()
 	if err := judgment.unchanged(context.Background()); err != nil {
@@ -938,7 +832,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 
 	instances, err := workspace.EnumerateInstances(workspaceRoot)
 	if err != nil {
-		return withAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 
 	// Every instance's lock is taken before anything is checked and held
@@ -951,10 +845,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		}
 	}()
 	for _, inst := range instances {
-		release, err := takeInstanceLock(inst, "destroy")
+		release, err := instancelock.Take(inst, "destroy")
 		if err != nil {
-			return withAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy --workspace again once it is done",
-				filepath.Base(inst), instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy --workspace again once it is done",
+				filepath.Base(inst), instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 		}
 		releases = append(releases, release)
 	}
@@ -963,8 +857,8 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// so one instance something still needs refuses all of it. --workspace
 	// takes no --force, so there is nothing to override this with.
 	cc := newClaudeCalls(workspaceRoot)
-	defer cc.close()
-	ctx := withClaudeCalls(context.Background(), cc)
+	defer cc.Close()
+	ctx := removalpass.WithClaudeCalls(context.Background(), cc)
 	listSessions := listClaudeSessionsOnce(cc)
 	if kept := destroyPreflight(workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, false)
@@ -972,11 +866,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		for _, k := range kept {
 			answers = append(answers, k.Answer)
 		}
-		answer := combineAnswers(answers...)
+		answer := removalpass.CombineAnswers(answers...)
 		if answer == clidoc.AnswerCouldNotCheck {
-			return withAnswer(fmt.Errorf("nothing was destroyed: a check couldn't run for %d instance(s); run niwa destroy --workspace again", len(kept)), answer)
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: a check couldn't run for %d instance(s); run niwa destroy --workspace again", len(kept)), answer)
 		}
-		return withAnswer(fmt.Errorf("nothing was destroyed; %d instance(s) are still needed (destroy the others by name, or run niwa destroy --workspace again once nothing needs them)", len(kept)), answer)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed; %d instance(s) are still needed (destroy the others by name, or run niwa destroy --workspace again once nothing needs them)", len(kept)), answer)
 	}
 
 	// Directories the root holds that niwa doesn't list have no lock yet: the
@@ -1009,67 +903,67 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// and the configuration check on every repository the walk finds, a
 	// flagged one getting no further git call and being listed as loss naming
 	// the key.
-	scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	scanEnv := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer scanEnv.Close()
 
 	// Each instance's linked worktrees are found before the scan, so its walk
 	// reads each through its repository and not a second time as a repository
 	// of its own.
-	worktrees := make([]*destroyWorktrees, 0, len(instances))
+	worktrees := make([]*removalpass.DestroyWorktrees, 0, len(instances))
 	defer func() {
 		for _, w := range worktrees {
-			w.close()
+			w.Close()
 		}
 	}()
 	found := make(map[string][]removal.Worktree, len(instances))
 	created := make(map[string]time.Time, len(instances))
 	relSets := make(map[string]release.Set, len(instances))
 	for _, inst := range instances {
-		w := newDestroyWorktrees(ctx, workspaceRoot, inst, false)
+		w := removalpass.NewDestroyWorktrees(ctx, workspaceRoot, inst, false)
 		worktrees = append(worktrees, w)
-		found[inst] = w.found
+		found[inst] = w.Found
 		// The instance's releases, read once under the lock and bound to the
 		// creation time its state records. One that can't be read is no
 		// release, so the scan lists what it finds.
 		if c, err := removal.InstanceCreated(inst); err == nil {
 			created[inst] = c
-			relSets[inst] = release.Load(userHomeDir(), workspaceRoot, filepath.Base(inst), c)
+			relSets[inst] = release.Load(enginebase.HomeDir(), workspaceRoot, filepath.Base(inst), c)
 		}
 	}
 	walk := func(ctx context.Context, dir string) []workspace.WalkedRepository {
-		return cleanupScanWalk(destroyScanWalk(scanEnv), found[dir])(ctx, dir)
+		return removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(scanEnv), found[dir])(ctx, dir)
 	}
 	scans, scanErr := workspace.ScanInstancesParallel(workspaceRoot, instances, 0,
 		append(destroyScanOptions(ctx, scanEnv, walk),
 			workspace.WithReleasesFor(func(dir string) release.Set { return relSets[dir] }))...)
 	if scanErr != nil {
-		return withAnswer(fmt.Errorf("nothing was destroyed: scanning the instances' repositories: %w", scanErr), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: scanning the instances' repositories: %w", scanErr), clidoc.AnswerCouldNotCheck)
 	}
 	if len(scans) != len(instances) {
-		return withAnswer(fmt.Errorf("nothing was destroyed: the scan returned %d result(s) for %d instance(s)", len(scans), len(instances)), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: the scan returned %d result(s) for %d instance(s)", len(scans), len(instances)), clidoc.AnswerCouldNotCheck)
 	}
 	// The sessions destroy will pass to claude rm, which deletes each one's
 	// job directory: each directory is vetted, then judged with its instance
 	// below. A vet that fails refuses after the judgment and the confirmation.
 	// The session store is read once for them all: a read for each instance
 	// could fail for one and leave its sessions' directories unjudged.
-	var sessions []claudeSessionRow
-	var byInstance map[string][]claudeSessionRow
+	var sessions []removalpass.ClaudeSessionRow
+	var byInstance map[string][]removalpass.ClaudeSessionRow
 	var vetErr error
 	if !destroyKeepSession {
 		sessions, byInstance = destroySessionsByInstance(ctx, workspaceRoot, instances, listSessions)
-		vetErr = vetBeforeRemoval(ctx, cc, sessions)
+		vetErr = removalpass.VetBeforeRemoval(ctx, cc, sessions)
 	}
 
 	// Each instance's worktrees are read the way an unforced single-instance
 	// destroy reads them, one instance after another once the parallel scan is
 	// done. Something that changed under the walk refuses the whole destroy.
 	for i, inst := range instances {
-		var jobs []doomedJobDir
+		var jobs []removalpass.DoomedJobDir
 		if vetErr == nil {
 			jobs, vetErr = vettedJobDirs(cc, byInstance[filepath.Clean(inst)])
 		}
-		findings, err := worktrees[i].scan(ctx)
+		findings, err := worktrees[i].Scan(ctx)
 		if err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
@@ -1079,7 +973,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// Then every directory niwa doesn't list, under a holding name.
 	unlisted, err := workspace.UnlistedDirs(workspaceRoot)
 	if err != nil {
-		return withAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	if err := judgment.holdUnlisted(ctx, scanEnv, unlisted); err != nil {
 		return err
@@ -1123,7 +1017,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// disarmed and every instance kept.
 	scheduleGone, err := removeScheduleFor(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot)
 	if err != nil {
-		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
 	}
 	defer scheduleGone()
 
@@ -1142,7 +1036,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// A job directory that failed its vet, in any instance, stops the whole
 	// destroy before the first removal step, with nothing removed.
 	if vetErr != nil {
-		return withAnswer(destroyVetRefusal(vetErr), vetAnswer(vetErr))
+		return removalpass.WithAnswer(destroyVetRefusal(vetErr), removalpass.VetAnswer(vetErr))
 	}
 
 	// The worktrees, before the sessions, as an unforced single-instance
@@ -1154,7 +1048,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// through the no-follow walk with no git call in between; a worktree the
 	// walk won't remove goes with the instance directory.
 	for _, w := range worktrees {
-		if err := w.recheck(ctx); err != nil {
+		if err := w.Recheck(ctx); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
 	}
@@ -1176,7 +1070,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	}
 	judgment.checkWorktrees(ctx)
 	for _, w := range worktrees {
-		if err := w.removeChecked(cmd.ErrOrStderr()); err != nil {
+		if err := w.RemoveChecked(cmd.ErrOrStderr()); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
 	}
@@ -1252,22 +1146,16 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 // change the root, or take a lock, between the two.
 var afterDestroyJudgment func(workspaceRoot string)
 
-// extraScanOptions are options runDestroyScan adds after its own, so they win.
-// Only a test sets it: the scan reaches a GitHub remote by the network, which
-// a test can't, so it hands the scan a git builder and a fetch that follow a
-// local redirect and a fake forge.
-var extraScanOptions []workspace.ScanOption
-
 // guardStop is the refusal of the guard's error: the guard's text and the
 // answer it carries (held for something that appeared, could-not-check for
 // a read or a lock), with the step to take.
 func guardStop(err error, next string) error {
 	answer := clidoc.AnswerCouldNotCheck
-	var an refusalAnswerer
+	var an removalpass.RefusalAnswerer
 	if errors.As(err, &an) && an.RefusalAnswer() != "" {
 		answer = an.RefusalAnswer()
 	}
-	return withAnswer(fmt.Errorf("nothing was destroyed: %v; %s", err, next), answer)
+	return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %v; %s", err, next), answer)
 }
 
 // workspaceRemovalAnswer is the answer of an error DestroyWorkspace returns:
@@ -1304,24 +1192,24 @@ func newUnlistedInstanceGuard(workspaceRoot string, listed []string) (check func
 	check = func() error {
 		extra, err := workspace.UnlistedInstance(workspaceRoot, listed)
 		if err != nil {
-			return withAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 		}
 		if extra != "" {
 			// Something found: an instance that wasn't there when it was listed.
-			return withAnswer(fmt.Errorf("instance %s appeared while destroy ran and was kept", extra), clidoc.AnswerHeld)
+			return removalpass.WithAnswer(fmt.Errorf("instance %s appeared while destroy ran and was kept", extra), clidoc.AnswerHeld)
 		}
 		entries, err := os.ReadDir(workspaceRoot)
 		if err != nil {
-			return withAnswer(fmt.Errorf("reading workspace root: %w", err), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("reading workspace root: %w", err), clidoc.AnswerCouldNotCheck)
 		}
 		for _, e := range entries {
 			name := e.Name()
 			if !e.IsDir() || known[name] || held[name] != nil || strings.HasPrefix(name, ".") || !workspace.ValidName(name) {
 				continue
 			}
-			r, err := takeInstanceLock(filepath.Join(workspaceRoot, name), "destroy")
+			r, err := instancelock.Take(filepath.Join(workspaceRoot, name), "destroy")
 			if err != nil {
-				return withAnswer(fmt.Errorf("instance %s was kept: %s", name, instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
+				return removalpass.WithAnswer(fmt.Errorf("instance %s was kept: %s", name, instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 			}
 			held[name] = r
 		}
@@ -1339,18 +1227,5 @@ func loadWorkspaceName(workspaceRoot string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("loading workspace config: %w", err)
 	}
-	return resolveEffectiveWorkspaceName(workspaceRoot, result.Config)
-}
-
-// judgedWorktreePaths are the instance-relative paths of the worktrees the
-// destroy judges itself, for the outside check not to count them again. It
-// returns a non-nil slice on purpose, even when none were found: a nil
-// Policy.JudgedWorktrees switches the outside check back to reap's
-// whole-directory counting of .niwa/worktrees.
-func judgedWorktreePaths(found []removal.Worktree) []string {
-	out := []string{}
-	for _, w := range found {
-		out = append(out, filepath.ToSlash(w.Rel))
-	}
-	return out
+	return removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, result.Config)
 }

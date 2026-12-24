@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 )
 
 // reasonedTestError is a typed error that names its own reason word, the
@@ -246,7 +247,7 @@ func TestEveryRetaskStateWordIsAReasonWord(t *testing.T) {
 // A dispatch id niwa mints passes the dispatch-id format check.
 func TestAMintedDispatchIDPassesTheFormatCheck(t *testing.T) {
 	for i := 0; i < 32; i++ {
-		id, err := newDispatchID(rand.Reader)
+		id, err := launchreg.NewDispatchID(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

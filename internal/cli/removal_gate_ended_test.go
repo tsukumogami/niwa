@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -95,7 +97,7 @@ func TestSessionsEnded(t *testing.T) {
 		{"by name, unknown", removal.LivenessUnknown, ids, true, false},
 	}
 	for _, c := range cases {
-		if got := sessionsEnded(c.liveness, c.ids, c.byName); got != c.want {
+		if got := removalpass.SessionsEnded(c.liveness, c.ids, c.byName); got != c.want {
 			t.Errorf("%s: sessionsEnded = %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -108,7 +110,7 @@ func TestRemovalGateEnded_ReapOfAGoneHookSessionSaysOne(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
 	log := endedGate(t, f.root, 1)
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := endedRuns(t, log); len(got) != 1 || got[0] != "[1]" {
@@ -124,7 +126,7 @@ func TestRemovalGateEnded_ReapWithADamagedRecordStillSaysOne(t *testing.T) {
 	lockTestHome(t)
 	writeTestFile(t, filepath.Join(workspace.SessionsDir(f.root), resumedRunID+".json"), `{"session_id":`)
 	log := endedGate(t, f.root, 1)
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := endedRuns(t, log); len(got) != 1 || got[0] != "[1]" {
@@ -154,7 +156,7 @@ func TestRemovalGateEnded_ALiveOrUnreadableSecondSessionNeverReachesTheGate(t *t
 			t.Setenv(config.BeforeRemoveSessionsEndedEnv, "1")
 			tc.setup(t, f)
 			log := endedGate(t, f.root, 0)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +177,7 @@ func TestRemovalGateEnded_TheBackstopSaysEmpty(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	stubDestroyAll(t)
 	captureReapStderr(t)
 	t.Setenv(config.BeforeRemoveSessionsEndedEnv, "1")
@@ -217,24 +219,24 @@ func TestRemovalGateEnded_AddsNoReads(t *testing.T) {
 		if declare {
 			log = endedGate(t, f.root, 0)
 		}
-		prevList, prevFacts := listProcessesFunc, unitSessionFactsFunc
-		t.Cleanup(func() { listProcessesFunc, unitSessionFactsFunc = prevList, prevFacts })
-		listProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
+		prevList, prevFacts := removalpass.ListProcessesFunc, removalpass.UnitSessionFactsFunc
+		t.Cleanup(func() { removalpass.ListProcessesFunc, removalpass.UnitSessionFactsFunc = prevList, prevFacts })
+		removalpass.ListProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
 			listings++
 			return prevList(ctx, env)
 		}
-		unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+		removalpass.UnitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 			facts++
-			return prevFacts(ctx, root, inst, jobsDir, now)
+			return prevFacts(ctx, root, inst, jobsDir, now, warn)
 		}
-		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if res.Reaped != 1 {
 			t.Fatalf("reaped %d; want the unit reaped\nstderr:\n%s", res.Reaped, f.stderr.String())
 		}
-		listProcessesFunc, unitSessionFactsFunc = prevList, prevFacts
+		removalpass.ListProcessesFunc, removalpass.UnitSessionFactsFunc = prevList, prevFacts
 		if declare {
 			if got := endedRuns(t, log); len(got) != 1 || got[0] != "[1]" {
 				t.Fatalf("the gate saw %q; want one run with 1", got)
@@ -263,7 +265,7 @@ func TestRemovalGateEnded_AReapOfAStoppedSessionSaysEmpty(t *testing.T) {
 	// The first pass marks the unit over, and a pass on the mark asks the
 	// gate.
 	for range 2 {
-		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+		if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -339,17 +341,14 @@ func TestRemovalGateEnded_ALiveSessionIsRefusedBeforeTheGate(t *testing.T) {
 }
 
 // Only reap, retire, cleanup and destroy may tell the gate the sessions
-// ended. This pins the call sites: outside the gate's own file, checkEnded and
-// askEnded are called from actReap, cleanupInstance and preflightKept alone;
-// tellsEnded is set only where reap and retire build their steps, and byName,
+// ended. This pins the call sites: outside the gate's own file, CheckEnded and
+// askEnded are called from actReap, cleanupInstance and removalpass.PreflightKept alone;
+// TellsEnded is set only where reap and retire build their steps, and ByName,
 // which lets a stopped session count, only where retire does. Every other step
-// reaches the gate through check or ask, which pass it empty.
+// reaches the gate through Check or Ask, which pass it empty.
 func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 	fset := token.NewFileSet()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	files := commandSources(t)
 	var enders, tellers, named []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -367,16 +366,16 @@ func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "checkEnded" || sel.Sel.Name == "askEnded") {
-						if name != "removal_gate.go" {
+					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "CheckEnded" || sel.Sel.Name == "askEnded") {
+						if name != "../removalpass/removal_gate.go" {
 							enders = append(enders, name+":"+fn.Name.Name)
 						}
 					}
 				case *ast.KeyValueExpr:
-					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "tellsEnded" {
+					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "TellsEnded" {
 						tellers = append(tellers, name+":"+fn.Name.Name)
 					}
-					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "byName" {
+					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "ByName" {
 						named = append(named, name+":"+fn.Name.Name)
 					}
 				}
@@ -384,13 +383,13 @@ func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 			})
 		}
 	}
-	if want := []string{"cleanup.go:cleanupInstance", "destroy_preflight.go:preflightKept", "pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
+	if want := []string{"cleanup.go:cleanupInstance", "../removalpass/destroy_preflight.go:PreflightKept", "../removalpass/pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
 		t.Errorf("checkEnded/askEnded called from %v; want %v", enders, want)
 	}
 	if want := []string{"pass_marked.go:reapOneUnit"}; strings.Join(named, " ") != strings.Join(want, " ") {
 		t.Errorf("byName set in %v; want retire's reapOneUnit alone", named)
 	}
-	if want := []string{"pass.go:runPass", "pass_marked.go:reapOneUnit"}; strings.Join(tellers, " ") != strings.Join(want, " ") {
+	if want := []string{"pass_marked.go:reapOneUnit", "../removalpass/pass.go:Run"}; strings.Join(tellers, " ") != strings.Join(want, " ") {
 		t.Errorf("tellsEnded set in %v; want reap's pass and retire's reapOneUnit alone", tellers)
 	}
 }

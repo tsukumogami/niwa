@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
@@ -353,6 +354,15 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 				exitCode, strings.TrimSpace(scrubbed),
 			)
 		}
+		if childoutput.IsApart(ctx) {
+			child := childoutput.Child{
+				Step: childoutput.StepSecrets, Program: "infisical", ExitStatus: exitCode, Output: scrubbed,
+			}
+			if errors.Is(exportErr, vault.ErrProviderUnreachable) {
+				child.Sentinel = vault.ErrProviderUnreachable
+			}
+			exportErr = childoutput.Error(ctx, child, exportErr)
+		}
 		if ctx.Err() != nil {
 			// The caller ended the call, so the failure says nothing
 			// about the vault: it is neither classified nor
@@ -385,10 +395,12 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 		// The export exited 0, so the service answered; output niwa
 		// can't read is not a lapse and needs no probe.
 		scrubbed := vault.ScrubStderr(ctx, stderrBytes)
-		return nil, vault.VersionToken{}, vault.Classify(secret.Errorf(
+		return nil, vault.VersionToken{}, vault.Classify(childoutput.Error(ctx, childoutput.Child{
+			Step: childoutput.StepSecrets, Program: "infisical", Output: scrubbed,
+		}, secret.Errorf(
 			"infisical: parsing export output (stderr=%q): %w",
 			strings.TrimSpace(scrubbed), parseErr,
-		), vault.FailureClass{Class: vault.ClassAnswered})
+		)), vault.FailureClass{Class: vault.ClassAnswered})
 	}
 
 	return values, buildVersionToken(project, values), nil

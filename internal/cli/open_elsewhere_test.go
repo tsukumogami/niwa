@@ -15,42 +15,43 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
 func TestSessionOpenElsewhere(t *testing.T) {
 	const sid, job = "sid", "job"
-	stopped := claudeSessionRow{ID: job, SessionID: sid}
-	running := claudeSessionRow{ID: job, SessionID: sid, PID: 1}
-	other := claudeSessionRow{SessionID: sid, PID: 2}
-	foreign := claudeSessionRow{ID: "copy", SessionID: sid, PID: 3, Status: "idle"}
+	stopped := removalpass.ClaudeSessionRow{ID: job, SessionID: sid}
+	running := removalpass.ClaudeSessionRow{ID: job, SessionID: sid, PID: 1}
+	other := removalpass.ClaudeSessionRow{SessionID: sid, PID: 2}
+	foreign := removalpass.ClaudeSessionRow{ID: "copy", SessionID: sid, PID: 3, Status: "idle"}
 	cases := []struct {
 		name string
-		rows []claudeSessionRow
+		rows []removalpass.ClaudeSessionRow
 		want bool
 	}{
 		{"no rows", nil, false},
-		{"stopped job alone", []claudeSessionRow{stopped}, false},
-		{"running job alone", []claudeSessionRow{running}, false},
-		{"stopped job and another program's row", []claudeSessionRow{stopped, other}, true},
-		{"stopped job and a running row under another short id", []claudeSessionRow{stopped, foreign}, true},
-		{"another program's row alone", []claudeSessionRow{other}, true},
-		{"a running row under another short id alone", []claudeSessionRow{foreign}, false},
-		{"running job and another program's row", []claudeSessionRow{running, other}, false},
-		{"stopped job and a copy under its own session id", []claudeSessionRow{stopped, {ID: "copy", SessionID: "copy-sid", PID: 4}}, false},
+		{"stopped job alone", []removalpass.ClaudeSessionRow{stopped}, false},
+		{"running job alone", []removalpass.ClaudeSessionRow{running}, false},
+		{"stopped job and another program's row", []removalpass.ClaudeSessionRow{stopped, other}, true},
+		{"stopped job and a running row under another short id", []removalpass.ClaudeSessionRow{stopped, foreign}, true},
+		{"another program's row alone", []removalpass.ClaudeSessionRow{other}, true},
+		{"a running row under another short id alone", []removalpass.ClaudeSessionRow{foreign}, false},
+		{"running job and another program's row", []removalpass.ClaudeSessionRow{running, other}, false},
+		{"stopped job and a copy under its own session id", []removalpass.ClaudeSessionRow{stopped, {ID: "copy", SessionID: "copy-sid", PID: 4}}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			reversed := slices.Clone(c.rows)
 			slices.Reverse(reversed)
-			for _, rows := range [][]claudeSessionRow{c.rows, reversed} {
+			for _, rows := range [][]removalpass.ClaudeSessionRow{c.rows, reversed} {
 				if got := sessionOpenElsewhere(rows, sid, job); got != c.want {
 					t.Errorf("rows %+v: open elsewhere = %v, want %v", rows, got, c.want)
 				}
 			}
 		})
 	}
-	if sessionOpenElsewhere([]claudeSessionRow{{}, {PID: 1}}, "", "") {
+	if sessionOpenElsewhere([]removalpass.ClaudeSessionRow{{}, {PID: 1}}, "", "") {
 		t.Error("a session with no id reads as open elsewhere")
 	}
 }
@@ -178,7 +179,7 @@ func TestResumeRefusesASessionOpenElsewhere(t *testing.T) {
 		f.writeRecord(t, f.record())
 		f.writeTranscript(t, resumeTestSessionID)
 		f.presentInstance(t)
-		f.sessions = []claudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+		f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
 		closeIt := openElsewhere(t, resumeTestSessionID, f.instancePath(), otherFirst)
 
 		_, _, err := runResumeCmd(t, resumeTestInstance, "BRAVO")
@@ -324,10 +325,10 @@ func TestDiscardKeepsAReviewOpenedElsewhereBetweenItsChecks(t *testing.T) {
 		d, rec, jobDir := judgeFirstReview(t)
 		d.destroyForReal()
 		d.claude.setState(t, rec.ShortID, "done")
-		closed := listClaudeSessionsFunc
+		closed := removalpass.ListClaudeSessionsFunc
 		openElsewhere(t, rec.SessionID, rec.InstancePath, otherFirst)
-		open, listings := listClaudeSessionsFunc, 0
-		listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+		open, listings := removalpass.ListClaudeSessionsFunc, 0
+		removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 			if listings++; listings == 1 {
 				return closed(ctx)
 			}

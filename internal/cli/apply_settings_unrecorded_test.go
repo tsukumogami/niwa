@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -149,7 +150,7 @@ func (w *settingsRecordWorkspace) addMarketplaceRepo(t *testing.T) {
 		},
 	}}
 
-	runClaudePluginCmd = func(ctx context.Context, dir string, args ...string) error {
+	provision.RunClaudePluginCmd = func(ctx context.Context, dir string, args ...string) error {
 		if args[0] != "marketplace" || !filepath.IsAbs(args[2]) {
 			return pluginCmdWritingLocalSettings(ctx, dir, args...)
 		}

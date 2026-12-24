@@ -17,6 +17,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // syntheticLaunchSpec is a launch description shaped unlike the one niwa ships
@@ -505,15 +506,15 @@ func TestRealDispatchLaunch_SetupFailuresAreTyped(t *testing.T) {
 // TestQuoteEntryKeepsTheEnd: a long value is cut from the front, so a path's
 // last element survives, and a message is cut from the back.
 func TestQuoteEntryKeepsTheEnd(t *testing.T) {
-	long := "/" + strings.Repeat("d", 2*maxQuotedEntryRunes) + "/named-plugin"
-	got := quoteEntry(long)
+	long := "/" + strings.Repeat("d", 2*launchplan.MaxQuotedEntryRunes) + "/named-plugin"
+	got := launchplan.QuoteEntry(long)
 	if !strings.HasPrefix(got, `..."`) || !strings.HasSuffix(got, `/named-plugin"`) {
 		t.Errorf("quoteEntry(long path) = %s, want a leading ... and the last element kept", got)
 	}
-	if n := len([]rune(strings.TrimPrefix(got, "..."))); n != maxQuotedEntryRunes+2 {
-		t.Errorf("quoteEntry kept %d quoted runes, want %d", n, maxQuotedEntryRunes+2)
+	if n := len([]rune(strings.TrimPrefix(got, "..."))); n != launchplan.MaxQuotedEntryRunes+2 {
+		t.Errorf("quoteEntry kept %d quoted runes, want %d", n, launchplan.MaxQuotedEntryRunes+2)
 	}
-	if got := quoteEntry("/short"); got != `"/short"` {
+	if got := launchplan.QuoteEntry("/short"); got != `"/short"` {
 		t.Errorf("quoteEntry(short) = %s, want it whole", got)
 	}
 	msg := "invalid character 'x' looking for beginning of value" + strings.Repeat(" padding", 20)

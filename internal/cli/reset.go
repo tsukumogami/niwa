@@ -11,6 +11,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -126,9 +128,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// instance until the new one is ready: it destroys and then creates under
 	// the one hold, neither taking the lock again (that would block on this
 	// hold), so no apply can start between the two.
-	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "reset")
+	releaseInstance, lockErr := provision.TakeLock(instanceDir, "reset")
 	if lockErr != nil {
-		return busyInstanceError(instanceDir, lockErr)
+		return provision.BusyError(instanceDir, lockErr)
 	}
 	defer releaseInstance()
 
@@ -140,8 +142,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// ~/.niwa/w-<key>/scratch/, as destroy's do. The claude stop of a forced
 	// reset doesn't: like niwa stop's, it runs from niwa's own directory.
 	cc := newClaudeCalls(workspaceRoot)
-	defer cc.close()
-	ctx = withClaudeCalls(ctx, cc)
+	defer cc.Close()
+	ctx = removalpass.WithClaudeCalls(ctx, cc)
 
 	if !resetForce {
 		// An unreadable marker names its own way out, which is by hand.
@@ -172,20 +174,20 @@ func runReset(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("loading workspace config: %w", err)
 	}
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := newGitHubClient(provision.GitHubToken)
 	if err != nil {
 		return err
 	}
 
 	applier := workspace.NewApplier(gh)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
 	// Reset runs runPipeline; wire the plugin auto-installer so the
 	// rank-2 overlay notice fired during the pipeline triggers
 	// /niwa:migrate-config install. Reset doesn't surface its own
 	// --no-install-plugins flag — the persistent
 	// auto_install_plugins=false global setting is honored.
-	configurePluginAutoInstall(applier, false)
+	provision.ConfigurePluginInstall(applier, false)
 
 	// Reconcile before the config drives the rebuild (issue #227) -- reset exists
 	// to rebuild from the current config. Reports through the applier's default
@@ -226,8 +228,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return resetRefused(workspaceRoot, instanceDir, err)
 		}
-		defer worktrees.close()
-		restoreMarker, err := beginRemoval(instanceDir, func() error {
+		defer worktrees.Close()
+		restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
 			return recheckReset(ctx, workspaceRoot, instanceDir, worktrees)
 		})
 		if err != nil {
@@ -238,7 +240,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				restoreMarker()
 				return resetRefused(workspaceRoot, instanceDir, &releaseRefusal{
-					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
+					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalpass.RemovalRecordUnwritten,
 					Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the instance was kept with nothing removed: %v", err),
 				})
 			}
@@ -265,7 +267,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// is the directory name being recreated (e.g. "myws-2"). When the
 	// workspace was initialized with `niwa init <name>`, the registry
 	// entry lives under the override name, not cfg.Workspace.Name.
-	registryName, err := resolveEffectiveWorkspaceName(workspaceRoot, cfg)
+	registryName, err := removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return err
 	}

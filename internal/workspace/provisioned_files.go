@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -169,6 +170,32 @@ func RecordProvisionedFiles(instancePath string) error {
 	}
 	if stopped != nil {
 		return fmt.Errorf("recording provisioned files: stopped after %d: %w", recorded, stopped)
+	}
+	return nil
+}
+
+// recordWrittenFiles records the files at paths, which a create that is still
+// running has just written, in the instance's state with the hash of what they
+// hold now. A path recorded before is recorded anew. The state keeps saying that
+// the instance is being made.
+func recordWrittenFiles(instanceRoot string, paths []string, now time.Time) error {
+	state, err := LoadState(instanceRoot)
+	if err != nil {
+		return fmt.Errorf("recording the files written so far: %w", err)
+	}
+	for _, path := range paths {
+		mf, err := hashManagedFile(path, nil, now)
+		if err != nil {
+			return fmt.Errorf("recording the files written so far: %w", err)
+		}
+		if i := slices.IndexFunc(state.ManagedFiles, func(m ManagedFile) bool { return m.Path == path }); i >= 0 {
+			state.ManagedFiles[i] = mf
+		} else {
+			state.ManagedFiles = append(state.ManagedFiles, mf)
+		}
+	}
+	if err := SaveState(instanceRoot, state); err != nil {
+		return fmt.Errorf("recording the files written so far: %w", err)
 	}
 	return nil
 }

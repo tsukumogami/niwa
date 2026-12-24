@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // wayOutHintMax is how many characters of [session.admission] way_out a
@@ -25,8 +27,8 @@ const (
 func wayOutBlock(workspaceRoot string) string {
 	hint := workspaceWayOutHint(workspaceRoot)
 	jobsDir, jobsErr := passJobsRoot()
-	res, err := runPass(context.Background(), workspaceRoot, passVerdictOnly,
-		passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now()})
+	res, err := runPass(context.Background(), workspaceRoot, removalpass.PassVerdictOnly,
+		removalpass.PassScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now()})
 	if err != nil || res.SettingsInvalid {
 		return formatWayOut(nil, false, hint)
 	}
@@ -35,14 +37,14 @@ func wayOutBlock(workspaceRoot string) string {
 
 // formatWayOut renders the block. judged is false when the verdict pass
 // couldn't judge. No line carries a size or a path.
-func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
+func formatWayOut(vs []removalpass.UnitVerdict, judged bool, hint string) string {
 	var b strings.Builder
 	b.WriteString(wayOutHeading + "\n")
 	if !judged {
 		b.WriteString("  the verdict pass could not judge the instances; run 'niwa reap --verdict-only' to see why.\n")
 		return strings.TrimSuffix(b.String(), "\n")
 	}
-	var reap, kept []unitVerdict
+	var reap, kept []removalpass.UnitVerdict
 	for _, u := range vs {
 		if u.Reached && u.Verdict.Kind == removal.Reap {
 			reap = append(reap, u)
@@ -55,7 +57,7 @@ func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
 	} else {
 		b.WriteString("  reap would remove:\n")
 		for _, u := range reap {
-			fmt.Fprintf(&b, "    %s\n", removal.ScrubEvidence(u.Name, verdictNameMax))
+			fmt.Fprintf(&b, "    %s\n", removal.ScrubEvidence(u.Name, removalpass.VerdictNameMax))
 		}
 	}
 	noun := "instances"
@@ -64,9 +66,9 @@ func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
 	}
 	fmt.Fprintf(&b, "  reap keeps %d %s:\n", len(kept), noun)
 	for _, u := range kept {
-		name := removal.ScrubEvidence(u.Name, verdictNameMax)
+		name := removal.ScrubEvidence(u.Name, removalpass.VerdictNameMax)
 		if !u.Reached {
-			fmt.Fprintf(&b, "    %s: %s\n", name, u.verdictLabel())
+			fmt.Fprintf(&b, "    %s: %s\n", name, u.VerdictLabel())
 			continue
 		}
 		c, ok := u.Verdict.First()
@@ -74,7 +76,7 @@ func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
 			fmt.Fprintf(&b, "    %s: kept\n", name)
 			continue
 		}
-		fmt.Fprintf(&b, "    %s: %s check: %s\n", name, c.Name, removal.ScrubEvidence(c.Evidence, verdictEvidenceMax))
+		fmt.Fprintf(&b, "    %s: %s check: %s\n", name, c.Name, removal.ScrubEvidence(c.Evidence, removalpass.VerdictEvidenceMax))
 	}
 	b.WriteString("  " + wayOutClosing + "\n")
 	if hint = scrubWayOutHint(hint); hint != "" {
@@ -92,7 +94,7 @@ func scrubWayOutHint(hint string) string {
 // workspaceWayOutHint reads the hint from the workspace config. A config that
 // doesn't load sets none.
 func workspaceWayOutHint(workspaceRoot string) string {
-	if cfg, err := loadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
+	if cfg, err := sessionlist.LoadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
 		return cfg.Session.Admission.WayOut
 	}
 	return ""

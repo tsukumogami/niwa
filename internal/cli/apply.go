@@ -12,6 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -161,7 +163,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 
 	// Built before anything is taken or written, so an address the check
 	// refuses changes nothing. Only a worktree apply, handled above, builds none.
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := newGitHubClient(provision.GitHubToken)
 	if err != nil {
 		return err
 	}
@@ -192,7 +194,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	}
 
 	applier := newInteractiveApplier(gh)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	applier.NoPull = applyNoPull
 	applier.AllowDirty = applyAllowDirty
 	// --parallel wins when > 0; otherwise the [global] clone_workers config
@@ -204,7 +206,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// rather than one per instance. The collector deduplicates, so a key
 	// missing in every instance is named once.
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
-	configurePluginAutoInstall(applier, applyNoInstallPlugins)
+	provision.ConfigurePluginInstall(applier, applyNoInstallPlugins)
 	if applyAllowDirty {
 		// PRD R32: --allow-dirty is meaningless under the snapshot
 		// model and slated for removal in v1.1. Print the deprecation
@@ -243,7 +245,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// Resolve the effective workspace name for registry operations.
 	// configDir is `<workspaceRoot>/.niwa`, so its parent is where
 	// `niwa init <name>` persisted any ConfigNameOverride.
-	effectiveName, nameErr := resolveEffectiveWorkspaceName(filepath.Dir(configDir), cfg)
+	effectiveName, nameErr := removalpass.ResolveEffectiveWorkspaceName(filepath.Dir(configDir), cfg)
 	if nameErr != nil {
 		return nameErr
 	}
@@ -399,11 +401,11 @@ var errInstanceGone = errors.New("the instance no longer exists")
 //
 // Lock order: a root apply already holds the workspace's apply lock, and takes
 // each instance's lock under it. The removal pass's trim holds an instance's lock and
-// only tries the apply lock, without waiting (see tryApplyLockFunc), so neither
+// only tries the apply lock, without waiting (see removalpass.TryApplyLockFunc), so neither
 // side can wait on the other for good.
 func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *config.WorkspaceConfig, configDir, instanceRoot string, cascading bool) (skipped bool, err error) {
 	errOut := cmd.ErrOrStderr()
-	release, lockErr := takeInstanceLockWait(instanceRoot, "apply")
+	release, lockErr := provision.TakeLock(instanceRoot, "apply")
 	if lockErr != nil {
 		if cascading {
 			if st, err := workspace.LoadState(instanceRoot); err == nil && st.EffectiveLifecycle() == workspace.LifecycleRemoving {
@@ -411,7 +413,7 @@ func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *c
 				return true, nil
 			}
 		}
-		return false, busyInstanceError(instanceRoot, lockErr)
+		return false, provision.BusyError(instanceRoot, lockErr)
 	}
 	defer release()
 

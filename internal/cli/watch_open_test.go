@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -58,12 +59,12 @@ func newWatchOpenFixture(t *testing.T) *watchOpenFixture {
 		live:         true,
 		heldAtAttach: -1,
 	}
-	origLive, origLock, origDestroy, origAttach := stagedInstanceLiveFunc, tryInstanceLockFunc, destroyInstanceFunc, watchOpenAttachFunc
+	origLive, origLock, origDestroy, origAttach := stagedInstanceLiveFunc, instancelock.TryFunc, destroyInstanceFunc, watchOpenAttachFunc
 	t.Cleanup(func() {
-		stagedInstanceLiveFunc, tryInstanceLockFunc, destroyInstanceFunc, watchOpenAttachFunc = origLive, origLock, origDestroy, origAttach
+		stagedInstanceLiveFunc, instancelock.TryFunc, destroyInstanceFunc, watchOpenAttachFunc = origLive, origLock, origDestroy, origAttach
 	})
 	stagedInstanceLiveFunc = func(_, _ string) bool { return f.live }
-	tryInstanceLockFunc = func(string, string) (func(), error) {
+	instancelock.TryFunc = func(string, string) (func(), error) {
 		if f.lockErr != nil {
 			return nil, f.lockErr
 		}

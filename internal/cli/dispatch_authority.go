@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -80,10 +81,6 @@ func (v optionalStringValue) Set(s string) error {
 }
 
 func (optionalStringValue) Type() string { return "string" }
-
-// writeAuthorityRecordFunc writes the record at (8a). It is a variable so a
-// test can make the write fail and watch the rollback.
-var writeAuthorityRecordFunc = workspace.WriteAuthorityRecord
 
 // dispatchAuthority is what (2e) resolved: the request, the policy and
 // overlay it was resolved against, the record's policy fields, the parent
@@ -429,7 +426,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		}
 		return nil, refuse("loading %s: %v; dispatch resolves its authority from that file and won't fall back to a default", wsConfigPath, cfgErr)
 	}
-	sourceURL, err := registeredConfigSourceURL(workspaceRoot, wsConfig, gc)
+	sourceURL, err := removalpass.RegisteredConfigSourceURL(workspaceRoot, wsConfig, gc)
 	if err != nil {
 		return nil, refuse("%v", err)
 	}
@@ -1260,7 +1257,7 @@ func dispatchMappingNaming(workspaceRoot, instance string) (workspace.SessionMap
 		return workspace.SessionMapping{}, false, err
 	}
 	for _, m := range mappings {
-		if m.Origin == workspace.MappingOriginDispatch && mappingNamesInstance(m, instance) {
+		if m.Origin == workspace.MappingOriginDispatch && removalpass.MappingNamesInstance(m, instance) {
 			return m, true, nil
 		}
 	}
@@ -1406,7 +1403,7 @@ func provisionedAuthorityOverlay(auth *dispatchAuthority, workspaceRoot, instanc
 	if rootState, err := workspace.LoadState(workspaceRoot); err == nil && rootState.NoOverlay {
 		return nil, nil
 	}
-	sourceURL, err := registeredConfigSourceURL(workspaceRoot, cfg, gc)
+	sourceURL, err := removalpass.RegisteredConfigSourceURL(workspaceRoot, cfg, gc)
 	if err != nil {
 		return nil, err
 	}

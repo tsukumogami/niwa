@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -148,7 +149,7 @@ func TestWatchDiscardRule_KeepsAReviewInstanceAndDeletesItsRecord(t *testing.T) 
 	rec := stagedReviewInstance(t, root, draft)
 
 	var out bytes.Buffer
-	discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out))
+	discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out))
 
 	assertFileUnchanged(t, rec.DraftPath, draft)
 	assertInstanceListed(t, root, rec.InstancePath)

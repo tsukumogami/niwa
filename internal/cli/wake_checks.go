@@ -13,6 +13,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -59,15 +61,15 @@ const (
 // workspace scope, the stamp write and the pass lock.
 var (
 	wakeNow             = time.Now
-	wakeToken           = resolveGitHubToken
+	wakeToken           = provision.GitHubToken
 	wakeWriteForgeStamp = wake.WriteForgeStamp
 	wakeTryPassLock     = filelock.TryFileLock
-	wakeScopeFor        = func(g *answerGate, root string) (*watch.WorkspaceScope, error) {
-		l := g.load(root)
-		if l.err != nil || l.ws == nil {
+	wakeScopeFor        = func(g *removalpass.AnswerGate, root string) (*watch.WorkspaceScope, error) {
+		l := g.Load(root)
+		if l.Err != nil || l.Ws == nil {
 			return nil, errors.New("the workspace configuration can't be read")
 		}
-		return scopeFromConfig(l.ws), nil
+		return scopeFromConfig(l.Ws), nil
 	}
 )
 
@@ -108,7 +110,7 @@ type wakeChecks struct {
 	mu sync.Mutex
 
 	home   string
-	gate   *answerGate
+	gate   *removalpass.AnswerGate
 	out    io.Writer
 	errOut io.Writer
 	start  time.Time
@@ -138,7 +140,7 @@ type wakeChecks struct {
 	wroteStart bool
 }
 
-func newWakeChecks(home string, gate *answerGate, out, errOut io.Writer) *wakeChecks {
+func newWakeChecks(home string, gate *removalpass.AnswerGate, out, errOut io.Writer) *wakeChecks {
 	return &wakeChecks{
 		home: home, gate: gate, out: out, errOut: errOut, start: wakeNow(),
 		cache: map[string]prAnswer{}, heads: map[string]headAnswer{}, scopes: map[string]scopeLoad{},
@@ -357,7 +359,7 @@ func (c *wakeChecks) request(ctx context.Context, do func(context.Context)) stri
 	if c.client.Token == "" {
 		return clidoc.WakeUnknownNoToken
 	}
-	left := c.gate.remaining()
+	left := c.gate.Remaining()
 	if left <= 0 {
 		return clidoc.WakeUnknownTimeout
 	}
@@ -376,10 +378,10 @@ func (c *wakeChecks) request(ctx context.Context, do func(context.Context)) stri
 		c.wroteStart = true
 	}
 	rctx, cancel := context.WithTimeout(ctx, left)
-	began := answerNow()
+	began := removalpass.AnswerNow()
 	do(rctx)
 	cancel()
-	c.gate.spend(answerNow().Sub(began))
+	c.gate.Spend(removalpass.AnswerNow().Sub(began))
 	c.reads++
 	return ""
 }

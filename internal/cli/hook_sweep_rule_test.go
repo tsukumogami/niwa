@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -55,14 +57,14 @@ func newSweepRuleFixture(t *testing.T, seed func(repoPath string)) sweepRuleFixt
 	passGit(t, f.repoPath, "remote", "add", "origin", "file://"+bare)
 	passGit(t, f.repoPath, "push", "-q", "origin", "main")
 	base := "[workspace]\nname = \"testws\"\n\n[groups." + f.group + "]\n\n[repos." + f.repo + "]\nurl = \"file://" + bare + "\"\ngroup = \"" + f.group + "\"\n\n[repos." + f.repo + ".claude]\nenabled = false\n"
-	if err := os.WriteFile(workspaceConfigPath(f.root), []byte(base), 0o644); err != nil {
+	if err := os.WriteFile(sessionlist.WorkspaceConfigPath(f.root), []byte(base), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	prevEnv := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	prevEnv := removalpass.NewRemovalEnv
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { newRemovalEnv = prevEnv })
+	t.Cleanup(func() { removalpass.NewRemovalEnv = prevEnv })
 
 	st := createHookWorktreeFor(t, f, "swept", otherSessionID, idleTranscript(t, 48*time.Hour))
 	backdate(t, f, st, 48*time.Hour)

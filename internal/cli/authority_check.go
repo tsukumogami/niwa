@@ -15,8 +15,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -454,7 +457,7 @@ func unwrapExit(err error) error {
 }
 
 func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority.BindMapping, bool, error) {
-	m, err := authorityReadSessionMapping(root, sessionID)
+	m, err := removalpass.AuthorityReadSessionMapping(root, sessionID)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return authority.BindMapping{}, false, nil
@@ -464,7 +467,7 @@ func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority
 	return authority.BindMapping{
 		FromDispatch:  m.Origin == workspace.MappingOriginDispatch,
 		FromWatch:     m.Origin == workspace.MappingOriginWatch,
-		NamesInstance: mappingNamesInstance(m, instance),
+		NamesInstance: removalpass.MappingNamesInstance(m, instance),
 		DispatchID:    m.DispatchID,
 	}, true, nil
 }
@@ -545,11 +548,11 @@ func (cliBindReader) Parent(root string, rec authority.Record) *authority.CheckP
 // The tie holds only when all of these do:
 //
 //   - exactly one record in the agent's record root, under the home the user
-//     database names (callerRecordsRoot: never $HOME or the agent's
+//     database names (removalpass.CallerRecordsRoot: never $HOME or the agent's
 //     relocation variable), names sessionID as its resume id. A record is
-//     read only as readSessionRecordDoc allows: a real directory, a regular
+//     read only as removalpass.ReadSessionRecordDoc allows: a real directory, a regular
 //     file opened without following a symlink, owned by the current user,
-//     no larger than maxCallerRecordBytes. Two records naming it identify
+//     no larger than removalpass.MaxCallerRecordBytes. Two records naming it identify
 //     nobody;
 //   - that record's own id is a different, valid session id, and its working
 //     directory is at or under the instance;
@@ -558,9 +561,9 @@ func (cliBindReader) Parent(root string, rec authority.Record) *authority.CheckP
 // The dispatch is the mapping's, and bindToRecord still requires the
 // instance's record to name it. A bare session id with no record behind it
 // ties to nothing. Any read that fails ties to nothing. The tie is
-// resumedTie's, which retask and resume follow too.
+// removalpass.ResumedTie's, which retask and resume follow too.
 func resumedDispatch(sessionID string, found workspace.FoundInstance) (string, bool) {
-	_, m, ok := resumedTie(sessionID, found.Instance, found.WorkspaceRoot)
+	_, m, ok := removalpass.ResumedTie(sessionID, found.Instance, found.WorkspaceRoot)
 	if !ok {
 		return "", false
 	}
@@ -577,12 +580,12 @@ func recordsMatch(sessionID, instance, agentName string) bool {
 	if err != nil {
 		return false
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok {
 		return false
 	}
-	root := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
-	match, ambiguous, err := matchRecordByCwd(root, spec.Records, normalizePath(instance))
+	root := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
+	match, ambiguous, err := matchRecordByCwd(root, spec.Records, removalpass.NormalizePath(instance))
 	return err == nil && !ambiguous && match.ID == sessionID
 }
 
@@ -628,17 +631,6 @@ func scanLineageFor(root string, match func(lineage.Entry) bool) (string, bool) 
 	return "", false
 }
 
-// mappingNamesInstance reports whether the mapping's instance_path is the
-// instance, symlinks resolved. The path is same-user writable, so anything
-// that isn't an absolute path to that very directory names another instance.
-func mappingNamesInstance(m workspace.SessionMapping, instance string) bool {
-	if m.InstancePath == "" || !filepath.IsAbs(m.InstancePath) {
-		return false
-	}
-	resolved, err := filepath.EvalSymlinks(m.InstancePath)
-	return err == nil && resolved == instance
-}
-
 // launchPermission reads the permission mode dispatchID's worker was last
 // launched with from its launch record, the record resume relaunches from.
 // The store and the file are read the way resume reads them, so a record
@@ -674,7 +666,7 @@ func recordLaunchPermission(rec workspace.LaunchRecord) authority.LaunchPermissi
 	if err != nil {
 		return authority.LaunchPermission{}
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok || !takesPermissionMode(spec, rec.PermissionMode) {
 		return authority.LaunchPermission{}
 	}
@@ -752,7 +744,7 @@ func parentAddress(root, parentDispatchID, parentSessionID string) (string, *boo
 	if parentDispatchID == "" || !workspace.ValidSessionID(parentSessionID) {
 		return "", nil
 	}
-	m, err := authorityReadSessionMapping(root, parentSessionID)
+	m, err := removalpass.AuthorityReadSessionMapping(root, parentSessionID)
 	if err != nil ||
 		m.Origin != workspace.MappingOriginDispatch ||
 		m.SessionID != parentSessionID ||

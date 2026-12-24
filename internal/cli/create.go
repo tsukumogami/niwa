@@ -11,7 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -165,7 +168,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// the default numbered naming and is never sanitized or rejected.
 	customName := createName
 	if createName != "" {
-		customName = sanitizeInstanceSlug(createName)
+		customName = provision.Slug(createName)
 		if customName == "" {
 			return fmt.Errorf("niwa: error: --name %q does not contain any usable characters for an instance name", createName)
 		}
@@ -206,7 +209,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := newGitHubClient(provision.GitHubToken)
 	if err != nil {
 		return err
 	}
@@ -215,7 +218,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// the reconcile needs a fetcher and a reporter; everything else it needs
 	// comes from the config that reconcile returns.
 	applier := newInteractiveApplier(gh)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	// Rendered on every exit from here on, including the failure path where
 	// Create has already removed the instance directory it made.
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
@@ -249,7 +252,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 
 	// Resolve the override-aware workspace name (falls back to
 	// cfg.Workspace.Name when no `niwa init <name>` override is set).
-	configName, err := resolveEffectiveWorkspaceName(workspaceRoot, cfg)
+	configName, err := removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return err
 	}
@@ -271,9 +274,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// A removal of an earlier instance of this name may still hold the lock,
 	// so the take waits a short while before it refuses.
 	instanceDir := filepath.Join(workspaceRoot, instanceName)
-	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "create")
+	releaseInstance, lockErr := provision.TakeLock(instanceDir, "create")
 	if lockErr != nil {
-		return busyInstanceError(instanceDir, lockErr)
+		return provision.BusyError(instanceDir, lockErr)
 	}
 	defer releaseInstance()
 
@@ -289,10 +292,10 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// to that instance's creation time, so it never applies to this one;
 	// it is removed so the new instance starts with none. A file that can't
 	// be removed is only warned about.
-	if err := release.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
+	if err := release.Remove(enginebase.HomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the release file a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
-	if err := reviewhead.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
+	if err := reviewhead.Remove(enginebase.HomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the review-head record a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
 
@@ -300,7 +303,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// fired inside runPipeline can trigger `/niwa:migrate-config`
 	// install. Without this seam the install is a silent no-op even
 	// when the rank-2 notice surfaces.
-	configurePluginAutoInstall(applier, createNoInstallPlugins)
+	provision.ConfigurePluginInstall(applier, createNoInstallPlugins)
 	applier.AllowPlaintextSecrets = createAllowPlaintextSecrets
 	// --parallel wins when > 0; otherwise the [global] clone_workers config
 	// (resolved below when it loads) applies; otherwise the Applier default.

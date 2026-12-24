@@ -137,3 +137,12 @@ func WorktreeDelegationFor(h HarnessSupport) (*WorktreeDelegation, error) {
 	}
 	return &WorktreeDelegation{Supported: h.WorktreeHooks, NiwaPath: niwaPath}, nil
 }
+
+// worktreeDelegationAt is WorktreeDelegationFor with hooks that name niwaPath,
+// or the running niwa when it's empty.
+func worktreeDelegationAt(h HarnessSupport, niwaPath string) (*WorktreeDelegation, error) {
+	if niwaPath == "" {
+		return WorktreeDelegationFor(h)
+	}
+	return &WorktreeDelegation{Supported: h.WorktreeHooks, NiwaPath: niwaPath}, nil
+}

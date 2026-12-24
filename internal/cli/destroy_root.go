@@ -7,18 +7,18 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/watch/scheduler"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -92,7 +92,7 @@ type judgedDir struct {
 	letGo []release.LetGo
 	// worktrees are the linked ones, removed before the instance; nil for an
 	// unlisted directory.
-	worktrees *destroyWorktrees
+	worktrees *removalpass.DestroyWorktrees
 
 	// outside is what lay outside every repository right before the second
 	// judgment, second that judgment, and snapshot what unchanged read of its
@@ -109,7 +109,7 @@ func newRootJudgment(root string) *rootJudgment { return &rootJudgment{root: roo
 // starts from: an unforced destroy's, as runDestroyInstance builds them.
 func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspace.RepositoryWalkFunc) []workspace.ScanOption {
 	return []workspace.ScanOption{
-		workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
+		workspace.WithForge(removalpass.NewDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
 		workspace.WithRepositoryWalk(walk),
 		workspace.WithGitCommand(scanEnv.ScanCommand),
 		workspace.WithRecheck(scanEnv.ScanRecheck),
@@ -125,13 +125,13 @@ func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspac
 // the worktrees' part of the scan. jobs is the job directories of the
 // instance's sessions that will be passed to claude rm.
 func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst string, scan workspace.InstanceScan,
-	w *destroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []doomedJobDir) {
+	w *removalpass.DestroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []removalpass.DoomedJobDir) {
 	judge := func(ctx context.Context, env *removal.Env) removal.Verdict {
-		return handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
+		return handVerdict(ctx, env, j.root, inst, created, releases, removalpass.JudgedWorktreePaths(w.Found), jobs)
 	}
 	verdict := judge(ctx, env)
 	released, rels := handReleased(scan, verdict)
-	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.listed)
+	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.Listed)
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
 		return
@@ -173,7 +173,7 @@ func (j *rootJudgment) holdUnlisted(ctx context.Context, env *removal.Env, dirs 
 		}
 		held, err := workspace.HoldUnlisted(j.root, base)
 		if err != nil {
-			return withAnswer(fmt.Errorf("nothing was destroyed: directory %s was kept: %v", removal.ScrubEvidence(base, 80), err), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: directory %s was kept: %v", removal.ScrubEvidence(base, 80), err), clidoc.AnswerCouldNotCheck)
 		}
 		j.holds = append(j.holds, &heldDir{name: base, path: held, restorable: true})
 	}
@@ -189,19 +189,19 @@ func (j *rootJudgment) judgeHeld(ctx context.Context, env *removal.Env, h *heldD
 	if err := readableDir(h.path); err != nil {
 		scan := workspace.InstanceScan{InstanceName: h.name, InstanceDir: h.path, Repos: []workspace.RepoScan{{
 			Name:    h.name,
-			Skipped: fmt.Sprintf("the directory can't be read: %s", removal.ScrubEvidence(errText(err), 200)),
+			Skipped: fmt.Sprintf("the directory can't be read: %s", removal.ScrubEvidence(removalpass.ErrText(err), 200)),
 		}}}
 		j.keep(ctx, env, newHandRefusal(h.name, scan, removal.Verdict{}).asUnlisted())
 		return
 	}
 	found := removal.FindWorktrees(ctx, h.path)
-	walk := cleanupScanWalk(destroyScanWalk(env), found)
+	walk := removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), found)
 	scan, err := workspace.ScanDirectory(h.path, h.name, destroyScanOptions(ctx, env, walk)...)
 	if err != nil {
 		scan.Repos = append(scan.Repos, workspace.RepoScan{Name: h.name, Skipped: fmt.Sprintf("the scan couldn't finish: %s", removal.ScrubEvidence(err.Error(), 200))})
 	}
 	judge := func(ctx context.Context, env *removal.Env) removal.Verdict {
-		return handVerdictUnlisted(ctx, env, j.root, h.name, h.path, judgedWorktreePaths(found))
+		return handVerdictUnlisted(ctx, env, j.root, h.name, h.path, removalpass.JudgedWorktreePaths(found))
 	}
 	verdict := judge(ctx, env)
 	refusal := newHandRefusal(h.name, scan, verdict).asUnlisted()
@@ -228,15 +228,6 @@ func readableDir(dir string) error {
 	return nil
 }
 
-// errText is the reason of an error without its operation and path prefix.
-func errText(err error) string {
-	var pe *os.PathError
-	if errors.As(err, &pe) {
-		return pe.Err.Error()
-	}
-	return err.Error()
-}
-
 // handVerdictUnlisted is handVerdict for a directory with no instance record:
 // no creation time, no releases and no review heads, and the names the
 // workspace's configuration has provisioning write counted as provisioning
@@ -244,62 +235,16 @@ func errText(err error) string {
 // record to say what niwa wrote. It has no job directory to judge: destroy
 // removes only the sessions mapped to a listed instance.
 func handVerdictUnlisted(ctx context.Context, env *removal.Env, workspaceRoot, name, dir string, judged []string) removal.Verdict {
-	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
-	policy := removalPolicy(cfg, env)
+	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	policy := removalpass.RemovalPolicy(cfg, env)
 	policy.ConfigError = cfgErr
 	policy.Now = time.Now()
 	policy.JudgedWorktrees = judged
-	policy.ProvisionedNames = provisionedNamesFromConfig(cfg)
+	policy.ProvisionedNames = removalpass.ProvisionedNamesFromConfig(cfg)
 
-	ctx, cancel := context.WithTimeout(ctx, passDeadline)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
 	defer cancel()
 	return removal.EvaluateHand(ctx, removal.Unit{Name: name, InstancePath: dir}, policy)
-}
-
-// provisionedNamesFromConfig is every path at an instance's top level (and
-// each group's) that provisioning writes under the workspace configuration:
-// the context files, the .claude directory, a group's context file and the
-// files the configuration's [instance.files] put at the root. A name ending in
-// "/" is a directory whose contents aren't read. Only a regular file or a real
-// directory with such a name counts as provisioning output, and only where the
-// directory has no managed-files record.
-//
-// This is the known limitation of reading a directory with no record: a file an
-// older configuration wrote, or a file in a directory this list skips, isn't
-// recognized here; the first keeps the root, the second isn't read.
-func provisionedNamesFromConfig(cfg *config.WorkspaceConfig) []string {
-	names := []string{
-		"CLAUDE.md", "AGENTS.md",
-		"workspace-context.md", "CLAUDE.overlay.md", "CLAUDE.global.md",
-		".claude/",
-	}
-	if cfg == nil {
-		return names
-	}
-	groups := make([]string, 0, len(cfg.Groups))
-	for g := range cfg.Groups {
-		groups = append(groups, g)
-	}
-	sort.Strings(groups)
-	for _, g := range groups {
-		if g == "" || strings.ContainsAny(g, `/\`) || g == "." || g == ".." {
-			continue
-		}
-		names = append(names, g+"/CLAUDE.md", g+"/AGENTS.md")
-	}
-	dests := make([]string, 0, len(cfg.Instance.Files))
-	for _, dest := range cfg.Instance.Files {
-		dests = append(dests, dest)
-	}
-	sort.Strings(dests)
-	for _, dest := range dests {
-		clean := path.Clean(filepath.ToSlash(dest))
-		if dest == "" || strings.HasSuffix(dest, "/") || path.IsAbs(clean) || clean == "." || strings.HasPrefix(clean, "../") {
-			continue
-		}
-		names = append(names, clean)
-	}
-	return names
 }
 
 // restore renames every held directory back to its own name, never replacing
@@ -345,12 +290,12 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 	return func() error {
 		dirs, err := workspace.UnlistedDirs(j.root)
 		if err != nil {
-			return withAnswer(fmt.Errorf("enumerating directories: %w", err), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("enumerating directories: %w", err), clidoc.AnswerCouldNotCheck)
 		}
 		held := j.heldPaths()
 		for _, d := range dirs {
 			if !held[d] && !j.leftByOnReap(d) {
-				return withAnswer(fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80)), clidoc.AnswerHeld)
+				return removalpass.WithAnswer(fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80)), clidoc.AnswerHeld)
 			}
 		}
 		return guard()
@@ -409,7 +354,7 @@ func (j *rootJudgment) lookAgain(ctx context.Context) error {
 	if len(j.clean) == 0 {
 		return nil
 	}
-	env := newRemovalEnv(j.root, userHomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(j.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	for i, d := range j.clean {
 		j.clean[i].outside = outsideFiles(d.path)
@@ -421,8 +366,8 @@ func (j *rootJudgment) lookAgain(ctx context.Context) error {
 			j.keep(ctx, env, refusal)
 			continue
 		}
-		if len(letGoNotIn(v.LetGo, d.letGo)) > 0 {
-			return withAnswer(fmt.Errorf("nothing was destroyed: a commit was left behind in %s while destroy ran; run the same command again",
+		if len(removalpass.LetGoNotIn(v.LetGo, d.letGo)) > 0 {
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: a commit was left behind in %s while destroy ran; run the same command again",
 				removal.ScrubEvidence(d.name, 80)), clidoc.AnswerHeld)
 		}
 	}
@@ -451,7 +396,7 @@ func (j *rootJudgment) unchanged(ctx context.Context) error {
 	if len(j.clean) == 0 {
 		return nil
 	}
-	env := newRemovalEnv(j.root, userHomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(j.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	for i, d := range j.clean {
 		for n, v := range append([]removal.Verdict{d.second}, d.second.Jobs...) {
@@ -462,8 +407,8 @@ func (j *rootJudgment) unchanged(ctx context.Context) error {
 				diffs = append(diffs, outsideWork(d.outside, outsideFiles(d.path))...)
 			}
 			if len(diffs) > 0 {
-				why := changeKeep(diffs, snap.Failed())
-				return withAnswer(fmt.Errorf("every instance and directory was kept: %s had changed or couldn't be read right before the removal: %s; run the same command again",
+				why := removalpass.ChangeKeep(diffs, snap.Failed())
+				return removalpass.WithAnswer(fmt.Errorf("every instance and directory was kept: %s had changed or couldn't be read right before the removal: %s; run the same command again",
 					removal.ScrubEvidence(d.name, 80), strings.TrimPrefix(why.Reason, "changed during the pass: ")), why.Answer)
 			}
 		}
@@ -480,10 +425,10 @@ func (j *rootJudgment) instanceUnchanged(ctx context.Context, instanceDir string
 	}
 	for _, d := range j.clean {
 		if !d.unlisted && d.name == filepath.Base(instanceDir) {
-			return j.stillUnchanged(ctx, d, d.worktrees.toRemove())
+			return j.stillUnchanged(ctx, d, d.worktrees.ToRemove())
 		}
 	}
-	return withAnswer(fmt.Errorf("instance %s was kept: destroy didn't judge it", removal.ScrubEvidence(filepath.Base(instanceDir), 80)), clidoc.AnswerCouldNotCheck)
+	return removalpass.WithAnswer(fmt.Errorf("instance %s was kept: destroy didn't judge it", removal.ScrubEvidence(filepath.Base(instanceDir), 80)), clidoc.AnswerCouldNotCheck)
 }
 
 // beforeInstanceGoes, when set, runs before instanceUnchanged compares an
@@ -508,7 +453,7 @@ func (j *rootJudgment) unlistedUnchanged(ctx context.Context) error {
 func (j *rootJudgment) checkWorktrees(ctx context.Context) {
 	for _, d := range j.clean {
 		if d.worktrees != nil {
-			d.worktrees.before = func(gone []removal.Worktree) error { return j.stillUnchanged(ctx, d, gone) }
+			d.worktrees.Before = func(gone []removal.Worktree) error { return j.stillUnchanged(ctx, d, gone) }
 		}
 	}
 }
@@ -526,21 +471,21 @@ func (j *rootJudgment) stillUnchanged(ctx context.Context, d judgedDir, gone []r
 			skip = append(skip, r.Rel)
 		}
 	}
-	env := newRemovalEnv(j.root, userHomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(j.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	snap := env.TakeSnapshot(ctx, d.second, d.path, d.path, skip)
 	diffs := append(snap.WorkSince(d.snapshot, gone), outsideWork(d.outside, outsideFiles(d.path))...)
 	if len(diffs) == 0 {
 		return nil
 	}
-	why := changeKeep(diffs, snap.Failed())
+	why := removalpass.ChangeKeep(diffs, snap.Failed())
 	// With no instance in the workspace, nothing went before.
 	rest, mayBeGone := "", ""
 	if slices.ContainsFunc(j.clean, func(d judgedDir) bool { return !d.unlisted }) {
 		rest = ", with everything not removed before it"
 		mayBeGone = "clean worktrees may be gone and sessions removed already, in every instance; "
 	}
-	return withAnswer(fmt.Errorf("%s was kept%s: it had changed or couldn't be read right before its removal: %s; %srun the same command again",
+	return removalpass.WithAnswer(fmt.Errorf("%s was kept%s: it had changed or couldn't be read right before its removal: %s; %srun the same command again",
 		removal.ScrubEvidence(d.name, 80), rest, strings.TrimPrefix(why.Reason, "changed during the pass: "), mayBeGone), why.Answer)
 }
 
@@ -555,8 +500,8 @@ func (j *rootJudgment) writeRecords(w io.Writer) error {
 			for _, name := range written {
 				takeBackRemovalRecord(w, j.root, name)
 			}
-			return withAnswer(&releaseRefusal{
-				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalRecordUnwritten,
+			return removalpass.WithAnswer(&releaseRefusal{
+				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalpass.RemovalRecordUnwritten,
 				Detail: fmt.Sprintf("the removal record of what it lets go couldn't be written, so the workspace was kept with nothing removed: %v", err),
 			}, clidoc.AnswerCouldNotCheck)
 		}
@@ -594,7 +539,7 @@ func (e *rootRefusalError) RefusalAnswer() string {
 	for _, r := range e.kept {
 		answers = append(answers, r.answer())
 	}
-	return combineAnswers(answers...)
+	return removalpass.CombineAnswers(answers...)
 }
 
 func (e *rootRefusalError) RefusalChecks() []clidoc.FailedCheck {

@@ -13,6 +13,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -86,7 +91,7 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resetParentFrom(t)
 			f := newStopFixture(t)
-			home := userHomeDir()
+			home := enginebase.HomeDir()
 			root, _ := authorityWorkspace(t, "", "")
 			f.root = root
 			withoutAgentVariables(t)
@@ -98,8 +103,8 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 				configDir = canonicalTempDir(t)
 				t.Setenv("CLAUDE_CONFIG_DIR", configDir)
 			}
-			spec, _ := dispatchLaunchSpec(agent.AgentClaude)
-			f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
+			spec, _ := enginebase.DispatchLaunchSpec(agent.AgentClaude)
+			f.jobs = removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 
 			if !tc.personStarted && !tc.terminal && !tc.noTerminal {
 				seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, callerplace.KeyHash(tc.key))
@@ -120,10 +125,10 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 				dispatchParentFrom, dispatchParentFromSet = inst, true
 			}
 			f.job(t, lineageManagerA, stopJob(lineageManagerA, stopJobBusy))
-			managerRow := claudeSessionRow{ID: lineageManagerA[:8], SessionID: lineageManagerA, PID: lineageClaudePID}
-			workerRow := claudeSessionRow{ID: dispatchTestShortID, SessionID: dispatchTestSessionID, PID: 42}
-			f.before = []claudeSessionRow{managerRow, workerRow}
-			f.after = []claudeSessionRow{managerRow, {ID: dispatchTestShortID, SessionID: dispatchTestSessionID}}
+			managerRow := removalpass.ClaudeSessionRow{ID: lineageManagerA[:8], SessionID: lineageManagerA, PID: lineageClaudePID}
+			workerRow := removalpass.ClaudeSessionRow{ID: dispatchTestShortID, SessionID: dispatchTestSessionID, PID: 42}
+			f.before = []removalpass.ClaudeSessionRow{managerRow, workerRow}
+			f.after = []removalpass.ClaudeSessionRow{managerRow, {ID: dispatchTestShortID, SessionID: dispatchTestSessionID}}
 
 			if tc.terminal || tc.noTerminal {
 				prev := callerHasTerminal
@@ -159,9 +164,9 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 			}
 
 			if tc.recordFails {
-				prev := writeLaunchRecordFunc
-				writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
-				t.Cleanup(func() { writeLaunchRecordFunc = prev })
+				prev := launchreg.WriteLaunchRecord
+				launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+				t.Cleanup(func() { launchreg.WriteLaunchRecord = prev })
 			}
 
 			_, stderr, err := runDispatchCmd(t, "do a thing")
@@ -176,7 +181,7 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 			// runs.
 			place := callerplace.PlaceWithSessionRecord(root)
 			refusal := lineageCallerRefusal("stop", "stops", "nothing was stopped",
-				sessionCandidate{WorkspaceRoot: root, SessionID: dispatchTestSessionID}, dispatchTestShortID, place)
+				sessionlist.Candidate{WorkspaceRoot: root, SessionID: dispatchTestSessionID}, dispatchTestShortID, place)
 			if refused := refusal != nil; !tc.terminal && !tc.noTerminal && refused != tc.warns {
 				t.Errorf("stop's check of the caller, placed as %+v, gives %v, want refused %v", place, refusal, !refused)
 			}

@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -55,7 +57,7 @@ func assertRecorded(t *testing.T, root, instance, repo, commit string) {
 
 func leftoverRecords(t *testing.T, root string) []release.Removal {
 	t.Helper()
-	recs, err := release.Removals(userHomeDir(), root, time.Now(), "")
+	recs, err := release.Removals(enginebase.HomeDir(), root, time.Now(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,9 +83,9 @@ func sorted(s ...string) []string {
 // failRecordWrites makes every removal record's write fail.
 func failRecordWrites(t *testing.T) {
 	t.Helper()
-	prev := writeRemovalRecordFunc
-	writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
-	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+	prev := removalpass.WriteRemovalRecordFunc
+	removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+	t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 }
 
 func TestDestroyRoot_AnUnlistedDirectorysLeftoverIsRecorded(t *testing.T) {
@@ -104,8 +106,8 @@ func TestDestroyRoot_AnUnlistedDirectorysLeftoverIsRecorded(t *testing.T) {
 		failRecordWrites(t)
 		err, _ := runWorkspaceDestroy(t, root)
 		var rr refusalReasoner
-		if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten {
-			t.Fatalf("destroy --workspace = %v; want %s", err, removalRecordUnwritten)
+		if !errors.As(err, &rr) || rr.RefusalReason() != removalpass.RemovalRecordUnwritten {
+			t.Fatalf("destroy --workspace = %v; want %s", err, removalpass.RemovalRecordUnwritten)
 		}
 		assertRefusedIntact(t, root, "loose", "alpha")
 	})
@@ -159,8 +161,8 @@ func TestKeptByRule_RecordsTheLeftoversItLetsGo(t *testing.T) {
 		root, _, u := setup(t)
 		failRecordWrites(t)
 		var out bytes.Buffer
-		if !keptByRule(&out, root, u) || !strings.Contains(out.String(), removalRecordUnwritten) {
-			t.Errorf("want it kept with %s:\n%s", removalRecordUnwritten, out.String())
+		if !keptByRule(&out, root, u) || !strings.Contains(out.String(), removalpass.RemovalRecordUnwritten) {
+			t.Errorf("want it kept with %s:\n%s", removalpass.RemovalRecordUnwritten, out.String())
 		}
 	})
 }
@@ -200,8 +202,8 @@ func TestWatchDiscard_RecordsTheLeftoversOfTheReviewAndItsJobDirectory(t *testin
 	})
 	t.Run("all of it before claude rm runs, and nothing twice", func(t *testing.T) {
 		d, _, inst, job := setup(t, true)
-		fakeRm := removeClaudeSessionFunc
-		removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+		fakeRm := removalpass.RemoveClaudeSessionFunc
+		removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
 			if got, want := commitsOf(leftoverRecords(t, d.root)), sorted(inst, job); !slices.Equal(got, want) {
 				t.Errorf("recorded before claude rm %v, want %v", got, want)
 			}
@@ -216,9 +218,9 @@ func TestWatchDiscard_RecordsTheLeftoversOfTheReviewAndItsJobDirectory(t *testin
 	})
 	t.Run("a commit left behind while claude rm ran is recorded too", func(t *testing.T) {
 		d, rec, inst, _ := setup(t, false)
-		fakeRm := removeClaudeSessionFunc
+		fakeRm := removalpass.RemoveClaudeSessionFunc
 		var late string
-		removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+		removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
 			clone := filepath.Join(rec.InstancePath, watch.DefaultCloneRelDir)
 			late = strings.TrimSpace(passGitOut(t, clone, "rev-parse", "HEAD"))
 			// Not amendLeftover: the same message in the same second makes the
@@ -243,14 +245,14 @@ func TestWatchDiscard_RecordsTheLeftoversOfTheReviewAndItsJobDirectory(t *testin
 		stays bool
 	}{
 		{"never started, the job directory refused", &removal.VetError{}, "niwa's check before Claude Code's removal refused it: ", false},
-		{"never started, the session running again", &claudeRemovalRefusal{msg: "running again"}, "niwa didn't start Claude Code's removal: ", false},
+		{"never started, the session running again", &removalpass.ClaudeRemovalRefusal{Msg: "running again"}, "niwa didn't start Claude Code's removal: ", false},
 		{"started and failed", errors.New("exit status 1"), "Claude Code's removal refused it: ", true},
 		{"killed halfway", errors.New("signal: killed"), "Claude Code's removal refused it: ", true},
 		{"cut off by its deadline", context.DeadlineExceeded, "Claude Code's removal refused it: ", true},
 	} {
 		t.Run("claude rm "+tc.name, func(t *testing.T) {
 			d, rec, inst, job := setup(t, true)
-			removeClaudeSessionFunc = func(context.Context, string) (string, error) { return "", tc.err }
+			removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) { return "", tc.err }
 			out, err := runDiscard(t, "github", true, "")
 			if err == nil || !strings.Contains(out, tc.says) {
 				t.Fatalf("discard = %v, want it to say %q\n%s", err, tc.says, out)
@@ -271,8 +273,8 @@ func TestWatchDiscard_RecordsTheLeftoversOfTheReviewAndItsJobDirectory(t *testin
 		d, rec, _, _ := setup(t, false)
 		failRecordWrites(t)
 		out, err := runDiscard(t, "github", true, "")
-		if err == nil || !strings.Contains(out, removalRecordUnwritten) {
-			t.Errorf("discard = %v; want %s\n%s", err, removalRecordUnwritten, out)
+		if err == nil || !strings.Contains(out, removalpass.RemovalRecordUnwritten) {
+			t.Errorf("discard = %v; want %s\n%s", err, removalpass.RemovalRecordUnwritten, out)
 		}
 		if slices.Contains(*d.destroyed, rec.InstancePath) {
 			t.Error("the instance was destroyed")

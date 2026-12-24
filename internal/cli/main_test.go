@@ -18,7 +18,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/githubclient"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
@@ -308,17 +312,17 @@ func runWithAgentStubs(m *testing.M) int {
 	// in the functional build. These tests, built without the tag, point
 	// them at their fake forges the same way; the one that checks the
 	// release build puts testhook's answer back.
-	removalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
+	removalpass.RemovalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
 
 	// The fake forges these tests start answer on plain http at a loopback
 	// address, which only the functional build accepts. A test of what a
 	// release build refuses puts testhook's answer back.
-	releaseAPIURLLoopbackHTTP = func() bool { return true }
+	githubclient.LoopbackHTTP = func() bool { return true }
 
 	// A test that holds an instance's lock and expects the refusal shouldn't
 	// wait the production 20 seconds for it; one that tests the wait sets its
 	// own bound.
-	instanceLockWait = 300 * time.Millisecond
+	provision.LockWait = 300 * time.Millisecond
 
 	code := livegate.Main(m)
 
@@ -344,11 +348,11 @@ func runWithAgentStubs(m *testing.M) int {
 // launchedAgentBinaries reads the binary names from the launch specs dispatch
 // itself uses, so an agent that gains a launch spec is stubbed without anyone
 // remembering to add it here. TestMain runs before any test can swap the
-// dispatchLaunchSpec seam, so this sees the production table.
+// enginebase.DispatchLaunchSpec seam, so this sees the production table.
 func launchedAgentBinaries() []string {
 	var names []string
 	for _, ag := range agent.All() {
-		if spec, ok := dispatchLaunchSpec(ag); ok {
+		if spec, ok := enginebase.DispatchLaunchSpec(ag); ok {
 			names = append(names, spec.Binary)
 		}
 	}

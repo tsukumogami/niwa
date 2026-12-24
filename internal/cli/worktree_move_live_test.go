@@ -33,6 +33,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -287,7 +288,7 @@ func (p *wmProbe) trustClone(t *testing.T, s *wmSession) {
 // ways out, deliver nothing and leave the worker's listing as it was.
 func (p *wmProbe) refusedUntrusted(t *testing.T, s *wmSession, verb string, task wmTask) {
 	t.Helper()
-	row := func() claudeSessionRow {
+	row := func() removalpass.ClaudeSessionRow {
 		rows, err := p.list()
 		if err != nil {
 			t.Fatalf("not observed: %v", err)
@@ -296,7 +297,7 @@ func (p *wmProbe) refusedUntrusted(t *testing.T, s *wmSession, verb string, task
 		return found
 	}
 	before := row()
-	if verb == "retask" && !before.running() {
+	if verb == "retask" && !before.Running() {
 		t.Fatalf("not observed: the worker isn't running before the %s", verb)
 	}
 	reason, detail := p.refusal(t, verb, s, task.prompt)
@@ -309,7 +310,7 @@ func (p *wmProbe) refusedUntrusted(t *testing.T, s *wmSession, verb string, task
 			t.Errorf("the refusal doesn't hold %q", want)
 		}
 	}
-	if after := row(); after.PID != before.PID || after.SessionID != before.SessionID || after.running() != before.running() {
+	if after := row(); after.PID != before.PID || after.SessionID != before.SessionID || after.Running() != before.Running() {
 		t.Errorf("the refused %s changed the worker's listing from %+v to %+v", verb, before, after)
 	}
 	if _, ok := p.run.StandIn.FirstRequest(task.token); ok || len(p.delivered(t, s, task.token)) != 0 {
@@ -682,7 +683,7 @@ func (p *wmProbe) where(t *testing.T, s *wmSession) string {
 	if rows, err := p.list(); err != nil {
 		listing = fmt.Sprintf("the listing can't be read: %v", err)
 	} else if row, ok := findSessionRow(rows, s.sessionID); ok {
-		listing = fmt.Sprintf("listed in %q, running %t", row.Cwd, row.running())
+		listing = fmt.Sprintf("listed in %q, running %t", row.Cwd, row.Running())
 	}
 	files := p.transcripts(t, s)
 	steps := []string{}
@@ -1080,7 +1081,7 @@ func (p *wmProbe) awaitStopped(t *testing.T, s *wmSession) {
 			t.Fatalf("not observed: %v", err)
 		}
 		row, listed := findSessionRow(rows, s.sessionID)
-		if !listed || !row.running() {
+		if !listed || !row.Running() {
 			p.report(t, "%s: after the stop: listed: %t, in %q; %s; transcript at %v",
 				s.name, listed, row.Cwd, p.jobDirs(s), p.transcripts(t, s))
 			return
