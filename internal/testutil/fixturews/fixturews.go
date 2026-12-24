@@ -343,6 +343,17 @@ func (w *Workspace) AddWorker(t testing.TB) Session {
 	return s
 }
 
+// RecordCallerKey puts the hash of s's caller key in its session mapping, as
+// dispatch does. The mapping New writes has none, as one from before caller
+// keys, so no key names its session.
+func (w *Workspace) RecordCallerKey(t testing.TB, s Session) {
+	t.Helper()
+	m, err := workspace.ReadSessionMapping(s.Root, s.ID)
+	must(t, err)
+	m.CallerKeySHA256 = callerplace.KeyHash(s.CallerKey)
+	must(t, workspace.WriteSessionMapping(s.Root, m))
+}
+
 // AddInstance makes an instance under root that no session record names, and
 // returns its directory.
 func (w *Workspace) AddInstance(t testing.TB, root, instance string) string {
