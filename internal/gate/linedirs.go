@@ -293,7 +293,7 @@ func (l *lineDirs) reachesFrom(w shellops.WriteTarget) bool {
 // reachesBelow judges w in a directory above the workspace root and the home:
 // as it is where its first component is a name, and otherwise with the name
 // of each next directory down to those two that the component could match in
-// its place.
+// its place. A ** is also read below the workspace root.
 func (l *lineDirs) reachesBelow(w shellops.WriteTarget) bool {
 	first, rest, more := strings.Cut(strings.TrimLeft(strings.TrimPrefix(w.Path, "./"), "/"), "/")
 	paths := []string{w.Path}
@@ -313,8 +313,8 @@ func (l *lineDirs) reachesBelow(w shellops.WriteTarget) bool {
 				p += "/" + rest
 			}
 			paths = append(paths, p)
-			if first == "**" && more {
-				paths = append(paths, p+"/**/"+rest)
+			if first == "**" && more && end == l.env.WorkspaceRoot {
+				paths = append(paths, escapeGlob(rel)+"/**/"+rest)
 			}
 		}
 	}
