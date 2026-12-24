@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -785,6 +786,53 @@ exec /usr/bin/git "$@"
 					t.Error("the file is gone")
 				}
 			})
+		}
+	}
+}
+
+// The guide's table has each call's reasons, as the call's documentation does,
+// and every reason that is the library's own.
+func TestTheGuideListsEveryReason(t *testing.T) {
+	_, section, _ := strings.Cut(string(contents(t, "docs/guides/library.md")), "### Why a call refused")
+	section, _, _ = strings.Cut(section, "\n### ")
+	listed := map[string][]string{}
+	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\| ([a-z, ]+) \\|").FindAllStringSubmatch(section, -1) {
+		for _, call := range strings.Split(m[2], ", ") {
+			listed[call] = append(listed[call], m[1])
+		}
+	}
+	named := map[string]bool{}
+	for short, call := range map[string]string{"prepare": "PrepareInstance", "register": "RegisterSession", "compose": "ComposeLaunch"} {
+		words := slices.DeleteFunc(documentedReasons(t, call), func(w string) bool { return clidoc.LibraryReasonWord(w) != w })
+		slices.Sort(words)
+		slices.Sort(listed[short])
+		// A word of the sentence that is also a reason would be there twice.
+		if words = slices.Compact(words); len(words) == 0 || !slices.Equal(words, listed[short]) {
+			t.Errorf("%s documents the reasons %q, and the guide lists %q", call, words, listed[short])
+		}
+		for _, w := range words {
+			named[w] = true
+		}
+	}
+	for _, w := range clidoc.LibraryReasons() {
+		if !named[w] {
+			t.Errorf("no call documents the reason %s", w)
+		}
+	}
+}
+
+// A setting the trial doesn't apply is named in a warning.
+func TestPrepareNamesTheSettingsItSkips(t *testing.T) {
+	const profile, messages = "usual", "accept_session_messages_on_dispatch"
+	for _, set := range []bool{false, true} {
+		kind := recordedKind{name: "skips", profile: set}
+		if set {
+			kind.machine = messages + " = true\n"
+		}
+		w := launchHere(t, kind)
+		text := strings.Join(w.prepare(t).Warnings, "\n")
+		if strings.Contains(text, profile) != set || strings.Contains(text, messages) != set {
+			t.Errorf("with the two settings there: %v, the warnings are %q", set, text)
 		}
 	}
 }

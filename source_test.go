@@ -105,6 +105,9 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"FilterMCPServerNames": "internal/launchplan",
 		"MergeDeclaredPlugins": "internal/launchplan",
 		"ResumedHook":          "internal/launchplan",
+		"BriefDigest":          "internal/launchplan",
+		// The mode a program's session starts in, which is still being decided.
+		"ProgramPermissionMode": "internal/launchplan",
 		// What niwa keeps about one.
 		"NewDispatchID":        "internal/launchreg",
 		"NewCallerKey":         "internal/launchreg",
@@ -115,6 +118,10 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"LineageEntry":         "internal/launchreg",
 		"WriteLaunchRecord":    "internal/launchreg",
 		"WriteSessionMapping":  "internal/launchreg",
+		// An apply, a clone and a new worktree read this folder, and launchreg
+		// and provision import workspace.
+		"HookNiwaLink":     "internal/workspace",
+		"PreparedHookNiwa": "internal/workspace",
 		// The instance it runs in.
 		"Instance":                   "internal/provision",
 		"Slug":                       "internal/provision",
