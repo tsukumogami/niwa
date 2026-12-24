@@ -336,7 +336,8 @@ func DecodeClaudeRows(out []byte) ([]ClaudeSessionRow, error) {
 // worktree, that refusal stands and is reported, rather than niwa
 // overriding it. A call that exits non-zero or times out returns an error
 // with Claude Code's message, and the caller keeps what it would have
-// removed.
+// removed. A call that reports success is checked: it returns a
+// *JobDirLeftError when the session's job directory is still there.
 func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	cc := ClaudeCallsFrom(ctx)
 	if cc == nil {
@@ -358,6 +359,7 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	if err := cc.Vet(ctx, row.SessionID, id); err != nil {
 		return "", err
 	}
+	callCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, ClaudeRemoveTimeout)
 	defer cancel()
 	cmd, err := cc.command(ctx, "rm", id)
@@ -372,7 +374,7 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 		}
 		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
 	}
-	return string(out), nil
+	return string(out), jobDirLeft(callCtx, cc.JobsRoot, row)
 }
 
 // StoppedSessionRow lists Claude Code's sessions through ctx's ClaudeCalls

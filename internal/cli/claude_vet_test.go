@@ -20,7 +20,11 @@ import (
 // nothing, the answer Claude Code gives once every session is deleted, so no
 // test reaches a claude binary through it. A test that wants the real lister
 // sets it explicitly, as before.
+//
+// Nor does a test wait as long as a real removal does for a job directory
+// claude rm left; a test about the wait sets it itself.
 func init() {
+	removalpass.JobDirLeftWait = 20 * time.Millisecond
 	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return nil, nil }
 }
 
@@ -191,8 +195,10 @@ func TestRealRemoveClaudeSessionVetsThenRunsFromTheScratchDirectory(t *testing.T
 	defer cc.Close()
 	ctx := removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID)
 
-	if _, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12"); err != nil {
-		t.Fatalf("claude rm on a clean job directory: %v", err)
+	// This claude deletes nothing, so the job directory is reported left.
+	var left *removalpass.JobDirLeftError
+	if _, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12"); !errors.As(err, &left) || left.Dir != jobDir {
+		t.Fatalf("claude rm on a clean job directory: %v; want only %s left", err, jobDir)
 	}
 	calls := claudeLog(t, log)
 	if len(calls) != 1 {

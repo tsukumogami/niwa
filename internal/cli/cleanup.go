@@ -63,6 +63,10 @@ const (
 	cleanupRecordLineage    = "lineage"
 	cleanupRecordAuthority  = "authority"
 	cleanupRecordTranscript = "transcript"
+	// cleanupRecordJobDir is the session's job directory, listed only when
+	// it was still there with the agent's entry gone, so that niwa had to
+	// remove it itself.
+	cleanupRecordJobDir = "job-directory"
 
 	cleanupRemoved       = "removed"
 	cleanupAlreadyGone   = "already-gone"
@@ -307,6 +311,9 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	}
 	fmt.Fprintf(out, "niwa: cleaned up session %s: agent entry %s, instance %s, session record %s; the launch record, lineage, authority copy and transcript are kept\n",
 		session.SessionID, outcome[cleanupRecordAgentEntry], outcome[cleanupRecordInstance], outcome[cleanupRecordSession])
+	if outcome[cleanupRecordJobDir] == cleanupRemoved {
+		fmt.Fprintln(out, "niwa: removed the session's job directory too, which was still there with the agent entry gone")
+	}
 	for _, l := range res.Losses {
 		fmt.Fprintln(out, cleanupLossLine(l))
 	}
@@ -382,8 +389,12 @@ type cleanupPlan struct {
 	unplaced string
 	// clearJobDir is set when all the job-directory vet refused is pipes,
 	// sockets and symbolic links cleanup unlinks itself, right before
-	// Claude Code's removal.
+	// Claude Code's removal, or before niwa's own of a job directory whose
+	// entry is gone.
 	clearJobDir bool
+	// entryGone is set when the agent's entry is gone already and the job
+	// directory it stood for may not be.
+	entryGone bool
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
@@ -643,6 +654,7 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 			unremovable = false
 		case obs.JobStateKind == jobStateMissing:
 			plan.entryOutcome = cleanupAlreadyGone
+			plan.entryGone = true
 			unremovable = false
 		default:
 			b.refuse(retaskStateUnknown, "Claude Code doesn't list session %s, yet its job record is still there; %s", c.SessionID, cleanupRunAgainPerson)
@@ -857,9 +869,28 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		vetErr       error
 	)
 	home := enginebase.HomeDir()
-	if p.onDisk || p.removeEntry {
+
+	// finisher removes the job directory when Claude Code's removal leaves
+	// it, and one whose entry was gone before (leftDir): nothing else would
+	// lead to it once the session record is gone.
+	row := removalpass.ClaudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}
+	if row.ID == "" {
+		row = removalpass.MappedSessionRow(c.SessionID)
+	}
+	finisher := &removalpass.JobDirFinisher{
+		Calls: cc, WorkspaceRoot: root, Waive: p.discard,
+		Unit: removal.Unit{Name: filepath.Base(dir), InstancePath: dir},
+	}
+	leftDir := ""
+	if p.entryGone {
+		leftDir, vetErr = finisher.Find(c.SessionID)
+	}
+	if p.onDisk || p.removeEntry || leftDir != "" {
 		env = removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 		defer env.Close()
+	}
+	if p.removeEntry || leftDir != "" {
+		finisher.Policy = handPolicy(root, env)
 	}
 
 	// No process may be left in the instance. The first listing is taken
@@ -912,6 +943,12 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		p.clearJobDir = removal.VetClearable(vetErr)
 		if vetErr == nil || p.clearJobDir {
 			jobs, vetErr = vettedJobDirs(cc, rows)
+		}
+	} else if leftDir != "" {
+		_, vetErr = finisher.Check(ctx, row)
+		p.clearJobDir = removal.VetClearable(vetErr)
+		if vetErr == nil || p.clearJobDir {
+			jobs, vetErr = vettedJobDirs(cc, []removalpass.ClaudeSessionRow{row})
 		}
 	}
 
@@ -1009,6 +1046,10 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	if vetErr != nil {
 		// A vet that couldn't finish is state-unknown; one that found
 		// something is held, whatever word the reason carries.
+		doing := "ask Claude Code to remove session " + c.ShortID
+		if p.entryGone {
+			doing = "remove it itself, with the session's agent entry gone"
+		}
 		answer, wayOut := removalpass.VetAnswer(vetErr), removalpass.VetRemedy(vetErr)
 		if wayOut == "" {
 			wayOut = "; a person settles that in the session's job directory, then " + cleanupRunAgain
@@ -1016,7 +1057,12 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 				wayOut = "; " + cleanupRunAgainPerson
 			}
 		}
-		b.refuseAnswered(answer, retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(vetErr.Error(), 400), c.ShortID, wayOut)
+		text := vetErr.Error()
+		var kept *removalpass.JobDirKeptError
+		if errors.As(vetErr, &kept) {
+			answer, text = kept.Answer, strings.TrimSuffix(text, kept.Remedy)
+		}
+		b.refuseAnswered(answer, retaskStateUnknown, "%s, so niwa won't %s; nothing was removed%s", removal.ScrubEvidence(text, 400), doing, wayOut)
 		b.skip("the job directory failed its check", cleanupCheckJobWork)
 	}
 	if err := b.refusal(); err != nil {
@@ -1054,9 +1100,18 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	}
 	instance := clidoc.RecordOutcome{Name: cleanupRecordInstance, Outcome: cleanupNotAttempted}
 	session := clidoc.RecordOutcome{Name: cleanupRecordSession, Outcome: cleanupNotAttempted}
-	records := func() []clidoc.RecordOutcome {
-		return append([]clidoc.RecordOutcome{entry, instance, session}, cleanupKeptRecords()...)
+	var jobDir clidoc.RecordOutcome
+	if leftDir != "" {
+		jobDir = clidoc.RecordOutcome{Name: cleanupRecordJobDir, Outcome: cleanupNotAttempted}
 	}
+	records := func() []clidoc.RecordOutcome {
+		out := append([]clidoc.RecordOutcome{entry, instance, session}, cleanupKeptRecords()...)
+		if jobDir.Name != "" {
+			out = append(out, jobDir)
+		}
+		return out
+	}
+	finisher.LetGo = letGo
 
 	// incomplete refuses cleanup-incomplete with failed marked failed. It
 	// lists losses only once the removal of the worktrees and the instance
@@ -1101,8 +1156,9 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// claude rm was run, even one that kept the entry
 	// (internal/removalpass/record_stays.go).
 	var record string
+	jobDirBegan := false
 	takeBack := func() {
-		if !p.removeEntry || entry.Outcome == cleanupNotAttempted {
+		if !jobDirBegan && (!p.removeEntry || entry.Outcome == cleanupNotAttempted) {
 			takeBackRemovalRecord(errOut, root, record)
 		}
 	}
@@ -1125,7 +1181,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		printWaived(errOut, waived)
 	}
 	if p.removeEntry {
-		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, jobLosses, records); err != nil {
+		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, finisher, &entry, &instance, &jobDir, jobLosses, records); err != nil {
 			takeBack()
 			// A claude rm that kept the entry removed nothing: the instance
 			// is as it was, so the marker goes back too.
@@ -1134,6 +1190,21 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			}
 			return cleanupResult{}, err
 		}
+	} else if leftDir != "" {
+		began, err := cleanupLeftJobDir(ctx, finisher, row, p.clearJobDir)
+		jobDirBegan = began
+		if err != nil {
+			takeBack()
+			// The instance is as it was.
+			restoreMarker()
+			jobDir.Outcome, jobDir.Reason = cleanupFailed, err.Error()
+			verb, lost := cleanupVerbFound, []clidoc.Loss(nil)
+			if began {
+				verb, lost = cleanupVerbMaybeGone, jobLosses
+			}
+			return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, cleanupJobDirStop(jobDir, row.ID), verb, lost, records())
+		}
+		jobDir.Outcome = cleanupRemoved
 	}
 
 	// The worktrees, already rechecked, and the instance directory. A removal
@@ -1197,7 +1268,12 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 // are put back whenever the entry is kept. jobLosses is the waived work in the
 // session's job directory: a refusal after claude rm ran lists it, as gone
 // when the entry went and as possibly gone when it didn't.
-func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string, p cleanupPlan, worktrees *removalpass.DestroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
+//
+// A claude rm that says it removed the session and leaves its job directory
+// has removed the entry, so there is nothing to ask it again for: once the
+// worktrees are back, finisher removes the directory. jobDir says how that
+// went, and one that is kept is a refusal naming it.
+func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string, p cleanupPlan, worktrees *removalpass.DestroyWorktrees, finisher *removalpass.JobDirFinisher, entry, instance, jobDir *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
 	refuse := func(detail string) error {
 		switch entry.Outcome {
 		case cleanupRemoved:
@@ -1264,11 +1340,16 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 	// retry.
 	var made int
 	var writableErr error
-	if rmErr != nil && ctx.Err() == nil {
+	var left *removalpass.JobDirLeftError
+	if rmErr != nil && !errors.As(rmErr, &left) && ctx.Err() == nil {
 		made, writableErr = cleanupOwnerWritable(ctx, c.SessionID, c.ShortID)
 		if writableErr == nil && made > 0 {
 			_, rmErr = removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, c.SessionID), c.ShortID)
 		}
+	}
+	if errors.As(rmErr, &left) {
+		rmErr = nil
+		*jobDir = clidoc.RecordOutcome{Name: cleanupRecordJobDir, Outcome: cleanupNotAttempted}
 	}
 	putBack := ""
 	if rmErr != nil {
@@ -1311,8 +1392,73 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 		reason += putBack + fmt.Sprintf(". Run niwa cleanup %s again to retry", c.ShortID)
 		entry.Outcome, entry.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", entry.Name, reason))
+	case left != nil:
+		var err error = left
+		if left.Dir != "" {
+			err = finisher.Remove(ctx, removalpass.ClaudeSessionRow{ID: c.ShortID, SessionID: c.SessionID})
+		}
+		if err == nil {
+			jobDir.Outcome = cleanupRemoved
+			return nil
+		}
+		reason := err.Error()
+		var kept *removalpass.JobDirKeptError
+		if errors.As(err, &kept) {
+			if !kept.Began {
+				if put := cleared.PutBack(); put != "" {
+					reason += ". In it, " + put
+				}
+			}
+			if kept.Listed {
+				entry.Outcome, entry.Reason = cleanupFailed, "Claude Code said it removed the session and still lists it"
+			}
+		}
+		jobDir.Outcome, jobDir.Reason = cleanupFailed, reason
+		return refuse(cleanupJobDirStop(*jobDir, c.ShortID))
 	}
 	return nil
+}
+
+// cleanupJobDirStop is the refusal's detail for a cleanup that stopped at a
+// job directory niwa was removing itself.
+func cleanupJobDirStop(jobDir clidoc.RecordOutcome, shortID string) string {
+	return fmt.Sprintf("cleanup stopped at the %s: %s. The instance and the session record were kept; niwa cleanup %s looks for the directory again", jobDir.Name, strings.TrimSuffix(jobDir.Reason, "."), shortID)
+}
+
+// cleanupLeftJobDir removes the job directory of the session row names, whose
+// agent entry was gone before the cleanup. With clearEntries, the pipes,
+// sockets and links that alone failed its vet are unlinked first, as before a
+// claude rm, and the links go back when nothing else was removed. began is
+// whether part of the directory is gone, with an error too.
+func cleanupLeftJobDir(ctx context.Context, finisher *removalpass.JobDirFinisher, row removalpass.ClaudeSessionRow, clearEntries bool) (began bool, err error) {
+	var cleared *removal.ClearedJobDir
+	if clearEntries {
+		dir, err := finisher.Find(row.SessionID)
+		if err != nil {
+			return false, err
+		}
+		var clearErr error
+		cleared, clearErr = cleanupClearJobDir(ctx, row.SessionID, filepath.Base(dir))
+		defer cleared.Close()
+		if clearErr != nil {
+			if put := cleared.PutBack(); put != "" {
+				return false, fmt.Errorf("%s: %w; %s", dir, clearErr, put)
+			}
+			return false, fmt.Errorf("%s: %w", dir, clearErr)
+		}
+	}
+	err = finisher.Remove(ctx, row)
+	if err == nil {
+		return true, nil
+	}
+	var kept *removalpass.JobDirKeptError
+	if errors.As(err, &kept) && kept.Began {
+		return true, err
+	}
+	if put := cleared.PutBack(); put != "" {
+		return false, fmt.Errorf("%w. In it, %s", err, put)
+	}
+	return false, err
 }
 
 // cleanupOwnerWritable makes session id's job directory writable by its

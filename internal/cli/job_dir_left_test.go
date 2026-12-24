@@ -8,8 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // A session's removal isn't over while its job directory is still on disk:
@@ -59,5 +63,248 @@ func TestRealRemoveClaudeSessionLooksForTheJobDirectoryAfterwards(t *testing.T) 
 	_, err := removalpass.RealRemoveClaudeSession(removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12")
 	if err == nil || !strings.Contains(err.Error(), jobDir) {
 		t.Fatalf("claude rm said removed, but leaves the session's job directory on disk: %v; want an error naming %s", err, jobDir)
+	}
+}
+
+// leavingClaudeRm makes the fixture's claude rm behave as Claude Code's does
+// when it drops the entry and leaves the job directory: it takes the row and
+// state.json away, runs hook, and RealRemoveClaudeSession's look afterwards
+// finds the directory.
+func leavingClaudeRm(f *cleanupFixture, sessionID string, hook func(dir string)) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+		f.rms = append(f.rms, id)
+		f.rows = nil
+		dir := filepath.Join(f.jobs, id)
+		_ = os.Remove(filepath.Join(dir, "state.json"))
+		if hook != nil {
+			hook(dir)
+		}
+		return "removed", &removalpass.JobDirLeftError{ID: id, SessionID: sessionID, Dir: dir, Root: f.jobs}
+	}
+}
+
+// assertUnitKept fails unless the instance and the session record, which lead
+// to the job directory, are still there.
+func assertUnitKept(t *testing.T, f *cleanupFixture, s tgtSession) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(f.root, s.instanceName, ".niwa", "instance.json")); err != nil {
+		t.Errorf("the instance is gone, and it leads to the job directory: %v", err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, s.sessionID); err != nil {
+		t.Errorf("the session record is gone, and it leads to the job directory: %v", err)
+	}
+}
+
+func TestRealRemoveClaudeSessionWaitsForALateDeletion(t *testing.T) {
+	_, _, jobDir := vetHome(t, "abcdef12")
+	listedForRemoval(t, nil, removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: abcdefSID})
+	loggingClaude(t, "removed", 0)
+	saved := removalpass.JobDirLeftWait
+	t.Cleanup(func() { removalpass.JobDirLeftWait = saved })
+	removalpass.JobDirLeftWait = 10 * time.Second
+	cc := newClaudeCalls(canonicalTempDir(t))
+	defer cc.Close()
+
+	time.AfterFunc(300*time.Millisecond, func() { _ = os.RemoveAll(jobDir) })
+	if _, err := removalpass.RealRemoveClaudeSession(removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12"); err != nil {
+		t.Fatalf("a job directory that goes a moment later is reported left: %v", err)
+	}
+}
+
+// Claude Code says removed, the directory is still there with read-only
+// folders in it: the same run removes it, without asking Claude Code again.
+func TestCleanupFinishesWhatClaudeCodeLeft(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	readOnlyJobScratch(t, f, tgtAlpha.sessionID)
+	leavingClaudeRm(f, tgtAlpha.sessionID, nil)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	assertNothingAt(t, filepath.Join(f.jobs, tgtAlpha.sessionID[:8]), "cleanup succeeded")
+	assertNothingAt(t, f.inst, "cleanup succeeded")
+	got := cleanupOutcomes(decodeCleanupDoc(t, out).Records)
+	for _, name := range []string{cleanupRecordAgentEntry, cleanupRecordInstance, cleanupRecordSession, cleanupRecordJobDir} {
+		if got[name] != cleanupRemoved {
+			t.Errorf("record %s = %q, want removed", name, got[name])
+		}
+	}
+	if len(f.rms) != 1 {
+		t.Errorf("Claude Code's removal ran %d times, want once", len(f.rms))
+	}
+}
+
+// Work that appeared while Claude Code removed the entry keeps the directory:
+// it is judged again, and named, and the instance and the record that lead to
+// it stay. Once the work is saved the next cleanup finishes.
+func TestCleanupKeepsAndNamesWhatItMayNotFinish(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	dir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
+	clone := jobDirRepo(t, f.root, dir)
+	leavingClaudeRm(f, tgtAlpha.sessionID, func(string) {
+		passGit(t, clone, "checkout", "-q", "-b", "never-pushed")
+		writeTestFile(t, filepath.Join(clone, "work.txt"), "work\n")
+		passGit(t, clone, "add", "work.txt")
+		passGit(t, clone, "commit", "-q", "-m", "late")
+	})
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	if !names(doc.Detail, dir) || !strings.Contains(doc.Detail, "never-pushed") {
+		t.Errorf("the refusal doesn't name the directory and the branch: %s", doc.Detail)
+	}
+	got := cleanupOutcomes(doc.Records)
+	if got[cleanupRecordAgentEntry] != cleanupRemoved || got[cleanupRecordJobDir] != cleanupFailed || got[cleanupRecordInstance] != cleanupNotAttempted {
+		t.Errorf("records %v", got)
+	}
+	assertJobDirWorkKept(t, clone, err)
+	assertUnitKept(t, f, tgtAlpha)
+
+	passGit(t, clone, "push", "-q", "origin", "never-pushed")
+	if _, _, err := f.run(t, tgtAlpha.sessionID); err != nil {
+		t.Fatalf("the cleanup after the push: %v", err)
+	}
+	assertNothingAt(t, dir, "the second cleanup succeeded")
+	assertNothingAt(t, f.inst, "the second cleanup succeeded")
+}
+
+// With the entry already gone the directory is judged by the same rule.
+func TestCleanupKeepsAnUnpushedCommitOfAnEntryThatIsGone(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	dir := leftJobDir(t, f, tgtAlpha.sessionID)
+	clone := jobDirUnpushed(t, f.root, dir)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+	assertJobDirWorkKept(t, clone, err)
+	assertCleanupKeptAll(t, f, tgtAlpha)
+	if len(doc.Losses) != 1 || !names(doc.Losses[0].Evidence, dir) || !names(err.Error(), dir) {
+		t.Errorf("the refusal doesn't name %s: %v\n%+v", dir, err, doc.Losses)
+	}
+
+	if _, _, err := f.run(t, "--discard-unpushed", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("cleanup --discard-unpushed: %v", err)
+	}
+	assertNothingAt(t, dir, "the work was let go")
+}
+
+// A link that leaves the directory refuses, and what it points to is never
+// touched. One under tmp/ is unlinked, as before Claude Code's own removal.
+func TestCleanupOfAnEntryThatIsGoneNeverFollowsALink(t *testing.T) {
+	for _, under := range []string{"scratch", "tmp"} {
+		t.Run(under, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			dir := leftJobDir(t, f, tgtAlpha.sessionID)
+			outside := removaltest.NewOutside(t)
+			link := filepath.Join(dir, under, "elsewhere")
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside.Dir, link); err != nil {
+				t.Fatal(err)
+			}
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			outside.AssertUnchanged(t)
+			if under == "tmp" {
+				if err != nil {
+					t.Fatalf("cleanup: %v", err)
+				}
+				assertNothingAt(t, dir, "cleanup succeeded")
+				return
+			}
+			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			if _, err := os.Lstat(link); err != nil {
+				t.Errorf("the refused link is gone: %v", err)
+			}
+		})
+	}
+}
+
+// A removal that breaks off half-way keeps the instance and the record, and
+// the next one finishes.
+func TestCleanupThatBreaksOffIsFinishedByTheNext(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	dir := leftJobDir(t, f, tgtAlpha.sessionID)
+	jobDirRepo(t, f.root, dir)
+
+	unmarked, planted := false, false
+	restore := removal.SetBeforeOpenHook(func(p string) {
+		if _, err := os.Lstat(filepath.Join(dir, "tmp", "app", ".git")); err != nil {
+			unmarked = true
+		}
+		if unmarked && !planted && p == filepath.Join(dir, "tmp", "app") {
+			planted = true
+			writeTestFile(t, filepath.Join(p, "zz-late"), "late\n")
+		}
+	})
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	restore()
+	if !planted {
+		t.Fatal("the removal never reached the clone")
+	}
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	if !names(doc.Detail, dir) || cleanupOutcomes(doc.Records)[cleanupRecordJobDir] != cleanupFailed {
+		t.Errorf("the refusal doesn't name %s as failed: %s %v", dir, doc.Detail, doc.Records)
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Errorf("the rest is gone without a word: %v", err)
+	}
+	assertUnitKept(t, f, tgtAlpha)
+
+	if _, _, err := f.run(t, tgtAlpha.sessionID); err != nil {
+		t.Fatalf("the second cleanup: %v", err)
+	}
+	assertNothingAt(t, dir, "the second cleanup succeeded")
+	assertNothingAt(t, f.inst, "the second cleanup succeeded")
+}
+
+// With the entry gone only the short id leads to the directory. Anything that
+// says it may be another session's, or in use, or that can't be read, keeps it.
+func TestCleanupKeepsAJobDirectoryItCantShowIsTheSessions(t *testing.T) {
+	other := tgtAlpha.sessionID[:8] + "-1111-4111-8111-111111111111"
+	for name, tc := range map[string]struct {
+		plant func(t *testing.T, f *cleanupFixture, dir string)
+		want  string
+	}{
+		"another listed session with its short id": {func(_ *testing.T, f *cleanupFixture, _ string) {
+			f.rows = []removalpass.ClaudeSessionRow{{ID: other[:8], SessionID: other}}
+		}, "another session"},
+		"another session's record": {func(t *testing.T, f *cleanupFixture, _ string) {
+			if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{SessionID: other, InstanceName: "elsewhere", InstancePath: filepath.Join(f.root, "elsewhere"), Agent: "claude"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "record of another session"},
+		"a state.json that names another session": {func(t *testing.T, f *cleanupFixture, _ string) {
+			f.job(t, tgtAlpha.sessionID, stopJob(other, stopJobStopped))
+		}, "job record"},
+		"a process that works in it": {func(_ *testing.T, f *cleanupFixture, dir string) {
+			f.procs = func(int) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 4242, Cwd: filepath.Join(dir, "tmp")}}}
+			}
+		}, "process 4242"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			dir := leftJobDir(t, f, tgtAlpha.sessionID)
+			tc.plant(t, f, dir)
+
+			_, _, err := f.run(t, tgtAlpha.sessionID)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("cleanup: %v; want a refusal with %q", err, tc.want)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "tmp", "scratch", "out.log")); err != nil {
+				t.Errorf("the directory was touched: %v", err)
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
 	}
 }
