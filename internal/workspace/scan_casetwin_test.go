@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -60,6 +61,11 @@ func caseInsensitiveScanDir(t *testing.T, dir string) bool {
 func TestScanStatus_ATrackedFileRenamedInCaseOnDiskIsNotUntracked(t *testing.T) {
 	_, repoDir := setupInstanceWithRepo(t, "alpha", "myrepo")
 	if !caseInsensitiveScanDir(t, repoDir) {
+		// The macOS runners' disk ignores case. A skip there wouldn't show in
+		// the log, and no other job runs this test.
+		if runtime.GOOS == "darwin" && os.Getenv("CI") != "" {
+			t.Fatal("the file system is case-sensitive, so this tests nothing")
+		}
 		t.Skip("the file system is case-sensitive")
 	}
 	for name, body := range map[string]string{"Readme.md": "r\n", "Docs/x.txt": "x\n"} {
