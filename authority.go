@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -86,8 +87,9 @@ type PointAnswer struct {
 // The session id is the caller's word for which session it asks about; the
 // answer doesn't prove who is asking. An id that niwa's caller key named is
 // better evidence than one read from an agent's own session record, which any
-// program under the same account can write. Where niwa placed the caller, the
-// evidence in that standing shows which of the two named the session.
+// program under the same account can write. When niwa itself works out where a
+// caller stands, the evidence in that standing says which of the two named the
+// session.
 //
 // The answer depends on the calling process's environment as the command's
 // does: HOME and XDG_CONFIG_HOME say where niwa's settings are, an agent's own
@@ -124,7 +126,7 @@ func SessionAuthority(ctx context.Context, instancePath, sessionID string, opts 
 			return nil, newError(fmt.Errorf("invalid point %s; a point name matches %s", strconv.Quote(p), authority.NamePatternText))
 		}
 	}
-	doc, err := authcheck.Check(ctx, sessionID, found, slices.Clone(opts.Points))
+	doc, err := authcheck.Check(ctx, sessionID, found, slices.Clone(opts.Points), config.DiscoverReadOnly)
 	if err != nil {
 		return nil, newError(err)
 	}
@@ -149,6 +151,8 @@ func (a *Authority) WriteJSON(w io.Writer) error {
 
 // projectAuthority fills the exported fields from doc. A member it leaves out
 // is on the authorityOnlyInDocument list in authority_test.go, with the reason.
+// What can hold text from a file goes through enginebase.Text. The rest is
+// niwa's own words, a mode or level it knows, or an id or point it has checked.
 func projectAuthority(doc authority.CheckDoc) *Authority {
 	a := &Authority{
 		State:                string(doc.State),

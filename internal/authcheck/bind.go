@@ -7,6 +7,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -32,6 +33,7 @@ func Bind(sessionID string, found workspace.FoundInstance, points []string, r au
 type BindReader struct {
 	Policy *LoadedPolicy
 	loads  map[string]*LoadedPolicy
+	find   Finder // nil is config.Discover
 }
 
 // NewBindReader is a reader that loads the policy itself, once per
@@ -47,16 +49,24 @@ type LoadedPolicy struct {
 	Err      error
 }
 
+// finder is how r finds a workspace's config.
+func (r BindReader) finder() Finder {
+	if r.find == nil {
+		return config.Discover
+	}
+	return r.find
+}
+
 func (r BindReader) loadPolicy(dir string) (authority.Policy, []string, error) {
 	if r.Policy != nil {
 		return r.Policy.Policy, r.Policy.Warnings, r.Policy.Err
 	}
 	if r.loads == nil {
-		return LoadPolicy(dir)
+		return policyFoundBy(r.finder(), dir)
 	}
 	l, ok := r.loads[dir]
 	if !ok {
-		p, warnings, err := LoadPolicy(dir)
+		p, warnings, err := policyFoundBy(r.finder(), dir)
 		l = &LoadedPolicy{Policy: p, Warnings: warnings, Err: err}
 		r.loads[dir] = l
 	}

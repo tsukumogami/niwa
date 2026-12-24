@@ -18,8 +18,8 @@ func TestAuthorityCheckAsksTheOneEntryPoint(t *testing.T) {
 	w.Use(t)
 	check := authcheck.Check
 	t.Cleanup(func() { authcheck.Check = check })
-	authcheck.Check = func(ctx context.Context, id string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
-		doc, err := check(ctx, id, found, points)
+	authcheck.Check = func(ctx context.Context, id string, found workspace.FoundInstance, points []string, find authcheck.Finder) (authority.CheckDoc, error) {
+		doc, err := check(ctx, id, found, points, find)
 		doc.Reason = "marker-from-the-test"
 		return doc, err
 	}

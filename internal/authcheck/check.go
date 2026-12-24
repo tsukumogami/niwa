@@ -16,15 +16,16 @@ import (
 
 // Check is the one entry point of `niwa authority check` and the library's
 // SessionAuthority: Answer, with what the command shows about roles
-// (addRoleFacts). A variable so a test can show that both go through it.
+// (addRoleFacts). find finds the workspace's config for every policy the
+// answer is built from. A variable so a test can show that both go through it.
 var Check = check
 
-func check(ctx context.Context, sessionID string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
-	doc, err := Answer(ctx, sessionID, found, points)
+func check(ctx context.Context, sessionID string, found workspace.FoundInstance, points []string, find Finder) (authority.CheckDoc, error) {
+	doc, err := answer(ctx, sessionID, found, points, find)
 	if err != nil {
 		return authority.CheckDoc{}, err
 	}
-	addRoleFacts(&doc, sessionID, found)
+	addRoleFacts(&doc, sessionID, found, find)
 	if err := ctx.Err(); err != nil {
 		return authority.CheckDoc{}, err
 	}
@@ -44,10 +45,15 @@ func check(ctx context.Context, sessionID string, found workspace.FoundInstance,
 // Between its steps it looks at ctx, and once ctx has ended it returns
 // ctx's error and no answer. It sets no time limit of its own.
 func Answer(ctx context.Context, sessionID string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
+	return answer(ctx, sessionID, found, points, config.Discover)
+}
+
+func answer(ctx context.Context, sessionID string, found workspace.FoundInstance, points []string, find Finder) (authority.CheckDoc, error) {
 	if err := ctx.Err(); err != nil {
 		return authority.CheckDoc{}, err
 	}
 	r := NewBindReader()
+	r.find = find
 	doc, err := Bind(sessionID, found, points, r)
 	if ctx.Err() != nil {
 		return authority.CheckDoc{}, ctx.Err()
@@ -56,7 +62,7 @@ func Answer(ctx context.Context, sessionID string, found workspace.FoundInstance
 		return authority.CheckDoc{}, err
 	}
 	addPassOn(&doc, found.WorkspaceRoot, r)
-	addGateOperations(&doc, found.Instance)
+	addGateOperations(&doc, found.Instance, find)
 	if err := ctx.Err(); err != nil {
 		return authority.CheckDoc{}, err
 	}
@@ -83,8 +89,9 @@ func Answer(ctx context.Context, sessionID string, found workspace.FoundInstance
 // its own id and whether the root binding names it (rootSessionFact).
 //
 // Nothing here fails the answer: a read that fails leaves its fact out.
-func addRoleFacts(doc *authority.CheckDoc, sessionID string, found workspace.FoundInstance) {
+func addRoleFacts(doc *authority.CheckDoc, sessionID string, found workspace.FoundInstance, find Finder) {
 	r := NewBindReader()
+	r.find = find
 	policy, _, policyErr := r.loadPolicy(found.WorkspaceRoot)
 	switch doc.State {
 	case authority.StateBound:
@@ -183,10 +190,10 @@ func addPassOn(doc *authority.CheckDoc, root string, r BindReader) {
 }
 
 // checkGatePolicy loads the workspace's gate policy the way the gate does
-// (newGateContext): the three config layers found from the instance, built
-// by config.GatePolicy.
-func checkGatePolicy(instance string) (gate.Policy, error) {
-	layers, err := LoadPolicyLayers(instance)
+// (newGateContext in internal/cli): the three config layers found from the
+// instance, built by config.GatePolicy.
+func checkGatePolicy(instance string, find Finder) (gate.Policy, error) {
+	layers, err := layersFoundBy(find, instance)
 	if err != nil {
 		return gate.Policy{}, err
 	}
@@ -206,11 +213,11 @@ func checkGatePolicy(instance string) (gate.Policy, error) {
 // them. A table that can't be read leaves the answer as it was and says so
 // in GateTable. Only a bound answer is read: outside it the gate decides by
 // the session's state, not by the point.
-func addGateOperations(doc *authority.CheckDoc, instance string) {
+func addGateOperations(doc *authority.CheckDoc, instance string, find Finder) {
 	if doc.State != authority.StateBound || len(doc.Points) == 0 {
 		return
 	}
-	policy, err := checkGatePolicy(instance)
+	policy, err := checkGatePolicy(instance, find)
 	if err != nil {
 		doc.GateTable = authority.GateTableUnreadable
 		return

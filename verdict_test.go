@@ -295,9 +295,9 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		}
 		return try(instancePath, holder)
 	})
-	swap(t, &authcheck.Check, func(ctx context.Context, id string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
+	swap(t, &authcheck.Check, func(ctx context.Context, id string, found workspace.FoundInstance, points []string, find authcheck.Finder) (authority.CheckDoc, error) {
 		at()
-		return check(ctx, id, found, points)
+		return check(ctx, id, found, points, find)
 	})
 
 	held := func(s fixturews.Session) string {

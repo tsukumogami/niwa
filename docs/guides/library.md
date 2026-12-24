@@ -192,8 +192,9 @@ gives the mode.
 The session id is your program's word for which session it asks about. The
 answer doesn't show who is asking. An id that came from niwa's caller key is
 better evidence than one read from an agent's own session record, which any
-program of the same account can write. Where niwa placed the caller, the
-evidence in that standing shows which of the two named the session.
+program of the same account can write. When niwa itself works out
+where a caller stands, the evidence in that standing says which of the two named
+the session.
 
 The answer reads your program's environment as the command reads its own:
 
@@ -238,7 +239,8 @@ store that is itself a symlink, or that another account can open, gives an error
 and no list.
 
 Neither this call nor `SessionAuthority` writes anything or sets a time limit.
-End `ctx` to stop either.
+End `ctx` to stop either. Where a refresh was cut short and left the workspace's
+configuration aside, a niwa command puts it back; these two leave it where it is.
 
 ## Errors and warnings
 

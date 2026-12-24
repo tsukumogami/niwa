@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -156,9 +159,9 @@ func TestAuthorityRefusals(t *testing.T) {
 	t.Chdir(w.Root)
 	ran := false
 	check := authcheck.Check
-	swap(t, &authcheck.Check, func(ctx context.Context, id string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
+	swap(t, &authcheck.Check, func(ctx context.Context, id string, found workspace.FoundInstance, points []string, find authcheck.Finder) (authority.CheckDoc, error) {
 		ran = true
-		return check(ctx, id, found, points)
+		return check(ctx, id, found, points, find)
 	})
 	repo := w.AddRepository(t, w.Running)
 	ask := func(dir, id string, points ...string) error {
@@ -190,6 +193,39 @@ func TestAuthorityRefusals(t *testing.T) {
 	}
 	if err := ask(w.Running.Dir, w.Running.ID, "close"); err != nil || !ran {
 		t.Errorf("got %v, and the check ran is %t, so this test shows nothing", err, ran)
+	}
+}
+
+// A refresh that moves the configuration aside after the call has found the
+// instance changes nothing a session holds, and the call doesn't put the
+// configuration back. The session mappings move with it, so the lineage entry
+// is what ties the session to its dispatch meanwhile.
+func TestAuthorityDuringARefresh(t *testing.T) {
+	w := inside(t)
+	points := []string{"merge-pr", "close"}
+	config := filepath.Join(w.Root, ".niwa")
+	check, aside := authcheck.Check, false
+	swap(t, &authcheck.Check, func(ctx context.Context, id string, found workspace.FoundInstance, points []string, find authcheck.Finder) (authority.CheckDoc, error) {
+		if aside {
+			must(t, os.Rename(config, config+".prev"))
+		}
+		return check(ctx, id, found, points, find)
+	})
+	for _, s := range []fixturews.Session{w.Running, w.Stopped, {Dir: w.Running.Dir, ID: "abcdefab-0000-4000-8000-000000000001"}} {
+		aside = false
+		want, err := standing(t.Context(), s, points...)
+		must(t, err)
+		want = strings.Replace(want, `"binding": "mapping"`, `"binding": "lineage"`, 1)
+		aside = true
+		got, err := standing(t.Context(), s, points...)
+		must(t, err)
+		if got != want {
+			t.Errorf("during a refresh the document is\n%s\nand without one\n%s", got, want)
+		}
+		if _, err := os.Lstat(config); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the call put the configuration back: %v", err)
+		}
+		must(t, os.Rename(config+".prev", config))
 	}
 }
 
@@ -246,12 +282,12 @@ func TestAuthorityTextIsCleaned(t *testing.T) {
 	fill(reflect.ValueOf(&doc).Elem(), &n)
 	doc.Grant[0].Authority, doc.Grant[0].Sources[0], doc.Grant[0].Reason, doc.Grant[0].ReasonSource = planted, planted, planted, planted
 	doc.Points[0].Source = planted
-	swap(t, &authcheck.Check, func(context.Context, string, workspace.FoundInstance, []string) (authority.CheckDoc, error) {
+	swap(t, &authcheck.Check, func(context.Context, string, workspace.FoundInstance, []string, authcheck.Finder) (authority.CheckDoc, error) {
 		return doc, nil
 	})
 	a, err := SessionAuthority(t.Context(), w.Running.Dir, w.Running.ID, AuthorityOptions{})
 	must(t, err)
-	swap(t, &authcheck.Check, func(context.Context, string, workspace.FoundInstance, []string) (authority.CheckDoc, error) {
+	swap(t, &authcheck.Check, func(context.Context, string, workspace.FoundInstance, []string, authcheck.Finder) (authority.CheckDoc, error) {
 		return doc, errors.New(planted)
 	})
 	b, err := SessionAuthority(t.Context(), w.Running.Dir, w.Running.ID, AuthorityOptions{})

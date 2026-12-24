@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -139,7 +140,7 @@ a point name not matching ` + authority.NamePatternText + `.`,
 				}
 				// The watchdog is the limit. A deadline here could end the
 				// check first, with another message.
-				doc, err := authcheck.Check(context.Background(), sessionID, found, points)
+				doc, err := authcheck.Check(context.Background(), sessionID, found, points, config.Discover)
 				if err != nil {
 					return readError("%v", err)
 				}

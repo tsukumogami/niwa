@@ -114,7 +114,7 @@ var notRunByTheLibrary = func() map[string]string {
 		fallback = "the writer when a caller gives none, in code only apply and the worktree commands run"
 	)
 	return map[string]string{
-		"internal/config/swaprecover.go var: os.Stderr": "written to by the commands that restore a configuration snapshot",
+		"internal/config/swaprecover.go var: os.Stderr": "written to by config.Discover and the refresh when they put a configuration back; the library looks with config.DiscoverReadOnly",
 		// The library does call what may print here.
 		"internal/vault/infisical/bounds.go var: os.Stderr": "written to only after AllowTestTimeout, which only niwa's main calls",
 

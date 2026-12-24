@@ -10,11 +10,20 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
+// Finder finds the config of the workspace containing dir: config.Discover for
+// a command, which puts back a config dir an interrupted refresh left aside,
+// and config.DiscoverReadOnly for the library, which may change nothing.
+type Finder func(dir string) (configPath, configDir string, err error)
+
 // LoadPolicy finds the workspace containing dir and builds its authority
 // policy from the base config, the overlay provisioning would use and the
 // machine config.
 func LoadPolicy(dir string) (authority.Policy, []string, error) {
-	layers, err := LoadPolicyLayers(dir)
+	return policyFoundBy(config.Discover, dir)
+}
+
+func policyFoundBy(find Finder, dir string) (authority.Policy, []string, error) {
+	layers, err := layersFoundBy(find, dir)
 	if err != nil {
 		return authority.Policy{}, nil, err
 	}
@@ -36,7 +45,11 @@ type PolicyLayers struct {
 // config, the overlay provisioning would use and the machine config: one
 // load that both the authority policy and the gate policy are built from.
 func LoadPolicyLayers(dir string) (PolicyLayers, error) {
-	configPath, configDir, err := config.Discover(dir)
+	return layersFoundBy(config.Discover, dir)
+}
+
+func layersFoundBy(find Finder, dir string) (PolicyLayers, error) {
+	configPath, configDir, err := find(dir)
 	if err != nil {
 		return PolicyLayers{}, fmt.Errorf("not inside a niwa workspace: %w", err)
 	}
