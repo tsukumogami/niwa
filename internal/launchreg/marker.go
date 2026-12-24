@@ -18,12 +18,21 @@ import (
 // exists in a provisioned instance, but MkdirAll keeps this robust against a
 // fake provisioner that only creates the instance dir.
 func WritePending(instancePath string) error {
+	return writePending(instancePath, time.Now(), "")
+}
+
+// WritePrepared writes the pending marker of an instance a program that hosts
+// Claude Code had prepared, with the dispatch id its registration will use.
+func WritePrepared(instancePath, dispatchID string, at time.Time) error {
+	return writePending(instancePath, at, dispatchID)
+}
+
+func writePending(instancePath string, at time.Time, dispatchID string) error {
 	marker := filepath.Join(instancePath, removal.DispatchPendingMarker)
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
 		return err
 	}
-	ts := time.Now().UTC().Format(time.RFC3339)
-	return os.WriteFile(marker, []byte(ts+"\n"), 0o600)
+	return os.WriteFile(marker, []byte(removal.PendingText(at, dispatchID)), 0o600)
 }
 
 // RemovePending removes the pending-marker once the mapping is durable.
