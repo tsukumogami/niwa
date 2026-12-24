@@ -2074,7 +2074,9 @@ acting; until then it decides `cant-tell`. niwa's own last prompt holds here
 too, so the watcher leaves a long session alone for 30 minutes after niwa last
 woke it. That wait is only a delay, and it uses up none of the session's
 attempts. Once the 30 minutes are over, niwa still doesn't know when a person
-last typed, so the attempt count doesn't start again.
+last typed, so the attempt count doesn't start again. A typed command such as
+`/model` isn't counted here either, so the watcher can act while someone is in
+the session and has only typed commands.
 
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.
