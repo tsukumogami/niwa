@@ -8,6 +8,8 @@ problem: |
   users' conversations in niwa instances need a hold that outlives their process,
   that released niwa honors too, and that a person can find and end.
 upstream: docs/prds/PRD-registered-sessions.md
+user_visible_surface: true
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Registered Sessions
@@ -254,8 +256,8 @@ listing, commands, passes -> sessionhold.Snapshot.Of
 
 ### Components
 
-- **`internal/hold`** (new): writes, parses and removes the marker. It imports only the
-  standard library, so the listing, the removal pass and the watcher can all use it. The
+- **`internal/hold`** (new): writes, parses and removes the marker. It imports nothing
+  else of niwa's, so the listing, the removal pass and the watcher can all use it. The
   constant for the marker's path moves here from `internal/removal`.
 - **`internal/sessionhold`** (from held sessions): its answer gains the registration.
 - **`internal/registration`** (new): the two calls, over `internal/hold`,
@@ -290,7 +292,9 @@ registered_at: 2026-01-15T14:03:11Z
 - A line with an unknown name is ignored, so a later niwa can add one. A damaged registration
   holds like any other. Its answer has the fields that can be read and names the file.
 
-It's written as a temporary file in the same folder, synced, and linked to its final name.
+It's written as a temporary file in the same folder, synced, linked to its final name, and the
+temporary name removed. That name starts with `instance.json.tmp-`, which niwa already takes for
+its own leftover, v0.67.15 included, so a crash there doesn't keep the folder after a clear.
 The link fails if anything is there, so a hold is never written over. The folder's `.niwa`
 must be a real folder of the same person, opened as `internal/removal` opens it.
 
@@ -335,17 +339,22 @@ niwa sessions unregister <session-or-instance> [--program <name> --copy <id>] [-
 
 | Word | From | When |
 |---|---|---|
-| `request-invalid` | both | a field is missing or malformed, or one name comes without the other |
+| `session-context` | the shell's `unregister` | an agent session ran it |
+| `request-invalid` | both | a field is missing or malformed, one name comes without the other, or `unregister` finds two holds that name the session |
 | `holder-name-invalid` | both | the program or copy breaks the limits above |
 | `workspace-unknown`, `instance-unknown` | both | not found |
 | `instance-locked` | both | another niwa command has the instance, a removal included |
-| `registered-to-another` | both | the hold names another program or copy, or is damaged and can't be compared with the names given to `unregister` |
 | `session-id-in-use` | register | held in another instance or mapped to one, or on Claude Code's list of background sessions, or that list can't be read |
+| `registered-to-another` | both | the hold names another program or copy, or is damaged and can't be compared with the names given to `unregister` |
 | `instance-in-use` | register | otherwise, the instance has another session or a `niwa watch` review, or its hold is damaged or isn't a registration |
 | `session-not-registered` | unregister | no registration to clear |
 | `open-elsewhere` | unregister | the session is running; the text names the process and says to end it first |
 | `open-elsewhere-unknown` | unregister | niwa can't tell; the text names `--unverified` |
-| `session-context` | the shell's `unregister` | an agent session ran it |
+
+The Go calls return the same word in the library's refusal error. An error that isn't a
+refusal, such as a failed write or a record with another dispatch id, has no word of its own.
+`instance-in-use` and `session-context` exist already, and their descriptions in
+`internal/clidoc` gain this use.
 
 **The answer.** `sessionhold.Answer` gains `Registration`, and `open_elsewhere` gains it in
 JSON:
@@ -361,6 +370,9 @@ JSON:
 }
 ```
 
+- `Of` and `ForRemoval` read the hold of the instance they are given, and answer from it even
+  when no session id is known. A hold whose session is mapped to another instance keeps its own
+  folder and says nothing about that session.
 - `running` is what the process records alone say: `yes`, `no` or `unknown`, with
   `running_cause`. When it's `yes`, `holder` describes the process as today.
 - A damaged hold adds `"damaged": true` and `file`, and `clear` names the instance, since the
@@ -373,20 +385,23 @@ JSON:
 
 **Registering**, under the instance lock and without waiting for it:
 
-1. Check the fields, the workspace and the instance.
+1. Check the fields, the workspace and the instance. An instance whose create or removal
+   stopped part way counts as not found.
 2. Read the hold. If it's a readable registration of this session, program and copy, keep its
-   dispatch id and go to step 5. Any other hold is refused.
-3. With no hold, check that no other instance's hold or mapping has this session, that it isn't
-   on Claude Code's background list, and that this instance has no other session. Take the
-   dispatch id from the session's mapping, else from the instance's authority record, else
-   from the pending marker the prepare call left, else make one.
-4. Write the hold.
+   dispatch id and go to step 4.
+3. Otherwise check, in the order of the table above, that no other instance's hold or mapping
+   has this session and that it isn't on Claude Code's background list, that this instance
+   has no hold, and that it has no other session. Take the dispatch id from the session's
+   mapping if its origin is `dispatch` and it has one, else from the lineage entry that names
+   this session and this instance, else from the instance's authority record, else from the
+   pending marker the prepare call left, else make one.
+4. [Check the dispatch id](#checking-the-dispatch-id), on a first call and on every repeat.
+   Then write the hold, if it isn't there.
 5. Write each record that's missing, in the order of the picture above, and leave the others
-   as they are. A record that exists with another dispatch id is an error that names it.
-   While the session has no mapping, the dispatch id came from a file inside the instance, so
-   niwa checks it against the workspace's own records first. It's an error if another
-   session's mapping or lineage entry has that id, or if the workspace's authority record for
-   it holds anything a new registration wouldn't.
+   as they are. A record that exists with another dispatch id is an error that names it. A
+   mapping that a hook wrote for this session and instance keeps its fields and gains the
+   origin `dispatch` and the dispatch id. The mapping is written under the session store's
+   lock, after looking there once more for another session with the same id.
 6. Remove the prepare call's pending marker. Read the process records and answer.
 
 A failed write returns an error and undoes nothing. The folder is then held, and the same call
@@ -402,10 +417,17 @@ review `niwa watch` starts gets by default. A person can widen it with
 field to ask for more, and an existing record isn't touched, so a session that registers
 itself again gains nothing. That's why registering is open to agent sessions.
 
+The workspace's copy of the authority record is the one that decides, so niwa never fills it
+from the instance's. When the workspace's copy is missing, niwa writes a new record with
+nothing in it but the above, there first and then in the instance, over any copy the instance
+had. When only the instance's copy is missing, niwa writes it back from the workspace's.
+
 The launch record is what `niwa resume` needs after a clear. The first registration builds it
-from what the prepare call settled, and niwa reads that file only while the session has no
-mapping, so before the program was told it may start. An instance made without that call gets a record with the
-ids, agent and name only, and so does a repair of one whose record was lost, with a warning.
+from what the prepare call settled. niwa reads that file only when the session has no mapping,
+isn't running and has no transcript, so before its first start. Where niwa can't tell, it
+doesn't read the file. An instance made without that call gets a record with the ids, agent and
+name only, with a warning. So does a session that has already run, and a repair of one whose
+record was lost.
 
 **Clearing**, under the instance lock:
 
@@ -415,9 +437,10 @@ ids, agent and name only, and so does a repair of one whose record was lost, wit
    its own session is running, which is refused for everyone. When neither sign is seen, it
    goes on. The Go call skips this check. A program someone started from an agent's shell would
    look like an agent session, and could never end its own.
-2. Find the hold, by session id or instance name, and compare the names if they were given.
-   The Go call requires them. A damaged hold can only be cleared without names, so by the
-   shell command.
+2. Find the hold, by session id or instance name, and compare the names if they were given. If
+   the holds of two instances name the session, niwa refuses, lists both and asks for the
+   instance name. The Go call requires the program and copy. A damaged hold can only be
+   cleared without names, so by the shell command.
 3. Ask whether the session runs. Yes is refused. Can't tell is refused unless `--unverified`
    was given.
 4. Print whose hold it was and since when, and remove the marker. Nothing else changes.
@@ -425,8 +448,29 @@ ids, agent and name only, and so does a repair of one whose record was lost, wit
 From then on the session is one that finished. Unpushed work keeps the folder, and
 `niwa resume` can start it.
 
-A program could start its session between steps 3 and 4. The hold is then gone while the
-session runs, and held sessions' own rule protects the folder until it ends.
+Two calls that register one session in two instances at the same moment can both write a hold,
+since the lock is per instance. The second then finds the first's mapping when it writes its own
+and returns an error, and a person clears the extra hold.
+
+A program could start its session between steps 3 and 4 of clearing. The hold is then gone while
+the session runs, and held sessions' own rule protects the folder until it ends.
+
+#### Checking the dispatch id
+
+This comes before anything is written. The id ties a session to its authority, and a session can
+write the files inside its instance.
+
+- If the session's mapping has the origin `dispatch` and an id, the id must be that one.
+- An id niwa has just made needs no check.
+- In every other case, a mapping that a hook wrote included, it's an error if any of these
+  holds:
+  - another session's mapping has the id, or a mapping can't be read;
+  - the lineage entry or the launch record for the id names another session, another instance or
+    no session, is of a later version or can't be read;
+  - the workspace's authority record for the id is of a later version, can't be read, or holds an
+    authority, a role, a pass-on right, a later change or a level wider than `strict`. It may
+    hold those when the id's lineage entry names this session and this instance, since the grant
+    is then the session's own.
 
 ### What each command and pass does
 
@@ -456,13 +500,17 @@ every row does what it does for a running session, apart from `--unverified` abo
 Most rows follow from the answer being held. These need a change of their own:
 
 - *Removals read the hold twice*: when they judge the folder, and again under the instance lock
-  right before they delete. So a registration that finished in between keeps its folder.
+  right before they delete. So a registration that finished in between keeps its folder. They
+  read it for the folder, so a registration that no mapping names yet, or a damaged one,
+  refuses too, with force included.
 - *Refusals that held sessions lets through.* Stop succeeds there when nothing runs, and force
   goes ahead when niwa can't tell. Both look at `Registration` first.
 - *The listing* builds a row from a hold when no mapping names the session, so a registration
   that crashed after its first write is still listed.
-- *Trimming build trees, and the sweeps of worktrees and launch records*, don't look at the
-  marker today. Each asks `internal/hold` for the instance and skips it.
+- *Trimming build trees, and the sweeps of worktrees and launch records.* The trim of a stopped
+  unit already skips a folder with the marker, but the trim of a unit a removal just kept
+  doesn't, and neither do the two sweeps. Each asks `internal/hold` for the instance and skips
+  it.
 - *The missing-parent rule* counts a registered parent as present, however long nothing runs.
 - *A grant change* applies in the gate at once. niwa starts nothing to announce it. The notice
   stays pending, and the session learns of it from the next launch niwa builds for its
@@ -514,7 +562,10 @@ The rest of the design holds whichever way these are answered.
 - It drops the holder record, its unfinished state and the pass that clears one.
 - Registering takes a path, not the value that preparing returned. So preparing leaves what it
   settled (settings, model, name, the program's plugin folders) in a file in the instance's
-  `.niwa`, which registering turns into the launch record and then deletes.
+  `.niwa`, which registering turns into the launch record and then deletes. The file's name joins
+  the list of niwa's own files in `internal/removal`, so one left behind doesn't keep a folder.
+- The pending marker gains the dispatch id that preparing chose. Today it holds only a time, and
+  registering reads a marker without an id as having none.
 - The program's plugin folders go into the launch record, whose `environment` already has
   `plugin_dirs`. Nothing else in the holder record lacked another home.
 - Building a later start reads the hold for the program and copy, and the launch record for the
@@ -551,7 +602,9 @@ over the size limit and one that can't be opened.
 `internal/registration`, the two exported calls and the two shell commands. Tests stop the call
 after each write and make each write fail, then run a reap, the listing and the call again.
 Others put another session's dispatch id in each file inside the instance that can supply one,
-and expect the error.
+for a session with no mapping, one with a mapping a hook wrote and one registered before, and
+expect the error and no changed record. The same is tested with that id's authority record of a
+later version and unreadable.
 
 Deliverables:
 - `internal/registration`, the exported package, `internal/cli/sessions_register.go`
@@ -572,32 +625,36 @@ own process record plays the session, as in held sessions' tests.
 
 ## Security Considerations
 
-Everything here runs on one machine as one person. Nothing listens on a network, nothing is
-downloaded, and no new privilege is needed. A registration guards against mistakes. Any
+Everything here runs on one machine as one person. Nothing listens on a network, niwa
+downloads nothing, and no new privilege is needed. A registration guards against mistakes. Any
 process of the same person can write the same files, and this design doesn't claim otherwise.
 What it must not do is give a session more than it had, or let a file's content do more than
-keep a folder.
+make niwa refuse.
 
 **Gaining authority by registering.** The call has no field for authority, writes no named one
 for a new session, and never changes an existing record. A finished session keeps the grant it
 had, neither more nor less. The way in would be the dispatch id, which ties a session to its
 authority record: files inside the instance can supply it, and a session can write those. So
-until the session's mapping exists, niwa checks the id against the workspace's records, as
-[Data Flow](#data-flow) says, and an id that belongs to another session is an error. The gate
-goes on reading the workspace's copy of the authority record, not the instance's.
+unless a mapping with the origin `dispatch` already names the id, niwa checks it against the
+workspace's records before it writes anything, as [Checking the dispatch
+id](#checking-the-dispatch-id) says. An id that belongs to another session, or whose records
+can't be read, is an error. The gate goes on reading the workspace's copy of the authority
+record, and that copy is never made from the instance's.
 
 **Planting launch settings.** The file the prepare call leaves names settings and plugin
-folders, which decide what code a later `niwa resume` loads. niwa reads it only before the
-session's first start, requires a regular file of mode 0600 owned by the person, and deletes it
-afterwards. Resume keeps its own checks on plugin folders. The file may hold what the program
-put in its settings, so no refusal or log prints its content.
+folders, which decide what code a later `niwa resume` loads. A session can write that file too,
+and register itself. So niwa reads it only for a session with no mapping, no transcript and no
+running process, requires a regular file of mode 0600 owned by the person, and deletes it
+afterwards. For any other session it deletes the file unread and says so. Resume keeps its own
+checks on plugin folders. The file may hold what the program put in its settings, so no refusal
+or log prints its content.
 
 **Hostile text in a hold.** The names, ids and time each have a strict form, and a field that
 breaks it is left out of every output, so no control character reaches a terminal and no line
 is forged. At most 1,024 bytes are read. The file is opened without following a link and
 without waiting, so a link, a pipe or a device is only a damaged hold. The clearing command
 that niwa prints uses the session id if it's well formed, and the quoted instance name if not.
-A hold can keep a folder and nothing else: no path or command is ever read from it.
+A hold can only make niwa refuse: no path or command is ever read from it.
 
 **Writing outside the instance.** The instance has to be one the named workspace lists, and its
 `.niwa` a real folder of the same person. The hold is linked into place, which fails if a file
@@ -612,6 +669,9 @@ unpushed work still keeps it. `--unverified` never gets past a session niwa sees
 which it can't be removed, resumed or retasked. Its work and grant are untouched, the listing
 names who did it, and a person clears it with one command. Many such holds could fill the disk.
 niwa's free-disk check still refuses new launches first, and the listing shows each hold's age.
+A background worker that writes its own hold by hand makes `niwa stop` and force refuse it while
+it runs. The refusal names the process. A person ends it with Claude Code or the system's own
+tools, and then clears the hold.
 
 **Removals that race a registration.** Removals read the hold again under the instance lock
 right before deleting. An older niwa may read it only once, earlier. A folder registered in
