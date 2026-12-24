@@ -33,6 +33,10 @@ import (
 // the recorded mode. It reads the posture of an instance that is already
 // there only when it equals the one the configuration gives, as resume does.
 //
+// launchplan.ProgramPermissionMode calls the derivation too, for a launch the
+// library composes for a program. Nothing under internal/ may call it: a watch
+// launch that did would get a derived mode by another name.
+//
 // It reads every non-test source under internal/ as a syntax tree, so a
 // mention in a comment is not a violation. A field read anywhere else (`niwa
 // watch`, `niwa list`, the workspace-root state `niwa init` saves,
@@ -75,7 +79,7 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 						reads = append(reads, site{rel, fn, types.ExprString(x)})
 					}
 				case *ast.Ident:
-					if x.Name == "DerivePermissionMode" {
+					if x.Name == "DerivePermissionMode" || x.Name == "ProgramPermissionMode" {
 						derives = append(derives, site{rel, fn, x.Name})
 					}
 				case *ast.KeyValueExpr:
@@ -130,9 +134,14 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 	// A watch launch must never get a derived mode, whether by reading the
 	// recorded posture or by calling the derivation on something it read
 	// elsewhere and appending the result after a watch launch helper returns.
+	programMode := 0
 	for _, d := range derives {
 		if d.file == "launchplan/permission.go" && d.fn == "DerivePermissionMode" {
 			continue // its own declaration
+		}
+		if d.file == "launchplan/program_mode.go" && d.fn == "ProgramPermissionMode" {
+			programMode++
+			continue // its own declaration, and the derivation inside it
 		}
 		inDispatch := d.file == "cli/dispatch.go" && d.fn == "runDispatch"
 		inResume := d.file == "cli/resume.go" && d.fn == "runResume"
@@ -141,8 +150,11 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 			continue
 		}
 		if !inDispatch && !inResume {
-			t.Errorf("DerivePermissionMode may only be called from runDispatch and runResume; found it in %s (%s)", d.file, d.fn)
+			t.Errorf("%s may only be called from runDispatch and runResume; found it in %s (%s)", d.detail, d.file, d.fn)
 		}
+	}
+	if programMode != 2 {
+		t.Errorf("launchplan/program_mode.go declares ProgramPermissionMode and derives in it once; found %d uses", programMode)
 	}
 
 	// Each writer runs the instance pipeline and copies that run's result.

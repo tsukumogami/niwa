@@ -1,6 +1,7 @@
 // Command niwa-consumer is a program outside niwa's module that uses the
 // niwa library. It prints the sessions of the registered workspaces as the
-// JSON document niwa sessions --json prints.
+// JSON document niwa sessions --json prints. With -launch it starts a session
+// it holds itself.
 //
 // niwa's compatibility check builds the copy of it the last release holds
 // against the code that is about to be released. A change here never makes
@@ -21,8 +22,13 @@ import (
 func main() {
 	workspace := flag.String("workspace", "", "list only the workspace registered with this root")
 	warnings := flag.String("warnings", "", "write the listing's warnings to this file, one per line")
+	start := flag.Bool("launch", false, "start the session the JSON on standard input asks for")
 	flag.Parse()
-	if err := list(*workspace, *warnings); err != nil {
+	do := func() error { return list(*workspace, *warnings) }
+	if *start {
+		do = func() error { return launch(os.Stdin, os.Stdout) }
+	}
+	if err := do(); err != nil {
 		reason := "failed"
 		var e *niwa.Error
 		if errors.As(err, &e) {

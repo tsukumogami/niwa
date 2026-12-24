@@ -10,9 +10,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 )
 
 // start is one line of runs.jsonl.
@@ -86,6 +90,26 @@ func newSession(beside string) (string, error) {
 
 func claude(args []string, beside, dir string) error {
 	jobs := filepath.Join(os.Getenv("HOME"), ".claude", "jobs")
+	// A session its caller holds: its first message comes on standard input,
+	// and it starts a conversation.
+	if i := slices.Index(args, "--session-id"); i >= 0 && i+1 < len(args) {
+		message, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(beside, "first-message"), message, 0o600); err != nil {
+			return err
+		}
+		conversations := claudeconfig.ProjectDir(filepath.Join(os.Getenv("HOME"), ".claude"), dir)
+		if err := os.MkdirAll(conversations, 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(conversations, args[i+1]+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+			return err
+		}
+		fmt.Println("started " + args[i+1])
+		return nil
+	}
 	switch args[0] {
 	case "--version":
 		fmt.Println("2.1.332 (Claude Code)")

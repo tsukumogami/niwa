@@ -54,6 +54,7 @@ var launchDifferences = []struct {
 	{"env", "KOTO_DISPATCHER_PREFIX", "no session dispatched this one"},
 	{"env", "KOTO_WAKE_WATCHER", "niwa's watcher can't wake a held session"},
 	{"env", "KOTO_WAKE_WATCHER_ON", "niwa's watcher can't wake a held session"},
+	{"env", "NIWA_START_ID", "a start's own id, for the hooks' marks"},
 	{"settings", "remoteControlAtStartup", "the program is the way in"},
 	{"settings", "hooks.SessionStart", "names niwa by the instance's link"},
 	{"settings", "hooks.PreToolUse", "the first-read guard isn't offered"},
