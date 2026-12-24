@@ -244,7 +244,7 @@ func (s KotoStore) HasSeed() bool {
 // refuses the session whatever its config holds: as staged-earlier, or as
 // store-tampered when its settings changed since.
 func (s KotoStore) UnseededStoreReason() string {
-	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run niwa watch discard --source " + SourceDocuments + " to clear it"
+	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run niwa watch discard " + filepath.Base(filepath.Dir(s.Live)) + " to clear it"
 }
 
 // isKotoStoreSeedFile reports whether path is the config Create seeds: a

@@ -1678,18 +1678,15 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 // to do about it.
 func keptDocumentAdvice(rec watch.StagedRecord) string {
 	return fmt.Sprintf("Its record and koto store stay with it. Move what you want to keep out of %s, or delete it; "+
-		"once nothing keeps the instance, a later pass removes the session, or niwa watch discard --source %s does", rec.InstancePath, watch.SourceDocuments)
+		"once nothing keeps the instance, a later pass removes the session, or niwa watch discard %s does", rec.InstancePath, rec.Handle)
 }
 
 // discardDocumentAdvice is how a refusal tells the reader to end a document
-// session. The handle doesn't name one to niwa watch discard, which takes them
-// only by their source, and the removal rule keeps a session whose draft is
-// still in its instance.
+// session. The removal rule keeps one whose draft is still in its instance,
+// so the draft comes first.
 func discardDocumentAdvice(rec watch.StagedRecord) string {
 	return fmt.Sprintf("Read the draft in %s. Move it out of the instance if you want to keep it, or delete it. "+
-		"Then run niwa watch discard --source %s. That command discards every undecided document session that has no unsaved work, "+
-		"one that's still running included, not only this one. "+
-		"If it keeps this one, the line it prints says why", rec.InstancePath, watch.SourceDocuments)
+		"Then run niwa watch discard %s. If it keeps the session, the line it prints says why", rec.InstancePath, rec.Handle)
 }
 
 // freshReviewAfterDiscard is what follows dismissReviewHint where a line

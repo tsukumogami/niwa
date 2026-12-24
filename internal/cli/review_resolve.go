@@ -48,6 +48,12 @@ func (e *reviewNameRefusal) RefusalReason() string { return e.reason }
 //
 // Nothing is locked or written, and no network or koto call is made.
 func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool, err error) {
+	return resolveStaged(roots, verb, name, stagedReviewRecords)
+}
+
+// resolveStaged is resolveReview over the records staged gives for each
+// workspace: niwa watch discard also takes a document session by its name.
+func resolveStaged(roots []string, verb, name string, staged func(root string) []watch.StagedRecord) (m reviewMatch, found bool, err error) {
 	if name == "" {
 		return reviewMatch{}, false, &usageRefusal{err: usageError("niwa: error: %s needs a review's handle, session id or short id", verb)}
 	}
@@ -62,7 +68,7 @@ func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool
 			continue
 		}
 		seen[root] = true
-		for _, rec := range stagedReviewRecords(root) {
+		for _, rec := range staged(root) {
 			if reviewNamed(rec, name) {
 				matches = append(matches, reviewMatch{Root: root, Record: rec})
 			}
@@ -122,6 +128,8 @@ func reviewCandidateLine(c reviewMatch) string {
 	line := handle
 	if watch.ValidGitHubOwner(c.Record.Owner) && watch.ValidGitHubRepo(c.Record.Repo) && c.Record.Number > 0 {
 		line += fmt.Sprintf(" (%s/%s#%d)", c.Record.Owner, c.Record.Repo, c.Record.Number)
+	} else if c.Record.IsDocument() {
+		line += " (" + safeText(watch.RequestIdentity(c.Record)) + ")"
 	}
 	return line + " in the workspace at " + root
 }

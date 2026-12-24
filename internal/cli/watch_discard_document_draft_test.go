@@ -182,21 +182,87 @@ func TestDiscardDocument_TakesARunningSessionWithNothingWritten(t *testing.T) {
 	}
 }
 
-// The handle names no document session to niwa watch discard, which is why the
-// advice gives the source.
-func TestDiscardDocument_TheHandleNamesNone(t *testing.T) {
+// The advice names the session's own handle, and that command discards the
+// session once its draft is out of the way.
+func TestDiscardDocument_ByItsHandle(t *testing.T) {
 	f := newDocDraftEnv(t)
-	if _, _, err := f.discardNamed(t, f.rec.Handle, discardOpts{yes: true}); err == nil || !strings.Contains(err.Error(), "no review") {
-		t.Errorf("err = %v; want the handle not found", err)
-	}
-	if inst, rec, store := f.left(t); !inst || !rec || !store {
-		t.Errorf("instance %v, record %v, store %v; want nothing touched", inst, rec, store)
-	}
-	for _, want := range []string{f.rec.InstancePath, "niwa watch discard --source documents", "not only this one", "still running included", "If it keeps this one"} {
-		if advice := discardDocumentAdvice(f.rec); !strings.Contains(advice, want) {
-			t.Errorf("the advice lacks %q: %s", want, advice)
+	writeTestFile(t, f.draft, docDraftText)
+	f.claude.setState(t, f.rec.ShortID, "done")
+	for _, advice := range []string{discardDocumentAdvice(f.rec), keptDocumentAdvice(f.rec)} {
+		if !strings.Contains(advice, "niwa watch discard "+f.rec.Handle) || !strings.Contains(advice, f.rec.InstancePath) {
+			t.Errorf("the advice lacks the command or the instance: %s", advice)
 		}
 	}
+	out, _, err := f.discardNamed(t, f.rec.Handle, discardOpts{yes: true})
+	if err == nil || !strings.Contains(err.Error(), "the document session "+f.rec.Handle+" was kept") || !strings.Contains(out, "untracked files: docs/prds/PRD-alpha.md") {
+		t.Errorf("err %v; want the session kept for its draft:\n%s", err, out)
+	}
+	f.assertWhole(t, out)
+	if err := os.Remove(f.draft); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err = f.discardNamed(t, f.rec.Handle, discardOpts{yes: true}); err != nil {
+		t.Fatalf("still kept: %v\n%s", err, out)
+	}
+	f.assertGone(t, out)
+}
+
+// The session id and the short id name it too, as they do a review, and a name
+// nothing has is still refused.
+func TestDiscardDocument_ByItsSessionIDs(t *testing.T) {
+	for name, id := range map[string]func(watch.StagedRecord) string{
+		"session id": func(r watch.StagedRecord) string { return r.SessionID },
+		"short id":   func(r watch.StagedRecord) string { return r.ShortID },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDocDraftEnv(t)
+			if _, _, err := f.discardNamed(t, "doc_other-00000000", discardOpts{yes: true}); discardExit(err) != 2 {
+				t.Errorf("an unknown name gave %v; want exit 2", err)
+			}
+			f.assertWhole(t, "")
+			out, _, err := f.discardNamed(t, id(f.rec), discardOpts{yes: true})
+			if err != nil {
+				t.Fatalf("kept: %v\n%s", err, out)
+			}
+			f.assertGone(t, out)
+		})
+	}
+}
+
+// One session is discarded, not every one from its source.
+func TestDiscardDocument_LeavesTheOthers(t *testing.T) {
+	f := newDocDraftEnv(t)
+	other := f.rec
+	other.Handle, other.SessionID, other.ShortID = "doc_beta-00000000", "00000000-0000-0000-0000-0000000000be", "beta0000"
+	if err := watch.SaveStagedRecord(f.root, other); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := f.discardNamed(t, f.rec.Handle, discardOpts{yes: true}); err != nil {
+		t.Fatalf("kept: %v\n%s", err, out)
+	}
+	handles, err := watch.ListStagedHandles(f.root)
+	if err != nil || len(handles) != 1 || handles[0] != other.Handle {
+		t.Errorf("staged %v, %v; want only the other session", handles, err)
+	}
+}
+
+// The question names the document, and a decided session is kept without one.
+func TestDiscardDocument_TheQuestion(t *testing.T) {
+	f := newDocDraftEnv(t)
+	want := "Discard the staged document session " + f.rec.Handle + " for acme/app:" + docPassBrief("alpha") + "?"
+	if q := namedDiscardQuestion(f.root, f.rec); !strings.HasPrefix(q, want) {
+		t.Errorf("question %q; want it to start %q", q, want)
+	}
+	rec := f.rec
+	rec.Decided = &watch.DocumentDecision{Outcome: "accepted"}
+	if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := f.discardNamed(t, rec.Handle, discardOpts{})
+	if discardExit(err) != 1 || !strings.Contains(out, "it was decided") {
+		t.Errorf("err %v; want a decided session kept, not asked about:\n%s", err, out)
+	}
+	f.assertWhole(t, out)
 }
 
 // A later pass deletes no text the session left in its clone, while the

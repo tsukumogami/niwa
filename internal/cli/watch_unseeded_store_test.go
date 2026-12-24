@@ -17,7 +17,7 @@ import (
 // the one thing that helps is discarding it. These tests stage such a store
 // on decide's fixture by removing the seed Create wrote.
 
-const discardDocumentsCommand = "niwa watch discard --source documents"
+const discardDocumentsCommand = "niwa watch discard " + decideTestHandle
 
 // removeStoreSeed turns the fixture's store into one staged before the seed.
 func (f *watchDecideFixture) removeStoreSeed(t *testing.T) {

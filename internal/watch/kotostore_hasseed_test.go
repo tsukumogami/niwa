@@ -69,7 +69,7 @@ func TestKotoStore_HasSeed(t *testing.T) {
 func TestKotoStore_UnseededStoreReason(t *testing.T) {
 	s := testKotoStore(t)
 	got := s.UnseededStoreReason()
-	for _, want := range []string{s.Live, "no config seed", "niwa watch discard --source documents"} {
+	for _, want := range []string{s.Live, "no config seed", "niwa watch discard " + filepath.Base(s.Dir()) + " "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason %q doesn't name %q", got, want)
 		}

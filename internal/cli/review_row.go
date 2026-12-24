@@ -284,6 +284,12 @@ func stampDelivery(rec *watch.StagedRecord, head, title string, at time.Time, dr
 // by handle. A store that can't be listed, and a record that can't be read,
 // give no row.
 func stagedReviewRecords(root string) []watch.StagedRecord {
+	return slices.DeleteFunc(stagedSessionRecords(root), watch.StagedRecord.IsDocument)
+}
+
+// stagedSessionRecords is stagedReviewRecords with the document sessions'
+// records too.
+func stagedSessionRecords(root string) []watch.StagedRecord {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		return nil
@@ -291,7 +297,7 @@ func stagedReviewRecords(root string) []watch.StagedRecord {
 	var recs []watch.StagedRecord
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
-		if err != nil || rec.IsDocument() {
+		if err != nil {
 			continue
 		}
 		recs = append(recs, rec)

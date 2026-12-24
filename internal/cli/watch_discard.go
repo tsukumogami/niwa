@@ -45,13 +45,14 @@ func init() {
 // staged.
 var watchDiscardCmd = &cobra.Command{
 	Use:   "discard (<name> | --source <name>) [--yes] [--json]",
-	Short: "Discard one staged review, or every one from a source",
-	Long: `Discard one staged review, or every staged review from one source.
+	Short: "Discard one staged review or document session, or every one from a source",
+	Long: `Discard one staged review or document session, or every one from one source.
 
-niwa watch discard <name> discards the one review the name names: its handle
-(the one niwa watch printed when it staged the review), its Claude Code
-session id, or its short id. Every registered workspace is searched. A name
-that matches no review, or more than one, exits 2 and changes nothing.
+niwa watch discard <name> discards the one review or document session the name
+names: its handle (the one niwa watch printed when it staged it, and niwa watch
+staged lists), its Claude Code session id, or its short id. Every registered
+workspace is searched. A name that matches none, or more than one, exits 2 and
+changes nothing.
 
 niwa watch discard --source <name> discards every staged review from that
 source in the workspace you're in, in the order niwa watch staged shows. A
@@ -115,9 +116,9 @@ what is left. The lines a person reads go to standard error.
 A discarded pull request stays recorded at the head the last watch pass saw,
 so the next pass doesn't stage it again until it gets a new head.
 
---source documents discards staged document sessions the same way, and
-removes each one's koto store with its record. It leaves one that was
-decided untouched, and the next pass cleans it up by its outcome. Whether a
+A document session is discarded the same way, by its name or with --source
+documents, and its koto store is removed with its record. A draft still in its
+instance keeps it. Discard leaves a session that was decided untouched, and the next pass cleans it up by its outcome. Whether a
 session recorded a decision can only be read once it has stopped, so discard
 stops and removes the session first; when the store then holds a decision,
 or can't be read, discard keeps the record, instance and koto store, and
@@ -141,7 +142,7 @@ func watchDiscardArgsError(names int, source bool) error {
 	}
 	switch {
 	case names > 1:
-		return refuse("takes one review, got %d arguments", names)
+		return refuse("takes one name, got %d arguments", names)
 	case names == 1 && source:
 		return refuse("takes a review's name or --source, not both; nothing was discarded")
 	case names == 0 && !source:
@@ -160,6 +161,9 @@ func watchDiscardRequest(args []string) map[string]string {
 	}
 	return req
 }
+
+// decidedDocumentKept is why discard leaves a decided document session.
+const decidedDocumentKept = "it was decided; the next pass cleans it up by its outcome"
 
 // discardRow is one staged review discard acts on, with what the listing says
 // about it.
@@ -666,7 +670,7 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			return heldWhy("its record names the documents source but isn't a document session's")
 		}
 		if rec.Decided != nil {
-			return heldWhy("it was decided; the next pass cleans it up by its outcome")
+			return heldWhy(decidedDocumentKept)
 		}
 		var ok bool
 		if home, store, ok = documentStoreFor(d.root, row.handle, rec); !ok {
