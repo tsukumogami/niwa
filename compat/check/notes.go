@@ -51,7 +51,7 @@ func releaseNotes(ctx context.Context, out io.Writer, root, notes string) error 
 // its import path. With no earlier release that holds the outside program, no
 // release has shipped a line and every one is live.
 func unshippedBreaks(ctx context.Context, root string) ([]string, error) {
-	tag, why, err := earlierRelease(ctx, root)
+	tag, why, err := earlierRelease(ctx, root, consumerModule)
 	if err != nil {
 		return nil, err
 	}
