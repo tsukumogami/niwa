@@ -455,10 +455,10 @@ and what is wrong with it, never the value. Unset, niwa uses
 
 A command that has nothing to ask GitHub never reads the variable: applying one
 worktree, `niwa init` with no source and no `--overlay`, resuming a session
-whose instance is still there. `niwa config set global` with a source that isn't on GitHub clones it
-with git and isn't refused either. Nor is `niwa init` from a `file://` source.
-From an https or SSH source on another host, `niwa init` still looks for the
-workspace's overlay on GitHub, so it is refused unless you pass
+whose instance is still there. `niwa config set global` with a source that isn't
+on GitHub clones it with git and isn't refused either. Nor is `niwa init` from a
+`file://` source. From an https or SSH source on another host, `niwa init` still
+looks for the workspace's overlay on GitHub, so it is refused unless you pass
 `--no-overlay`.
 
 ### Which workspace a command binds

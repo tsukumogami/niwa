@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // apiStandIn is a server on this machine that answers every request 404 and
@@ -400,7 +401,34 @@ func TestCommandsThatAskGitHubNothingIgnoreTheAPIURL(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	t.Run("init from another host", func(t *testing.T) {
+	t.Run("apply to one worktree", func(t *testing.T) {
+		_, inst, _ := setupTwoInstanceRoot(t)
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		wt := filepath.Join(inst, workspace.StateDir, "worktrees", "myrepo-aabbccdd")
+		sessions := filepath.Join(inst, workspace.StateDir, "sessions")
+		for _, dir := range []string{filepath.Join(inst, "public", "myrepo"), wt, sessions} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Apply looks the worktree up by its resolved path.
+		wt, err := filepath.EvalSymlinks(wt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := worktree.NewSessionLifecycleState("aabbccdd", "myrepo", "api url", "", wt, "")
+		if err := worktree.WriteSessionLifecycleState(sessions, st); err != nil {
+			t.Fatal(err)
+		}
+		bad(t)
+		if _, err := runApplyIn(t, wt, nil, withNoScopeFlag); err != nil {
+			t.Fatal(err)
+		}
+		if len(worktreeFiles(t, wt)) == 0 {
+			t.Error("the apply wrote nothing in the worktree")
+		}
+	})
+	t.Run("init from a file source", func(t *testing.T) {
 		isolateProvisioning(t)
 		src := filepath.Join(canonicalTempDir(t), "conf")
 		passGit(t, filepath.Dir(src), "init", "-q", "-b", "main", src)

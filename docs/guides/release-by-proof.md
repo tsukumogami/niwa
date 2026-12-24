@@ -102,11 +102,10 @@ policy plugs in.
 names, or to GitHub's own API when it's unset. A set value has to pass the
 check other commands make on that variable
 ([Another GitHub server](workspace-config-sources.md#github-api-url)): an
-https URL that names a
-host, with no user or password, no query or fragment (a bare `?` or `#`
-included) and no control character, format character (a bidi control or any
-zero-width character, the joiners U+200C and U+200D included), line
-separator or byte that isn't valid UTF-8. Anything else is refused with
+https URL that names a host, with no user or password, no query or fragment (a
+bare `?` or `#` included) and no control character, format character (a bidi
+control or any zero-width character, the joiners U+200C and U+200D included),
+line separator or byte that isn't valid UTF-8. Anything else is refused with
 `release-api-url-invalid` before the authorizer or the forge is asked, with
 `--unchecked` or without, and nothing is recorded. The refusal names the
 reason but not the value. niwa's own test build also accepts plain http on a
