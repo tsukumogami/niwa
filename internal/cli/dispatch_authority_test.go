@@ -434,6 +434,8 @@ func TestDispatchAuthority_KeepsTheWholeParentRecord(t *testing.T) {
 func TestDispatchAuthority_CodexParentFromWorkingDirectory(t *testing.T) {
 	root, f := authorityWorkspace(t, "", "")
 	parent := installedInstance(t, root, "test-ws-parent", parentRecord(t))
+	// Only a dispatcher in bypassPermissions starts a Codex worker.
+	recordLaunchMode(t, root, parentDispatchID, "bypassPermissions")
 	chdir(t, parent)
 	dispatchHarness = "codex"
 	t.Setenv("CODEX_THREAD_ID", "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")

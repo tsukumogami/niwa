@@ -512,6 +512,16 @@ parent](#sessions-with-no-parent-the-root-share)), and with no
 dispatch keeps the workspace level and is refused only past the ceiling. The
 two caps never both apply to one dispatch.
 
+The worker's permission mode is limited beside these two, by the mode each
+dispatcher was last launched with, read from its launch record. A wider
+`--permission-mode` is refused, a wider setting is narrowed, and a dispatcher
+whose mode niwa can't read counts as `default`. The mode still doesn't depend
+on the level or the grant. One caller is treated differently: a chat that
+shows no sign of a dispatch passes on no authority, but its worker's mode
+isn't limited, and for a background or Codex chat dispatch says so. See [Held
+within the dispatcher's
+mode](dispatch-permission-mode.md#held-within-the-dispatchers-mode).
+
 Roles are capped by name, beside the grant. A dispatched session can give a
 worker only roles its own record holds, whatever the role grants: a role with
 `authorities = []` that only carries `commands` is refused all the same,
@@ -2145,8 +2155,10 @@ unknown and a missing `refused` as false.
 `permission_mode` is the permission mode the session's worker was last
 launched with: the mode `niwa dispatch` passed (from `--permission-mode`, the
 machine's `[global] dispatch_permission_mode`, or the instance's recorded
-posture), or the stricter one a `niwa resume` launched it with instead. niwa
-passes the mode on the agent's command line, so the settings files in the
+posture, held within the dispatcher's mode), or the stricter one a `niwa
+resume` launched it with instead. Any mode Claude Code has is reported, `auto`
+and `dontAsk` included. A mode a person switches to inside the session isn't.
+niwa passes the mode on the agent's command line, so the settings files in the
 instance and the settings document the launch carries don't hold it, and a
 tool reading only those sees no `defaultMode`. Read the mode from here.
 `permission_mode_source` says where it came from:

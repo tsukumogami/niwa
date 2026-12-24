@@ -146,7 +146,9 @@ permissions = "bypass"
 
 `bypass` reaches dispatched workers through `niwa dispatch`: niwa records the
 declared posture for each instance, and dispatch passes
-`--permission-mode bypassPermissions` to the workers it launches. niwa doesn't
+`--permission-mode bypassPermissions` to the workers it launches, unless the
+[dispatcher's own mode](dispatch-permission-mode.md#held-within-the-dispatchers-mode)
+is stricter. niwa doesn't
 write a bypass mode into any `.claude/settings.json`, because Claude Code
 2.1.257 stopped honoring one set in a project's settings file. A session you
 start yourself at the workspace root or an instance root gets your own Claude
