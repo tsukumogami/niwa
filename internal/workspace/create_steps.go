@@ -146,6 +146,22 @@ func (f createFolder) keep(err error) error {
 	return &KeptInstanceError{Path: f.path, Err: err}
 }
 
+// LeftFolderError is the failure Err of a create whose folder niwa made and
+// then couldn't remove. It's a type of its own so a caller that shortens the
+// error of a cancelled call still names the folder.
+type LeftFolderError struct {
+	Path   string
+	Err    error
+	Remove error
+}
+
+func (e *LeftFolderError) Error() string {
+	return fmt.Sprintf("%v; niwa couldn't remove the folder %s it had made: %v", e.Err, e.Path, e.Remove)
+}
+
+// Unwrap returns both errors.
+func (e *LeftFolderError) Unwrap() []error { return []error{e.Err, e.Remove} }
+
 // replaceMarker writes data over the instance marker at path through a rename,
 // as SaveState does, so a kill can't leave half of it. It keeps the file's
 // mode.
@@ -207,7 +223,7 @@ func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, deliver
 		removeErr = os.RemoveAll(instanceRoot)
 	}
 	if removeErr != nil {
-		return fmt.Errorf("%w; niwa couldn't remove the folder %s it had made: %w", err, instanceRoot, removeErr)
+		return &LeftFolderError{Path: instanceRoot, Err: err, Remove: removeErr}
 	}
 	if linkErr := RemoveHookNiwa(workspaceRoot, filepath.Base(instanceRoot)); linkErr != nil {
 		return fmt.Errorf("%w; niwa couldn't remove the link it had made for the instance: %w", err, linkErr)

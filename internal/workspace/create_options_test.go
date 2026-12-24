@@ -151,7 +151,7 @@ func createAfresh(t *testing.T, f *trustFixture, opts CreateOptions) (CreateOutc
 
 // With RemoveOnFailure neither a failed state save nor a failed delivery
 // outside the instance leaves a folder, a link or a Claude Code trust entry.
-// Without it both leave the folder, as they always have.
+// Without it a failed delivery leaves the folder, as it always has.
 func TestCreateWith_RemoveOnFailure(t *testing.T) {
 	// The delivery is niwa's own plugin, whose place in the instance is taken.
 	taken := func(root string) error {

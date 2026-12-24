@@ -381,6 +381,8 @@ func (p *prepared) settle(req LaunchRequest, model, sessionName, attributeSlug s
 		Mode:            config.DispatchModeAuto,
 		SessionStateDir: workspace.SessionStateDir(p.root),
 		CallerKey:       p.callerKey,
+		// WakeWatcherOn stays empty: niwa has no way to wake a session a
+		// program holds.
 	}
 
 	// The settings file and the launch record are files, so they're made from
@@ -416,11 +418,13 @@ func (p *prepared) remove(why error) error {
 	if err == nil {
 		defer release()
 		if err = workspace.DestroyInstance(p.root, p.path); err == nil {
-			err = workspace.RemoveHookNiwa(p.root, p.name)
+			if err = workspace.RemoveHookNiwa(p.root, p.name); err != nil {
+				return fmt.Errorf("%w; niwa couldn't remove the link it had made for the instance: %v", why, err)
+			}
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("%w; and the instance %s couldn't be removed: %v", why, p.path, err)
+		return &workspace.LeftFolderError{Path: p.path, Err: why, Remove: err}
 	}
 	return why
 }

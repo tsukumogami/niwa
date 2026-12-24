@@ -65,9 +65,10 @@ type CreateOptions struct {
 	// long create to a pass that has the lock. An error from it fails the
 	// create.
 	PendingMarker func(instanceRoot string) error
-	// RemoveOnFailure makes a create that fails leave no directory in the two
-	// cases where one otherwise stays: a failed save of the instance's state
-	// and a failed delivery outside the instance. A create that finds anything
+	// RemoveOnFailure makes a create that fails leave no directory in the case
+	// where one otherwise stays, a failed delivery outside the instance, and
+	// no link to the named niwa in any. A folder that can't be removed is
+	// named in a LeftFolderError. A create that finds anything
 	// at the directory's path fails and changes nothing there. For a caller that
 	// gives nobody the directory until the create has succeeded.
 	RemoveOnFailure bool
