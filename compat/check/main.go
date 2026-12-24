@@ -147,7 +147,7 @@ func earlierRelease(ctx context.Context, root string) (tag string, why checkrun.
 			continue
 		}
 		if tag != earlier[0] {
-			return "", "", fmt.Errorf("%s, the last release, has no %s, which %s has: there is nothing to compare with", earlier[0], consumerDir, tag)
+			return "", "", fmt.Errorf("%s, the last release, has no %s, which %s has: there is nothing to compare with until a newer release holds it again", earlier[0], consumerDir, tag)
 		}
 		return tag, "", nil
 	}

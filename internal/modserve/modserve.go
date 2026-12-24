@@ -1,7 +1,8 @@
-// Package modserve serves a checkout of a module to another module as a
-// published version, from a module proxy that is a directory. What the other
-// module gets is what a release would publish: no replace directive and no Go
-// workspace file is involved, and nothing the checkout doesn't track is seen.
+// Package modserve serves a module's files to another module as a published
+// version, from a module proxy that is a directory. What the other module gets
+// is what a release would publish: no replace directive and no Go workspace
+// file is involved. Of a checkout, only what git tracks is served; of a
+// release's files, taken out of its tag, all are.
 package modserve
 
 import (
@@ -20,7 +21,8 @@ import (
 	"strings"
 )
 
-// Version is the version a served checkout has. No release has it.
+// Version is the version a served module has, a release's files included. No
+// release has it.
 const Version = "v0.0.0-checkout"
 
 // serve writes a module proxy under dir that lists one version, Version, of
@@ -183,7 +185,7 @@ func publish(ctx context.Context, root string, files []string, work string) (*Mo
 	proxy := filepath.Join(work, "proxy")
 	modPath, err := serve(ctx, root, files, proxy)
 	if err != nil {
-		return nil, fmt.Errorf("serving the module at its root: %w", err)
+		return nil, fmt.Errorf("serving the module at %s: %w", root, err)
 	}
 	served, err := readMod(ctx, root)
 	if err != nil {
@@ -307,8 +309,10 @@ type modFile struct {
 	Replace []json.RawMessage
 }
 
+// readMod reads the go.mod in dir. The go command that runs stays the one in
+// use: a go.mod that names a newer Go would have it download that one.
 func readMod(ctx context.Context, dir string) (*modFile, error) {
-	out, err := output(ctx, dir, append(os.Environ(), "GOWORK=off"), "go", "mod", "edit", "-json", filepath.Join(dir, "go.mod"))
+	out, err := output(ctx, dir, append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local"), "go", "mod", "edit", "-json", filepath.Join(dir, "go.mod"))
 	if err != nil {
 		return nil, err
 	}

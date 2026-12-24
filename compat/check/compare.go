@@ -26,6 +26,7 @@ const promisePage = "docs/guides/library.md"
 // comparison is the last release beside the code under check.
 type comparison struct {
 	tag      string
+	work     string // everything the comparison writes is under it
 	tree     string // the release's files
 	was, now *modserve.Module
 	program  *modserve.Consumer // the release's outside program, on the code under check
@@ -36,7 +37,7 @@ type comparison struct {
 // newComparison takes the release tag out of the repository at root and
 // points its outside program at now, all under work.
 func newComparison(ctx context.Context, root, tag string, now *modserve.Module, work string) (*comparison, error) {
-	c := &comparison{tag: tag, tree: filepath.Join(work, "tree"), now: now}
+	c := &comparison{tag: tag, work: work, tree: filepath.Join(work, "tree"), now: now}
 	err := extract(ctx, root, tag, c.tree)
 	if err != nil {
 		return nil, fmt.Errorf("taking out %s: %w", tag, err)
@@ -70,6 +71,8 @@ func extract(ctx context.Context, root, tag, dir string) error {
 		return err
 	}
 	file := dir + ".tar"
+	// The two settings keep each file as it was committed where git is set to
+	// convert line endings.
 	if _, err := git(ctx, root, "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", "--output="+file, "refs/tags/"+tag); err != nil {
 		return err
 	}
@@ -174,6 +177,7 @@ func (c *comparison) breaks(ctx context.Context) ([]*broken, error) {
 			all[f.Name].add(f.Line, cmp.Or(line[f.Name], "gone"), p)
 		}
 	}
+	// A release whose outside program doesn't use the library can have none.
 	if !covered {
 		return nil, fmt.Errorf("%s holds no package %s to compare with", c.tag, c.was.Path)
 	}
@@ -199,8 +203,7 @@ func (c *comparison) programFailure(ctx context.Context) (f failure, excused map
 			continue
 		}
 		if asWas == nil {
-			dir := filepath.Dir(c.tree)
-			if asWas, err = c.was.Use(ctx, filepath.Join(c.tree, filepath.FromSlash(consumerDir)), filepath.Join(dir, "program-as-was")); err != nil {
+			if asWas, err = c.was.Use(ctx, filepath.Join(c.tree, filepath.FromSlash(consumerDir)), filepath.Join(c.work, "program-as-was")); err != nil {
 				return f, nil, fmt.Errorf("%s's outside program on its own library: %w", c.tag, err)
 			}
 		}

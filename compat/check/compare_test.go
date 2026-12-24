@@ -354,6 +354,16 @@ func TestALibraryWithNoPackageBreaksEveryName(t *testing.T) {
 	}
 }
 
+func TestAReleaseWithNoPackage(t *testing.T) {
+	root := released(t, map[string]string{
+		"lib.go":                 "package main\n\nfunc main() {}\n",
+		consumerDir + "/main.go": "package main\n\nfunc main() {}\n",
+	})
+	if _, err := check(t, root); err == nil || !strings.Contains(err.Error(), "v1.1.0 holds no package example.com/lib to compare with") {
+		t.Errorf("the check returned %v", err)
+	}
+}
+
 func TestAProgramWhoseModulesCantBeResolved(t *testing.T) {
 	mod := clone[consumerDir+"/go.mod"]
 	root := released(t, map[string]string{
