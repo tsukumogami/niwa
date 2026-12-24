@@ -82,9 +82,10 @@ func TestBindRootRunTimeGlobOperandNeedsARunner(t *testing.T) {
 // the program comes from (PATH, zsh's path) or what it loads (LD_PRELOAD,
 // DYLD_INSERT_LIBRARIES), in front of the command or as a statement of its
 // own, a declaration or a parameter expansion; a function can take its
-// name; and a process substitution or a coprocess can hand its output to a
-// shell. Each of these lines was denied by the root-binding rule before
-// quiet programs were known, and stays denied.
+// name; a process substitution or a coprocess can hand its output to a
+// shell; and an echo can write its words to a file. Each of these lines was
+// denied by the root-binding rule before quiet programs were known, and
+// stays denied.
 func TestBindRootRunTimeGlobQuietNeedsPlainLine(t *testing.T) {
 	lines := []string{
 		`PATH=. cp a* "$X"`,
@@ -107,6 +108,10 @@ func TestBindRootRunTimeGlobQuietNeedsPlainLine(t *testing.T) {
 		`cp() { ./x "$@"; }; cp [!.]* "$X"`,
 		`function cp { ./x "$@"; }; cp [!.]* "$X"`,
 		`coproc sh; ls -d [!.]* "$X" >&3`,
+		// Nothing on these lines runs the words, but a later call could run
+		// the file.
+		`echo [!.]* "$X" > f`,
+		`echo [!.]* "$X" >> f`,
 	}
 	for _, s := range runTimeGlobSessions() {
 		for _, line := range lines {

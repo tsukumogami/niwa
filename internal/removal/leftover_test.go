@@ -236,6 +236,9 @@ printf 'if x:\ny\n' >a.py; git add a.py; git commit -qm other; save`, lost: []st
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// Each case has its own clones, remote, home and scratch
+			// directory, and changes nothing the package or process shares.
+			t.Parallel()
 			h := newHeldFixture(t)
 			h.history(t, tc.script)
 			v := Evaluate(context.Background(), h.unit(), h.policy(t))
