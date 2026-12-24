@@ -546,6 +546,10 @@ type pipelineOpts struct {
 	// what a failed run put there. A directory a failed clone left clear isn't
 	// in it. nil for every caller but RetryRepo.
 	cloneTargets map[string]cloneTarget
+	// writes is where each step logs what it writes or removes at the
+	// instance level, so RetryRepo can take a failed run's writes back. nil,
+	// which logs nothing, for every caller but RetryRepo.
+	writes *retryWrites
 	// reviewEnv is true for an instance niwa watch stages a review in:
 	// Applier.ReviewInstance on create, the state's review marker on apply
 	// and retry. It sets MaterializeContext.ReviewEnv for every resolution.
@@ -2066,7 +2070,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	failedNames := map[string]bool{}
 	for _, cr := range classified {
 		groupDir := filepath.Join(instanceRoot, cr.Group)
-		if err := os.MkdirAll(groupDir, 0o755); err != nil {
+		done := opts.writes.beginDir(groupDir)
+		err := os.MkdirAll(groupDir, 0o755)
+		done()
+		if err != nil {
 			return nil, fmt.Errorf("creating group directory %s: %w", groupDir, err)
 		}
 	}
@@ -2307,7 +2314,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 
 	for _, ag := range agent.All() {
+		done := opts.writes.begin(filepath.Join(instanceRoot, ag.RootContextFileName()))
 		wsFiles, wsWarnings, err := InstallWorkspaceContent(effectiveCfg, configDir, instanceRoot, ag, rootImports)
+		done()
 		if err != nil {
 			return nil, fmt.Errorf("installing workspace content: %w", err)
 		}
@@ -2345,7 +2354,14 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// present in CLAUDE.md before overlay and global imports are injected.
 	// This ensures the three-way ordering (@workspace-context.md →
 	// @CLAUDE.overlay.md → @CLAUDE.global.md) is established on first apply.
+	// The context, overlay and global installs each write their own document,
+	// the rules file that imports it, and the root document an older niwa put
+	// the import in.
+	rulesPath := filepath.Join(instanceRoot, workspaceRulesFile)
+	legacyRootPath := agentplan.LegacyRootContextPath(instanceRoot)
+	done := opts.writes.begin(filepath.Join(instanceRoot, workspaceContextFile), rulesPath, legacyRootPath)
 	ctxFiles, err := InstallWorkspaceContext(effectiveCfg, classified, instanceRoot)
+	done()
 	if err != nil {
 		return nil, fmt.Errorf("installing workspace context: %w", err)
 	}
@@ -2355,7 +2371,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// (now present) so that @CLAUDE.global.md (added at step 5c) ends up
 	// after both — completing the required import order.
 	if overlayDir != "" {
+		done := opts.writes.begin(filepath.Join(instanceRoot, overlayClaudeFile), rulesPath, legacyRootPath)
 		overlayCtxPath, overlayCtxErr := InstallOverlayClaudeContent(overlayDir, instanceRoot)
+		done()
 		if overlayCtxErr != nil {
 			return nil, fmt.Errorf("installing overlay claude content: %w", overlayCtxErr)
 		}
@@ -2422,6 +2440,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		WorktreeDelegation: worktreeDelegation,
 		Context:            ctx,
 		ReviewEnv:          opts.reviewEnv,
+		writes:             opts.writes,
 	}
 	rootSettingsFiles, err := rootSettings.Materialize(rootSettingsCtx)
 	if err != nil {
@@ -2438,7 +2457,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		installedGroups[cr.Group] = true
 
 		for _, ag := range agent.All() {
+			done := opts.writes.begin(filepath.Join(instanceRoot, cr.Group, ag.RootContextFileName()))
 			groupFiles, err := InstallGroupContent(effectiveCfg, configDir, instanceRoot, cr.Group, ag)
+			done()
 			if err != nil {
 				return nil, fmt.Errorf("installing group content for %q: %w", cr.Group, err)
 			}
@@ -2448,7 +2469,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 
 	// Step 5c: Install global CLAUDE.md content if global config is active.
 	if PersonalConfigDir(a.GlobalConfigDir, opts.skipGlobal) != "" {
+		done := opts.writes.begin(filepath.Join(instanceRoot, globalClaudeFile), rulesPath, legacyRootPath)
 		globalFiles, err := InstallGlobalClaudeContent(a.GlobalConfigDir, instanceRoot)
+		done()
 		if err != nil {
 			return nil, fmt.Errorf("installing global claude content: %w", err)
 		}
@@ -2504,6 +2527,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		Home:         a.DeveloperHome,
 		SharingOff:   !effectiveCfg.Workspace.SharePluginReleasesEnabled(),
 		Notices:      notices,
+		writes:       opts.writes,
 	}
 	// Repair's scan warning is printed by the sweep below; a pass that
 	// returns before reaching it prints the warning here.
@@ -2548,7 +2572,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			Plugins:  pluginTrees,
 			Producer: agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, "", string(ag))),
 		}
-		if _, err := rootSkills.Materialize(&MaterializeContext{RepoDir: instanceRoot}); err != nil {
+		if _, err := rootSkills.Materialize(&MaterializeContext{RepoDir: instanceRoot, writes: opts.writes}); err != nil {
 			return nil, fmt.Errorf("delivering %s at the instance root: %w", agentplan.RootProjectSkills, err)
 		}
 		allWarnings = append(allWarnings, rootSkills.Warnings...)
@@ -2637,6 +2661,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			Env:      sessionEnv,
 			Posture:  sessionPosture,
 			Existing: existingMCP,
+			writes:   opts.writes,
 		}, producer)
 		if err != nil {
 			return nil, fmt.Errorf("generating the payload configuration for the instance root: %w", err)
@@ -2786,7 +2811,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// The notices it emitted join newDisclosures, which is how every other
 	// once-per-workspace notice in this pipeline stops repeating: the caller
 	// persists them, and the next apply hands them back as already told.
-	pluginDisclosures, pluginErr := a.deliverNiwaPlugin(instanceRoot, effectiveCfg, opts.disclosedNotices, &allWarnings)
+	pluginDisclosures, pluginErr := a.deliverNiwaPlugin(instanceRoot, effectiveCfg, opts.disclosedNotices, opts.writes, &allWarnings)
 	newDisclosures = append(newDisclosures, pluginDisclosures...)
 	if pluginErr != nil && procErr == nil {
 		procErr = pluginErr
@@ -2799,7 +2824,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// off, a list an earlier apply left is removed. A review instance gets the
 	// list either way: a document session niwa watch stages there takes its
 	// workflow plugin from it.
-	if listErr := a.syncLaunchPlugins(instanceRoot, effectiveCfg, opts.reviewEnv, pluginInputs.Plugins, pluginTrees, &allWarnings); listErr != nil && procErr == nil {
+	if listErr := a.syncLaunchPlugins(instanceRoot, effectiveCfg, opts.reviewEnv, pluginInputs.Plugins, pluginTrees, opts.writes, &allWarnings); listErr != nil && procErr == nil {
 		procErr = listErr
 	}
 
@@ -3082,7 +3107,7 @@ func (a *Applier) deliverDirectoryTrust(repoRoots []string, existing *InstanceSt
 // on every apply for every workspace -- orientation the first time, noise
 // forever after. disclosed is what the workspace has already been told; the
 // returned ids are what this run added to that.
-func (a *Applier) deliverNiwaPlugin(instanceRoot string, cfg *config.WorkspaceConfig, disclosed []string, warnings *[]string) ([]string, error) {
+func (a *Applier) deliverNiwaPlugin(instanceRoot string, cfg *config.WorkspaceConfig, disclosed []string, writes *retryWrites, warnings *[]string) ([]string, error) {
 	if a.DeveloperHome == "" {
 		return nil, nil
 	}
@@ -3112,6 +3137,7 @@ func (a *Applier) deliverNiwaPlugin(instanceRoot string, cfg *config.WorkspaceCo
 			// agents after it, so two agents delivering the same global tree
 			// report it once between them rather than once each.
 			Disclosed: append(append([]string(nil), disclosed...), newDisclosures...),
+			writes:    writes,
 		})
 		*warnings = append(*warnings, res.Warnings...)
 		newDisclosures = append(newDisclosures, res.Disclosed...)

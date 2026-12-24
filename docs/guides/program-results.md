@@ -1223,17 +1223,36 @@ retried repository cloned, when another repository is still `not-tried`.
 
 A step that fails after the clone, a content step for instance, ends the run
 with the `failed` refusal and exit 1, after the `step-finished` line with
-`result` `failed` for that step. Before it refuses, the retry restores the
-instance: every file and symlink outside the repository directories is put
-back byte for byte with its mode, as a snapshot taken before the run
-recorded it, links kept as links; whatever the run created there is
-removed; the retried repository's directory is removed when the run made
-it and emptied when it was there before, with any file someone added to it
-while the retry ran, so add none until it has finished; and a group directory the run
-made goes once nothing is in it; and `.niwa/instance.json` is left
-as it was, so the repository is still recorded not cloned. The other
-repositories' directories aren't touched. A retry whose snapshot would hold
-more than 64 MiB refuses with `failed` before it changes anything.
+`result` `failed` for that step. Before it refuses, the retry takes back what
+niwa itself wrote. Outside the repository directories, each file, link or
+folder niwa's own steps changed goes back to what it was just before, as long as
+it is still what niwa left. The retried repository's directory is removed when
+the run made it and emptied when it was there before, with any file someone
+added to it while the retry ran, so add none until it has finished. A group
+directory the run made goes once nothing is in it, and `.niwa/instance.json` is
+left as it was, so the repository is still recorded not cloned. The other
+repositories' directories aren't touched.
+
+Anything else that changed outside the repository directories during the run
+stays as it is: a file someone added, edited or deleted, one niwa wrote that
+was edited afterwards, and any file a setup script wrote there, since niwa can't
+tell a script's files from anyone else's. Standard error names those paths after
+the failure, each with `added`, `changed`, `removed` or `can't be read`: the
+first twenty, then how many more. An added folder is named once, without what
+is in it. The JSON refusal doesn't list them. Look through them before the next
+try, since niwa won't remove them. If a file niwa writes is a link that leads out
+of the instance or into a repository, what the retry wrote through it is neither
+taken back nor named.
+
+Two failures take nothing back. When only niwa's own plugin
+or its launch plugin list can't be delivered, the repository is recorded cloned
+and everything stays, and the run still refuses with `failed`. When only
+`.niwa/instance.json` can't be saved, the clone and the files stay too, but the
+repository is still recorded not cloned: move or remove its directory before
+the next try.
+
+A retry whose instance holds more than 64 MiB outside the repository directories
+refuses with `failed` before it changes anything.
 
 The retry runs unattended as make does, writes no Claude Code trust entry
 and approves no MCP server, for the retried repository or any other, and

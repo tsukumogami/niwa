@@ -78,7 +78,7 @@ func (m *RootSkillsMaterializer) Name() string { return string(agentplan.Deliver
 func (m *RootSkillsMaterializer) Materialize(ctx *MaterializeContext) ([]string, error) {
 	in := agentplan.RootSkillsInputs{Dir: ctx.RepoDir, Plugins: m.Plugins}
 
-	warnings, err := reconcileSkillsDir(m.Producer.RootSkillsReconcileSpec(in))
+	warnings, err := reconcileSkillsDir(m.Producer.RootSkillsReconcileSpec(in), ctx.writes)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,9 @@ func (m *RootSkillsMaterializer) Materialize(ctx *MaterializeContext) ([]string,
 	}
 	m.Warnings = append(m.Warnings, plan.Warnings...)
 
+	done := ctx.writes.beginPlan(plan)
 	written, excludes, err := applyPlan(plan)
+	done()
 	if err != nil {
 		return nil, err
 	}

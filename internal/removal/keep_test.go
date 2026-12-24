@@ -198,6 +198,30 @@ func TestKeepRecordHoldForms(t *testing.T) {
 	}
 }
 
+// A hold keeps the unit with nothing else to keep it, so it must be the
+// verdict's only check. The record names a file, so neither of the two counts
+// as loose, and the file's hash matches, so the named-files check passes too.
+// A record that names no file is itself a loose file, which keeps the unit
+// without the hold.
+func TestKeepRecordHoldAloneKeeps(t *testing.T) {
+	f := newFixture(t)
+	writeFile(t, filepath.Join(f.instance, "bench", "results.csv"), "a,b\n")
+	writeKeep(t, f.instance, keepAt(time.Now(), map[string]any{
+		"protects": []string{ProtectsInstance, ProtectsFiles},
+		"files":    []any{map[string]any{"path": "bench/results.csv", "sha256": sumOf("a,b\n"), "bytes": 4}},
+	}))
+	v := Evaluate(context.Background(), f.unit(), f.policy(t))
+	if v.Kind != Keep {
+		t.Fatalf("verdict %s, checks %+v; want keep", v.Kind, v.Checks)
+	}
+	if len(v.Checks) != 1 {
+		t.Fatalf("checks %+v, want the hold alone", v.Checks)
+	}
+	if c := v.Checks[0]; c.Name != CheckHold || c.Evidence != "held by keep record (owner dana): benchmark results" {
+		t.Fatalf("kept by %+v, want the keep record's hold", c)
+	}
+}
+
 func TestKeepRecordHoldEvidenceIsScrubbed(t *testing.T) {
 	f := newFixture(t)
 	owner, reason := "dana\x1b[31m", "token ghp_"+strings.Repeat("a", 36)+"\nsecond line"
