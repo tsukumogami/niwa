@@ -91,7 +91,7 @@ var (
 // each cd sure to run, to a directory there or known only at run time.
 func plainAllows(text string, opts shellops.Options, env PathEnv, stop *atomic.Bool) bool {
 	m := oneFunc.FindStringSubmatch(joined.ReplaceAllString(text, "$1 "))
-	if m == nil || strings.ContainsAny(text, "#\\\r") || ownArg.MatchString(text) {
+	if m == nil || strings.ContainsAny(text, "#\\\r") || ownArg.MatchString(text) { // a shell reads \r as part of a word
 		return false
 	}
 	before, last := strings.CutSuffix(m[3], m[1])

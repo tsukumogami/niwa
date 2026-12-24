@@ -773,7 +773,7 @@ func TestLineDirectoryWayOffered(t *testing.T) {
 	writeFile(t, filepath.Join(inst, "a", "b", "x"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", "x", "a.json"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", ".cache", "a"), "")
-	if !strings.Contains(reasonLineDir, `such as /path/repo/src/**/*.o or "${tmp:?}"/*, in place of the cd`) {
+	if !strings.Contains(reasonLineDir, `in front of the pattern (/path/repo/src/**/*.o, "${tmp:?}"/*) or instead of the . (gofmt -w "$root")`) {
 		t.Fatalf("the reason offers another way than this test tries: %s", reasonLineDir)
 	}
 	// /path stands for the instance.
@@ -796,6 +796,9 @@ func TestLineDirectoryWayOffered(t *testing.T) {
 		{`cd "$tmp" && rm -rf ./*`, `rm -rf "${tmp:?}"/*`},
 		{`cd "$tmp" && rm -f *.json`, `rm -f "${tmp:?}"/*.json`},
 		{`f() { cd "$tmp"; rm -rf *; }; f`, `f() { rm -rf "${tmp:?}"/*; }; f`},
+		{`cd "$root" && gofmt -w .`, `gofmt -w "$root"`},
+		{`f() { cd "$root"; gofmt -w .; }; f`, `f() { gofmt -w "$root"; }; f`},
+		{`f() { gofmt -w .; }; f`, `f() { gofmt -w /path/repo/src; }; f`},
 	} {
 		for _, shell := range sedWriteShells {
 			b := bound(authority.Autonomous, authority.PermissionModeNone)
