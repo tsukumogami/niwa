@@ -211,30 +211,45 @@ func TestWhatNoFileHoldsFails(t *testing.T) {
 		b.fails(t, "without the scenarios of "+name(e), name(e)+": niwa's writers produced no file of it")
 
 		b = newBench(t, w, files)
-		d := b.x.Entries[slices.IndexFunc(b.x.Entries, func(o *formatdef.Entry) bool { return name(o) == name(e) })].Definition
+		own := b.x.Entries[slices.IndexFunc(b.x.Entries, func(o *formatdef.Entry) bool { return name(o) == name(e) })]
+		d := own.Definition
 		d.Properties["spare"] = &formatdef.Definition{Type: "string"}
 		b.fails(t, "with an optional member niwa doesn't write", name(e)+": ", "the member spare, and no file")
 
 		delete(d.Properties, "spare")
-		at, member := "", d
-		for _, m := range strings.Split(closed[e.Format], ".") {
-			at, member = join(at, m), member.Properties[m]
-		}
+		member := defined(t, own, closed[e.Format], "closed")
 		member.Enum = append(member.Enum, "spare")
-		b.fails(t, "with a value niwa doesn't write", name(e)+": ", `"spare" for the member `+at+", and no file")
+		b.fails(t, "with a value niwa doesn't write", name(e)+": ", `"spare" for the member `+closed[e.Format]+", and no file")
 	}
 }
 
-// closed is a member of each format whose values are a closed set.
+// closed is a member of each format whose values are a closed set. Every
+// version niwa writes has to define it.
 var closed = map[string]string{lineageEntry: "principal.trust", sessionMapping: "dispatch_mode", sessionState: "mode.set_by"}
 
-// required is a member of each format that every file holds.
+// required is a member of each format that every file holds, whatever its
+// version.
 var required = map[string]string{lineageEntry: "instance", sessionMapping: "instance_name", sessionState: "session_id"}
+
+// defined is the member at path in e's definition. The path is from table,
+// closed or required, which has one for all versions of a format.
+func defined(t *testing.T, e *formatdef.Entry, path, table string) *formatdef.Definition {
+	t.Helper()
+	d := e.Definition
+	for _, m := range strings.Split(path, ".") {
+		if d = d.Properties[m]; d == nil {
+			t.Fatalf("%s: its definition has no member %s, which these tests change: give the format another member in the table %s in formatcheck_test.go, one that this version and the others define", name(e), path, table)
+		}
+	}
+	return d
+}
 
 func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
 	w, files := produced(t)
 	for _, e := range writtenVersions(readIndex(t)) {
 		member := required[e.Format]
+		defined(t, e, member, "required")
+		defined(t, e, closed[e.Format], "closed")
 		object, inner, nested := strings.Cut(closed[e.Format], ".")
 		type alteration struct {
 			alter func(doc map[string]any)
@@ -361,6 +376,7 @@ func TestAReaderThatDoesntGiveAFileBackFails(t *testing.T) {
 	w, files := produced(t)
 	// A version niwa only reads is here too, through its samples.
 	for _, e := range readIndex(t).Entries {
+		defined(t, e, required[e.Format], "required")
 		b := newBench(t, w, files)
 		b.readers[e.Format] = refusing(b.readers[e.Format], e)
 		b.fails(t, "refusing a version", name(e)+": niwa's reader refuses the file")

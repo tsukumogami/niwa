@@ -27,18 +27,17 @@ var unwritten = map[string][]string{lineageEntry: {"parent_dispatch.mapped_sessi
 // so the types are held to the definitions too.
 func TestEveryMemberNiwaCanWriteIsDefined(t *testing.T) {
 	for _, format := range formats {
+		entries := writtenVersions(readIndex(t))
+		last := name(newest(t, format, entries))
 		var definitions []*formatdef.Definition
-		for _, e := range writtenVersions(readIndex(t)) {
+		for _, e := range entries {
 			if e.Format == format {
+				defined(t, e, closed[format], "closed")
 				definitions = append(definitions, e.Definition)
 			}
 		}
-		if len(definitions) == 0 {
-			t.Errorf("%s lists no version of %s as %s, so niwa's type is held to nothing", formatdef.IndexFile, format, formatdef.Written)
-			continue
-		}
 		if got := undefined(written[format], definitions, ""); !slices.Equal(got, unwritten[format]) {
-			t.Errorf("%s: niwa's type has the members %q that no version niwa writes defines, want %q", format, got, unwritten[format])
+			t.Errorf("%s, the newest version niwa writes: niwa's type has the members %q that neither it nor an earlier written version defines, want %q: a new member needs a version that defines it", last, got, unwritten[format])
 		}
 
 		outer, inner, _ := strings.Cut(closed[format], ".")
