@@ -705,6 +705,8 @@ func TestLineDirectoryAsPlainLine(t *testing.T) {
 		{"a cd that moves another shell", "", `f() { (cd repo); rm -f *.json; }; f`, VerdictDeny},
 		{"a cd that moves another shell", "", `f() { cd repo & rm -f *.json; }; f`, VerdictDeny},
 		{"a cd that moves another shell", "", `f() { cd repo | cat; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that moves another shell", "", `f() { cd repo && echo hi & rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that moves another shell", "", `f() { cd repo || echo hi & rm -f *.json; }; f`, VerdictDeny},
 		{"a cd of another shape", "", `f() { ! cd repo; rm -f *.json; }; f`, VerdictDeny},
 		{"a cd of another shape", "", `f() { cd repo extra; rm -f *.json; }; f`, VerdictDeny},
 		{"a cd of another shape", "", `f() { cd -; rm -f *.json; }; f`, VerdictDeny},
@@ -747,7 +749,7 @@ func TestLineDirectoryWayOffered(t *testing.T) {
 	writeFile(t, filepath.Join(inst, "a", "b", "x"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", "x", "a.json"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", ".cache", "a"), "")
-	if !strings.Contains(reasonLineDir, "/path/repo/src/**/*.o") {
+	if !strings.Contains(reasonLineDir, `such as /path/repo/src/**/*.o or "${tmp:?}"/*, in place of the cd`) {
 		t.Fatalf("the reason offers another way than this test tries: %s", reasonLineDir)
 	}
 	// /path stands for the instance.
@@ -765,6 +767,11 @@ func TestLineDirectoryWayOffered(t *testing.T) {
 		{`f() { cd "$1" && rm -f *.json; }; f repo`, `f() { rm -f /path/repo/**/*.json; }; f repo`},
 		{`a() { cd repo; }; b() { a; rm -f *.json; }; b`, `a() { cd repo; }; b() { a; rm -f /path/repo/src/**/*.json; }; b`},
 		{`f() { cd a && cd b && rm -f *.json; }; f`, `f() { rm -f /path/a/b/*.json; }; f`},
+		{`cd "$(mktemp -d)" && rm -rf *`, `tmp=$(mktemp -d); rm -rf "${tmp:?}"/*`},
+		{`tmp=$(mktemp -d); cd "$tmp" && rm -rf *`, `tmp=$(mktemp -d); rm -rf "${tmp:?}"/*`},
+		{`cd "$tmp" && rm -rf ./*`, `rm -rf "${tmp:?}"/*`},
+		{`cd "$tmp" && rm -f *.json`, `rm -f "${tmp:?}"/*.json`},
+		{`f() { cd "$tmp"; rm -rf *; }; f`, `f() { rm -rf "${tmp:?}"/*; }; f`},
 	} {
 		for _, shell := range sedWriteShells {
 			b := bound(authority.Autonomous, authority.PermissionModeNone)

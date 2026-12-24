@@ -2061,19 +2061,23 @@ own `cd`s lead to, in any order, so `f() { cd .claude; rm -f settings.json;
 as a `cd` does here. The rule is `gate-write`, the reason says the gate can't
 tell the directory, and no role lifts it.
 
-A line that is one function of plain commands and one call to it, with no
-arguments, before or after other plain commands, is let through when the same
-line with the body in place of the call is. `f() { cd repo && rm -f *.json; };
-f` is read as `cd repo && rm -f *.json`. That holds when each `cd` is the
-first command of its statement and leads to a directory that exists. A
-function with a loop, an `if` or a subshell in it is judged as above.
+A line that starts with one function of plain commands and has one call to it,
+with no arguments, before or after other plain commands, is let through when
+the same line with the body in place of the call is. `f() { cd repo && rm -f
+*.json; }; f` is read as `cd repo && rm -f *.json`. That holds when each `cd`
+is the first command of its statement and leads to a directory that exists. A
+function with a loop, an `if` or a subshell in it is judged as above, and so is
+a line with a comment or a backslash in it, or with a `return` in the function
+and commands after the call.
 
-This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied, as
-`rm -rf *.json` outside the function is, and so is `for d in a b; do cd
-"$d"; rm -f *.json; cd ..; done`. Write the full path of the folder in
+This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied where
+`rm -rf *.json` outside the function is, at the instance root for one, and so
+is `for d in a b; do cd "$d"; rm -f *.json; cd ..; done`. Write the folder in
 front of the pattern, in place of the `cd`: `rm -f /path/repo/src/**/*.json`,
-or `for d in a b; do rm -f "/path/repo/$d"/*.json; done`. A pattern that
-takes reading more than 10,000 directory entries is refused as well, so name a
+or `for d in a b; do rm -f "/path/repo/$d"/*.json; done`. For a folder known
+only at run time, write `tmp=$(mktemp -d); rm -rf "${tmp:?}"/*`; the `:?`
+stops the command when the name is empty. A pattern that takes reading more
+than 10,000 directory entries is refused as well, so name a
 smaller folder in it. A line with more than 256 moves, 64 directories to judge
 from or 2,048 judgments can have each relative write of this kind refused; a
 full path on it is checked as usual.
