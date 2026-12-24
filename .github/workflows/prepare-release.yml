@@ -22,8 +22,113 @@ on:
         type: string
         default: ""
 
+permissions:
+  contents: read
+
 jobs:
+  # Holds the commit to what the last release promised, afresh: the results
+  # that the list below asks for may be older than the last release.
+  library:
+    name: Library at the release commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
+      breaks: ${{ steps.breaks.outputs.list }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          ref: ${{ inputs.commit || inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Note the commit
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Compare the library with the last release
+        run: go run ./compat/check compatibility
+
+      - name: Compare the definitions with the last release
+        run: go run ./compat/check formats-frozen
+
+      - name: List the breaks the notes have to name
+        id: breaks
+        run: |
+          set -euo pipefail
+          list=$(go run ./compat/check declared-breaks | jq -Rnc '[inputs]')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  # GitHub lists a draft release only to a token that can push, so this job
+  # holds contents: write, and only reads with it. It checks out nothing and
+  # runs nothing from the repository. A draft can hold what mustn't be public
+  # before the release, so no line here may print its text or pass it on.
+  notes:
+    name: Release notes
+    needs: library
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The jq program finds a name by the rules of compat/check/notes.go: a
+      # whole name, under the heading, where # in a fenced block is no heading.
+      # compat/check/workflow_test.go finds this script by the step's name and
+      # runs it on the cases of that check.
+      - name: Look for each declared break in the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          BREAKS: ${{ needs.library.outputs.breaks }}
+        run: |
+          set -euo pipefail
+          if [ "$BREAKS" = "[]" ]; then
+            echo "No break is declared since the last release, so the notes owe none."
+            exit 0
+          fi
+          fail() { echo "::error::$1"; exit 1; }
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json ||
+            fail "GitHub didn't list the releases, so the notes of $TAG weren't checked. Start this workflow again."
+          # jq's own errors can quote its input.
+          missing=$(jq -rs --arg tag "$TAG" --argjson names "$BREAKS" '
+            def section: reduce (split("\n")[] | sub("\r+$"; "")) as $l ({in: false, open: "", out: ""};
+                .open as $open
+              | ($l | capture("^(?<pre>(?:[ \t>]|[-*+][ \t]|[0-9]{1,9}[.)][ \t])*)(?<run>`{3,}|~{3,})(?<rest>.*)$") // null) as $f
+              | ($l | capture("^ {0,3}(?<marks>#{1,6})(?:[ \t](?<text>.*))?$") // null) as $h
+              | if $f != null then
+                  if $open == "" then
+                    if ($f.run | startswith("~")) or ($f.rest | contains("`") | not) then .open = $f.run else . end
+                  elif ($f.pre | test("^[ \t>]*$")) and ($f.run | startswith($open)) and ($f.rest | test("^\\s*$")) then .open = ""
+                  else . end
+                elif $h != null and $open == "" and ($h.marks | length) <= 2 then
+                  .in = ($h.marks == "##" and ($h.text // "" | test("^\\s*Breaking changes\\s*[# \t]*$")))
+                else . end
+              | if .in then .out += $l + "\n" else . end) | .out;
+            [.[][] | select(.draft and .tag_name == $tag)] as $drafts
+            | if $drafts == [] then "no draft" else
+                ([$drafts[].body // ""] | join("\n") | section) as $s
+                | $names[] | select(. as $n | $s | test("(?:^|[^\\p{L}\\p{N}_./~-])\\Q\($n)\\E(?:$|[^\\p{L}\\p{N}_.]|\\.(?:$|[^\\p{L}_]))") | not)
+              end
+          ' releases.json 2> /dev/null) ||
+            fail "The list of releases or of declared breaks couldn't be read, so the notes of $TAG weren't checked."
+          [ "$missing" != "no draft" ] ||
+            fail "No draft release was found for $TAG. Create one whose notes name the breaks compat/breaking.txt declares, then start this workflow again."
+          [ -z "$missing" ] || {
+            echo "$missing"
+            fail "The draft notes of $TAG leave out the declared breaks listed above. Write each name, as it is there, under the heading '## Breaking changes', then start this workflow again."
+          }
+          echo "The notes name every break declared since the last release."
+
   release:
+    # When a job it needs fails, GitHub skips this one and nothing is tagged.
+    needs: [library, notes]
     # github.token is used only by the release's required-checks step: it
     # reads the release commit's check runs and statuses, and re-runs or
     # dispatches a required check the commit lacks (actions: write). The
@@ -38,7 +143,8 @@ jobs:
       version: ${{ inputs.version }}
       tag: ${{ inputs.tag }}
       ref: ${{ inputs.ref }}
-      commit: ${{ inputs.commit }}
+      # The commit the library job read, even if ref has moved since.
+      commit: ${{ needs.library.outputs.commit }}
       # Each must be green on the release commit. One already green there is
       # reused; a missing one (test.yml is path-filtered, so a push that
       # changed no Go code ran nothing) is run by dispatching test.yml on
@@ -54,5 +160,7 @@ jobs:
         test.yml: Test (macOS functional, 2 of 4)
         test.yml: Test (macOS functional, 3 of 4)
         test.yml: Test (macOS functional, 4 of 4)
+        library-checks.yml: Library compatibility
+        library-checks.yml: Library formats
     secrets:
       token: ${{ secrets.RELEASE_PAT }}

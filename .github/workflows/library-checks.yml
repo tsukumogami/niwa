@@ -53,6 +53,11 @@ jobs:
       - name: Compare the library with the last release
         run: go run ./compat/check compatibility
 
+      # test.yml doesn't start for a change to prepare-release.yml alone, and
+      # that workflow reads the release's draft notes with a script of its own.
+      - name: Hold the release's reading of its notes to the check's
+        run: go test -count=1 -run '^TestTheReleaseWorkflow' ./compat/check/
+
   formats:
     name: Library formats
     runs-on: ubuntu-latest
