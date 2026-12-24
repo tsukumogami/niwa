@@ -3,8 +3,10 @@ package niwa_test
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"slices"
@@ -346,7 +348,7 @@ func surfaceBreaks(f *ast.File) []string {
 					}
 				case *ast.ValueSpec:
 					for _, id := range s.Names {
-						if d.Tok == token.VAR && id.IsExported() && !strings.HasPrefix(id.Name, "Err") {
+						if d.Tok == token.VAR && id.IsExported() && !isError(s) {
 							found = append(found, id.Name+" is a variable")
 						}
 					}
@@ -357,6 +359,25 @@ func surfaceBreaks(f *ast.File) []string {
 	return found
 }
 
+// isError reports whether v's variables are of type error: declared so, or
+// each set to what errors.New returns.
+func isError(v *ast.ValueSpec) bool {
+	if v.Type != nil {
+		typ, ok := v.Type.(*ast.Ident)
+		return ok && typ.Name == "error"
+	}
+	for _, value := range v.Values {
+		call, ok := value.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		if fn, ok := call.Fun.(*ast.SelectorExpr); !ok || fmt.Sprint(fn.X, ".", fn.Sel) != "errors.New" {
+			return false
+		}
+	}
+	return true
+}
+
 // Every exported struct is this package's own, and a caller reads it or names
 // the fields it sets, so a later release can add a field to one.
 func TestTheExportedSurfaceCanGrow(t *testing.T) {
@@ -365,10 +386,10 @@ func TestTheExportedSurfaceCanGrow(t *testing.T) {
 			t.Errorf("%s: %s", path, b)
 		}
 	}
-	const planted = "package p\n\nimport \"example.com/m/internal/x\"\n\ntype A = x.T\n\ntype I interface{}\n\ntype S struct {\n\tF x.T\n\tkept x.T\n}\n\nvar V int\n\nvar ErrV error\n\nfunc F(x.T) {}\n"
+	const planted = "package p\n\nimport \"example.com/m/internal/x\"\n\ntype A = x.T\n\ntype I interface{}\n\ntype S struct {\n\tF x.T\n\tkept x.T\n}\n\nvar V int\n\nvar ErrV error\n\nvar ErrNew = errors.New(\"\")\n\nvar ErrInt = 1\n\nvar ErrMade = made()\n\nfunc F(x.T) {}\n"
 	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, parser.SkipObjectResolution)
 	must(t, err)
-	want := []string{"A is an alias", "A names x.T", "I is an interface", "S names x.T", "V is a variable", "F names x.T"}
+	want := []string{"A is an alias", "A names x.T", "I is an interface", "S names x.T", "V is a variable", "ErrInt is a variable", "ErrMade is a variable", "F names x.T"}
 	if got := surfaceBreaks(f); !slices.Equal(got, want) {
 		t.Errorf("in a file with one of each, the test finds %q, want %q", got, want)
 	}
@@ -390,5 +411,110 @@ func TestNoTestSkipsItself(t *testing.T) {
 				return true
 			})
 		}
+	}
+}
+
+// params is the parameters of f's function name, each as its name and type.
+func params(f *ast.File, name string) []string {
+	var found []string
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != name {
+			continue
+		}
+		for _, field := range fn.Type.Params.List {
+			for _, id := range field.Names {
+				found = append(found, fmt.Sprint(id.Name, " ", field.Type))
+			}
+		}
+	}
+	return found
+}
+
+// CallerStanding takes a root and a claim. Anything else a caller could pass
+// in, such as a home, a process or a terminal, could make its answer wider.
+func TestCallerStandingTakesARootAndAClaim(t *testing.T) {
+	var got []string
+	for _, f := range parseDir(t, ".", false) {
+		got = append(got, params(f, "CallerStanding")...)
+	}
+	if want := []string{"workspaceRoot string", "claim Claim"}; !slices.Equal(got, want) {
+		t.Errorf("CallerStanding takes %q, want %q", got, want)
+	}
+}
+
+// platformTags are the build tags that name an operating system or an
+// architecture niwa's files are built for.
+var platformTags = []string{"linux", "darwin", "windows", "unix", "amd64", "arm64"}
+
+// hostSwitches lists what in the file named path, whose source is src, would
+// let a build tag or a test variable of a host program into the code that
+// places a caller.
+func hostSwitches(t *testing.T, path, src string) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.ParseComments|parser.SkipObjectResolution)
+	must(t, err)
+	var found []string
+	for _, group := range f.Comments {
+		for _, c := range group.List {
+			if c.Pos() > f.Package || !constraint.IsGoBuild(c.Text) {
+				continue
+			}
+			expr, err := constraint.Parse(c.Text)
+			must(t, err)
+			expr.Eval(func(tag string) bool {
+				if !slices.Contains(platformTags, tag) {
+					found = append(found, "is built by the tag "+tag)
+				}
+				return true
+			})
+		}
+	}
+	for _, spec := range f.Imports {
+		if spec.Path.Value == strconv.Quote(module+"/internal/testhook") {
+			found = append(found, "imports internal/testhook")
+		}
+	}
+	return found
+}
+
+// No build tag and no test variable reaches the code that places a caller.
+// Only niwa's own test build stops the walk of its ancestors.
+func TestNoSwitchReachesACallersPlacement(t *testing.T) {
+	const installer = "internal/cli/testhook_functional.go"
+	var namers []string
+	placement := 0
+	must(t, filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && path != "." && strings.HasPrefix(d.Name(), ".") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		path = filepath.ToSlash(path)
+		src := string(contents(t, path))
+		if strings.Contains(src, "StopAncestryAt") && path != "source_test.go" {
+			namers = append(namers, path)
+		}
+		if strings.HasPrefix(path, "internal/callerplace/") {
+			placement++
+			for _, s := range hostSwitches(t, path, src) {
+				t.Errorf("%s %s", path, s)
+			}
+		}
+		return nil
+	}))
+	if want := []string{"internal/callerplace/ancestry.go", installer}; placement == 0 || !slices.Equal(namers, want) {
+		t.Errorf("among %d files that place a caller and the rest, %q name StopAncestryAt, want its definition and its one caller, %q", placement, namers, want)
+	}
+	if src := string(contents(t, installer)); !strings.HasPrefix(src, "//go:build niwa_functional\n") {
+		t.Errorf("%s isn't built by the tag niwa_functional alone", installer)
+	}
+	const planted = "//go:build linux && !fast\n\npackage p\n\nimport hook \"" + module + "/internal/testhook\"\n"
+	if got := hostSwitches(t, "planted.go", planted); !slices.Equal(got, []string{"is built by the tag fast", "imports internal/testhook"}) {
+		t.Errorf("in a file with both, the test finds %q", got)
 	}
 }
