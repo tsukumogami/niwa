@@ -106,6 +106,9 @@ type dispatchAuthority struct {
 	// when there is no dispatcher to compare against. (2e) and (8a) both
 	// check the grant against it.
 	cap *authority.DispatcherCap
+	// modes is the permission modes the worker's is held within, nil when
+	// there is no dispatcher (dispatcherModes).
+	modes *modeCap
 	// root is true when the dispatch has no dispatcher (cap is nil): the
 	// root share caps it, at (2e) and again at (8a), and its record carries
 	// root_share.
@@ -499,6 +502,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	if auth.resolved, err = authority.CapByDispatcher(resolved, req, auth.cap); err != nil {
 		return nil, authorityRefusal{err}
 	}
+	auth.modes = dispatcherModes(grantResolver{root: workspaceRoot, policy: policy}, caller, auth.cap, parent, cwdInstance, cwdInInstance)
 	// With no dispatcher to cap it, the root share does: a dispatch with no
 	// parent session starts from it, as a watch-started session does.
 	if auth.cap == nil {

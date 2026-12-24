@@ -173,10 +173,10 @@ func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
 	if err := os.Mkdir(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	targets := map[string]bool{
-		filepath.Join(kept, "a"): false,
-		filepath.Join(made, "b"): false,
-		filepath.Join(busy, "c"): false,
+	targets := map[string]cloneTarget{
+		filepath.Join(kept, "a"): {fresh: true},
+		filepath.Join(made, "b"): {fresh: true},
+		filepath.Join(busy, "c"): {fresh: true},
 	}
 	if err := restoreFailedRetry(snap, targets); err != nil {
 		t.Fatalf("restoreFailedRetry: %v", err)

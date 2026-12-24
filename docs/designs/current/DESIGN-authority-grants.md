@@ -531,6 +531,14 @@ A `--level strict` dispatch with `--permission-mode bypassPermissions`
 launches in bypass mode and records `strict`; a `bypass` posture implies
 no level and no grant (R29).
 
+Note: the permission mode's order now ends in a limit (issue #1681). The
+result is held within the mode the dispatcher was last launched with: a wider
+flag is refused right after (2e), and a wider setting is narrowed right after
+(9a-derive), so argv can change for a dispatch that has a dispatcher. The
+level and the grant still play no part in it. Read this wherever this document
+says the permission mode or argv is unchanged. See
+[the guide](../../guides/dispatch-permission-mode.md#held-within-the-dispatchers-mode).
+
 #### Alternatives Considered
 
 **Resolve after provisioning, beside the permission mode at (9a-derive)**: all

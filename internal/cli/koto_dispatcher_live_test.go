@@ -37,7 +37,6 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 		t.Skipf("set %s to a koto binary to run this check", liveKotoBinEnv)
 	}
 	t.Setenv("KOTO_HOME", t.TempDir())
-	t.Setenv("KOTO_SESSION_BACKEND", "local")
 	for _, name := range []string{"KOTO_SESSIONS_BASE", "KOTO_ANCHOR", config.KotoDispatcherAnchorEnv, config.KotoDispatcherPrefixEnv} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
@@ -100,24 +99,24 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); !strings.Contains(notice, "corrected") || strings.Contains(notice, "not written") {
+	if notice := kotoDispatcherNotice(ctx, root, kotoTestSessionID, dir); !strings.Contains(notice, "corrected") || strings.Contains(notice, "not written") {
 		t.Fatalf("first correction: %q", notice)
 	}
 	if got := origin(worker); got.State != "dispatched" || got.Dispatcher != "anchor-"+dispatcherSID {
 		t.Errorf("after the correction koto reports %+v, want dispatched by anchor-%s", got, dispatcherSID)
 	}
-	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); notice != "" {
+	if notice := kotoDispatcherNotice(ctx, root, kotoTestSessionID, dir); notice != "" {
 		t.Errorf("a second run wrote or reported something: %q", notice)
 	}
 
 	// A dispatcher koto changed since stands: here an adoption, then a
 	// correction by hand to a dispatcher the launch record doesn't name.
 	koto("session", "link", worker, "--adopted-by", "anchor-"+wrongSID)
-	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); notice != "" || origin(worker).Dispatcher != "anchor-"+wrongSID {
+	if notice := kotoDispatcherNotice(ctx, root, kotoTestSessionID, dir); notice != "" || origin(worker).Dispatcher != "anchor-"+wrongSID {
 		t.Errorf("after an adoption: notice %q, koto reports %+v; want the adopter kept", notice, origin(worker))
 	}
 	koto("session", "anchor", "correct", "--anchor", worker, "--old", "anchor-"+wrongSID, "--new", "anchor-"+otherSID)
-	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); notice != "" || origin(worker).Dispatcher != "anchor-"+otherSID {
+	if notice := kotoDispatcherNotice(ctx, root, kotoTestSessionID, dir); notice != "" || origin(worker).Dispatcher != "anchor-"+otherSID {
 		t.Errorf("after a correction by hand: notice %q, koto reports %+v; want that dispatcher kept", notice, origin(worker))
 	}
 
@@ -141,7 +140,7 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, start := range []string{"first", "second"} {
-			if notice := correctKotoDispatcher(ctx, root, c.sid, dir); notice != "" || origin("anchor-"+c.sid).Dispatcher != "anchor-"+c.dispatcherSID {
+			if notice := kotoDispatcherNotice(ctx, root, c.sid, dir); notice != "" || origin("anchor-"+c.sid).Dispatcher != "anchor-"+c.dispatcherSID {
 				t.Errorf("%s, %s start: notice %q, koto reports %+v; want no notice and the same dispatcher", name, start, notice, origin("anchor-"+c.sid))
 			}
 		}
@@ -177,7 +176,7 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 		sid := fmt.Sprintf("66666666-2222-4333-8444-%012d", i)
 		root := launch(sid, "")
 		cmd := openBeside(sid, dispatcherSID, time.Duration(i%20)*time.Millisecond)
-		notice := correctKotoDispatcher(ctx, root, sid, dir)
+		notice := kotoDispatcherNotice(ctx, root, sid, dir)
 		if err := cmd.Wait(); err != nil {
 			t.Fatalf("the open beside the correction: %v", err)
 		}
@@ -209,12 +208,12 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 	root = launch(sid, "")
 	repair := []string{"session", "link", "anchor-" + sid, "--dispatched-by", "anchor-" + dispatcherSID}
 	for _, start := range []string{"first", "second"} {
-		if notice := correctKotoDispatcher(ctx, root, sid, dir); !strings.Contains(notice, "the link to it is missing") || !strings.Contains(notice, "`koto "+strings.Join(repair, " ")+"`") {
+		if notice := kotoDispatcherNotice(ctx, root, sid, dir); !strings.Contains(notice, "the link to it is missing") || !strings.Contains(notice, "`koto "+strings.Join(repair, " ")+"`") {
 			t.Errorf("an open cut short, %s start: notice %q; want the missing link and its repair", start, notice)
 		}
 	}
 	koto(repair...)
-	if notice := correctKotoDispatcher(ctx, root, sid, dir); notice != "" || origin("anchor-"+sid).State != "dispatched" {
+	if notice := kotoDispatcherNotice(ctx, root, sid, dir); notice != "" || origin("anchor-"+sid).State != "dispatched" {
 		t.Errorf("after the repair: notice %q, koto reports %+v; want it dispatched and no notice", notice, origin("anchor-"+sid))
 	}
 
@@ -226,7 +225,7 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 	} {
 		sid := cutShort(c.by)
 		root := launch(sid, c.prefix)
-		notice := correctKotoDispatcher(ctx, root, sid, dir)
+		notice := kotoDispatcherNotice(ctx, root, sid, dir)
 		if (c.notice == "") != (notice == "") || !strings.Contains(notice, c.notice) {
 			t.Errorf("an open cut short under %s: notice %q, want %q in it", name, notice, c.notice)
 		}
