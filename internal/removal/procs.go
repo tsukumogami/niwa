@@ -391,8 +391,9 @@ func parseBootTime(procStat []byte) (time.Time, error) {
 }
 
 // procReadFile, procReadlink and procReadDir are the reads niwa makes of a
-// process's own files under /proc, procReadDir that of its list of threads.
-// Variables so a test can make one process vanish mid-read.
+// process's own files under /proc, procReadDir that of its list of threads. The
+// list of its descriptors is read with os.ReadDir, not through these. Variables
+// so a test can make one process vanish mid-read.
 var (
 	procReadFile = os.ReadFile
 	procReadlink = os.Readlink

@@ -161,6 +161,7 @@ func readRunning(dir string, pid int, ticks uint64, read func(from string) (whol
 		case st.ending:
 			return lookThroughThreads(dir, pid, ticks, read)
 		case reads < runningReads:
+			// It runs, but this read told nothing sure: read it again.
 		case readErr == nil:
 			return nil
 		case procVanished(readErr):

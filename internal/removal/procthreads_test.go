@@ -127,8 +127,8 @@ func wantFailed(t *testing.T, root, want string) {
 }
 
 // wantListedByALaterLook is wantListed for a process whose first look has to
-// be unclear, which one wait shows. Had it wrongly read as gone, the look at
-// all that read so would have found it too, without a wait.
+// be unclear, which one wait shows. readProc looks again at a process that read
+// as gone, and would list it from there too, but without a wait.
 func wantListedByALaterLook(t *testing.T, root, cwd string) {
 	t.Helper()
 	pauses := countPauses(t)
@@ -362,7 +362,7 @@ func TestReadProcFailsWhenAProcesssThreadsCannotBeRead(t *testing.T) {
 		t.Cleanup(func() { os.Chmod(task, 0o755) })
 		wantFailed(t, root, "reading process 501 threads")
 	})
-	t.Run("a thread's status", func(t *testing.T) {
+	t.Run("a thread's stat", func(t *testing.T) {
 		root, dir := endedFirstThread(t, os.Geteuid())
 		thread := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
 		failProcRead(t, filepath.Join(thread, "stat"), syscall.EIO)
