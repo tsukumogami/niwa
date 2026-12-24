@@ -2,20 +2,12 @@ package config
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
-
-func captureRestoreNotice(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	old := restoreNoticeOut
-	restoreNoticeOut = &buf
-	t.Cleanup(func() { restoreNoticeOut = old })
-	return &buf
-}
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
@@ -32,7 +24,7 @@ func writeFile(t *testing.T, path, content string) {
 // command starts with Discover, so Discover is where the workspace has to come
 // back; otherwise every command reports there is no workspace.
 func TestDiscover_RestoresConfigDirLeftAsPrev(t *testing.T) {
-	buf := captureRestoreNotice(t)
+	var buf bytes.Buffer
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, ".niwa.prev", ConfigFile), "name = ws")
 	writeFile(t, filepath.Join(root, ".niwa.prev", "notes.md"), "only copy")
@@ -41,7 +33,7 @@ func TestDiscover_RestoresConfigDirLeftAsPrev(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	configPath, configDir, err := Discover(sub)
+	configPath, configDir, err := DiscoverTo(&buf, sub)
 	if err != nil {
 		t.Fatalf("Discover: %v", err)
 	}
@@ -66,7 +58,6 @@ func TestDiscover_FailedRestoreIsAnError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root renames inside a read-only directory")
 	}
-	captureRestoreNotice(t)
 	outer := t.TempDir()
 	writeFile(t, filepath.Join(outer, ".niwa", ConfigFile), "name = outer")
 	inner := filepath.Join(outer, "inner")
@@ -76,7 +67,7 @@ func TestDiscover_FailedRestoreIsAnError(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(inner, 0o755) })
 
-	_, configDir, err := Discover(inner)
+	_, configDir, err := DiscoverTo(io.Discard, inner)
 	if err == nil {
 		t.Fatalf("expected an error, got the workspace at %s", configDir)
 	}
@@ -89,11 +80,11 @@ func TestDiscover_FailedRestoreIsAnError(t *testing.T) {
 // workspace.toml is not a workspace's config snapshot, so Discover leaves it
 // alone and keeps walking.
 func TestDiscover_IgnoresPrevWithoutWorkspaceConfig(t *testing.T) {
-	buf := captureRestoreNotice(t)
+	var buf bytes.Buffer
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, ".niwa.prev", "other.toml"), "x")
 
-	if _, _, err := Discover(root); err == nil {
+	if _, _, err := DiscoverTo(&buf, root); err == nil {
 		t.Fatal("expected no workspace")
 	}
 	if _, err := os.Lstat(filepath.Join(root, ".niwa.prev", "other.toml")); err != nil {

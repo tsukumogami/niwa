@@ -13,10 +13,6 @@ import (
 // staging becomes <dir>, and <dir>.prev is removed.
 const PrevSuffix = ".prev"
 
-// restoreNoticeOut receives the line RestoreInterruptedSwap's callers print
-// when they restore a snapshot. Tests point it elsewhere.
-var restoreNoticeOut io.Writer = os.Stderr
-
 // RestoreInterruptedSwap undoes a snapshot swap that stopped between its two
 // renames: dir is missing and dir.prev is the only copy of the snapshot. It
 // renames dir.prev back to dir and reports true. In every other state it
@@ -57,8 +53,8 @@ func RestoredSwapNotice(dir string) string {
 	return fmt.Sprintf("restored %s from %s%s, left by a config refresh that was interrupted mid-swap", dir, dir, PrevSuffix)
 }
 
-// ReportRestoredSwap prints RestoredSwapNotice on stderr, for callers with no
+// ReportRestoredSwap prints RestoredSwapNotice on w, for callers with no
 // reporter of their own.
-func ReportRestoredSwap(dir string) {
-	fmt.Fprintf(restoreNoticeOut, "niwa: %s\n", RestoredSwapNotice(dir))
+func ReportRestoredSwap(w io.Writer, dir string) {
+	fmt.Fprintf(w, "niwa: %s\n", RestoredSwapNotice(dir))
 }

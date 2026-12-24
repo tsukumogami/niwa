@@ -38,8 +38,9 @@ import (
 // The primitive is content-agnostic: it knows nothing about provenance
 // markers, file contents, or the source tuple. Callers pre-populate
 // staging before calling SwapSnapshotAtomic and clean up the staging
-// directory on extraction errors.
-func SwapSnapshotAtomic(target, staging string) error {
+// directory on extraction errors. A snapshot the preflight puts back is said
+// through reporter, or on stderr when it is nil.
+func SwapSnapshotAtomic(target, staging string, reporter *Reporter) error {
 	if target == "" {
 		return errors.New("swap: target path is empty")
 	}
@@ -57,12 +58,8 @@ func SwapSnapshotAtomic(target, staging string) error {
 	// it back rather than delete it. Callers that carry local state into
 	// staging restore before building it (see materializeAndSwap); this
 	// is the last line for any that don't.
-	restored, err := config.RestoreInterruptedSwap(target)
-	if err != nil {
+	if err := restoreInterruptedSwap(target, reporter); err != nil {
 		return fmt.Errorf("swap: %w", err)
-	}
-	if restored {
-		config.ReportRestoredSwap(target)
 	}
 	// Any .prev still here sits beside a live target and is a leftover.
 	// Use os.Lstat-aware removal so a planted symlink can't trick the
