@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -122,21 +123,40 @@ func TestHookSecretsAskTimeFollowsTheLimit(t *testing.T) {
 }
 
 // A very short limit still reaches the stored value, and still ends.
+//
+// This isn't a plain retry against flakiness. Of 100ms, only 20 are left for
+// reading the stored value, and a machine that stalls that long misses them
+// through no fault of niwa's, so a try that ends without the value is made
+// again, three in all. A fault in the code misses it every time and still fails
+// the test. The two things a stall can't excuse get no second try: a wrong
+// value, and a call that outlasts its limit by far.
 func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 	isolateHookEnv(t)
-	storeProjectValue(t, "slow", "shared-key", "fake-stored-short-7b")
-	start := time.Now()
-	h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}}, 500*time.Millisecond, twoProjects, "FROM_SLOW")
-	if took := time.Since(start); took > 2*time.Second {
-		t.Errorf("resolution took %s with a 500ms limit", took)
+	const stored, limit, tries = "fake-stored-short-7b", 100 * time.Millisecond, 3
+	storeProjectValue(t, "slow", "shared-key", stored)
+	var missed []string
+	for range tries {
+		start := time.Now()
+		h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}}, limit, twoProjects, "FROM_SLOW")
+		took := time.Since(start)
+		if took > 2*time.Second {
+			t.Fatalf("resolution took %s with a limit of %s", took, limit)
+		}
+		got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]
+		if got == "" {
+			missed = append(missed, fmt.Sprintf("%s, missing %v (%s)", took, h.Missing, h.MissingCauses()))
+			continue
+		}
+		if got != stored {
+			t.Fatalf("a value of %d bytes was used, not the stored one", len(got))
+		}
+		if len(h.Stale) != 1 || !strings.Contains(h.Stale[0], "using stored values that may be stale for hookproject project slow") ||
+			!strings.Contains(h.Stale[0], "timed out") {
+			t.Errorf("stale notices = %q", h.Stale)
+		}
+		return
 	}
-	if got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]; got != "fake-stored-short-7b" {
-		t.Errorf("the stored value wasn't used: %d bytes, missing %v (%s)", len(got), h.Missing, h.MissingCauses())
-	}
-	if len(h.Stale) != 1 || !strings.Contains(h.Stale[0], "using stored values that may be stale for hookproject project slow") ||
-		!strings.Contains(h.Stale[0], "timed out") {
-		t.Errorf("stale notices = %q", h.Stale)
-	}
+	t.Errorf("the stored value wasn't used in any of %d tries within %s:\n%s", tries, limit, strings.Join(missed, "\n"))
 }
 
 // A slow provider costs only its own keys, whichever is asked for first: the

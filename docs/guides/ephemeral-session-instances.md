@@ -2838,9 +2838,10 @@ A command that asks `before_remove` prints that line on standard error, also
 when it then removes the instance: `niwa cleanup`, `niwa destroy`,
 `niwa reset`, a removal pass, `niwa retire`, and `niwa reap --verdict-only`,
 which prints each such line once however many instances it judges. `niwa watch`
-prints it among its own lines. A forced reset doesn't ask the command, so it
-has no such line. The list a launch refused for low disk space prints leaves
-it out and names `niwa reap --verdict-only` instead.
+prints it on standard output, among its own lines. A forced reset doesn't ask
+the command, so it has no such line. The list a launch refused for low disk
+space prints leaves out this line and the one about a file niwa couldn't read
+(below), and names `niwa reap --verdict-only`, which prints both.
 
 A provider that answers is believed: a key it says doesn't exist, or refuses
 access to, gets no stored value.
@@ -2923,8 +2924,9 @@ There are two ways out. Store a value: sign in and run `niwa apply`, which
 stores what the vault gives it, or give the key a value in a configuration
 layer. Or, when the command can answer without the key, take it off
 `[session.before_remove]`'s `secrets` list. When the reason says a
-configuration layer couldn't be read, repair that first: no stored value is
-used until then.
+configuration layer couldn't be read, repair that first: until then the keys
+the reason names get no value, a stored one included. An unreadable workspace
+overlay costs only the keys nothing else gives.
 
 The reason tells these apart: the sign-in is missing or expired, the vault
 didn't answer in time, it can't be reached, it has no such key, it refused

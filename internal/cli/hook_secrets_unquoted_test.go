@@ -55,9 +55,20 @@ func placeUnquotedWorkspaceConfig(t *testing.T, root string) {
 	writeTestFile(t, workspaceConfigPath(root), "[workspace]\nname = \"ws\"\n\n[env.vars]\nSTORE_ACCESS_KEY = "+unquotedValue+"\n")
 }
 
-// unquotedFiles are the files a removal reads besides the personal config,
-// each with an unquoted value, and what niwa says of it. The personal vault
-// refuses a key in all of them, so there is a missing secret to warn about.
+// placeUnquotedPersonalConfig replaces the personal config the test has.
+func placeUnquotedPersonalConfig(t *testing.T, _ string) {
+	t.Helper()
+	dir, err := config.GlobalConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, workspace.GlobalConfigOverrideFile), "[global.env.secrets]\nSTORE_ACCESS_KEY = "+unquotedValue+"\n")
+}
+
+// unquotedFiles are the files a removal reads, each with an unquoted value, and
+// what niwa says of it. The personal vault refuses a key beside the first
+// three, so there is a missing secret to warn about; an unquoted personal
+// config leaves every listed secret without a value by itself.
 var unquotedFiles = []struct {
 	name  string
 	place func(t *testing.T, root string)
@@ -66,6 +77,7 @@ var unquotedFiles = []struct {
 	{"workspace overlay", placeUnquotedOverlay, []string{"workspace-overlay.toml", "line 2"}},
 	{"provider-auth.toml", placeUnquotedProviderAuth, []string{"provider-auth.toml", "line 3"}},
 	{"workspace.toml", placeUnquotedWorkspaceConfig, []string{"workspace.toml", "line 5"}},
+	{"personal config", placeUnquotedPersonalConfig, []string{"the personal config", "line 2"}},
 }
 
 // assertUnquotedNowhere fails when a part of the unquoted value is in one of
