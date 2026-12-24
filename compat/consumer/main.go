@@ -87,7 +87,7 @@ func (o options) run() error {
 			return err
 		}
 	case o.authority != "":
-		return o.standing()
+		return o.held()
 	case o.launches != "":
 		return o.launched()
 	case o.claim != "":

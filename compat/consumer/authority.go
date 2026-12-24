@@ -10,8 +10,8 @@ import (
 	"github.com/tsukumogami/niwa"
 )
 
-// standing prints what the session holds in the instance.
-func (o options) standing() error {
+// held prints what the session holds in the instance.
+func (o options) held() error {
 	a, err := niwa.SessionAuthority(context.Background(), o.authority, o.session, niwa.AuthorityOptions{Points: o.points})
 	if err != nil {
 		return err
