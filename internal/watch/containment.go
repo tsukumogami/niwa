@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -572,6 +573,51 @@ func ApplyReviewSettings(instancePath string, sandbox bool) error {
 // dropGuardHooks).
 func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) error {
 	return applyContainedSettings(instancePath, sandbox, nil, "", recorded)
+}
+
+// KeepReviewSettings reads the review's .claude/settings.json as it stands
+// before a re-apply and returns a function that puts those bytes back. A wake
+// that stops after the re-apply calls it: the staged record still holds the
+// digest of the file as it was, so the re-applied one would read as an edit
+// and refuse every later wake. The instance's record of the file as niwa's own
+// goes back with it, as far as the re-apply moved it.
+//
+// recorded is the staged record's settings digest, and only the file it
+// covers is put back. Anything else was changed since, perhaps by the review's
+// session: putting that back would restore an edit the re-apply undid, and
+// record it as niwa's own. The bytes read here are the ones hashed, so the
+// check is about exactly what would be put back.
+func KeepReviewSettings(instancePath, recorded string) func() error {
+	settingsPath := filepath.Join(instancePath, ".claude", "settings.json")
+	fi, err := os.Lstat(settingsPath)
+	if err != nil || !fi.Mode().IsRegular() {
+		return func() error { return nil }
+	}
+	before, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return func() error { return nil }
+	}
+	manifest, err := parseSettingsManifest(recorded)
+	sum := sha256.Sum256(before)
+	if err != nil || manifest.F[".claude/settings.json"] != "f:"+hex.EncodeToString(sum[:]) {
+		return func() error { return nil }
+	}
+	return func() error {
+		now, err := os.ReadFile(settingsPath)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(now, before) {
+			return nil
+		}
+		if err := writeFileAtomic(settingsPath, before); err != nil {
+			return err
+		}
+		if err := os.Chmod(settingsPath, fi.Mode().Perm()); err != nil {
+			return err
+		}
+		return workspace.RecordManagedFile(instancePath, settingsPath, now, true, before)
+	}
 }
 
 // ApplyDocumentSettings writes a staged document session's settings: the

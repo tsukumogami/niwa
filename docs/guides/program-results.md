@@ -79,7 +79,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` (which has no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review has, one more than one review has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` (which has no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
@@ -1758,8 +1758,8 @@ uses is held in memory only.
 
 ### niwa.watch.discard/v1
 
-`niwa watch discard <name> --json` discards the one staged review the name
-names (its handle, its session id or its short id, looked up in every
+`niwa watch discard <name> --json` discards the one staged review or document
+session the name names (its handle, its session id or its short id, looked up in every
 registered workspace), and `niwa watch discard --source <name> --json` every
 one from a source. Both ask nothing and print this document, with the lines a
 person reads on standard error.
@@ -1812,7 +1812,7 @@ it:
 Running the same command again does only the steps whose target is still
 there. The exit code is 0 when every review was discarded, or nothing was
 staged, and 1 when any was kept; the document is printed either way. A name
-that matches no review (`unknown-target`) or more than one
+that matches no review or document session (`unknown-target`) or more than one
 (`ambiguous-target`) prints a `niwa.refusal/v1` document instead and exits 2,
 as does a usage error. `request`, `title`, `edited_files`, `left_job_dirs`
 and `reason` are display text; don't treat them as trusted.
@@ -2596,7 +2596,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `not-waiting` | watch decide | The staged session has no open question addressed to it, or koto can't read one |
 | `stop-unconfirmed` | watch decide | niwa can't confirm the staged session stopped: the process listing failed, or a process still uses its instance or koto store |
 | `store-tampered` | watch decide | The staged instance's settings changed, or its koto store holds a link, a hard-linked or non-regular file, a denied name, or a decision or answer niwa didn't record |
-| `staged-earlier` | watch decide | An older niwa staged the session, and its settings aren't the ones this niwa requires; they are as they were staged. Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run niwa watch discard --source documents. That command discards every undecided document session that has no unsaved work, one that's still running included, not only this one. If it keeps this one, the line it prints says why |
+| `staged-earlier` | watch decide | An older niwa staged the session, and its settings aren't the ones this niwa requires; they are as they were staged. Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run niwa watch discard with the session's handle. If it keeps the session, the line it prints says why |
 | `copy-limit` | watch decide | The koto store or the exported docs/ tree is over 4096 entries or 64 MiB |
 | `koto-failed` | watch decide | koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read |
 | `already-decided` | watch decide | The staged document was decided already; decide finished any step left undone and recorded no new decision |
@@ -2914,16 +2914,16 @@ told.
 | `retask-stopped` | A niwa retask stopped the session to wake it, and no turn is known to have come since |
 | `handover` | The stop handed the session's work to a successor; no line carries it yet |
 | `context-full` | The session ran out of context; no line carries it yet |
-| `stalled-on-person` | A turn ended on an error while a person's answer was owed to the session; no line carries it yet |
-| `waiting-on-person` | The session stopped while a person's answer was owed to it; no line carries it yet |
+| `stalled-on-person` | A turn ended on an error while a person's answer was owed to the session |
+| `waiting-on-person` | The session stopped while a person's answer was owed to it, and its last turn didn't end on an error |
 | `usage-limit` | The session hit a usage limit, with a reset time niwa can read |
 | `reset-unknown` | The session hit a usage limit, and its error gives no reset time niwa can use |
-| `request-failed` | The session's last request failed on a server error; no line carries it yet |
-| `needs-person` | The session's last request failed in a way only a person can fix; no line carries it yet |
-| `host-restarted` | The host restarted while the session was working; no line carries it yet |
-| `idle-retired` | The session was retired, or its host restarted, while it was idle; no line carries it yet |
-| `process-died` | The session's process died with no host restart; no line carries it yet |
-| `cause-unknown` | niwa can't tell what stopped the session, whether it stopped at all, or whether somebody stopped it |
+| `request-failed` | The session's last request failed on a server error |
+| `needs-person` | The session's last request failed in a way only a person can fix |
+| `host-restarted` | The host restarted while the session was working |
+| `idle-retired` | The session was retired, or its host restarted, while it was idle |
+| `process-died` | The session's process died with no host restart |
+| `cause-unknown` | niwa can't tell what stopped the session, whether it stopped at all, whether somebody stopped it, or whether a person's answer is owed to it |
 
 ## Stop decision reasons
 
@@ -2948,27 +2948,33 @@ session watcher guide](session-watcher.md#decision-lines).
 | `stop-note-unreadable` | The session's stop note is there and can't be read |
 | `retask-stopped` | A niwa retask stopped the session to wake it, and no turn is known to have come since |
 | `stop-not-ruled-out` | The runner's record doesn't rule out that somebody stopped the session; the line's settle is its word for how the job ended, or for an earlier end niwa couldn't rule out |
-| `cause-unknown` | niwa can't tell what stopped the session, or the listing holds more than one row for it |
+| `cause-unknown` | niwa can't tell what stopped the session, how its last turn ended or whether a person's answer is owed to it, or the listing holds more than one row for it |
 | `handover` | The cause of the same name; no line carries it yet |
 | `context-full` | The cause of the same name; no line carries it yet |
-| `stalled-on-person` | The cause of the same name; no line carries it yet |
-| `waiting-on-person` | The cause of the same name; no line carries it yet |
-| `needs-person` | The cause of the same name; no line carries it yet |
+| `stalled-on-person` | The cause of the same name |
+| `waiting-on-person` | The cause of the same name |
+| `needs-person` | The cause of the same name |
 | `reset-unknown` | The session hit a usage limit, and its error gives no reset time niwa can use |
 | `held` | The session holds a wait record |
-| `wake-owned` | The wake pass has a wake of its own waiting for the session; no line carries it yet |
-| `attempts-used` | 3 bring-backs for the same cause were delivered and none held; no stop's line carries it yet |
-| `gave-up` | 3 tries in a row ended without a delivered wake; no line carries it yet |
-| `retry-wait` | The last try ended without a delivered wake too short a while ago; no line carries it yet |
-| `daily-limit` | The session had 6 delivered wakes in the last 24 hours; no stop's line carries it yet |
-| `host-limit` | The host began 12 acts in the last hour; no stop's line carries it yet |
+| `wake-owned` | The wake pass has a wake of its own waiting for the session |
+| `attempts-used` | The session was sent 3 bring-backs for the same cause, or may have been, with no turn ending normally since |
+| `gave-up` | 3 tries in a row ended without a delivered wake |
+| `retry-wait` | The last try ended without a delivered wake too short a while ago |
+| `daily-limit` | The observer sent the session 6 wakes in the last 24 hours, counting those it couldn't confirm, those for a dialog and an act still in flight |
+| `host-limit` | The host began 12 observer acts in the last hour, those for a dialog included |
 | `person-active` | A person was active in the session within the last 30 minutes |
 | `unattributed-active` | The session had a turn within the last 30 minutes that may be a person's |
 | `before-reset` | It is earlier than 2 minutes after the usage limit's reset time |
-| `backing-off` | The wait after a server error isn't over; no line carries it yet |
-| `too-soon` | The session was first seen stopped too short a while ago; no stop's line carries it yet |
-| `no-work` | The session stopped while idle, and nothing is queued for it; no line carries it yet |
-| `queue-unreadable` | The session stopped while idle, and whether anything is queued for it can't be read; no line carries it yet |
+| `backing-off` | The wait after a server error isn't over |
+| `too-soon` | The session's process died, and only one pass in a row has found it dead |
+| `no-work` | The session stopped while idle, and nothing is queued for it |
+| `queue-unreadable` | The session stopped while idle, and whether anything is queued for it can't be read |
+| `workspace-held` | Nothing niwa reads keeps the session down, and the workspace's mode command answered interactive |
+| `answer-failed` | The workspace's mode command exited non-zero or couldn't be started |
+| `answer-timeout` | The workspace's mode command ran past its time limit, or the pass had no time left for it |
+| `answer-undecided` | The workspace's mode command answered undecided |
+| `answer-unreadable` | The workspace's mode command gave an answer niwa can't read |
+| `answers-config-unreadable` | The workspace's configuration can't be read, so whether it has a mode command can't be told |
 | `holder-unreadable` | Nothing else keeps the session down, and whether another program holds it can't be read |
 | `held-elsewhere` | Nothing else keeps the session down, and another program has it open or is driving it; no line carries it yet |
 | `work-in-flight` | A stalled session still has work of its own running; no line carries it yet |

@@ -92,6 +92,9 @@ type AnswerVerdict struct {
 	// records it, nil when the gate didn't ask the mode question (no mode
 	// command, or one with final_say, asked before the table instead).
 	Mode *ModeNote
+	// Skipped says the command wasn't started, because the time left
+	// couldn't fit it. Reason is then answer-timeout.
+	Skipped bool
 }
 
 // applyAnswer applies a pass verdict's hold changes to the session's state.
@@ -131,7 +134,8 @@ func (st *UnstickState) clearAnswers() {
 // own record says interactive. With Fail set the command couldn't answer (a
 // non-zero exit, an answer that can't be read, a run past its time, or
 // undecided), and Fail is the reason: under FinalSay the decision is
-// cant-tell and the session is left as it is.
+// cant-tell and the session is left as it is. Skipped says the command wasn't
+// started at all, because the time left couldn't fit it; Fail is set then too.
 //
 // Basis and Holder are the answer's optional fields: why it answered so, and
 // who holds the session. Answers are the question=word pairs read. HandKept
@@ -147,6 +151,7 @@ type ModeAnswer struct {
 	Holder     string
 	Command    string
 	Fail       DecisionReason
+	Skipped    bool
 	Detail     string
 	Answers    []string
 	HandKept   bool
