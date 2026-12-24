@@ -501,7 +501,8 @@ It fails, naming the format, the version and the member, when:
 
 A version niwa has stopped writing is marked `read` in the index and needs a
 sample of it, committed as `formats/<format>/samples/v<version>/<name>.json`. The
-check reads the sample in place of a file niwa writes.
+check reads the sample in place of a file niwa writes. It doesn't check that the
+samples hold every member of the version, so commit one that does.
 
 ### The check of released definitions
 

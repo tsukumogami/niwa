@@ -88,7 +88,7 @@
             "keyed",
             "none"
           ],
-          "description": "How niwa came by the id. observed: from the record of the instance the caller was in. handed: from what the caller named as the parent. mapped: from the mapping of a session niwa didn't verify as the caller. keyed: from the mapping of a session whose key the caller held. none: niwa had no dispatch to name."
+          "description": "How niwa came by the id. observed: from the record of the instance the caller was in. handed: from what the caller named as the parent. mapped: from the mapping of a session niwa didn't verify as the caller. keyed: the mapping of a session whose key the caller held names it. none: niwa had no dispatch to name."
         }
       },
       "required": [
@@ -103,7 +103,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The person's name. Empty when trust is none."
+          "description": "The person's name, or empty when there is none."
         },
         "source": {
           "type": "string",
@@ -121,7 +121,7 @@
             "handed",
             "none"
           ],
-          "description": "Whether niwa saw for itself how the name came to this entry. observed: it did. handed: it didn't see all of it. none: there is no name."
+          "description": "Whether niwa recorded the name as one it vouches for. observed: yes. handed: no. none: there is no name. It says nothing when the name is empty."
         }
       },
       "required": [

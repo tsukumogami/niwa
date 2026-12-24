@@ -105,7 +105,7 @@
     },
     "on_reap_failures": {
       "type": "integer",
-      "description": "The number of failed runs of the workspace's on-reap command recorded in this file. The true number can be higher."
+      "description": "The count of failed on-reap runs niwa recorded in this file. It can be too high or too low."
     },
     "caller_key_sha256": {
       "type": "string",
