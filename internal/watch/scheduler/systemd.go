@@ -49,6 +49,9 @@ func (d Systemd) Render(spec Spec) (Rendered, error) {
 	if err := checkSpec(spec); err != nil {
 		return Rendered{}, err
 	}
+	if spec.atLogin() {
+		return d.renderLogin(spec), nil
+	}
 	// WorkingDirectory= takes the rest of the line as the path, unquoted, and
 	// the unit file parser strips trailing white space and joins a line
 	// ending in a backslash to the next one, so a root ending in either
@@ -96,8 +99,8 @@ func (d Systemd) Render(spec Spec) (Rendered, error) {
 		},
 		Commands: []Command{
 			d.systemctl("daemon-reload"),
-			d.systemctl("start", "--no-block", unit+".service"),
-			d.systemctl("enable", "--now", unit+".timer"),
+			d.proofStart(spec),
+			d.arm(spec),
 		},
 		LogHint: d.LogHint(spec),
 	}, nil
@@ -105,7 +108,27 @@ func (d Systemd) Render(spec Spec) (Rendered, error) {
 
 // LogHint implements Driver: the pass's output is in the journal.
 func (Systemd) LogHint(spec Spec) string {
-	return "journalctl --user -u " + SystemdUnitName(spec.ID) + ".service"
+	return "journalctl --user -u " + spec.systemdUnit() + ".service"
+}
+
+// proofStart starts the service once. The watch pass isn't waited for, since
+// it can outlast any command; the login item's run is short, so waiting for
+// it makes its exit status the proof.
+func (d Systemd) proofStart(spec Spec) Command {
+	if spec.atLogin() {
+		return d.systemctl("start", spec.systemdUnit()+".service")
+	}
+	return d.systemctl("start", "--no-block", spec.systemdUnit()+".service")
+}
+
+// arm enables what starts the job: the timer, started right away, or the
+// login item's service, which the next login starts.
+func (d Systemd) arm(spec Spec) Command {
+	unit, _ := spec.systemdArming()
+	if spec.atLogin() {
+		return d.systemctl("enable", unit)
+	}
+	return d.systemctl("enable", "--now", unit)
 }
 
 // Load implements Driver: the unit files at 0644, then daemon-reload. The
@@ -126,26 +149,26 @@ func (d Systemd) Load(ctx context.Context, spec Spec) error {
 	return d.run(ctx, d.systemctl("daemon-reload"))
 }
 
-// Prove implements Driver: start the service once, without waiting for the
-// oneshot, while its timer is still disabled.
+// Prove implements Driver: start the service once, while nothing is armed.
 func (d Systemd) Prove(ctx context.Context, spec Spec) error {
-	return d.run(ctx, d.systemctl("start", "--no-block", SystemdUnitName(spec.ID)+".service"))
+	return d.run(ctx, d.proofStart(spec))
 }
 
-// Arm implements Driver: enable and start the timer.
+// Arm implements Driver: enable the timer or the login item's service.
 func (d Systemd) Arm(ctx context.Context, spec Spec) error {
-	return d.run(ctx, d.systemctl("enable", "--now", SystemdUnitName(spec.ID)+".timer"))
+	return d.run(ctx, d.arm(spec))
 }
 
 // State implements Driver.
 func (d Systemd) State(ctx context.Context, spec Spec) (State, error) {
 	var st State
-	for _, p := range []string{SystemdServicePath(spec.Home, spec.ID), SystemdTimerPath(spec.Home, spec.ID)} {
+	for _, p := range spec.systemdPaths() {
 		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
 			st.Installed = true
 		}
 	}
-	res, err := d.Runner.Run(ctx, d.systemctl("show", "--property=LoadState,ActiveState,UnitFileState", SystemdUnitName(spec.ID)+".timer"))
+	unit, _ := spec.systemdArming()
+	res, err := d.Runner.Run(ctx, d.systemctl("show", "--property=LoadState,ActiveState,UnitFileState", unit))
 	if err != nil {
 		st.Detail = "systemctl couldn't be asked: " + watch.SanitizeErrorLine(err.Error())
 		return st, nil
@@ -161,8 +184,15 @@ func (d Systemd) State(ctx context.Context, spec Spec) (State, error) {
 			props[k] = v
 		}
 	}
+	kind := "timer"
 	st.Armed = props["ActiveState"] == "active"
-	st.Detail = fmt.Sprintf("timer %s, %s, %s", orUnknown(props["LoadState"]), orUnknown(props["ActiveState"]), orUnknown(props["UnitFileState"]))
+	if spec.atLogin() {
+		// The oneshot is inactive between logins; being enabled is what
+		// makes the next login start it.
+		kind = "service"
+		st.Armed = props["UnitFileState"] == "enabled"
+	}
+	st.Detail = fmt.Sprintf("%s %s, %s, %s", kind, orUnknown(props["LoadState"]), orUnknown(props["ActiveState"]), orUnknown(props["UnitFileState"]))
 	return st, nil
 }
 
@@ -174,13 +204,17 @@ func orUnknown(s string) string {
 }
 
 // Disarm implements Driver: `disable --now` on the timer only, which stops
-// new passes and leaves a running service alone. With no timer file there is
-// nothing to disarm.
+// new passes and leaves a running service alone, or a plain `disable` on the
+// login item's service. With no file for it there is nothing to disarm.
 func (d Systemd) Disarm(ctx context.Context, spec Spec) error {
-	if info, err := os.Lstat(SystemdTimerPath(spec.Home, spec.ID)); err != nil || !info.Mode().IsRegular() {
+	unit, path := spec.systemdArming()
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 		return nil
 	}
-	return d.run(ctx, d.systemctl("disable", "--now", SystemdUnitName(spec.ID)+".timer"))
+	if spec.atLogin() {
+		return d.run(ctx, d.systemctl("disable", unit))
+	}
+	return d.run(ctx, d.systemctl("disable", "--now", unit))
 }
 
 // Unload implements Driver: disarm, delete the unit files (regular files
@@ -192,7 +226,7 @@ func (d Systemd) Unload(ctx context.Context, spec Spec) error {
 	}
 	var errs []error
 	removed := false
-	for _, p := range []string{SystemdTimerPath(spec.Home, spec.ID), SystemdServicePath(spec.Home, spec.ID)} {
+	for _, p := range spec.systemdPaths() {
 		ok, err := RemoveRegular(p)
 		if err != nil {
 			errs = append(errs, err)

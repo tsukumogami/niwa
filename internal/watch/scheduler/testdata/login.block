@@ -1,0 +1,4 @@
+# niwa observe at-login begin
+# niwa observe at-login: starts niwa's session observer
+@reboot (umask 077; : >> '$HOME/.niwa/observer/at-login.log') && '/usr/local/bin/niwa' observe ensure --at-login >> '$HOME/.niwa/observer/at-login.log' 2>&1
+# niwa observe at-login end

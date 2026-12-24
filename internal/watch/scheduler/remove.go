@@ -102,7 +102,7 @@ func (rm Remover) Remove(ctx context.Context, spec Spec) error {
 	if err := rm.Driver.Unload(ctx, spec); err != nil {
 		errs = append(errs, err)
 	}
-	if err := RemoveRecordFiles(spec.Home, spec.Key); err != nil {
+	if err := spec.removeRecordFiles(); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)

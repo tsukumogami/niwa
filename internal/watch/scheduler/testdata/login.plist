@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- niwa observe at-login: starts niwa's session observer -->
+<!-- Written by niwa observe at-login on; niwa observe at-login off deletes it. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.niwa.observe.at-login</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/niwa</string>
+		<string>observe</string>
+		<string>ensure</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/usr/local/bin:/usr/bin</string>
+		<key>LANG</key>
+		<string>C.UTF-8</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>$HOME/.niwa/observer/at-login.log</string>
+	<key>StandardErrorPath</key>
+	<string>$HOME/.niwa/observer/at-login.log</string>
+</dict>
+</plist>

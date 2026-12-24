@@ -1,0 +1,15 @@
+# niwa observe at-login: starts niwa's session observer
+# Written by niwa observe at-login on; niwa observe at-login off deletes it.
+[Unit]
+Description=start niwa's session observer at login
+
+[Service]
+Type=oneshot
+ExecStart="/usr/local/bin/niwa" observe ensure
+# The observer it starts keeps running after it ends.
+KillMode=process
+Environment="PATH=/usr/local/bin:/usr/bin"
+Environment="LANG=C.UTF-8"
+
+[Install]
+WantedBy=default.target

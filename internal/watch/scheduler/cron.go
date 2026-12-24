@@ -29,12 +29,18 @@ func CronBeginMarker(id string) string { return "# niwa watch schedule " + id + 
 func CronEndMarker(id string) string { return "# niwa watch schedule " + id + " end" }
 
 // cronCommand is the shell command the crontab line runs, which the proof
-// runs too. The subshell creates watch.log at 0600 when the rotation has
-// moved the old one away, so the redirect after it opens a file that exists
-// instead of creating one at cron's umask; the umask stays inside the
-// subshell and never reaches the pass.
+// runs too: the watch pass in its workspace root, or the login item's check,
+// which needs no directory. The subshell creates the log at 0600 when it is
+// missing, as watch.log is once the rotation has moved the old one away, so
+// the redirect after it opens a file that exists instead of creating one at
+// cron's umask; the umask stays inside the subshell and never reaches the
+// job.
 func cronCommand(spec Spec) string {
-	log := LogPath(spec.Home, spec.Key)
+	log := spec.logPath()
+	if spec.atLogin() {
+		return fmt.Sprintf("(umask 077; : >> '%s') && '%s' observe ensure --%s >> '%s' 2>&1",
+			log, spec.NiwaPath, LoginRecordedEnvFlag, log)
+	}
 	return fmt.Sprintf("cd '%s' && (umask 077; : >> '%s') && '%s' watch --once --scheduled >> '%s' 2>&1",
 		spec.Root, log, spec.NiwaPath, log)
 }
@@ -46,7 +52,7 @@ func cronCheck(spec Spec) error {
 	for _, p := range []struct{ what, value string }{
 		{"the workspace root", spec.Root},
 		{"the niwa path", spec.NiwaPath},
-		{"the log path", LogPath(spec.Home, spec.Key)},
+		{"the log path", spec.logPath()},
 	} {
 		if strings.ContainsAny(p.value, "'%") {
 			return fmt.Errorf("%s %q holds a ' or a %%, which a crontab line can't carry; the systemd driver can, or move it", p.what, p.value)
@@ -62,6 +68,9 @@ func (d Cron) Render(spec Spec) (Rendered, error) {
 	}
 	if err := cronCheck(spec); err != nil {
 		return Rendered{}, err
+	}
+	if spec.atLogin() {
+		return d.renderLogin(spec), nil
 	}
 	times, err := cronTimes(spec.Interval)
 	if err != nil {
@@ -83,8 +92,8 @@ func (d Cron) Render(spec Spec) (Rendered, error) {
 	}, nil
 }
 
-// LogHint implements Driver: the pass's output is appended to watch.log.
-func (Cron) LogHint(spec Spec) string { return LogPath(spec.Home, spec.Key) }
+// LogHint implements Driver: the job's output is appended to its log.
+func (Cron) LogHint(spec Spec) string { return spec.logPath() }
 
 // proofCommand runs the crontab line's own command the way cron starts it:
 // an empty environment with HOME, USER, LOGNAME and SHELL set, under
@@ -104,12 +113,24 @@ func (d Cron) proofCommand(spec Spec) Command {
 // by Arm, after the proof.
 func (Cron) Load(context.Context, Spec) error { return nil }
 
-// Prove implements Driver: the crontab line's command, in the background.
+// Prove implements Driver: the crontab line's command, in the background for
+// a watch pass, and to its end for the login item, whose exit status is the
+// proof.
 func (d Cron) Prove(ctx context.Context, spec Spec) error {
 	if err := cronCheck(spec); err != nil {
 		return err
 	}
 	c := d.proofCommand(spec)
+	if spec.atLogin() {
+		res, err := d.Runner.Run(ctx, c)
+		if err != nil {
+			return errors.New(watch.SanitizeErrorLine(err.Error()))
+		}
+		if res.ExitCode != 0 {
+			return errors.New(loginFailure(spec.Home, commandError(res)))
+		}
+		return nil
+	}
 	if err := d.Runner.Start(ctx, c); err != nil {
 		return fmt.Errorf("starting the proof pass: %s", watch.SanitizeErrorLine(err.Error()))
 	}
@@ -132,7 +153,8 @@ func (d Cron) State(ctx context.Context, spec Spec) (State, error) {
 	if err != nil {
 		return State{Detail: watch.SanitizeErrorLine(err.Error())}, nil
 	}
-	b, err := findBlock(content, spec.ID)
+	begin, end := spec.cronMarkers()
+	b, err := findBlockBetween(content, begin, end)
 	if err != nil {
 		return State{Detail: err.Error()}, nil
 	}
@@ -162,17 +184,18 @@ func (d Cron) rewrite(ctx context.Context, spec Spec, block string) error {
 	if err != nil {
 		return err
 	}
-	next, err := replaceBlock(content, spec.ID, block)
+	begin, end := spec.cronMarkers()
+	next, err := replaceBlockBetween(content, begin, end, block)
 	if err != nil {
 		return err
 	}
 	if next == content {
 		return nil
 	}
-	if !ValidKey(spec.Key) {
-		return fmt.Errorf("no workspace key to save the crontab under before rewriting it; edit the crontab with `crontab -e` and delete the lines between %q and %q", CronBeginMarker(spec.ID), CronEndMarker(spec.ID))
+	if !spec.atLogin() && !ValidKey(spec.Key) {
+		return fmt.Errorf("no workspace key to save the crontab under before rewriting it; edit the crontab with `crontab -e` and delete the lines between %q and %q", begin, end)
 	}
-	if err := writePrivate(spec.Home, spec.Key, CrontabBackup, []byte(content)); err != nil {
+	if err := spec.saveCrontab([]byte(content)); err != nil {
 		return fmt.Errorf("saving the crontab before rewriting it: %w", err)
 	}
 	return runChecked(ctx, d.Runner, Command{Name: "crontab", Args: []string{"-"}, Stdin: []byte(next)})
@@ -206,12 +229,12 @@ type block struct {
 	begin, end int // line indexes of the markers
 }
 
-// findBlock finds id's block. A begin marker with no end after it, an end
-// marker with no begin before it, and a second begin marker are refused:
-// the crontab was edited by hand, and a guess could delete someone's lines.
-func findBlock(content, id string) (block, error) {
+// findBlockBetween finds the block between two markers. A begin marker with
+// no end after it, an end marker with no begin before it, and a second begin
+// marker are refused: the crontab was edited by hand, and a guess could
+// delete someone's lines.
+func findBlockBetween(content, begin, end string) (block, error) {
 	lines := strings.SplitAfter(content, "\n")
-	begin, end := CronBeginMarker(id), CronEndMarker(id)
 	b := block{begin: -1, end: -1}
 	for i, l := range lines {
 		switch strings.TrimRight(l, "\r\n") {
@@ -236,12 +259,12 @@ func findBlock(content, id string) (block, error) {
 	return b, nil
 }
 
-// replaceBlock returns content with id's block replaced by newBlock, or
+// replaceBlockBetween returns content with the block replaced by newBlock, or
 // deleted when newBlock is "", or newBlock appended when there is no block.
 // Every line outside the block is kept byte for byte; appending to content
 // that doesn't end in a newline adds one first.
-func replaceBlock(content, id, newBlock string) (string, error) {
-	b, err := findBlock(content, id)
+func replaceBlockBetween(content, begin, end, newBlock string) (string, error) {
+	b, err := findBlockBetween(content, begin, end)
 	if err != nil {
 		return "", err
 	}

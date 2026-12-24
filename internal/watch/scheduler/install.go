@@ -94,7 +94,7 @@ func (in Installer) Install(ctx context.Context, spec Spec) (InstallResult, erro
 		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("loading the %s unit: %w", in.Driver.Name(), err))
 	}
 	if err := in.Driver.Prove(ctx, spec); err != nil {
-		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("starting the first pass: %w", err))
+		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("starting the %s: %w", spec.firstRun(), err))
 	}
 	res := in.waitForVerdict(clock, since)
 	if res.Verdict == VerdictFailed {
@@ -139,7 +139,7 @@ func (in Installer) rollback(ctx context.Context, spec Spec, cause error) error 
 	if err := in.Driver.Unload(ctx, spec); err != nil {
 		errs = append(errs, fmt.Errorf("removing the unit: %w", err))
 	}
-	if err := RemoveRecordFiles(spec.Home, spec.Key); err != nil {
+	if err := spec.removeRecordFiles(); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) == 0 {

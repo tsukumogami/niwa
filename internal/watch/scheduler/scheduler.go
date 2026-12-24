@@ -1,6 +1,8 @@
 // Package scheduler installs, inspects and removes the OS unit that runs
 // `niwa watch --once --scheduled` for one workspace: a systemd user timer or a
-// marked crontab block on Linux, and a launchd agent on macOS.
+// marked crontab block on Linux, and a launchd agent on macOS. The same
+// drivers install a second job, the login item that starts the session
+// observer (login.go), one per user on a host.
 //
 // A driver is one scheduler. Install calls Render, Load, Prove and Arm in that
 // order (Install in install.go); State and LogHint serve status; Disarm and
@@ -32,6 +34,9 @@ import (
 // Disarm, Unload and State use only ID, Key and Home, which is all remove has
 // once the workspace is gone.
 type Spec struct {
+	// Job is what the unit runs; the zero value is the watch pass. The login
+	// item (LoginSpec) leaves ID, Key, Root and Interval empty.
+	Job Job
 	// ID is the schedule id (ID).
 	ID string
 	// Key is the workspace key, w-<32 hex>; "" only for an orphan unit whose
@@ -253,20 +258,17 @@ func unitComment(spec Spec) string {
 // wrong shape, and any value or path holding a control character. It runs
 // before anything, unit comments included, is rendered.
 func checkSpec(spec Spec) error {
-	if !ValidID(spec.ID) {
-		return fmt.Errorf("schedule id %q is not 1 to %d characters of a-z, 0-9 and -", spec.ID, MaxIDLen)
-	}
-	if !ValidKey(spec.Key) {
-		return fmt.Errorf("workspace key %q is not w- and 32 hex digits", spec.Key)
-	}
-	if !filepath.IsAbs(spec.Root) {
-		return fmt.Errorf("workspace root %q is not an absolute path", spec.Root)
+	switch spec.Job {
+	case JobWatch:
+		if err := checkWatchSpec(spec); err != nil {
+			return err
+		}
+	case JobObserveAtLogin:
+	default:
+		return fmt.Errorf("unknown job %q", spec.Job)
 	}
 	if !filepath.IsAbs(spec.NiwaPath) {
 		return fmt.Errorf("niwa path %q is not an absolute path", spec.NiwaPath)
-	}
-	if err := watch.CheckPathChars("the workspace root", spec.Root); err != nil {
-		return err
 	}
 	if err := watch.CheckPathChars("the niwa path", spec.NiwaPath); err != nil {
 		return err
@@ -280,4 +282,18 @@ func checkSpec(spec Spec) error {
 		}
 	}
 	return nil
+}
+
+// checkWatchSpec is checkSpec for the fields only a watch pass has.
+func checkWatchSpec(spec Spec) error {
+	if !ValidID(spec.ID) {
+		return fmt.Errorf("schedule id %q is not 1 to %d characters of a-z, 0-9 and -", spec.ID, MaxIDLen)
+	}
+	if !ValidKey(spec.Key) {
+		return fmt.Errorf("workspace key %q is not w- and 32 hex digits", spec.Key)
+	}
+	if !filepath.IsAbs(spec.Root) {
+		return fmt.Errorf("workspace root %q is not an absolute path", spec.Root)
+	}
+	return watch.CheckPathChars("the workspace root", spec.Root)
 }
