@@ -282,7 +282,41 @@ Four things this step settles:
 
 ### Step 7: writing a published format with an unpublished version, or changing it under an old version, fails the format check by name
 
-For the session-state file, the session mapping and the lineage entry, a changed field with a version no definition is published for fails naming the format and version, the same change under the old version fails as incompatible, both pass once the definition is published and niwa's own reader takes the file, and `go run ./compat/check formats-frozen` fails on an edited or deleted definition an earlier release holds. The mapping's definition describes the file as niwa writes it today, with no version member, and its own text tells a reader that no `schema` member means version 1, that a `schema` member is checked first and that every later version carries it. niwa's mapping reader ignores members it doesn't know, and stays that way; no file niwa writes and nothing a command does on meeting one changes.
+**Goal**: The session mapping and the lineage entry get published definitions beside the session-state file's, and the format check holds all three formats to theirs: niwa's own writers produce every version, member and closed value, niwa's own readers give each back, and a change to what niwa writes fails by name unless a new version is published for it. `go run ./compat/check formats-frozen` fails when a definition an earlier release holds was edited or deleted. No file niwa writes changes, and no reader changes.
+
+What the earlier steps left to build on. `formats/index.json` lists the two session-state versions, both written. `internal/formatdef` parses the JSON Schema subset, reads the index (it already takes an entry whose `states` is null) and `Index.Check` holds one file to the version it states, naming the format, the version and the member. `internal/formatcheck/formatcheck_test.go` has niwa's writer produce one file per session-state version and checks one removed member per version; nothing yet says which members no file exercises, nor runs a reader. `internal/testutil/fixturews` writes a workspace with a mapping and a lineage entry for each session. The writers and readers are `workspace.WriteSessionMapping` and `ReadSessionMapping`, `workspace.CreateLineageEntry` and `CompleteLineageEntry` with `lineage.Parse`, and `workspace.UpdateSessionState` with `ReadSessionState`. In `compat/check`, `parse` and `usage` take a new subcommand, `extract` writes a release's files to a folder, `earlierRelease` finds the last release, and `releases` and `git` serve both.
+
+Five things this step settles:
+
+- `earlierRelease` looks for `compat/consumer/go.mod` in a release. The definitions' comparison needs `formats/index.json` instead, so the search takes the path it looks for, and `compatibility` and `release-notes` keep their answers. A release tag on the commit itself is left out, as today.
+- A definition's bytes are compared with the last release's, and an index entry's members apart from `status`. A definition that isn't listed in the index, and an entry the release holds that is gone now, both count.
+- The session mapping has no version member. Its entry states null and is marked written, and a mapping that does carry a `schema` member already fails `Index.Check` as stating an unpublished version. The definition's top-level `description` gives the reader the rule.
+- The mapping's reader changes one member on purpose: `ReadSessionMapping` respells `instance_path` under the workspace root it was given when the record used another spelling. The scenario uses the root's own spelling, so the value read equals the value in the file.
+- `lineage.Parse` keeps a member it doesn't know in `Parsed.Unknown` and doesn't fail. A definition lists only the members `Entry` has. The definition is the writer's, so it closes each object with `additionalProperties: false`, as the session-state ones do.
+
+**Acceptance Criteria**:
+
+- [ ] `formats/session-mapping/v1.schema.json` and `formats/lineage-entry/v1.schema.json` exist and are listed in the index as written, the first with `states` null and the second with `niwa.lineage.entry/v1`. Every member has its type, nested shape, whether it is required and a description, and the closed ones list their values.
+- [ ] The mapping definition's top-level description says that no `schema` member means version 1, that a `schema` member is checked before anything else, and that every later version carries it.
+- [ ] A session mapping niwa writes holds the members it holds today and no version member. No file under `internal/workspace`, `internal/lineage` or `internal/attribution` changes what it writes or reads.
+- [ ] For all three formats, one table of scenarios has niwa's own writers produce files that together hold every member and every closed value of every written version. Taking away the scenario that produces session-state version 2 fails, and so does a definition listing an optional member or an enumeration value that no file holds; each failure names the format, the version and the member or value.
+- [ ] A file of a version the index marks as read fails the check, naming the format and version. A version marked read with no committed sample fails too.
+- [ ] A file stating a version with no definition fails naming the format and that version: session-state, lineage entry, and a mapping made to carry a `schema` member.
+- [ ] Under the old version number, for each of the three formats, a renamed member, an added one, a missing required one, a changed type and a value outside a closed set each fail as an incompatible change to a published version, naming the format, the version and the member.
+- [ ] Every produced file goes through the reader niwa's commands use, and each member the definition lists has in the answer the value it has in the file. A reader stand-in that refuses the oldest session-state version, or drops one member's value, fails naming the format and version.
+- [ ] With a further version published in a copy of the definitions, marked as written, and a writer and a reader stand-in that handle it, the check passes. With the definition there and the reader refusing it or dropping a member, it fails.
+- [ ] A session-state file one version higher than the newest published is reported by the reader as a later version, by name, and each library call that reads the workspace leaves its bytes and path as they were.
+- [ ] `go run ./compat/check formats-frozen` fails when a definition the last release holds is edited or deleted, or its index entry changed in anything but `status`, naming the format and the version. It passes when only a status changed or a new version was added. One test does what a careless change would: niwa's writer and the old version's definition changed together, so the file matches its definition, and `formats-frozen` still fails.
+- [ ] With no earlier release that holds the index, it prints `formats-frozen: did not run: no-earlier-release`, which `compat/did-not-run.txt` declares already. A shallow clone, or one with no release tag, reports `release-unfetchable`. When the newest release has no index and an older one has it, the command fails.
+- [ ] `formats-frozen` takes no flag or argument, wrong usage prints all three usage lines and exits 2, and `compatibility` and `release-notes` print and exit as they do today. It builds nothing and writes only under a temporary folder it removes.
+- [ ] `docs/guides/library.md` names the three formats' definitions and how to run both checks by hand, no longer calls `formats-frozen` a check that doesn't exist yet, and no longer lists the mapping and the entry as uncovered. It still says that no workflow runs `formats-frozen`. The `CLAUDE.md` index line follows it.
+- [ ] The tests make their repositories in temporary folders with release tags of their own, and sample and fixture ids come from the fixtures' fixed list.
+
+**Check**: Run `go test -count=1 -v ./internal/formatcheck/`: it passes and logs each version it produced for the three formats. In a throwaway copy of the checkout's tracked files with a release tag on its first commit, change one member's JSON name in `SessionMapping` and run the test again: it fails naming `session-mapping version 1` and the member. Edit `formats/session-mapping/v1.schema.json` to match and commit it: the test passes and `go run ./compat/check formats-frozen` exits non-zero, naming `session-mapping version 1`. Put both back: it exits zero.
+
+**Dependencies**: Step 2, Step 3, Step 4, Step 6
+
+**Files**: `formats/index.json`, `formats/session-mapping/v1.schema.json`, `formats/lineage-entry/v1.schema.json`, `internal/formatdef/`, `internal/formatcheck/`, `compat/check/main.go`, a new file for the command and its test in `compat/check/`, `internal/testutil/fixturews/` where a scenario needs it, a root-package test for the later-version file, `docs/guides/library.md`, `docs/guides/dispatch-lineage.md` or `docs/guides/ephemeral-session-instances.md` for the pointers to the definitions, `CLAUDE.md` (the index line for the guide)
 
 ### Step 8: a check that could not run says so and fails in CI unless that case is declared
 
@@ -297,7 +331,8 @@ A reader of niwa's guides finds the one covered package, what a compatible chang
 The steps run in order in one pull request. Steps 2 and 4 each need only
 step 1 and touch different packages; step 3 follows 2, whose instance-path
 rule it uses, step 7 follows 2, 3 and 4, since it shows that every library
-call that reads the workspace leaves a later-version file alone, step 5 follows 3 and 4, so the promise it enforces covers all
+call that reads the workspace leaves a later-version file alone, and 6, whose
+search for the last release it shares, step 5 follows 3 and 4, so the promise it enforces covers all
 six answers, step 6 follows 5, step 8 waits for 4, 5 and 7, and step 9 comes
 last.
 
