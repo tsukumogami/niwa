@@ -297,7 +297,7 @@ func TestGuardReadDecision_FailsClosed(t *testing.T) {
 func TestReadGuard_AskPostureDenyStands(t *testing.T) {
 	f := newReadGuardFixture(t)
 	inst := t.TempDir()
-	if err := ApplyDocumentSettings(inst, true, f.store); err != nil {
+	if err := ApplyDocumentSettings(inst, f.store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	merged := readSettings(t, inst)
@@ -316,7 +316,7 @@ func TestReadGuard_AskPostureDenyStands(t *testing.T) {
 	if cmd := hookCommand(entries[0]); !strings.HasSuffix(cmd, failClosedWrapper) {
 		t.Errorf("the read guard hook doesn't run under the fail-closed wrapper: %q", cmd)
 	}
-	if err := VerifyDocumentSettings(merged, inst, true, f.store); err != nil {
+	if err := VerifyDocumentSettings(merged, inst, f.store); err != nil {
 		t.Fatalf("VerifyDocumentSettings: %v", err)
 	}
 	if code, stderr := f.call(t, "Read", map[string]any{"file_path": filepath.Join(f.store.Decided(), "sessions", "s.jsonl")}); code != 2 || !strings.Contains(stderr, "is denied") {

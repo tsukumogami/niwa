@@ -384,7 +384,7 @@ func TestDispatch_HostPermissionMode_NoSettingRegression(t *testing.T) {
 // builder, produce identical argv with and without a machine setting present
 // -- including bypassPermissions, the value that would matter most if it
 // leaked. (A continuation's wake carries no option at all; see
-// TestWatchLaunches_CarryNoPermissionMode.)
+// TestWatchLaunches_CarryOnlyTheReviewMode.)
 func TestWatch_IgnoresHostPermissionMode(t *testing.T) {
 	stage := func(t *testing.T, hostBody string) ([]string, []string) {
 		t.Helper()
@@ -424,7 +424,7 @@ func TestWatch_IgnoresHostPermissionMode(t *testing.T) {
 			if !reflect.DeepEqual(fresh, baseFresh) {
 				t.Errorf("fresh review argv = %q, want %q", fresh, baseFresh)
 			}
-			requireNoPermissionMode(t, staged)
+			requirePermissionMode(t, staged, "dontAsk")
 		})
 	}
 }

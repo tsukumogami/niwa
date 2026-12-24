@@ -158,7 +158,7 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	// root is a workspace.
 	writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"test-ws\"\n")
 	pr := github.PRRef{Owner: "acme", Repo: "widgets", Number: 7, URL: "https://example.test/pr/7"}
-	// The uncontained plan: resolveAskPosture returns false straight away, so
+	// The uncontained plan: seedReviewInstanceTrust returns false straight away, so
 	// nothing reaches the real ~/.claude.json trust file. Containment is not
 	// what this test is about -- the argv is.
 	plan := reviewPlan{sandbox: false}

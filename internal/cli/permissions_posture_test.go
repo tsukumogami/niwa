@@ -205,51 +205,34 @@ func TestRootApplyRepairsRetiredPermissionModes(t *testing.T) {
 }
 
 // TestReviewSettingsOverMaterializedPostures applies niwa watch's review
-// settings, in both postures, on top of an instance materialized under S1
-// (bypass), S2 (ask), and S3 (undeclared), and checks that verification
-// passes and the instance root ends with the expected permission mode.
+// settings on top of an instance materialized under S1 (bypass), S2 (ask), and
+// S3 (undeclared), and checks that verification passes and the instance root always ends with the review sessions' own mode.
 func TestReviewSettingsOverMaterializedPostures(t *testing.T) {
 	scenarios := []struct {
 		name string
 		decl string
-		// hardDenyMode is the instance-root cell the hard-deny posture leaves
-		// in place: "" means no permissions.defaultMode.
-		hardDenyMode string
 	}{
 		{name: "S1", decl: postureS1},
-		{name: "S2", decl: postureS2, hardDenyMode: "default"},
+		{name: "S2", decl: postureS2},
 		{name: "S3", decl: postureS3},
 	}
 	for _, sc := range scenarios {
-		// operatorApproval is watch's review posture flag, not niwa's ask
-		// posture (that's S2).
-		for _, operatorApproval := range []bool{true, false} {
-			posture := "hard-deny"
-			if operatorApproval {
-				posture = "operator-approval"
+		t.Run(sc.name, func(t *testing.T) {
+			root := setupDeclaredDispatchWorkspace(t, sc.decl)
+			instance, err := createDeclaredInstance(context.Background(), root, "test-ws")
+			if err != nil {
+				t.Fatalf("Create: %v", err)
 			}
-			t.Run(sc.name+"/"+posture, func(t *testing.T) {
-				root := setupDeclaredDispatchWorkspace(t, sc.decl)
-				instance, err := createDeclaredInstance(context.Background(), root, "test-ws")
-				if err != nil {
-					t.Fatalf("Create: %v", err)
-				}
-				if err := watch.ApplyReviewSettings(instance, true, operatorApproval); err != nil {
-					t.Fatalf("ApplyReviewSettings: %v", err)
-				}
-				merged := readPostureDoc(t, filepath.Join(instance, ".claude", "settings.json"), "")
-				if err := watch.VerifyReviewSettings(merged, instance, true, operatorApproval); err != nil {
-					t.Fatalf("VerifyReviewSettings: %v", err)
-				}
-				want := sc.hardDenyMode
-				if operatorApproval {
-					want = "default"
-				}
-				mode, present := postureDefaultMode(merged)
-				if mode != want || present != (want != "") {
-					t.Errorf("instance-root permissions.defaultMode = %q (present %v), want %q", mode, present, want)
-				}
-			})
-		}
+			if err := watch.ApplyReviewSettings(instance, true); err != nil {
+				t.Fatalf("ApplyReviewSettings: %v", err)
+			}
+			merged := readPostureDoc(t, filepath.Join(instance, ".claude", "settings.json"), "")
+			if err := watch.VerifyReviewSettings(merged, instance, true); err != nil {
+				t.Fatalf("VerifyReviewSettings: %v", err)
+			}
+			if mode, _ := postureDefaultMode(merged); mode != "dontAsk" {
+				t.Errorf("instance-root permissions.defaultMode = %q, want dontAsk", mode)
+			}
+		})
 	}
 }

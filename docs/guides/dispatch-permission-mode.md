@@ -199,8 +199,8 @@ any source niwa passes none. Two cases still have one:
   and `niwa retask` keeps the recorded mode, or refuses when current settings
   are stricter. Neither can compare `auto` or `dontAsk` with current settings,
   so both refuse a session recorded in one, a worker narrowed to it included:
-  dispatch its work again instead. `niwa watch` sessions run under their own
-  containment setting.
+  dispatch its work again instead. `niwa watch` sets the mode of its own
+  sessions, whoever runs it.
 
 ## Codex
 
@@ -326,10 +326,10 @@ policy allows and whether the dispatched model supports the mode.
 
 ## What it doesn't cover
 
-The setting is read by `niwa dispatch` only. `niwa watch` review sessions run
-under their own containment setting and forward no permission mode, and
-ephemeral sessions provisioned by the SessionStart hook aren't launched by
-dispatch, so neither is affected.
+The setting is read by `niwa dispatch` only. `niwa watch` sets the permission
+mode of its own review and document sessions (see
+[watch-reviews.md](watch-reviews.md)), and ephemeral sessions provisioned by the
+SessionStart hook aren't launched by dispatch, so neither is affected.
 
 The limit a dispatcher sets has gaps of its own: see [What the limit doesn't
 reach](#what-the-limit-doesnt-reach).

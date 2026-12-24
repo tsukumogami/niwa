@@ -1,0 +1,296 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/hostdir"
+)
+
+// A review or document session runs the `niwa watch guard-*` hooks on its tool
+// calls and reads what a refusing one prints. So a guard prints only its own
+// answer, and it never starts, replaces or stops the session watcher.
+
+const (
+	guardHelperArgsEnv    = "NIWA_TEST_GUARD_HELPER_ARGS"
+	guardHelperHomeEnv    = "NIWA_TEST_GUARD_HELPER_HOME"
+	guardHelperTouchedEnv = "NIWA_TEST_GUARD_HELPER_TOUCHED"
+)
+
+// TestGuardHelperProcess isn't a test of its own: started by runNiwaCommand in
+// a child process, it runs the niwa command line it is given, since a guard
+// ends its process. The watcher functions are replaced by ones that write down
+// that they ran.
+func TestGuardHelperProcess(t *testing.T) {
+	line := os.Getenv(guardHelperArgsEnv)
+	if line == "" {
+		return
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(line), &args); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(97)
+	}
+	// TestMain gave this process a home of its own.
+	os.Setenv("HOME", os.Getenv(guardHelperHomeEnv))
+	touched := func(name string) error {
+		return os.WriteFile(filepath.Join(os.Getenv(guardHelperTouchedEnv), name), nil, 0o600)
+	}
+	installedNiwaVersion = func() string { return "v0.66.0" }
+	probeWatcherVersion = func(int) (string, error) { return "0.59.1", nil }
+	readWatcherProcess = func(int) (string, []string, error) {
+		return "/proc/4242/exe", []string{"/opt/niwa-0.59.1/niwa", "observe", "run"}, nil
+	}
+	spawnObserver = func(string) error { return touched("started") }
+	stopWatcher = func(int) error { return touched("stopped") }
+	rootCmd.SetArgs(args)
+	Execute()
+	os.Exit(0)
+}
+
+// niwaRun is what one command printed, how it ended, and which of "started"
+// and "stopped" it did to the session watcher.
+type niwaRun struct {
+	stdout, stderr string
+	code           int
+	watcher        []string
+}
+
+func runNiwaCommand(t *testing.T, home, cwd, stdin string, args ...string) niwaRun {
+	t.Helper()
+	line, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	touched := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGuardHelperProcess$", "-test.count=1")
+	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), guardHelperArgsEnv+"="+string(line), guardHelperTouchedEnv+"="+touched,
+		guardHelperHomeEnv+"="+home, "TMPDIR="+t.TempDir())
+	cmd.Stdin = strings.NewReader(stdin)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var exit *exec.ExitError
+	if err := cmd.Run(); err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	run := niwaRun{stdout: stdout.String(), stderr: stderr.String(), code: cmd.ProcessState.ExitCode()}
+	entries, err := os.ReadDir(touched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		run.watcher = append(run.watcher, e.Name())
+	}
+	return run
+}
+
+// guardHost is a home and a workspace with one instance.
+type guardHost struct{ home, root, inst string }
+
+func newGuardHost(t *testing.T) guardHost {
+	t.Helper()
+	home, root := noticeWorkspace(t)
+	inst := filepath.Join(root, "inst")
+	writeTestFile(t, filepath.Join(inst, ".niwa", "instance.json"), "{}")
+	return guardHost{home: home, root: root, inst: inst}
+}
+
+func (h guardHost) payload(t *testing.T, tool string, input map[string]string) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "cwd": h.inst,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// guardCall is a guard's command line with a payload it refuses and one it
+// allows.
+type guardCall struct {
+	args            []string
+	refused, allows string
+}
+
+func guardCalls(t *testing.T, h guardHost) map[string]guardCall {
+	t.Helper()
+	stores := filepath.Join(h.home, "stores")
+	kotoHome := filepath.Join(h.home, ".koto")
+	return map[string]guardCall{
+		"guard-fs": {
+			args:    []string{"--root", h.inst, "--approve", "inside"},
+			refused: h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.root, "outside.txt")}),
+			allows:  h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
+		},
+		"guard-read": {
+			args:    []string{"--store", filepath.Join(stores, "one", "live"), "--stores-root", stores, "--koto-home", kotoHome},
+			refused: h.payload(t, "Read", map[string]string{"file_path": filepath.Join(kotoHome, "config.toml")}),
+			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
+		},
+		"guard-bash": {
+			refused: h.payload(t, "Bash", map[string]string{"command": "niwa retask one"}),
+			allows:  h.payload(t, "Bash", map[string]string{"command": "ls"}),
+		},
+		"guard-tools": {
+			refused: h.payload(t, "WebFetch", map[string]string{"url": "https://example.com"}),
+			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
+		},
+		"guard-skill": {
+			args:    []string{"--root", h.inst, "--plugin", "docs"},
+			refused: h.payload(t, "Skill", map[string]string{"skill": "other:brief"}),
+			allows:  h.payload(t, "Skill", map[string]string{"skill": "docs:brief"}),
+		},
+	}
+}
+
+// TestWatchGuardsAreRegisteredAsGuards: every `niwa watch guard-*` command is
+// in watchGuardCmds, which the root's hook reads, and the cases below cover
+// each of them.
+func TestWatchGuardsAreRegisteredAsGuards(t *testing.T) {
+	var named, registered []string
+	for _, c := range watchCmd.Commands() {
+		if strings.HasPrefix(c.Name(), "guard-") {
+			named = append(named, c.Name())
+			if !isWatchGuardCommand(c) {
+				t.Errorf("niwa watch %s isn't in watchGuardCmds; register it with addWatchGuards", c.Name())
+			}
+		} else if isWatchGuardCommand(c) {
+			t.Errorf("niwa watch %s counts as a guard", c.Name())
+		}
+	}
+	for _, c := range watchGuardCmds {
+		registered = append(registered, c.Name())
+	}
+	calls := guardCalls(t, newGuardHost(t))
+	for _, name := range named {
+		if _, ok := calls[name]; !ok {
+			t.Errorf("guardCalls has no case for niwa watch %s", name)
+		}
+	}
+	slices.Sort(named)
+	slices.Sort(registered)
+	if len(named) == 0 || !slices.Equal(named, registered) || len(calls) != len(named) {
+		t.Errorf("guards by name %v, registered %v, %d cases", named, registered, len(calls))
+	}
+}
+
+// unreadable takes every permission from path until the test ends.
+func unreadable(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, info.Mode().Perm()) })
+}
+
+// TestWatchGuardsPrintOnlyTheirAnswer runs every guard, on a call it refuses
+// and one it allows, on hosts where another niwa command has something to say
+// or to do first. Each answer is the one the guard gives on a host with
+// nothing to report. No guard reads a configuration file, so one that can't be
+// read or parsed changes nothing either.
+func TestWatchGuardsPrintOnlyTheirAnswer(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with no permissions")
+	}
+	watched := func(t *testing.T, h guardHost) {
+		if err := os.Rename(filepath.Join(watchedHome(t), ".niwa"), filepath.Join(h.home, ".niwa")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspaceFile := func(h guardHost) string { return filepath.Join(h.root, ".niwa", "workspace.toml") }
+	hosts := []struct {
+		name string
+		set  func(t *testing.T, h guardHost)
+		// says is how the line another command prints there starts, and does
+		// what that command does to the watcher.
+		says string
+		does []string
+	}{
+		{"nothing to report", func(*testing.T, guardHost) {}, "", nil},
+		{"a failing watch schedule", func(t *testing.T, h guardHost) {
+			installNoticeSchedule(t, h.home, h.root)
+			recordNoticePasses(t, h.home, h.root, "boom", failures(3)...)
+		}, "niwa: watch has failed 3 passes in a row", nil},
+		{"a watched folder that can't be read", func(t *testing.T, h guardHost) {
+			watched(t, h)
+			unreadable(t, hostdir.ObserverWatchedDir(h.home))
+		}, observerRestartFailedLine, nil},
+		{"no watcher running", watched, observerRestartedLine, []string{"started"}},
+		{"an older watcher running", func(t *testing.T, h guardHost) {
+			watched(t, h)
+			release, err := filelock.TryFileLock(hostdir.ObserverLockPath(h.home), "niwa observe run 4242")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
+		}, "niwa: replaced the session watcher", []string{"started", "stopped"}},
+		{"a workspace file that can't be read", func(t *testing.T, h guardHost) {
+			unreadable(t, workspaceFile(h))
+		}, "", nil},
+		{"a workspace file that doesn't parse", func(t *testing.T, h guardHost) {
+			writeTestFile(t, workspaceFile(h), "this is [not toml")
+		}, "", nil},
+	}
+	for _, host := range hosts {
+		t.Run(host.name, func(t *testing.T) {
+			h := newGuardHost(t)
+			host.set(t, h)
+			spawned := func() bool {
+				_, err := os.Lstat(hostdir.ObserverSpawnedPath(h.home))
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+				return err == nil
+			}
+			for name, call := range guardCalls(t, h) {
+				args := append([]string{"watch", name}, call.args...)
+				refused := runNiwaCommand(t, h.home, h.inst, call.refused, args...)
+				if refused.code != 2 || refused.stdout != "" || !strings.HasPrefix(refused.stderr, "niwa watch") || strings.Count(refused.stderr, "\n") != 1 {
+					t.Errorf("%s refusing: exit %d, stdout %q, stderr %q; want exit 2 and only its reason", name, refused.code, refused.stdout, refused.stderr)
+				}
+				allowed := runNiwaCommand(t, h.home, h.inst, call.allows, args...)
+				if allowed.code != 0 || allowed.stderr != "" {
+					t.Errorf("%s allowing: exit %d, stderr %q; want exit 0 and nothing", name, allowed.code, allowed.stderr)
+				}
+				undecided := runNiwaCommand(t, h.home, h.inst, "not a payload", args...)
+				if undecided.code == 0 || undecided.stdout != "" || !strings.HasPrefix(undecided.stderr, "niwa watch") || strings.Count(undecided.stderr, "\n") != 1 {
+					t.Errorf("%s with a payload it can't read: exit %d, stdout %q, stderr %q; want a refusal and only its reason", name, undecided.code, undecided.stdout, undecided.stderr)
+				}
+				for _, r := range []niwaRun{refused, allowed, undecided} {
+					if len(r.watcher) != 0 || spawned() {
+						t.Errorf("%s touched the session watcher: %v", name, r.watcher)
+					}
+				}
+			}
+			// Last, since it may start a watcher: the host does make another
+			// command speak or act.
+			other := runNiwaCommand(t, h.home, h.inst, "", "observe", "log")
+			if host.says == "" {
+				if other.stderr != "" {
+					t.Errorf("niwa observe log printed %q, want nothing", other.stderr)
+				}
+			} else if !strings.HasPrefix(other.stderr, host.says) {
+				t.Errorf("niwa observe log printed %q, want a line starting %q", other.stderr, host.says)
+			}
+			if !slices.Equal(other.watcher, host.does) {
+				t.Errorf("niwa observe log did %v to the watcher, want %v", other.watcher, host.does)
+			}
+		})
+	}
+}

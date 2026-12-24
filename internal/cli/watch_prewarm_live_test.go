@@ -89,7 +89,7 @@ func (h *liveGateHarness) prewarmFastForward(t *testing.T, ctx context.Context) 
 		t.Fatalf("fetching the fast-forward commit: %v", err)
 	}
 	var stderr bytes.Buffer
-	_, post, err := runReviewWakeGate(&stderr, r.inst, r.rec, true, h.savedOptions(t, r), pre)
+	post, err := runReviewWakeGate(&stderr, r.inst, r.rec, true, h.savedOptions(t, r), pre)
 	if s := strings.TrimSpace(stderr.String()); s != "" {
 		t.Logf("live gate: the pre-wake gate wrote: %s", s)
 	}
