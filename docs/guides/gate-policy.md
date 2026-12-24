@@ -2070,11 +2070,11 @@ function with a loop, an `if` or a subshell in it is judged as above.
 
 This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied, as
 `rm -rf *.json` outside the function is, and so is `for d in a b; do cd
-"$d"; rm -f *.json; cd ..; done`. Write a path that names its folder, in
-place of the `cd` and the bare pattern: `rm -f src/**/*.json`, or `for d in a
-b; do rm -f "src/$d"/*.json; done`. A pattern that takes reading more than
-10,000 directory entries is refused as well, so name a smaller folder in it.
-A line with more than 256 moves, 64 directories to judge from or 2,048
+"$d"; rm -f *.json; cd ..; done`. Write the full path of the folder in
+front of the pattern, in place of the `cd`: `rm -f /path/repo/src/**/*.json`,
+or `for d in a b; do rm -f "/path/repo/$d"/*.json; done`. A pattern that
+takes reading more than 10,000 directory entries is refused as well, so name a
+smaller folder in it. A line with more than 256 moves, 64 directories to judge from or 2,048
 judgments can have each relative write of this kind refused; a full path on
 it is checked as usual.
 

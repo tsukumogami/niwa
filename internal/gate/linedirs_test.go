@@ -738,28 +738,33 @@ func TestLineDirectoryAsPlainLine(t *testing.T) {
 func TestLineDirectoryWayOffered(t *testing.T) {
 	env, inst := lineDirectoryFixture(t)
 	writeFile(t, filepath.Join(inst, "a", "b", "x"), "")
-	if !strings.Contains(reasonLineDir, "src/**/*.o") {
+	writeFile(t, filepath.Join(inst, "repo", "src", "x", "a.json"), "")
+	writeFile(t, filepath.Join(inst, "repo", "src", ".cache", "a"), "")
+	if !strings.Contains(reasonLineDir, "/path/repo/src/**/*.o") {
 		t.Fatalf("the reason offers another way than this test tries: %s", reasonLineDir)
 	}
+	// /path stands for the instance.
 	for _, c := range []struct{ refused, offered string }{
-		{`f() { rm -f *.json; }; f`, `f() { rm -f src/**/*.json; }; f`},
-		{`f() { rm -rf *; }; f`, `f() { rm -rf src/*; }; f`},
-		{`f() { cd repo && rm -rf *; }; f`, `f() { rm -rf repo/src/*; }; f`},
-		{`cd "$X" && rm -f *.json`, `rm -f src/**/*.json`},
-		{`f() { for d in a docs; do rm -f "$d"/x *.json; done; }; f`, `f() { for d in a docs; do rm -f "$d"/x src/*.json; done; }; f`},
-		{`f() { for d in a docs; do cd "$d"; rm -f *.json; cd ..; done; }; f`, `f() { for d in a docs; do rm -f src/"$d"/*.json; done; }; f`},
-		{`for d in a docs; do cd "$d"; rm -f *.json; cd ..; done`, `for d in a docs; do rm -f "src/$d"/*.json; done`},
-		{`f() { if [ -d repo ]; then rm -f *.json; fi; }; f`, `f() { if [ -d repo ]; then rm -f repo/**/*.json; fi; }; f`},
-		{`f() { if [ -d repo ]; then cd repo; rm -f *.json; fi; }; f`, `f() { if [ -d repo ]; then rm -f repo/**/*.json; fi; }; f`},
-		{`f() { cd "$1" && rm -f *.json; }; f repo`, `f() { rm -f repo/**/*.json; }; f repo`},
-		{`a() { cd repo; }; b() { a; rm -f *.json; }; b`, `a() { cd repo; }; b() { a; rm -f src/**/*.json; }; b`},
-		{`f() { cd a && cd b && rm -f *.json; }; f`, `f() { rm -f a/b/*.json; }; f`},
+		{`f() { rm -f *.json; }; f`, `f() { rm -f /path/repo/src/**/*.json; }; f`},
+		{`f() { rm -rf *; }; f`, `f() { rm -rf /path/repo/src/*; }; f`},
+		{`f() { cd repo && rm -rf *; }; f`, `f() { rm -rf /path/repo/src/*; }; f`},
+		{`cd "$X" && rm -f *.json`, `rm -f /path/repo/src/**/*.json`},
+		{`f() { for d in a docs; do rm -f *.json; done; }; f`, `f() { for d in a docs; do rm -f /path/repo/src/*.json; done; }; f`},
+		{`f() { for d in a docs; do cd "$d"; rm -f *.json; cd ..; done; }; f`, `f() { for d in a docs; do rm -f "/path/repo/$d"/*.json; done; }; f`},
+		{`for d in a docs; do cd "$d"; rm -f *.json; cd ..; done`, `for d in a docs; do rm -f "/path/repo/$d"/*.json; done`},
+		{`f() { for i in 1 2; do rm -rf .??*; done; }; f`, `f() { for i in 1 2; do rm -rf /path/repo/src/.??*; done; }; f`},
+		{`f() { if [ -d repo ]; then rm -f *.json; fi; }; f`, `f() { if [ -d repo ]; then rm -f /path/repo/src/**/*.json; fi; }; f`},
+		{`f() { if [ -d repo ]; then cd repo; rm -f *.json; fi; }; f`, `f() { if [ -d repo ]; then rm -f /path/repo/*.json; fi; }; f`},
+		{`f() { cd "$1" && rm -f *.json; }; f repo`, `f() { rm -f /path/repo/**/*.json; }; f repo`},
+		{`a() { cd repo; }; b() { a; rm -f *.json; }; b`, `a() { cd repo; }; b() { a; rm -f /path/repo/src/**/*.json; }; b`},
+		{`f() { cd a && cd b && rm -f *.json; }; f`, `f() { rm -f /path/a/b/*.json; }; f`},
 	} {
 		for _, shell := range sedWriteShells {
 			b := bound(authority.Autonomous, authority.PermissionModeNone)
 			if _, v := decideLineDirs(t, c.refused, shell, inst, env, b); v.Verdict != VerdictDeny || v.Reason != reasonLineDir {
 				t.Errorf("%s: %q gives %q (%s), want a refusal with the way out", shell, c.refused, v.Verdict, v.Reason)
 			}
+			c.offered = strings.ReplaceAll(c.offered, "/path", inst)
 			if _, v := decideLineDirs(t, c.offered, shell, inst, env, b); v.Verdict != VerdictNone {
 				t.Errorf("%s: the way offered for %q doesn't work: %q gives %q (%s)", shell, c.refused, c.offered, v.Verdict, v.Reason)
 			}
