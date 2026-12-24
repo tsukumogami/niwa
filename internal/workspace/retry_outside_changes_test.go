@@ -189,8 +189,8 @@ url = "https://docs.example.com"
 // Every step that writes at the instance level runs, changing or adding its
 // files, and then the run fails at its end. All of it is undone, and with
 // nothing changed from outside, the error names no path. A step that stops
-// logging what it writes fails this test. Nothing here was delivered by an
-// earlier run, so the steps that remove such files remove none.
+// logging what it writes fails this test or one of the three after it, which
+// cover what the instance here already has or another step has done first.
 func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
 	instanceRoot := keptRetryInstance(t, h, "beta")
@@ -230,6 +230,106 @@ func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 	if strings.Contains(err.Error(), "left as they are") {
 		t.Errorf("nothing changed from outside, but the error names kept paths: %v", err)
 	}
+}
+
+// failRetryLate retries beta, fails the run at its end and checks that nothing
+// niwa did is left and that the error names no path. do runs just before the
+// failure.
+func failRetryLate(t *testing.T, h *setupVerdictHarness, instanceRoot string, do func()) {
+	t.Helper()
+	repoDirs := []string{filepath.Join("all", "alpha"), filepath.Join("all", "beta")}
+	before := retryTreeOutside(t, instanceRoot, repoDirs...)
+	h.applier.afterPipeline = func() error {
+		do()
+		return errRetryStep
+	}
+	_, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{})
+	if !errors.Is(err, errRetryStep) {
+		t.Fatalf("RetryRepo = %v, want the late failure\n%s", err, h.out.String())
+	}
+	retryTreesDiffer(t, before, retryTreeOutside(t, instanceRoot, repoDirs...))
+	if err.Error() != errRetryStep.Error() {
+		t.Errorf("RetryRepo = %q, want the failure alone", err)
+	}
+}
+
+// A group folder the retry made goes with the rest.
+func TestRetryRepo_RemovesTheGroupFolderItMade(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"beta"}, nil)
+	instanceRoot := keptRetryInstance(t, h, "beta")
+	growRetryConfig(t, h, instanceRoot)
+	group := filepath.Join(instanceRoot, "all")
+	if err := os.RemoveAll(group); err != nil {
+		t.Fatal(err)
+	}
+	var cloned []string
+	cloneRetriedInto(h, &cloned)
+	failRetryLate(t, h, instanceRoot, func() {
+		if _, err := os.Stat(group); err != nil {
+			t.Errorf("the retry made no group folder: %v", err)
+		}
+	})
+}
+
+// Without a developer home, the launch plugin list's step is the one that
+// places niwa's plugin tree.
+func TestRetryRepo_UndoesThePluginTreeTheLaunchListPlaced(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	instanceRoot := keptRetryInstance(t, h, "beta")
+	growRetryConfig(t, h, instanceRoot)
+	h.applier.DeveloperHome = ""
+	var cloned []string
+	cloneRetriedInto(h, &cloned)
+	failRetryLate(t, h, instanceRoot, func() {
+		if _, err := os.Stat(NiwaPluginTreeRoot(instanceRoot)); err != nil {
+			t.Errorf("the retry placed no plugin tree: %v", err)
+		}
+	})
+}
+
+// What an earlier run delivered and the configuration no longer asks for is
+// removed by niwa's steps, and a failed retry puts it back.
+func TestRetryRepo_PutsBackWhatNiwaRemoved(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	instanceRoot := keptRetryInstance(t, h, "beta")
+	growRetryConfig(t, h, instanceRoot)
+	var cloned []string
+	cloneRetriedInto(h, &cloned)
+	if _, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{}); err != nil {
+		t.Fatalf("the first retry: %v\n%s", err, h.out.String())
+	}
+
+	// Beta is missing again, and the plugins are gone from the configuration.
+	state, err := LoadState(instanceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta := state.Repos["beta"]
+	beta.Cloned = false
+	state.Repos["beta"] = beta
+	if err := SaveState(instanceRoot, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(instanceRoot, "all", "beta")); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.Claude.Plugins = nil
+	h.cfg.Claude.Marketplaces = nil
+	h.cfg.Claude.LeaveUserConfig = nil
+
+	skills := filepath.Join(instanceRoot, ".codex", "skills")
+	delivered, err := os.ReadDir(skills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failRetryLate(t, h, instanceRoot, func() {
+		if _, err := os.Lstat(LaunchPluginsPath(instanceRoot)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the retry left the launch plugin list: %v", err)
+		}
+		if left, err := os.ReadDir(skills); err != nil || len(left) >= len(delivered) {
+			t.Errorf("the retry removed no delivered skill: %v, %v", left, err)
+		}
+	})
 }
 
 // Between two of niwa's own writes to one file, and after the last one,

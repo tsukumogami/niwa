@@ -45,7 +45,8 @@ import (
 // deleted during the run stays as it is, one niwa wrote first included, and
 // so does a file a setup script wrote there, which niwa can't tell from
 // anyone else's. The returned error is the pipeline's own followed by the
-// name of each path kept that way. The retried repository's directory goes
+// names of the paths kept that way, the first keptPathsNamed of them and a
+// count of the rest. The retried repository's directory goes
 // only when the run made it, a group directory the run made goes once it is
 // empty, and the state file is left as it was, so it still records the
 // repository not cloned.
