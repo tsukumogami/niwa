@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/source"
 )
 
@@ -71,7 +72,7 @@ type sourceInspectFetcher interface {
 // newInspectFetcher is the production constructor; tests can
 // reassign this variable to inject a fake.
 var newInspectFetcher = func() sourceInspectFetcher {
-	return github.NewAPIClient(resolveGitHubToken())
+	return github.NewAPIClient(provision.GitHubToken())
 }
 
 // inspectExit allows tests to capture the exit code instead of

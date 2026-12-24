@@ -509,7 +509,8 @@ func violationsName(vs []dispatchViolation, value string) bool {
 // rather than a gap. Membership is a recorded human decision, which is the
 // whole reason the map holds a reason string rather than just a name.
 var excusedAgentNamingFiles = map[string]string{
-	"dispatch_plugins.go": "drives one agent's own plugin subcommand and, for the same reason, hosts the accessor the other agent-specific paths read that agent's launch description through; MarketplaceRegistration (row 6) is declared AgentCannotReceive for the other agent",
+	"dispatch_plugins.go":     "hosts the accessor the agent-specific paths read one agent's launch description through",
+	"../provision/prewarm.go": "drives one agent's own plugin subcommand; MarketplaceRegistration (row 6) is declared AgentCannotReceive for the other agent",
 	// This justification named row 17 for the whole file and left its largest
 	// consumer out, which is the same conflation row 17's own reason carried:
 	// the hook guard is row 17's, but the reaper reads this file about a

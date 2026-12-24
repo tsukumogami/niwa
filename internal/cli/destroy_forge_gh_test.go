@@ -155,7 +155,7 @@ func TestDestroyForge_GitHubTokenStillWins(t *testing.T) {
 }
 
 // Both destroy scans build their forge with the token from the scan's own
-// removal environment, never from resolveGitHubToken, which runs gh from
+// removal environment, never from provision.GitHubToken, which runs gh from
 // the raw PATH.
 func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
 	// The instance destroy builds its forge in removalpass's destroy.go; the whole-workspace

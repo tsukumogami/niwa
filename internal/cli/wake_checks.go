@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -60,7 +61,7 @@ const (
 // workspace scope, the stamp write and the pass lock.
 var (
 	wakeNow             = time.Now
-	wakeToken           = resolveGitHubToken
+	wakeToken           = provision.GitHubToken
 	wakeWriteForgeStamp = wake.WriteForgeStamp
 	wakeTryPassLock     = filelock.TryFileLock
 	wakeScopeFor        = func(g *removalpass.AnswerGate, root string) (*watch.WorkspaceScope, error) {

@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -303,7 +304,7 @@ func writeMinimalInstanceState(dir string) error {
 // directory".
 func lockedFakeProvision(root, name string) (provisionResult, error) {
 	dir := filepath.Join(root, name)
-	release, err := takeInstanceLockWait(dir, "create")
+	release, err := provision.TakeLock(dir, "create")
 	if err != nil {
 		return provisionResult{}, err
 	}
@@ -858,7 +859,7 @@ func TestSanitizeInstanceSlug(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sanitizeInstanceSlug(tc.in)
+			got := provision.Slug(tc.in)
 			if got != tc.want {
 				t.Fatalf("sanitizeInstanceSlug(%q) = %q, want %q", tc.in, got, tc.want)
 			}
@@ -868,7 +869,7 @@ func TestSanitizeInstanceSlug(t *testing.T) {
 }
 
 // TestSanitizeInstanceSlug_CapsLength verifies a very long input is capped to
-// maxDispatchSlugRunes with no trailing underscore exposed by the cut.
+// provision.MaxSlugRunes with no trailing underscore exposed by the cut.
 func TestSanitizeInstanceSlug_CapsLength(t *testing.T) {
 	// A run of words longer than the cap, with a hyphen-producing boundary
 	// positioned so a naive cut would leave a trailing hyphen.
@@ -876,9 +877,9 @@ func TestSanitizeInstanceSlug_CapsLength(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		long += "ab "
 	}
-	got := sanitizeInstanceSlug(long)
-	if len([]rune(got)) > maxDispatchSlugRunes {
-		t.Fatalf("slug length = %d runes, want <= %d (%q)", len([]rune(got)), maxDispatchSlugRunes, got)
+	got := provision.Slug(long)
+	if len([]rune(got)) > provision.MaxSlugRunes {
+		t.Fatalf("slug length = %d runes, want <= %d (%q)", len([]rune(got)), provision.MaxSlugRunes, got)
 	}
 	assertSlugShape(t, got)
 }

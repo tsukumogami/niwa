@@ -14,7 +14,7 @@ import (
 
 // library is the packages the library is made of: the exported one and the
 // engines behind it. Each is a directory of this module.
-var library = []string{".", "internal/enginebase", "internal/launchplan", "internal/launchreg", "internal/sessionlist"}
+var library = []string{".", "internal/enginebase", "internal/launchplan", "internal/launchreg", "internal/provision", "internal/sessionlist"}
 
 // neverSkip is the packages whose tests report a check that can't run
 // through checkrun and never skip.
@@ -115,6 +115,19 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"LineageEntry":         "internal/launchreg",
 		"WriteLaunchRecord":    "internal/launchreg",
 		"WriteSessionMapping":  "internal/launchreg",
+		// The instance it runs in.
+		"Instance":                   "internal/provision",
+		"Slug":                       "internal/provision",
+		"NewToken":                   "internal/provision",
+		"InstancePrefix":             "internal/provision",
+		"SessionName":                "internal/provision",
+		"TakeLock":                   "internal/provision",
+		"ConfigureDeveloperHome":     "internal/provision",
+		"ConfigurePluginInstall":     "internal/provision",
+		"GitHubToken":                "internal/provision",
+		"PrewarmDeclaredPlugins":     "internal/provision",
+		"ProvisionedNamesFromConfig": "internal/removalpass",
+		"Read":                       "internal/admission",
 	}
 	// The names they had in the command package, where a second definition
 	// would come back.
@@ -122,7 +135,10 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"shapeLaunchEnv", "lineageEntries", "renderLaunchSettings", "resolveDispatchModel", "derivePermissionMode",
 		"filterMCPServerNames", "mergeDeclaredPlugins", "resumedHookHooks",
 		"newDispatchID", "writeDispatchMarker", "removeDispatchMarker", "dispatchPendingMarker",
-		"writeAuthorityRecordFunc", "createLineageEntryFunc", "writeLaunchRecordFunc"}
+		"writeAuthorityRecordFunc", "createLineageEntryFunc", "writeLaunchRecordFunc",
+		"provisionInstance", "newProvisionApplier", "sanitizeInstanceSlug", "newDispatchToken", "dispatchInstancePrefix",
+		"dispatchSessionName", "takeInstanceLockWait", "configureDeveloperHome", "configurePluginAutoInstall",
+		"resolveGitHubToken", "prewarmDeclaredPlugins", "provisionedNamesFromConfig"}
 	for name, owner := range owners {
 		if got := count(t, owner, name); got != 1 {
 			t.Errorf("%s defines %s %d times, want once", owner, name, got)
@@ -140,6 +156,7 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 var forbiddenImports = map[string]map[string]string{
 	"internal/launchreg":  {"internal/removalpass": "it reads what launchreg writes"},
 	"internal/launchplan": {"internal/cli": "it is the command package"},
+	"internal/provision":  {"internal/cli": "it is the command package"},
 	"internal/removal":    {"internal/launchreg": "launchreg names removal's files"},
 }
 

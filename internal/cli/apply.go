@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -186,10 +187,10 @@ func runApply(cmd *cobra.Command, args []string) error {
 		return changeErr
 	}
 
-	token := resolveGitHubToken()
+	token := provision.GitHubToken()
 	gh := github.NewAPIClient(token)
 	applier := newInteractiveApplier(gh)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	applier.NoPull = applyNoPull
 	applier.AllowDirty = applyAllowDirty
 	// --parallel wins when > 0; otherwise the [global] clone_workers config
@@ -201,7 +202,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// rather than one per instance. The collector deduplicates, so a key
 	// missing in every instance is named once.
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
-	configurePluginAutoInstall(applier, applyNoInstallPlugins)
+	provision.ConfigurePluginInstall(applier, applyNoInstallPlugins)
 	if applyAllowDirty {
 		// PRD R32: --allow-dirty is meaningless under the snapshot
 		// model and slated for removal in v1.1. Print the deprecation
@@ -400,7 +401,7 @@ var errInstanceGone = errors.New("the instance no longer exists")
 // side can wait on the other for good.
 func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *config.WorkspaceConfig, configDir, instanceRoot string, cascading bool) (skipped bool, err error) {
 	errOut := cmd.ErrOrStderr()
-	release, lockErr := takeInstanceLockWait(instanceRoot, "apply")
+	release, lockErr := provision.TakeLock(instanceRoot, "apply")
 	if lockErr != nil {
 		if cascading {
 			if st, err := workspace.LoadState(instanceRoot); err == nil && st.EffectiveLifecycle() == workspace.LifecycleRemoving {
@@ -408,7 +409,7 @@ func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *c
 				return true, nil
 			}
 		}
-		return false, busyInstanceError(instanceRoot, lockErr)
+		return false, provision.BusyError(instanceRoot, lockErr)
 	}
 	defer release()
 

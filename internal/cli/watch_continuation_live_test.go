@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -271,11 +272,11 @@ func (h *liveGateHarness) newInstance(t *testing.T, name string) string {
 // address the run's private supervisor.
 func (h *liveGateHarness) launch(t *testing.T, ctx context.Context, inst, prompt string, sandbox bool) (slug, sid, short, reapKey string) {
 	t.Helper()
-	reapKey, err := launchreg.NewDispatchID(dispatchRandReader)
+	reapKey, err := launchreg.NewDispatchID(provision.RandReader)
 	if err != nil {
 		t.Fatalf("minting a reap key: %v", err)
 	}
-	slug = sanitizeInstanceSlug("watch-live-" + filepath.Base(inst))
+	slug = provision.Slug("watch-live-" + filepath.Base(inst))
 	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, "", sandbox, watchLaunchEnv(h.root, reapKey))); err != nil {
 		t.Fatalf("launching the review session: %v", err)
 	}

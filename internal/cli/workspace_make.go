@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -315,14 +316,14 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 
 	// clone and content: CreateWith reports clone's start and finish and
 	// content's start; content finishes here, once the instance is saved.
-	gh := github.NewAPIClient(resolveGitHubToken())
+	gh := github.NewAPIClient(provision.GitHubToken())
 	applier := workspace.NewApplier(gh)
 	applier.Reporter = workspace.NewReporterWithTTY(os.Stderr, false)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
-	configurePluginAutoInstall(applier, false)
+	provision.ConfigurePluginInstall(applier, false)
 	applier.PrewarmDeclaredPlugins = func(instanceRoot string, r *workspace.Reporter, skipInstall bool) {
-		prewarmDeclaredPluginsWith(ctx, instanceRoot, r, skipInstall)
+		provision.PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skipInstall)
 	}
 	applier.CloneWorkers = globalCfg.CloneWorkers()
 	if gDir, gErr := config.GlobalConfigDir(); gErr == nil {
@@ -349,9 +350,9 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 	// KeepGoing: a repository that fails to clone is recorded as not cloned
 	// and the run goes on; any other failure still stops it.
 	// The create holds the lock of the path it builds in until it is ready.
-	releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(root, name), "workspace make")
+	releaseInstance, lockErr := provision.TakeLock(filepath.Join(root, name), "workspace make")
 	if lockErr != nil {
-		return "", nil, busyInstanceError(filepath.Join(root, name), lockErr)
+		return "", nil, provision.BusyError(filepath.Join(root, name), lockErr)
 	}
 	defer releaseInstance()
 	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})

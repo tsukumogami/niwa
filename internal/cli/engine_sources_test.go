@@ -8,7 +8,7 @@ import (
 
 // engineDirs are the packages that hold the engines behind this package's
 // commands. A rule about this package's sources is held over theirs too.
-var engineDirs = []string{"../enginebase", "../instancelock", "../launchplan", "../launchreg", "../removalpass", "../sessionlist"}
+var engineDirs = []string{"../enginebase", "../instancelock", "../launchplan", "../launchreg", "../provision", "../removalpass", "../sessionlist"}
 
 // commandSources is the Go files but the tests of this package and of
 // engineDirs. A file of an engine is named with its directory.

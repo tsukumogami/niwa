@@ -34,6 +34,8 @@ var printScrubFiles = []string{
 	"launch_records.go",
 	"reap_worktrees.go",
 	"instance_from_hook.go",
+	filepath.Join("..", "provision", "lock.go"),
+	filepath.Join("..", "provision", "provision.go"),
 	filepath.Join("..", "removalpass", "pass.go"),
 	filepath.Join("..", "removalpass", "pass_act.go"),
 	filepath.Join("..", "removalpass", "reap.go"),

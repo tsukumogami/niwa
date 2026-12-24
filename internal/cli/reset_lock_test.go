@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 // resetLockFixture is a reset-able instance: a clean clone, a config the
@@ -41,7 +42,7 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 		// An apply started now waits for the lock the whole wait, then is
 		// refused: it does not get in between.
 		start := time.Now()
-		if release, err := takeInstanceLockWait(dir, "apply"); err == nil {
+		if release, err := provision.TakeLock(dir, "apply"); err == nil {
 			release()
 			t.Errorf("an apply got the lock between the reset's destroy and its create")
 		} else if took := time.Since(start); took < 90*time.Millisecond {
@@ -115,7 +116,7 @@ func TestReset_RunsThroughItsCreateUnderOneHold(t *testing.T) {
 	}
 	name := "fb-cli+reset"
 	inst := filepath.Join(root, name)
-	if _, err := provisionInstance(context.Background(), root, root, 0, true, func(string) (string, error) { return name, nil }); err != nil {
+	if _, err := provisionHere(context.Background(), root, root, 0, true, func(string) (string, error) { return name, nil }); err != nil {
 		t.Fatal(err)
 	}
 	chdirTo(t, root)

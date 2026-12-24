@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -66,7 +67,7 @@ func runConfigSetGlobal(cmd *cobra.Command, args []string) error {
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Cloning global config from: %s\n", cloneURL)
 
-	fetcher := github.NewAPIClient(resolveGitHubToken())
+	fetcher := github.NewAPIClient(provision.GitHubToken())
 	// The personal global config overlay has its own file convention
 	// (niwa.toml at repo root, read by apply via GlobalConfigOverrideFile).
 	// It is NOT the workspace-derived overlay covered by

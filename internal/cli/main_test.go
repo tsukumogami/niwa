@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
@@ -304,7 +305,7 @@ func runWithAgentStubs(m *testing.M) int {
 	// A test that holds an instance's lock and expects the refusal shouldn't
 	// wait the production 20 seconds for it; one that tests the wait sets its
 	// own bound.
-	instanceLockWait = 300 * time.Millisecond
+	provision.LockWait = 300 * time.Millisecond
 
 	code := livegate.Main(m)
 

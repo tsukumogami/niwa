@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -28,17 +29,17 @@ func writeInstanceSettings(t *testing.T, body string) string {
 	return instance
 }
 
-// recordPluginCalls swaps runClaudePluginCmd for a recorder and restores it on
+// recordPluginCalls swaps provision.RunClaudePluginCmd for a recorder and restores it on
 // cleanup. err is returned from every invocation (nil for success).
 func recordPluginCalls(t *testing.T, err error) *[][]string {
 	t.Helper()
 	var calls [][]string
-	prev := runClaudePluginCmd
-	runClaudePluginCmd = func(_ context.Context, dir string, args ...string) error {
+	prev := provision.RunClaudePluginCmd
+	provision.RunClaudePluginCmd = func(_ context.Context, dir string, args ...string) error {
 		calls = append(calls, append([]string{dir}, args...))
 		return err
 	}
-	t.Cleanup(func() { runClaudePluginCmd = prev })
+	t.Cleanup(func() { provision.RunClaudePluginCmd = prev })
 	stubRegisteredMarketplaces(t, nil, nil)
 	return &calls
 }
@@ -47,9 +48,9 @@ func recordPluginCalls(t *testing.T, err error) *[][]string {
 // restores it on cleanup, so no test reads the developer's HOME.
 func stubRegisteredMarketplaces(t *testing.T, names map[string]bool, err error) {
 	t.Helper()
-	prev := registeredMarketplaces
-	registeredMarketplaces = func() (map[string]bool, error) { return names, err }
-	t.Cleanup(func() { registeredMarketplaces = prev })
+	prev := provision.RegisteredMarketplaces
+	provision.RegisteredMarketplaces = func() (map[string]bool, error) { return names, err }
+	t.Cleanup(func() { provision.RegisteredMarketplaces = prev })
 }
 
 // The settings fixtures below mirror the shape niwa emits in
@@ -68,7 +69,7 @@ func TestPrewarm_GithubMarketplacesAndPlugins(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	want := [][]string{
 		{instance, "marketplace", "add", "tsukumogami/shirabe#v0.13.0", "--scope", "local"},
@@ -96,7 +97,7 @@ func TestPrewarm_MarketplaceAddCarriesResolvedRef(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	want := [][]string{
 		{instance, "marketplace", "add", "tsukumogami/koto#v0.13.0", "--scope", "local"},
@@ -127,7 +128,7 @@ func TestPrewarm_NeverTouchesUserScope(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	if len(*calls) == 0 {
 		t.Fatal("pre-warm issued no commands; the scope assertions below would pass vacuously")
@@ -174,17 +175,17 @@ func TestPrewarm_UpdatesOnlyPinnedMarketplacesAfterASuccessfulAdd(t *testing.T) 
 	  }
 	}`)
 	var calls [][]string
-	prev := runClaudePluginCmd
-	runClaudePluginCmd = func(_ context.Context, _ string, args ...string) error {
+	prev := provision.RunClaudePluginCmd
+	provision.RunClaudePluginCmd = func(_ context.Context, _ string, args ...string) error {
 		calls = append(calls, args)
 		if len(args) > 2 && args[0] == "marketplace" && args[2] == "acme/held#v2.0.0" {
 			return errors.New("exit status 1: Cannot add marketplace \"held\": its network source differs from the one declared for it in settings")
 		}
 		return nil
 	}
-	t.Cleanup(func() { runClaudePluginCmd = prev })
+	t.Cleanup(func() { provision.RunClaudePluginCmd = prev })
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	var updates []string
 	for _, c := range calls {
@@ -246,19 +247,19 @@ func TestPrewarm_RefusedPinIsReportedByName(t *testing.T) {
 			    "koto": {"source": {"source": "github", "repo": "tsukumogami/koto", "ref": "v0.13.0"}}
 			  }
 			}`)
-			prev := runClaudePluginCmd
-			runClaudePluginCmd = func(_ context.Context, _ string, args ...string) error {
+			prev := provision.RunClaudePluginCmd
+			provision.RunClaudePluginCmd = func(_ context.Context, _ string, args ...string) error {
 				if args[0] == "marketplace" {
 					return errors.New(tc.addErr)
 				}
 				return nil
 			}
-			t.Cleanup(func() { runClaudePluginCmd = prev })
+			t.Cleanup(func() { provision.RunClaudePluginCmd = prev })
 			var buf bytes.Buffer
 
 			reporter := workspace.NewReporter(&buf)
 
-			prewarmDeclaredPlugins(instance, reporter, false)
+			provision.PrewarmDeclaredPlugins(instance, reporter, false)
 
 			if buf.Len() != 0 {
 				t.Errorf("unapplied pin reported inline instead of in the summary block:\n%s", buf.String())
@@ -293,7 +294,7 @@ func TestPrewarm_InstallsAtLocalScopeNotProject(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	for _, c := range *calls {
 		if len(c) >= 2 && c[1] == "install" {
@@ -314,7 +315,7 @@ func TestPrewarm_SkipsDisabledPlugins(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	want := [][]string{{instance, "install", "on@mkt", "--scope", "local"}}
 	if !reflect.DeepEqual(*calls, want) {
@@ -337,7 +338,7 @@ func TestPrewarm_RegistersUnregisteredDirectoryMarketplace(t *testing.T) {
 	calls := recordPluginCalls(t, nil)
 	stubRegisteredMarketplaces(t, map[string]bool{"shirabe": true}, nil)
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	want := [][]string{
 		{instance, "marketplace", "add", "/local/tools", "--scope", "local"},
@@ -361,7 +362,7 @@ func TestPrewarm_SkipsRegisteredDirectoryMarketplace(t *testing.T) {
 	calls := recordPluginCalls(t, nil)
 	stubRegisteredMarketplaces(t, map[string]bool{"tsukumogami": true}, nil)
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	want := [][]string{{instance, "install", "tsukumogami@tsukumogami", "--scope", "local"}}
 	if !reflect.DeepEqual(*calls, want) {
@@ -379,7 +380,7 @@ func TestPrewarm_UnreadableRegistryStillRegistersDirectoryMarketplace(t *testing
 	calls := recordPluginCalls(t, nil)
 	stubRegisteredMarketplaces(t, nil, errors.New("malformed"))
 
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 
 	want := [][]string{{instance, "marketplace", "add", "/local/tools", "--scope", "local"}}
 	if !reflect.DeepEqual(*calls, want) {
@@ -398,7 +399,7 @@ func TestPrewarm_DirectoryAddFailureWarns(t *testing.T) {
 	var buf bytes.Buffer
 	reporter := workspace.NewReporter(&buf)
 
-	prewarmDeclaredPlugins(instance, reporter, false)
+	provision.PrewarmDeclaredPlugins(instance, reporter, false)
 
 	if out := buf.String(); !strings.Contains(out, `pre-warming marketplace "tsukumogami" (/local/tools)`) || !strings.Contains(out, "boom") {
 		t.Errorf("want a warning naming the marketplace and the error, got %q", out)
@@ -414,7 +415,7 @@ func TestPrewarm_OptOutShortCircuits(t *testing.T) {
 
 	// skipInstall=true (the opt-out the caller computes from --no-install-plugins +
 	// auto_install_plugins) must issue no plugin commands.
-	prewarmDeclaredPlugins(instance, nil, true)
+	provision.PrewarmDeclaredPlugins(instance, nil, true)
 
 	if len(*calls) != 0 {
 		t.Errorf("opt-out should issue no plugin commands, got %v", *calls)
@@ -425,7 +426,7 @@ func TestPrewarm_MissingSettingsIsNoOp(t *testing.T) {
 	calls := recordPluginCalls(t, nil)
 
 	// A temp dir with no .claude/settings.json.
-	prewarmDeclaredPlugins(t.TempDir(), nil, false)
+	provision.PrewarmDeclaredPlugins(t.TempDir(), nil, false)
 
 	if len(*calls) != 0 {
 		t.Errorf("missing settings should issue no commands, got %v", *calls)
@@ -443,7 +444,7 @@ func TestPrewarm_ExecFailureIsNonFatalAndWarns(t *testing.T) {
 
 	// Must not panic and must attempt both the marketplace add and the install
 	// even though the first call fails.
-	prewarmDeclaredPlugins(instance, reporter, false)
+	provision.PrewarmDeclaredPlugins(instance, reporter, false)
 
 	if len(*calls) != 2 {
 		t.Errorf("expected 2 attempts despite failures, got %d: %v", len(*calls), *calls)
@@ -460,7 +461,7 @@ func TestPrewarm_NilReporterDoesNotPanic(t *testing.T) {
 	recordPluginCalls(t, errors.New("boom"))
 
 	// A nil reporter (allowed by the seam contract) must not panic on warning.
-	prewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPlugins(instance, nil, false)
 }
 
 // TestConfigurePluginAutoInstall_WiresPrewarm guards the load-bearing wiring: if the
@@ -470,37 +471,12 @@ func TestPrewarm_NilReporterDoesNotPanic(t *testing.T) {
 func TestConfigurePluginAutoInstall_WiresPrewarm(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // isolate from the host's global config
 	var applier workspace.Applier
-	configurePluginAutoInstall(&applier, false)
+	provision.ConfigurePluginInstall(&applier, false)
 
 	if applier.PrewarmDeclaredPlugins == nil {
 		t.Error("configurePluginAutoInstall must wire PrewarmDeclaredPlugins (nil would no-op the fix)")
 	}
 	if applier.SkipPluginInstall {
 		t.Error("SkipPluginInstall should be false with flagOptOut=false and no global opt-out")
-	}
-}
-
-// TestIsDeclaredSourceConflict covers each wording Claude Code has used to refuse
-// a marketplace add whose source differs from the declared one, plus failures
-// that must not be mistaken for that refusal.
-func TestIsDeclaredSourceConflict(t *testing.T) {
-	cases := []struct {
-		name string
-		msg  string
-		want bool
-	}{
-		{"older wording", `Cannot add marketplace "x": its network source differs from the one declared for it in settings`, true},
-		{"extraKnownMarketplaces wording", `Cannot add marketplace "x": its source doesn't match its extraKnownMarketplaces entry in user or managed settings`, true},
-		{"typographic apostrophe", "Cannot add marketplace \"x\": its source doesn\u2019t match its extraKnownMarketplaces entry", true},
-		{"network failure", "exit status 128: could not resolve host", false},
-		{"different casing is not matched", "its source DOESN'T MATCH ITS EXTRAKNOWNMARKETPLACES ENTRY", false},
-		{"unrelated mismatch", "checksum doesn't match the expected value", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isDeclaredSourceConflict(errors.New(tc.msg)); got != tc.want {
-				t.Errorf("isDeclaredSourceConflict(%q) = %v, want %v", tc.msg, got, tc.want)
-			}
-		})
 	}
 }

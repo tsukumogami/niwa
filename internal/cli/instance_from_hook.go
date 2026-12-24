@@ -16,11 +16,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
-	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -95,54 +95,11 @@ const (
 	sessionNamePrefixLen = 12
 )
 
-// provisionResult carries the outcome of an instance provision. On success it
-// holds the instance directory name and its absolute path, mirroring the
-// machine surface of `niwa create --json` ({name, path}), which the real
-// provisioner reuses. When Create fails, Name and Path are empty but Keys and
-// Notices still carry what the run recorded, so the caller can report it.
-type provisionResult struct {
-	Name string
-	Path string
-
-	// Keys are the declared keys the provisioning run could not supply. On the
-	// hook path they must travel inside the injected context: the hook's stderr
-	// is discarded rather than shown to the agent, and a hook that exits
-	// non-zero emits no structured output at all, so a report written anywhere
-	// else on a partial provision reaches nobody.
-	Keys []keyreport.Entry
-
-	// Notices is what the run's store fallback served, missed or could not
-	// write. Like Keys, it is returned on success and on a Create failure,
-	// and on the hook's payload paths (success and strict refusal) it goes
-	// into the injected context. Unlike Keys, the hook also prints it to
-	// stderr on every failure return that writes no payload: its messages
-	// tell the operator to run `infisical login`, and a failing hook's stderr
-	// is where the operator looks, which PRD R21 requires. The key report
-	// keeps its original behaviour there on purpose: nothing asks for it on
-	// stderr, and a run with no fallback must print exactly what it did
-	// before the store existed. Nil when the run failed before
-	// Create; a nil collector renders nothing.
-	Notices *fallbacknotice.Collector
-
-	// Mirrors are the host mirrors the run found broken, with what it did
-	// about each, and the healthy ones whose mirror log couldn't be written;
-	// a healthy mirror with a working log isn't listed (see
-	// Applier.MirrorResults). Like Keys they come back on success and on a
-	// Create failure. The run has already warned about each on stderr; the
-	// hook also puts their notices into the injected context, the only place
-	// a session sees them.
-	Mirrors []mirror.Result
-
-	// BorrowNotices are the warning lines for the new clones that were to
-	// borrow from their host mirror and were made in full instead (see
-	// Applier.BorrowNotices). Like Mirrors they come back on success and on a
-	// Create failure, have already been printed on stderr, and the hook puts
-	// them into the injected context after the mirror notices.
-	BorrowNotices []string
-}
+// provisionResult is what a provisioning run returns.
+type provisionResult = provision.Result
 
 // The names the mirror log gives the commands that provision through
-// provisionInstance, and the lock wait the hook uses. A session waits on its
+// provision.Instance, and the lock wait the hook uses. A session waits on its
 // SessionStart hook, so the hook waits 10 seconds for another command's
 // restore rather than mirror.DefaultLockWait, and reports the mirror busy.
 const (
@@ -162,7 +119,7 @@ type provisionMirror struct {
 	lockWait time.Duration
 }
 
-// withProvisionMirror tells provisionInstance which command its mirror check
+// withProvisionMirror tells provision.Instance which command its mirror check
 // logs as and how long a restore waits for the mirror's lock (zero keeps the
 // default). A caller that sets nothing, `niwa watch` and `niwa resume`, logs
 // as create, the pipeline's own name. It rides the context rather than a
@@ -691,7 +648,7 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // hook path and "+" for a user-supplied dispatch slug. It is wired into
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, error) {
+	return provisionHere(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, error) {
 		// An empty prefix gets a numbered name, claimed so two overlapping
 		// provisions can't both take it (issue #1030); Create populates the
 		// claimed directory, and removes it if it fails.
@@ -705,123 +662,30 @@ func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, 
 // already checked that name is one path component and that nothing occupies
 // it; Create refuses an existing directory either way.
 func realProvisionInstanceNamed(ctx context.Context, workspaceRoot, name string) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, false, func(string) (string, error) {
+	return provisionHere(ctx, workspaceRoot, workspaceRoot, 0, false, func(string) (string, error) {
 		return name, nil
 	})
 }
 
-// provisionInstance is the body both provisioners share. instanceName turns
-// the effective workspace name into the name of the instance to create.
-func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, takeLock bool, instanceName func(configName string) (string, error)) (provisionResult, error) {
-	configPath, configDir, err := config.Discover(cwd)
-	if err != nil {
-		return provisionResult{}, fmt.Errorf("discovering workspace config from %q: %w", cwd, err)
-	}
-
-	result, err := config.Load(configPath)
-	if err != nil {
-		return provisionResult{}, err
-	}
-
-	token := resolveGitHubToken()
-	gh := github.NewAPIClient(token)
-
-	applier := newProvisionApplier(gh)
-	configureDeveloperHome(applier)
-	applier.ReviewInstance = isReviewProvisioning(ctx)
-	// Collected rather than rendered: this path has no terminal. The caller
-	// decides where the report and the fallback notices go — into the hook's
-	// injected context, or onto dispatch's or watch's stderr.
-	keys := keyreport.New()
-	applier.Keys = keys
-	notices := fallbacknotice.New(nil)
-	applier.Notices = notices
-	var mirrors []mirror.Result
-	applier.MirrorResults = &mirrors
-	var borrowNotices []string
-	applier.BorrowNotices = &borrowNotices
+// provisionHere is provision.Instance for a command: its reports go to
+// standard error, and ctx carries what the caller asked for (withProvisionMirror,
+// withReviewProvisioning).
+func provisionHere(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, takeLock bool, instanceName func(configName string) (string, error)) (provisionResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if pm, ok := ctx.Value(provisionMirrorKey{}).(provisionMirror); ok {
-		applier.MirrorCommand = pm.command
-		applier.MirrorLockWait = pm.lockWait
-	}
-
-	// Reconcile before the config drives materialization (issue #227). Every
-	// dispatched session's instance comes up through here, once, with no apply
-	// behind it to correct a stale read.
-	result, err = workspace.ReconcileAndReloadConfig(ctx, configPath, gh, applier.Reporter, result)
-	if err != nil {
-		return provisionResult{}, err
-	}
-	// No result.Warnings loop here, unlike apply/create/reset: this runs from a
-	// Claude hook whose stdout is a protocol, not a terminal someone is reading.
-	cfg := result.Config
-
-	configName, err := removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
-	if err != nil {
-		return provisionResult{}, err
-	}
-
-	name, err := instanceName(configName)
-	if err != nil {
-		return provisionResult{}, err
-	}
-
-	configurePluginAutoInstall(applier, false)
-	// cloneWorkers comes from `niwa dispatch --parallel`; the hook, watch, and
-	// reap callers pass 0 (auto). It wins over clone_workers when > 0.
-	applier.CloneWorkers = cloneWorkers
-
-	if globalCfg, gErr := config.LoadGlobalConfig(); gErr == nil {
-		if gDir, gErr := config.GlobalConfigDir(); gErr == nil {
-			applier.GlobalConfigDir = gDir
-		}
-		if cloneWorkers <= 0 {
-			applier.CloneWorkers = globalCfg.CloneWorkers()
-		}
-		// The same lookup dispatch's authority step uses to find the overlay,
-		// so the overlay provisioning applies is the one authority resolved
-		// against. Its only error is a tampered name override, which
-		// removalpass.ResolveEffectiveWorkspaceName above has already returned on.
-		if url, err := removalpass.RegisteredConfigSourceURL(workspaceRoot, cfg, globalCfg); err == nil {
-			applier.ConfigSourceURL = url
-		}
-	}
-
-	// This launch-coupled provisioning path (the Claude SessionStart hook,
-	// `niwa dispatch`, and `niwa watch`) launches a Claude worker into the
-	// instance, and it no longer has to say so: the instance is prepared for
-	// every agent, so the Claude worker finds what it reads whatever else is
-	// also there. Which agents can be launched into it is a separate question,
-	// answered by the launch path's own declaration lookup.
-	// This path has no command line, which is exactly why strict mode is a
-	// workspace setting: `niwa dispatch`, the SessionStart hook, `niwa watch`
-	// and the reaper all provision through here and all read it with no flag.
-	// cfg is the reconciled config loaded above, so nothing further is needed
-	// to make the setting reach them.
-	applier.StrictSecrets = strictSecretsFor(nil, false, cfg)
-	// The create holds the instance's lock until the instance is ready (see
-	// runCreate), unless the caller already holds it: resume takes the lock
-	// before it restores a missing instance, and the lock isn't reentrant.
-	// The name is already claimed or checked free by the caller.
-	if takeLock {
-		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(workspaceRoot, name), "create")
-		if lockErr != nil {
-			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, busyInstanceError(filepath.Join(workspaceRoot, name), lockErr)
-		}
-		defer releaseInstance()
-	}
-	instancePath, err := applier.Create(ctx, cfg, configDir, workspaceRoot, name)
-	if err != nil {
-		// The keys collected before the failure travel with it. A strict
-		// refusal is the one failure whose explanation is the report, and the
-		// hook caller cannot read it off disk: Create removed the instance.
-		return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
-	}
-
-	return provisionResult{Name: name, Path: instancePath, Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, nil
+	pm, _ := ctx.Value(provisionMirrorKey{}).(provisionMirror)
+	return provision.Instance(ctx, provision.Options{
+		WorkspaceRoot:  workspaceRoot,
+		Dir:            cwd,
+		InstanceName:   instanceName,
+		CloneWorkers:   cloneWorkers,
+		TakeLock:       takeLock,
+		Review:         isReviewProvisioning(ctx),
+		MirrorCommand:  pm.command,
+		MirrorLockWait: pm.lockWait,
+		Output:         os.Stderr,
+	})
 }
 
 // mirrorResultNotices returns the Notice line of each result that has one.

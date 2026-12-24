@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
@@ -168,7 +169,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// the default numbered naming and is never sanitized or rejected.
 	customName := createName
 	if createName != "" {
-		customName = sanitizeInstanceSlug(createName)
+		customName = provision.Slug(createName)
 		if customName == "" {
 			return fmt.Errorf("niwa: error: --name %q does not contain any usable characters for an instance name", createName)
 		}
@@ -209,14 +210,14 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	token := resolveGitHubToken()
+	token := provision.GitHubToken()
 	gh := github.NewAPIClient(token)
 
 	// Built here rather than with the rest of the applier wiring below because
 	// the reconcile needs a fetcher and a reporter; everything else it needs
 	// comes from the config that reconcile returns.
 	applier := newInteractiveApplier(gh)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	// Rendered on every exit from here on, including the failure path where
 	// Create has already removed the instance directory.
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
@@ -272,9 +273,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// A removal of an earlier instance of this name may still hold the lock,
 	// so the take waits a short while before it refuses.
 	instanceDir := filepath.Join(workspaceRoot, instanceName)
-	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "create")
+	releaseInstance, lockErr := provision.TakeLock(instanceDir, "create")
 	if lockErr != nil {
-		return busyInstanceError(instanceDir, lockErr)
+		return provision.BusyError(instanceDir, lockErr)
 	}
 	defer releaseInstance()
 
@@ -301,7 +302,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// fired inside runPipeline can trigger `/niwa:migrate-config`
 	// install. Without this seam the install is a silent no-op even
 	// when the rank-2 notice surfaces.
-	configurePluginAutoInstall(applier, createNoInstallPlugins)
+	provision.ConfigurePluginInstall(applier, createNoInstallPlugins)
 	applier.AllowPlaintextSecrets = createAllowPlaintextSecrets
 	// --parallel wins when > 0; otherwise the [global] clone_workers config
 	// (resolved below when it loads) applies; otherwise the Applier default.

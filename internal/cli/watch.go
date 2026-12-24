@@ -28,6 +28,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
@@ -471,7 +472,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: %s\n", plan.posture())
-	if _, err := lookClaude(); err != nil {
+	if _, err := provision.LookClaude(); err != nil {
 		return res, fmt.Errorf("niwa watch: claude binary not found in PATH; install Claude Code before watching")
 	}
 
@@ -489,7 +490,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// meets them. The document source polls only when the workspace turns it
 	// on; a pass with it off removes its state and makes no document call.
 	if token == "" {
-		token = resolveGitHubToken()
+		token = provision.GitHubToken()
 	}
 	client := github.NewAPIClient(token)
 	out := cmd.OutOrStdout()
@@ -1870,8 +1871,8 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 
-	slug := sanitizeInstanceSlug(fmt.Sprintf("watch-%s-%s-%d", pr.Owner, pr.Repo, pr.Number))
-	namePrefix, err := dispatchNameSuffix(slug)
+	slug := provision.Slug(fmt.Sprintf("watch-%s-%s-%d", pr.Owner, pr.Repo, pr.Number))
+	namePrefix, err := provision.NameSuffix(slug)
 	if err != nil {
 		return fmt.Errorf("generating instance name: %w", err)
 	}
@@ -2018,7 +2019,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// The review's reap key, minted here and kept in its staged record, which
 	// is its source: the watch mapping written after the launch copies it
 	// from the record, never mints its own.
-	reapKey, err := launchreg.NewDispatchID(dispatchRandReader)
+	reapKey, err := launchreg.NewDispatchID(provision.RandReader)
 	if err != nil {
 		return fmt.Errorf("generating the review's reap key: %w", err)
 	}

@@ -123,7 +123,7 @@ func TestDispatchJSONDetachedPrintsOneDocument(t *testing.T) {
 }
 
 // A named dispatch's document carries the session name the worker was given.
-// sanitizeInstanceSlug turns the dash in --name fix-it into an underscore,
+// provision.Slug turns the dash in --name fix-it into an underscore,
 // since a dispatch slug is dash-free, so the name is fix_it-abababab.
 func TestDispatchJSONCarriesTheSessionName(t *testing.T) {
 	c := dispatchGoldenCase{name: "named", args: []string{"--detach", "--name", "fix-it", "do a thing"}}

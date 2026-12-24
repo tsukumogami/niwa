@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/plugin"
+	"github.com/tsukumogami/niwa/internal/provision"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -155,7 +156,7 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 	// Step 1: visibility lookup via GetRepo. R17 soft-fail to Private=false
 	// on any error; emit the cause-classified note to stderr and keep going.
 	private := false
-	gh := github.NewAPIClient(resolveGitHubToken())
+	gh := github.NewAPIClient(provision.GitHubToken())
 	repo, repoErr := gh.GetRepo(ctx, src.Owner, src.Repo)
 	switch {
 	case repoErr != nil:
@@ -192,7 +193,7 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 	// Step 4: build the applier and wire seam closures for RunBootstrap.
 	applier := workspace.NewApplier(gh)
 	applier.Reporter = workspace.NewReporter(cmd.ErrOrStderr())
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	applier.ConfigSourceURL = source
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
 	if globalCfg, gErr := config.LoadGlobalConfig(); gErr == nil {
@@ -216,9 +217,9 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 		// The create holds the lock of the path it builds in until it is
 		// ready. There is no marker to read and no directory to find: the
 		// create makes both.
-		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(wsRoot, instName), "init")
+		releaseInstance, lockErr := provision.TakeLock(filepath.Join(wsRoot, instName), "init")
 		if lockErr != nil {
-			return "", busyInstanceError(filepath.Join(wsRoot, instName), lockErr)
+			return "", provision.BusyError(filepath.Join(wsRoot, instName), lockErr)
 		}
 		defer releaseInstance()
 		return applier.Create(ctx, result.Config, configDir, wsRoot, instName)
@@ -664,7 +665,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(cmd.OutOrStdout(), "Initializing from: %s\n", cloneDisplay)
 
 		niwaDir := filepath.Join(workspaceRoot, workspace.StateDir)
-		fetcher := github.NewAPIClient(resolveGitHubToken())
+		fetcher := github.NewAPIClient(provision.GitHubToken())
 		reporter := workspace.NewReporter(os.Stderr)
 		teamConfigRank, materializeErr := materializeFromSource(cmd.Context(), src, source, niwaDir, config.TeamConfigMarkerSet(), fetcher, reporter)
 		if materializeErr != nil {
@@ -1116,7 +1117,7 @@ func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*wo
 		if err != nil {
 			return nil, fmt.Errorf("could not determine overlay directory: %w", err)
 		}
-		fetcher := github.NewAPIClient(resolveGitHubToken())
+		fetcher := github.NewAPIClient(provision.GitHubToken())
 		reporter := workspace.NewReporter(os.Stderr)
 		_, overlayRank, cloneErr := workspace.EnsureOverlaySnapshot(ctx, initOverlay, overlayDir, fetcher, reporter)
 		if cloneErr != nil {
@@ -1139,7 +1140,7 @@ func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*wo
 			if ok {
 				overlayDir, dirErr := config.OverlayDir(conventionURL)
 				if dirErr == nil {
-					fetcher := github.NewAPIClient(resolveGitHubToken())
+					fetcher := github.NewAPIClient(provision.GitHubToken())
 					reporter := workspace.NewReporter(os.Stderr)
 					_, overlayRank, cloneErr := workspace.EnsureOverlaySnapshot(ctx, conventionURL, overlayDir, fetcher, reporter)
 					if cloneErr != nil {
