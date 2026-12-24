@@ -687,7 +687,7 @@ niwa dispatch --no-parent
 
 later reads (IsParentless: true unless both root copies say child
              or neither carries the member)
-  grant:      dispatchersOf -> none: ceiling + own role + own record
+  grant:      DispatchersOf -> none: ceiling + own role + own record
   its child:  walk reaches this session and stops here
   change:     person: bounded by ceiling + root share
               launcher: checkTarget -> not-dispatcher

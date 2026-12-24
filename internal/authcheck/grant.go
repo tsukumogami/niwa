@@ -245,7 +245,7 @@ func (r GrantResolver) Held(id string, seen map[string]bool) (*authority.Dispatc
 }
 
 // DispatchersOf names the dispatches that capped entry's dispatch when it
-// was dispatched, the way dispatcherCap found them: the parent dispatch (the
+// was dispatched, the way dispatcherCap in internal/cli found them: the parent dispatch (the
 // record's parent link, or the dispatch the calling session's mapping named
 // at the workspace root, mapped or keyed), and the dispatch a handed or
 // keyed calling session's own mapping names. rec is the dispatch's record,
@@ -303,7 +303,7 @@ func rootMappedLink(source string) bool {
 }
 
 // callerSessionLink reports whether a parent session source is one whose
-// session's own mapping dispatcherCap read for the cap: handed, or keyed
+// session's own mapping internal/cli's dispatcherCap read for the cap: handed, or keyed
 // when a caller key bound the session. Both cap alike.
 func callerSessionLink(source string) bool {
 	return source == lineage.SourceHanded || source == lineage.SourceKeyed

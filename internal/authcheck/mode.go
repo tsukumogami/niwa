@@ -37,7 +37,7 @@ func LaunchPermission(root, dispatchID string) authority.LaunchPermission {
 	if err := workspace.CheckLaunchStore(root); err != nil {
 		return authority.LaunchPermission{}
 	}
-	rec, err := ReadLaunchRecord(root, dispatchID)
+	rec, err := workspace.ReadLaunchRecordChecked(root, dispatchID)
 	if err != nil {
 		return authority.LaunchPermission{}
 	}

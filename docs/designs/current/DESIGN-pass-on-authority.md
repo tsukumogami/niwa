@@ -504,18 +504,18 @@ niwa authority change    │                │      held: unchanged path
   `cap.Held`, both inside the ceiling. `RecordedHeld` drops both. An entry
   left with no kept source is not held. A helper, `DerivedAuthorities`, names
   the authorities a resolved grant holds only through `pass-on:` sources.
-- **`internal/authcheck/grant.go`**: new `passable(id, seen)` and
-  `childShare(id, seen)`. `passable` reads the root copy only, returns nothing
+- **`internal/authcheck/grant.go`**: new `Passable(id, seen)` and
+  `ChildShare(id, seen)`. `Passable` reads the root copy only, returns nothing
   on a read error, a malformed member, or once `id`'s instance is gone (a
   retired carrier), and is used for a child's `pass-on:` source only when the
   child's root-copy parent link and its lineage entry both name `id`.
-  `childShare` returns `Held` (as `held` does today), `PassOn` (`passable`,
+  `ChildShare` returns `Held` (as the method `Held` does today), `PassOn` (`Passable`,
   whether or not `id` holds it) and `Derived` (`DerivedAuthorities` of the
   resolved grant).
-  `dispatchersCap` calls `childShare` instead of `held`, and `intersectCaps`
+  `DispatchersCap` calls `ChildShare` instead of `Held`, and `intersectCaps`
   combines shares by what each dispatcher allows (Decision 2).
-  `changerShare` and `dispatcherShare` build grant-addition bounds from
-  `childShare`; `levelOf` and the new right bound read `held`.
+  `ChangerShare` and `DispatcherShare` build grant-addition bounds from
+  `ChildShare`; `levelOf` and the new right bound read `Held`.
 - **`internal/cli/dispatch_authority.go`** and **`internal/cli/dispatch.go`**:
   the `--pass-on` flag; placement through `dispatchPlace`; `person-only` for
   a non-person caller; the ceiling and dispatcher-or-root-share bounds on the

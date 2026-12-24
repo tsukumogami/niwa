@@ -11,10 +11,9 @@ import (
 
 // This file is package cli's door to the session-record reader, the record an
 // agent writes when a session starts: the one that says which session it is
-// and which directory it was started in. Two things in niwa need it. The
-// dispatch capture path correlates a just-launched worker to the unique
-// instance directory it was given, and the reaper asks whether a mapped
-// session still exists before reclaiming the instance it lives in.
+// and which directory it was started in. Dispatch's capture, which matches a
+// just-launched worker to the instance directory it was given, reads the
+// records through authcheck.MatchRecordByCwd instead.
 //
 // The reader itself lives in internal/removal (sessionrecords.go), beside the
 // liveness reading that reap and the session watcher share. The names here

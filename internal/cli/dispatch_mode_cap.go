@@ -283,7 +283,7 @@ func launchedMode(root, dispatchID string) dispatcherMode {
 		d.unknown = "the workspace's launch records can't be read"
 		return d
 	}
-	rec, err := authcheck.ReadLaunchRecord(root, dispatchID)
+	rec, err := workspace.ReadLaunchRecordChecked(root, dispatchID)
 	if err != nil {
 		d.unknown = "its launch record is missing or fails its checks"
 		return d
