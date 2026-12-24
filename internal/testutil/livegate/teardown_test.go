@@ -129,28 +129,41 @@ func TestTeardownStartBodies(t *testing.T) {
 
 // TestTeardownStepCapStillRemovesRoot shows a step that never returns is
 // reported by name after the cap, the later steps still run, and the root
-// is still removed.
+// is still removed. Only the hanging step gets the short cap. The step that
+// removes the root is slowed past it, as a busy runner can slow it, and
+// still has to finish.
 func TestTeardownStepCapStillRemovesRoot(t *testing.T) {
+	const short = 200 * time.Millisecond
 	old := StepCap
-	StepCap = 200 * time.Millisecond
 	defer func() { StepCap = old }()
 	t.Setenv("TMPDIR", shortDir(t))
 	var root string
-	after := false
+	after, slowed := false, false
 	f := runBody(t, time.Now().Add(10*time.Minute), func(tb testing.TB) {
 		r := Start(tb, Options{Binaries: []string{"sh"}})
 		root = r.Root.Path
+		for i, s := range r.Teardown.steps {
+			if s.name == "remove the temp root" {
+				slowed = true
+				r.Teardown.steps[i].fn = func() error { time.Sleep(short + 300*time.Millisecond); return s.fn() }
+			}
+		}
 		r.Teardown.Add("runs after the hang", func() error { after = true; return nil })
+		// Every step above was registered under the usual cap.
+		StepCap = short
 		r.Teardown.Add("never returns", func() error { select {} })
 	})
+	if !slowed {
+		t.Error(`no step is named "remove the temp root", so none was slowed`)
+	}
 	if !strings.Contains(f.failures(), `teardown step "never returns" didn't finish within 200ms`) {
 		t.Errorf("failures = %q", f.failures())
 	}
 	if !after {
-		t.Error("teardown stopped at the hung step")
+		t.Errorf("teardown stopped at the hung step; it reported:\n%s", f.failures())
 	}
 	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("root %s still exists (%v)", root, err)
+		t.Errorf("root %s still exists (%v); teardown reported:\n%s", root, err, f.failures())
 	}
 }
 
