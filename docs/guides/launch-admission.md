@@ -72,9 +72,11 @@ or `built-in default`, so you can tell which edit changes it. `niwa create
 
 ## The way out
 
-After the refusal, the launch runs one verdict-only pass, the same one `niwa
-reap --verdict-only` runs, and prints what it found. It removes nothing, and it
-runs only when a launch is refused.
+After the refusal, the launch runs one verdict-only pass and prints what it
+found. It removes nothing, and it runs only when a launch is refused. It asks
+GitHub nothing: an instance with a branch whose pull request would have to be
+looked up is listed as kept, and the block says pull requests weren't checked.
+`niwa reap --verdict-only <instance>` does look them up, for that one instance.
 
 ```
 way out (the opportunistic reap has already run; nothing here is removed):
@@ -82,7 +84,7 @@ way out (the opportunistic reap has already run; nothing here is removed):
   reap keeps 2 instances:
     ws-3: liveness check: session 4f1c... is live
     ws-5: records check: branch feat/x has commits not on any remote
-  run 'niwa reap --verdict-only' for every check and path.
+  pull requests weren't checked here; run 'niwa reap --verdict-only <instance>' for every check and path of one instance.
   For caches and session transcripts, see docs/cleanup.md
 launch anyway: add --skip-admission
 turn the check off on this machine: [global.admission] enabled = false
