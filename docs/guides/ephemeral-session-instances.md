@@ -674,7 +674,9 @@ and what a person discarded are never remembered. The last look `niwa reap` and
 `niwa retire` take before a removal reads git again and doesn't use the
 remembered answer.
 
-Some lost work gets past this check:
+Some lost work gets past this check. If you want to keep work that one of these
+cases covers, make a branch at a commit that still has it before the instance is
+removed (`git branch <name> <id>`), and push it:
 
 - An amend that drops a file or a change. niwa trusts an amend, so what the
   new commit left out goes with the old one.
