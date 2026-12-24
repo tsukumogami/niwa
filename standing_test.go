@@ -81,9 +81,6 @@ func TestCallerStandingBesideEveryCall(t *testing.T) {
 		},
 		"LockInstance": func(s fixturews.Session) (string, error) {
 			l, err := LockInstance(s.Dir, "overlap")
-			if errors.Is(err, ErrLockHeld) {
-				err = nil // the same call, on the same instance
-			}
 			l.Release()
 			return "", err
 		},
@@ -126,7 +123,11 @@ func TestCallerStandingBesideEveryCall(t *testing.T) {
 			var both sync.WaitGroup
 			for _, s := range []fixturews.Session{w.Running, second} {
 				both.Go(func() {
-					if doc, err := call(s); err != nil || doc != alone[s.Dir] {
+					doc, err := call(s)
+					if errors.Is(err, ErrLockHeld) && second.Dir == w.Running.Dir {
+						err = nil // the other call holds the one lock
+					}
+					if err != nil || doc != alone[s.Dir] {
 						t.Errorf("%s on %s gave %v and\n%s\nand alone\n%s", name, s.Instance, err, doc, alone[s.Dir])
 					}
 				})
