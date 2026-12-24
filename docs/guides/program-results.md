@@ -88,10 +88,10 @@ A SIGINT or SIGTERM stops `niwa workspace make` and `niwa workspace retry`
 with the git commands they run, and niwa then ends by that signal, which a
 shell reads as 130 or 143. Before that it cleans up as for any other failure: a
 make takes back what it made, and a retry leaves the repository recorded not
-cloned, so the same command can run again. A make leaves what something else put
-in the folder during the run, as [`niwa.refusal/v1`](#niwarefusalv1) describes,
-and is then refused until that is gone. Under `--json` the last line is then the
-`failed` refusal, and a repository whose clone was cut short has a
+cloned, so the same command can run again. A make leaves an instance folder that
+something else was already using, as [`niwa.refusal/v1`](#niwarefusalv1)
+describes, and is then refused until that is gone. Under `--json` the last line
+is then the `failed` refusal, and a repository whose clone was cut short has a
 `repo-started` line and no `repo-finished`. A signal that comes once a retry has
 started to record its clone changes nothing: the retry prints its result. In the
 moment between the end of the work and the result, a signal ends niwa at once: the
@@ -2099,10 +2099,12 @@ root, the folder itself when the run made it and nothing else is in it, and the
 registry entry. The registry gets back the bytes it held before the run when
 nothing else has written it since; otherwise only the entry comes out, and only
 while it still names the folder. Nothing else is touched: a file or folder
-something else put in the folder during the run stays, and so does the folder.
-When a folder with the instance's name was already there, or the create failed
-and kept the one the run made because something else had put a file in it first,
-that folder stays, with the clones and files the run put there. Files niwa
+something else put in the folder during the run stays, and so does the folder,
+except what is put in `.niwa` or in the instance directory once the create has
+started there, which goes with them.
+When a folder with the instance's name was already there, or something else had
+put a file in the one the run made before the create started in it, that folder
+stays, with the clones and files the run put there. Files niwa
 writes, such as `CLAUDE.md`, may have replaced ones already in it. When the
 workspace folder is no longer the directory the run claimed (moved away, or
 replaced by a symlink) nothing in it is removed. Without `--json` the same

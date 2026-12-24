@@ -71,9 +71,9 @@ type CreateOutcome struct {
 	// Failed names each repository whose clone failed, in the order the
 	// clones finished. Empty unless KeepGoing was set and a clone failed.
 	Failed []RepoFailure
-	// KeepFound is set when a create that succeeded used a directory that
-	// isn't its own to remove. A caller that fails afterwards leaves the
-	// directory and passes its error through KeepFound, which does what a
-	// failed create does there and returns a KeptInstanceError.
+	// KeepFound is set with InstanceRoot when the directory isn't the
+	// create's to remove. A caller that then fails leaves the directory and
+	// passes its error through KeepFound, which does what a failed create
+	// does there and returns a KeptInstanceError.
 	KeepFound func(error) error
 }

@@ -56,7 +56,8 @@ setup_dir = "" on every repository, so no repository's setup scripts run.
 A repository that fails to clone doesn't stop the run: the workspace is kept
 with that repository not cloned, the result lists it failed with a reason, and
 the run exits 7. Any other failure takes back everything the run made, and so
-does a Ctrl-C or a SIGTERM, which stops the clones first.
+does a Ctrl-C or a SIGTERM, which stops the clones first. An instance folder
+something else was already using is kept, with what the run put there.
 
 --json prints niwa.create.progress/v1 lines as the run goes, then one
 niwa.workspace.make/v1 document, or a niwa.refusal/v1 document on a refusal.
@@ -392,6 +393,14 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 	// clone is recorded as not cloned and the run goes on; any other failure
 	// still stops it.
 	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
+	// The create can finish though a signal came during its last step. The
+	// run is failing then, so the step mustn't be reported as done.
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil && outcome.KeepFound != nil {
+		err = outcome.KeepFound(err)
+	}
 	if err != nil {
 		// A create that fails has usually removed the directory itself, and
 		// what is put there from then on isn't the run's; only something put
@@ -403,18 +412,11 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 		}
 		return "", nil, err
 	}
-	// From here on only a signal can fail the run, and a directory the create
-	// doesn't own stays then too.
+	// A signal between the look at ctx above and makeWorkspace's own still
+	// fails the run. A directory that isn't the create's stays then too, but
+	// as a finished instance, and the error doesn't mention it.
 	if outcome.KeepFound != nil {
 		rb.dropTree(instancePath)
-	}
-	// The create can finish though a signal came during its last step. The
-	// run is failing then, so the step mustn't be reported as done.
-	if err := ctx.Err(); err != nil {
-		if outcome.KeepFound != nil {
-			err = outcome.KeepFound(err)
-		}
-		return "", nil, err
 	}
 	sink.StepFinished(clidoc.StepContent, true)
 	return outcome.InstanceRoot, outcome.Failed, nil

@@ -381,9 +381,7 @@ type plantAtCloneSink struct {
 
 func (s *plantAtCloneSink) StepStarted(step string) {
 	if step == clidoc.StepClone {
-		if err := os.WriteFile(s.file, []byte("mine\n"), 0o644); err != nil {
-			s.t.Error(err)
-		}
+		probeWriteFile(s.t, s.file, "mine")
 	}
 	s.signalAtStepSink.StepStarted(step)
 }
@@ -391,7 +389,7 @@ func (s *plantAtCloneSink) StepStarted(step string) {
 // A stopped make keeps an instance directory that something else put a file in
 // before the create opened it, as a failed make does, and says so. The marker
 // that would make niwa list the directory as an instance goes. That holds for a
-// signal during the clones and for one after them.
+// signal as the clone step starts and for one after the clones.
 func TestWorkspaceMakeSignalledKeepsAnInstanceDirectorySomethingElseUses(t *testing.T) {
 	needGit(t)
 	for _, step := range []string{clidoc.StepClone, clidoc.StepContent} {
@@ -410,7 +408,7 @@ func TestWorkspaceMakeSignalledKeepsAnInstanceDirectorySomethingElseUses(t *test
 			if !errors.As(err, new(*dispatchInterruptedError)) {
 				t.Fatalf("err = %v, want a *dispatchInterruptedError", err)
 			}
-			if data, err := os.ReadFile(sink.file); err != nil || string(data) != "mine\n" {
+			if data, err := os.ReadFile(sink.file); err != nil || string(data) != "mine" {
 				t.Errorf("the file something else put there reads %q, %v", data, err)
 			}
 			if !strings.Contains(err.Error(), "niwa kept it") || !strings.Contains(err.Error(), instance) {
