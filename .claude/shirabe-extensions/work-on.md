@@ -67,6 +67,7 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   (left to hosted CI, like the race suite; CI's checkout tripwire around the functional suite; CI
   also runs the suite under the sentinel `HOME` and `XDG_STATE_HOME` and checks them afterwards,
   which this line doesn't; "another functional test run holds" the lock means a run is already going in this checkout: rerun it, the change is not at fault.
+  On Linux the target also runs `TestDecidingIsQuick`, which skips under `go test -race`.
   It runs on macOS as well as Linux, and CI runs it on both. The JSON file gives it a
   one-hour deadline, and it and `go test -race` a 1024-process bound.
   Unlike CI, three tags are skipped, for two different reasons. `@codex-live` and

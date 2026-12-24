@@ -2073,8 +2073,8 @@ niwa couldn't reach can be newer than that, neither keeps the watcher from
 acting; until then it decides `cant-tell`. niwa's own last prompt holds here
 too, so the watcher leaves a long session alone for 30 minutes after niwa last
 woke it. That wait is only a delay, and it uses up none of the session's
-attempts. It doesn't start them again either, since niwa has no time for a
-person's turn.
+attempts. Once the 30 minutes are over, niwa still doesn't know when a person
+last typed, so the attempt count doesn't start again.
 
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.

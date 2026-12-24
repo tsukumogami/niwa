@@ -718,7 +718,14 @@ func BenchmarkDeciding(b *testing.B) {
 // the first mean at or under benchBudget a pass. A busy machine can push one
 // measurement over the budget, while a real slowdown puts every one over it,
 // so the test fails only when all of them are.
+//
+// The budget is for the code as it ships, so the test skips under the race
+// detector, which makes a pass about three times slower. CI's unit tests all
+// run under it: make test-deciding-time runs this one without it.
 func TestDecidingIsQuick(t *testing.T) {
+	if raceDetector {
+		t.Skip("the race detector slows a pass down about three times; make test-deciding-time, part of make test-functional on Linux, runs this test without it")
+	}
 	var means []time.Duration
 	for range benchTries {
 		res := testing.Benchmark(BenchmarkDeciding)

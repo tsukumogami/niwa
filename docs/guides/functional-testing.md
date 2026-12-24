@@ -28,6 +28,11 @@ Both targets build the binary first. Set `NIWA_TEST_BINARY`, and
 `NIWA_TEST_TAGS` or `NIWA_TEST_PATHS` (see "Picking scenarios" below), to run
 the suite directly with `go test` if needed.
 
+On Linux, `make test-functional` first runs `make test-deciding-time`, which
+checks how long the session watcher takes to decide, without the race detector
+that CI's unit tests run under. The suite runs whether or not that passes, and
+the last line names what failed.
+
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`
 unset they can't run a scenario, and what they do depends on where they run.

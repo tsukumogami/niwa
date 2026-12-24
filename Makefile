@@ -1,4 +1,4 @@
-.PHONY: build test build-test test-functional test-functional-critical test-functional-claude-integration test-functional-mirror-repair test-functional-plugin-release-hold test-authority test-install test-live clean
+.PHONY: build test build-test test-functional test-deciding-timetest-functional-critical test-functional-claude-integration test-functional-mirror-repair test-functional-plugin-release-hold test-authority test-install test-live clean
 
 # Build the niwa binary.
 build:
@@ -33,9 +33,24 @@ FUNCTIONAL_TIMEOUT ?= 60m
 # Run the full functional suite. NIWA_TEST_BINARY points at the prebuilt
 # binary; the suite allocates its own sandbox under the system temp dir and
 # removes it on exit (set NIWA_TEST_KEEP_SANDBOX to keep it).
+#
+# On Linux it runs test-deciding-time first: CI's unit tests all run under the
+# race detector, so this is where CI checks that time limit. Neither one's
+# failure stops the other, and the last line names what failed.
 test-functional: build-test
-	$(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test \
-	go test -v -timeout $(FUNCTIONAL_TIMEOUT) ./test/functional/... $(LOCK_HELD)
+	@failed=; \
+	if [ "$$(uname -s)" = Linux ]; then $(MAKE) --no-print-directory test-deciding-time || failed="test-deciding-time"; fi; \
+	( $(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test \
+	go test -v -timeout $(FUNCTIONAL_TIMEOUT) ./test/functional/... $(LOCK_HELD) ) || failed="$${failed:+$$failed and }the functional suite"; \
+	[ -z "$$failed" ] || { echo "test-functional: failed: $$failed" >&2; exit 1; }
+
+# Check, without the race detector, how long the session watcher takes to
+# decide about 50 sessions. It prints the mean, and fails unless the test
+# really ran and passed: go test exits 0 when it is skipped or renamed.
+test-deciding-time:
+	@out=$$(go test -count=1 -v -run '^TestDecidingIsQuick$$' ./internal/observe/ 2>&1); st=$$?; printf '%s\n' "$$out"; \
+	[ $$st -eq 0 ] && printf '%s\n' "$$out" | grep '^--- PASS: TestDecidingIsQuick ' >/dev/null || \
+	{ echo "test-deciding-time: TestDecidingIsQuick didn't run and pass" >&2; exit 1; }
 
 # Run only scenarios tagged @critical — fast feedback for core flows.
 test-functional-critical: build-test

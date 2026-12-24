@@ -652,3 +652,42 @@ func TestKotoCommandRefusesSkips(t *testing.T) {
 		})
 	}
 }
+
+// TestDecidingTimeTargetRefusesSkips runs make test-deciding-time with a
+// stand-in for go. TestDecidingIsQuick skips under the race detector, so this
+// target is the only place CI checks its limit, and go test exits 0 when the
+// test skips or no longer exists.
+func TestDecidingTimeTargetRefusesSkips(t *testing.T) {
+	recipe := block(strings.SplitAfter(strings.ReplaceAll(readRepo(t, "Makefile"), "\t", "  "), "\n"), "test-functional: build-test\n")
+	if !strings.Contains(recipe, "$(MAKE) --no-print-directory test-deciding-time") {
+		t.Errorf("make test-functional no longer runs test-deciding-time, so CI checks the limit nowhere:\n%s", recipe)
+	}
+	const mean = "    watcher_bringback_test.go:1: 5ms a pass over 50 sessions\n"
+	for _, tc := range []struct {
+		name, output, exit string
+		pass               bool
+	}{
+		{"it passes", "--- PASS: TestDecidingIsQuick (2.00s)\n" + mean + "PASS\n", "0", true},
+		{"it skips", "--- SKIP: TestDecidingIsQuick (0.00s)\nPASS\n", "0", false},
+		{"it was renamed", "testing: warning: no tests to run\nPASS\n", "0", false},
+		{"it fails", "--- FAIL: TestDecidingIsQuick (6.00s)\n" + mean + "FAIL\n", "1", false},
+		{"the package fails after it", "--- PASS: TestDecidingIsQuick (2.00s)\n" + mean + "FAIL\n", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := "#!/bin/sh\ncat <<'EOF'\n" + tc.output + "EOF\nexit " + tc.exit + "\n"
+			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("make", "-C", repoRoot, "test-deciding-time")
+			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.pass {
+				t.Fatalf("error %v, want a pass: %v\n%s", err, tc.pass, out)
+			}
+			if !strings.Contains(string(out), tc.output) {
+				t.Errorf("the target hides go test's output:\n%s", out)
+			}
+		})
+	}
+}
