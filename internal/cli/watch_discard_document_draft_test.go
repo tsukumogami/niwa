@@ -253,6 +253,9 @@ func TestDiscardDocument_TheQuestion(t *testing.T) {
 	if q := namedDiscardQuestion(f.root, f.rec); !strings.HasPrefix(q, want) {
 		t.Errorf("question %q; want it to start %q", q, want)
 	}
+	if line := reviewCandidateLine(reviewMatch{Root: f.root, Record: f.rec}); !strings.HasPrefix(line, f.rec.Handle+" (acme/app:"+docPassBrief("alpha")+") in the workspace at ") {
+		t.Errorf("candidate line %q; want the handle and the document", line)
+	}
 	rec := f.rec
 	rec.Decided = &watch.DocumentDecision{Outcome: "accepted"}
 	if err := watch.SaveStagedRecord(f.root, rec); err != nil {

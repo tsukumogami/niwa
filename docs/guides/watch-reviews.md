@@ -368,10 +368,11 @@ there but can't be read, it prints a `draft-unreadable` line, writes
 nothing to the staged record, sends no prompt and tries again on the next
 pass.
 
-A pass that stops there, or at any point after it wrote the review's
-settings again, puts `.claude/settings.json` back as it found it. A niwa
-upgrade changes that file at the next wake, and a change the staged record
-doesn't have would read as an edit and refuse every later one.
+A pass that stops there, or at any point between writing the review's
+settings again and recording them, puts `.claude/settings.json` back as the
+staged record has it. A niwa upgrade changes that file at the next wake, and
+a change the staged record doesn't have would read as an edit and refuse
+every later one. A file that already differed from the record isn't put back.
 
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
@@ -710,10 +711,12 @@ see [watch-scheduling.md](watch-scheduling.md#status).
 
 ## Discarding staged reviews
 
-`niwa watch discard <name>` removes one staged review. The name is its
-handle, its Claude Code session id or its short id, looked up in every
-registered workspace, so you can run it from anywhere. A name no review has,
-or one that more than one review has, exits 2 and changes nothing.
+`niwa watch discard <name>` removes one staged review, or one document
+session (see
+[Pausing and discarding document sessions](#pausing-and-discarding-document-sessions)).
+The name is its handle, its Claude Code session id or its short id, looked up
+in every registered workspace, so you can run it from anywhere. A name none
+has, or one that more than one has, exits 2 and changes nothing.
 
 `niwa watch discard --source github` removes every staged review from one
 source, in the workspace you're in. The sources are `github` and

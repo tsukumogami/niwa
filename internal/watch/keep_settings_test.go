@@ -29,7 +29,7 @@ func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	putBack := KeepReviewSettings(inst)
+	putBack := KeepReviewSettings(inst, before)
 	SetGuardBinPath("/new/niwa")
 	if err := ReapplyReviewSettings(inst, true, "/old/niwa"); err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 // With no settings file there is nothing to put back.
 func TestKeepReviewSettings_NoFile(t *testing.T) {
 	inst := t.TempDir()
-	if err := KeepReviewSettings(inst)(); err != nil {
+	if err := KeepReviewSettings(inst, "")(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(inst, ".claude")); !os.IsNotExist(err) {

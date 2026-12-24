@@ -1750,8 +1750,9 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // of the three reasons (the pre-removal command, the rule, a destroy that
 // failed), nothing else is removed and one line gives the handle, the reason
 // and what to do. The record is the only way to its draft and its koto store,
-// and unlike a review's it keeps no instance from the reap and holds back no
-// later staging. A review's draft is in its instance alone, and its record
+// and unlike a review's it keeps no instance from the reap. A document whose
+// staging was cut short isn't staged again while its record is kept, so what
+// that session drafted is looked at first. A review's draft is in its instance alone, and its record
 // going is what lets the reap take the instance and a new head stage again.
 //
 // A review with a koto session has its needs withdrawn once the pre-removal

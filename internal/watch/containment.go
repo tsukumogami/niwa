@@ -582,10 +582,11 @@ func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) e
 // and refuse every later wake. The instance's record of the file as niwa's own
 // goes back with it, as far as the re-apply moved it.
 //
-// Nothing is put back when the file still holds the bytes read, or when it
-// wasn't a readable regular file then, which the digest comparison refuses
-// anyway.
-func KeepReviewSettings(instancePath string) func() error {
+// recorded is the staged record's settings digest, and only the file it
+// covers is put back. Anything else was changed since, perhaps by the review's
+// session: putting that back would restore an edit the re-apply undid, and
+// record it as niwa's own.
+func KeepReviewSettings(instancePath, recorded string) func() error {
 	settingsPath := filepath.Join(instancePath, ".claude", "settings.json")
 	fi, err := os.Lstat(settingsPath)
 	if err != nil || !fi.Mode().IsRegular() {
@@ -593,6 +594,11 @@ func KeepReviewSettings(instancePath string) func() error {
 	}
 	before, err := os.ReadFile(settingsPath)
 	if err != nil {
+		return func() error { return nil }
+	}
+	manifest, err := parseSettingsManifest(recorded)
+	sum := sha256.Sum256(before)
+	if err != nil || manifest.F[".claude/settings.json"] != "f:"+hex.EncodeToString(sum[:]) {
 		return func() error { return nil }
 	}
 	return func() error {

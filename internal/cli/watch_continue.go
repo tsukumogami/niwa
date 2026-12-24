@@ -409,8 +409,8 @@ func savedOptionsReason(err error) string {
 // final re-read and wake. Its order is fixed: the instance as it stood before
 // anything is written, the head fetch, the gate, the draft's time and digest,
 // and last the pending marker. Every refusal comes before the marker, and puts
-// back the settings the gate re-applied, so a later pass finds the instance
-// as the record's digest has it.
+// back the settings the gate re-applied when they were the ones the record's
+// digest has, so a later pass finds the instance as recorded.
 func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (err error) {
 	// Taken first, so the digest comparison sees what the review session left
 	// behind and not what the gate re-applies.
@@ -440,7 +440,7 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (
 		return err
 	}
 
-	putBack := watch.KeepReviewSettings(wc.inst)
+	putBack := watch.KeepReviewSettings(wc.inst, wc.rec.SettingsDigest)
 	defer func() {
 		if err != nil {
 			putBackReviewSettings(wc.stderr, putBack)

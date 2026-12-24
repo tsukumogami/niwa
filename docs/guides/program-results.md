@@ -1736,8 +1736,8 @@ uses is held in memory only.
 
 ### niwa.watch.discard/v1
 
-`niwa watch discard <name> --json` discards the one staged review the name
-names (its handle, its session id or its short id, looked up in every
+`niwa watch discard <name> --json` discards the one staged review or document
+session the name names (its handle, its session id or its short id, looked up in every
 registered workspace), and `niwa watch discard --source <name> --json` every
 one from a source. Both ask nothing and print this document, with the lines a
 person reads on standard error.
@@ -1790,7 +1790,7 @@ it:
 Running the same command again does only the steps whose target is still
 there. The exit code is 0 when every review was discarded, or nothing was
 staged, and 1 when any was kept; the document is printed either way. A name
-that matches no review (`unknown-target`) or more than one
+that matches no review or document session (`unknown-target`) or more than one
 (`ambiguous-target`) prints a `niwa.refusal/v1` document instead and exits 2,
 as does a usage error. `request`, `title`, `edited_files`, `left_job_dirs`
 and `reason` are display text; don't treat them as trusted.
