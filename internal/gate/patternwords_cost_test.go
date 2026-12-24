@@ -20,8 +20,8 @@ const patternWatchdog = 1500 * time.Millisecond
 // processorTime runs work and returns the processor time this process used
 // meanwhile, user and system, the garbage collector's included. Waiting for a
 // busy processor isn't in it: beside other packages' tests on a macOS runner,
-// lines of the test below took up to 2.4 s by the clock and under 0.6 s of
-// processor time.
+// lines of TestPatternWordsSecondReadBounded took up to 2.4 s by the clock and
+// under 0.6 s of processor time.
 //
 // It counts the whole process, not the calling test. So a test that uses it
 // must not call t.Parallel, and no test in this package may end with work
@@ -52,8 +52,9 @@ func processorTime(t *testing.T, work func()) time.Duration {
 
 // fiveTries measures until a time is within the limit, five times at most. It
 // returns every time taken and whether the last one was within the limit. A
-// slow stretch of the runner then has to cover all five to turn a test red,
-// while code that is too slow is too slow in each.
+// slow stretch of the runner has to cover all five to turn a test red. Code
+// that is past the limit every time still does; code near the limit, or slow
+// only now and then, passes with its first try within it.
 func fiveTries(limit time.Duration, measure func() time.Duration) (tries []time.Duration, within bool) {
 	for len(tries) < 5 && !within {
 		took := measure()
@@ -243,11 +244,12 @@ func TestClassifyTimeGrowsWithLength(t *testing.T) {
 // watchdog does. The others measure processor time, which a reading that only
 // waits, for the disk, for a lock or in a sleep, doesn't use, so without this
 // one nothing here would notice such a wait. It notices one only when it takes
-// a reading past the watchdog's 1.5 s: a shorter wait added to every reading
-// passes. It is this test because it times whole readings, directories
-// included, and has the most room: on macOS under the race detector they took
-// 49 ms at most. A busy runner alone would have to make five in a row take
-// about 30 times as long.
+// a reading past the watchdog's 1.5 s, in all five tries: a shorter wait added
+// to every reading passes, and so does one only the first try has. It is this
+// test because it times whole readings, directories included, and has the most
+// room: on macOS under the race detector the slowest of five runs took 49 ms.
+// A busy runner alone would have to make five tries in a row take about 30
+// times as long.
 func TestPatternWordsCountBounded(t *testing.T) {
 	_, inst := protectFixture(t)
 	dir := filepath.Join(inst, "wide")
@@ -308,8 +310,8 @@ func TestPatternWordsCountBounded(t *testing.T) {
 // its time is near the watchdog, as a few names under a short pattern don't.
 //
 // What it times is matching, so it goes by processor time (processorTime). By
-// the clock, one try on a busy macOS runner took 566 ms, past the limit, where
-// a quiet one took 36 ms at most.
+// the clock, one try on a hosted macOS runner took 566 ms and failed (#1808),
+// where the slowest of five earlier runs took 36 ms.
 func TestPatternWordsLongNamesCharged(t *testing.T) {
 	_, inst := protectFixture(t)
 	long := filepath.Join(inst, "long")
