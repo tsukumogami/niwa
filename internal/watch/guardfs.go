@@ -39,8 +39,8 @@ type guardFSInput struct {
 // malformed or adversarial payload can never coax a write through, in either mode.
 //
 // The OS sandbox cages only Bash subprocesses; the built-in
-// Write/Edit/MultiEdit/NotebookEdit tools run through the permission system, which a
-// dispatched session's bypassPermissions skips. So without this hook an injected
+// Write/Edit/MultiEdit/NotebookEdit tools run outside it, and which of their calls
+// pass is this hook's to decide in every containment mode. Without it an injected
 // review agent could write outside the instance (~/.ssh/authorized_keys, ~/.bashrc,
 // ~/.gitconfig hooksPath) and persist / gain code execution from merely reading an
 // untrusted PR. The guard closes that: a write whose resolved target is inside the

@@ -62,16 +62,15 @@ const (
 	mcpResourceDenyMatcher = "ListMcpResourcesTool|ReadMcpResourceTool"
 	// egressDenyMatcher matches the out-of-sandbox egress channels WebFetch and
 	// WebSearch. These make network calls OUTSIDE the OS sandbox (which cages only
-	// Bash subprocesses), so in sandbox mode they must be denied by a hook that
-	// fires even under bypassPermissions. MCP tools aren't listed here: the MCP
+	// Bash subprocesses), so in sandbox mode they must be denied by a hook, which
+	// fires under every permission mode. MCP tools aren't listed here: the MCP
 	// deny (mcpDenyMatcher) and the MCP resource deny (mcpResourceDenyMatcher)
 	// refuse them in every mode.
 	egressDenyMatcher = "WebFetch|WebSearch"
 	// fsGuardMatcher matches the built-in file-writing tools. Like the egress
-	// channels these run OUTSIDE the OS sandbox (through the permission system,
-	// which a dispatched session's bypassPermissions skips), so in sandbox mode a
-	// write that resolves outside the instance must be denied by a hook. This is the
-	// filesystem-escape counterpart to egressDenyMatcher. MultiEdit must be listed
+	// channels these run OUTSIDE the OS sandbox, so in every mode a hook decides
+	// which writes pass (see fsGuardCommand). This is the filesystem-escape
+	// counterpart to egressDenyMatcher. MultiEdit must be listed
 	// alongside Edit: under exact-list comparison "Edit" does not cover "MultiEdit".
 	fsGuardMatcher = "Write|Edit|MultiEdit|NotebookEdit"
 	// readGuardMatcher matches the built-in reading tools. They run outside the
@@ -900,7 +899,9 @@ func reviewHooks(instancePath string, sandbox bool) []reviewHook {
 // (a staged document session); its filesystem guard names the store's live/
 // directory, its tool list has Skill on it, and it adds the read guard on Read,
 // Glob and Grep and the skill guard for plugin. store is nil and plugin "" for
-// a review.
+// a review. The tool list refuses what the session-reach, MCP and egress denies
+// refuse too; those stay beside it, so that a mistake in one doesn't open the
+// other.
 func containedHooks(instancePath string, sandbox bool, store *KotoStore, plugin string) []reviewHook {
 	storeLive := ""
 	if store != nil {
