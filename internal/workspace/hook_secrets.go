@@ -58,7 +58,9 @@ type HookSecretsRequest struct {
 // output goes through Redact first.
 type HookSecrets struct {
 	values map[string]secret.Value
-	// Missing lists, sorted, each name no layer supplied a value for.
+	// Missing lists, sorted, each name Env has no value for. A name whose
+	// value holds a NUL byte is here and in values both: no environment can
+	// carry it, and Redact still has to know it.
 	Missing []string
 	// Problem, when not empty, is why resolution stopped short: the time
 	// bound, a configuration layer that couldn't be read, a vault defect. It
@@ -230,7 +232,8 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 		case got.causes != nil:
 			miss(n, got.causes[n])
 		default:
-			miss(n, CauseSecretTimedOut)
+			// No causes at all: the layers' work was abandoned above.
+			miss(n, CauseSecretAbandoned)
 		}
 	}
 	for _, line := range got.stale {
@@ -286,7 +289,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 				// a value; report only where it is.
 				problems = append(problems, personalParseProblem(perr))
 			} else {
-				personal = pruneGlobalOverride(parsed, want)
+				personal = pruneGlobalOverride(parsed, req.Config.Workspace.Name, want)
 			}
 		case !errors.Is(err, os.ErrNotExist):
 			unreadable = true
@@ -547,9 +550,12 @@ func pruneWorkspaceConfig(cfg *config.WorkspaceConfig, want map[string]bool) *co
 	return out
 }
 
-// pruneGlobalOverride is g holding only the wanted names of each block's
-// [env.secrets] and [claude.env.secrets], with each block's vault registry.
-func pruneGlobalOverride(g *config.GlobalConfigOverride, want map[string]bool) *config.GlobalConfigOverride {
+// pruneGlobalOverride is g holding only the wanted names of [env.secrets] and
+// [claude.env.secrets], with the vault registry, in the two blocks that apply
+// to the workspace: [global] and its own. The resolver walks every block it is
+// given, so another workspace's would have the vault asked for a key this one
+// has no use for, and that key's failure would stop this one's.
+func pruneGlobalOverride(g *config.GlobalConfigOverride, workspaceName string, want map[string]bool) *config.GlobalConfigOverride {
 	prune := func(o config.GlobalOverride) config.GlobalOverride {
 		r := config.GlobalOverride{Env: pruneEnv(o.Env, want), Vault: o.Vault}
 		if o.Claude != nil {
@@ -561,11 +567,8 @@ func pruneGlobalOverride(g *config.GlobalConfigOverride, want map[string]bool) *
 		return r
 	}
 	out := &config.GlobalConfigOverride{Global: prune(g.Global)}
-	for name, ws := range g.Workspaces {
-		if out.Workspaces == nil {
-			out.Workspaces = map[string]config.GlobalOverride{}
-		}
-		out.Workspaces[name] = prune(ws)
+	if ws, ok := g.Workspaces[workspaceName]; ok {
+		out.Workspaces = map[string]config.GlobalOverride{workspaceName: prune(ws)}
 	}
 	return out
 }

@@ -163,6 +163,8 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 			scrubGateText(workspaceConfigPath(g.workspaceRoot), 400), scrubGateText(g.cfgErr.Error(), 400))
 	}
 
+	// Before the time checks: a secret found missing earlier in the pass is
+	// still the reason for a later path, not the time that has since run out.
 	if reason := g.missingSecrets(); reason != "" {
 		return false, reason
 	}

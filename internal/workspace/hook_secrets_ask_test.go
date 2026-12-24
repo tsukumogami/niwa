@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,7 +214,7 @@ func TestResolveHookSecretsEndsWhenOpeningAProviderHangs(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("resolution took %s with a 100ms limit", took)
 	}
-	if want := "FROM_SLOW (" + string(CauseSecretTimedOut) + ")"; h.DescribeMissing() != want || !strings.Contains(h.Problem, "longer than 100ms") {
+	if want := "FROM_SLOW (" + string(CauseSecretAbandoned) + ")"; h.DescribeMissing() != want || !strings.Contains(h.Problem, "longer than 100ms") {
 		t.Errorf("described as %q with problem %q", h.DescribeMissing(), h.Problem)
 	}
 }
@@ -297,6 +298,40 @@ E_KEY = "declared, supplied by no layer here"
 		if got := h.DescribeMissing(); got != want {
 			t.Fatalf("described as\n  %s\nwant\n  %s", got, want)
 		}
+	}
+}
+
+// Another workspace's block in the personal config is no business of this one:
+// its key isn't asked for, and doesn't cost this workspace its own value.
+func TestResolveHookSecretsSkipsAnotherWorkspacesPersonalBlock(t *testing.T) {
+	isolateHookEnv(t)
+	cfg := parseHookConfig(t, `
+[env.secrets.optional]
+A_KEY = "supplied by each person"
+`)
+	dir := t.TempDir()
+	body := `[global.vault.provider]
+kind = "hookrec"
+
+[workspaces.` + cfg.Workspace.Name + `.env.secrets]
+A_KEY = "vault://ours"
+
+[workspaces.another-one.env.secrets]
+A_KEY = "vault://theirs"
+`
+	if err := os.WriteFile(filepath.Join(dir, GlobalConfigOverrideFile), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &recordingFactory{values: map[string]string{"ours": "fake-ours-1a", "theirs": "fake-theirs-2b"}}
+	h := ResolveHookSecrets(context.Background(), HookSecretsRequest{
+		Names: []string{"A_KEY"}, Config: cfg, GlobalConfigDir: dir,
+		Registry: newRecordingRegistry(t, f), SkipCredentialSync: true,
+	})
+	if got := secretEnvMap(h, []string{"A_KEY"})["A_KEY"]; got != "fake-ours-1a" {
+		t.Errorf("resolved %q, want this workspace's value; problem %q", got, h.Problem)
+	}
+	if got := f.askedKeys(); !slices.Equal(got, []string{"ours"}) {
+		t.Errorf("the vault was asked for %v, want only this workspace's key", got)
 	}
 }
 

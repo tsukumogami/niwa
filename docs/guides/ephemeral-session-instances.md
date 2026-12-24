@@ -2861,9 +2861,10 @@ layer. Or, when the command can answer without the key, take it off
 The reason tells these apart: the sign-in is missing or expired, the vault
 didn't answer in time, it can't be reached, it has no such key, it refused
 access, its client isn't installed, no configuration layer gives the key a
-value, and niwa stopped reading the key's layer because another key in it was
-refused. When niwa ran into something else, such as a configuration file it
-couldn't read, a warning line before the reason says what.
+value, niwa stopped reading the key's layer because another key in it was
+refused, and niwa's own time ran out before it could tell. When niwa ran into
+something else, such as a configuration file it couldn't read, a warning line
+before the reason says what.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
 that, and `niwa status --check-vault`, run in an instance, asks the vault

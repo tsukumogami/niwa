@@ -59,6 +59,9 @@ const (
 	// CauseSecretStopped: the name's own reference may be fine, but another
 	// key's failure ended the reading of the layer that holds it.
 	CauseSecretStopped MissingSecretCause = "niwa stopped reading its configuration layer when another key failed"
+	// CauseSecretAbandoned: the whole bound passed with something still
+	// running outside the providers' own calls, so no vault is to blame.
+	CauseSecretAbandoned MissingSecretCause = "niwa ran out of time before it could tell"
 	// CauseSecretOther: anything else.
 	CauseSecretOther MissingSecretCause = "it could not be resolved"
 )
