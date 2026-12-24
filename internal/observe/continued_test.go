@@ -1,0 +1,305 @@
+package observe
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+)
+
+// sessFirst is the id niwa's records name a continued session by, in tests
+// whose session runs under sessA.
+const sessFirst = "ffffffff-6666-4666-8666-666666666666"
+
+// continueAct has the runner's sessA be a continuation of sessFirst. Removal
+// answers for the recorded id alone.
+func continueAct(t *testing.T, h *actHarness) {
+	t.Helper()
+	m := testMarker(sessA)
+	m.RecordedID = sessFirst
+	if err := WriteMarker(hostdir.ObserverWatchedDir(h.home), m); err != nil {
+		t.Fatal(err)
+	}
+	h.w.cfg.Trees = func(context.Context, []TreeQuery) map[string]TreeReading {
+		return map[string]TreeReading{sessFirst: {Tree: TreeQuiet}}
+	}
+}
+
+func hostActs(t *testing.T, home string) int {
+	t.Helper()
+	host, err := ReadUnstickHost(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(host.Acts)
+}
+
+// TestAContinuedSessionsDialogIsLeftAlone holds an armed host to no act for a
+// session the runner continued: ten passes leave its line and nothing in the
+// host's history, its attempts or its wakes, and another session's dialog is
+// still acted on.
+func TestAContinuedSessionsDialogIsLeftAlone(t *testing.T) {
+	const sessC = "cccccccc-3333-4333-8333-333333333333"
+	h := newActHarness(t, delivered, nil)
+	continueAct(t, h)
+	other := testMarker(sessC)
+	other.DispatchID = "d-0003"
+	if err := WriteMarker(hostdir.ObserverWatchedDir(h.home), other); err != nil {
+		t.Fatal(err)
+	}
+	seen := armAt.Add(-time.Hour)
+	if err := WriteUnstickState(h.home, sessC, UnstickState{Class: ClassPermissionPrompt, FirstSeen: seen, Updated: seen}); err != nil {
+		t.Fatal(err)
+	}
+	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), waitingRowFor(sessC, "sandbox request")}}
+
+	pass(t, h.w)
+	h.waitAct(t)
+	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), busy(sessC, sessC[:8])}}
+	for range 9 {
+		pass(t, h.w)
+	}
+
+	lines := decisionLines(t, h.home, sessA)
+	if len(lines) == 0 {
+		t.Fatal("no line for the continued session")
+	}
+	for _, l := range lines {
+		if l["decision"] != string(DecisionCantTell) || l["reason"] != "state-unknown" {
+			t.Fatalf("line = %v", l)
+		}
+	}
+	if st := h.state(t); st.Attempts != 0 || len(st.Wakes) != 0 || !st.InFlight.IsZero() || st.PendingWake != nil || !st.FirstSeen.Equal(armAt.Add(-time.Hour)) {
+		t.Fatalf("state = %+v", st)
+	}
+	if st, err := ReadUnstickState(h.home, sessC); err != nil || len(st.Wakes) != 1 {
+		t.Fatalf("the other session's state = %+v, %v", st, err)
+	}
+	if n := hostActs(t, h.home); n != 1 {
+		t.Fatalf("the host's history holds %d acts, want the other session's alone", n)
+	}
+	if reqs := h.f.requests(); len(reqs) != 1 {
+		t.Fatalf("requests = %+v", reqs)
+	}
+}
+
+// TestAContinuedSessionsLineOnAnUnarmedHost is the same line where nothing
+// would act anyway.
+func TestAContinuedSessionsLineOnAnUnarmedHost(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	continueAct(t, h)
+	if err := Disarm(h.home); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, h.w)
+	if got := lineWords(decisionLines(t, h.home, sessA)); !reflect.DeepEqual(got, []string{"cant-tell/state-unknown"}) {
+		t.Fatalf("lines = %v", got)
+	}
+}
+
+// TestASessionResumeMovedIsActedOn acts on a session whose two ids are the
+// same again, as niwa resume leaves them.
+func TestASessionResumeMovedIsActedOn(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	m := testMarker(sessA)
+	m.RecordedID, m.PreviousID = sessA, sessFirst
+	if err := WriteMarker(hostdir.ObserverWatchedDir(h.home), m); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, h.w)
+	h.waitAct(t)
+	pass(t, h.w)
+	if st := h.state(t); st.Attempts != 1 || len(st.Wakes) != 1 {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+// TestAnOwedWakeOfAContinuedSessionIsKeptAndNotSent keeps the wake a stop left
+// owed while the session runs under another id than niwa's records name, and
+// drops it as stale once its day is over.
+func TestAnOwedWakeOfAContinuedSessionIsKeptAndNotSent(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	continueAct(t, h)
+	if err := WriteUnstickState(h.home, sessA, UnstickState{
+		Class: ClassPermissionPrompt, FirstSeen: armAt.Add(-time.Hour), Updated: armAt,
+		PendingWake: &PendingWake{StoppedAt: armAt, TurnID: "turn-1", Class: ClassPermissionPrompt},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.stop()
+	for range 3 {
+		pass(t, h.w)
+	}
+	got := lineWords(decisionLines(t, h.home, sessA))
+	if len(got) == 0 || strings.Join(got, "") != strings.Repeat("cant-tell/state-unknown", len(got)) {
+		t.Fatalf("lines = %v", got)
+	}
+	if st := h.state(t); st.PendingWake == nil || st.PendingWake.TurnID != "turn-1" || len(st.Wakes) != 0 {
+		t.Fatalf("state = %+v", st)
+	}
+
+	h.restart(delivered, armAt.Add(PendingWakeMaxAge))
+	pass(t, h.w)
+	got = lineWords(decisionLines(t, h.home, sessA))
+	if got[len(got)-1] != "cant-tell/"+string(WhyWakeStale) {
+		t.Fatalf("lines = %v", got)
+	}
+	if st := h.state(t); st.PendingWake != nil {
+		t.Fatalf("a stale wake was kept: %+v", st)
+	}
+	if n := len(h.f.requests()); n != 0 || hostActs(t, h.home) != 0 {
+		t.Fatalf("%d requests, %d acts in the host's history", n, hostActs(t, h.home))
+	}
+}
+
+// TestRemovalIsAskedUnderTheRecordedID asks removal's reading of a continued
+// session by the id niwa's records name, and takes the answer given for it.
+func TestRemovalIsAskedUnderTheRecordedID(t *testing.T) {
+	r := newMoveRig(t)
+	var asked []string
+	r.cfg = func(cfg *Config) {
+		cfg.Trees = func(_ context.Context, queries []TreeQuery) map[string]TreeReading {
+			for _, q := range queries {
+				asked = append(asked, q.Session)
+			}
+			return map[string]TreeReading{sessA: {Tree: TreeBusy}, sessB: {Tree: TreeQuiet}}
+		}
+	}
+	r.restart()
+	r.goesOn(continued)
+	r.pass()
+	r.reader.set(runner.Listing{Rows: []runner.Row{{ID: sessA[:8], SessionID: sessB, State: "stopped"}}}, nil)
+	r.pass()
+	if !reflect.DeepEqual(asked, []string{sessA}) {
+		t.Fatalf("removal was asked about %v", asked)
+	}
+	if l := lastReading(t, r.home, sessB); l["reason"] != ReasonTreeBusy {
+		t.Fatalf("line = %v, want the recorded id's busy tree", l)
+	}
+}
+
+// TestTheDaemonsSettleIsReadAfterAMove reads how a continued session ended
+// from the daemon's lines about its row's short id, which stays the first one.
+func TestTheDaemonsSettleIsReadAfterAMove(t *testing.T) {
+	r := newMoveRig(t)
+	log := filepath.Join(t.TempDir(), "daemon.log")
+	if err := os.WriteFile(log, []byte("[2026-12-07T12:30:00.000Z] [bg] bg settled "+sessA[:8]+" (killed)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	transcript := cleanTranscript(t)
+	r.cfg = func(cfg *Config) {
+		cfg.DaemonLog = log
+		cfg.Transcript = func(Marker) string { return transcript }
+		cfg.Trees = func(context.Context, []TreeQuery) map[string]TreeReading {
+			return map[string]TreeReading{sessA: {Tree: TreeQuiet}}
+		}
+	}
+	r.restart()
+	r.goesOn(continued)
+	r.pass()
+	r.reader.set(runner.Listing{Rows: []runner.Row{{ID: sessA[:8], SessionID: sessB, State: "stopped"}}}, nil)
+	r.pass()
+	if l := lastReading(t, r.home, sessB); l["class"] != string(ClassStoppedOnPurpose) || l["reason"] != ReasonStoppedKilled {
+		t.Fatalf("line = %v", l)
+	}
+}
+
+// TestFillInGivesNoSecondMarker leaves a session alone that has a marker under
+// either of its ids or beside another running id, and writes the others'.
+func TestFillInGivesNoSecondMarker(t *testing.T) {
+	with := func(session, recorded string) Marker {
+		m := testMarker(session)
+		m.RecordedID = recorded
+		return m
+	}
+	const third = "cccccccc-3333-4333-8333-333333333333"
+	for name, c := range map[string]struct {
+		there *Marker
+		found Marker
+		want  []string
+	}{
+		"no marker":                     {nil, with(sessB, sessA), []string{sessB}},
+		"one under the first id":        {ptrTo(testMarker(sessA)), with(sessB, sessA), []string{sessA}},
+		"one under the same running id": {ptrTo(testMarker(sessB)), with(sessB, sessA), []string{sessB}},
+		"one under an earlier new id":   {ptrTo(with(third, sessA)), with(sessB, sessA), []string{third}},
+		"one of another session":        {ptrTo(testMarker(third)), with(sessB, sessA), []string{sessB, third}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t)
+			dir := hostdir.ObserverWatchedDir(home)
+			if c.there != nil {
+				if err := WriteMarker(dir, *c.there); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var log bytes.Buffer
+			fillIn(context.Background(), Config{Home: home, Reader: &fakeReader{}, Log: &log, FillInTimeout: time.Second,
+				FillIn: func(context.Context, runner.Listing) ([]Marker, []error) { return []Marker{c.found}, nil }})
+			ms, bad := ReadMarkers(dir)
+			var got []string
+			for _, m := range ms {
+				got = append(got, m.SessionID)
+				if c.there != nil && m.SessionID == c.there.SessionID && m != *c.there {
+					t.Fatalf("the marker that was there reads %+v", m)
+				}
+			}
+			if len(bad) != 0 || !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("markers %v (bad %v), want %v; log %s", got, bad, c.want, log.String())
+			}
+		})
+	}
+}
+
+// TestFillInLeavesAMarkerItCantRead writes none beside a file under the first
+// id that doesn't read as a marker.
+func TestFillInLeavesAMarkerItCantRead(t *testing.T) {
+	home := testHome(t)
+	dir := hostdir.ObserverWatchedDir(home)
+	if err := os.WriteFile(filepath.Join(dir, sessA+markerSuffix), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := testMarker(sessB)
+	m.RecordedID = sessA
+	fillIn(context.Background(), Config{Home: home, Reader: &fakeReader{}, Log: &bytes.Buffer{}, FillInTimeout: time.Second,
+		FillIn: func(context.Context, runner.Listing) ([]Marker, []error) { return []Marker{m}, nil }})
+	if exists(filepath.Join(dir, sessB+markerSuffix)) {
+		t.Fatal("a second marker was written")
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+// TestALaterSpellOfUnreadableStateIsSaidAgain writes the line once for each
+// spell in which the kept state can't be read, whatever the passes between
+// them had to write.
+func TestALaterSpellOfUnreadableStateIsSaidAgain(t *testing.T) {
+	r := newStopRig(t)
+	at := func(min int) { r.at(limitAt.Add(time.Duration(min) * time.Minute)) }
+	at(10)
+	path := filepath.Join(UnstickDir(r.home), sessA+".json")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unreadable = "usage-limit/cant-tell/attempts-unreadable"
+	r.write(path, "{broken")
+	at(12)
+	at(14)
+	r.want(beforeReset, unreadable)
+	r.write(path, string(good))
+	at(16)
+	between := r.words()
+	r.write(path, "{broken")
+	at(18)
+	at(20)
+	if got, want := r.words(), append(between, unreadable); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stop lines = %v, want %v", got, want)
+	}
+}

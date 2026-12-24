@@ -352,7 +352,7 @@ var sharedParts = map[string]parts{
 			LastActivity LastLine LetGoNotIn ListClaudeSessionsFunc ListedRemovals ListJobsRoot ListProcessesFunc
 			LoadReviewHeads LookupStopText MappedSessionRow MappingNamesInstance MappingsByInstance MarkRemovingFunc
 			ModeActivityFor ModeRecordFor NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
-			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping OnReapShell OnReapStepBudget
+			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
 			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
 			PrintVerdictsJSON QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RefusalAnswerOf
@@ -394,8 +394,8 @@ var sharedParts = map[string]parts{
 			Activity ActivityDoc ActivityLedger CheckedLaunchRecords DecodeJobState Encode ErrDraftNotBeneath
 			ErrDraftUnreadable ErrInstanceDir FirstNonEmpty HasReviewNeedFields Hold Identity JobEntryGone JobStateOwnerUID
 			JoinCandidates LastPersonTurn LaunchModeFact List ListWorkspaceSessions LivenessEnv LoadWorkspaceConfig
-			ModeAnswered ModeFact NewCandidate OpenDraftWalk OpenInstanceFile OpenReviewDraft OpenReviewDraftFile
-			ProbeConfigFile ProbeWorkspaceRoot ReadHoldFunc ReadJobStateFileChecked ReadReviewDraft ReapIdleGrace
+			ModeAnswered ModeAnswers.For ModeFact NewCandidate NewModeAnswers OpenDraftWalk OpenInstanceFile OpenReviewDraft
+			OpenReviewDraftFile ProbeConfigFile ProbeWorkspaceRoot ReadHoldFunc ReadJobStateFileChecked ReadReviewDraft ReapIdleGrace
 			ReapIdleGraceFloor ResolveActivity ReviewAnswerNoteText ReviewDraftReader ReviewNeedNoteText ReviewSessionRow
 			ScanPersonTurn ScanSessionTranscript StagedReviewRecords StagedSessionRecords State StateModeFact TranscriptPath TranscriptPathFor
 			WakeFact WorkspaceConfigPath WorkspaceModeCommand`,

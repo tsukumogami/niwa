@@ -15,11 +15,11 @@ import (
 // now, for a mode request. A session niwa can't resolve sends its record as
 // unreadable and no activity. A variable so a test can supply them.
 var modeOwnFacts = func(m observe.Marker, now time.Time) (clidoc.ModeFact, clidoc.Activity) {
-	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
-	if err != nil || c.SessionID != m.SessionID {
+	c, ok := observedCandidate(m)
+	if !ok {
 		return clidoc.ModeFact{Unreadable: true}, clidoc.Activity{}
 	}
-	return sessionlist.ModeFact(c.WorkspaceRoot, c), sessionlist.Activity(c, now)
+	return sessionlist.ModeFact(c.WorkspaceRoot, c), observedActivity(c, m, now, false)
 }
 
 // mode is Config.Mode: the pass's gate asks a mode command with final_say

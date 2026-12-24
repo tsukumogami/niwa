@@ -281,6 +281,7 @@ type CurrentIDs struct {
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
 // in, and its row's pid (zero when it has no row or the row has no pid).
+// Session is the id niwa's records name, which removal looks a session up by.
 type TreeQuery struct {
 	Session  string
 	Instance string
@@ -571,7 +572,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		case NeedsTree(rows):
 			// Only a marker entry gets here: an unwatched entry is made
 			// only for a session with a live row.
-			q := TreeQuery{Session: m.SessionID, Instance: m.Instance}
+			q := TreeQuery{Session: m.Recorded(), Instance: m.Instance}
 			if len(rows) == 1 {
 				q.PID = rows[0].PID
 			}
@@ -611,7 +612,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		if snaps[i].ListingUnreadable || !NeedsTree(snaps[i].Rows) {
 			continue
 		}
-		snaps[i].Tree = answered(trees[m.SessionID], snaps[i].Rows)
+		snaps[i].Tree = answered(trees[m.Recorded()], snaps[i].Rows)
 		if kind := snaps[i].Tree.ListFailure; kind != "" {
 			w.reportFault("process", kind, fmt.Sprintf("the process listing couldn't be read (%s)", kind))
 		}
@@ -1151,6 +1152,8 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	if decision == DecisionAct || decision == DecisionWouldAct {
 		if why := w.stopStanding(m, now); why != "" {
 			decision, reason = refusalDecision(why), why
+		} else if m.continued() {
+			decision, reason = DecisionCantTell, OutcomeStateUnknown
 		}
 	}
 	// The answer gate is asked only about a session the table would get
@@ -2079,8 +2082,10 @@ func Run(ctx context.Context, cfg Config) error {
 // that has none. It reads one runner listing for that, under
 // cfg.FillInTimeout, and when the listing can't be read it fills in nothing
 // and says so once. A session that already has a marker keeps it untouched:
-// the one dispatch wrote is never replaced. Every error FillIn returns, and
-// every marker that can't be written, is logged once; none stops the watcher.
+// the one dispatch wrote is never replaced, and a session the runner continued
+// gets none beside the one it has under an earlier id. Every error FillIn
+// returns, and every marker that can't be written, is logged once; none stops
+// the watcher.
 func fillIn(ctx context.Context, cfg Config) {
 	if cfg.FillIn == nil {
 		return
@@ -2101,12 +2106,21 @@ func fillIn(ctx context.Context, cfg Config) {
 		}
 	}
 	dir := hostdir.ObserverWatchedDir(cfg.Home)
+	watched := map[string]bool{}
+	there, _ := ReadMarkers(dir)
+	for _, m := range there {
+		watched[m.Recorded()] = true
+	}
+	free := func(id string) bool {
+		_, err := os.Lstat(filepath.Join(dir, id+markerSuffix))
+		return errors.Is(err, os.ErrNotExist)
+	}
 	for _, m := range markers {
 		if !runner.BareName(m.SessionID) {
 			fmt.Fprintf(cfg.Log, "niwa observe: not filling in session %q: its id is not a bare name\n", m.SessionID)
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, m.SessionID+markerSuffix)); !errors.Is(err, os.ErrNotExist) {
+		if watched[m.Recorded()] || !free(m.SessionID) || !free(m.Recorded()) {
 			// A marker is there already (or can't be checked): leave it.
 			continue
 		}

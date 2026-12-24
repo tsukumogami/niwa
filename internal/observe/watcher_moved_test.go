@@ -892,6 +892,42 @@ func TestAStopIsCorrectedByEitherID(t *testing.T) {
 	}
 }
 
+// TestACorrectionNeverPicksBetweenSessions names a stop by a leading part that
+// one of a moved session's two ids shares with another session, which stopped
+// on the same pass. Either way it's refused and nothing is written, and the
+// moved session's own id in full still finds its stop.
+func TestACorrectionNeverPicksBetweenSessions(t *testing.T) {
+	for _, c := range []struct{ what, other, part, full string }{
+		{"the first id", "aaaaaaaa-9999-4999-8999-999999999999", "aaaaaaaa", sessA},
+		{"the id it runs under now", "bbbbbbbb-9999-4999-8999-999999999999", "bbbbbbbb", sessB},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			r := newMoveRig(t)
+			r.mark(testMarker(c.other))
+			other := waitingRowFor(c.other, "sandbox request")
+			r.reader.set(runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), other}}, nil)
+			r.pass()
+			r.goesOn(continued)
+			r.reader.set(runner.Listing{Rows: []runner.Row{busy(sessB, sessA[:8]), other}}, nil)
+			r.pass()
+			stops := readStops(t, r.home)
+			if len(stops) != 2 || !stops[0].T.Equal(stops[1].T) {
+				t.Fatalf("stops = %+v, want one of each session at the same time", stops)
+			}
+			_, err := Correct(r.home, c.part, stops[0].T, ClassQuestionDialog, "", r.clock.now())
+			if err == nil || !strings.Contains(err.Error(), "more than one session") {
+				t.Fatalf("a part both sessions have: %v, want it refused", err)
+			}
+			if got, err := readCorrections(r.home); err != nil || len(got) != 0 {
+				t.Fatalf("corrections = %+v, %v, want none", got, err)
+			}
+			if line, err := Correct(r.home, c.full, stops[0].T, ClassQuestionDialog, "", r.clock.now()); err != nil || line.Session != sessA {
+				t.Fatalf("correction by the full id = %+v, %v, want the moved session's", line, err)
+			}
+		})
+	}
+}
+
 // TestAnOddPreviousSessionIsDropped reads a line whose previous id is no bare
 // name, or its own: the line stands, the tie doesn't.
 func TestAnOddPreviousSessionIsDropped(t *testing.T) {

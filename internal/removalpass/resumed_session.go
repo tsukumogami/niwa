@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -17,6 +18,12 @@ import (
 // the two ids together, with the same checks wherever niwa does it: `niwa
 // authority check` (resumedDispatch in internal/authcheck), and retask and
 // resume (ResumedRunningID and the running-id match in resolveLaunchRecord).
+// The observer alone asks ObservedRunningID, which reads the directory it is
+// given and says when the tie is certain.
+
+// RecordsRoot gives the directory an agent keeps its session records in, or ""
+// when there is none to read.
+type RecordsRoot func(agentplan.SessionRecords) string
 
 // ResumedOriginal is the id sessionID resumes, by the agent's own record, and
 // that record's working directory, normalized. It holds only when exactly one
@@ -29,6 +36,11 @@ import (
 // MaxCallerRecordBytes. Two records naming it identify nobody, and any read
 // that fails ties to nothing.
 func ResumedOriginal(sessionID string) (original, cwd string, ok bool) {
+	return resumedOriginal(sessionID, CallerRecordsRoot)
+}
+
+// resumedOriginal is ResumedOriginal over the records under recordsRoot.
+func resumedOriginal(sessionID string, recordsRoot RecordsRoot) (original, cwd string, ok bool) {
 	for _, ag := range agent.All() {
 		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if !ok {
@@ -38,7 +50,7 @@ func ResumedOriginal(sessionID string) (original, cwd string, ok bool) {
 		if len(r.ResumeIDPath) == 0 || r.FileName == "" {
 			continue
 		}
-		root := CallerRecordsRoot(r)
+		root := recordsRoot(r)
 		if root == "" {
 			continue
 		}
@@ -71,7 +83,12 @@ func ResumedOriginal(sessionID string) (original, cwd string, ok bool) {
 // session mapping, which must be dispatch-written and name the instance. The
 // mapping is returned as read. instance is compared symlinks resolved.
 func ResumedTie(sessionID, instance, root string) (string, workspace.SessionMapping, bool) {
-	original, cwd, ok := ResumedOriginal(sessionID)
+	return resumedTie(sessionID, instance, root, CallerRecordsRoot)
+}
+
+// resumedTie is ResumedTie over the records under recordsRoot.
+func resumedTie(sessionID, instance, root string, recordsRoot RecordsRoot) (string, workspace.SessionMapping, bool) {
+	original, cwd, ok := resumedOriginal(sessionID, recordsRoot)
 	if !ok || !removal.PathWithin(cwd, instance) {
 		return "", workspace.SessionMapping{}, false
 	}
@@ -91,10 +108,31 @@ func ResumedTie(sessionID, instance, root string) (string, workspace.SessionMapp
 // before they followed the tie, so a failed lookup never widens what either
 // acts on.
 func ResumedRunningID(original, instancePath, root string) string {
-	if !workspace.ValidSessionID(original) || instancePath == "" {
-		return original
+	if running, ok := ObservedRunningID(original, instancePath, root, CallerRecordsRoot); ok {
+		return running
 	}
-	running := ""
+	return original
+}
+
+// ObservedRunningID is ResumedRunningID with the same checks over the records
+// under recordsRoot, and it says whether the answer is certain. It is only
+// when the agent has a record of original that can be read, and at most one
+// such record names a different resume id, which ResumedTie's checks tie back
+// to original in that instance. With none that does, the session runs under
+// original. Otherwise ok is false, and running is the id the record names when
+// there is one, which niwa couldn't tie to the session, and empty when there
+// isn't or two records disagree.
+//
+// It is for the observer only, which reads the records in the directory it
+// reads the listing's job states from. No authority, stop, retask, resume or
+// removal code may call it: those act on what a session says it is, a session
+// can set its own $HOME, and so they read under the home the user database
+// names (CallerRecordsRoot).
+func ObservedRunningID(original, instancePath, root string, recordsRoot RecordsRoot) (running string, ok bool) {
+	if !workspace.ValidSessionID(original) || instancePath == "" {
+		return "", false
+	}
+	found := false
 	for _, ag := range agent.All() {
 		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if !ok {
@@ -104,34 +142,38 @@ func ResumedRunningID(original, instancePath, root string) string {
 		if len(r.ResumeIDPath) == 0 || r.FileName == "" {
 			continue
 		}
-		recRoot := CallerRecordsRoot(r)
+		recRoot := recordsRoot(r)
 		if recRoot == "" {
 			continue
 		}
 		dirs, err := descend(recRoot, r.Depth)
 		if err != nil {
-			return original
+			return "", false
 		}
 		for _, dir := range dirs {
 			doc, ok := ReadSessionRecordDoc(dir, r)
 			if !ok || StringAt(doc, r.IDPath) != original {
 				continue
 			}
+			found = true
 			id := StringAt(doc, r.ResumeIDPath)
 			if id == "" || id == original {
 				continue
 			}
 			if running != "" {
-				return original
+				return "", false
 			}
 			running = id
 		}
 	}
-	if running == "" || !workspace.ValidSessionID(running) {
-		return original
+	switch {
+	case !found:
+		return "", false
+	case running == "":
+		return original, true
+	case !workspace.ValidSessionID(running):
+		return "", false
 	}
-	if o, _, ok := ResumedTie(running, workspace.CanonicalPath(instancePath), root); !ok || o != original {
-		return original
-	}
-	return running
+	o, _, tied := resumedTie(running, workspace.CanonicalPath(instancePath), root, recordsRoot)
+	return running, tied && o == original
 }

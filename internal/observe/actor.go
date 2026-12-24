@@ -108,6 +108,17 @@ const OutcomeHeldForPerson = "held-for-person"
 // be read. The pass records it as cant-tell, with reason hold-unreadable.
 const OutcomeHoldUnreadable = "hold-unreadable"
 
+// OutcomeStateUnknown is retask's state word for a session it can't tell
+// about, and the reason on the line of a session that would be acted on and
+// that the runner continued under another id than niwa's records name. Retask
+// finds a session by the recorded id and can't tell which of the two it would
+// stop or wake, so nothing is tried.
+const OutcomeStateUnknown = "state-unknown"
+
+// continued reports whether the runner has m's session under another id than
+// niwa's records name.
+func (m Marker) continued() bool { return m.Recorded() != m.SessionID }
+
 // actJob is one act on the actor's queue.
 type actJob struct {
 	m   Marker
@@ -355,14 +366,15 @@ func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
 // finishPending decides about the wake m's session is owed. A niwa stop that
 // stands, or that niwa can't rule out, drops it first, whether or not acting
 // is on: leave naming stopped-on-purpose, or cant-tell naming what couldn't be
-// read, and the session stays down. Else it is stale, and
-// dropped with a cant-tell line naming wake-stale, when its turn id is
-// unknown, it is PendingWakeMaxAge old, or the session is no longer stopped
-// or its instance is gone; the session is left as it is for a person. Else
-// the decision table runs again for the dialog the stop was for, with its
-// wait already stood, so mode, wait record, limits and person activity are
-// checked again. An act finishes the wake without a second stop and writes
-// the state itself, which started reports; any other decision is a line.
+// read, and the session stays down. Else it is stale, and dropped with a
+// cant-tell line naming wake-stale, when its turn id is unknown, it is
+// PendingWakeMaxAge old, or the session is no longer stopped or its instance
+// is gone; the session is left as it is for a person. A wake owed to a session
+// the runner continued under another id is kept and not sent. Else the
+// decision table runs again for the dialog the stop was for, with its wait
+// already stood, so mode, wait record, limits and person activity are checked
+// again. An act finishes the wake without a second stop and writes the state
+// itself, which started reports; any other decision is a line.
 func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, started bool) {
 	pw := *st.PendingWake
 	dialog := pw.Class
@@ -379,6 +391,10 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 		class.State() != StateStopped || class == ClassFinished || class == ClassGone {
 		st.PendingWake = nil
 		line.Decision, line.Reason = DecisionCantTell, WhyWakeStale
+		return []DecisionLine{line}, false
+	}
+	if m.continued() {
+		line.Decision, line.Reason = DecisionCantTell, OutcomeStateUnknown
 		return []DecisionLine{line}, false
 	}
 	in := w.decideInput(m, dialog, false, w.hostFor(host), canAct, now)
