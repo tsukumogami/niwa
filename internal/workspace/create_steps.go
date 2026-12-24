@@ -50,7 +50,7 @@ func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, deliver
 	if removeErr != nil {
 		return fmt.Errorf("%w; niwa couldn't remove the folder %s it had made: %w", err, instanceRoot, removeErr)
 	}
-	if linkErr := removeHookNiwa(workspaceRoot, filepath.Base(instanceRoot)); linkErr != nil {
+	if linkErr := RemoveHookNiwa(workspaceRoot, filepath.Base(instanceRoot)); linkErr != nil {
 		return fmt.Errorf("%w; niwa couldn't remove the link it had made for the instance: %w", err, linkErr)
 	}
 	return err

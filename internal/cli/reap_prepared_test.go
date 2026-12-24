@@ -130,10 +130,14 @@ func TestReapPreparedLeftover_BeforeTheMarker(t *testing.T) {
 	}
 }
 
-// The settings file of a composed launch is niwa's own: alone it keeps
-// nothing. The same file under another name does.
+// The settings file of a composed launch is niwa's own, and so is what a kill
+// left of writing it: alone neither keeps anything. The same file under another
+// name does.
 func TestReapLaunchSettingsFile(t *testing.T) {
-	for name, taken := range map[string]bool{"launch-settings.json": true, "launch-settings.txt": false} {
+	for name, taken := range map[string]bool{
+		"launch-settings.json": true, "launch-settings.json.12.tmp": true,
+		"launch-settings.txt": false, "launch-settings.json.bak": false,
+	} {
 		root := setupHookWorkspace(t, true)
 		lockTestHome(t)
 		now := time.Now()

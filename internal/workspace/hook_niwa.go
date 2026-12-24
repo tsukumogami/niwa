@@ -105,9 +105,9 @@ func PreparedHookNiwa(instanceRoot string) (string, error) {
 	return link, nil
 }
 
-// removeHookNiwa removes the folder WriteHookNiwa made for an instance whose
+// RemoveHookNiwa removes the folder WriteHookNiwa made for an instance whose
 // create failed.
-func removeHookNiwa(workspaceRoot, instanceName string) error {
+func RemoveHookNiwa(workspaceRoot, instanceName string) error {
 	subs, err := hookNiwaSubs(instanceName)
 	if err != nil {
 		return err
