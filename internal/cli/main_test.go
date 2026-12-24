@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
@@ -173,8 +174,9 @@ func observerSpawnsFor(home string) int {
 }
 
 // preStubPath is PATH as the test binary started with, before
-// runWithAgentStubs replaced it. Only the live gates read it: livegate links
-// the real claude into its run's PATH, and finds it on this one.
+// runWithAgentStubs replaced it. The live gates read it, since livegate links
+// the real claude into its run's PATH and finds it on this one, and so do the
+// tests in dispatch_mcp_probe_test.go, which put ghStubDir ahead of it.
 var preStubPath string
 
 // preStubEnv is the process environment as runWithAgentStubs found it, before
@@ -233,7 +235,8 @@ func runWithAgentStubs(m *testing.M) int {
 	// niwa asks gh for a token whenever no variable carries one, so many
 	// tests start gh without meaning to. They get a stand-in nobody is signed
 	// in to, never the developer's own.
-	ghInvocations, err := stubGh(filepath.Join(dir, "gh-stub"))
+	ghStubDir = filepath.Join(dir, "gh-stub")
+	ghInvocations, err := ghstub.Install(ghStubDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "putting the gh stand-in on PATH: %v\n", err)
 		return 1
@@ -309,6 +312,11 @@ func runWithAgentStubs(m *testing.M) int {
 	// them at their fake forges the same way; the one that checks the
 	// release build puts testhook's answer back.
 	removalpass.RemovalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
+
+	// The fake forges these tests start answer on plain http at a loopback
+	// address, which only the functional build accepts. A test of what a
+	// release build refuses puts testhook's answer back.
+	releaseAPIURLLoopbackHTTP = func() bool { return true }
 
 	// A test that holds an instance's lock and expects the refusal shouldn't
 	// wait the production 20 seconds for it; one that tests the wait sets its

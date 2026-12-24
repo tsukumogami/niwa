@@ -477,6 +477,9 @@ func TestWakeChecksEachReasonWordOnce(t *testing.T) {
 		{clidoc.WakeUnknownNoToken, []string{pull}, func(t *testing.T, f *checksPassFixture) {
 			wakeToken = func() string { return "" }
 		}},
+		{clidoc.WakeUnknownAPIURLInvalid, []string{pull}, func(t *testing.T, f *checksPassFixture) {
+			t.Setenv("NIWA_GITHUB_API_URL", "http://ghe.example/api/v3")
+		}},
 		{clidoc.WakeUnknownRateLimited, []string{pull}, func(t *testing.T, f *checksPassFixture) {
 			f.forge.code, f.forge.body = http.StatusForbidden, `{"message":"API rate limit exceeded"}`
 			f.forge.headers = map[string]string{"X-RateLimit-Remaining": "0"}

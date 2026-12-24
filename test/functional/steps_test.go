@@ -175,6 +175,7 @@ func (s *testState) buildEnv() []string {
 	for k, v := range s.envOverrides {
 		env = append(env, k+"="+v)
 	}
+	noteStrayGh(env)
 	return env
 }
 

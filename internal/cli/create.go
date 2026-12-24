@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
-	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
@@ -209,8 +208,10 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	token := resolveGitHubToken()
-	gh := github.NewAPIClient(token)
+	gh, err := newGitHubClient(resolveGitHubToken)
+	if err != nil {
+		return err
+	}
 
 	// Built here rather than with the rest of the applier wiring below because
 	// the reconcile needs a fetcher and a reporter; everything else it needs

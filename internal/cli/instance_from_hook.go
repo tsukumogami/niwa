@@ -17,7 +17,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
-	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
@@ -1000,8 +999,10 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 		return provisionResult{}, err
 	}
 
-	token := resolveGitHubToken()
-	gh := github.NewAPIClient(token)
+	gh, err := newGitHubClient(resolveGitHubToken)
+	if err != nil {
+		return provisionResult{}, err
+	}
 
 	applier := newProvisionApplier(gh)
 	configureDeveloperHome(applier)
