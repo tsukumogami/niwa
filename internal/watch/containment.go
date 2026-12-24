@@ -35,10 +35,17 @@ import (
 // it also accepts commas, spaces, and hyphens there, splitting on "|" or "," and
 // trimming each token. A matcher with any other character, such as ".", "*", or
 // "(", is treated as a regular expression. Every matcher below except
-// mcpDenyMatcher is in the exact-list form, so each token names exactly one
-// tool, never a prefix or a substring. mcpDenyMatcher is the one regular
-// expression: it has to cover a prefix.
+// toolListMatcher and mcpDenyMatcher is in the exact-list form, so each token
+// names exactly one tool, never a prefix or a substring. mcpDenyMatcher is the
+// one regular expression: it has to cover a prefix. "*" on its own matches
+// every tool.
 const (
+	// toolListMatcher matches every tool call, so the tool list is checked
+	// against a name nobody listed anywhere (see GuardToolsDecision).
+	toolListMatcher = "*"
+	// skillGuardMatcher matches the Skill tool, which only a document session
+	// may call (see GuardSkillDecision).
+	skillGuardMatcher = "Skill"
 	// mcpDenyMatcher matches every MCP tool. Claude Code names MCP tools
 	// mcp__<server>__<tool>, and the "^" makes it compare the matcher as a regular
 	// expression, so this covers every server's tools rather than only a tool
@@ -55,16 +62,15 @@ const (
 	mcpResourceDenyMatcher = "ListMcpResourcesTool|ReadMcpResourceTool"
 	// egressDenyMatcher matches the out-of-sandbox egress channels WebFetch and
 	// WebSearch. These make network calls OUTSIDE the OS sandbox (which cages only
-	// Bash subprocesses), so in sandbox mode they must be denied by a hook that
-	// fires even under bypassPermissions. MCP tools aren't listed here: the MCP
+	// Bash subprocesses), so in sandbox mode they must be denied by a hook, which
+	// fires under every permission mode. MCP tools aren't listed here: the MCP
 	// deny (mcpDenyMatcher) and the MCP resource deny (mcpResourceDenyMatcher)
 	// refuse them in every mode.
 	egressDenyMatcher = "WebFetch|WebSearch"
 	// fsGuardMatcher matches the built-in file-writing tools. Like the egress
-	// channels these run OUTSIDE the OS sandbox (through the permission system,
-	// which a dispatched session's bypassPermissions skips), so in sandbox mode a
-	// write that resolves outside the instance must be denied by a hook. This is the
-	// filesystem-escape counterpart to egressDenyMatcher. MultiEdit must be listed
+	// channels these run OUTSIDE the OS sandbox, so in every mode a hook decides
+	// which writes pass (see fsGuardCommand). This is the filesystem-escape
+	// counterpart to egressDenyMatcher. MultiEdit must be listed
 	// alongside Edit: under exact-list comparison "Edit" does not cover "MultiEdit".
 	fsGuardMatcher = "Write|Edit|MultiEdit|NotebookEdit"
 	// readGuardMatcher matches the built-in reading tools. They run outside the
@@ -76,12 +82,12 @@ const (
 	// postGuardMatcher matches Bash so the post-guard can inspect gh commands and
 	// refuse a review/comment post. Applied in every mode (accident prevention).
 	postGuardMatcher = "Bash"
-	// autoAllowMatcher matches the normal review tools. In the operator-approval
-	// posture the session runs under a non-bypass permission mode, so these tools --
-	// which would otherwise prompt and hang a --bg session -- need an explicit allow
-	// decision. Bash egress stays caged by the OS sandbox and posting stays blocked by
-	// the post-guard (an explicit deny overrides this allow), so auto-allowing here does
-	// not widen the boundary; it restores the autonomy bypassPermissions gave for free.
+	// autoAllowMatcher matches the normal review tools. ReviewPermissionMode refuses
+	// a call that needs approval, so in a sandboxed session these need an explicit
+	// allow decision. Bash stays caged by the OS sandbox, and a refusal from any
+	// other hook overrides this allow. Without the sandbox nothing cages Bash, so
+	// there it gets no allow and only the read-only commands Claude Code runs
+	// without approval work.
 	// It shares the Bash channel with the post-guard as a distinct matcher entry.
 	autoAllowMatcher = "Bash|Read|Glob|Grep"
 	// sessionReachDenyMatcher matches the Claude Code tools that reach other
@@ -100,8 +106,9 @@ const (
 	// that reuses the matcher with a different command can't stand in for niwa's.
 	// The hook has limits:
 	//
-	//   - With watch_sandbox = off, Bash has full access, so the hook is accident
-	//     prevention only, like the post-guard.
+	//   - With watch_sandbox = off, no sandbox holds the Bash commands that run
+	//     without approval, so for them the hook is accident prevention
+	//     only, like the post-guard.
 	//   - In sandbox mode it relies on noEgressSandboxStanza keeping unix sockets
 	//     disallowed, which is what keeps Bash off Claude Code's local
 	//     cross-session inbox.
@@ -306,73 +313,86 @@ func mcpResourceDenyHook() map[string]any {
 	}
 }
 
-// fsGuardHook returns the PreToolUse hook that guards a filesystem escape via the
-// built-in Write/Edit/MultiEdit/NotebookEdit tools. It is applied in sandbox mode
-// only. The OS sandbox confines Bash writes to the instance, but the built-in file
-// tools run through the permission system, so this hook is the closure for that
-// channel, the filesystem counterpart to egressDenyHook. It delegates the decision to
-// `niwa watch guard-fs --root <instancePath>`, which resolves the target path against
-// that explicit instance root. Baking the instance path into the hook (rather than
-// letting the guard infer it from CLAUDE_PROJECT_DIR or cwd) makes the containment
-// root niwa's own record, immune to an ambient value inherited wider than the instance.
+// fsGuardHook returns the PreToolUse hook that guards the built-in
+// Write/Edit/MultiEdit/NotebookEdit tools, which run outside the OS sandbox. It
+// is applied in every mode and delegates the decision to `niwa watch guard-fs
+// --root <instancePath>`. Baking the instance path into the hook, rather than
+// letting the guard infer it, makes the containment root niwa's own record.
 //
-// The guard runs under failClosedWrapper in both postures, which maps any non-zero
-// exit, a missing binary included, to exit 2 (block). The posture changes what the
-// guard decides:
+// A write outside the instance is a hard deny, as are writes to the instance's
+// own .claude/ tree, .mcp.json and .niwa/, through a symlink that can't be
+// resolved, or to a file with more than one hard link. What the guard approves
+// depends on the sandbox: every other in-instance write with it, and only the
+// two draft files without it (see GuardFSApprove). storeLive is the koto store
+// directory a document session may also write, or "" for a review.
 //
-//   - ask == false (hard-deny posture, the shipped floor): the guard exits 0 (inside)
-//     or non-zero (outside / fail-closed). An out-of-instance write is a hard deny --
-//     correct under bypassPermissions, where a hook's ask is inert.
-//   - ask == true (operator-approval posture): the guard runs with --ask-outside and
-//     prints an allow/ask PreToolUse decision on stdout and exits 0, or exits 2 for a
-//     fail-closed deny. Under a non-bypass permission mode the harness honors the
-//     decision, so an out-of-instance write surfaces an operator approval that fails
-//     closed if unanswered, while an in-instance write is auto-approved.
-//
-// In both postures a write to the instance's own .claude/ tree or .mcp.json, through
-// a symlink that can't be resolved, or to a file with more than one hard link is a
-// hard deny, never an operator approval (see GuardFSDecision). The command, built by
-// fsGuardCommand, names this instance and posture and is part of the hook's
-// identity.
-func fsGuardHook(instancePath string, ask bool) map[string]any {
-	return fsGuardHookStore(instancePath, ask, "")
+// The guard runs under failClosedWrapper, which maps any non-zero exit, a
+// missing binary included, to exit 2 (block).
+func fsGuardHook(instancePath string, sandbox bool, storeLive string) map[string]any {
+	return hookEntry(fsGuardMatcher, fsGuardCommand(instancePath, sandbox, storeLive))
 }
 
-// fsGuardHookStore is fsGuardHook for a session that may also write one koto
-// store's live/ directory outside its instance (see KotoStore); storeLive is
-// "" for a review.
-func fsGuardHookStore(instancePath string, ask bool, storeLive string) map[string]any {
-	return map[string]any{
-		"matcher": fsGuardMatcher,
-		"hooks": []any{
-			map[string]any{
-				"type":    "command",
-				"command": fsGuardCommandStore(instancePath, ask, storeLive),
-			},
-		},
-	}
-}
-
-// fsGuardCommand returns the filesystem guard's hook command for an instance and a
-// posture. It is part of the hook's identity, so VerifyReviewSettings rebuilds it
-// from the instance path and posture: an entry whose --root names another
-// directory, or that was built for the other posture, is not niwa's guard.
-func fsGuardCommand(instancePath string, ask bool) string {
-	return fsGuardCommandStore(instancePath, ask, "")
-}
-
-// fsGuardCommandStore is fsGuardCommand with the koto store's live/ directory
-// a document session may write, passed as --store. The store is part of the
-// hook's identity, as the root is.
-func fsGuardCommandStore(instancePath string, ask bool, storeLive string) string {
+// fsGuardCommand returns the filesystem guard's hook command. It is the hook's
+// identity, so VerifyReviewSettings rebuilds it: an entry whose --root or
+// --store names another directory, or that approves something else, is not
+// niwa's guard.
+func fsGuardCommand(instancePath string, sandbox bool, storeLive string) string {
 	guard := fmt.Sprintf(`%s watch guard-fs --root %s`, shellQuote(guardBinPath()), shellQuote(instancePath))
 	if storeLive != "" {
 		guard += " --store " + shellQuote(storeLive)
 	}
-	if ask {
-		guard += " --ask-outside"
+	approve := ApproveDraft
+	if sandbox {
+		approve = ApproveInside
+	}
+	return guard + " --approve " + approve + failClosedWrapper
+}
+
+// hookEntry returns a PreToolUse entry running one command.
+func hookEntry(matcher, command string) map[string]any {
+	return map[string]any{
+		"matcher": matcher,
+		"hooks":   []any{map[string]any{"type": "command", "command": command}},
+	}
+}
+
+// toolListCommand returns the tool list's hook command (see
+// GuardToolsDecision).
+func toolListCommand(document bool) string {
+	guard := shellQuote(guardBinPath()) + " watch guard-tools"
+	if document {
+		guard += " --document"
 	}
 	return guard + failClosedWrapper
+}
+
+// skillGuardCommand returns a document session's skill guard command (see
+// GuardSkillDecision).
+func skillGuardCommand(instancePath, plugin string) string {
+	return fmt.Sprintf(`%s watch guard-skill --root %s --plugin %s`,
+		shellQuote(guardBinPath()), shellQuote(instancePath), shellQuote(plugin)) + failClosedWrapper
+}
+
+// skillGuardPlugin returns the plugin the settings' skill guard names, or ""
+// when no skill guard niwa would have written for this instance is there. A
+// staged record doesn't keep the plugin, so the check reads it back from the
+// hook and holds the rest of the command to its one form.
+func skillGuardPlugin(merged map[string]any, instancePath string) string {
+	for _, entry := range preToolUseEntries(merged) {
+		m, ok := entry.(map[string]any)
+		if !ok || m["matcher"] != skillGuardMatcher {
+			continue
+		}
+		_, rest, ok := strings.Cut(hookCommand(m), " --plugin ")
+		if !ok {
+			continue
+		}
+		plugin := strings.Trim(strings.TrimSuffix(rest, failClosedWrapper), "'")
+		if config.DocumentPluginPattern.MatchString(plugin) && hasPreToolUseHook(merged, skillGuardMatcher, skillGuardCommand(instancePath, plugin)) {
+			return plugin
+		}
+	}
+	return ""
 }
 
 // readGuardCommand returns a document session's read guard hook command:
@@ -388,8 +408,7 @@ func readGuardCommand(store KotoStore) string {
 // Read, Glob or Grep reaching the developer's koto home, another handle's
 // koto store or this handle's decided/ (see GuardReadDecision). It mirrors
 // the sandbox's denyRead for the tools the sandbox doesn't cage. Its block is
-// an exit 2, which Claude Code honors over the auto-allow hook's allow in the
-// operator-approval posture.
+// an exit 2, which Claude Code honors over the auto-allow hook's allow.
 func readGuardHook(store KotoStore) map[string]any {
 	return map[string]any{
 		"matcher": readGuardMatcher,
@@ -441,13 +460,9 @@ func sessionCommandDenyHook() map[string]any {
 	}
 }
 
-// autoAllowHook returns the PreToolUse hook that auto-approves the normal review tools
-// (Bash/Read/Glob/Grep) in the operator-approval posture. Under a non-bypass permission
-// mode these tools would otherwise prompt and hang the --bg session; the hook emits an
-// explicit allow decision on stdout so the review runs autonomously. It is applied only
-// in the ask posture. The hard-deny posture neither adds it nor sets a permission mode:
-// that session launches with no --permission-mode and runs in whatever mode its merged
-// settings resolve to, which niwa leaves unset for a bypass or undeclared workspace.
+// autoAllowHook returns the PreToolUse hook that approves the normal review
+// tools (Bash/Read/Glob/Grep) in a sandboxed session, since ReviewPermissionMode
+// refuses a call that needs approval. A refusal from another hook wins over it.
 func autoAllowHook() map[string]any {
 	const decision = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"niwa watch review: in-instance tool auto-approved"}}`
 	return map[string]any{
@@ -511,17 +526,15 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 
 // ApplyReviewSettings merges the review-session settings into a provisioned
 // instance's .claude/settings.json and re-verifies they survived the merge,
-// preserving any existing hooks and other keys. Five PreToolUse hooks are added in
-// every mode: the post-guard, the session-reach deny (which refuses SendMessage,
+// preserving any existing hooks and other keys. These PreToolUse hooks are among
+// those added in every mode: the post-guard, the session-reach deny (which refuses SendMessage,
 // SendFile, RemoteTrigger and ListAgents), the session-command deny (which
 // refuses review Bash commands that run niwa's or Claude Code's session commands),
 // the MCP deny (which refuses every mcp__ tool) and the MCP resource deny (which
 // refuses ListMcpResourcesTool and ReadMcpResourceTool).
 // When sandbox is true the no-egress sandbox stanza is written (fully owned, so no
 // pre-existing sandbox config can relax the posture), WebFetchDenyRule is merged
-// into permissions.deny (in both postures), and the egress-deny and
-// filesystem-guard PreToolUse hooks are added -- the two channels the OS sandbox does
-// not cage.
+// into permissions.deny, and the egress-deny PreToolUse hook is added.
 //
 // Every hook is deduped by its identity, matcher AND exact command under PreToolUse
 // with a handler holding only "type" and "command" (see preToolUseHasHook): an
@@ -536,19 +549,11 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // where it is: the review must not launch, and removing the key would hide what
 // set it.
 //
-// The ask flag selects the out-of-instance-write posture (it is meaningful only when
-// sandbox is true):
-//
-//   - ask == false (hard-deny posture, the shipped floor): permissions.defaultMode
-//     is NOT set here: this function does not choose a mode and leaves any the
-//     instance's settings already hold. No auto-allow hook is added, and the
-//     filesystem guard denies an out-of-instance write.
-//   - ask == true (operator-approval posture): niwa fully owns
-//     permissions.defaultMode = "default" (so a hook ask is honored instead of
-//     silently allowed), adds the Bash/Read/Glob/Grep auto-allow hook (so the
-//     non-bypass session does not hang on the normal review tools), and wires the
-//     filesystem guard with --ask-outside (out-of-instance = operator ask). The caller
-//     seeds workspace trust separately; this function assembles the settings only.
+// In every mode the settings also name ReviewPermissionMode as
+// permissions.defaultMode and set disableAllHooks to false, which keeps a true
+// in the user's own settings from turning the hooks off. The tool list's hook
+// and the filesystem guard are added in every mode, and the Bash/Read/Glob/Grep
+// auto-allow in sandbox mode.
 //
 // The re-verification is the per-instance check that runs before launch; a dropped or
 // relaxed stanza or hook means the PR must not be launched.
@@ -557,8 +562,16 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // file with the hash of the bytes written, when what it merged from was niwa's own
 // (see workspace.RecordManagedFile), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
-func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
-	return applyContainedSettings(instancePath, sandbox, ask, nil)
+func ApplyReviewSettings(instancePath string, sandbox bool) error {
+	return applyContainedSettings(instancePath, sandbox, nil, "", "")
+}
+
+// ReapplyReviewSettings is ApplyReviewSettings before a wake. recorded is the
+// path the staged record says the review's guard hooks name niwa by, "" when it
+// holds none; hooks naming that path are replaced by this niwa's (see
+// dropGuardHooks).
+func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) error {
+	return applyContainedSettings(instancePath, sandbox, nil, "", recorded)
 }
 
 // ApplyDocumentSettings writes a staged document session's settings: the
@@ -568,15 +581,20 @@ func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 // given the same live/ directory and the same denied names, so Write and Edit
 // match what the sandbox allows Bash. The read guard hook on Read, Glob and
 // Grep refuses the paths the sandbox read-denies for Bash. A document session
-// is never staged without the sandbox, so there is no sandbox flag.
-func ApplyDocumentSettings(instancePath string, ask bool, store KotoStore) error {
+// is never staged without the sandbox, so there is no sandbox flag. plugin is
+// the plugin the session is launched with, the only one whose skills it may
+// run (see GuardSkillDecision).
+func ApplyDocumentSettings(instancePath string, store KotoStore, plugin string) error {
 	if err := store.validate(); err != nil {
 		return fmt.Errorf("apply document settings: %w", err)
 	}
-	return applyContainedSettings(instancePath, true, ask, &store)
+	if !config.DocumentPluginPattern.MatchString(plugin) {
+		return fmt.Errorf("apply document settings: plugin %q must match %s", plugin, config.DocumentPluginPattern)
+	}
+	return applyContainedSettings(instancePath, true, &store, plugin, "")
 }
 
-func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoStore) error {
+func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore, plugin, recordedGuard string) error {
 	// The instance's project .claude, not Claude Code's config directory, so
 	// CLAUDE_CONFIG_DIR doesn't apply.
 	claudeDir := filepath.Join(instancePath, ".claude")
@@ -620,17 +638,18 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 		settings["sandbox"] = stanza
 	}
 
-	// In the operator-approval posture niwa owns permissions.defaultMode so a hook's
-	// ask decision is honored (under bypassPermissions it would be silently allowed).
-	// Other permissions keys (e.g. a pre-existing deny list) are preserved.
-	if sandbox && ask {
-		perms, _ := settings["permissions"].(map[string]any)
-		if perms == nil {
-			perms = map[string]any{}
+	// The mode is niwa's in every session, over whatever the workspace set.
+	// Other permissions keys are kept.
+	perms, _ := settings["permissions"].(map[string]any)
+	if perms == nil {
+		if _, present := settings["permissions"]; present {
+			return fmt.Errorf("apply review settings: %s: permissions isn't an object", settingsPath)
 		}
-		perms["defaultMode"] = "default"
-		settings["permissions"] = perms
+		perms = map[string]any{}
 	}
+	perms["defaultMode"] = ReviewPermissionMode
+	settings["permissions"] = perms
+	settings["disableAllHooks"] = false
 
 	// A sandboxed review denies WebFetch to every domain, a second layer
 	// beside the launch's strictAllowlist: the fetch is refused by the
@@ -638,13 +657,6 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 	// entries and other permissions keys are kept, and the entry is added
 	// once, so a re-apply is byte-identical.
 	if sandbox {
-		perms, _ := settings["permissions"].(map[string]any)
-		if perms == nil {
-			if _, present := settings["permissions"]; present {
-				return fmt.Errorf("apply review settings: %s: permissions isn't an object", settingsPath)
-			}
-			perms = map[string]any{}
-		}
 		deny, ok := perms["deny"].([]any)
 		if _, present := perms["deny"]; present && !ok {
 			return fmt.Errorf("apply review settings: %s: permissions.deny isn't an array", settingsPath)
@@ -653,7 +665,6 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 			deny = append(deny, WebFetchDenyRule)
 		}
 		perms["deny"] = deny
-		settings["permissions"] = perms
 	}
 
 	// Ensure hooks.PreToolUse is an array, preserving any existing entries and
@@ -663,10 +674,13 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 		hooks = map[string]any{}
 	}
 	preToolUse, _ := hooks["PreToolUse"].([]any)
+	if recordedGuard != "" && recordedGuard != guardBinPath() {
+		preToolUse = dropGuardHooks(preToolUse, recordedGuard)
+	}
 
 	// Add each review hook this mode needs, deduped by matcher AND command so a
 	// same-matcher entry running something else can't stand in for it.
-	for _, h := range containedHooks(instancePath, sandbox, ask, store) {
+	for _, h := range containedHooks(instancePath, sandbox, store, plugin) {
 		if !preToolUseHasHook(preToolUse, h.matcher, h.command) {
 			preToolUse = append(preToolUse, h.build())
 		}
@@ -697,7 +711,7 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 	if err := json.Unmarshal(data, &merged); err != nil {
 		return fmt.Errorf("apply review settings: re-parsing settings: %w", err)
 	}
-	return verifyContainedSettings(merged, instancePath, sandbox, ask, store)
+	return verifyContainedSettings(merged, instancePath, sandbox, store)
 }
 
 // reviewSettingsEnvKept reports whether a settings env entry named name may
@@ -873,24 +887,31 @@ type reviewHook struct {
 }
 
 // reviewHooks lists the PreToolUse hooks a review in this mode needs, in the order
-// ApplyReviewSettings adds them. The post-guard, the session-reach deny, the
-// session-command deny, the MCP deny and the MCP resource deny apply in every
-// mode; the egress deny and the filesystem guard in sandbox mode; the auto-allow
-// in the sandboxed operator-approval posture.
-func reviewHooks(instancePath string, sandbox, ask bool) []reviewHook {
-	return containedHooks(instancePath, sandbox, ask, nil)
+// ApplyReviewSettings adds them. The tool list, the post-guard, the session-reach
+// deny, the session-command deny, the MCP deny, the MCP resource deny and the
+// filesystem guard apply in every mode; the egress deny and the auto-allow in
+// sandbox mode.
+func reviewHooks(instancePath string, sandbox bool) []reviewHook {
+	return containedHooks(instancePath, sandbox, nil, "")
 }
 
 // containedHooks is reviewHooks for a session that may also hold a koto store
 // (a staged document session); its filesystem guard names the store's live/
-// directory, and it adds the read guard on Read, Glob and Grep. store is nil
-// for a review.
-func containedHooks(instancePath string, sandbox, ask bool, store *KotoStore) []reviewHook {
+// directory, its tool list has Skill on it, and it adds the read guard on Read,
+// Glob and Grep and the skill guard for plugin. store is nil and plugin "" for
+// a review. The tool list refuses what the session-reach, MCP and egress denies
+// refuse too; those stay beside it, so that a mistake in one doesn't open the
+// other.
+func containedHooks(instancePath string, sandbox bool, store *KotoStore, plugin string) []reviewHook {
 	storeLive := ""
 	if store != nil {
 		storeLive = store.Live
 	}
+	cmdHook := func(name, matcher, command string) reviewHook {
+		return reviewHook{name, matcher, command, func() map[string]any { return hookEntry(matcher, command) }}
+	}
 	hooks := []reviewHook{
+		cmdHook("tool-list", toolListMatcher, toolListCommand(store != nil)),
 		{"post-guard", postGuardMatcher, hookCommand(postGuardHook()), postGuardHook},
 		{"session-reach deny", sessionReachDenyMatcher, sessionReachDenyCommand(), sessionReachDenyHook},
 		{"session-command deny", sessionCommandDenyMatcher, sessionCommandDenyCommand(), sessionCommandDenyHook},
@@ -898,17 +919,18 @@ func containedHooks(instancePath string, sandbox, ask bool, store *KotoStore) []
 		{"MCP resource deny", mcpResourceDenyMatcher, mcpDenyCommand(), mcpResourceDenyHook},
 	}
 	if sandbox {
-		hooks = append(hooks, reviewHook{"egress-deny", egressDenyMatcher, hookCommand(egressDenyHook()), egressDenyHook})
-		if ask {
-			hooks = append(hooks, reviewHook{"auto-allow", autoAllowMatcher, hookCommand(autoAllowHook()), autoAllowHook})
-		}
-		fs := func() map[string]any { return fsGuardHookStore(instancePath, ask, storeLive) }
-		hooks = append(hooks, reviewHook{"filesystem-guard", fsGuardMatcher, fsGuardCommandStore(instancePath, ask, storeLive), fs})
-		if store != nil {
-			s := *store
-			rg := func() map[string]any { return readGuardHook(s) }
-			hooks = append(hooks, reviewHook{"read-guard", readGuardMatcher, readGuardCommand(s), rg})
-		}
+		hooks = append(hooks,
+			reviewHook{"egress-deny", egressDenyMatcher, hookCommand(egressDenyHook()), egressDenyHook},
+			reviewHook{"auto-allow", autoAllowMatcher, hookCommand(autoAllowHook()), autoAllowHook})
+	}
+	fs := func() map[string]any { return fsGuardHook(instancePath, sandbox, storeLive) }
+	hooks = append(hooks, reviewHook{"filesystem-guard", fsGuardMatcher, fsGuardCommand(instancePath, sandbox, storeLive), fs})
+	if store != nil {
+		s := *store
+		rg := func() map[string]any { return readGuardHook(s) }
+		hooks = append(hooks,
+			reviewHook{"read-guard", readGuardMatcher, readGuardCommand(s), rg},
+			cmdHook("skill-guard", skillGuardMatcher, skillGuardCommand(instancePath, plugin)))
 	}
 	return hooks
 }
@@ -939,8 +961,8 @@ func refuseDisableAllHooks(doc map[string]any) error {
 }
 
 // checkLocalSettingsSource refuses the .claude/settings.local.json in
-// claudeDir when it doesn't parse or sets disableAllHooks. A missing file
-// passes.
+// claudeDir when it doesn't parse, sets disableAllHooks or names another
+// permission mode. A missing file passes.
 func checkLocalSettingsSource(claudeDir string) error {
 	localPath := filepath.Join(claudeDir, "settings.local.json")
 	data, err := os.ReadFile(localPath)
@@ -957,13 +979,24 @@ func checkLocalSettingsSource(claudeDir string) error {
 	if err := refuseDisableAllHooks(local); err != nil {
 		return fmt.Errorf("%s: %w", localPath, err)
 	}
+	// This file's mode would win over the one niwa writes in settings.json.
+	if v, ok := local["permissions"]; ok {
+		perms, isObject := v.(map[string]any)
+		if !isObject {
+			return fmt.Errorf("%s: permissions isn't an object", localPath)
+		}
+		if mode, ok := perms["defaultMode"]; ok && mode != ReviewPermissionMode {
+			return fmt.Errorf("%s: permissions.defaultMode names a mode other than %s", localPath, ReviewPermissionMode)
+		}
+	}
 	return nil
 }
 
 // CheckReviewSettingsSources runs the refusals ApplyReviewSettings makes
 // before it writes anything, and writes nothing itself: the instance's
 // .claude/settings.json and .claude/settings.local.json each parse, when
-// present, and neither sets disableAllHooks. A continuation runs it before
+// present, neither sets disableAllHooks, and settings.local.json names no
+// permission mode but ReviewPermissionMode. A continuation runs it before
 // it stops the review session, so a re-apply that would refuse never costs
 // the session its process.
 func CheckReviewSettingsSources(instancePath string) error {
@@ -992,29 +1025,61 @@ func CheckReviewSettingsSources(instancePath string) error {
 // present under PreToolUse by its identity, matcher AND exact command with a
 // handler holding only "type" and "command" (see preToolUseHasHook): the
 // post-guard, the session-reach deny, the session-command deny, the MCP deny and
-// the MCP resource deny in every mode;
-// in sandbox mode the egress deny and the filesystem guard, whose command names
-// instancePath and the posture; and in the operator-approval posture the
-// auto-allow. A disableAllHooks set to anything but false fails, as does, in
-// sandbox mode, a relaxed no-egress stanza (enabled, empty allowedDomains,
-// failIfUnavailable, no unsandboxed escape hatch) or a permissions.deny without
-// WebFetchDenyRule and, when ask is true, a permissions.defaultMode other than
-// "default".
-func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, ask bool) error {
-	return verifyContainedSettings(merged, instancePath, sandbox, ask, nil)
+// the MCP resource deny, the tool list and the filesystem guard in every mode,
+// and in sandbox mode the egress deny and the auto-allow. A
+// permissions.defaultMode other than ReviewPermissionMode fails, as does a
+// disableAllHooks that isn't false, or a missing one, which would leave it to
+// another settings file. In sandbox mode so does a relaxed no-egress stanza
+// (enabled, empty allowedDomains, failIfUnavailable, no unsandboxed escape
+// hatch) or a permissions.deny without WebFetchDenyRule.
+func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox bool) error {
+	return verifyContainedSettings(merged, instancePath, sandbox, nil)
 }
 
 // VerifyDocumentSettings is VerifyReviewSettings for a staged document
 // session: the sandbox is required, its filesystem block must be exactly
 // the one store's (see KotoStore.filesystemStanza), and the read guard hook
-// for the store must be present.
-func VerifyDocumentSettings(merged map[string]any, instancePath string, ask bool, store KotoStore) error {
-	return verifyContainedSettings(merged, instancePath, true, ask, &store)
+// for the store and the skill guard must be present.
+func VerifyDocumentSettings(merged map[string]any, instancePath string, store KotoStore) error {
+	return verifyContainedSettings(merged, instancePath, true, &store)
 }
 
-func verifyContainedSettings(merged map[string]any, instancePath string, sandbox, ask bool, store *KotoStore) error {
+// StagedKotoHome returns the developer's koto home a document session's
+// settings were written under, when that is all that keeps them from passing
+// VerifyDocumentSettings for store, and "" otherwise. The store's KotoHome
+// follows KOTO_HOME, so it differs in a shell that sets another one than the
+// pass that staged the session had.
+func StagedKotoHome(merged map[string]any, instancePath string, store KotoStore) string {
+	sb, _ := merged["sandbox"].(map[string]any)
+	fs, _ := sb["filesystem"].(map[string]any)
+	deny, _ := fs["denyRead"].([]any)
+	if len(deny) == 0 {
+		return ""
+	}
+	staged, _ := deny[0].(string)
+	if staged == store.KotoHome {
+		return ""
+	}
+	store.KotoHome = staged
+	if store.validate() != nil || VerifyDocumentSettings(merged, instancePath, store) != nil {
+		return ""
+	}
+	return staged
+}
+
+func verifyContainedSettings(merged map[string]any, instancePath string, sandbox bool, store *KotoStore) error {
 	if err := refuseDisableAllHooks(merged); err != nil {
 		return err
+	}
+	if _, ok := merged["disableAllHooks"]; !ok {
+		return fmt.Errorf("review settings check: disableAllHooks must be set to false")
+	}
+	perms, ok := merged["permissions"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("review settings check: permissions block missing")
+	}
+	if mode, _ := perms["defaultMode"].(string); mode != ReviewPermissionMode {
+		return fmt.Errorf("review settings check: permissions.defaultMode must be %q, got %q", ReviewPermissionMode, mode)
 	}
 	if names := withheldSettingsEnvNames(merged); len(names) > 0 {
 		return fmt.Errorf("review settings check: the settings env holds variables off the review allowlist: %s", strings.Join(names, ", "))
@@ -1053,23 +1118,18 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 		if err := verifyFilesystemStanza(sb["filesystem"], instancePath, store); err != nil {
 			return err
 		}
-		perms, ok := merged["permissions"].(map[string]any)
-		if !ok {
-			return fmt.Errorf("review settings check: permissions block missing from a sandboxed review")
-		}
 		deny, _ := perms["deny"].([]any)
 		if !slices.Contains(deny, any(WebFetchDenyRule)) {
 			return fmt.Errorf("review settings check: permissions.deny lacks %s", WebFetchDenyRule)
 		}
-		// The operator-approval posture additionally requires the non-bypass permission
-		// mode, so a hook ask is honored.
-		if ask {
-			if mode, _ := perms["defaultMode"].(string); mode != "default" {
-				return fmt.Errorf("review settings check: permissions.defaultMode must be \"default\" under the operator-approval posture, got %q", mode)
-			}
+	}
+	plugin := ""
+	if store != nil {
+		if plugin = skillGuardPlugin(merged, instancePath); plugin == "" {
+			return fmt.Errorf("review settings check: skill-guard PreToolUse hook (matcher %q) missing", skillGuardMatcher)
 		}
 	}
-	for _, h := range containedHooks(instancePath, sandbox, ask, store) {
+	for _, h := range containedHooks(instancePath, sandbox, store, plugin) {
 		if !hasPreToolUseHook(merged, h.matcher, h.command) {
 			return fmt.Errorf("review settings check: %s PreToolUse hook (matcher %q) missing", h.name, h.matcher)
 		}
@@ -1513,8 +1573,9 @@ func (e *SavedOptionsError) Error() string {
 // would let Claude Code ask about a host off the allowlist, a prompt nobody
 // answers. Reviews staged before the stanza existed are refused here and stay
 // deferred until dismissed. Both "--x v" and
-// "--x=v" are parsed. Everything else is refused: --permission-mode,
-// --mcp-config, --setting-sources, --add-dir, --plugin-dir, any
+// "--x=v" are parsed. The options must also set ReviewPermissionMode exactly
+// once (CheckSessionPermissionMode), so saved options
+// that don't are refused. Everything else is refused: --mcp-config, --setting-sources, --add-dir, --plugin-dir, any
 // --dangerously-* name, unknown flags, and positional elements.
 func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 	sawStrict, sawSettings := false, false
@@ -1531,6 +1592,10 @@ func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 			continue
 		}
 		takesValue, harmless := harmlessSavedOptions[name]
+		if name == permissionModeFlag {
+			// CheckSessionPermissionMode judges it below, value and count.
+			takesValue, harmless = true, true
+		}
 		if name == "--settings" {
 			if sawSettings {
 				return &SavedOptionsError{Flag: name, Why: "was saved more than once"}
@@ -1570,7 +1635,7 @@ func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 	if sandbox && !sawSettings {
 		return &SavedOptionsError{Flag: "--settings", Why: "is missing, and a sandboxed review needs it to carry sandbox.network.strictAllowlist"}
 	}
-	return nil
+	return CheckSessionPermissionMode(opts)
 }
 
 // checkSavedSettingsDoc returns why a saved --settings value is refused, or

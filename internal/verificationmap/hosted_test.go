@@ -97,9 +97,10 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // whether a failure fails it, with the SHA-256 of each one's text without its
 // comments. go-test-report.sh isn't here: it only prints, and unit-suite.sh
 // keeps go test's own status. Nor is the list of pinned tests, which can move
-// a test from one half to the other but not out of both.
+// a test from one half to the other but not out of both, nor internal/cli's
+// flag -test.tests-from: unit-suite.sh compares what a half ran with its names.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "e71b07c3ab6dda5448fbb619bddb7ce1d9e5d89cce9aad0485ae15a401b92503",
+	"scripts/ci/unit-suite.sh":  "ced87293cc3b1ac6ea79d18082583c35fff794cdebda2ecbcaffa700fca27e04",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
 	"scripts/ci/cli-shard.sh":   "640695dd379094c0bf598d3046c9aeb7846bb1a27bf58bf4e2f3e3c1b2145952",
 }
@@ -485,6 +486,7 @@ func TestScriptCheckCatchesDrift(t *testing.T) {
 		{"the first run skips another test", suite, "-skip '^(TestFeatures|", "-skip '^(TestApply|TestFeatures|", "changed"},
 		{"one half isn't run", suite, "for half in 1 2; do\n  run=", "for half in 1; do\n  run=", "changed"},
 		{"a failed run passes", suite, `exit "$failed"`, "exit 0", "changed"},
+		{"a half that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
 		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
 		{"the split drops tests", shard, "rest % 2 == k", "rest % 3 == k", "changed"},
 		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},

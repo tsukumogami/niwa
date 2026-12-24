@@ -133,14 +133,14 @@ func (r *KeepRecord) protects(what string) bool {
 }
 
 // HoldEnded reports whether one of sessions has worked after the record was
-// written, which ends its hold. The work counted is the activity that voids
-// a mark (SessionFacts.LatestActivity).
+// written, which ends its hold. The work counted is a turn niwa can date, a
+// person's or an unattributed one (SessionFacts.LatestTurn).
 func (r *KeepRecord) HoldEnded(sessions []SessionFacts) bool {
 	if r == nil || r.WrittenAt.IsZero() {
 		return false
 	}
 	for _, s := range sessions {
-		if s.LatestActivity().After(r.WrittenAt) {
+		if s.LatestTurn().After(r.WrittenAt) {
 			return true
 		}
 	}

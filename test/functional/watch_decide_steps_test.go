@@ -122,7 +122,7 @@ func plantStagedDocument(s *testState, root, ws, handle string) error {
 		return err
 	}
 	restore := watch.SetGuardBinPath(bin)
-	err = watch.ApplyDocumentSettings(inst, false, store)
+	err = watch.ApplyDocumentSettings(inst, store, "fixture-flow")
 	restore()
 	if err != nil {
 		return err

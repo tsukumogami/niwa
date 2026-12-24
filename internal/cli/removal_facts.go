@@ -71,7 +71,8 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		}
 		// The person's last turn is the read the wake pass's quiet period
 		// and wake limit use, so the two can't disagree on who typed.
-		act := activityDoc(lastPersonTurn(c, now))
+		person, unattributed := lastPersonTurn(c, now)
+		act := activityDoc(person, unattributed)
 		own := sessionModeFact(c.WorkspaceRoot, c)
 		mode := removalMode(own)
 		deleted := sessionDeleted(jobsDir, c)
@@ -90,6 +91,8 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 			Wait:                 removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
 			Activity:             removalActivity(act),
 			UnattributedActivity: removalUnattributed(act),
+			// To the second, as the two times above are.
+			UncountedActivity: person.MaybeAt.Truncate(time.Second),
 			// Only an ambiguous claim keeps: the turn it hides read as a
 			// person's, and kept, before resumes were claimed.
 			UnattributedUnreadable: act.UnattributedReason == clidoc.ActivityReasonAmbiguousClaim,

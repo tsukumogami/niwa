@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -339,6 +340,48 @@ func TestWakeReviewHeldForDrift(t *testing.T) {
 			tc.mend(t, f)
 			f.pass(t)
 			f.assertDelivered(t)
+		})
+	}
+}
+
+// A review an earlier niwa staged has no permission mode in its saved options,
+// and its record's digest is the digest of those options. The wake is held for
+// the options themselves, on every pass, and the review is neither stopped nor
+// woken.
+func TestWakeReviewStagedWithoutTheModeIsHeld(t *testing.T) {
+	for _, sandbox := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sandbox=%v", sandbox), func(t *testing.T) {
+			var saved []string
+			f := newReviewWakeFixture(t, sandbox, func(f *watchContinueFixture, s *watchContinueSetup) {
+				launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough
+				saved = withoutMode(launch)
+				if len(saved) != len(launch)-2 {
+					t.Fatalf("launch options %q name no permission mode", launch)
+				}
+				s.Session.Respawn = saved
+			})
+			f.turnOn(t)
+			if want, err := watch.LaunchOptionsDigest(saved); err != nil || f.loadRecord(t).LaunchOptionsDigest != want {
+				t.Fatalf("the record's options digest is %q, want the one of the saved options, %q (%v)", f.loadRecord(t).LaunchOptionsDigest, want, err)
+			}
+			before := f.recordBytes(t)
+
+			out := f.pass(t)
+			if !strings.Contains(out, "not woken for wait "+passWait+": "+retaskOptionsDrift) {
+				t.Errorf("the pass doesn't give the word:\n%s", out)
+			}
+			first := f.assertHeld(t, retaskOptionsDrift)
+			f.pass(t)
+			if second := f.assertHeld(t, retaskOptionsDrift); !second.HeldSince.Equal(*first.HeldSince) {
+				t.Errorf("held_since moved from %v to %v", first.HeldSince, second.HeldSince)
+			}
+			if got := logEvents(t, f.home); !slices.Equal(got, []string{"held:" + retaskOptionsDrift}) {
+				t.Errorf("log after two passes = %v, want one held line", got)
+			}
+			f.assertNothingSent(t)
+			if !bytes.Equal(f.recordBytes(t), before) {
+				t.Error("the passes changed the staged record")
+			}
 		})
 	}
 }

@@ -97,6 +97,7 @@ const (
 	decideNotWaiting      = "not-waiting"
 	decideStopUnconfirmed = "stop-unconfirmed"
 	decideStoreTampered   = "store-tampered"
+	decideStagedEarlier   = "staged-earlier"
 	decideCopyLimit       = "copy-limit"
 	decideKotoFailed      = "koto-failed"
 	decideAlreadyDecided  = "already-decided"
@@ -936,7 +937,7 @@ func (d *decideRun) waitingCheck() (openQuestion, error) {
 	}
 	q, ok := parseOpenQuestion(out, d.rec.StagedSession)
 	if !ok {
-		return openQuestion{}, refuseDecide(decideNotWaiting, "no open question is addressed to %s; the session hasn't asked for a decision yet", d.rec.StagedSession)
+		return openQuestion{}, refuseDecide(decideNotWaiting, "no open question is addressed to %s; the session hasn't asked for a decision yet, or stopped without one. If what it wrote says it stopped before finishing, it won't ask. In that case: %s", d.rec.StagedSession, discardDocumentAdvice(d.rec))
 	}
 	if _, code, err := d.kotoIn(snap, "status", q.Session); err != nil || code != 0 {
 		return openQuestion{}, refuseDecide(decideNotWaiting, "koto status on %s didn't succeed (%s)", q.Session, kotoOutcome(code, err))
@@ -1071,16 +1072,22 @@ func (d *decideRun) tamperCheck() error {
 	if err != nil {
 		return refuseDecide(decideStoreTampered, "the instance's settings can't be read: %v", err)
 	}
-	// The record doesn't keep the ask posture the session launched with, so
-	// either of the two documents niwa writes passes.
-	if plainErr := watch.VerifyDocumentSettings(merged, inst, false, d.store); plainErr != nil {
-		if askErr := watch.VerifyDocumentSettings(merged, inst, true, d.store); askErr != nil {
-			return refuseDecide(decideStoreTampered, "%v (and under the operator-approval posture: %v)", plainErr, askErr)
-		}
-	}
 	digest, err := watch.ReviewSettingsDigest(inst)
 	if err != nil || d.rec.SettingsDigest == "" || digest != d.rec.SettingsDigest {
 		return refuseDecide(decideStoreTampered, "the instance's settings changed since niwa staged the session")
+	}
+	// The settings are the ones niwa staged, so the path recorded with them is
+	// the one their hooks name niwa by. That niwa may be gone: decide runs no
+	// hook. When they still don't verify, this shell's KOTO_HOME differs or an
+	// older niwa staged them, and nobody tampered with anything.
+	if d.rec.GuardPath != "" {
+		watch.RenameGuardPath(merged, d.rec.GuardPath)
+	}
+	if err := watch.VerifyDocumentSettings(merged, inst, d.store); err != nil {
+		if staged := watch.StagedKotoHome(merged, inst, d.store); staged != "" {
+			return refuseDecide(decideFailed, "%s", otherKotoHomeAdvice(staged, d.store.KotoHome, "decide"))
+		}
+		return refuseDecide(decideStagedEarlier, "an older niwa staged this session, and its settings aren't the ones this niwa requires. %s", discardDocumentAdvice(d.rec))
 	}
 	if err := watch.CheckStoreTree(d.store.Live); err != nil {
 		return copyRefusal(err, "checking live/")

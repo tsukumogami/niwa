@@ -128,7 +128,8 @@ func (s MarkState) Disagreement() *Disagreement {
 }
 
 // VoidInput is what voids a mark: the latest session activity in the unit
-// (a person's or an unattributed turn's, SessionFacts.LatestActivity), and
+// (a person's, an unattributed turn's or that of an entry niwa can't count,
+// SessionFacts.LatestActivity), and
 // the branches as they are now. Branches is called only when the mark
 // is otherwise valid and its basis names a branch.
 type VoidInput struct {

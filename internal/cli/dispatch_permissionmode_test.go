@@ -518,11 +518,11 @@ func TestDispatch_PermissionMode_IgnoresGeneratedSettings(t *testing.T) {
 	})
 }
 
-// TestWatchLaunches_CarryNoPermissionMode builds the `niwa watch` review launch
+// TestWatchLaunches_CarryOnlyTheReviewMode builds the `niwa watch` review launch
 // through the helper the watch site calls, for a real bypass instance, and the
 // continuation's wake argv. A watch site that started deriving a mode from the
 // instance's recorded posture would forward bypassPermissions here.
-func TestWatchLaunches_CarryNoPermissionMode(t *testing.T) {
+func TestWatchLaunches_CarryOnlyTheReviewMode(t *testing.T) {
 	root := setupDeclaredDispatchWorkspace(t, postureS1)
 	setHostConfig(t, "")
 	instancePath, err := createDeclaredInstance(context.Background(), root, "test-ws+watch-o-r-1-0000abcd")
@@ -536,10 +536,10 @@ func TestWatchLaunches_CarryNoPermissionMode(t *testing.T) {
 		if fresh.InstanceDir != instancePath {
 			t.Fatalf("fresh review: InstanceDir = %q, want %q", fresh.InstanceDir, instancePath)
 		}
-		requireNoPermissionMode(t, fresh.Passthrough)
+		requirePermissionMode(t, fresh.Passthrough, "dontAsk")
 	}
 	// The continuation wakes the staged session with its id and the prompt
-	// and nothing else, so no mode can ride on it.
+	// and nothing else: its mode is the one saved with the job.
 	wake := resumeWakeArgs(claudeLaunchSpec(), dispatchTestSessionID, instancePath, "again")
 	if want := []string{"--bg", "--resume", dispatchTestSessionID, "--", "again"}; !slices.Equal(wake, want) {
 		t.Fatalf("continuation wake argv = %q, want %q", wake, want)

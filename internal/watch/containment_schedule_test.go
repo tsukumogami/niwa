@@ -30,10 +30,10 @@ func scheduleTargets(home string) map[string]string {
 func TestReviewSettings_DenyScheduleFileWrites(t *testing.T) {
 	inst := t.TempDir()
 	home := t.TempDir()
-	if err := ApplyReviewSettings(inst, true, false); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyReviewSettings(readSettings(t, inst), inst, true, false); err != nil {
+	if err := VerifyReviewSettings(readSettings(t, inst), inst, true); err != nil {
 		t.Fatalf("review settings don't verify: %v", err)
 	}
 	for name, target := range scheduleTargets(home) {
@@ -62,7 +62,7 @@ func TestReviewSettings_DenyScheduleFileWrites(t *testing.T) {
 // allowed, and no permission rule lets crontab run.
 func TestReviewSettings_CrontabRunsSandboxed(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true, false); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatal(err)
 	}
 	got := readSettings(t, inst)

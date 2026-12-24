@@ -342,8 +342,8 @@ func TestStageDocument_RefusesACopyTheSessionCanWrite(t *testing.T) {
 // directory a staged document session is launched with is one the session
 // can't write. It runs the session's own write guard, as the hook the
 // instance's settings install runs it, on a Write and an Edit into the copy,
-// in both postures: the hard-deny one must deny and the operator-approval one
-// must ask, never allow. And it reads the sandbox's write paths from the
+// which must deny, and the guard's --ask-outside form, which must ask, never
+// allow. And it reads the sandbox's write paths from the
 // settings staging wrote: the copy must lie under none of them, nor under the
 // instance, which the sandbox lets the session write as its working
 // directory. If the copy ever moves into the session's writable area, this
@@ -393,7 +393,7 @@ func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stdout, stderr strings.Builder
-			if code := watch.GuardFSDecisionStore(strings.NewReader(string(input)), &stdout, &stderr, instance, store.Live, false); code != 2 {
+			if code := watch.GuardFSApprove(strings.NewReader(string(input)), &stdout, &stderr, instance, store.Live, watch.ApproveInside); code != 2 {
 				t.Errorf("the write guard lets the session %s %s in its plugin copy: exit %d, want 2 (deny)", tool, rel, code)
 			}
 			stdout.Reset()

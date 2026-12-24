@@ -2071,9 +2071,9 @@ func globalConfigPathForError() string {
 // permissionMode is the mode to forward as the agent's permission flag, or ""
 // to forward none. It is a parameter rather than a read of the --permission-mode
 // flag variable so every caller states what it passes: dispatch passes what
-// modeCap.narrow returned, and `niwa watch` passes "" at both of its
-// launch sites, so no shared variable can leak a permission mode into a
-// launch that never asked for one. The subagent type is still read from its
+// modeCap.narrow returned, and `niwa watch` passes watch.ReviewPermissionMode
+// at both of its launch sites, so no shared variable can leak a permission
+// mode into a launch that never asked for it. The subagent type is still read from its
 // flag variable, which only `niwa dispatch` sets.
 func buildDispatchPassthrough(flags agentplan.LaunchFlags, displayName, model, permissionMode string) []string {
 	var pass []string
