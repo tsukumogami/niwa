@@ -16,10 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // verdictOnlyInDocument lists the members of the verdicts document that no
@@ -190,19 +193,24 @@ func eventually(cond func() bool) bool {
 	return false
 }
 
-// One verdict and one listing can be read and written by several goroutines.
+// One of each answer can be read by several goroutines, and written by them
+// where it has a document.
 func TestSharedAnswers(t *testing.T) {
 	w := inside(t)
 	v, err := RemovalVerdict(t.Context(), w.Running.Dir, VerdictOptions{})
 	must(t, err)
 	l, err := ListSessions(t.Context(), SessionsOptions{})
 	must(t, err)
+	a, err := SessionAuthority(t.Context(), w.Running.Dir, w.Running.ID, AuthorityOptions{Points: []string{"merge-pr", "close"}})
+	must(t, err)
+	r, err := ReadLaunchRecords(t.Context(), w.Root)
+	must(t, err)
 	write := func() string {
 		var b strings.Builder
-		if err := errors.Join(v.WriteJSON(&b), l.WriteJSON(&b)); err != nil {
+		if err := errors.Join(v.WriteJSON(&b), l.WriteJSON(&b), a.WriteJSON(&b)); err != nil {
 			t.Error(err)
 		}
-		return fmt.Sprintf("%s%+v%+v", b.String(), *v, *l)
+		return fmt.Sprintf("%s%+v%+v%+v%+v", b.String(), *v, *l, *a, *r)
 	}
 	want := write()
 	var wg sync.WaitGroup
@@ -271,7 +279,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	// meet holds each call where its work starts until the other is there.
 	var meet func()
 	at := func() { meet() }
-	list, pass, try := sessionlist.List, removalpass.VerdictPassFunc, instancelock.TryFunc
+	list, pass, try, check := sessionlist.List, removalpass.VerdictPassFunc, instancelock.TryFunc, authcheck.Check
 	swap(t, &sessionlist.List, func(ctx context.Context, o sessionlist.Options) (sessionlist.Document, error) {
 		at()
 		return list(ctx, o)
@@ -287,6 +295,26 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		}
 		return try(instancePath, holder)
 	})
+	swap(t, &authcheck.Check, func(ctx context.Context, id string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
+		at()
+		return check(ctx, id, found, points)
+	})
+
+	held := func(s fixturews.Session) string {
+		doc, err := standing(context.Background(), s, "merge-pr", "close")
+		if err != nil {
+			t.Error(err)
+		}
+		return doc
+	}
+	launches := func() string {
+		l, err := ReadLaunchRecords(context.Background(), w.Root)
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		return fmt.Sprintf("%+v", *l)
+	}
 
 	sessions := func() string {
 		l, err := ListSessions(context.Background(), SessionsOptions{})
@@ -315,6 +343,11 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	wantSessions := sessions()
 	if !strings.Contains(wantSessions, `"sessions":[{`) {
 		t.Fatalf("a call alone listed no session:\n%s", wantSessions)
+	}
+	wantHeld := map[string]string{w.Running.Dir: held(w.Running), w.Stopped.Dir: held(w.Stopped)}
+	wantLaunches := launches()
+	if wantHeld[w.Running.Dir] == wantHeld[w.Stopped.Dir] || !strings.Contains(wantLaunches, w.Running.DispatchID) {
+		t.Fatalf("alone, the calls gave\n%s\nand\n%s", wantHeld, wantLaunches)
 	}
 	alone, beside := map[string]string{}, map[string]string{}
 	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
@@ -353,6 +386,17 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		{"RemovalVerdict with a lock", func(s fixturews.Session, held *InstanceLock) {
 			if got := verdict(s, held); got != alone[s.Dir] {
 				t.Errorf("RemovalVerdict with a lock gave\n%s\nand alone\n%s", got, alone[s.Dir])
+			}
+		}},
+		{"SessionAuthority", func(s fixturews.Session, _ *InstanceLock) {
+			if got := held(s); got != wantHeld[s.Dir] {
+				t.Errorf("SessionAuthority gave\n%s\nand alone\n%s", got, wantHeld[s.Dir])
+			}
+		}},
+		{"ReadLaunchRecords", func(fixturews.Session, *InstanceLock) {
+			at()
+			if got := launches(); got != wantLaunches {
+				t.Errorf("ReadLaunchRecords gave\n%s\nand alone\n%s", got, wantLaunches)
 			}
 		}},
 	}

@@ -14,9 +14,10 @@ type Error struct {
 	// global-config-invalid. It is failed for an error the command has no
 	// value for.
 	//
-	// Four reasons are the library's own, and no command prints them:
+	// Five reasons are the library's own, and no command prints them:
 	//   - not-instance-root: the path isn't the absolute path of an
 	//     instance's root
+	//   - session-id-invalid: the session id isn't a lowercase UUID
 	//   - holder-name-invalid: LockInstance doesn't take the holder's name
 	//   - lock-other-instance: VerdictOptions.Lock is another instance's lock
 	//   - lock-released: VerdictOptions.Lock has been released

@@ -11,6 +11,7 @@ package fixturews
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
@@ -62,6 +64,7 @@ type Session struct {
 	Instance   string // the instance's name
 	Dir        string // the instance's directory
 	Root       string // the workspace's root
+	CallerKey  string // the caller key its launch record holds
 }
 
 // Workspace is the fixture: a home directory whose registry holds Root under
@@ -247,7 +250,8 @@ func (w *Workspace) Use(t testing.TB) {
 // dispatch writes what niwa dispatch leaves for one session: the instance,
 // the session mapping, the launch record, the authority record, the lineage
 // entry and the session-state file, with the transcript Claude Code keeps. n
-// numbers its ids.
+// numbers its ids. The launch record's settings carry a caller key, as
+// dispatch's do.
 func (w *Workspace) dispatch(t testing.TB, root, instance string, n int) Session {
 	t.Helper()
 	s := Session{
@@ -256,7 +260,10 @@ func (w *Workspace) dispatch(t testing.TB, root, instance string, n int) Session
 		Instance:   instance,
 		Dir:        filepath.Join(root, instance),
 		Root:       root,
+		CallerKey:  strings.Repeat(fmt.Sprint(n), 2*callerplace.KeyBytes),
 	}
+	settings, err := json.Marshal(map[string]any{"env": map[string]string{config.CallerKeyEnv: s.CallerKey}})
+	must(t, err)
 	must(t, workspace.SaveState(s.Dir, &workspace.InstanceState{
 		SchemaVersion: workspace.SchemaVersion,
 		InstanceName:  instance,
@@ -285,6 +292,7 @@ func (w *Workspace) dispatch(t testing.TB, root, instance string, n int) Session
 		PermissionMode: "default",
 		SessionName:    strings.ReplaceAll(instance, "+", "-") + "-name",
 		DispatchMode:   "auto",
+		Settings:       string(settings),
 		WrittenAt:      Created,
 	}))
 	rec := authorityRecord(s.DispatchID)
@@ -316,7 +324,9 @@ func (w *Workspace) AddWorker(t testing.TB) Session {
 	t.Helper()
 	s := w.dispatch(t, w.Root, Name+"+worker-0a1b2c3d", 4)
 	env := map[string]string{config.ReapKeyEnv: s.DispatchID, config.DispatchModeEnv: "auto"}
-	settings, err := json.Marshal(map[string]any{"env": env})
+	withKey := maps.Clone(env)
+	withKey[config.CallerKeyEnv] = s.CallerKey
+	settings, err := json.Marshal(map[string]any{"env": withKey})
 	must(t, err)
 	must(t, workspace.WriteLaunchRecord(s.Root, workspace.LaunchRecord{
 		DispatchID:     s.DispatchID,
@@ -470,6 +480,11 @@ func MappingPath(s Session) string {
 // SessionStatePath is s's session-state file.
 func SessionStatePath(s Session) string {
 	return filepath.Join(workspace.SessionStateDir(s.Root), s.ID+".json")
+}
+
+// LaunchPath is s's launch record.
+func LaunchPath(s Session) string {
+	return filepath.Join(workspace.LaunchDir(s.Root), s.DispatchID+".json")
 }
 
 // LineagePath is s's lineage entry.

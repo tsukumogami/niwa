@@ -119,7 +119,9 @@ func fill(v reflect.Value, n *int) {
 		fill(v.Index(0), n)
 	case reflect.Struct:
 		for i := range v.NumField() {
-			fill(v.Field(i), n)
+			if v.Type().Field(i).IsExported() {
+				fill(v.Field(i), n)
+			}
 		}
 	default:
 		panic("the document has a member of kind " + v.Kind().String() + ", which this test doesn't fill")
@@ -136,7 +138,7 @@ func leaves(v reflect.Value, name string, fn func(string, reflect.Value)) {
 	case reflect.Struct:
 		for i := range v.NumField() {
 			tag, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
-			if tag == "-" {
+			if tag == "-" || !v.Type().Field(i).IsExported() {
 				continue
 			}
 			leaves(v.Field(i), strings.TrimPrefix(name+"."+tag, "."), fn)

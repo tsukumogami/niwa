@@ -36,7 +36,7 @@ func library(t *testing.T) []string {
 // neverSkip is the packages whose tests report a check that can't run
 // through checkrun and never skip.
 var neverSkip = []string{
-	".", "compat/check", "internal/checkrun", "internal/enginebase", "internal/filelock", "internal/formatcheck", "internal/formatdef",
+	".", "compat/check", "internal/authcheck", "internal/checkrun", "internal/enginebase", "internal/filelock", "internal/formatcheck", "internal/formatdef",
 	"internal/instancelock", "internal/modserve", "internal/removalpass", "internal/sessionlist", "internal/testutil/fixturews",
 }
 
@@ -188,7 +188,29 @@ func TestSharedPartsHaveOneOwner(t *testing.T) {
 			{"GroupRegistryRoots", "groupRegistryRoots"},
 			{"DispatchLaunchSpec", "dispatchLaunchSpec"},
 		},
-		"internal/sessionlist":  {{"State", "sessionState"}},
+		"internal/sessionlist": {{"State", "sessionState"}},
+		"internal/authcheck": {
+			{"Check", "checkSessionIn"},
+			{"Bind", "bindFound"},
+			{"NewBindReader", "newCLIBindReader"},
+			{"addRoleFacts", "addRoleFacts"},
+			{"addPassOn", "addPassOn"},
+			{"addGateOperations", "addGateOperations"},
+			{"rootSessionFact", "rootSessionFact"},
+			{"checkDispatchMarker", "checkDispatchMarker"},
+			{"checkParent", "checkParent"},
+			{"resumedDispatch", "resumedDispatch"},
+			{"DispatchersOf", "dispatchersOf"},
+			{".DispatchersCap", ".dispatchersCap"},
+			{".ChildShare", ".childShare"},
+			{".Passable", ".passable"},
+			{"LaunchPermission", "launchPermission"},
+			{"RecordLaunchPermission", "recordLaunchPermission"},
+			{"TakesPermissionMode", "takesPermissionMode"},
+			{"TakesClaudeModes", "takesClaudeModes"},
+			{"MachineIdentity", "machineIdentity"},
+			{"MachineRoleReads", "machineRoleReads"},
+		},
 		"internal/instancelock": {{"TryFunc", "tryInstanceLockFunc"}, {"Try", "tryInstanceLock"}},
 		"internal/removalpass": {
 			{"PreflightKept", "preflightKept"},
