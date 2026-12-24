@@ -127,7 +127,8 @@ var printScrubAllow = []printAllow{
 		args: []string{"reason"},
 		why: "checkEnded builds every reason from niwa's own words, and each part that comes from the command " +
 			"or the configuration (its last output line, its start error, the configuration error and path) " +
-			"passes scrubGateText where checkEnded builds it; scrubbing the whole reason again would reach into the quoted line",
+			"passes scrubGateText where checkEnded builds it; the names of missing secrets don't, since config load checked " +
+			"them against the name pattern; scrubbing the whole reason again would reach into the quoted line",
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsText", what: "the verdict label, check names, classes and notices",

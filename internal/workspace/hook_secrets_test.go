@@ -216,7 +216,7 @@ STORE_ACCESS_KEY = "declared only"
 }
 
 // TestResolveHookSecretsStalledProvider: a provider that blocks and ignores
-// its context is abandoned at the bound. Resolution returns promptly, the
+// its context is abandoned before the bound ends. Resolution returns promptly, the
 // name is missing, and its cause says why without any value.
 func TestResolveHookSecretsStalledProvider(t *testing.T) {
 	isolateHookEnv(t)
