@@ -379,7 +379,9 @@ func TestTheVetRefusesACaseOnlyRenamedShortIDDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if foldErr != nil {
-		t.Skipf("the temp directory %s is case-sensitive: a short-id directory differing only in case is a different path, which claude rm given the short id doesn't reach", jobs)
+		// There, a short-id directory differing only in case is a different
+		// path, which claude rm given the short id doesn't reach.
+		notSpelledHere(t, foldErr)
 	}
 	renamed := filepath.Join(jobs, "ABCDEF12")
 	if err := os.Rename(short, renamed); err != nil {

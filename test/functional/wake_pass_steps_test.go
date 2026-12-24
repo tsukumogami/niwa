@@ -3,10 +3,12 @@ package functional
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 
@@ -27,6 +29,55 @@ func registerWakePassSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the wake log holds (\d+) "([^"]*)" lines? for wait "([^"]*)"$`, theWakeLogHolds)
 	ctx.Step(`^the worker has no wake record$`, theWorkerHasNoWakeRecord)
 	ctx.Step(`^no koto is on PATH from here on$`, noKotoIsOnPathFromHereOn)
+	ctx.Step(`^a task notification lands in the worker's transcript$`, aTaskNotificationLands)
+	ctx.Step(`^the worker's turns are dated and labelled as Claude Code writes them$`, theWorkersTurnsAreDatedAndLabelled)
+}
+
+// theWorkersTurnsAreDatedAndLabelled gives each prompt in the worker's
+// transcript a time a minute ago and a person's label. The stub writes
+// neither, and niwa can't tell who sent such a prompt, or when, so it would
+// hold a stopped worker as release-unknown.
+func theWorkersTurnsAreDatedAndLabelled(ctx context.Context) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	path := s.transcriptPath(rs.instancePath, rs.sessionID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ctx, err
+	}
+	at := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	var out strings.Builder
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var turn map[string]any
+		if err := json.Unmarshal([]byte(line), &turn); err != nil {
+			return ctx, fmt.Errorf("transcript line %q: %w", line, err)
+		}
+		turn["timestamp"], turn["turnOrigin"] = at, "human"
+		b, err := json.Marshal(turn)
+		if err != nil {
+			return ctx, err
+		}
+		out.Write(b)
+		out.WriteByte('\n')
+	}
+	return ctx, os.WriteFile(path, []byte(out.String()), 0o600)
+}
+
+// aTaskNotificationLands adds the turn Claude Code gives a session when a
+// background task of its ends, dated now.
+func aTaskNotificationLands(ctx context.Context) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	f, err := os.OpenFile(s.transcriptPath(rs.instancePath, rs.sessionID), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return ctx, err
+	}
+	_, err = f.WriteString(claudeTranscriptTurn(time.Now(), "task_notification", "a background task ended"))
+	return ctx, errors.Join(err, f.Close())
 }
 
 // noKotoIsOnPathFromHereOn takes koto off the PATH niwa runs with once the

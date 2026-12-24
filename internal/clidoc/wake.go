@@ -73,6 +73,8 @@ const (
 	WakeHoldCantTell             = "cant-tell"
 	WakeHoldRecordUnreadable     = "record-unreadable"
 	WakeHoldStoppedOnPurpose     = "stopped-on-purpose"
+	WakeHoldReleaseUnknown       = "release-unknown"
+	WakeHoldStopNoteUnreadable   = "stop-note-unreadable"
 	WakeHoldWakeLimit            = "wake-limit"
 	WakeHoldQuietPeriod          = "quiet-period"
 	WakeHoldUnitOver             = "unit-over"
@@ -107,9 +109,11 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldOutcomeLost, "A run claimed the wait and ended before it settled; the wait is spent and gets no wake"},
 	{WakeHoldWaitChanged, "Read again under the lock, the session's wait is no longer the one the pass read"},
 	{WakeHoldNotMet, "Read again under the lock, no item of the wait is met"},
-	{WakeHoldCantTell, "niwa can't tell something the wake needs: the wait, the stop note, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under"},
+	{WakeHoldCantTell, "niwa can't tell something the wake needs: the wait, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under"},
 	{WakeHoldRecordUnreadable, "The session's wake record can't be read or written"},
-	{WakeHoldStoppedOnPurpose, "A person stopped the session with niwa stop; their next turn in it releases the hold"},
+	{WakeHoldStoppedOnPurpose, "Somebody stopped the session with niwa stop, and nobody has taken it up again since; a turn a person types in it, their answer to a permission prompt, niwa retask or niwa resume releases the hold"},
+	{WakeHoldReleaseUnknown, "Somebody stopped the session with niwa stop, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger can't be read or doesn't reach back to the stop. What releases stopped-on-purpose releases this hold too"},
+	{WakeHoldStopNoteUnreadable, "The session's stop note is there and can't be read, so niwa can't tell whether niwa stop stopped it; the wake is refused, nothing is held, and nothing is stopped or woken until the note can be read or is gone"},
 	{WakeHoldWakeLimit, "The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on"},
 	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},

@@ -591,6 +591,8 @@ func gateRank(v string) int {
 // policies from one config load, the dispatch marker and the binding, read
 // at most once.
 type gateContext struct {
+	// started is when the call's work began, for lineDirLimit.
+	started   time.Time
 	sessionID string
 	found     workspace.FoundInstance
 	inInst    bool
@@ -615,7 +617,7 @@ type gateContext struct {
 // newGateContext finds the instance holding dir and loads the config once
 // for both policies. Nothing here binds the session.
 func newGateContext(dir, sessionID string) *gateContext {
-	g := &gateContext{sessionID: sessionID}
+	g := &gateContext{started: time.Now(), sessionID: sessionID}
 	if found, ok, err := workspace.FindInstance(dir); err == nil && ok {
 		g.found, g.inInst = found, true
 	}
@@ -911,6 +913,14 @@ func gateWorktreeRepo(instance string) func(string) (string, bool) {
 	}
 }
 
+// lineDirLimit is the time gate.LineDirWrites may take: a fifth of the
+// watchdog's, and never more than half of what the watchdog leaves, so that a
+// slow second reading costs its own findings and leaves the decision after it
+// time of its own.
+func (g *gateContext) lineDirLimit() time.Duration {
+	return min(gateWatchdog/5, (gateWatchdog-time.Since(g.started))/2)
+}
+
 // route turns a tool call into the gate's input: a Bash or Monitor command
 // through the classifier and the write and ref resolvers, an edit tool's
 // path through the protected-path check, a tool-server call through
@@ -939,7 +949,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			opts.Shell = os.Getenv("SHELL")
 		}
 		res := gate.ClassifyLine(text, opts)
-		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
+		targets := append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...)
+		writes := gate.ResolveWrites(targets, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
+		// A second reading that can only add a refusal. Its operations come
+		// after all others: a line refused without them keeps its reason.
+		added := gate.LineDirWrites(text, opts, res, targets, env, g.lineDirLimit())
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {
@@ -953,7 +967,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			// The two commands a session needs to learn why it is
 			// blocked get through: they change nothing, and refusing them
 			// leaves the session no way to read the cause.
-			if len(writes) == 0 && gate.NiwaDiagnostic(res, env.NiwaBin) {
+			if len(writes)+len(added) == 0 && gate.NiwaDiagnostic(res, env.NiwaBin) {
 				return gateRoute{in: in}
 			}
 			// With the machine setting at reads (its default), the exact
@@ -961,13 +975,13 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			// refusing them leaves a session unable to read its own work.
 			// Every write, the gate's own files and the machine config
 			// among them, still fails below.
-			if g.failureMode == gate.PolicyFailureReads && len(writes) == 0 && gate.PolicyFailureRead(res, env.NiwaBin) {
+			if g.failureMode == gate.PolicyFailureReads && len(writes)+len(added) == 0 && gate.PolicyFailureRead(res, env.NiwaBin) {
 				in.Commands, in.Text = nil, ""
 				return gateRoute{in: in}
 			}
 			// A write to the gate's own files is gated whatever the
 			// policy says, so it fails too.
-			if gate.CouldBeGated(res, tool) || len(writes) > 0 {
+			if gate.CouldBeGated(res, tool) || len(writes)+len(added) > 0 {
 				return g.policyFailure()
 			}
 			in.Commands, in.Text = nil, ""
@@ -976,6 +990,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		// A re-run or dispatch keeps its target here; gateContext.decide
 		// reads its workflow only when that could change the verdict.
 		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
+		in.Operations = append(in.Operations, added...)
 	case gateEditTools[tool]:
 		// The hook has already refused an unreadable path; explain's input
 		// hasn't been through readGatePayload, so it's checked here too.

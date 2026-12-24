@@ -686,6 +686,9 @@ func TestContinueReview_BuildBelowFloorDefers(t *testing.T) {
 // on has watch's own text, none of it retask's; the halt words have none,
 // since they fail the pass instead.
 func TestWatchDeferReasonsCoverCoreStates(t *testing.T) {
+	// The words of a standing niwa stop, which the core refuses watch with and
+	// which are no retask state words.
+	standing := []string{retaskStoppedOnPurpose, retaskReleaseUnknown, retaskStopNoteUnreadable}
 	for _, w := range retaskStateWords {
 		reason, ok := watchCoreDeferReasons[w]
 		if watchHaltStates[w] {
@@ -701,8 +704,13 @@ func TestWatchDeferReasonsCoverCoreStates(t *testing.T) {
 			t.Errorf("the defer reason for %s speaks of retask: %q", w, reason)
 		}
 	}
+	for _, w := range standing {
+		if reason := watchCoreDeferReasons[w]; reason == "" || strings.Contains(strings.ToLower(reason), "retask") {
+			t.Errorf("the defer reason for %s = %q, want watch's own text", w, reason)
+		}
+	}
 	for w := range watchCoreDeferReasons {
-		if !slices.Contains(retaskStateWords, w) {
+		if !slices.Contains(retaskStateWords, w) && !slices.Contains(standing, w) {
 			t.Errorf("defer reason for %s, which is no core state word", w)
 		}
 	}
