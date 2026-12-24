@@ -223,10 +223,10 @@ Resolved inline.
 
 #### Chosen: never end it; tell the person to quit the program
 
-`--force` doesn't get past a hold. For can't tell it does, when niwa can list the
-machine's processes and none works in the folder. Before it deletes, the command
-prints what it couldn't tell. A person who forces a removal accepts the risk that's
-left, and has to be told what it is.
+`--force` doesn't get past a hold. For can't tell it does, when niwa sees no worker of
+its own running one of the instance's sessions, can list the machine's processes, and
+none works in the folder. Before it deletes, the command prints what it couldn't tell. A
+person who forces a removal accepts the risk that's left, and has to be told what it is.
 
 #### Alternatives Considered
 
@@ -296,7 +296,7 @@ registers itself later adds a source and changes nothing else (Decision 3).
   name, and whether a record's `procStart` matches. Until then `internal/callerplace` has it.
 - **`internal/sessionhold`** (new): the read and the answer.
 - **`internal/clidoc`**: the `OpenElsewhere` type, the two reason words, and
-  `force_overrides` on `Refusal` and `Blocker`.
+  `force_overrides` on `Refusal` and `Blocker`. `WatchDiscardReview` gets both members.
 - **`internal/sessionlist`** and the exported `Session`: the listing's member and
   the library's fields.
 - **`internal/removal`**: one new fact on `Unit`, read by `checkLiveness` and by the
@@ -358,12 +358,15 @@ them together.
 
 `WorkerPID` is filled in by both functions, whatever the answer is and wherever that
 process works. Force needs it: it treats a running session more strictly, and `ForRemoval`
-passes over the worker's own record when it decides. When the records couldn't be read at
-all it is 0, so a caller reads 0 as "none was seen" and never as "none runs". `NotOurs` is
-true for every process then.
+passes over the worker's own record when it decides. It is 0 when the records couldn't be
+read at all, when the worker's own record can't be used, and when a job entry niwa can't use
+hides the second id the worker runs under. So a caller reads 0 as "none was seen" and never
+as "none runs". When the records couldn't be read at all, `NotOurs` is true for every
+process.
 
 An id that isn't a session id, or no id at all, gives `unknown` with the cause
-`niwa-record-unusable`. A hold under a good id beside a bad one is still a `yes`.
+`niwa-record-unusable`, unless Claude Code's job folder is there and empty and its records
+folder is missing, which gives `no`. A hold under a good id beside a bad one is still a `yes`.
 
 Every removal asks `ForRemoval`, and everything else asks `Of`. They differ in the first of
 these, and share the second:
@@ -376,9 +379,10 @@ these, and share the second:
   terminal showing the worker. They do so whether or not the worker still runs: reset,
   `niwa watch discard` and retask stop the worker and read again, and the terminal may
   outlive it for a moment. With an empty short id, nothing is left out. Removals pass the
-  short id. A caller of `Of` passes none, except retask, and only for the read after its
-  own stop. Retask starts doing so once Check D has shown that such a terminal ends
-  without carrying on the conversation. Until then it passes none and refuses.
+  short id. A caller of `Of` passes none, except retask and `niwa watch decide`, and only
+  for the reads after their own stop. They start doing so once Check D has shown that such
+  a terminal ends without carrying on the conversation. Until then they pass none and
+  refuse.
 
 `Attached` decides the second. It reads that one process's own arguments, and says yes only
 when the process runs Claude Code, its first argument is exactly `attach` and its second is
@@ -415,6 +419,12 @@ Some staged records don't give an id:
   session open. It sets the new fact on its removal `Unit` to not held for this case only,
   since `checkLiveness` would otherwise keep the review. For a document's record the way
   out is `niwa destroy --force`.
+
+  Only the review's own missing id is excused. Discard still refuses when a session mapping
+  names a session for the same folder and Claude Code lists it, running or stopped, as
+  `otherSessionsWhy` does today. It also asks `ForRemoval` about each session that the
+  function above returns for the folder, listed or not, at both of its reads. When one of
+  them is held or undecided, the review is kept, with that session's id and its reason word.
 - A record that can't be read or decoded, or whose instance path is missing, relative or
   can't be resolved, may name any folder. So may one in a record folder that can't be
   listed. Each folder is then can't tell when no mapping and no good record names it, and
@@ -460,13 +470,15 @@ until a person clears it. That is accepted, because a missed holder loses work a
 cleanup doesn't. The answer names the entry's folder in `JobEntry`. When several are damaged
 it names one, and the next answer names another once that is cleared.
 
-Nobody has read the entry of a session that runs under a different second id. None was found
-to look at. Making one takes a real Claude Code session, on a person's account, that comes
-back under a new id, and the hand checks have no steps that bring that about. So it stays
-unmeasured (row 14 under "Facts Nobody Has Measured"). In the entries looked at, the
-folder's name is the first eight characters of `sessionId`, and `resumeSessionId` is there
-and equals it. That a different id appears in the same field is what niwa's `claudestub` and
-its other readers of the field already assume.
+One job entry with two different ids has been seen. On 2026-12-24, on one Linux machine,
+`sessionId` and `resumeSessionId` differed in 1 of 55 entries, and that entry's folder was
+named for the first eight characters of `sessionId`. Only those two fields and the folder's
+name were read. That is the shape niwa's `claudestub` and its other readers of the field
+already assume. Two things still aren't known: whether the running session really uses the
+second id, and what the entry holds after the session is continued a second time. Seeing
+either takes a real Claude Code session, on a person's account, that comes back under a new
+id, and the hand checks have no steps that bring that about (row 14 under "Facts Nobody Has
+Measured").
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -504,7 +516,7 @@ its session is known to be finished clears it. `job_entry` is missing when nothi
 name is left once it is made safe to print. The text then says to look in the `jobs` folder
 for a folder whose name can't be shown. The guide says
 from the start that `source`, `cause` and the holder's `kind` can gain values, and
-that a reader decides on `state` alone. It gives readers three more rules:
+that a reader decides on `state` alone. It gives readers four more rules:
 
 - A missing `open_elsewhere` isn't "no". An older niwa sends none, and neither does a
   session of another agent. A reader that has to know treats it as not answered.
@@ -513,18 +525,21 @@ that a reader decides on `state` alone. It gives readers three more rules:
 - `holder` is one process. When several have the session open, it's the one that started
   first. Once that one is quit, the next answer names another, so a reader asks again and
   doesn't take one exit for a release.
+- A `no` on a running session doesn't rule out another program. It says that niwa's own
+  worker runs the session, and a program can have it open beside that worker. A removal
+  looks for such a program, so it can still refuse with `open-elsewhere`.
 
 For an entry whose name isn't a process id, the cause is `record-unusable` and
 `record_pid` is left out. The text then says that a file in Claude Code's `sessions` folder
 has a name niwa doesn't know, and that moving any `.json` file whose name isn't a number out
 of that folder clears it. It doesn't print the name.
 
-On a refusal, and in the document of `niwa stop`, the member also has `session_id`, the id of
-the session it's about. A folder can have several sessions, and `niwa sessions` doesn't
-list the ones `niwa watch` stages for documents. A listing row leaves it out, since the
+On a refusal, and in the documents of `niwa stop` and `niwa watch discard`, the member also
+has `session_id`, the id of the session it's about. A folder can have several sessions, and
+`niwa sessions` doesn't list the ones `niwa watch` stages for documents. A listing row leaves it out, since the
 row has the id. It's also left out when no session is known, as for a damaged record. The
 member's description in `internal/clidoc` names every document that has it: the
-session listing, the refusal and `niwa.stop/v1`.
+session listing, the refusal, `niwa.stop/v1` and `niwa.watch.discard/v1`.
 
 A later source adds `"source": "registered"`. A `yes` from any source wins, then
 `unknown`, then `no`.
@@ -556,7 +571,17 @@ Quit that program and run this again. --force doesn't override this.
 A command with no `--force`, such as retask, leaves the last sentence out and says
 instead that nothing overrides it. `niwa stop` succeeds on an undecided stopped session, so
 its success document, `niwa.stop/v1`, carries `open_elsewhere` too: a program that reads
-only standard output learns that niwa couldn't tell. The fix for tsukumogami/niwa#1696 words its
+only standard output learns that niwa couldn't tell.
+
+`niwa watch discard` reports each review as an entry of `niwa.watch.discard/v1`, a kept one
+included. An entry carries `open_elsewhere` in two cases. When a held or undecided session
+kept the review, it's there with `force_overrides: false`. When discard removed a review
+whose folder was there and whose record has no session id, it's there with the state
+`unknown`, the cause `niwa-record-unusable`, no `session_id` and no `force_overrides`.
+Discard sets that itself, as it prints the warning, without asking the read. The warning on standard error alone wouldn't reach a
+program that reads only the document.
+
+The fix for tsukumogami/niwa#1696 words its
 refusal without a process id, since the listing can't be trusted for one. This text
 replaces it, and its golden file changes with it.
 
@@ -663,6 +688,24 @@ Some of these need care.
   function reads, they get this design's answer from the same function. Today it answers
   no for an empty session id. Where niwa hasn't recorded the id, they treat it as can't
   tell.
+- **A terminal that outlives decide's stop.** A person may have `claude attach` open on the
+  review when decide stops it. Decide follows retask's rule: in the reads after its own stop
+  it passes the review's short id, so a terminal that is still closing isn't a holder, and it
+  does so only once Check D has shown that such a terminal ends without carrying on the
+  conversation. Until then it passes none. A terminal with a record of its own then makes
+  decide refuse, though niwa's session is already stopped. The refusal says so, says that no
+  decision was recorded, and tells the person to close the terminal and run the same command
+  again. If Check D shows that such a terminal ends by itself, this refusal goes away.
+  The short id changes only the answer about the session. A terminal with a record that works
+  in the review's folder is still one for which `NotOurs` is true, so decide doesn't end it.
+  If it stays there, decide refuses and names it.
+
+  The second run works on a stopped session. The refusal leaves the staged record and the
+  live store as they were, and decide finds the open question in that store, not in a running
+  session. A `claude stop` that fails doesn't end the run, and with no process left it goes
+  on to the copy and the decision. If the terminal is still open, its first ask refuses
+  before anything changes. A `niwa watch` pass in between keeps the review as long as Claude
+  Code has its job entry, which a stop leaves in place.
 - **The session-start hook** (`niwa instance from-hook`) isn't in the table. It can start
   over in the folder of a session it already made one for, and delete that folder when a
   step fails. Opening the conversation in another program may be such a start. Asking the
@@ -714,6 +757,29 @@ Some of these need care.
   no folder. When `niwa resume` can't finish restoring a destroyed instance, it removes only
   what it had just restored. `niwa worktree attach` would resume a conversation, but nothing in niwa
   records one for it, so it refuses before it starts.
+- **`niwa workspace retry` doesn't ask.** It clones one missing repository into a folder that
+  is missing or empty. It stops no session, ends no process, and removes no instance, session
+  record or job entry. When the clone or a later step fails, or the run is cancelled, it
+  clears that repository's folder, with anything added there meanwhile. Unless only the
+  clone failed, it also puts the files outside the repositories back as they were before the
+  run, and deletes any added since. That can undo a change someone made meanwhile. Asking
+  would cover only a session open elsewhere, and an editor or niwa's own session loses a
+  change the same way, so that belongs in retry itself: tsukumogami/niwa#1796.
+- **The rollbacks of `niwa create`, `niwa init` and `niwa workspace make` don't ask.** Each
+  removes only a folder, worktree or branch that its own run made or claimed, before any
+  session is recorded there. A file someone adds to that folder meanwhile goes with it, held
+  or not. Create leaves a folder it found there, except one that holds only what a create
+  that died left while claiming it. Init removes a workspace folder it made. With
+  `--bootstrap`, a failure after the configuration is written keeps that folder and removes
+  only the instance folder of a failed create, or the worktree and branch it had just made.
+  Make works in a folder that was missing or empty when it claimed it, and removes the
+  instance folder and what it wrote itself. Anything else someone put beside them stays. The
+  pass that `niwa create` runs first is the one before a launch, and that asks.
+- **`niwa kept clear`, `niwa wait` and `niwa release` don't ask.** Kept clear removes only
+  files that a removal has already moved out of an instance. Wait and release write or clear
+  niwa's own records. They end no process and remove none of a session's files. The hold that
+  `niwa wait` sets is a session set aside for a person, not this design's. A removal that uses
+  a release asks for itself.
 
 In retask the check comes before the test of what the
 session is doing, and `--interrupt` doesn't skip it. In the wake pass it comes
@@ -746,10 +812,13 @@ that `cleanup` and `reset` already use.
   running `claude attach` in the folder does count, even one a person opened through niwa:
   niwa can't tell whose it is. The refusal says to close that terminal and run the
   command again.
-- Can't tell: they also refuse when any process works in the folder, a helper or niwa's own
-  worker included, or the listing fails. For a running session the refusal says to run
-  `niwa stop` first. Otherwise they go ahead. For reset this takes the place of
-  `sessionProcess`, which would refuse on the very record that made the session undecided.
+- Can't tell: they refuse when `WorkerPID` isn't 0 for any of the instance's sessions,
+  wherever that worker works, since a live background record then names the session. The
+  refusal says to run `niwa stop` first. They also refuse when any process works in the
+  folder, a helper included, or the listing fails. Otherwise they go ahead. Where niwa can't
+  see its worker, `WorkerPID` is 0 and only the folder is left to go by. The text below
+  covers a worker elsewhere too. For reset this takes the place of `sessionProcess`, which
+  would refuse on the very record that made the session undecided.
   Where `sessionProcess` still runs, it leaves out a process `Attached` says yes to, unless
   that process works in the folder.
 - Before the first delete of an undecided session, they print this on standard error,
@@ -802,8 +871,8 @@ and `outside_test.go`, which compares a whole row before and after a takeover an
 | 10 | Every `.json` file Claude Code keeps in `sessions/` is named `<number>.json` | One file with another name makes every Claude Code session undecided, which stops every cleanup, wake and retask on the machine | A, step 5, and C, step 4 |
 | 11 | A `claude attach` process writes no record, or one under its own process id | Force refuses until that terminal is closed | D, a person |
 | 12 | A worker's parent process doesn't work in the session's folder, or isn't Claude Code | Force refuses a running session, and names that process | D |
-| 13 | A `claude attach` terminal ends when its session is stopped, and doesn't carry on the conversation | Leaving it out after a stop would miss a program that has the session open: retask keeps refusing, and the removals that stop the worker first have to as well | D, a person |
-| 14 | The job entry of a session that runs under a second id keeps the first in `sessionId` and has the second in `resumeSessionId` | niwa doesn't know the second id, and a program that has the session open under it isn't seen | none written: when such an entry turns up, a person reads its folder's name and those two fields |
+| 13 | A `claude attach` terminal ends when its session is stopped, and doesn't carry on the conversation | Leaving it out after a stop would miss a program that has the session open: retask and `niwa watch decide` keep refusing, and the removals that stop the worker first have to as well | D, a person |
+| 14 | A session whose job entry has a different id in `resumeSessionId` runs under that id, and after a second continuation the entry still leads to the id it runs under | niwa asks about an id nobody uses or doesn't know the one in use, and a program that has the session open under that one isn't seen | none written: when a session comes back under a new id, a person compares the id in its running process's record with those two fields, and again after a second continuation |
 
 ### Checks by Hand
 
@@ -1023,6 +1092,8 @@ starts from a branch that has it.
 **tsukumogami/niwa#1713.** Its paths ask through the same function. No phase waits
 for it. If it merges first, Phase 1 also gives its calls the third answer, can't tell, and
 adds the `NotOurs` test to decide's kills. Until then decide has only its repeated asks.
+What decide does about an attached terminal that outlives the worker it stopped is under
+"Where each path asks", at "A terminal that outlives decide's stop".
 
 **tsukumogami/niwa#1715.** No phase waits for it. Until it merges, starting a hook-made
 session again can still cost it its folder.
