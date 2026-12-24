@@ -162,11 +162,12 @@ directory on another filesystem keeps the instance, and reap prints one
 git runs there with a fixed environment and every repository-named program
 turned off, and the instance is left exactly as it was. The exception is a
 program added to a repository's configuration between a check and the git
-call after it: it can run, and the "kept" line says a program may have run if
-the configuration still names it afterward. One reap takes at most 30 seconds
-over these checks, and judging one instance at most 15 of them. An instance whose judgment is cut short is kept, and the next reap
-takes it after the others; one the reap never started on is left for the
-next reap, which takes it before the instances this one reached.
+call after it: it can run, and the "kept" line says a program may have run
+if the configuration still names it afterward. One reap takes at most 30
+seconds over these checks, and judging one instance at most 15 of them. An
+instance whose judgment is cut short is kept, and the next reap takes it
+after the others; one the reap never started on is left for the next reap,
+which takes it before the instances this one reached.
 
 An instance named by more than one session mapping goes only once every one
 of those sessions is gone. A mapped Claude session that Claude Code still
