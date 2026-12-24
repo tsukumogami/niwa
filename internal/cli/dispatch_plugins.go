@@ -87,6 +87,8 @@ func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, s
 // internal/workspace/provisioned_prewarm.go, where an apply decides whether the
 // file holds only niwa's own settings. Change the two together: a write that
 // model doesn't know makes the removal rule keep every instance it lands in.
+// pluginrecord.CheckPinnedInstall reads the same writes back, so a change it
+// doesn't know makes these commands run on every apply.
 func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
 	if skipInstall {
 		return
@@ -224,7 +226,8 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 
 // pinnedInstallProven reports whether files on disk prove that the instance
 // already has every plugin it enables from the marketplace called name, at the
-// ref its settings pin. Anything missing, different or unreadable is false.
+// ref its settings pin. Anything missing, different or unreadable is false. The
+// reason is dropped: running the commands is the normal case, not a fault.
 func pinnedInstallProven(ctx context.Context, instanceRoot, name string, settings *instanceSettings) bool {
 	source := settings.ExtraKnownMarketplaces[name].Source
 	m := pluginrecord.PinnedMarketplace{Name: name, Repo: source.Repo, Ref: source.Ref}

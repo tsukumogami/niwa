@@ -44,6 +44,9 @@ type githubSource struct {
 	Ref    string `json:"ref"`
 }
 
+// installRecord is one record of installed_plugins.json as CheckPinnedInstall
+// reads it. Load isn't used there: it takes an absent file for an empty one and
+// returns neither the file's version nor a record's commit.
 type installRecord struct {
 	Scope        string `json:"scope"`
 	ProjectPath  string `json:"projectPath"`
@@ -205,6 +208,7 @@ func checkPluginFiles(ctx context.Context, clone, commit, plugin string, copies 
 			}
 			// Sizes alone catch a missing or cut-short file without reading
 			// every one. The commands may not notice a same-size edit either.
+			// The executable bit isn't compared.
 			// A link's size is the length of its target, as in the commit.
 			if info.Mode().Type() != kind || strconv.FormatInt(info.Size(), 10) != fields[3] {
 				return fmt.Errorf("%s isn't as released in %s", name, root)
