@@ -1,0 +1,79 @@
+name: Library checks
+
+# Holds niwa's Go library and its published file formats to what the last
+# release promised. docs/guides/library.md says what each check decides.
+#
+# No paths filter, and no condition on a job or a step: a check that a pull
+# request skips would wait forever once it is required. So a change that can't
+# alter the answer runs both jobs too.
+#
+# Both compare with the newest release tag among the commit's ancestors, so
+# each checkout takes the full history and every tag. With less they report
+# "did not run: release-unfetchable" and fail. GitHub sets CI, which makes any
+# "did not run" a failure unless compat/did-not-run.txt declares it.
+#
+# prepare-release.yml needs both jobs green on the commit it releases, and
+# lists them by name: rename them there too. It dispatches this workflow when
+# the commit has no result.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels the run for the older one. Pushes to
+# main and dispatches group by run id, so nothing cancels them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compatibility:
+    name: Library compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Compare the library with the last release
+        run: go run ./compat/check compatibility
+
+  formats:
+    name: Library formats
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Compare the definitions with the last release
+        run: go run ./compat/check formats-frozen
+
+      # test.yml doesn't start on a push to main that changes only a
+      # definition, so niwa's writers and readers are held to them here too.
+      - name: Hold niwa's files to the definitions
+        run: go test -count=1 ./internal/formatcheck/
