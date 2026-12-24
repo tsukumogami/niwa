@@ -22,7 +22,9 @@ type jobEntry struct {
 
 // readJobs reads the job entries among dirs. A folder with no state in it, or
 // one that has gone since it was listed, isn't an entry. One that is a symlink
-// is an entry that can't be read, as in jobstate.ReadChecked.
+// is an entry that can't be read, as in jobstate.ReadChecked. An entry isn't
+// read again in case it was being written, as a process record is: Claude Code
+// puts a new file in its place.
 func readJobs(jobsDir string, dirs []os.DirEntry) []jobEntry {
 	var jobs []jobEntry
 	for _, d := range dirs {

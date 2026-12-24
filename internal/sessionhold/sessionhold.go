@@ -224,7 +224,9 @@ func listDir(dir string) ([]os.DirEntry, error) {
 // the answer is Unknown. instance is the instance the session belongs to. A
 // record that can't be used and names no session could be about this one, and
 // makes the answer Unknown where no holder is found, unless its process is
-// known to work in another instance. With an empty instance none is.
+// known to work in another instance. With an empty instance none is. A job
+// entry that gives no session id does the same whatever the instance: one such
+// entry makes the answer Unknown for every session with no holder found.
 //
 // While niwa's worker runs the session the answer is NotHeld, since the
 // session is running. short is the short id of the session's job: a terminal

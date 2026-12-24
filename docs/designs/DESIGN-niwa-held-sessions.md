@@ -500,7 +500,9 @@ the text calls it a Claude Code process only when `callerplace.RunsClaude` says 
 one. Otherwise it says to check what the process is before ending it. For
 `job-entry-unreadable`, `job_entry` is the name of the entry's folder in Claude Code's `jobs`
 folder, and the text says that the entry can't be used and that moving the folder away once
-its session is known to be finished clears it. The guide says
+its session is known to be finished clears it. `job_entry` is missing when nothing of the
+name is left once it is made safe to print. The text then says to look in the `jobs` folder
+for a folder whose name can't be shown. The guide says
 from the start that `source`, `cause` and the holder's `kind` can gain values, and
 that a reader decides on `state` alone. It gives readers three more rules:
 
