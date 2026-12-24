@@ -45,23 +45,32 @@ func newComparison(ctx context.Context, root, tag string, now *modserve.Module, 
 	if c.was, err = modserve.PublishAll(ctx, c.tree, work); err != nil {
 		return nil, fmt.Errorf("%s: %w", tag, err)
 	}
-	// Both ledgers write names under the module's path, so this comes before
-	// they are read. No line can declare it: a line is about one name.
-	if c.was.Path != now.Path {
-		return nil, fmt.Errorf("the library is %s at %s and %s now, which takes every name it had from its callers and breaks niwa's compatibility promise (%s)", c.was.Path, tag, now.Path, promisePage)
-	}
-	declared, err := readLedger(root, now.Path)
-	if err != nil {
+	if c.live, c.shipped, err = ledgers(root, now.Path, tag, c.tree, c.was.Path); err != nil {
 		return nil, err
 	}
-	if c.shipped, err = readLedger(c.tree, now.Path); err != nil {
-		return nil, fmt.Errorf("in %s: %w", tag, err)
-	}
-	c.live = live(declared, c.shipped)
 	if c.program, err = now.Use(ctx, filepath.Join(c.tree, filepath.FromSlash(consumerDir)), filepath.Join(work, "program")); err != nil {
 		return nil, fmt.Errorf("%s's outside program: %w", tag, err)
 	}
 	return c, nil
+}
+
+// ledgers reads the live declarations of the checkout at root, whose module is
+// now, and what the release tag has shipped. The release's files are at tree
+// and its module is was.
+func ledgers(root, now, tag, tree, was string) (current, shipped []declaration, err error) {
+	// Both ledgers write names under the module's path, so this comes before
+	// they are read. No line can declare it: a line is about one name.
+	if was != now {
+		return nil, nil, fmt.Errorf("the library is %s at %s and %s now, which takes every name it had from its callers and breaks niwa's compatibility promise (%s)", was, tag, now, promisePage)
+	}
+	declared, err := readLedger(root, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if shipped, err = readLedger(tree, now); err != nil {
+		return nil, nil, fmt.Errorf("in %s: %w", tag, err)
+	}
+	return live(declared, shipped), shipped, nil
 }
 
 // extract writes the files of the release tag to dir. Like a module's zip,

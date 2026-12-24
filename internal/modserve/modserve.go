@@ -322,6 +322,16 @@ func readMod(ctx context.Context, dir string) (*modFile, error) {
 	return m, json.Unmarshal(out, m)
 }
 
+// ModulePath reads the import path of the module at root from its go.mod. It
+// serves nothing.
+func ModulePath(ctx context.Context, root string) (string, error) {
+	m, err := readMod(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	return m.Module.Path, nil
+}
+
 func output(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir, cmd.Env = dir, env

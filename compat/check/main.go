@@ -2,6 +2,7 @@
 // from a clone of niwa that has the full history and the release tags:
 //
 //	go run ./compat/check compatibility
+//	go run ./compat/check release-notes --notes <file>
 //
 // compatibility builds and vets the program in compat/consumer, which is
 // outside niwa's module, against the working tree's tracked files, for every
@@ -10,13 +11,18 @@
 // looks for every name the release exports. A name that is gone or changed
 // fails the check unless compat/breaking.txt declares it. Until a release
 // holds the program there is nothing to compare with, and the check says it
-// did not run. It writes nothing in the repository.
+// did not run.
+//
+// release-notes reads the draft notes of the release being made. It fails
+// unless they name, under "Breaking changes", every break declared since the
+// last release. Neither command writes anything in the repository.
 package main
 
 import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -40,21 +46,52 @@ const lastRelease = "compat-last-release"
 // consumerDir is the outside program, relative to the checkout's root.
 const consumerDir = "compat/consumer"
 
+const usage = `usage: go run ./compat/check compatibility
+       go run ./compat/check release-notes --notes <file>
+`
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	if len(os.Args) != 2 || os.Args[1] != "compatibility" {
-		fmt.Fprintln(os.Stderr, "usage: go run ./compat/check compatibility")
-		os.Exit(2)
+	status := command(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(status)
+}
+
+// command runs the check that args name on the repository the working
+// directory is in, and returns the exit status.
+func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	check := parse(args)
+	if check == nil {
+		fmt.Fprint(stderr, usage)
+		return 2
 	}
 	root, err := git(ctx, ".", "rev-parse", "--show-toplevel")
 	if err == nil {
-		err = compatibility(ctx, os.Stdout, root)
+		err = check(ctx, stdout, root)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "compat/check: %v\n", err)
-		stop()
-		os.Exit(1)
+		fmt.Fprintf(stderr, "compat/check: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// parse is the check args name, or nil when they name none.
+func parse(args []string) func(ctx context.Context, out io.Writer, root string) error {
+	if len(args) == 1 && args[0] == "compatibility" {
+		return compatibility
+	}
+	if len(args) == 0 || args[0] != "release-notes" {
+		return nil
+	}
+	flags := flag.NewFlagSet("release-notes", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	notes := flags.String("notes", "", "")
+	if err := flags.Parse(args[1:]); err != nil || *notes == "" || flags.NArg() > 0 {
+		return nil
+	}
+	return func(ctx context.Context, out io.Writer, root string) error {
+		return releaseNotes(ctx, out, root, *notes)
 	}
 }
 
