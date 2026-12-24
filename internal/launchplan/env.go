@@ -28,6 +28,10 @@ func ValidDispatchIdentity(v string) bool {
 	return identityPattern.MatchString(v)
 }
 
+// ResourceAttributes is the variable a launch's lineage rides on. Only dispatch
+// and this package spell its name, so nothing else can compose a value for it.
+const ResourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
+
 // EnvShape is what a launch does to the worker's environment on top of
 // the environment it starts from.
 type EnvShape struct {
@@ -256,7 +260,7 @@ func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
 		drop[n] = true
 	}
 	if shape.Lineage != "" {
-		drop["OTEL_RESOURCE_ATTRIBUTES"] = true
+		drop[ResourceAttributes] = true
 	}
 	// A profile stops at the session it was asked for. An inherited marker
 	// means the dispatcher itself runs under a profile, so its profile's env
@@ -302,8 +306,8 @@ func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
 
 	var env EnvObject
 	if shape.Lineage != "" {
-		proc = append(proc, "OTEL_RESOURCE_ATTRIBUTES="+shape.Lineage)
-		env.Set("OTEL_RESOURCE_ATTRIBUTES", shape.Lineage)
+		proc = append(proc, ResourceAttributes+"="+shape.Lineage)
+		env.Set(ResourceAttributes, shape.Lineage)
 	}
 	for _, n := range shape.Passthrough {
 		if v, ok := values[n]; ok {

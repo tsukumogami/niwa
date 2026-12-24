@@ -125,8 +125,6 @@ type prepared struct {
 // only would write a session's records where no later command looks.
 var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR"}
 
-const resourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
-
 // PrepareInstance creates an instance for a session the program will start.
 // Until the session is registered, niwa takes the folder back after a wait.
 //
@@ -438,7 +436,7 @@ func checkEnv(env []string, lookup func(string) (string, bool)) error {
 		if !ok || name == "" || strings.ContainsRune(kv, 0) {
 			return invalid("entry %d of Env isn't KEY=VALUE", i)
 		}
-		if name == resourceAttributes {
+		if name == launchplan.ResourceAttributes {
 			return invalid("Env holds %s: a person's own telemetry attributes aren't supported yet; leave it out", name)
 		}
 		if own, set := lookup(name); !set || own != value {
