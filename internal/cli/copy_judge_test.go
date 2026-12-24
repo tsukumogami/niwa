@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // assertKeptDocument checks a --json refusal over one kept session: the word,
@@ -152,8 +153,8 @@ func TestRetaskAgainLeavesAKeptCopyAlone(t *testing.T) {
 // outlive that stop by polls checks of it, and runs atExit as it exits.
 func slowExit(t *testing.T, short string, polls int, atExit func()) {
 	t.Helper()
-	prevObserve, prevAlive := observeWorkerProcessFunc, workerProcessAlive
-	t.Cleanup(func() { observeWorkerProcessFunc, workerProcessAlive = prevObserve, prevAlive })
+	prevObserve := observeWorkerProcessFunc
+	t.Cleanup(func() { observeWorkerProcessFunc = prevObserve })
 	last, slow := 0, 0
 	observeWorkerProcessFunc = func(pid int) workerProcess {
 		last = pid
@@ -163,7 +164,7 @@ func slowExit(t *testing.T, short string, polls int, atExit func()) {
 		return workerProcess{pid: pid, start: 1}
 	}
 	beforeStopOf(t, short, func() { slow = last })
-	workerProcessAlive = func(pid int, _ int64) bool {
+	extraProcessesAre(t, 1, func(pid int) bool {
 		if pid != slow || slow == 0 {
 			return false
 		}
@@ -176,7 +177,17 @@ func slowExit(t *testing.T, short string, polls int, atExit func()) {
 			atExit = nil
 		}
 		return false
-	}
+	})
+}
+
+// extraProcessesAre has alive answer for every pid an extra session showed,
+// each with the start time start.
+func extraProcessesAre(t *testing.T, start int64, alive func(pid int) bool) {
+	t.Helper()
+	prevAlive, prevStart := extraPIDAlive, extraPIDStart
+	t.Cleanup(func() { extraPIDAlive, extraPIDStart = prevAlive, prevStart })
+	extraPIDAlive = alive
+	extraPIDStart = func(int) (int64, error) { return start, nil }
 }
 
 // Claude Code stops listing a session while its process still writes, so the
@@ -216,13 +227,13 @@ func TestACopyThatStoppedByItselfIsJudgedOnceItsProcessHasExited(t *testing.T) {
 	seen.PID = 4242
 	place, clone := untrackedCopyWork().prepare(t, rf.root, filepath.Join(testJobsRoot(), stubCopyShort))
 	scriptedList(t, []removalpass.ClaudeSessionRow{stopped})
-	prevObserve, prevAlive, prevRemove := observeWorkerProcessFunc, workerProcessAlive, removalpass.RemoveClaudeSessionFunc
+	prevObserve, prevRemove := observeWorkerProcessFunc, removalpass.RemoveClaudeSessionFunc
 	t.Cleanup(func() {
-		observeWorkerProcessFunc, workerProcessAlive, removalpass.RemoveClaudeSessionFunc = prevObserve, prevAlive, prevRemove
+		observeWorkerProcessFunc, removalpass.RemoveClaudeSessionFunc = prevObserve, prevRemove
 	})
 	observeWorkerProcessFunc = func(pid int) workerProcess { return workerProcess{pid: pid, start: 1} }
 	polls := 0
-	workerProcessAlive = func(pid int, _ int64) bool {
+	extraProcessesAre(t, 1, func(pid int) bool {
 		if polls++; pid == seen.PID && polls <= 3 {
 			return true
 		}
@@ -230,7 +241,7 @@ func TestACopyThatStoppedByItselfIsJudgedOnceItsProcessHasExited(t *testing.T) {
 			place()
 		}
 		return false
-	}
+	})
 	removed := 0
 	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
 		removed++
@@ -506,6 +517,105 @@ func TestAProcessWhoseStartCantBeReadIsWaitedOn(t *testing.T) {
 			t.Errorf("claude rm ran for %q, want no call", jobs.removed)
 		}
 	})
+}
+
+// behindInit puts pid 1 behind every listed pid: a process that never exits
+// here and that niwa may not signal. startOff is added to its start time.
+func behindInit(t *testing.T, startOff int64) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root may signal pid 1")
+	}
+	init := observeWorkerProcess(1)
+	if init.pid != 1 {
+		t.Skip("the start time of pid 1 can't be read here")
+	}
+	init.start += startOff
+	prevObserve, prevAlive, prevExtra := observeWorkerProcessFunc, workerProcessAlive, extraPIDAlive
+	t.Cleanup(func() {
+		observeWorkerProcessFunc, workerProcessAlive, extraPIDAlive = prevObserve, prevAlive, prevExtra
+	})
+	observeWorkerProcessFunc = func(int) workerProcess { return init }
+	// The real checks, which the fixtures may have replaced.
+	workerProcessAlive, extraPIDAlive = worktree.IsPIDAlive, worktree.IsProcessAlive
+}
+
+// A process niwa may not signal hasn't exited: the session is kept, since it
+// could still be writing. A start time that differs says the pid has a new
+// owner, so the session's own process is gone.
+func TestAProcessNiwaMayNotSignalIsNotTakenForExited(t *testing.T) {
+	t.Run("retask keeps the copy", func(t *testing.T) {
+		rf := copyingRetask(t)
+		shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+		behindInit(t, 0)
+		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+		if msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept); !strings.Contains(msg, "still running") {
+			t.Errorf("the refusal doesn't say the process was still running: %s", msg)
+		}
+		if _, rms, _ := actionCount(rf.stubCalls(t)); rms != 0 {
+			t.Errorf("%d claude rm calls, want none", rms)
+		}
+	})
+	t.Run("resume keeps the job", func(t *testing.T) {
+		_, jobs, _ := unfinishableResume(t)
+		shortenRetaskBounds(t, 100*time.Millisecond, time.Second)
+		behindInit(t, 0)
+		stdout, _, _ := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+		if len(jobs.removed) != 0 {
+			t.Errorf("claude rm ran for %q, want no call", jobs.removed)
+		}
+		if doc := decodeRefusal(t, []byte(stdout)); doc.Reason != retaskCopyKept || doc.RemovalAnswer != clidoc.AnswerCouldNotCheck {
+			t.Errorf("refusal %+v, want copy-kept over a check that couldn't run", doc)
+		}
+	})
+	t.Run("retask removes the copy once its pid has a new owner", func(t *testing.T) {
+		rf := copyingRetask(t)
+		shortenRetaskBounds(t, 100*time.Millisecond, 5*time.Second)
+		behindInit(t, 1)
+		if _, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err == nil {
+			t.Fatal("retask reported a wake that started a copy as delivered")
+		}
+		if _, rms, _ := actionCount(rf.stubCalls(t)); rms != 1 {
+			t.Errorf("%d claude rm calls, want one", rms)
+		}
+	})
+	t.Run("resume removes the job once its pid has a new owner", func(t *testing.T) {
+		_, jobs, _ := unfinishableResume(t)
+		shortenRetaskBounds(t, 100*time.Millisecond, time.Second)
+		behindInit(t, 1)
+		_, _, _ = runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+		if len(jobs.removed) != 1 {
+			t.Errorf("claude rm ran for %q, want the resumed job", jobs.removed)
+		}
+	})
+}
+
+func TestExtraProcessThere(t *testing.T) {
+	unreadable := errors.New("no such file or directory")
+	for _, c := range []struct {
+		name            string
+		alive           bool
+		recorded, start int64
+		err             error
+		want            bool
+	}{
+		{"no process has the pid", false, 5, 5, nil, false},
+		{"the same start time", true, 5, 5, nil, true},
+		{"another start time", true, 5, 6, nil, false},
+		{"a start time that can't be read now", true, 5, 0, unreadable, true},
+		{"a start time read as nothing", true, 5, 0, nil, true},
+		{"no start time recorded", true, 0, 6, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			extraProcessesAre(t, c.start, func(int) bool { return c.alive })
+			if c.err != nil {
+				extraPIDStart = func(int) (int64, error) { return 0, c.err }
+			}
+			if got := extraProcessThere(workerProcess{pid: 4242, start: c.recorded}); got != c.want {
+				t.Errorf("extraProcessThere = %v, want %v", got, c.want)
+			}
+		})
+	}
 }
 
 // A wait a cancelled command cut short doesn't claim the whole bound passed.

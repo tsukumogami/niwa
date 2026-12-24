@@ -127,13 +127,7 @@ func namedJobFiles(instanceDir string, j removalpass.DoomedJobDir) []removal.Che
 // before the stop. A session no listing showed a pid for has nothing to wait
 // on, and is kept instead (unseenSession).
 func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p workerProcess) *keptSession {
-	var exited bool
-	if p.pid > 0 && p.start == 0 {
-		exited = waitPIDGone(ctx, p.pid)
-	} else {
-		exited = waitWorkerExited(ctx, p, retaskSettleBound, retaskSettlePoll)
-	}
-	if exited {
+	if waitExtraGone(ctx, p) {
 		return nil
 	}
 	why := fmt.Sprintf("its process (pid %d) was still running %s after it stopped", p.pid, retaskSettleBound)
@@ -149,6 +143,25 @@ func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p work
 // included. Tests replace it.
 var extraPIDAlive = worktree.IsProcessAlive
 
+// extraPIDStart reads the start time of the process that has pid now. Tests
+// replace it.
+var extraPIDStart = worktree.PIDStartTime
+
+// extraProcessThere reports whether p may still run. Only two things say it is
+// gone: no process has its pid, or the one that does started at another time,
+// so the pid has a new owner. Being refused the signal says neither, and
+// workerProcessAlive reads that as exited, so it isn't used before a delete.
+func extraProcessThere(p workerProcess) bool {
+	if !extraPIDAlive(p.pid) {
+		return false
+	}
+	if p.start == 0 {
+		return true
+	}
+	start, err := extraPIDStart(p.pid)
+	return err != nil || start == 0 || start == p.start
+}
+
 // observeExtraProcess is observeWorkerProcess for an extra session, whose job
 // directory is about to be deleted. A start time that can't be read doesn't
 // say the process is gone: the read itself can fail. So a pid that still has
@@ -163,11 +176,11 @@ func observeExtraProcess(pid int) workerProcess {
 	return p
 }
 
-// waitPIDGone polls until no process has pid, or retaskSettleBound passes or
-// ctx ends, and reports whether it is gone.
-func waitPIDGone(ctx context.Context, pid int) bool {
+// waitExtraGone polls until p is gone, or retaskSettleBound passes or ctx
+// ends, and reports whether it is gone.
+func waitExtraGone(ctx context.Context, p workerProcess) bool {
 	deadline := time.Now().Add(retaskSettleBound)
-	for extraPIDAlive(pid) {
+	for extraProcessThere(p) {
 		if !time.Now().Before(deadline) || retaskSleep(ctx, retaskSettlePoll) != nil {
 			return false
 		}
