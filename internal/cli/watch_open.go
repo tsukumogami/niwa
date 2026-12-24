@@ -332,6 +332,10 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
 		gate := newRemovalGate(root, removeStepWatchDiscard, out)
+		if rec.IsDocument() {
+			endStagedDocument(ctx, out, root, handle, rec, newOnReapStep(root, out), gate)
+			return fmt.Errorf("watch open: the session for %s/%s:%s is gone; nothing to open", rec.Owner, rec.Repo, rec.Path)
+		}
 		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate) {
 			reapDiscardedReview(newOnReapStep(root, out), root, rec)
 		}

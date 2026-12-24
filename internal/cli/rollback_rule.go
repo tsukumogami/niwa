@@ -72,23 +72,41 @@ type rollbackUnit struct {
 // keeps the instance. The record stays when the destroy then fails, since
 // part of the instance may be gone.
 func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
+	kept := ruleKeeps(workspaceRoot, u)
+	for _, k := range kept {
+		reportKeptUnit(w, k)
+	}
+	return len(kept) > 0
+}
+
+// ruleKeeps is keptByRule for a caller that words the kept line itself: it
+// prints nothing and returns what kept the instance, the first keeping check
+// first, or nothing when the caller may destroy it.
+func ruleKeeps(workspaceRoot string, u rollbackUnit) []keptUnit {
 	name := u.name()
 	verdict, unasked := judgeByRule(workspaceRoot, u)
 	if unasked != "" {
-		reportKeptUnit(w, keptUnit{Name: name, Reason: unasked})
-		return true
+		return []keptUnit{{Name: name, Reason: unasked}}
 	}
 	if verdict.Kind == removal.Reap {
 		if _, err := recordLeftoversLetGo(workspaceRoot, u.InstancePath, verdict.LetGo); err != nil {
-			reportKeptUnit(w, keptUnit{Name: name, Reason: err.Error()})
-			return true
+			return []keptUnit{{Name: name, Reason: err.Error()}}
 		}
-		return false
+		return nil
 	}
-	for _, k := range keptUnitLines(name, verdict) {
-		reportKeptUnit(w, k)
+	return keptUnitLines(name, verdict)
+}
+
+// keptWhys is what kept an instance, each reason cleaned as reportKeptUnit
+// prints it, for a caller's own line.
+func keptWhys(kept []keptUnit) string {
+	whys := make([]string, len(kept))
+	for i, k := range kept {
+		if whys[i] = removal.ScrubEvidence(k.Reason, 400); k.Reason == "" {
+			whys[i] = keptCheckLine(k.Check)
+		}
 	}
-	return true
+	return strings.Join(whys, "; ")
 }
 
 // recordLeftoversLetGo writes the removal record of the leftover commits a

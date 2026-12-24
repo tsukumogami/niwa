@@ -1462,7 +1462,8 @@ func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, sta
 //     before marking the record; it is kept as decided, with live/ removed,
 //     for niwa watch decide to finish. With none, the record and instance go
 //     the way a dead review's do, through discardStagedRecord's removal gate
-//     and the on-reap step, and the store goes with the record. No decision
+//     and the on-reap step, and the store goes with the record. When its
+//     instance is kept, so are the record and the store. No decision
 //     is written, and the document's entry in documents.json stays staged,
 //     so it isn't staged again. When decided/ can't be read, nothing is
 //     removed until it can.
@@ -1476,7 +1477,7 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		}
 		defer release()
 	}
-	home, store, storeOK := documentStoreFor(root, h, rec)
+	_, store, storeOK := documentStoreFor(root, h, rec)
 
 	if rec.Decided != nil {
 		pruneDecidedDocument(out, root, h, rec, store, storeOK, rec.Decided.Outcome, onReap, gate)
@@ -1493,6 +1494,16 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its session is waiting on its acceptance question\n", label, h)
 		return
 	}
+	endStagedDocument(ctx, out, root, h, rec, onReap, gate)
+}
+
+// endStagedDocument ends an undecided document session that isn't live any
+// more, for the pass and for niwa watch open, under the instance's lock (see
+// pruneStagedDocument's last case). The koto store goes only with the record,
+// and the record only with the instance.
+func endStagedDocument(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, onReap *onReapStep, gate *removalGate) {
+	label := stagedLabel(rec)
+	home, store, storeOK := documentStoreFor(root, h, rec)
 	if storeOK {
 		listed, holds, why := pruneReadDecided(ctx, home, root, store, rec.StagedSession)
 		switch holds {
@@ -1513,7 +1524,7 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		reapDiscardedReview(onReap, root, rec)
 	}
 	if _, err := watch.LoadStagedRecord(root, h); err == nil {
-		return // the pre-removal command kept it; the next pass asks again
+		return // its instance was kept, and the store stays with it; the next pass asks again
 	}
 	// The record is gone and no decision was recorded, so nothing in the
 	// store is worth keeping.
@@ -1663,6 +1674,13 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 	return "discard it with niwa watch discard and the handle niwa watch staged lists"
 }
 
+// keptDocumentAdvice is what a line that kept an ended document session says
+// to do about it.
+func keptDocumentAdvice(rec watch.StagedRecord) string {
+	return fmt.Sprintf("Its record and koto store stay with it. Move what you want to keep out of %s, or delete it; "+
+		"once nothing keeps the instance, a later pass removes the session, or niwa watch discard --source %s does", rec.InstancePath, watch.SourceDocuments)
+}
+
 // discardDocumentAdvice is how a refusal tells the reader to end a document
 // session. The handle doesn't name one to niwa watch discard, which takes them
 // only by their source, and the removal rule keeps a session whose draft is
@@ -1731,6 +1749,14 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // still there. It returns true once the review is discarded and its instance
 // destroyed.
 //
+// A document session is kept whole instead: while its instance stays, for any
+// of the three reasons (the pre-removal command, the rule, a destroy that
+// failed), nothing else is removed and one line gives the handle, the reason
+// and what to do. The record is the only way to its draft and its koto store,
+// and unlike a review's it keeps no instance from the reap and holds back no
+// later staging. A review's draft is in its instance alone, and its record
+// going is what lets the reap take the instance and a new head stage again.
+//
 // A review with a koto session has its needs withdrawn once the pre-removal
 // command lets it go and before anything is removed (withdrawReviewNeeds),
 // and its wait ended. When koto can't answer, or the record's need fields
@@ -1738,7 +1764,16 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // and the next pass tries again. A record with no koto session makes no
 // koto call.
 func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate) bool {
-	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
+	keepDocument := func(why string) bool {
+		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s, but %s. %s\n",
+			stagedLabel(rec), handle, reason, why, keptDocumentAdvice(rec))
+		return false
+	}
+	if rec.IsDocument() && rec.InstancePath != "" {
+		if allowed, why := gate.check(rec.InstancePath, recordSessionIDs(rec)); !allowed {
+			return keepDocument("the pre-removal check kept its instance: " + why)
+		}
+	} else if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
 	if rec.KotoSession != "" && !rec.IsDocument() {
@@ -1769,7 +1804,14 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 		if len(ids) == 1 {
 			u.SessionID = ids[0]
 		}
-		kept = keptByRule(out, root, u)
+		if rec.IsDocument() {
+			if by := ruleKeeps(root, u); len(by) > 0 {
+				withdrawKeptReviewTrust(rec.InstancePath)
+				return keepDocument("the removal rule kept its instance: " + keptWhys(by))
+			}
+		} else {
+			kept = keptByRule(out, root, u)
+		}
 	}
 	if kept {
 		withdrawKeptReviewTrust(rec.InstancePath)
@@ -1779,8 +1821,14 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 		fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n",
 			stagedLabel(rec), handle, reason)
 		if rec.InstancePath != "" {
-			// A destroy that fails is left as it is here: the record still goes.
-			_ = destroyInstanceFunc(rec.InstancePath)
+			// A destroy that fails is left as it is for a review: the record
+			// still goes. A document session's stays while its instance does.
+			err := destroyInstanceFunc(rec.InstancePath)
+			if err != nil && rec.IsDocument() {
+				if _, statErr := os.Lstat(rec.InstancePath); !errors.Is(statErr, fs.ErrNotExist) {
+					return keepDocument("its instance couldn't be removed: " + removal.ScrubEvidence(err.Error(), 400))
+				}
+			}
 		}
 	}
 	deleteReviewMapping(out, root, rec)
