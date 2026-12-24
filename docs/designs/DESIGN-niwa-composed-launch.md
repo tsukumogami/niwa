@@ -911,14 +911,14 @@ session.
 | `internal/githubclient` | the check of `NIWA_GITHUB_API_URL` and the client the token is sent with | `internal/cli/github_client.go` |
 | `internal/admission` | gains the typed reading | `readAdmission` in `internal/cli/admission_gate.go` |
 
-None of the three packages writes to the standard streams or ends the process: each
+None of the four new packages writes to the standard streams or ends the process: each
 returns warnings or takes a writer, and the command prints. Tests run a stand-in for
 Claude Code, which also runs the start hooks, and need no key.
 
 `internal/instancelock` and `internal/removalpass` are on the library's branch, and
 `internal/authcheck` comes from its third step. `launchplan` takes the environment, the niwa path and
 the home folder as arguments and reads no process state. The library's source test
-lists the three new packages, and its one-owner test names each moved function.
+lists the four new packages, and its one-owner test names each moved function.
 
 `launchreg` never imports `removalpass`: the pass reads holder records through
 `launchreg`, so the other direction would be a cycle. The reader of the `hook-niwa`

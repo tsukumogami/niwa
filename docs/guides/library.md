@@ -159,8 +159,9 @@ During the trial that goes for every variable in `Env`, `PATH` included.
 `PrepareInstance` refuses with `environment-mismatch` before it writes anything,
 and `*niwa.VariableError` names the variable, never its value.
 
-niwa reads `NIWA_GITHUB_API_URL` and the GitHub token from the process, so an
-address niwa refuses stays refused when `Env` leaves the variable out.
+niwa reads `NIWA_GITHUB_API_URL` from the process, and the GitHub token from the
+process or, when it has none, from `gh`. So an address niwa refuses stays refused
+when `Env` leaves the variable out.
 
 A variable of the program's own that `Env` leaves out doesn't reach the session.
 Leave out `OTEL_RESOURCE_ATTRIBUTES` during the trial: the call refuses it.
