@@ -2109,7 +2109,7 @@ keeps it. The limits are fixed, with no configuration key.
 | `stopped-on-purpose` | somebody stopped it with `niwa stop`, and nobody has taken it up again since | a turn a person types in the session, their answer to a permission prompt, `niwa retask` or `niwa resume` |
 | `release-unknown` | somebody stopped it with `niwa stop`, and niwa can't tell whether anybody has taken it up again since | the same |
 | `wake-limit` | it has been woken 10 times since a person last typed in it | the person's next turn in the session |
-| `quiet-period` | a person typed in it within the last 15 minutes, or may have, in an [entry niwa can't count](#uncountable-entries) | the end of the 15 minutes |
+| `quiet-period` | a person typed in it within the last 15 minutes, or may have, in a [turn niwa can't tell from its own prompt](#doubtful-turns) or an [entry it can't count](#uncountable-entries) | the end of the 15 minutes |
 
 The wake count is kept in the session's record and carried across wait ids.
 A `delivered`, `sent-unconfirmed` or `spent` wake adds one, and a person's
@@ -2118,8 +2118,25 @@ turn is read the way the removal keep's 72-hour activity window reads it
 ([ephemeral-session-instances.md](ephemeral-session-instances.md)), so the
 two never disagree on what counts as a person typing: a turn niwa sent
 doesn't, and neither does the summary Claude Code writes when it compacts a
-conversation. When niwa can't tell when a person last typed, the wake is
-refused `cant-tell`, nothing is held and the count is left as it stands.
+conversation.
+
+When niwa can't tell when a person last typed, the count is left as it stands,
+and what happens to the wake depends on why. A turn that may be a person's or
+niwa's own holds it for 15 minutes, as the next paragraph says. When niwa can't
+read the transcript, or a person's turn may sit further back in it than niwa
+reads (a [long transcript](#long-transcripts)), the wake is refused `cant-tell`
+and nothing is held.
+
+<a id="doubtful-turns"></a>
+**A turn that may be niwa's or a person's.** Claude Code labels the prompts niwa
+sends like a person's typing. When a person types within two minutes of one,
+niwa can't tell which of the two turns was its own
+([the claiming rule](program-results.md#the-session-state-file)), and `niwa
+sessions` reads the activity `ambiguous-claim`. The wake then takes the later of
+those turns as the person's: it is held `quiet-period` until 15 minutes after
+that turn, and then goes on. The session's wake count isn't started again, since
+the turn may be niwa's. The removal keep and the session watcher don't use this
+rule.
 
 <a id="uncountable-entries"></a>
 **An entry niwa can't count.** The transcript can hold an entry that may be a
@@ -2216,6 +2233,35 @@ before niwa acts it reads all of these again.
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.
 
+<a id="unusable-state-file"></a>
+**A state file the wake can't use.** After the limits and the switch, and before
+it stops or sends anything, the wake reads the session's
+[state file](program-results.md#the-session-state-file). When the file is
+damaged or was written by a newer niwa, the wake is refused `state-unknown`,
+whatever niwa read of the person's activity, and the file is left as it was. The
+line `niwa wake run` prints for the session names the file and says which of the
+two it is. A session with no state file is woken as usual.
+
+The wake has to write to that file. A write to a damaged file sets it aside and
+starts an empty one, which loses the mode a person set and niwa's record of the
+prompts it sent, so its older prompts would read as a person's typing. A write
+to a newer niwa's file is refused, and by then a live session would have been
+stopped.
+
+The session isn't woken until the file is put right:
+
+- **Newer:** upgrade niwa.
+- **Damaged:** correct the file, which must be a regular file that belongs to
+  you, with mode 0600. If its contents can't be saved, a person can run
+  `niwa mode set <mode> --session <target>`. That sets the file aside as
+  `<session id>.json.unreadable` and starts a new one holding the mode you name.
+  The mode somebody set before and niwa's record of its prompts aren't carried
+  over, so look up the old mode in the damaged file first if you can.
+
+No alert is sent for this refusal
+([#1821](https://github.com/tsukumogami/niwa/issues/1821)). `niwa wake log` and
+`niwa wake status` show the word alone.
+
 **niwa stop and claude stop.** What releases a `niwa stop`, and what one that
 fails has done, is under [What a niwa stop holds](#what-a-niwa-stop-holds).
 The hold reads the same check the watcher makes. The `claude stop` command, or
@@ -2229,9 +2275,10 @@ hold: Claude Code lists it idle; its job state states both in-flight
 counts, tasks and queued, and each is 0 (a missing count, a self-wake, which
 counts as a task, or a done session with no counts doesn't qualify); every
 limit above passes, the quiet period included; it isn't a niwa watch review;
-retask's checks of the transcript, the hooks and the trust pass; and all of
-it reads the same again under the instance lock right before the stop. A
-dispatch prompt isn't a person's turn, so it starts no quiet period.
+its [state file](#unusable-state-file) is one the wake can use; retask's
+checks of the transcript, the hooks and the trust pass; and all of it reads
+the same again under the instance lock right before the stop. A dispatch
+prompt isn't a person's turn, so it starts no quiet period.
 
 A session another program has open beside its running job isn't stopped
 either: the pass refuses it before the stop (`open-elsewhere`), the wait isn't

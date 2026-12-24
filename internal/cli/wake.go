@@ -1246,12 +1246,23 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 	if reason == wakeReasonPassFull {
 		fmt.Fprintf(out, "%s: deferred for wait %s: %s, the pass sends at most %d wakes; the next pass sends it first\n", c.SessionID, a.WaitID, wakeReasonPassFull, wakeDeliveriesPerPass)
 	} else {
-		fmt.Fprintf(out, "%s: not woken for wait %s: %s\n", c.SessionID, a.WaitID, reason)
+		fmt.Fprintf(out, "%s: not woken for wait %s: %s%s\n", c.SessionID, a.WaitID, reason, stateFileDetail(reason, err))
 	}
 	w.settleReviewRefusal(v, reason, err)
 	if w.logged == "" {
 		logRefusedWake(home, c, a.WaitID, reason)
 	}
+}
+
+// stateFileDetail is what a hook's state-unknown refusal says, for the pass's
+// line: which state file stops the wake and why, since the word alone gives a
+// person nothing to repair. It is empty for every other refusal.
+func stateFileDetail(reason string, err error) string {
+	var hr *retaskHookRefusal
+	if reason != retaskStateUnknown || !errors.As(err, &hr) || hr.Reason != reason {
+		return ""
+	}
+	return ": " + safeText(hr.Detail)
 }
 
 // logRefusedWake logs a refusal the hooks didn't. The same refusal met again

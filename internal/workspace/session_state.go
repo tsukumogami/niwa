@@ -390,6 +390,24 @@ func ReadSessionState(root, sessionID string) (SessionState, error) {
 	return st, err
 }
 
+// CheckSessionStateFile reports whether the next write to sessionID's state
+// would build on what its file holds. It returns nil when the file passes its
+// strict read, and when there is none. A file of a schema newer than any this
+// niwa writes gets the error a write would, wrapping ErrSessionStateNewer; any
+// other error means the file is damaged, and a write would set it aside and
+// start from an empty state (UpdateSessionState). It takes no lock and changes
+// nothing.
+func CheckSessionStateFile(root, sessionID string) error {
+	_, schema, err := readSessionStateFile(root, sessionID)
+	switch {
+	case newerSessionStateSchema(schema):
+		return refuseNewerSessionState(schema)
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	}
+	return err
+}
+
 // readSessionStateFile is ReadSessionState that also returns the schema the
 // file names, whenever the file is one this niwa may open and its schema
 // field can be read, even when the rest fails its strict read. A writer uses
