@@ -604,6 +604,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 			posture = st.ClaudePermissions
 		}
 	} else {
+		// Only a restore builds a GitHub client; resuming into an instance
+		// that is there never reads the address.
+		if err := checkGitHubAPIURL(); err != nil {
+			return refuse(workerRefuse(verbResume, arg, clidoc.ReasonGitHubAPIURLInvalid, "%v", err))
+		}
 		res, err := provisionInstanceNamedFunc(cmd.Context(), root, rec.InstanceName)
 		fmt.Fprint(stderr, keyreport.RenderText(res.Keys))
 		renderNotices(stderr, res.Notices)

@@ -155,7 +155,10 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 	// Step 1: visibility lookup via GetRepo. R17 soft-fail to Private=false
 	// on any error; emit the cause-classified note to stderr and keep going.
 	private := false
-	gh := github.NewAPIClient(resolveGitHubToken())
+	gh, err := newGitHubClient(resolveGitHubToken)
+	if err != nil {
+		return err
+	}
 	repo, repoErr := gh.GetRepo(ctx, src.Owner, src.Repo)
 	switch {
 	case repoErr != nil:
@@ -601,6 +604,14 @@ func runInit(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// The address is checked before anything is made. An init that fetches
+	// nothing from GitHub works whatever NIWA_GITHUB_API_URL holds.
+	if initFetchesFromGitHub(mode, source) {
+		if err := checkGitHubAPIURL(); err != nil {
+			return err
+		}
+	}
+
 	// Create the workspace directory (named modes only). os.Mkdir, NOT
 	// MkdirAll — closes the symlink-TOCTOU window between the Lstat
 	// pre-gate and creation per Security Considerations §3.
@@ -664,7 +675,10 @@ func runInit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(cmd.OutOrStdout(), "Initializing from: %s\n", cloneDisplay)
 
 		niwaDir := filepath.Join(workspaceRoot, workspace.StateDir)
-		fetcher := github.NewAPIClient(resolveGitHubToken())
+		fetcher, err := newSourceFetcher(src)
+		if err != nil {
+			return err
+		}
 		reporter := workspace.NewReporter(os.Stderr)
 		teamConfigRank, materializeErr := materializeFromSource(cmd.Context(), src, source, niwaDir, config.TeamConfigMarkerSet(), fetcher, reporter)
 		if materializeErr != nil {
@@ -1079,6 +1093,35 @@ func contextOrBackground(ctx context.Context) context.Context {
 	return ctx
 }
 
+// initFetchesFromGitHub reports whether an init in mode from source asks
+// GitHub anything: for the source it clones, or for the overlay named with
+// --overlay or derived from that source. An address that doesn't parse counts,
+// and the fetch reports what is wrong with it.
+func initFetchesFromGitHub(mode initMode, source string) bool {
+	if mode == modeClone {
+		if src, err := parseInitSource(source); err != nil || src.IsGitHub() {
+			return true
+		}
+	}
+	overlay := initOverlay
+	if overlay == "" && !initNoOverlay && mode == modeClone {
+		overlay, _ = config.DeriveOverlayURL(source)
+	}
+	if overlay == "" {
+		return false
+	}
+	src, err := workspace.ParseSourceURL(overlay)
+	return err != nil || src.IsGitHub()
+}
+
+// newOverlayFetcher is newSourceFetcher for an overlay's address.
+func newOverlayFetcher(overlay string) (workspace.FetchClient, error) {
+	// An address that doesn't parse leaves src empty, which reads as GitHub;
+	// the fetch then reports the parse error.
+	src, _ := workspace.ParseSourceURL(overlay)
+	return newSourceFetcher(src)
+}
+
 // buildInitState constructs an InstanceState for the flags that require
 // pre-apply state (--skip-global, --no-overlay, --no-worktree-delegation,
 // --overlay) and for the init-time name override that a positional
@@ -1116,7 +1159,10 @@ func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*wo
 		if err != nil {
 			return nil, fmt.Errorf("could not determine overlay directory: %w", err)
 		}
-		fetcher := github.NewAPIClient(resolveGitHubToken())
+		fetcher, err := newOverlayFetcher(initOverlay)
+		if err != nil {
+			return nil, err
+		}
 		reporter := workspace.NewReporter(os.Stderr)
 		_, overlayRank, cloneErr := workspace.EnsureOverlaySnapshot(ctx, initOverlay, overlayDir, fetcher, reporter)
 		if cloneErr != nil {
@@ -1139,7 +1185,10 @@ func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*wo
 			if ok {
 				overlayDir, dirErr := config.OverlayDir(conventionURL)
 				if dirErr == nil {
-					fetcher := github.NewAPIClient(resolveGitHubToken())
+					fetcher, err := newOverlayFetcher(conventionURL)
+					if err != nil {
+						return nil, err
+					}
 					reporter := workspace.NewReporter(os.Stderr)
 					_, overlayRank, cloneErr := workspace.EnsureOverlaySnapshot(ctx, conventionURL, overlayDir, fetcher, reporter)
 					if cloneErr != nil {

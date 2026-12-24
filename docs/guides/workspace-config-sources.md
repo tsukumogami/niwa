@@ -431,6 +431,33 @@ in summary:
 `Authorization: Bearer <token>` on outbound requests. The token
 never appears in error messages, log lines, or surfaced API types.
 
+### Another GitHub server {#github-api-url}
+
+`NIWA_GITHUB_API_URL` sends niwa's GitHub requests, and the token with them,
+to another server's API, such as a GitHub Enterprise one. A command that is
+about to talk to GitHub checks the value first: it has to be an https URL that
+names a host, with no user, password, query, fragment, control character,
+format character or line separator. Anything else is refused before a request
+is sent and before the command writes anything. The refusal names the variable
+and what is wrong with it, never the value. Unset, niwa uses
+`https://api.github.com`.
+
+- `niwa apply`, `create`, `reset`, `init`, `config set global` and
+  `source inspect` stop with that error.
+- `niwa dispatch`, `resume`, `workspace make` and `workspace retry` refuse
+  with the reason word `github-api-url-invalid`
+  ([program-results.md](program-results.md)). `niwa release add` has its own,
+  `release-api-url-invalid`.
+- `niwa wake run` leaves a wait that needs GitHub unread, as `api-url-invalid`,
+  and handles the others as usual ([session-watcher.md](session-watcher.md)).
+- The SessionStart hook reports it as it does any other failure to provision,
+  and the session still starts.
+
+A command that has nothing to ask GitHub never reads the variable: applying one
+worktree, `niwa init` with no source, resuming a session whose instance is still
+there. `niwa init` and `niwa config set global` with a source that isn't on
+GitHub clone it with git and aren't refused either.
+
 ### Which workspace a command binds
 
 Commands that find their workspace from the working directory (`niwa

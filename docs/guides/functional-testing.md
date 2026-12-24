@@ -284,7 +284,10 @@ srv.SetCommit("org", "repo", "HEAD", "1234567890abcdef...")
 ```
 
 Wire it into the niwa binary by setting `NIWA_GITHUB_API_URL` to the
-server's URL before the niwa subprocess starts. The removal path's pull
+server's URL before the niwa subprocess starts. The fake answers on plain
+http at a loopback address, which only the `niwa_functional` build accepts
+(`testhook.ReleaseAPIURLAcceptsLoopbackHTTP`); a release build refuses it. The
+removal path's pull
 request checks (`niwa destroy`'s lookups and the worktree branch proof)
 read it only in the `niwa_functional` build, through
 `testhook.RemovalGitHubAPIURL`; a release build always asks
