@@ -2,10 +2,7 @@
 
 package testhook
 
-import (
-	"os"
-	"strconv"
-)
+import "strconv"
 
 // ancestryStopPIDEnv names the process a dispatch's ancestry walk stops at
 // in the test build.
@@ -17,7 +14,7 @@ const ancestryStopPIDEnv = "NIWA_TEST_ANCESTRY_STOP_PID"
 // a run started from inside an agent session doesn't read every scenario as
 // that session. The processes between the suite and niwa are still walked.
 func AncestryStopPID() int {
-	pid, err := strconv.Atoi(os.Getenv(ancestryStopPIDEnv))
+	pid, err := strconv.Atoi(getenv(ancestryStopPIDEnv))
 	if err != nil || pid <= 1 {
 		return 0
 	}

@@ -194,8 +194,8 @@ func principalText(p *PrincipalDoc) string {
 
 // parentStripped says a session ran the dispatch but none is recorded: the
 // link was marked stripped, or a parent dispatch is recorded with no session
-// beside it (checkParent keeps the dispatch and drops the stripped source in
-// that case). Only a parent with neither is the person who ran the dispatch,
+// beside it (checkParent in internal/authcheck keeps the dispatch and drops
+// the stripped source in that case). Only a parent with neither is the person who ran the dispatch,
 // so escalation never skips past a dispatching session to the human.
 func parentStripped(p *CheckParent) bool {
 	return p != nil && p.SessionID == "" && (p.SessionSource == linksource.Stripped || p.DispatchID != "")

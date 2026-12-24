@@ -6,6 +6,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // listUnit is the unit object for the instance at path in niwa list --json,
@@ -32,7 +33,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 		return clidoc.Unit{}, false
 	case removal.UnitUnreadable:
 		return clidoc.Unit{
-			Unreadable: removal.ScrubEvidence(r.Reason, unitEvidenceMax),
+			Unreadable: removal.ScrubEvidence(r.Reason, removalpass.UnitEvidenceMax),
 			NotReached: true,
 			KeptBy:     []clidoc.UnitKeep{},
 		}, true
@@ -48,15 +49,15 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 		Answer:         u.Answer,
 		RemovalAnswer:  recordAnswer(u),
 		Exit:           u.Exit,
-		Reason:         removal.ScrubEvidence(u.Reason, unitReasonMax),
-		Note:           removal.ScrubEvidence(u.Note, unitEvidenceMax),
+		Reason:         removal.ScrubEvidence(u.Reason, removalpass.UnitReasonMax),
+		Note:           removal.ScrubEvidence(u.Note, removalpass.UnitEvidenceMax),
 		AskedAt:        docTime(u.AskedAt),
-		Skipped:        removal.ScrubEvidence(u.Skipped, unitEvidenceMax),
+		Skipped:        removal.ScrubEvidence(u.Skipped, removalpass.UnitEvidenceMax),
 		Retired:        u.State == removal.UnitRetired,
-		MarkNote:       removal.ScrubEvidence(u.MarkNote, unitEvidenceMax),
+		MarkNote:       removal.ScrubEvidence(u.MarkNote, removalpass.UnitEvidenceMax),
 		Verdict:        u.Verdict,
 		KeptBy:         []clidoc.UnitKeep{},
-		KeptReason:     removal.ScrubEvidence(u.KeptReason, unitEvidenceMax),
+		KeptReason:     removal.ScrubEvidence(u.KeptReason, removalpass.UnitEvidenceMax),
 	}
 	if u.StoppedSince != nil {
 		s := int64(now.Sub(*u.StoppedSince) / time.Second)
@@ -66,25 +67,25 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 		d.StoppedSeconds = &s
 	}
 	if u.MarkVoided != nil {
-		d.MarkVoided = removal.ScrubEvidence(*u.MarkVoided, unitEvidenceMax)
+		d.MarkVoided = removal.ScrubEvidence(*u.MarkVoided, removalpass.UnitEvidenceMax)
 	}
 	for _, k := range u.KeptBy {
 		paths := make([]string, 0, len(k.Paths))
 		for _, p := range k.Paths {
-			paths = append(paths, removal.ScrubEvidence(p, unitEvidenceMax))
+			paths = append(paths, removal.ScrubEvidence(p, removalpass.UnitEvidenceMax))
 		}
 		d.KeptBy = append(d.KeptBy, clidoc.UnitKeep{
 			Check:    string(k.Check),
 			Paths:    paths,
-			Evidence: removal.ScrubEvidence(k.Evidence, unitEvidenceMax),
+			Evidence: removal.ScrubEvidence(k.Evidence, removalpass.UnitEvidenceMax),
 			Review:   docTime(k.Review),
 			Due:      k.Due(now),
 		})
 	}
 	if h := u.Held; h != nil {
 		d.Held = &clidoc.UnitHeld{
-			Owner:  removal.ScrubEvidence(h.Owner, unitReasonMax),
-			Reason: removal.ScrubEvidence(h.Reason, unitReasonMax),
+			Owner:  removal.ScrubEvidence(h.Owner, removalpass.UnitReasonMax),
+			Reason: removal.ScrubEvidence(h.Reason, removalpass.UnitReasonMax),
 			Due:    h.Due(now),
 		}
 		if h.Review != nil {
@@ -94,7 +95,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 	if g := u.Disagreement; g != nil {
 		d.Disagreement = &clidoc.UnitDisagreement{
 			Step:    removal.ScrubEvidence(g.Step, 80),
-			Message: removal.ScrubEvidence(g.Message, unitEvidenceMax),
+			Message: removal.ScrubEvidence(g.Message, removalpass.UnitEvidenceMax),
 		}
 		if !g.At.IsZero() {
 			d.Disagreement.At = g.At.UTC().Format(time.RFC3339)

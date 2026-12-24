@@ -13,7 +13,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -50,14 +53,14 @@ func TestModeAnswerBasisAndHolderAreShownAndKept(t *testing.T) {
 	if n == nil || n.Answer != "interactive" || n.Basis != "lease" || n.Holder != "desk-app" || n.Command != cmd || n.At.IsZero() || n.CantTell != "" {
 		t.Fatalf("kept answer %+v", n)
 	}
-	a := modeAnswered(f.home, true, answerTestSession)
+	a := sessionlist.ModeAnswered(f.home, true, answerTestSession)
 	if a == nil || a.Answer != "interactive" || a.Basis != "lease" || a.Holder != "desk-app" || a.Source != cmd {
 		t.Fatalf("facts view's answer %+v", a)
 	}
 	if line := modeAnsweredLine(a); !strings.HasPrefix(line, `interactive (basis lease, holder desk-app), by "`+cmd+`" at `) {
 		t.Errorf("text line %q", line)
 	}
-	if modeAnswered(f.home, false, answerTestSession) != nil {
+	if sessionlist.ModeAnswered(f.home, false, answerTestSession) != nil {
 		t.Error("a workspace with no mode command shows a kept answer")
 	}
 
@@ -83,7 +86,7 @@ func TestModeAnswerCantTellLeavesTheSession(t *testing.T) {
 		{"unparseable", "cat >/dev/null\necho 'not json'\n", "answer-unreadable", "the answer is not a JSON object", 0},
 		{"bad holder", modeAnswerScript(`"answer":"interactive","basis":"lease","holder":"two words"`), "answer-unreadable", "a mode answer's basis or holder", 0},
 		{"undecided", modeAnswerScript(`"answer":"undecided"`), "answer-undecided", "", 0},
-		{"past the budget", modeAnswerScript(`"answer":"auto"`), "answer-timeout", detailBudgetSpent, time.Millisecond},
+		{"past the budget", modeAnswerScript(`"answer":"auto"`), "answer-timeout", removalpass.DetailBudgetSpent, time.Millisecond},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -188,7 +191,7 @@ func TestModeRequestCarriesTheDispatchModeAndActivity(t *testing.T) {
 
 	m := observe.Marker{SessionID: modeTestSession, DispatchID: modeTestDispatch, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}
 	d := observe.Dialog{Kind: observe.DialogPermission, CallID: "toolu_01x", FirstSeen: typed}
-	a := newAnswerGate(userHomeDir(), answerActBudget).sessionMode(m, &d, time.Now())
+	a := newAnswerGate(enginebase.HomeDir(), removalpass.AnswerActBudget).SessionMode(m, &d, time.Now())
 	if !a.Configured || a.Fail != "" || a.Mode != "interactive" || a.Basis != "lease" || a.Holder != "dispatch" {
 		t.Fatalf("answer %+v", a)
 	}
@@ -226,7 +229,7 @@ func TestModeRequestNeverReportsADeliveredPrompt(t *testing.T) {
 			m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root}
 			// Before niwa's entry claims it, the same turn reads as a
 			// person's and is reported.
-			if _, act := modeOwnFacts(m, time.Now()); modeActivityFor(act) == nil {
+			if _, act := modeOwnFacts(m, time.Now()); removalpass.ModeActivityFor(act) == nil {
 				t.Fatalf("an unclaimed turn wasn't reported (read %+v)", act)
 			}
 			var err error
@@ -239,10 +242,10 @@ func TestModeRequestNeverReportsADeliveredPrompt(t *testing.T) {
 				t.Fatal(err)
 			}
 			own, act := modeOwnFacts(m, time.Now())
-			if got := modeActivityFor(act); got != nil {
+			if got := removalpass.ModeActivityFor(act); got != nil {
 				t.Fatalf("a delivered prompt was reported as activity %+v (read %+v)", got, act)
 			}
-			if r, unreadable := modeRecordFor(own); r == nil || unreadable || r.Origin != "launch" || r.Mode != "auto" {
+			if r, unreadable := removalpass.ModeRecordFor(own); r == nil || unreadable || r.Origin != "launch" || r.Mode != "auto" {
 				t.Errorf("record %+v, unreadable %v", r, unreadable)
 			}
 		})
@@ -265,11 +268,11 @@ func TestModeRecordForEachOrigin(t *testing.T) {
 		"dispatch, caller unset": {clidoc.ModeFact{Value: "auto", SetBy: clidoc.ModeSetByDispatch, SetAt: at}, "auto launch unknown dispatch", false},
 		"a person's change":      {clidoc.ModeFact{Value: "interactive", SetBy: "person", SetAt: at}, "interactive hand person mode-set", false},
 		"an agent's change":      {clidoc.ModeFact{Value: "auto", SetBy: "agent", SetAt: at, Attribution: agent}, "auto hand agent mode-set", false},
-		"not recorded":           {launchModeFact(nil), "", false},
+		"not recorded":           {sessionlist.LaunchModeFact(nil), "", false},
 		"unreadable":             {clidoc.ModeFact{Unreadable: true}, "", true},
 	}
 	for name, c := range cases {
-		r, unreadable := modeRecordFor(c.fact)
+		r, unreadable := removalpass.ModeRecordFor(c.fact)
 		got := ""
 		if r != nil {
 			got = fmt.Sprintf("%s %s %s %s", r.Mode, r.Origin, r.SetBy, r.Label)
@@ -308,7 +311,7 @@ func TestModeAnswerOwnRecordDefersToNiwasRecord(t *testing.T) {
 	if n == nil || n.Answer != observe.ModeOwnRecord || n.CantTell != "" || n.Command != cmd {
 		t.Fatalf("kept answer %+v; want own-record from the command, no can't tell", n)
 	}
-	if a := modeAnswered(f.home, true, answerTestSession); a == nil || a.Answer != "own-record" || a.Source != cmd || a.CantTell != "" {
+	if a := sessionlist.ModeAnswered(f.home, true, answerTestSession); a == nil || a.Answer != "own-record" || a.Source != cmd || a.CantTell != "" {
 		t.Errorf("facts view's answer %+v", a)
 	}
 

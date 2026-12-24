@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -159,7 +161,7 @@ func TestWatchDiscardOne_AFailedCheckKeepsTheWholeReview(t *testing.T) {
 		},
 		"instance lock held": {
 			arrange: func(t *testing.T, _ *discardEnv, rec watch.StagedRecord) {
-				release, err := takeInstanceLock(rec.InstancePath, "test")
+				release, err := instancelock.Take(rec.InstancePath, "test")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -409,8 +411,8 @@ func TestWatchDiscard_StopsAtEachStepAndFinishesWhenRunAgain(t *testing.T) {
 // it. The instance, the mapping and the record all stay (issue 1335).
 func TestWatchDiscard_TheLastCheckKeepsTheRecord(t *testing.T) {
 	d, rec, _ := judgeFirstReview(t)
-	rm := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+	rm := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
 		writeTestFile(t, filepath.Join(rec.InstancePath, "notes.txt"), "written while the session ended\n")
 		return rm(ctx, short)
 	}

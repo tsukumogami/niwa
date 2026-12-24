@@ -9,6 +9,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/watch/scheduler"
 )
@@ -18,7 +20,7 @@ import (
 // pass lock is then taken and the record read again, so a pass that replaced or
 // removed the review in between is seen.
 func (r *discardRun) named(roots []string, name string) error {
-	m, found, err := resolveStaged(roots, verbWatchDiscard, name, stagedSessionRecords)
+	m, found, err := resolveStaged(roots, verbWatchDiscard, name, sessionlist.StagedSessionRecords)
 	if err != nil {
 		return err
 	}
@@ -36,7 +38,7 @@ func (r *discardRun) named(roots []string, name string) error {
 		if !errors.As(err, &lt) {
 			return fmt.Errorf("%w; nothing was discarded", err)
 		}
-		return r.keepNamed(m.Record, failedWhy(lt.Error()))
+		return r.keepNamed(m.Record, removalpass.FailedWhy(lt.Error()))
 	}
 	defer release()
 
@@ -46,17 +48,17 @@ func (r *discardRun) named(roots []string, name string) error {
 	}
 	src, ok := watch.LookupSource(watch.SourceOf(rec))
 	if !ok {
-		return r.keepNamed(rec, heldWhy("its record names source "+safeText(watch.SourceOf(rec))+", which niwa doesn't know"))
+		return r.keepNamed(rec, removalpass.HeldWhy("its record names source "+safeText(watch.SourceOf(rec))+", which niwa doesn't know"))
 	}
 	instances, err := workspaceInstanceSet(root)
 	if err != nil {
-		return r.keepNamed(rec, failedWhy("the workspace's instances can't be listed: "+removal.ScrubEvidence(err.Error(), 400)))
+		return r.keepNamed(rec, removalpass.FailedWhy("the workspace's instances can't be listed: "+removal.ScrubEvidence(err.Error(), 400)))
 	}
 	if refused := discardPathRefusal(root, rec, instances); refused != "" {
-		return r.keepNamed(rec, heldWhy(refused))
+		return r.keepNamed(rec, removalpass.HeldWhy(refused))
 	}
 	if rec.Decided != nil {
-		return r.keepNamed(rec, heldWhy(decidedDocumentKept))
+		return r.keepNamed(rec, removalpass.HeldWhy(decidedDocumentKept))
 	}
 
 	rows := []discardRow{{handle: rec.Handle, rec: rec}}
@@ -94,7 +96,7 @@ func (r *discardRun) named(roots []string, name string) error {
 }
 
 // keepNamed ends a run whose one review a check kept.
-func (r *discardRun) keepNamed(rec watch.StagedRecord, why keepWhy) error {
+func (r *discardRun) keepNamed(rec watch.StagedRecord, why removalpass.KeepWhy) error {
 	r.keep(rec, clidoc.DiscardStepChecks, why)
 	return r.finish(r.namedError(rec))
 }
@@ -116,21 +118,21 @@ func (r *discardRun) namedError(rec watch.StagedRecord) error {
 // under the pass lock. The steps find the record by the handle it holds, so a
 // handle niwa wouldn't issue, or one another review's record is filed under,
 // keeps the review rather than discarding whatever the handle reaches.
-func rereadNamedReview(root string, seen watch.StagedRecord, name string) (watch.StagedRecord, keepWhy) {
+func rereadNamedReview(root string, seen watch.StagedRecord, name string) (watch.StagedRecord, removalpass.KeepWhy) {
 	if !watch.IsSafeHandle(seen.Handle) {
-		return seen, heldWhy("its handle isn't one niwa will use")
+		return seen, removalpass.HeldWhy("its handle isn't one niwa will use")
 	}
 	rec, err := watch.LoadStagedRecord(root, seen.Handle)
 	if errors.Is(err, fs.ErrNotExist) {
-		return seen, failedWhy("no staged record is filed under its handle any more; another command may have removed it")
+		return seen, removalpass.FailedWhy("no staged record is filed under its handle any more; another command may have removed it")
 	}
 	if err != nil {
-		return seen, failedWhy("its staged record can't be read: " + removal.ScrubEvidence(err.Error(), 400))
+		return seen, removalpass.FailedWhy("its staged record can't be read: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	if rec.Handle != seen.Handle || !reviewNamed(rec, name) {
-		return seen, heldWhy("the staged record filed under its handle isn't the one you named")
+		return seen, removalpass.HeldWhy("the staged record filed under its handle isn't the one you named")
 	}
-	return rec, keepWhy{}
+	return rec, removalpass.KeepWhy{}
 }
 
 // namedDiscardQuestion is what discard asks about the one review rec: its
@@ -142,7 +144,7 @@ func namedDiscardQuestion(root string, rec watch.StagedRecord) string {
 		return fmt.Sprintf("Discard the staged document session %s for %s? Its instance and koto store go with it.%s",
 			rec.Handle, safeText(watch.RequestIdentity(rec)), attachedNote(rec))
 	}
-	review := reviewSessionRow(root, rec, time.Now()).Review
+	review := sessionlist.ReviewSessionRow(root, rec, time.Now(), idleGraceWarning).Review
 	q := fmt.Sprintf("Discard the staged review %s for %s", rec.Handle, safeText(watch.RequestIdentity(rec)))
 	if review.Title != "" {
 		q += fmt.Sprintf(", %q", review.Title)

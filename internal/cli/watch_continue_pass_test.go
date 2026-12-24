@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -132,7 +134,7 @@ func (p *watchPassFixture) pass(t *testing.T) (string, error) {
 // appendWorkspaceConfig appends body to the workspace config.
 func appendWorkspaceConfig(t *testing.T, root, body string) {
 	t.Helper()
-	fh, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	fh, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -805,11 +807,11 @@ func TestContinueReview_ChainsAcrossTwoPushes(t *testing.T) {
 		if rec.SessionID != staged.SessionID || rec.ShortID != staged.ShortID {
 			t.Errorf("pass %d: ids = (%q, %q), want the staged (%q, %q)", i+1, rec.SessionID, rec.ShortID, staged.SessionID, staged.ShortID)
 		}
-		rows, err := realListClaudeSessions(t.Context())
+		rows, err := removalpass.RealListClaudeSessions(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		rooted := sessionsRootedAtInstance(rows, p.inst, "")
+		rooted := removalpass.SessionsRootedAtInstance(rows, p.inst, "")
 		if len(rooted) != 1 || rooted[0].SessionID != staged.SessionID {
 			t.Errorf("pass %d: sessions rooted at the instance = %+v, want only the review session", i+1, rooted)
 		}

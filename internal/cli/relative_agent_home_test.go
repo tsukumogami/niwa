@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -19,15 +22,15 @@ import (
 // session records, and no caller that decides a removal, a stop mark or a
 // gone reading may read that as "no session here".
 
-// relHomeFixture points userHomeDir and HOME at a fresh home and sets
+// relHomeFixture points enginebase.HomeDir and HOME at a fresh home and sets
 // CLAUDE_CONFIG_DIR to claudeConfigDir ("" for unset). It returns the home and
 // the jobs directory production derives from it.
 func relHomeFixture(t *testing.T, claudeConfigDir string) (home, jobsDir string) {
 	t.Helper()
 	home = t.TempDir()
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeConfigDir)
 	t.Setenv("CODEX_HOME", "")
@@ -71,11 +74,11 @@ func TestBackstop_RelativeAgentHome_SparesUnmappedWorkerAndReports(t *testing.T)
 			root := setupHookWorkspace(t, true)
 			now := time.Now()
 			inst := makeReapInstance(t, root, dispInstOld)
-			writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+			writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 			plantRelativeActivityWorker(t, records, inst, now)
 
 			// Control: unset, the instance is a target.
-			targets, _, err := selectBackstopTargets(root, jobsDir, now)
+			targets, _, err := removalpass.SelectBackstopTargets(root, jobsDir, now, idleGraceWarning)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +87,7 @@ func TestBackstop_RelativeAgentHome_SparesUnmappedWorkerAndReports(t *testing.T)
 			}
 
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			targets, spared, err := selectBackstopTargets(root, jobsDir, now)
+			targets, spared, err := removalpass.SelectBackstopTargets(root, jobsDir, now, idleGraceWarning)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,8 +127,8 @@ func TestBackstop_RelativeClaudeConfigDir_Spares(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
-	targets, spared, err := selectBackstopTargets(root, filepath.Join(home, "empty-jobs"), now)
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
+	targets, spared, err := removalpass.SelectBackstopTargets(root, filepath.Join(home, "empty-jobs"), now, idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +147,11 @@ func TestGuardLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 			_, jobsDir := relHomeFixture(t, cfg)
 			inst := t.TempDir()
 			now := time.Now()
-			if l, _ := guardLiveness(jobsDir, inst, now); l != removal.LivenessGone {
+			if l, _ := removalpass.GuardLiveness(jobsDir, inst, now, idleGraceWarning); l != removal.LivenessGone {
 				t.Fatalf("unset: liveness = %v, want gone", l)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			l, why := guardLiveness(jobsDir, inst, now)
+			l, why := removalpass.GuardLiveness(jobsDir, inst, now, idleGraceWarning)
 			if l != removal.LivenessLive {
 				t.Fatalf("relative: liveness = %v, want live", l)
 			}
@@ -189,14 +192,14 @@ func TestStoppedLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			target := reapTarget{SessionID: dispatchTestSessionID, InstancePath: inst, Agent: "claude"}
+			target := removalpass.ReapTarget{SessionID: dispatchTestSessionID, InstancePath: inst, Agent: "claude"}
 			now := time.Now()
 
-			if l, why := stoppedLiveness(root, target, jobsDir, now); l != removal.LivenessStopped {
+			if l, why := removalpass.StoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessStopped {
 				t.Fatalf("unset: liveness = %v (%s), want stopped (the fixture must be one that would be marked)", l, why)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			if l, why := stoppedLiveness(root, target, jobsDir, now); l != removal.LivenessLive || !strings.Contains(why, records.HomeEnv) {
+			if l, why := removalpass.StoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessLive || !strings.Contains(why, records.HomeEnv) {
 				t.Fatalf("relative: liveness = %v (%s), want live with a reason naming %s", l, why, records.HomeEnv)
 			}
 		})
@@ -211,7 +214,7 @@ func TestStoppedLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 // other session as gone.
 func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 	const other = "bbbbbbbb-2222-4222-8222-222222222222"
-	setup := func(t *testing.T, cfg string) sessionCandidate {
+	setup := func(t *testing.T, cfg string) sessionlist.Candidate {
 		relHomeFixture(t, cfg)
 		root := setupHookWorkspace(t, true)
 		inst := makeReapInstance(t, root, dispInstOld)
@@ -221,9 +224,9 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		return sessionCandidate{SessionID: activitySessionID, InstanceName: filepath.Base(inst), InstancePath: inst, WorkspaceRoot: root}
+		return sessionlist.Candidate{SessionID: activitySessionID, InstanceName: filepath.Base(inst), InstancePath: inst, WorkspaceRoot: root}
 	}
-	check := func(c sessionCandidate) ([]string, error) {
+	check := func(c sessionlist.Candidate) ([]string, error) {
 		b := newCleanupBlockers("target", c.InstanceName)
 		ids := cleanupSharedCheck(context.Background(), c, readCleanupSharing(c), &cleanupListing{}, b)
 		return ids, b.refusal()
@@ -257,7 +260,7 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 	}
 	t.Run("no home", func(t *testing.T) {
 		c := setup(t, "")
-		userHomeDir = func() string { return "" }
+		enginebase.HomeDir = func() string { return "" }
 		_, err := check(c)
 		var ref *workerRefusal
 		if !errors.As(err, &ref) || ref.State != retaskStateUnknown {
@@ -296,9 +299,9 @@ func TestDispatch_UnresolvedRecordStore_RefusesBeforeLaunch(t *testing.T) {
 			chdir(t, root)
 			f := installDispatchFakes(t, root)
 			home := t.TempDir()
-			prevHome := userHomeDir
-			userHomeDir = func() string { return home }
-			t.Cleanup(func() { userHomeDir = prevHome })
+			prevHome := enginebase.HomeDir
+			enginebase.HomeDir = func() string { return home }
+			t.Cleanup(func() { enginebase.HomeDir = prevHome })
 			t.Setenv("CODEX_HOME", "")
 			switch tc.value {
 			case "":

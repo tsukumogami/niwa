@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // unitAt is the unit record the pass left in the over fixture's instance; it
@@ -214,7 +215,7 @@ func TestOrderByReached(t *testing.T) {
 		`{"schema":"niwa.unit/v1","instance":"test-ws-forged","state":"kept","reached_at":"2000-01-01T00:00:00Z"}`)
 	for i := 0; i < 20; i++ {
 		items := []string{recent, f.inst, never, old, forged}
-		orderByReached(f.ledger, items, func(p string) string { return p })
+		removalpass.OrderByReached(f.ledger, items, func(p string) string { return p })
 		head := map[string]bool{items[0]: true, items[1]: true}
 		if !head[never] || !head[forged] || items[2] != old || items[3] != f.inst || items[4] != recent {
 			t.Fatalf("order = %v", items)
@@ -230,31 +231,31 @@ func TestBuildUnitRecord(t *testing.T) {
 		Reason: "pull request open", SizeBytes: &size, SizeMeasuredAt: &earlier}
 
 	t.Run("never started keeps the previous record, not reached", func(t *testing.T) {
-		r := buildUnitRecord(unitOutcome{Kind: outcomeUnreached, Reach: reachNone}, prev, time.Time{}, nil, now)
+		r := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeUnreached, Reach: removalpass.ReachNone}, prev, time.Time{}, nil, now)
 		if r.State != removal.UnitNotOver || !r.NotReached || !r.ReachedAt.Equal(earlier) || r.Reason != "pull request open" {
 			t.Errorf("record = %+v", r)
 		}
 	})
 	t.Run("never started with no record", func(t *testing.T) {
-		r := buildUnitRecord(unitOutcome{Kind: outcomeUnreached, Reach: reachNone}, nil, time.Time{}, nil, now)
+		r := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeUnreached, Reach: removalpass.ReachNone}, nil, time.Time{}, nil, now)
 		if r.State != removal.UnitNotReached || !r.NotReached || r.ReachedAt != nil {
 			t.Errorf("record = %+v", r)
 		}
 	})
 	t.Run("cut short keeps the state and moves reached_at", func(t *testing.T) {
-		r := buildUnitRecord(unitOutcome{Kind: outcomeUnreached, Reach: reachCut}, prev, time.Time{}, nil, now)
+		r := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeUnreached, Reach: removalpass.ReachCut}, prev, time.Time{}, nil, now)
 		if r.State != removal.UnitNotOver || !r.NotReached || !r.ReachedAt.Equal(now) || *r.SizeBytes != size {
 			t.Errorf("record = %+v", r)
 		}
 	})
 	t.Run("kept by the rule", func(t *testing.T) {
 		review := now.Add(24 * time.Hour)
-		o := unitOutcome{Kind: outcomeKept, Judged: true, Checks: []removal.Check{
+		o := removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Judged: true, Checks: []removal.Check{
 			{Name: removal.CheckOutside, Paths: []string{"notes.txt"}, Evidence: "a file"},
 			{Name: removal.CheckHold, Evidence: "mode interactive", Review: review},
 			{Name: removal.CheckHold, Evidence: "undated", Due: true},
 		}}
-		r := buildUnitRecord(o, nil, time.Time{}, &size, now)
+		r := removalpass.BuildUnitRecord(o, nil, time.Time{}, &size, now)
 		if r.State != removal.UnitKept || r.Verdict != "keep" || len(r.KeptBy) != 3 || r.NotReached || *r.SizeBytes != size {
 			t.Fatalf("record = %+v", r)
 		}
@@ -263,50 +264,50 @@ func TestBuildUnitRecord(t *testing.T) {
 		}
 	})
 	t.Run("a step kept a unit the rule let go", func(t *testing.T) {
-		o := unitOutcome{Kind: outcomeKept, Judged: true, Reason: "the before_remove command kept it"}
-		r := buildUnitRecord(o, nil, time.Time{}, nil, now)
+		o := removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Judged: true, Reason: "the before_remove command kept it"}
+		r := removalpass.BuildUnitRecord(o, nil, time.Time{}, nil, now)
 		if r.State != removal.UnitKept || r.Verdict != "reap" || r.KeptReason != "the before_remove command kept it" || r.KeptBy != nil {
 			t.Errorf("record = %+v", r)
 		}
 	})
 	t.Run("retired on its mark, kept by a disagreement", func(t *testing.T) {
 		d := &removal.Disagreement{Step: "gate", Message: "a review is open", At: now}
-		o := unitOutcome{Kind: outcomeKept, Judged: true, Marked: true, Disagreement: d}
-		r := buildUnitRecord(o, nil, time.Time{}, nil, now)
+		o := removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Judged: true, Marked: true, Disagreement: d}
+		r := removalpass.BuildUnitRecord(o, nil, time.Time{}, nil, now)
 		if r.State != removal.UnitRetired || r.Mark != "valid" || r.Disagreement == nil || r.Disagreement.Message != "a review is open" {
 			t.Errorf("record = %+v", r)
 		}
 	})
 	for _, tc := range []struct {
 		name string
-		over unitOver
+		over removalpass.UnitOver
 		want string
 	}{
-		{"not over", unitOver{Asked: true, Answer: "not_over", Exit: 1}, removal.UnitNotOver},
-		{"unknown", unitOver{Asked: true, Answer: "unknown", Exit: 3}, removal.UnitUnknown},
-		{"over with no mark", unitOver{Asked: true, Answer: "over", Exit: 0, Note: "the mark could not be written"}, removal.UnitUnknown},
-		{"no command", unitOver{Answer: overAnswerNoCommand, Exit: -1}, removal.UnitNoCommand},
-		{"not asked", unitOver{Skipped: "held by the dispatch-retain marker", Exit: -1}, removal.UnitNotAsked},
-		{"a valid mark", unitOver{Skipped: "it carries a valid mark", Mark: removal.MarkValid, Exit: -1}, removal.UnitRetired},
+		{"not over", removalpass.UnitOver{Asked: true, Answer: "not_over", Exit: 1}, removal.UnitNotOver},
+		{"unknown", removalpass.UnitOver{Asked: true, Answer: "unknown", Exit: 3}, removal.UnitUnknown},
+		{"over with no mark", removalpass.UnitOver{Asked: true, Answer: "over", Exit: 0, Note: "the mark could not be written"}, removal.UnitUnknown},
+		{"no command", removalpass.UnitOver{Answer: removalpass.OverAnswerNoCommand, Exit: -1}, removal.UnitNoCommand},
+		{"not asked", removalpass.UnitOver{Skipped: "held by the dispatch-retain marker", Exit: -1}, removal.UnitNotAsked},
+		{"a valid mark", removalpass.UnitOver{Skipped: "it carries a valid mark", Mark: removal.MarkValid, Exit: -1}, removal.UnitRetired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := tc.over
-			r := buildUnitRecord(unitOutcome{Kind: outcomeKept, Over: &v}, nil, time.Time{}, nil, now)
+			r := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Over: &v}, nil, time.Time{}, nil, now)
 			if r.State != tc.want {
 				t.Errorf("state = %q, want %q (%+v)", r.State, tc.want, r)
 			}
 		})
 	}
 	t.Run("an unknown exit is left out", func(t *testing.T) {
-		v := unitOver{Asked: true, Answer: "unknown", Exit: -1, Note: "the over command timed out after 5s"}
-		r := buildUnitRecord(unitOutcome{Kind: outcomeKept, Over: &v}, prev, time.Time{}, nil, now)
+		v := removalpass.UnitOver{Asked: true, Answer: "unknown", Exit: -1, Note: "the over command timed out after 5s"}
+		r := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Over: &v}, prev, time.Time{}, nil, now)
 		if r.Exit != nil || r.Reason != "" || r.Note != "the over command timed out after 5s" {
 			t.Errorf("record = %+v", r)
 		}
 	})
 	t.Run("strings are scrubbed", func(t *testing.T) {
-		v := unitOver{Asked: true, Answer: "not_over", Exit: 1, Reason: "see https://user:ghp_abcdefghijklmnopqrstuvwxyz0123456789@host/x"}
-		r := buildUnitRecord(unitOutcome{Kind: outcomeKept, Over: &v}, nil, time.Time{}, nil, now)
+		v := removalpass.UnitOver{Asked: true, Answer: "not_over", Exit: 1, Reason: "see https://user:ghp_abcdefghijklmnopqrstuvwxyz0123456789@host/x"}
+		r := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Over: &v}, nil, time.Time{}, nil, now)
 		if strings.Contains(r.Reason, "ghp_") || strings.Contains(r.Reason, "user:") {
 			t.Errorf("reason = %q", r.Reason)
 		}

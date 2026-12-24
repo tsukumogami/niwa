@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -26,9 +27,9 @@ func TestContinueReview_AStoppedWakeAfterAnUpgradeIsTriedAgain(t *testing.T) {
 	}{
 		"the draft can't be read": {watchDeferDraftUnreadable, func(t *testing.T, f *watchContinueFixture) func() {
 			writeReviewDraft(t, f.inst, "LGTM\n", timeNow())
-			prev := reviewDraftReader
+			prev := sessionlist.ReviewDraftReader
 			failDraftReads(t)
-			return func() { reviewDraftReader = prev }
+			return func() { sessionlist.ReviewDraftReader = prev }
 		}},
 		"the record can't be written": {watchDeferMarkerWrite, func(t *testing.T, f *watchContinueFixture) func() {
 			prev := saveStagedRecordFunc

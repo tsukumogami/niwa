@@ -54,8 +54,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -602,17 +602,17 @@ func (p *dcProbe) writeDoc(w *dcWorker, settled bool) error {
 
 // row finds w's listing row by its handle, which stays the same when the
 // session runs under a new id after a stop.
-func dcRow(rows []claudeSessionRow, short string) (claudeSessionRow, bool) {
+func dcRow(rows []removalpass.ClaudeSessionRow, short string) (removalpass.ClaudeSessionRow, bool) {
 	for _, r := range rows {
 		if r.ID == short {
 			return r, true
 		}
 	}
-	return claudeSessionRow{}, false
+	return removalpass.ClaudeSessionRow{}, false
 }
 
 // running is the id w runs under now, from the listing.
-func (p *dcProbe) running(w *dcWorker, rows []claudeSessionRow) string {
+func (p *dcProbe) running(w *dcWorker, rows []removalpass.ClaudeSessionRow) string {
 	if r, ok := dcRow(rows, w.short); ok && r.SessionID != "" {
 		return r.SessionID
 	}
@@ -621,7 +621,7 @@ func (p *dcProbe) running(w *dcWorker, rows []claudeSessionRow) string {
 
 // classify is the class the wake would give w: retask's classify, run as the
 // wake's caller on this listing.
-func (p *dcProbe) classify(w *dcWorker, rows []claudeSessionRow) string {
+func (p *dcProbe) classify(w *dcWorker, rows []removalpass.ClaudeSessionRow) string {
 	run := &retaskRun{
 		ctx:     context.Background(),
 		v:       workerView{SessionID: w.sessionID, ShortID: w.short, RunningID: p.running(w, rows), InstancePath: w.instancePath, Root: p.root},
@@ -646,7 +646,7 @@ func (p *dcProbe) classify(w *dcWorker, rows []claudeSessionRow) string {
 }
 
 func (p *dcProbe) transcriptPath(w *dcWorker, sessionID string) string {
-	return sessionattach.TranscriptPathIn(claudeconfig.Dir(p.home, os.Getenv), w.instancePath, sessionID)
+	return claudeconfig.TranscriptPath(claudeconfig.Dir(p.home, os.Getenv), w.instancePath, sessionID)
 }
 
 // waitForDialog waits until w is live waiting with one open AskUserQuestion
@@ -1011,7 +1011,7 @@ func (p *dcProbe) judge(t *testing.T, workers []*dcWorker) {
 
 // stillOn reports nil when w's one open call is still the AskUserQuestion
 // call the probe recorded at the settle.
-func (p *dcProbe) stillOn(w *dcWorker, rows []claudeSessionRow) error {
+func (p *dcProbe) stillOn(w *dcWorker, rows []removalpass.ClaudeSessionRow) error {
 	calls, err := readPendingCallsFunc(p.transcriptPath(w, p.running(w, rows)))
 	if err != nil {
 		return err
@@ -1197,7 +1197,7 @@ func TestDialogClearStandIns(t *testing.T) {
 		if task, open := openTask(a); !open || task != "heartbeat" {
 			t.Errorf("settled %t: the open task reads %q, want heartbeat", settled, task)
 		}
-		needs, why := readNeeds(&capBuffer{max: 64 << 10, buf: out}, sid)
+		needs, why := removalpass.ReadNeeds(&removalpass.CapBuffer{Max: 64 << 10, Buf: out}, sid)
 		if why != "" {
 			t.Fatalf("settled %t: the needs read refuses: %s", settled, why)
 		}

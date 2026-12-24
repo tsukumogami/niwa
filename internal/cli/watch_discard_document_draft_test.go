@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -58,11 +59,11 @@ func newDocDraftEnv(t *testing.T) *docDraftEnv {
 
 	// The removal rule proves pushed work against the URL the workspace names.
 	appendWorkspaceConfig(t, docs.root, "\n[groups.public]\n\n[repos.app]\nurl = \"file://"+origin+"\"\ngroup = \"public\"\n")
-	prevEnv := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	prevEnv := removalpass.NewRemovalEnv
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { newRemovalEnv = prevEnv })
+	t.Cleanup(func() { removalpass.NewRemovalEnv = prevEnv })
 
 	handles, err := watch.ListStagedHandles(docs.root)
 	if err != nil || len(handles) != 1 {

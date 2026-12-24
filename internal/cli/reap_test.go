@@ -13,6 +13,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -95,14 +97,14 @@ func stubDestroyAll(t *testing.T) *[]string {
 		destroyed = append(destroyed, path)
 		return nil
 	}
-	prevTomb := removeInstanceFunc
-	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
+	prevTomb := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		destroyed = append(destroyed, p.Dir())
 		return nil
 	}
 	t.Cleanup(func() {
 		destroyInstanceFunc = prev
-		removeInstanceFunc = prevTomb
+		removalpass.RemoveInstanceFunc = prevTomb
 	})
 	stubProcessListing(t)
 	return &destroyed
@@ -112,27 +114,27 @@ func stubDestroyAll(t *testing.T) *[]string {
 // succeeded, in place of the system-wide lsof the pass takes once and then
 // again for each unit it checks on its tombstone. No test that uses it starts
 // a process in an instance, so the real listing would find nothing there
-// either. A test about what the listing finds sets listProcessesFunc itself
+// either. A test about what the listing finds sets removalpass.ListProcessesFunc itself
 // after its fixtures, and a test that needs the real one calls
 // realProcessListing.
 func stubProcessListing(t *testing.T) {
 	t.Helper()
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{}
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 }
 
 // realProcessListing puts the pass's real process listing back for the rest
 // of the test, after a fixture stubbed it.
 func realProcessListing(t *testing.T) {
 	t.Helper()
-	prev := listProcessesFunc
-	listProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
 		return env.ListProcesses(ctx)
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 }
 
 // TestReap_DeadEphemeralOrphan_Reclaimed: an ephemeral instance whose session
@@ -298,7 +300,7 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 	jobsDir := emptyJobsRoot(t)
 	unreadable := []agent.Agent{}
 	for _, ag := range agent.All() {
-		if v, _ := sessionState(string(ag), reapDeadSessionID, jobsDir, "", time.Now()); v == sessionIsUnreadable {
+		if v, _ := sessionlist.State(string(ag), reapDeadSessionID, jobsDir, "", time.Now(), idleGraceWarning); v == sessionlist.IsUnreadable {
 			unreadable = append(unreadable, ag)
 		}
 	}
@@ -319,7 +321,7 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, spared, err := selectReapTargets(root, jobsDir, time.Now())
+	_, spared, err := removalpass.SelectReapTargets(root, jobsDir, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -345,8 +347,8 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 // permanently -- an instance leak rather than data loss, which is the right
 // direction -- but silently it would be a leak with no symptom at all.
 func TestReap_MalformedAgentIsSparedAndNamed(t *testing.T) {
-	verdict, reason := sessionState("Claude", reapDeadSessionID, "", "", time.Now())
-	if verdict != sessionIsUnreadable {
+	verdict, reason := sessionlist.State("Claude", reapDeadSessionID, "", "", time.Now(), idleGraceWarning)
+	if verdict != sessionlist.IsUnreadable {
 		t.Fatal("a mapping recording an unparseable agent was judged readable")
 	}
 	if !strings.Contains(reason, "Claude") {
@@ -523,7 +525,7 @@ func TestSelectReapTargets_DeterministicSelection(t *testing.T) {
 	mapEphemeral(t, root, reapNonEphSessionID, dev, false)
 	writeJobEntry(t, jobsDir, reapLiveSessionID)
 
-	targets, _, err := selectReapTargets(root, jobsDir, now)
+	targets, _, err := removalpass.SelectReapTargets(root, jobsDir, now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets error: %v", err)
 	}
@@ -552,7 +554,7 @@ func TestSelectReapTargets_DeterministicSelection(t *testing.T) {
 // makes about whether the work finished is false for one of them -- and the
 // reason it prints immediately afterwards says so, in the same line.
 func TestReportSparedInstances_HeadlineLeavesTheStateOfTheWorkToTheReason(t *testing.T) {
-	spared := []sparedInstance{
+	spared := []removalpass.SparedInstance{
 		{
 			Name:   "test-ws+-0000aa11",
 			Reason: "a codex turn finished here but no session record was found, so niwa could not identify the session",
@@ -564,7 +566,7 @@ func TestReportSparedInstances_HeadlineLeavesTheStateOfTheWorkToTheReason(t *tes
 	}
 
 	var buf bytes.Buffer
-	reportSparedInstances(&buf, spared)
+	removalpass.ReportSparedInstances(&buf, spared)
 	out := buf.String()
 
 	for _, s := range spared {

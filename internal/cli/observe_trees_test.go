@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // listingRunner is a runner whose listing is fixed.
@@ -35,14 +36,14 @@ func countListings(t *testing.T, procs func() *removal.Listing) func() int {
 	t.Helper()
 	var mu sync.Mutex
 	calls := 0
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
 		return procs()
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 	return func() int {
 		mu.Lock()
 		defer mu.Unlock()

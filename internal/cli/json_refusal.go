@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // refusalReasoner is an error that names its own reason word for a
@@ -27,15 +28,6 @@ type refusalExtras interface {
 	error
 	RefusalLosses() []clidoc.Loss
 	RefusalRecords() []clidoc.RecordOutcome
-}
-
-// refusalAnswerer is an error that adds the removal_answer and checks members
-// to its niwa.refusal/v1 document: a refusal that keeps an instance says
-// whether it holds items or only has checks that couldn't run.
-type refusalAnswerer interface {
-	error
-	RefusalAnswer() string
-	RefusalChecks() []clidoc.FailedCheck
 }
 
 // refusalBlocker is an error that adds the blockers and not_checked members
@@ -99,7 +91,7 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 		doc.Records = ex.RefusalRecords()
 	}
 	doc.RemovalAnswer = removalAnswerOf(command, reason, err)
-	var an refusalAnswerer
+	var an removalpass.RefusalAnswerer
 	if errors.As(err, &an) {
 		doc.Checks = an.RefusalChecks()
 	}
@@ -129,7 +121,7 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 // reason to when command removes an instance. A reason whose answer the caller
 // supplies, left unanswered, is a state niwa couldn't read.
 func removalAnswerOf(command, reason string, err error) string {
-	var an refusalAnswerer
+	var an removalpass.RefusalAnswerer
 	if errors.As(err, &an) {
 		return an.RefusalAnswer()
 	}

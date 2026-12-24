@@ -1,0 +1,36 @@
+niwa reap --verdict-only --json fixture-running
+exit 0
+--- standard output
+{
+  "schema": "niwa.verdicts/v1",
+  "judgment": [
+    "scan",
+    "hand",
+    "gate",
+    "session",
+    "liveness"
+  ],
+  "units": [
+    {
+      "instance": "fixture-running",
+      "verdict": "keep",
+      "reached": true,
+      "checks": [
+        {
+          "check": "lock",
+          "paths": [],
+          "evidence": "the instance is being changed",
+          "answer": "could-not-check",
+          "due": false
+        }
+      ],
+      "paths": [],
+      "trim": [],
+      "trim_kept": [],
+      "over": null,
+      "removal_answer": "could-not-check"
+    }
+  ]
+}
+--- standard error
+niwa: kept fixture-running: could not check: another niwa command is acting on it (instance lock is held by another holder (pid 1))

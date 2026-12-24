@@ -141,7 +141,7 @@ func TestAdditionFromACarrierThatHoldsTheAuthorityIsADispatchGrant(t *testing.T)
 	w := newShowWorkspace(t, policyBefore)
 	passOnDispatch(t, w, dispatchK, "ws-k", "", authority.SourceDispatch, merge, authority.MergePR)
 	worker := passOnDispatch(t, w, dispatchW, "ws-w", dispatchK, authority.SourceDispatch, nil)
-	if got := authority.AdditionSources(merge, passOnResolver(t, w).dispatcherShare(worker)); len(got) != 0 {
+	if got := authority.AdditionSources(merge, passOnResolver(t, w).DispatcherShare(worker)); len(got) != 0 {
 		t.Errorf("the addition is recorded with sources %v, want the dispatch source", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -20,7 +21,7 @@ import (
 // trustDir has Claude Code's user configuration trust dir.
 func trustDir(t *testing.T, dir string) {
 	t.Helper()
-	if o := claudetrust.Ensure(claudetrust.EnvFor(userHomeDir()), dir, nil, claudetrust.SourceWorkspace); !o.Trusted {
+	if o := claudetrust.Ensure(claudetrust.EnvFor(enginebase.HomeDir()), dir, nil, claudetrust.SourceWorkspace); !o.Trusted {
 		t.Fatalf("%s isn't trusted: %s", dir, o.Warning)
 	}
 }
@@ -38,7 +39,7 @@ func untrust(t *testing.T, dirs ...string) {
 
 func claudeUserConfig(t *testing.T) string {
 	t.Helper()
-	path, err := claudetrust.ConfigFile(claudetrust.EnvFor(userHomeDir()))
+	path, err := claudetrust.ConfigFile(claudetrust.EnvFor(enginebase.HomeDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
-func wayOutUnits() []unitVerdict {
-	return []unitVerdict{
+func wayOutUnits() []removalpass.UnitVerdict {
+	return []removalpass.UnitVerdict{
 		{Name: "ws-1", Reached: true, Verdict: removal.Verdict{Kind: removal.Reap}},
 		{Name: "ws-2", Reached: true, Verdict: removal.Verdict{
 			Kind:   removal.Keep,
@@ -16,7 +17,7 @@ func wayOutUnits() []unitVerdict {
 		}},
 		// Every unreached unit a pass returns carries its reason: here, the
 		// pass's deadline ended before its turn.
-		{Name: "ws-3", OutOfTime: outOfTimePass},
+		{Name: "ws-3", OutOfTime: removalpass.OutOfTimePass},
 	}
 }
 

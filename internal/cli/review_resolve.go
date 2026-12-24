@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -48,7 +50,7 @@ func (e *reviewNameRefusal) RefusalReason() string { return e.reason }
 //
 // Nothing is locked or written, and no network or koto call is made.
 func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool, err error) {
-	return resolveStaged(roots, verb, name, stagedReviewRecords)
+	return resolveStaged(roots, verb, name, sessionlist.StagedReviewRecords)
 }
 
 // resolveStaged is resolveReview over the records staged gives for each
@@ -144,13 +146,13 @@ func reviewCandidateLine(c reviewMatch) string {
 // whose root probes ok, the workspaces a review name is looked up in. A
 // registry that can't be read gives none.
 func registeredReviewRoots() []string {
-	gc, err := loadRegistry()
+	gc, err := enginebase.LoadRegistry()
 	if err != nil {
 		return nil
 	}
 	var roots []string
-	for _, g := range groupRegistryRoots(gc) {
-		if probeWorkspaceRoot(g.Root) == clidoc.RowOK {
+	for _, g := range enginebase.GroupRegistryRoots(gc) {
+		if sessionlist.ProbeWorkspaceRoot(g.Root) == clidoc.RowOK {
 			roots = append(roots, g.Root)
 		}
 	}
@@ -164,11 +166,11 @@ func registeredReviewRoots() []string {
 // record's own path, and only when that name is one path element directly
 // under the root; otherwise the candidate has no instance and no transcript
 // is read.
-func reviewCandidate(m reviewMatch) sessionCandidate {
+func reviewCandidate(m reviewMatch) sessionlist.Candidate {
 	rec := m.Record
-	c := sessionCandidate{
+	c := sessionlist.Candidate{
 		WorkspaceRoot: m.Root,
-		Agent:         string(observedAgent),
+		Agent:         string(sessionlist.ObservedAgent),
 		SessionName:   rec.Handle,
 	}
 	if workspace.ValidSessionID(rec.SessionID) {
@@ -179,7 +181,7 @@ func reviewCandidate(m reviewMatch) sessionCandidate {
 	}
 	if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) {
 		inst := filepath.Clean(rec.InstancePath)
-		if filepath.Dir(inst) == filepath.Clean(m.Root) && validInstanceName(filepath.Base(inst)) {
+		if filepath.Dir(inst) == filepath.Clean(m.Root) && enginebase.ValidInstanceName(filepath.Base(inst)) {
 			c.InstanceName = filepath.Base(inst)
 			c.InstancePath = filepath.Join(m.Root, c.InstanceName)
 		}

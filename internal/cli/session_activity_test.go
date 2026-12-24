@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -26,7 +30,7 @@ func transcriptTurn(ts, turnOrigin, text string) string {
 // Code keeps it and returns its path.
 func (f *modeFixture) writeTranscript(t *testing.T, content string) string {
 	t.Helper()
-	p := sessionattach.TranscriptPath(userHomeDir(), filepath.Join(f.root, "inst-mode"), modeTestSession)
+	p := sessionattach.TranscriptPath(enginebase.HomeDir(), filepath.Join(f.root, "inst-mode"), modeTestSession)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +136,7 @@ func TestSessionFactsActivityMarkerNeverPrinted(t *testing.T) {
 	if !strings.Contains(jsonOut, `"state":"at"`) {
 		t.Errorf("json = %s, want activity at", jsonOut)
 	}
-	for _, dir := range []string{f.root, userHomeDir()} {
+	for _, dir := range []string{f.root, enginebase.HomeDir()} {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || !d.Type().IsRegular() || p == transcript {
 				return nil
@@ -149,9 +153,9 @@ func TestSessionFactsActivityMarkerNeverPrinted(t *testing.T) {
 	}
 }
 
-// lastPersonTurn is the read the removal keep's activity window uses: for
-// each transcript, the facts unitSessionFacts gives removal carry the times
-// lastPersonTurn gives, and the facts document sessionActivity gives reads
+// sessionlist.LastPersonTurn is the read the removal keep's activity window uses: for
+// each transcript, the facts removalpass.UnitSessionFacts gives removal carry the times
+// sessionlist.LastPersonTurn gives, and the facts document sessionlist.Activity gives reads
 // the same. The cases are the ones the window turns on: the dispatch prompt
 // alone, a person's typed turn, a turn the ledger claims as niwa's, a
 // transcript that isn't there, and an unreadable state file.
@@ -205,23 +209,23 @@ func TestLastPersonTurnGivesTheRemovalKeepItsAnswers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			person, unattributed := lastPersonTurn(c, now)
+			person, unattributed := sessionlist.LastPersonTurn(c, now)
 			if tc.wantPerson.IsZero() == (person.State == "at") || (!tc.wantPerson.IsZero() && !person.At.Equal(tc.wantPerson)) {
-				t.Fatalf("lastPersonTurn = %+v, want a person's turn at %v", person, tc.wantPerson)
+				t.Fatalf("LastPersonTurn = %+v, want a person's turn at %v", person, tc.wantPerson)
 			}
-			facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now)
+			facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now, io.Discard)
 			if !read || len(facts) != 1 {
 				t.Fatalf("facts %+v, read %v; want the one session", facts, read)
 			}
-			doc := sessionActivity(c, now)
-			if got, want := facts[0].Activity, removalActivity(activityDoc(person, unattributed)); !got.Equal(want) {
-				t.Errorf("removal's activity = %v, lastPersonTurn's = %v", got, want)
+			doc := sessionlist.Activity(c, now)
+			if got, want := facts[0].Activity, removalpass.RemovalActivity(sessionlist.ActivityDoc(person, unattributed)); !got.Equal(want) {
+				t.Errorf("removal's activity = %v, LastPersonTurn's = %v", got, want)
 			}
-			if got, want := facts[0].UnattributedActivity, removalUnattributed(activityDoc(person, unattributed)); !got.Equal(want) {
-				t.Errorf("removal's unattributed turn = %v, lastPersonTurn's = %v", got, want)
+			if got, want := facts[0].UnattributedActivity, removalpass.RemovalUnattributed(sessionlist.ActivityDoc(person, unattributed)); !got.Equal(want) {
+				t.Errorf("removal's unattributed turn = %v, LastPersonTurn's = %v", got, want)
 			}
-			if doc != activityDoc(person, unattributed) {
-				t.Errorf("sessionActivity = %+v, lastPersonTurn's document = %+v", doc, activityDoc(person, unattributed))
+			if doc != sessionlist.ActivityDoc(person, unattributed) {
+				t.Errorf("SessionActivity = %+v, LastPersonTurn's document = %+v", doc, sessionlist.ActivityDoc(person, unattributed))
 			}
 		})
 	}

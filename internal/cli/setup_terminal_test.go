@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -66,7 +65,7 @@ func TestNewProvisionApplier_NeverSignalsTerminal(t *testing.T) {
 }
 
 // TestSetupTerminalWiring checks which entry points use which constructor, by
-// reading this package's source. The constructor tests above prove what each
+// reading this package's source and its engines'. The constructor tests above prove what each
 // builder does; this proves the commands use the right builder, and that no
 // other code path turns the signal on behind them.
 //
@@ -77,17 +76,9 @@ func TestNewProvisionApplier_NeverSignalsTerminal(t *testing.T) {
 // along with the SessionStart hook.
 func TestSetupTerminalWiring(t *testing.T) {
 	fset := token.NewFileSet()
-	paths, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	callers := map[string][]string{} // constructor -> enclosing funcs
 	var assigners []string           // funcs assigning a SetupTerminal field
-	for _, p := range paths {
-		if strings.HasSuffix(p, "_test.go") {
-			continue
-		}
+	for _, p := range commandSources(t) {
 		src, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -235,7 +236,7 @@ func (s *documentSource) recordLive(handle string) bool {
 	if err != nil {
 		return false
 	}
-	return instanceHasLiveJob(s.jobsDir, rec.InstancePath)
+	return removalpass.InstanceHasLiveJob(s.jobsDir, rec.InstancePath)
 }
 
 // settleLaunching resolves every entry an earlier pass left launching: a
@@ -245,7 +246,7 @@ func (s *documentSource) recordLive(handle string) bool {
 // at all sends it back to pending.
 func (s *documentSource) settleLaunching() error {
 	changed := false
-	var gate *removalGate
+	var gate *removalpass.RemovalGate
 	for _, key := range s.state.LaunchingDocuments() {
 		e := s.state.Documents[key]
 		changed = true
@@ -254,7 +255,7 @@ func (s *documentSource) settleLaunching() error {
 			e.State = watch.DocPending
 			continue
 		}
-		if rec.Launched || instanceHasLiveJob(s.jobsDir, rec.InstancePath) {
+		if rec.Launched || removalpass.InstanceHasLiveJob(s.jobsDir, rec.InstancePath) {
 			if !rec.Launched {
 				rec.Launched = true
 				if err := saveStagedRecordFunc(s.root, rec); err != nil {
@@ -271,7 +272,7 @@ func (s *documentSource) settleLaunching() error {
 		// rule kept it or its destroy failed, the record stays and so does
 		// the entry, and the next pass asks again.
 		if gate == nil {
-			gate = newRemovalGate(s.root, removeStepWatchDiscard, s.out)
+			gate = removalpass.NewRemovalGate(s.root, removeStepWatchDiscard, s.out)
 		}
 		discardStagedRecord(s.out, s.root, e.Handle, rec, "its staging was cut short before the session launched", gate)
 		if _, err := watch.LoadStagedRecord(s.root, e.Handle); err == nil {

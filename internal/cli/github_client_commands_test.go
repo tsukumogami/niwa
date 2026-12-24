@@ -19,6 +19,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -251,7 +252,7 @@ func TestCommandsCheckTheGitHubAPIURL(t *testing.T) {
 			// Resume holds the instance's lock while it finds out whether the
 			// instance is gone, and only a restore builds a client. The lock
 			// file outlives every command that took it, so it's here already.
-			release, err := takeInstanceLock(f.instancePath(), "resume")
+			release, err := instancelock.Take(f.instancePath(), "resume")
 			if err != nil {
 				t.Fatal(err)
 			}

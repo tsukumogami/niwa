@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // refusedHeld is the launch store's refusal for a held directory that is a
@@ -50,7 +51,7 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 			t.Fatalf("%s: verdict %s %+v; want one keep", c.name, v.Kind, v.Checks)
 		}
 		var line bytes.Buffer
-		reportReapKept(&line, keptUnit{Name: u.Name, Check: v.Checks[0]})
+		removalpass.ReportReapKept(&line, removalpass.KeptUnit{Name: u.Name, Check: v.Checks[0]})
 		printed[strings.TrimSuffix(line.String(), "\n")] = true
 		if !strings.Contains(guide, line.String()) {
 			t.Errorf("%s: the guide's keeps section doesn't show the line a pass prints:\n%s", c.name, line.String())

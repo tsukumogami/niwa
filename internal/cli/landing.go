@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
 // niwaResponseFileEnv is the internal protocol environment variable used by the
 // shell wrapper to communicate a temp file path to the CLI for landing path
 // delivery. See docs/designs/current/DESIGN-shell-navigation-protocol.md.
-const niwaResponseFileEnv = "NIWA_RESPONSE_FILE"
+const niwaResponseFileEnv = enginebase.ResponseFileEnv
 
 // niwaResponseFile caches the NIWA_RESPONSE_FILE value captured before the
 // root command's PersistentPreRunE unsets the environment variable (to prevent

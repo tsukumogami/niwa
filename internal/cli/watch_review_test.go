@@ -22,8 +22,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -33,7 +36,7 @@ import (
 type openFixture struct {
 	root, home, inst, jobs string
 	rec                    watch.StagedRecord
-	rows                   []claudeSessionRow
+	rows                   []removalpass.ClaudeSessionRow
 	listErr                error
 	account                string
 	accountErr             error
@@ -63,10 +66,10 @@ func setupReviewOpen(t *testing.T) *openFixture {
 	chdirTo(t, f.root)
 
 	prevHome, prevAuth, prevAnc := watchUserHomeDir, decideCallerAuthority, decideStagedAncestry
-	prevList, prevProcs, prevAccount := listClaudeSessionsFunc, reviewProcessListingFunc, reviewAccountFunc
+	prevList, prevProcs, prevAccount := removalpass.ListClaudeSessionsFunc, reviewProcessListingFunc, reviewAccountFunc
 	t.Cleanup(func() {
 		watchUserHomeDir, decideCallerAuthority, decideStagedAncestry = prevHome, prevAuth, prevAnc
-		listClaudeSessionsFunc, reviewProcessListingFunc, reviewAccountFunc = prevList, prevProcs, prevAccount
+		removalpass.ListClaudeSessionsFunc, reviewProcessListingFunc, reviewAccountFunc = prevList, prevProcs, prevAccount
 	})
 	watchUserHomeDir = func() (string, error) { return f.home, nil }
 	decideCallerAuthority = func(string, string) (decideCallerAnswer, error) {
@@ -75,7 +78,7 @@ func setupReviewOpen(t *testing.T) *openFixture {
 	decideStagedAncestry = func() callerplace.AncestryVerdict {
 		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
 	}
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return f.rows, f.listErr }
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return f.rows, f.listErr }
 	reviewProcessListingFunc = func(context.Context, string) *removal.Listing { return &removal.Listing{} }
 	reviewAccountFunc = func(context.Context) (string, error) { f.accountCalls++; return f.account, f.accountErr }
 	return f
@@ -255,21 +258,23 @@ func TestReviewOpenRefusesTheFile(t *testing.T) {
 			t.Cleanup(func() { reviewDraftOwned = prev })
 		}},
 		{"a draft over the cap", clidoc.ReasonDraftUnsafePath, func(t *testing.T, f *openFixture) {
-			f.draft(t, goodDraft(strings.Repeat("x", reviewDraftReadLimit)))
+			f.draft(t, goodDraft(strings.Repeat("x", sessionlist.ReviewDraftReadLimit)))
 		}},
 		{"a draft that grows past the cap after the open", clidoc.ReasonDraftUnsafePath, func(t *testing.T, f *openFixture) {
 			f.draft(t, goodDraft("x"))
-			prev := reviewDraftReader
-			reviewDraftReader = func(*os.File) io.Reader { return strings.NewReader(strings.Repeat("x", reviewDraftReadLimit+10)) }
-			t.Cleanup(func() { reviewDraftReader = prev })
+			prev := sessionlist.ReviewDraftReader
+			sessionlist.ReviewDraftReader = func(*os.File) io.Reader {
+				return strings.NewReader(strings.Repeat("x", sessionlist.ReviewDraftReadLimit+10))
+			}
+			t.Cleanup(func() { sessionlist.ReviewDraftReader = prev })
 		}},
 		{"a read that fails after the open", clidoc.ReasonDraftUnreadable, func(t *testing.T, f *openFixture) {
 			f.draft(t, goodDraft("x"))
-			prev := reviewDraftReader
-			reviewDraftReader = func(*os.File) io.Reader {
+			prev := sessionlist.ReviewDraftReader
+			sessionlist.ReviewDraftReader = func(*os.File) io.Reader {
 				return io.MultiReader(strings.NewReader("{"), errReader{syscall.EIO})
 			}
-			t.Cleanup(func() { reviewDraftReader = prev })
+			t.Cleanup(func() { sessionlist.ReviewDraftReader = prev })
 		}},
 		{"an empty file", clidoc.ReasonDraftInvalid, func(t *testing.T, f *openFixture) { f.draft(t, "") }},
 		{"a Markdown draft", clidoc.ReasonDraftInvalid, func(t *testing.T, f *openFixture) { f.draft(t, "Looks good.") }},
@@ -330,10 +335,10 @@ func TestClassifyDraftOpen(t *testing.T) {
 		{unix.ENOTDIR, clidoc.ReasonDraftUnsafePath},
 		{unix.EXDEV, clidoc.ReasonDraftUnsafePath},
 		{unix.ENXIO, clidoc.ReasonDraftUnsafePath},
-		{errDraftNotBeneath, clidoc.ReasonDraftUnsafePath},
-		{fmt.Errorf("%w: %w", errInstanceDir, unix.ELOOP), clidoc.ReasonDraftUnsafePath},
-		{fmt.Errorf("%w: %w", errDraftUnreadable, unix.EIO), clidoc.ReasonDraftUnreadable},
-		{fmt.Errorf("%w: %w", errInstanceDir, unix.ENOENT), ""},
+		{sessionlist.ErrDraftNotBeneath, clidoc.ReasonDraftUnsafePath},
+		{fmt.Errorf("%w: %w", sessionlist.ErrInstanceDir, unix.ELOOP), clidoc.ReasonDraftUnsafePath},
+		{fmt.Errorf("%w: %w", sessionlist.ErrDraftUnreadable, unix.EIO), clidoc.ReasonDraftUnreadable},
+		{fmt.Errorf("%w: %w", sessionlist.ErrInstanceDir, unix.ENOENT), ""},
 		{unix.EACCES, ""},
 		{unix.EMFILE, ""},
 		{unix.ENFILE, ""},
@@ -424,8 +429,8 @@ func TestReviewOpenUnreadableCopy(t *testing.T) {
 // TestReviewOpenWaitsForTheSession: the draft is captured only when the
 // session's turn is over or nothing of it runs, and the rest refuse.
 func TestReviewOpenWaitsForTheSession(t *testing.T) {
-	row := func(status string) claudeSessionRow {
-		return claudeSessionRow{ID: testConvID[:8], SessionID: testConvID, PID: 4242, Status: status}
+	row := func(status string) removalpass.ClaudeSessionRow {
+		return removalpass.ClaudeSessionRow{ID: testConvID[:8], SessionID: testConvID, PID: 4242, Status: status}
 	}
 	procs := func(l *removal.Listing) func(t *testing.T, f *openFixture) {
 		return func(t *testing.T, f *openFixture) { stubReviewListing(t, l) }
@@ -435,18 +440,18 @@ func TestReviewOpenWaitsForTheSession(t *testing.T) {
 		setup func(t *testing.T, f *openFixture)
 		says  string // empty: the draft is captured
 	}{
-		{"turn over, process alive", func(t *testing.T, f *openFixture) { f.rows = []claudeSessionRow{row("idle")} }, ""},
+		{"turn over, process alive", func(t *testing.T, f *openFixture) { f.rows = []removalpass.ClaudeSessionRow{row("idle")} }, ""},
 		{"turn over, not listed", func(t *testing.T, f *openFixture) {}, ""},
 		{"turn over, listing failed", func(t *testing.T, f *openFixture) { f.listErr = errors.New("no claude") }, ""},
 		{"mid-turn", func(t *testing.T, f *openFixture) {
 			writeBusyJob(t, f.jobs, f.inst)
-			f.rows = []claudeSessionRow{row("busy")}
+			f.rows = []removalpass.ClaudeSessionRow{row("busy")}
 		}, "in the middle of a turn"},
-		{"waiting on a prompt", func(t *testing.T, f *openFixture) { f.rows = []claudeSessionRow{row("waiting")} }, "waiting on a person"},
-		{"running in a status niwa doesn't know", func(t *testing.T, f *openFixture) { f.rows = []claudeSessionRow{row("dreaming")} }, "can't tell"},
+		{"waiting on a prompt", func(t *testing.T, f *openFixture) { f.rows = []removalpass.ClaudeSessionRow{row("waiting")} }, "waiting on a person"},
+		{"running in a status niwa doesn't know", func(t *testing.T, f *openFixture) { f.rows = []removalpass.ClaudeSessionRow{row("dreaming")} }, "can't tell"},
 		{"stopped mid-turn, nothing runs", func(t *testing.T, f *openFixture) {
 			writeBusyJob(t, f.jobs, f.inst)
-			f.rows = []claudeSessionRow{{ID: testConvID[:8], SessionID: testConvID}}
+			f.rows = []removalpass.ClaudeSessionRow{{ID: testConvID[:8], SessionID: testConvID}}
 		}, ""},
 		{"stopped mid-turn, not listed, nothing runs", func(t *testing.T, f *openFixture) { writeBusyJob(t, f.jobs, f.inst) }, ""},
 		{"not listed, processes can't be read", func(t *testing.T, f *openFixture) {
@@ -459,7 +464,7 @@ func TestReviewOpenWaitsForTheSession(t *testing.T) {
 		}, "process 99"},
 		{"not listed, another session in the instance", func(t *testing.T, f *openFixture) {
 			writeBusyJob(t, f.jobs, f.inst)
-			f.rows = []claudeSessionRow{{SessionID: "other", Cwd: f.inst, PID: 7, Status: "idle"}}
+			f.rows = []removalpass.ClaudeSessionRow{{SessionID: "other", Cwd: f.inst, PID: 7, Status: "idle"}}
 		}, "another session"},
 		{"no job state, listing failed", func(t *testing.T, f *openFixture) {
 			if err := os.RemoveAll(f.jobs); err != nil {
@@ -494,7 +499,7 @@ func TestReviewOpenReadsTheCopyWhileTheSessionWorks(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBusyJob(t, f.jobs, f.inst)
-	f.rows = []claudeSessionRow{{ID: testConvID[:8], SessionID: testConvID, PID: 4242, Status: "busy"}}
+	f.rows = []removalpass.ClaudeSessionRow{{ID: testConvID[:8], SessionID: testConvID, PID: 4242, Status: "busy"}}
 	if _, err := f.open(false); err != nil {
 		t.Fatal(err)
 	}
@@ -504,9 +509,9 @@ func TestReviewOpenReadsTheCopyWhileTheSessionWorks(t *testing.T) {
 
 func TestReviewOpenHeldInstance(t *testing.T) {
 	f := setupReviewOpen(t)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 	_, err := f.open(false)
 	refused(t, err, clidoc.ReasonInstanceLocked)
 }
@@ -515,11 +520,11 @@ func TestReviewOpenHeldInstance(t *testing.T) {
 // and the lock is refused as unknown, and nothing is captured.
 func TestReviewOpenRecordGoneUnderTheLock(t *testing.T) {
 	f := setupReviewOpen(t)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) {
 		return func() {}, watch.DeleteStagedRecord(f.root, f.rec.Handle)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 	_, err := f.open(false)
 	refused(t, err, retaskUnknownTarget, f.rec.Handle)
 	if f.stored(t) {

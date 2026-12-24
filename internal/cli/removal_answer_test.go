@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The verdicts document and the list document give one answer for one
@@ -32,7 +33,7 @@ func TestVerdictAndRecordAnswersAgree(t *testing.T) {
 			for _, c := range tc.checks {
 				rec.KeptBy = append(rec.KeptBy, removal.UnitKeepOf(c))
 			}
-			if got := verdictAnswer(v); got != tc.want {
+			if got := removalpass.VerdictAnswer(v); got != tc.want {
 				t.Errorf("verdict answer %q, want %q", got, tc.want)
 			}
 			if got := recordAnswer(rec); got != tc.want {
@@ -40,7 +41,7 @@ func TestVerdictAndRecordAnswersAgree(t *testing.T) {
 			}
 		})
 	}
-	if got := verdictAnswer(removal.Verdict{Kind: removal.Reap}); got != clidoc.AnswerRemoved {
+	if got := removalpass.VerdictAnswer(removal.Verdict{Kind: removal.Reap}); got != clidoc.AnswerRemoved {
 		t.Errorf("a reap answers %q", got)
 	}
 	if got := recordAnswer(&removal.UnitRecord{Verdict: removal.Reap.String()}); got != clidoc.AnswerRemoved {
@@ -52,7 +53,7 @@ func TestVerdictAndRecordAnswersAgree(t *testing.T) {
 // document carries the answer.
 func TestAnsweredRefusalCarriesItsAnswer(t *testing.T) {
 	base := errors.New("nothing was destroyed: the instance is locked")
-	err := withAnswer(base, clidoc.AnswerCouldNotCheck)
+	err := removalpass.WithAnswer(base, clidoc.AnswerCouldNotCheck)
 	if err.Error() != base.Error() || !errors.Is(err, base) {
 		t.Fatalf("wrapped error %q lost its text or cause", err)
 	}
@@ -61,7 +62,7 @@ func TestAnsweredRefusalCarriesItsAnswer(t *testing.T) {
 	if !strings.Contains(out.String(), `"removal_answer":"could-not-check"`) {
 		t.Errorf("document lacks the answer: %s", out.String())
 	}
-	if withAnswer(nil, clidoc.AnswerHeld) != nil {
+	if removalpass.WithAnswer(nil, clidoc.AnswerHeld) != nil {
 		t.Error("withAnswer(nil) is not nil")
 	}
 }

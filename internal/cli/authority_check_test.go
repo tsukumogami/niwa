@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
@@ -1158,8 +1159,8 @@ func TestCheckGivesUpUnderTheWatchdog(t *testing.T) {
 	release := make(chan struct{})
 	// The bound session's answer is read from the root copy, so that is the
 	// read that stalls.
-	prev := authorityReadCopy
-	authorityReadCopy = func(string, string) (authority.Record, bool, error) {
+	prev := authcheck.ReadCopy
+	authcheck.ReadCopy = func(string, string) (authority.Record, bool, error) {
 		signalEntered(entered)
 		<-release
 		return authority.Record{}, false, errors.New("released")
@@ -1168,7 +1169,7 @@ func TestCheckGivesUpUnderTheWatchdog(t *testing.T) {
 		<-entered
 		close(release)
 		work.wait()
-		authorityReadCopy = prev
+		authcheck.ReadCopy = prev
 	})
 	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustFail(t, 1)
 	if !strings.Contains(r.stderr, "gave up after") {

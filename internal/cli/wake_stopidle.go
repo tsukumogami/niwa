@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
@@ -51,7 +53,7 @@ func wakeStopIdleRefusal(v workerView, snap workerSnapshot) *retaskHookRefusal {
 	if v.Staged != nil {
 		return &retaskHookRefusal{Reason: wakeReasonRunning, Detail: "the session is a niwa watch review; the wake pass never stops a review"}
 	}
-	_, on, allowed, block := wakeStopIdleAllowed(userHomeDir())
+	_, on, allowed, block := wakeStopIdleAllowed(enginebase.HomeDir())
 	switch {
 	case !on:
 		// With the switch off nothing is stopped, as before the stop of an
@@ -173,7 +175,7 @@ func (w *wakeRun) settleStuck(v workerView, reason string, res retaskResult) str
 	if !wakeStuckReasons[reason] || res.Stopped || w.logged != "" || w.claimed {
 		return ""
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return ""
 	}

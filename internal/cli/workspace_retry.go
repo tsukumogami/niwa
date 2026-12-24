@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -45,10 +46,14 @@ URL make refuses), a repository that is already cloned, one whose group
 directory or directory is a symlink, and one whose directory holds anything:
 it clones only into a missing or empty directory, and when that clone fails
 it removes what the attempt left there. When a step after the clone fails, the
-retry puts the instance's files back as they were, removes the clone when it
-made the directory, and leaves the repository recorded as not cloned. So add no
-files to the directory until the retry has finished: they can be removed with
-its own.
+retry takes back what niwa's own steps wrote outside the repository
+directories, removes the clone when it made the directory, and leaves the
+repository recorded as not cloned. Whatever else changed outside the repository
+directories during the run stays as it is, and standard error names it: the
+first twenty paths and a count of the rest. Two failures take nothing back when
+no other step fails: delivering niwa's own plugin or its launch plugin list, and
+saving the instance's state. Add no files to the repository's directory until
+the retry has finished: they can be removed with its own.
 
 The retry writes no Claude Code trust and approves no MCP server, for the
 retried repository or any other, and runs no git command in another
@@ -193,7 +198,7 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 	// for a removal or an apply to end before it refuses.
 	release, err := takeInstanceLockWait(instancePath, verbWorkspaceRetry)
 	if err != nil {
-		return workspaceRefuse(clidoc.ReasonInstanceLocked, "%s", busyInstanceError(instancePath, err).Error())
+		return enginebase.Refuse(clidoc.ReasonInstanceLocked, "%s", busyInstanceError(instancePath, err).Error())
 	}
 	defer release()
 
@@ -201,13 +206,13 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 	// changed it since the search.
 	state, err := workspace.LoadState(instancePath)
 	if err != nil {
-		return workspaceRefuse(clidoc.ReasonInstanceUnknown, "the state of instance %q can't be read", instanceName)
+		return enginebase.Refuse(clidoc.ReasonInstanceUnknown, "the state of instance %q can't be read", instanceName)
 	}
 	// A retry clones into the instance and writes its state, so it refuses a
 	// marker that isn't ready: it must never write a ready marker over a
 	// removing one.
 	if !state.IsReady() {
-		return workspaceRefuse(clidoc.ReasonInstanceLocked, "%s", notReadyInstanceError(instancePath, state).Error())
+		return enginebase.Refuse(clidoc.ReasonInstanceLocked, "%s", notReadyInstanceError(instancePath, state).Error())
 	}
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
@@ -223,7 +228,7 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 		}
 	}
 	if target == nil {
-		return workspaceRefuse(clidoc.ReasonRepoUnknown, "the workspace configuration lists no repository %q", repo)
+		return enginebase.Refuse(clidoc.ReasonRepoUnknown, "the workspace configuration lists no repository %q", repo)
 	}
 	if err := checkRetryEntry(*target); err != nil {
 		return err
@@ -234,7 +239,7 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 
 	gh, err := newGitHubClient(resolveGitHubToken)
 	if err != nil {
-		return workspaceRefuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
+		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}
 	failed, err := runRetryClone(cmd, sink, gh, loaded, niwaDir, instancePath, repo)
 	if err != nil {
@@ -300,7 +305,7 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 func findRetryInstance(root, instanceName string) (string, error) {
 	instances, err := workspace.EnumerateInstances(root)
 	if err != nil {
-		return "", workspaceRefuse(clidoc.ReasonInstanceUnknown, "the instances of the workspace at %s can't be listed", root)
+		return "", enginebase.Refuse(clidoc.ReasonInstanceUnknown, "the instances of the workspace at %s can't be listed", root)
 	}
 	for _, dir := range instances {
 		state, err := workspace.LoadState(dir)
@@ -311,7 +316,7 @@ func findRetryInstance(root, instanceName string) (string, error) {
 			return dir, nil
 		}
 	}
-	return "", workspaceRefuse(clidoc.ReasonInstanceUnknown, "the workspace at %s has no instance named %q; pass the instance name, not a path", root, instanceName)
+	return "", enginebase.Refuse(clidoc.ReasonInstanceUnknown, "the workspace at %s has no instance named %q; pass the instance name, not a path", root, instanceName)
 }
 
 // checkRetryEntry refuses a configuration entry niwa workspace make would
@@ -322,15 +327,15 @@ func findRetryInstance(root, instanceName string) (string, error) {
 func checkRetryEntry(e retryEntry) error {
 	switch repoURLReason(e.url) {
 	case clidoc.ReasonURLInvalid:
-		return workspaceRefuse(clidoc.ReasonURLInvalid, "the URL of repository %q in the workspace configuration has a shape that could make git run a command", e.name)
+		return enginebase.Refuse(clidoc.ReasonURLInvalid, "the URL of repository %q in the workspace configuration has a shape that could make git run a command", e.name)
 	case clidoc.ReasonURLCredentials:
-		return workspaceRefuse(clidoc.ReasonURLCredentials, "the URL of repository %q in the workspace configuration carries a password, user information or a query string; remove them and let git's credential helper supply what the host needs", e.name)
+		return enginebase.Refuse(clidoc.ReasonURLCredentials, "the URL of repository %q in the workspace configuration carries a password, user information or a query string; remove them and let git's credential helper supply what the host needs", e.name)
 	}
 	if !workspace.ValidListName(e.name) {
-		return workspaceRefuse(clidoc.ReasonRepoNameInvalid, "repository name %q in the workspace configuration breaks the name grammar", e.name)
+		return enginebase.Refuse(clidoc.ReasonRepoNameInvalid, "repository name %q in the workspace configuration breaks the name grammar", e.name)
 	}
 	if !workspace.ValidListName(e.group) {
-		return workspaceRefuse(clidoc.ReasonGroupNameInvalid, "group %q of repository %q in the workspace configuration breaks the name grammar", e.group, e.name)
+		return enginebase.Refuse(clidoc.ReasonGroupNameInvalid, "group %q of repository %q in the workspace configuration breaks the name grammar", e.group, e.name)
 	}
 	return nil
 }
@@ -348,16 +353,16 @@ func checkRetryRepoDir(state *workspace.InstanceState, instancePath string, e re
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, can't be read", p, e.name)
+			return enginebase.Refuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, can't be read", p, e.name)
 		case fi.Mode()&fs.ModeSymlink != 0:
-			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, is a symlink; a retry clones only into a directory inside the instance", p, e.name)
+			return enginebase.Refuse(clidoc.ReasonRepoPathOccupied, "%s, on the path of repository %s, is a symlink; a retry clones only into a directory inside the instance", p, e.name)
 		case p == groupDir && !fi.IsDir():
-			return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, the group directory of repository %s, isn't a directory", p, e.name)
+			return enginebase.Refuse(clidoc.ReasonRepoPathOccupied, "%s, the group directory of repository %s, isn't a directory", p, e.name)
 		}
 	}
 	if state.Repos[e.name].Cloned {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return workspaceRefuse(clidoc.ReasonRepoCloned, "repository %s is already cloned at %s", e.name, dir)
+			return enginebase.Refuse(clidoc.ReasonRepoCloned, "repository %s is already cloned at %s", e.name, dir)
 		}
 	}
 	fi, err := os.Lstat(dir)
@@ -365,16 +370,16 @@ func checkRetryRepoDir(state *workspace.InstanceState, instancePath string, e re
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "the directory of repository %s, %s, can't be read", e.name, dir)
+		return enginebase.Refuse(clidoc.ReasonRepoPathOccupied, "the directory of repository %s, %s, can't be read", e.name, dir)
 	case !fi.IsDir():
-		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, the directory of repository %s, isn't a directory", dir, e.name)
+		return enginebase.Refuse(clidoc.ReasonRepoPathOccupied, "%s, the directory of repository %s, isn't a directory", dir, e.name)
 	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
-		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "the directory of repository %s, %s, can't be read", e.name, dir)
+		return enginebase.Refuse(clidoc.ReasonRepoPathOccupied, "the directory of repository %s, %s, can't be read", e.name, dir)
 	}
 	if len(ents) > 0 {
-		return workspaceRefuse(clidoc.ReasonRepoPathOccupied, "%s, the directory of repository %s, isn't empty", dir, e.name)
+		return enginebase.Refuse(clidoc.ReasonRepoPathOccupied, "%s, the directory of repository %s, isn't empty", dir, e.name)
 	}
 	return nil
 }

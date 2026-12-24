@@ -398,8 +398,10 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 					if err != nil {
 						continue
 					}
+					done := ctx.writes.begin(target)
 					os.MkdirAll(targetDir, 0o755)
 					os.WriteFile(target, data, 0o755)
+					done()
 
 					installedPaths = append(installedPaths, target)
 					installedHookPaths = append(installedHookPaths, target)
@@ -431,6 +433,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		},
 		Stderr:    ctx.Stderr,
 		ReviewEnv: ctx.ReviewEnv,
+		writes:    ctx.writes,
 	}
 	envResult, _, err := resolveClaudeEnvVars(mctx)
 	if err != nil {
@@ -485,7 +488,9 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		return nil, fmt.Errorf("declaring workspace root settings: %w", err)
 	}
 
+	done := ctx.writes.beginPlan(plan)
 	written, _, err := applyPlan(plan)
+	done()
 	if err != nil {
 		return nil, fmt.Errorf("writing workspace root settings: %w", err)
 	}

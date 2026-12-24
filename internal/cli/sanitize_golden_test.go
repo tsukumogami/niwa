@@ -3,10 +3,12 @@ package cli
 import (
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
-// sanitizeGoldenCases pins what sanitizeRemovalGateText and
-// sanitizeOnReapText print for each input. Every expected string is written
+// sanitizeGoldenCases pins what removalpass.SanitizeRemovalGateText and
+// removalpass.SanitizeOnReapText print for each input. Every expected string is written
 // out literally, so a change to either sanitizer's output, however small,
 // fails here.
 var sanitizeGoldenCases = []struct {
@@ -213,7 +215,7 @@ var sanitizeGoldenCases = []struct {
 func TestSanitizeRemovalGateTextGolden(t *testing.T) {
 	for _, tc := range sanitizeGoldenCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := sanitizeRemovalGateText(tc.in, tc.max); got != tc.gate {
+			if got := removalpass.SanitizeRemovalGateText(tc.in, tc.max); got != tc.gate {
 				t.Fatalf("sanitizeRemovalGateText(%q, %d) = %q, want %q", tc.in, tc.max, got, tc.gate)
 			}
 		})
@@ -223,7 +225,7 @@ func TestSanitizeRemovalGateTextGolden(t *testing.T) {
 func TestSanitizeOnReapTextGolden(t *testing.T) {
 	for _, tc := range sanitizeGoldenCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := sanitizeOnReapText(tc.in, tc.max); got != tc.onReap {
+			if got := removalpass.SanitizeOnReapText(tc.in, tc.max); got != tc.onReap {
 				t.Fatalf("sanitizeOnReapText(%q, %d) = %q, want %q", tc.in, tc.max, got, tc.onReap)
 			}
 		})

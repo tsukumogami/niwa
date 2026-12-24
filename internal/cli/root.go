@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/onboard"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -93,7 +94,7 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	noColor = os.Getenv("NO_COLOR") != ""
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	// observe at-login on proves its item by the item's own check. Made here
 	// first, the check would start the watcher, or fail and hold off the next
 	// one, and the item's run would pass having done nothing.

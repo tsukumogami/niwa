@@ -14,9 +14,11 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -29,7 +31,7 @@ import (
 var (
 	gateWatchdog    = 1500 * time.Millisecond
 	gatePayloadCap  = int64(1 << 20)
-	gateBindReader  = func(p *loadedAuthorityPolicy) authority.BindReader { return cliBindReader{policy: p} }
+	gateBindReader  = func(p *authcheck.LoadedPolicy) authority.BindReader { return authcheck.BindReader{Policy: p} }
 	gatePanicNotice = "niwa gate: recovered from an internal error; printed the failure verdict"
 )
 
@@ -39,7 +41,7 @@ const gateLogFile = "gate.log"
 // defaultGateLogPath is ~/.niwa/gate.log under the home niwa's other state
 // uses, or "" when there is no home.
 func defaultGateLogPath() string {
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	if home == "" || !filepath.IsAbs(home) {
 		return ""
 	}
@@ -571,7 +573,7 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 	slices.Sort(entry.Operations)
 	var diags []authority.RoleDiagnostic
 	if g.auth != nil {
-		diags = g.auth.policy.RoleDiagnostics
+		diags = g.auth.Policy.RoleDiagnostics
 	}
 	return doc, entry, diags
 }
@@ -605,7 +607,7 @@ type gateContext struct {
 	// failureMode is [global] on_gate_policy_failure as it applies while
 	// the policy can't load: gate.PolicyFailureReads or Closed.
 	failureMode    string
-	auth           *loadedAuthorityPolicy
+	auth           *authcheck.LoadedPolicy
 	defaultHarness string
 	marker         bool
 
@@ -627,10 +629,10 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.root = g.found.WorkspaceRoot
 	}
 	env := os.Getenv(harnessEnvName)
-	layers, err := loadPolicyLayers(policyDir)
+	layers, err := authcheck.LoadPolicyLayers(policyDir)
 	if err != nil {
 		g.policyErr = err
-		g.auth = &loadedAuthorityPolicy{err: err}
+		g.auth = &authcheck.LoadedPolicy{Err: err}
 		g.defaultHarness = env
 		// The machine config is read on its own here, since the setting
 		// for this case lives there. A missing file gives the default; one
@@ -646,20 +648,20 @@ func newGateContext(dir, sessionID string) *gateContext {
 		}
 	} else {
 		if g.root == "" {
-			g.root = layers.workspaceRoot
+			g.root = layers.WorkspaceRoot
 		}
-		g.policy, _, g.policyErr = config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+		g.policy, _, g.policyErr = config.GatePolicy(layers.Config, layers.Overlay, layers.Global)
 		g.failureMode = gate.PolicyFailureReads
-		if layers.global != nil {
-			g.failureMode = gate.PolicyFailureMode(layers.global.Global.OnGatePolicyFailure)
+		if layers.Global != nil {
+			g.failureMode = gate.PolicyFailureMode(layers.Global.Global.OnGatePolicyFailure)
 		}
 		// The layers read a dangling symlink at the machine config path as
 		// a missing file; it isn't one, and it may point at "closed".
 		if path, perr := config.GlobalConfigPath(); perr == nil && machineConfigDangling(path) {
 			g.failureMode = gate.PolicyFailureClosed
 		}
-		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
-		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
+		ap, warnings, aerr := config.AuthorityPolicy(layers.Config, layers.Overlay, layers.Global)
+		g.auth = &authcheck.LoadedPolicy{Policy: ap, Warnings: warnings, Err: aerr}
 		g.defaultHarness = gateDefaultHarness(env, layers)
 	}
 	g.marker = os.Getenv(config.DispatchModeEnv) != ""
@@ -701,14 +703,14 @@ const harnessEnvName = "NIWA_DISPATCH_HARNESS"
 // launch, by dispatch's own precedence after the flag: the variable, the
 // workspace's default_agent, the machine's default_dispatch_harness. ""
 // reads as claude.
-func gateDefaultHarness(env string, layers policyLayers) string {
+func gateDefaultHarness(env string, layers authcheck.PolicyLayers) string {
 	if env != "" {
 		return env
 	}
-	if layers.cfg != nil && layers.cfg.Workspace.DefaultAgent != "" {
-		return layers.cfg.Workspace.DefaultAgent
+	if layers.Config != nil && layers.Config.Workspace.DefaultAgent != "" {
+		return layers.Config.Workspace.DefaultAgent
 	}
-	return layers.global.DefaultDispatchHarness()
+	return layers.Global.DefaultDispatchHarness()
 }
 
 func (g *gateContext) instanceName() string {
@@ -767,21 +769,21 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		doc = authority.CheckNotDispatched(authority.ReasonNoMapping, nil)
 	}
 	g.binding = gate.BindingFromCheck(doc, g.marker)
-	if doc.State == authority.StateBound && g.auth != nil && g.auth.err == nil {
+	if doc.State == authority.StateBound && g.auth != nil && g.auth.Err == nil {
 		// A bound session holds its launch record's roles, each read from
 		// the policy as it stands now, so an edit to a role's commands
 		// reaches the running session on its next call.
-		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
-		g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
-		g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.Policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleWrites = authority.RoleWritesFor(g.auth.Policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.Policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 	}
-	if g.auth != nil && g.auth.err == nil {
+	if g.auth != nil && g.auth.Err == nil {
 		// Every declared writes and glob_writes entry, so a refused write
 		// can name the role that would lift it.
-		g.binding.DeclaredWrites = authority.DeclaredRoleWrites(g.auth.policy)
-		g.binding.DeclaredGlobWrites = authority.DeclaredRoleGlobWrites(g.auth.policy)
+		g.binding.DeclaredWrites = authority.DeclaredRoleWrites(g.auth.Policy)
+		g.binding.DeclaredGlobWrites = authority.DeclaredRoleGlobWrites(g.auth.Policy)
 	}
-	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.err == nil {
+	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.Err == nil {
 		// A session no dispatch started holds the machine config's roles
 		// only as the session a person bound at this instance root, by the
 		// payload's session id and the project directory Claude Code sets.
@@ -792,13 +794,13 @@ func (g *gateContext) bind() (gate.Binding, error) {
 			ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
 			InstanceRoot: g.found.Instance,
 			Marker:       g.marker,
-			Entries:      g.auth.policy.InstanceRoles,
-			Reads:        machineRoleReads(),
+			Entries:      g.auth.Policy.InstanceRoles,
+			Reads:        authcheck.MachineRoleReads(),
 		})
 		if len(roles) > 0 {
-			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, roles, authority.SourceMachineSetting)
-			g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
-			g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
+			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.Policy, roles, authority.SourceMachineSetting)
+			g.binding.RoleWrites = authority.RoleWritesFor(g.auth.Policy, roles, authority.SourceMachineSetting)
+			g.binding.RoleGlobWrites = authority.RoleGlobWritesFor(g.auth.Policy, roles, authority.SourceMachineSetting)
 		}
 	}
 	return g.binding, nil
@@ -846,7 +848,7 @@ func parallelConfigDirs() []string {
 // a test can leave both unknown without changing where records are read.
 var gatePathHomes = func() (home, account string) {
 	account, _ = callerplace.AccountHome()
-	return userHomeDir(), account
+	return enginebase.HomeDir(), account
 }
 
 // pathEnv is what the protected-path resolver needs about this host.

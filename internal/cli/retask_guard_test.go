@@ -13,7 +13,10 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -185,10 +188,10 @@ func TestRetaskWritesTheStopNoteUnderTheLockBeforeTheStop(t *testing.T) {
 	rf.writeTranscriptLines(t, tUserPrompt("first task"), tToolUse(guardModel, "toolu_cut", "Bash"))
 
 	held := false
-	innerLock := tryInstanceLockFunc
+	innerLock := instancelock.TryFunc
 	innerStop := stopSessionFunc
-	t.Cleanup(func() { tryInstanceLockFunc, stopSessionFunc = innerLock, innerStop })
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	t.Cleanup(func() { instancelock.TryFunc, stopSessionFunc = innerLock, innerStop })
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		release, err := innerLock(instancePath, holder)
 		if err != nil {
 			return nil, err
@@ -341,11 +344,11 @@ func TestStopWritesTheStopNoteBeforeTheStop(t *testing.T) {
 			f := newStopFixture(t)
 			tgtSeed(t, f.root, tgtAlpha)
 			f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, tc.fields))
-			f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-			f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+			f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 			inst := filepath.Join(f.root, tgtAlpha.instanceName)
 			if tc.lines != nil {
-				p := sessionattach.TranscriptPath(userHomeDir(), inst, tgtAlpha.sessionID)
+				p := sessionattach.TranscriptPath(enginebase.HomeDir(), inst, tgtAlpha.sessionID)
 				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -354,8 +357,8 @@ func TestStopWritesTheStopNoteBeforeTheStop(t *testing.T) {
 				}
 			}
 			held := false
-			fakeLock := tryInstanceLockFunc
-			tryInstanceLockFunc = func(path, holder string) (func(), error) {
+			fakeLock := instancelock.TryFunc
+			instancelock.TryFunc = func(path, holder string) (func(), error) {
 				rel, err := fakeLock(path, holder)
 				if err != nil {
 					return nil, err
@@ -400,7 +403,7 @@ func TestStopRefusesWhenTheStopNoteCantBeWritten(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	saved := writeStopNoteFunc
 	t.Cleanup(func() { writeStopNoteFunc = saved })
 	writeStopNoteFunc = func(string, workspace.StopNote) error { return errors.New("disk full") }

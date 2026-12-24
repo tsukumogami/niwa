@@ -13,8 +13,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // writeNamingKeep writes a keep record, written an hour ago, that protects
@@ -47,7 +49,7 @@ func writeNamingKeep(t *testing.T, inst, rel string) {
 // inst in the workspace at root.
 func keptEntriesOf(t *testing.T, root, inst string) []string {
 	t.Helper()
-	dir := filepath.Join(hostdir.KeptFilesDir(userHomeDir(), root), filepath.Base(inst))
+	dir := filepath.Join(hostdir.KeptFilesDir(enginebase.HomeDir(), root), filepath.Base(inst))
 	names, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -73,10 +75,10 @@ func TestPass_AFailedRemovalAfterTheMoveIsFinishedByTheNextPass(t *testing.T) {
 	writeTestFile(t, filepath.Join(f.inst, filepath.FromSlash(rel)), "benchmark results\n")
 	writeNamingKeep(t, f.inst, rel)
 
-	prevRm := worktreeRemover
-	worktreeRemover = removerFunc(func(string, string, string) error { return errors.New("device busy") })
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
-	worktreeRemover = prevRm
+	prevRm := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(string, string, string) error { return errors.New("device busy") })
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
+	removalpass.WorktreeRemover = prevRm
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +95,7 @@ func TestPass_AFailedRemovalAfterTheMoveIsFinishedByTheNextPass(t *testing.T) {
 
 	f.stderr.Reset()
 	removed := realRemoval(t)
-	res, err = runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err = runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +121,7 @@ func TestPass_AMissingNamedFileHeldForAnotherInstanceKeeps(t *testing.T) {
 	path := filepath.Join(f.inst, filepath.FromSlash(rel))
 	writeTestFile(t, path, "benchmark results\n")
 	writeNamingKeep(t, f.inst, rel)
-	ks := workspaceKeptSet(f.root, nil, "test")
+	ks := removalpass.WorkspaceKeptSet(f.root, nil, "test")
 	other := time.Now().Add(-48 * time.Hour)
 	if _, err := ks.Move(context.Background(), removal.KeptMove{Base: removal.Base{Instance: f.inst}, Instance: filepath.Base(f.inst),
 		Created: other, Files: []removal.KeepFile{{Path: rel, SHA256: keptSum("benchmark results\n")}}, Now: time.Now(), Window: time.Hour}); err != nil {
@@ -128,7 +130,7 @@ func TestPass_AMissingNamedFileHeldForAnotherInstanceKeeps(t *testing.T) {
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the move left the file: %v", err)
 	}
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,23 +146,23 @@ func TestPass_AMissingNamedFileHeldForAnotherInstanceKeeps(t *testing.T) {
 func TestKeptDiskFloor(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ws := &config.WorkspaceConfig{}
-	if b, from := keptDiskFloor(ws); b != 15<<30 || from != string(admission.LevelBuiltin) {
+	if b, from := removalpass.KeptDiskFloor(ws); b != 15<<30 || from != string(admission.LevelBuiltin) {
 		t.Fatalf("built-in floor %d %q", b, from)
 	}
 	ws.Session.Admission.DiskFloorGiB = 20
-	if b, from := keptDiskFloor(ws); b != 20<<30 || from != string(admission.LevelWorkspace) {
+	if b, from := removalpass.KeptDiskFloor(ws); b != 20<<30 || from != string(admission.LevelWorkspace) {
 		t.Fatalf("workspace floor %d %q", b, from)
 	}
 	writeMachineConfig(t, "[global.admission]\ndisk_floor_gib = 30\n")
-	if b, from := keptDiskFloor(ws); b != 30<<30 || from != string(admission.LevelMachine) {
+	if b, from := removalpass.KeptDiskFloor(ws); b != 30<<30 || from != string(admission.LevelMachine) {
 		t.Fatalf("machine floor %d %q", b, from)
 	}
 	writeMachineConfig(t, "[global.admission]\nenabled = false\ndisk_floor_gib = 30\n")
-	if b, from := keptDiskFloor(ws); b != 30<<30 || from != string(admission.LevelMachine) {
+	if b, from := removalpass.KeptDiskFloor(ws); b != 30<<30 || from != string(admission.LevelMachine) {
 		t.Fatalf("floor with admission off %d %q; want the machine's", b, from)
 	}
 	writeMachineConfig(t, "[global.admission]\nenabled = false\n")
-	if b, from := keptDiskFloor(ws); b != 20<<30 || from != string(admission.LevelWorkspace) {
+	if b, from := removalpass.KeptDiskFloor(ws); b != 20<<30 || from != string(admission.LevelWorkspace) {
 		t.Fatalf("floor with admission off and no machine floor %d %q; want the workspace's", b, from)
 	}
 }
@@ -179,7 +181,7 @@ func TestPass_AMoveUnderTheFloorKeepsWithAdmissionOff(t *testing.T) {
 	path := filepath.Join(f.inst, filepath.FromSlash(rel))
 	writeTestFile(t, path, "benchmark results\n")
 	writeNamingKeep(t, f.inst, rel)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

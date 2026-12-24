@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
 // claimedMake claims root as a make run does and writes what the run's steps
@@ -182,7 +183,7 @@ func TestRegistryUndoRestoresTheBytes(t *testing.T) {
 	body := "# kept by hand\n" + probeEntry("other", "/srv/other")
 	probeRegistry(t, body)
 	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml")
-	cfg, err := loadRegistry()
+	cfg, err := enginebase.LoadRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestRegistryUndoRestoresTheBytes(t *testing.T) {
 func TestRegistryUndoRemovesAFileItCreated(t *testing.T) {
 	probeRegistry(t, "")
 	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml")
-	cfg, err := loadRegistry()
+	cfg, err := enginebase.LoadRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestRegistryUndoTakesOutOnlyItsOwnEntry(t *testing.T) {
 	} {
 		t.Run(c.label, func(t *testing.T) {
 			probeRegistry(t, probeEntry("other", "/srv/other"))
-			cfg, err := loadRegistry()
+			cfg, err := enginebase.LoadRegistry()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +246,7 @@ func TestRegistryUndoTakesOutOnlyItsOwnEntry(t *testing.T) {
 			}
 
 			// Someone else registers a workspace, and may move acme.
-			cfg, err = loadRegistry()
+			cfg, err = enginebase.LoadRegistry()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -256,7 +257,7 @@ func TestRegistryUndoTakesOutOnlyItsOwnEntry(t *testing.T) {
 			if err := rb.registry.undo(); err != nil {
 				t.Fatalf("undo: %v", err)
 			}
-			after, err := loadRegistry()
+			after, err := enginebase.LoadRegistry()
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -36,12 +37,12 @@ func (f *watchDecideFixture) openDocument(t *testing.T) (string, []string, error
 	if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
 		t.Fatal(err)
 	}
-	origLive, origLock, origAttach := stagedInstanceLiveFunc, tryInstanceLockFunc, watchOpenAttachFunc
+	origLive, origLock, origAttach := stagedInstanceLiveFunc, instancelock.TryFunc, watchOpenAttachFunc
 	t.Cleanup(func() {
-		stagedInstanceLiveFunc, tryInstanceLockFunc, watchOpenAttachFunc = origLive, origLock, origAttach
+		stagedInstanceLiveFunc, instancelock.TryFunc, watchOpenAttachFunc = origLive, origLock, origAttach
 	})
 	stagedInstanceLiveFunc = func(_, p string) bool { return p == f.inst }
-	tryInstanceLockFunc = func(string, string) (func(), error) { return func() {}, nil }
+	instancelock.TryFunc = func(string, string) (func(), error) { return func() {}, nil }
 	var attached []string
 	watchOpenAttachFunc = func(_ context.Context, id string) error {
 		attached = append(attached, id)

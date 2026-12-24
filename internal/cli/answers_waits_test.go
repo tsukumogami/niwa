@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
@@ -20,17 +21,17 @@ func waitsTestDoc(session string) string {
 
 func TestWaitsRead(t *testing.T) {
 	f := newAnswerFixture(t, "")
-	g := newAnswerGate(f.home, answerActBudget)
-	if g.waitsConnected(f.root) {
+	g := newAnswerGate(f.home, removalpass.AnswerActBudget)
+	if g.WaitsConnected(f.root) {
 		t.Fatal("a workspace with no waits table reads connected")
 	}
 	cmd := f.script(t, "waits.sh", "cat > .niwa/answers/waits-request\nprintf '%s\\n' '"+waitsTestDoc(answerTestSession)+"'\n")
 	f.writeConfig(t, answersTable("waits", cmd))
-	g = newAnswerGate(f.home, answerActBudget)
-	if !g.waitsConnected(f.root) {
+	g = newAnswerGate(f.home, removalpass.AnswerActBudget)
+	if !g.WaitsConnected(f.root) {
 		t.Fatal("a workspace with a waits table reads unconnected")
 	}
-	a := g.waits(f.waitsMarker())
+	a := g.Waits(f.waitsMarker())
 	if a.Kind != wake.InEffect || a.WaitID != "w-1" || len(a.MetItems()) != 1 {
 		t.Fatalf("answer = %+v", a)
 	}
@@ -55,7 +56,7 @@ func TestWaitsReadFailuresCantTell(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newAnswerFixture(t, "")
 			f.writeConfig(t, answersTable("waits", f.script(t, "waits.sh", c.script)))
-			a := newAnswerGate(f.home, answerActBudget).waits(f.waitsMarker())
+			a := newAnswerGate(f.home, removalpass.AnswerActBudget).Waits(f.waitsMarker())
 			if a.Kind != wake.CantTell || a.Reason == "" {
 				t.Fatalf("answer = %+v, want can't tell with a reason", a)
 			}

@@ -8,13 +8,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -82,28 +84,28 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 // keptUnitsByRule is keptByRule for a caller that words the kept line itself: it
 // prints nothing and returns what kept the instance, the first keeping check
 // first, or nothing when the caller may destroy it.
-func keptUnitsByRule(workspaceRoot string, u rollbackUnit) []keptUnit {
+func keptUnitsByRule(workspaceRoot string, u rollbackUnit) []removalpass.KeptUnit {
 	name := u.name()
 	verdict, unasked := judgeByRule(workspaceRoot, u)
 	if unasked != "" {
-		return []keptUnit{{Name: name, Reason: unasked}}
+		return []removalpass.KeptUnit{{Name: name, Reason: unasked}}
 	}
 	if verdict.Kind == removal.Reap {
 		if _, err := recordLeftoversLetGo(workspaceRoot, u.InstancePath, verdict.LetGo); err != nil {
-			return []keptUnit{{Name: name, Reason: err.Error()}}
+			return []removalpass.KeptUnit{{Name: name, Reason: err.Error()}}
 		}
 		return nil
 	}
-	return keptUnitLines(name, verdict)
+	return removalpass.KeptUnitLines(name, verdict)
 }
 
 // keptWhys is what kept an instance, each reason cleaned as reportKeptUnit
 // prints it, for a caller's own line.
-func keptWhys(kept []keptUnit) string {
+func keptWhys(kept []removalpass.KeptUnit) string {
 	whys := make([]string, len(kept))
 	for i, k := range kept {
 		if k.Reason == "" {
-			whys[i] = keptCheckLine(k.Check)
+			whys[i] = removalpass.KeptCheckLine(k.Check)
 		} else {
 			whys[i] = removal.ScrubEvidence(k.Reason, 400)
 		}
@@ -123,38 +125,9 @@ func recordLeftoversLetGo(workspaceRoot, instancePath string, letGo []release.Le
 	created, _ := removal.InstanceCreated(instancePath)
 	name, err := writeInstanceRemovalRecord(workspaceRoot, instancePath, created, nil, nil, letGo)
 	if err != nil {
-		return "", fmt.Errorf(removalRecordUnwritten+": the removal record of the commits let go couldn't be written: %w", err)
+		return "", fmt.Errorf(removalpass.RemovalRecordUnwritten+": the removal record of the commits let go couldn't be written: %w", err)
 	}
 	return name, nil
-}
-
-// letGoNotIn returns the commits of letGo that listed doesn't hold for the
-// same repository.
-func letGoNotIn(letGo, listed []release.LetGo) []release.LetGo {
-	var out []release.LetGo
-	for _, c := range letGo {
-		if !slices.ContainsFunc(listed, func(l release.LetGo) bool { return l.Repo == c.Repo && l.Commit == c.Commit }) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// A removal record is taken back only while everything it lists is still
-// there. Once a removal step that could have deleted any of it has started, the
-// record stays, whether or not the step succeeded: a record of something still
-// there costs a line in the log, and a missing one hides a loss.
-//
-// A claude rm is such a step for everything a record can list. It deletes the
-// session's job directory, and a worktree Claude Code made for the session,
-// with its log and its branch, and it can fail after it deleted some of that.
-
-// claudeRmNeverRan reports whether err, of removeClaudeSessionFunc, is niwa's
-// own refusal to start claude rm. After any other error it may have run.
-func claudeRmNeverRan(err error) bool {
-	var vet *removal.VetError
-	var refused *claudeRemovalRefusal
-	return errors.As(err, &vet) || errors.As(err, &refused)
 }
 
 // branchesStillThere reports whether every one of released is a branch that is
@@ -198,8 +171,8 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 		return keep("its instance can't be read: " + err.Error())
 	}
 
-	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
-	if removalSettingsInvalid(cfgErr) {
+	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	if removalpass.RemovalSettingsInvalid(reapStderr, cfgErr) {
 		return keep("the workspace's removal settings are invalid")
 	}
 	if cfgErr != nil {
@@ -215,28 +188,28 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	if root, err := passJobsRoot(); err == nil {
 		factsJobsDir = root
 	} else if u.SessionID != "" {
-		return keep(jobsRootReason(err))
+		return keep(removalpass.JobsRootReason(err))
 	}
 	if u.SessionID != "" {
-		jobsDir, jobDir = factsJobsDir, jobDirFor(factsJobsDir, u.SessionID)
+		jobsDir, jobDir = factsJobsDir, removalpass.JobDirFor(factsJobsDir, u.SessionID)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
+	ctx, cancel := context.WithTimeout(context.Background(), removalpass.PassDeadline)
 	defer cancel()
 	// One clock reading for the facts and the rule, as a pass takes one. The
 	// sessions are every dispatch mapping naming the instance, not only the
 	// session the caller holds, so every path finds the same sessions.
 	now := time.Now()
-	sessions, read := unitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now)
+	sessions, read := removalpass.UnitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, os.Stderr)
 	if !read {
 		return keep("its sessions' facts could not be read")
 	}
-	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
-	policy := removalPolicy(cfg, env)
+	policy := removalpass.RemovalPolicy(cfg, env)
 	policy.JobsRoot = jobsDir
 	policy.Now = now
-	policy.Processes = listProcessesFunc(ctx, env)
+	policy.Processes = removalpass.ListProcessesFunc(ctx, env)
 	policy.Processes.Attribute([]string{u.InstancePath}, nil)
 
 	unit := removal.Unit{
@@ -254,7 +227,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	// commits don't keep the instance and a reviewer's commit does. A
 	// review with no record keeps on its clone, the refused and setup-failed
 	// launch rollbacks included.
-	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(workspaceRoot, u.InstancePath)
+	unit.ReviewHeads, unit.ReviewHeadsErr = removalpass.LoadReviewHeads(workspaceRoot, u.InstancePath)
 	return removal.Evaluate(ctx, unit, policy), ""
 }
 
@@ -265,7 +238,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 // waits for a later reap. The warnings pass removal.ScrubEvidence on their
 // way to stderr, as a destroy's do (realDestroyInstance).
 func withdrawKeptReviewTrust(instancePath string) {
-	w := newScrubLineWriter(os.Stderr, 400)
+	w := removalpass.NewScrubLineWriter(os.Stderr, 400)
 	defer w.Flush()
 	workspace.WithdrawClaudeTrust(instancePath,
 		workspace.WithDestroyReporter(workspace.NewWarningReporter(w)))
@@ -309,30 +282,6 @@ func withKeptInstance(err error) error {
 	return keptInstanceError{err}
 }
 
-// loadReviewHeads reads the review-head record of the instance at
-// instancePath from niwa's host store, bound to the creation time its state
-// records, for the removal rule's Unit. An instance that isn't a review
-// instance has none. A review instance whose record, or creation time,
-// can't be read gets the reason back, which keeps it.
-func loadReviewHeads(workspaceRoot, instancePath string) ([]removal.ReviewHead, string) {
-	if !workspace.IsReviewInstance(instancePath) {
-		return nil, ""
-	}
-	created, err := removal.InstanceCreated(instancePath)
-	if err != nil {
-		return nil, reviewhead.ErrUnreadable.Error() + ": the instance's creation time can't be read: " + err.Error()
-	}
-	heads, err := reviewhead.Load(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created)
-	if err != nil {
-		return nil, err.Error()
-	}
-	out := make([]removal.ReviewHead, 0, len(heads))
-	for _, h := range heads {
-		out = append(out, removal.ReviewHead{Repo: h.Repo, Commit: h.Commit})
-	}
-	return out, ""
-}
-
 // recordReviewHeadFunc is the seam over recordReviewHead, so a test can make
 // the write fail.
 var recordReviewHeadFunc = recordReviewHead
@@ -348,7 +297,7 @@ func recordReviewHead(workspaceRoot, instancePath, sha string) error {
 		return fmt.Errorf("recording the PR head for the removal rule: the instance's creation time can't be read: %w", err)
 	}
 	h := reviewhead.Head{Repo: watch.DefaultCloneRelDir, Commit: sha}
-	if err := reviewhead.Add(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created, h); err != nil {
+	if err := reviewhead.Add(enginebase.HomeDir(), workspaceRoot, filepath.Base(instancePath), created, h); err != nil {
 		return fmt.Errorf("recording the PR head for the removal rule: %w", err)
 	}
 	return nil

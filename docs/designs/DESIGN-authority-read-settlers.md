@@ -519,7 +519,7 @@ config don't change.
   `Level` order R1 already defines (`autonomous` < `supervised` <
   `strict`), the same comparison dispatch's ceilings use. `fromLevel`, the
   declarations seam and their order don't change.
-- **`internal/cli/authority_check.go`.** This layer resolves every point
+- **`internal/authcheck`.** This layer resolves every point
   and passes the answers into the constructors, at each of the call sites
   that build a non-bound document today; `internal/authority` stays free
   of config and file reads. On `not-dispatched` with points
@@ -531,7 +531,7 @@ config don't change.
   reads the one mapping keyed by `ParentSessionID`, keeping its name only
   when `origin` is `dispatch`, its `dispatch_id` equals the record's
   `ParentDispatchID`, and the name passes `niwa list`'s shape check
-  (`dispatchSessionNameRe`); any failure there drops the name and keeps
+  (`authcheck.SessionNameRe`); any failure there drops the name and keeps
   the id, never failing the lookup. In
   every state it sets `session` from `--session` and the name of the
   instance it resolved (the base name of the instance path, as `parent`
@@ -632,7 +632,7 @@ for the instance-record narrowing, and that an answer asked without
 
 Deliverables:
 - `internal/authority/check.go`, `internal/authority/decide.go`
-- `internal/cli/authority_check.go`
+- `internal/authcheck/`
 - tests beside each
 
 ### Phase 2: the delivery facts in `parent` (niwa)
@@ -645,7 +645,7 @@ and the bound path, not the non-bound constructors, so it can land
 before or after Phase 1.
 
 Deliverables:
-- `internal/authority/check.go`, `internal/cli/authority_check.go`
+- `internal/authority/check.go`, `internal/authcheck/`
 - tests beside each
 
 ### Guide entries land with their code

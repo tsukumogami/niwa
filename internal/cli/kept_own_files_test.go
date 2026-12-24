@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -99,7 +100,7 @@ func TestKeepRecord_NamingOwnFilesKeepsTheUnit(t *testing.T) {
 			if st, err := workspace.LoadState(f.inst); err != nil || st.EffectiveLifecycle() != u.lifecycle {
 				t.Errorf("the marker reads %q %v, want %s as before", st.EffectiveLifecycle(), err, u.lifecycle)
 			}
-			if dirs, _ := filepath.Glob(filepath.Join(workspaceKeptSet(f.root, nil, "test").Dir, "test-ws-pass", "*")); len(dirs) != 0 {
+			if dirs, _ := filepath.Glob(filepath.Join(removalpass.WorkspaceKeptSet(f.root, nil, "test").Dir, "test-ws-pass", "*")); len(dirs) != 0 {
 				t.Errorf("the kept set holds %q", dirs)
 			}
 
@@ -195,7 +196,7 @@ func TestKeepRecord_AMoveKilledPartWayIsFinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := workspaceKeptSet(f.root, nil, "test").Move(context.Background(), removal.KeptMove{
+	entry, err := removalpass.WorkspaceKeptSet(f.root, nil, "test").Move(context.Background(), removal.KeptMove{
 		Base: removal.Base{Instance: f.inst}, Instance: filepath.Base(f.inst), Created: created,
 		Files: files, Now: time.Now().Add(-time.Hour), Window: 24 * time.Hour})
 	if err != nil {

@@ -5,8 +5,11 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -36,7 +39,7 @@ func observerStopFacts(home string, transcripts *transcriptMemory) func(observe.
 // runs under now where that isn't the one m names.
 func observerView(m observe.Marker) workerView {
 	v := workerView{Root: m.WorkspaceRoot, SessionID: m.SessionID, InstancePath: m.Instance}
-	if id := resumedRunningID(m.SessionID, m.Instance, m.WorkspaceRoot); id != m.SessionID {
+	if id := removalpass.ResumedRunningID(m.SessionID, m.Instance, m.WorkspaceRoot); id != m.SessionID {
 		v.RunningID = id
 	}
 	return v
@@ -110,7 +113,7 @@ func (first firstNote) settle(v workerView, now time.Time) observe.NoteFact {
 // and one can't be ruled out: the transcript can't be read or doesn't reach
 // back to since, or holds a line that could be one with no time before it.
 func ranSince(v workerView, since time.Time) (ran, known bool) {
-	res, err := v.transcripts.scan(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
+	res, err := v.transcripts.scan(sessionlist.TranscriptPath(enginebase.HomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if err != nil {
 		return false, false
 	}
@@ -136,7 +139,7 @@ func ranSince(v workerView, since time.Time) (ran, known bool) {
 // observerOver is whether m's unit is marked over, by the removal pass's own
 // read of the mark in the form that changes nothing on disk.
 func observerOver(m observe.Marker, now time.Time) observe.OverFact {
-	st := removal.PeekMark(removal.NewLedgerStore(userHomeDir(), m.WorkspaceRoot), m.Instance, now)
+	st := removal.PeekMark(removal.NewLedgerStore(enginebase.HomeDir(), m.WorkspaceRoot), m.Instance, now)
 	switch {
 	case st.Unreadable:
 		return observe.OverUnreadable

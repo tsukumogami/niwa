@@ -24,11 +24,8 @@ var teardownMessageSources = []string{
 	"destroy_preflight.go",
 	"destroy_refusal.go",
 	"destroy_session.go",
-	"destroy_worktrees.go",
 	"pass_act.go",
 	"pass_marked.go",
-	"pass_over.go",
-	"pass_trim.go",
 	"pass_unit.go",
 	"reap.go",
 	"reap_worktrees.go",
@@ -44,6 +41,22 @@ var teardownMessageSources = []string{
 	"retire.go",
 	"stop.go",
 	"../removal/claude.go",
+	"../removalpass/cleanup.go",
+	"../removalpass/destroy.go",
+	"../removalpass/destroy_preflight.go",
+	"../removalpass/destroy_session.go",
+	"../removalpass/destroy_worktrees.go",
+	"../removalpass/pass.go",
+	"../removalpass/pass_act.go",
+	"../removalpass/pass_jobdirs.go",
+	"../removalpass/pass_marked.go",
+	"../removalpass/pass_over.go",
+	"../removalpass/pass_trim.go",
+	"../removalpass/pass_unit.go",
+	"../removalpass/reap.go",
+	"../removalpass/resumed_session.go",
+	"../removalpass/verdict_ask.go",
+	"../sessionlist/state.go",
 	"../clidoc/reasons.go",
 }
 
@@ -52,7 +65,7 @@ var teardownMessageSources = []string{
 // machine word written to the removal ledger, which stored ledgers still
 // carry.
 var teardownWordsAllowed = map[string]bool{
-	"claude rm": true, // markStepClaudeRm, the ledger's step word
+	"claude rm": true, // removalpass.MarkStepClaudeRm, the ledger's step word
 }
 
 // No refusal, warning or hint on the teardown paths names a claude command
@@ -93,6 +106,7 @@ var watchDispatchMessageSources = []string{
 	"watch_schedule.go",
 	"watch_scheduled.go",
 	"watch_staged.go",
+	"../removalpass/dispatch.go",
 }
 
 // No refusal, warning or hint niwa watch or niwa dispatch prints names a

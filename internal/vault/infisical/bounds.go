@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -189,12 +190,24 @@ var (
 	warningOut      io.Writer = os.Stderr
 )
 
+// testTimeoutAllowed is set by AllowTestTimeout.
+var testTimeoutAllowed atomic.Bool
+
+// AllowTestTimeout lets NIWA_TEST_VAULT_TIMEOUT shorten the bounds. niwa's
+// main calls it. In a program that uses niwa as a library the variable means
+// nothing, and no warning about it goes to that program's stderr.
+func AllowTestTimeout() { testTimeoutAllowed.Store(true) }
+
 // callBound returns the deadline to apply to a call whose default is
 // def. NIWA_TEST_VAULT_TIMEOUT replaces def only when it parses as a
 // Go duration of at least minTestTimeout and shorter than def, so a
 // stray setting can shorten a bound but never lengthen one. While the
-// override is in effect, one warning goes to stderr per run.
+// override is in effect, one warning goes to stderr per run. Until
+// AllowTestTimeout is called the variable isn't read.
 func callBound(def time.Duration) time.Duration {
+	if !testTimeoutAllowed.Load() {
+		return def
+	}
 	raw := os.Getenv(testTimeoutEnv)
 	if raw == "" {
 		return def

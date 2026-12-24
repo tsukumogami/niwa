@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -19,7 +20,7 @@ func capFor(t *testing.T, root, dir, sessionVar string) *authority.DispatcherCap
 		t.Fatal(err)
 	}
 	all := authority.Authorities()
-	grants := grantResolver{root: root, policy: authority.Policy{BaseCeiling: &all}}
+	grants := authcheck.GrantResolver{Root: root, Policy: authority.Policy{BaseCeiling: &all}}
 	return dispatcherCap(grants, sessionVar, parent, cwdInstance, cwdInInstance)
 }
 
