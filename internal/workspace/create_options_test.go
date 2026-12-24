@@ -149,6 +149,45 @@ func createAfresh(t *testing.T, f *trustFixture, opts CreateOptions) (CreateOutc
 	return f.applier.CreateWith(context.Background(), f.writeConfig(t, trustOn), f.niwaDir, f.workspaceRoot, "posture-ws", opts)
 }
 
+// A create whose folder or link can't be removed names it, and says why it
+// failed. One where both can be removed names neither.
+func TestCreateWith_NamesWhatItLeft(t *testing.T) {
+	for _, left := range []string{"folder", "link", ""} {
+		t.Run("left="+left, func(t *testing.T) {
+			f := newTrustFixture(t)
+			if err := os.RemoveAll(f.instanceRoot); err != nil {
+				t.Fatal(err)
+			}
+			link := HookNiwaLink(f.workspaceRoot, "posture-ws")
+			calls := 0
+			_, err := createAfresh(t, f, CreateOptions{NiwaPath: "/opt/niwa", RemoveOnFailure: true, PendingMarker: func(root string) error {
+				if calls++; calls == 1 {
+					return nil
+				}
+				// The last thing of the create, so the folder and the link are there.
+				closed := map[string]string{"folder": filepath.Join(root, "closed"), "link": filepath.Dir(link)}[left]
+				if closed != "" {
+					if err := errors.Join(os.MkdirAll(filepath.Join(closed, "inside"), 0o700), os.Chmod(closed, 0o500)); err != nil {
+						return err
+					}
+					t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+				}
+				return context.Canceled
+			}})
+			var over *LeftoverError
+			if !errors.Is(err, context.Canceled) || errors.As(err, &over) != (left != "") {
+				t.Fatalf("the create gave %v", err)
+			}
+			if want := map[string]string{"folder": f.instanceRoot, "link": link}[left]; over != nil && (over.What != left || over.Path != want) {
+				t.Errorf("it names the %s %s, want the %s %s", over.What, over.Path, left, want)
+			}
+			if _, err := os.Lstat(f.instanceRoot); os.IsNotExist(err) == (left == "folder") {
+				t.Errorf("looking for the folder gave %v", err)
+			}
+		})
+	}
+}
+
 // With RemoveOnFailure neither a failed state save nor a failed delivery
 // outside the instance leaves a folder, a link or a Claude Code trust entry.
 // Without it a failed delivery leaves the folder, as it always has.

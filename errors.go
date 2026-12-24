@@ -21,7 +21,7 @@ type Error struct {
 	Reason string
 	// Err says what went wrong, with credentials and terminal escapes
 	// removed. It is the context's error when the context ended the call, or
-	// wraps it when there is a folder left to name.
+	// wraps it when there is something left to name.
 	Err error
 }
 
@@ -124,7 +124,7 @@ func (e *explained) Unwrap() error { return e.cause }
 func newError(err error) error {
 	for _, end := range []error{context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, end) {
-			var left *workspace.LeftFolderError
+			var left *workspace.LeftoverError
 			if errors.As(err, &left) {
 				return &Error{Reason: enginebase.Reason(err), Err: &explained{enginebase.Message(err), end}}
 			}

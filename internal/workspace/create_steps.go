@@ -146,21 +146,22 @@ func (f createFolder) keep(err error) error {
 	return &KeptInstanceError{Path: f.path, Err: err}
 }
 
-// LeftFolderError is the failure Err of a create whose folder niwa made and
-// then couldn't remove. It's a type of its own so a caller that shortens the
-// error of a cancelled call still names the folder.
-type LeftFolderError struct {
+// LeftoverError is the failure Err of a create that left something niwa made
+// and then couldn't remove. It's a type of its own so a caller that shortens
+// the error of a cancelled call still names what was left.
+type LeftoverError struct {
+	What   string // "folder" or "link"
 	Path   string
 	Err    error
 	Remove error
 }
 
-func (e *LeftFolderError) Error() string {
-	return fmt.Sprintf("%v; niwa couldn't remove the folder %s it had made: %v", e.Err, e.Path, e.Remove)
+func (e *LeftoverError) Error() string {
+	return fmt.Sprintf("%v; niwa couldn't remove the %s %s it had made: %v", e.Err, e.What, e.Path, e.Remove)
 }
 
 // Unwrap returns both errors.
-func (e *LeftFolderError) Unwrap() []error { return []error{e.Err, e.Remove} }
+func (e *LeftoverError) Unwrap() []error { return []error{e.Err, e.Remove} }
 
 // replaceMarker writes data over the instance marker at path through a rename,
 // as SaveState does, so a kill can't leave half of it. It keeps the file's
@@ -211,7 +212,7 @@ func foundAtCreatePath(path string) error {
 // has failed with err. delivered says that the instance was finished and only
 // a delivery outside it failed: then the Claude Code trust it was given is
 // withdrawn with it. The caller still holds the instance's lock. The returned
-// error is err, or err with the directory niwa couldn't remove.
+// error is err, or err with what niwa couldn't remove.
 func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, delivered bool, err error) error {
 	if errors.Is(err, errSimulatedKill) {
 		return err
@@ -223,10 +224,10 @@ func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, deliver
 		removeErr = os.RemoveAll(instanceRoot)
 	}
 	if removeErr != nil {
-		return &LeftFolderError{Path: instanceRoot, Err: err, Remove: removeErr}
+		return &LeftoverError{What: "folder", Path: instanceRoot, Err: err, Remove: removeErr}
 	}
 	if linkErr := RemoveHookNiwa(workspaceRoot, filepath.Base(instanceRoot)); linkErr != nil {
-		return fmt.Errorf("%w; niwa couldn't remove the link it had made for the instance: %w", err, linkErr)
+		return &LeftoverError{What: "link", Path: HookNiwaLink(workspaceRoot, filepath.Base(instanceRoot)), Err: err, Remove: linkErr}
 	}
 	return err
 }

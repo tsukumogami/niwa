@@ -149,7 +149,8 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // (a *StepError when a child process failed).
 // Every one but failed is given before anything is created, except that a
 // create which refreshed the workspace's configuration can bring a mode the
-// request may not have. A call that fails leaves no instance.
+// request may not have. A call that fails leaves no
+// instance; its message names a folder or a link niwa made and couldn't remove.
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	inst, err := prepareInstance(ctx, opts)
 	if err != nil {
@@ -419,12 +420,12 @@ func (p *prepared) remove(why error) error {
 		defer release()
 		if err = workspace.DestroyInstance(p.root, p.path); err == nil {
 			if err = workspace.RemoveHookNiwa(p.root, p.name); err != nil {
-				return fmt.Errorf("%w; niwa couldn't remove the link it had made for the instance: %v", why, err)
+				return &workspace.LeftoverError{What: "link", Path: workspace.HookNiwaLink(p.root, p.name), Err: why, Remove: err}
 			}
 		}
 	}
 	if err != nil {
-		return &workspace.LeftFolderError{Path: p.path, Err: why, Remove: err}
+		return &workspace.LeftoverError{What: "folder", Path: p.path, Err: why, Remove: err}
 	}
 	return why
 }

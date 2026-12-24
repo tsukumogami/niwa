@@ -219,7 +219,8 @@ word.
 `PrepareInstance` gives every reason but `failed` before it creates anything, with
 one exception: making the instance can refresh the workspace's configuration, and
 when the new one changes the permission mode, a mode reason comes after. Either way
-a call that fails leaves no instance. After a refused or failed registration the
+a call that fails leaves no instance. If niwa can't remove a folder or a link it
+made, the error's message names it. After a refused or failed registration the
 same instance can be registered again, unless the reason is `instance-gone`.
 Registering the same session, instance and holder twice gives the same
 registration.
