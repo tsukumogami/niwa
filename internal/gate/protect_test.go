@@ -14,7 +14,10 @@ import (
 // under one temporary directory.
 func protectFixture(t *testing.T) (PathEnv, string) {
 	t.Helper()
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join(base, "ws")
 	inst := filepath.Join(root, "inst")
 	home := filepath.Join(base, "home")
