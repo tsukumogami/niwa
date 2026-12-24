@@ -852,7 +852,7 @@ func boundRootCallerRoles(grants authcheck.GrantResolver, caller callerSession, 
 		ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
 		InstanceRoot: inst.Instance,
 		Entries:      entries,
-		Reads:        machineRoleReads(),
+		Reads:        authcheck.MachineRoleReads(),
 	}), false
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
@@ -126,7 +127,7 @@ func TestMain(m *testing.M) {
 	// The host's own identity would reach niwa authority check's machine
 	// object, so the suite's host has none; a test about it stubs it
 	// itself (stubMachineIdentity).
-	machineIdentity = func() (string, error) { return "", errors.New("the test suite's host has no machine identity") }
+	authcheck.MachineIdentity = func() (string, error) { return "", errors.New("the test suite's host has no machine identity") }
 	os.Exit(runWithAgentStubs(m))
 }
 

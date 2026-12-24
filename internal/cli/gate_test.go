@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
@@ -478,7 +479,7 @@ func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
 	})
 	t.Run("panic", func(t *testing.T) {
 		prev := gateBindReader
-		gateBindReader = func(*loadedAuthorityPolicy) authority.BindReader { return panickyReader{} }
+		gateBindReader = func(*authcheck.LoadedPolicy) authority.BindReader { return panickyReader{} }
 		t.Cleanup(func() { gateBindReader = prev })
 		r := runGate(t, payload, "hook", "-C", inst)
 		if r.code != 0 {
@@ -667,7 +668,7 @@ func TestGateHookNoBindForUngated(t *testing.T) {
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	var calls atomic.Int32
 	prev := gateBindReader
-	gateBindReader = func(*loadedAuthorityPolicy) authority.BindReader { return emptyCountingReader{calls: &calls} }
+	gateBindReader = func(*authcheck.LoadedPolicy) authority.BindReader { return emptyCountingReader{calls: &calls} }
 	t.Cleanup(func() { gateBindReader = prev })
 	for _, c := range []string{"git status", "ls -la", "echo hi | wc -l", "git log --oneline -3"} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)

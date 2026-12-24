@@ -18,7 +18,7 @@ import (
 // none at all for the cost comparison.
 var renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string) string {
 	inst := authority.Instance{WorkspaceRoot: root, Path: instancePath}
-	return authority.RenderDispatchBlock(dispatchID, inst, permissionMode, newCLIBindReader())
+	return authority.RenderDispatchBlock(dispatchID, inst, permissionMode, authcheck.NewBindReader())
 }
 
 // dispatchAuthorityPrompt is the block as it heads a prompt niwa sends: the

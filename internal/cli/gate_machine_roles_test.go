@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/gate"
@@ -35,9 +36,9 @@ const machineRolesPolicy = "[authority]\nceiling = [\"merge-pr\", \"close-issue\
 // is set.
 func stubMachineIdentity(t *testing.T, id string, err error) {
 	t.Helper()
-	prev := machineIdentity
-	machineIdentity = func() (string, error) { return id, err }
-	t.Cleanup(func() { machineIdentity = prev })
+	prev := authcheck.MachineIdentity
+	authcheck.MachineIdentity = func() (string, error) { return id, err }
+	t.Cleanup(func() { authcheck.MachineIdentity = prev })
 }
 
 // machineEntry is one [[instance_roles]] entry as config.toml holds it.
@@ -205,8 +206,8 @@ func TestGateMachineRolesReadOrder(t *testing.T) {
 			w, inst := boundRootWorkspace(t)
 			tc.setup(t, w, inst)
 			var reads []string
-			prev := machineRoleReads
-			machineRoleReads = func() authority.MachineReads {
+			prev := authcheck.MachineRoleReads
+			authcheck.MachineRoleReads = func() authority.MachineReads {
 				return authority.MachineReads{
 					Binding: func(string) (authority.RootSession, error) {
 						reads = append(reads, "binding")
@@ -222,7 +223,7 @@ func TestGateMachineRolesReadOrder(t *testing.T) {
 					},
 				}
 			}
-			t.Cleanup(func() { machineRoleReads = prev })
+			t.Cleanup(func() { authcheck.MachineRoleReads = prev })
 			explainResults(t, inst, machineTestSession, "claude plugin list")
 			if len(reads) != 0 {
 				t.Errorf("read %v, want none", reads)
