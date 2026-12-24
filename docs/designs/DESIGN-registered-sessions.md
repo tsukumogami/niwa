@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   niwa protects a session another program runs only while a process has it open.
   Once the program closes, a removal pass may delete the session's folder and
@@ -30,7 +30,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
