@@ -40,6 +40,9 @@ var teardownMessageSources = []string{
 	"retask_worktree.go",
 	"retire.go",
 	"stop.go",
+	"../launchplan/env.go",
+	"../launchplan/plugins.go",
+	"../launchplan/settings.go",
 	"../removal/claude.go",
 	"../removalpass/cleanup.go",
 	"../removalpass/destroy.go",
@@ -105,6 +108,11 @@ var watchDispatchMessageSources = []string{
 	"watch_schedule.go",
 	"watch_scheduled.go",
 	"watch_staged.go",
+	"../launchplan/attributes.go",
+	"../launchplan/env.go",
+	"../launchplan/model.go",
+	"../launchplan/plugins.go",
+	"../launchplan/settings.go",
 	"../removalpass/dispatch.go",
 }
 

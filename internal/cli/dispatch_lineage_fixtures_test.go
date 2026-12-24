@@ -168,11 +168,10 @@ func TestLineageFixture_WorkspaceNameOnlyOnDispatchedSessions(t *testing.T) {
 // check a worker's value with it.
 func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	allowed := map[string]bool{
-		"internal/cli/dispatch.go":          true,
-		"internal/cli/dispatch_env.go":      true,
-		"internal/cli/dispatch_launcher.go": true,
-		"internal/cli/dispatch_lineage.go":  true,
-		"internal/cli/dispatch_settings.go": true,
+		"internal/cli/dispatch.go":         true,
+		"internal/cli/dispatch_lineage.go": true,
+		"internal/launchplan/env.go":       true,
+		"internal/launchplan/settings.go":  true,
 		// The config load refuses the name in [session.dispatch_env], so a
 		// declared pass-through can't stand in for lineage.
 		"internal/config/session.go": true,
@@ -182,6 +181,7 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	repo := filepath.Join(packageDir, "..", "..")
 	const precedenceImport = `"github.com/tsukumogami/niwa/internal/otelprecedence"`
 	var found, importers []string
+	names := map[string]bool{}
 	err := filepath.WalkDir(repo, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -202,8 +202,11 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(repo, path)
 		rel = filepath.ToSlash(rel)
-		if bytes.Contains(data, []byte(otelprecedence.Variable)) && !allowed[rel] {
-			found = append(found, rel)
+		if bytes.Contains(data, []byte(otelprecedence.Variable)) {
+			names[rel] = true
+			if !allowed[rel] {
+				found = append(found, rel)
+			}
 		}
 		if bytes.Contains(data, []byte(precedenceImport)) && !strings.HasPrefix(rel, "internal/otelprecedence/") {
 			importers = append(importers, rel)
@@ -219,11 +222,11 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	if len(importers) > 0 {
 		t.Errorf("production files import the test-only internal/otelprecedence: %v", importers)
 	}
-	// The allowlist names files that exist, so a rename can't leave it
-	// vouching for nothing.
+	// The allowlist holds only files that name the variable, so a rename or
+	// a move can't leave it vouching for nothing.
 	for f := range allowed {
-		if _, err := os.Stat(filepath.Join(repo, f)); err != nil {
-			t.Errorf("allowlisted %s: %v", f, err)
+		if !names[f] {
+			t.Errorf("allowlisted %s doesn't name %s", f, otelprecedence.Variable)
 		}
 	}
 }

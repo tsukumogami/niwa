@@ -366,31 +366,19 @@ func TestDispatch_Lineage_DispatchIDReadFailureProvisionsNothing(t *testing.T) {
 // merge into the one object instead; this test is where that gets noticed.
 func TestLaunchSettingsEnvHasOneWriter(t *testing.T) {
 	assign := regexp.MustCompile(`\[\s*"env"\s*\]\s*=[^=]`)
-	files, err := filepath.Glob(filepath.Join(packageDir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine, err := filepath.Glob(filepath.Join(packageDir, "..", "removalpass", "*.go"))
-	if err != nil || len(engine) == 0 {
-		t.Fatalf("removalpass's files are %v: %v", engine, err)
-	}
-	files = append(files, engine...)
 	var writers []string
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	for _, f := range commandSources(t) {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(data), "\n") {
 			if assign.MatchString(line) {
-				writers = append(writers, fmt.Sprintf("%s:%d", filepath.Base(f), i+1))
+				writers = append(writers, fmt.Sprintf("%s:%d", f, i+1))
 			}
 		}
 	}
-	if len(writers) != 1 || !strings.HasPrefix(writers[0], "dispatch_env.go:") {
-		t.Errorf("want one assignment of a settings \"env\" object, in dispatch_env.go; found %v", writers)
+	if len(writers) != 1 || !strings.HasPrefix(writers[0], "../launchplan/env.go:") {
+		t.Errorf("want one assignment of a settings \"env\" object, in launchplan/env.go; found %v", writers)
 	}
 }
