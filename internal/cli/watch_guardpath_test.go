@@ -228,7 +228,7 @@ func TestWatchOpenDocument_RefusalsDecideOrDiscardCantFollow(t *testing.T) {
 		if err == nil || len(attached) != 0 {
 			t.Fatalf("attached %v, err %v; want a refusal", attached, err)
 		}
-		decide := strings.Index(err.Error(), "try niwa watch decide "+decideTestHandle+" accept|discard first")
+		decide := strings.Index(err.Error(), "first try niwa watch decide "+decideTestHandle+" with accept or discard")
 		if decide < 0 || strings.Index(err.Error(), discardDocumentAdvice(f.rec)) < decide {
 			t.Errorf("the refusal doesn't name decide before discard: %v", err)
 		}
