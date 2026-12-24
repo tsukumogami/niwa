@@ -39,7 +39,8 @@ func check(ctx context.Context, sessionID string, found workspace.FoundInstance,
 // for a bound session with a parent, the parent's lineage entry and the one
 // session mapping keyed by the parent session id; for a bound session, the
 // authority policy and the lineage and records its grant is resolved
-// through. It writes nothing. The caller has checked that sessionID is a
+// through. It writes nothing, but for a config dir config.Discover puts back
+// after an interrupted refresh. The caller has checked that sessionID is a
 // session id and that each point is one authority.ValidPoint takes.
 //
 // Between its steps it looks at ctx, and once ctx has ended it returns

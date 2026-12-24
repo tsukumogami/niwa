@@ -12,7 +12,8 @@ import (
 
 // Finder finds the config of the workspace containing dir: config.Discover for
 // a command, which puts back a config dir an interrupted refresh left aside,
-// and config.DiscoverReadOnly for the library, which may change nothing.
+// and config.DiscoverReadOnly for the library, which may change nothing and
+// fails there instead.
 type Finder func(dir string) (configPath, configDir string, err error)
 
 // LoadPolicy finds the workspace containing dir and builds its authority

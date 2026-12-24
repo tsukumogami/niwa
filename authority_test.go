@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -196,36 +195,52 @@ func TestAuthorityRefusals(t *testing.T) {
 	}
 }
 
-// A refresh that moves the configuration aside after the call has found the
-// instance changes nothing a session holds, and the call doesn't put the
-// configuration back. The session mappings move with it, so the lineage entry
-// is what ties the session to its dispatch meanwhile.
+// A refresh of the configuration after the call has found the instance leaves
+// no answer, whether it has moved the directory aside or put a new one in its
+// place, and the call doesn't put the old one back.
 func TestAuthorityDuringARefresh(t *testing.T) {
 	w := inside(t)
 	points := []string{"merge-pr", "close"}
 	config := filepath.Join(w.Root, ".niwa")
-	check, aside := authcheck.Check, false
+	prev := config + ".prev"
+	aside := func() { must(t, os.Rename(config, prev)) }
+	replaced := func() {
+		aside()
+		must(t, os.CopyFS(config, os.DirFS(prev)))
+	}
+	nothing := func() {}
+	check := authcheck.Check
+	before, after := nothing, nothing
 	swap(t, &authcheck.Check, func(ctx context.Context, id string, found workspace.FoundInstance, points []string, find authcheck.Finder) (authority.CheckDoc, error) {
-		if aside {
-			must(t, os.Rename(config, config+".prev"))
-		}
-		return check(ctx, id, found, points, find)
+		before()
+		doc, err := check(ctx, id, found, points, find)
+		after()
+		return doc, err
 	})
 	for _, s := range []fixturews.Session{w.Running, w.Stopped, {Dir: w.Running.Dir, ID: "abcdefab-0000-4000-8000-000000000001"}} {
-		aside = false
+		before, after = nothing, nothing
 		want, err := standing(t.Context(), s, points...)
 		must(t, err)
-		want = strings.Replace(want, `"binding": "mapping"`, `"binding": "lineage"`, 1)
-		aside = true
+		for name, at := range map[string][2]func(){
+			"aside before the check": {aside, nothing}, "aside after it": {nothing, aside},
+			"replaced before the check": {replaced, nothing}, "replaced after it": {nothing, replaced},
+		} {
+			before, after = at[0], at[1]
+			if doc, err := standing(t.Context(), s, points...); doc != "" || reasonOf(err) != "failed" {
+				t.Errorf("%s: got %q and %v, want an error with the reason failed", name, doc, err)
+			}
+			if _, err := os.Lstat(prev); err != nil {
+				t.Fatalf("%s: the call touched the directory the refresh left aside: %v", name, err)
+			}
+			must(t, os.RemoveAll(config))
+			must(t, os.Rename(prev, config))
+		}
+		before, after = nothing, nothing
 		got, err := standing(t.Context(), s, points...)
 		must(t, err)
 		if got != want {
-			t.Errorf("during a refresh the document is\n%s\nand without one\n%s", got, want)
+			t.Errorf("after the refresh the document is\n%s\nand before it\n%s", got, want)
 		}
-		if _, err := os.Lstat(config); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("the call put the configuration back: %v", err)
-		}
-		must(t, os.Rename(config+".prev", config))
 	}
 }
 

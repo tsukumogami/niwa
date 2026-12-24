@@ -241,6 +241,9 @@ and no list.
 Neither this call nor `SessionAuthority` writes anything or sets a time limit.
 End `ctx` to stop either. Where a refresh was cut short and left the workspace's
 configuration aside, a niwa command puts it back; these two leave it where it is.
+`SessionAuthority` gives an error for a workspace in that state, and for one
+whose configuration is refreshed during the call. Ask again once the refresh is
+over, or once a niwa command has put the configuration back.
 
 ## Errors and warnings
 

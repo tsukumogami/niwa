@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
@@ -104,8 +106,10 @@ type PointAnswer struct {
 // The error is an *Error. A path that isn't an instance's root has the reason
 // not-instance-root, and an id that isn't a lowercase UUID session-id-invalid.
 // A point whose name the command refuses, and records the command can't answer
-// from, have the reason failed. A session niwa has no record of is no error:
-// its State is AuthorityNotDispatched.
+// from, have the reason failed; so does a refresh of the workspace's
+// configuration during the call, after which the caller can ask again. A
+// session niwa has no record of is no error: its State is
+// AuthorityNotDispatched.
 //
 // It sets no time limit of its own. Once ctx has ended the call returns ctx's
 // error, though a single read of a file isn't cut short. Several goroutines
@@ -126,9 +130,21 @@ func SessionAuthority(ctx context.Context, instancePath, sessionID string, opts 
 			return nil, newError(fmt.Errorf("invalid point %s; a point name matches %s", strconv.Quote(p), authority.NamePatternText))
 		}
 	}
+	configDir := filepath.Join(found.WorkspaceRoot, config.ConfigDir)
+	before, err := os.Stat(configDir)
+	if err != nil {
+		return nil, newError(err)
+	}
 	doc, err := authcheck.Check(ctx, sessionID, found, slices.Clone(opts.Points), config.DiscoverReadOnly)
 	if err != nil {
 		return nil, newError(err)
+	}
+	// A refresh replaces the directory that holds the configuration, the
+	// overlay's record and the session mappings. Read across one, a file that
+	// is missing for a moment reads as nothing recorded, and an overlay that
+	// narrows the authority would be left out, so there is no answer.
+	if after, err := os.Stat(configDir); err != nil || !os.SameFile(before, after) {
+		return nil, newError(fmt.Errorf("the configuration of the workspace %s was refreshed during the call", found.WorkspaceRoot))
 	}
 	return projectAuthority(doc), nil
 }

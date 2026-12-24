@@ -644,7 +644,8 @@ two-second limit on the authority check, the watchdog it runs under, and
 passes a context that never ends, since a deadline there could change which
 error it prints. It also passes the lookup that puts back a configuration an
 interrupted refresh left aside; the library passes one that only looks, since
-its reads write nothing. Warnings the command prints to
+its reads write nothing, and gives an error when a refresh has moved or replaced
+the configuration during the call. Warnings the command prints to
 standard error are returned as a `Warnings` field of the result. A source
 test holds that the exported package and the engines reference no
 `os.Stdout`, `os.Stderr` or `os.Exit`.

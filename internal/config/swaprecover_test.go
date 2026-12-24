@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,8 +61,8 @@ func TestDiscover_RestoresConfigDirLeftAsPrev(t *testing.T) {
 }
 
 // TestDiscoverReadOnly_LeavesPrevInPlace: where a refresh left the config
-// aside, the read-only walk names it there, puts nothing back, makes no lock
-// file and prints nothing. With the config in place it finds what Discover does.
+// aside, the read-only walk fails, puts nothing back, makes no lock file and
+// prints nothing. With the config in place it finds what Discover does.
 func TestDiscoverReadOnly_LeavesPrevInPlace(t *testing.T) {
 	buf := captureRestoreNotice(t)
 	root := t.TempDir()
@@ -74,8 +75,8 @@ func TestDiscoverReadOnly_LeavesPrevInPlace(t *testing.T) {
 	}
 
 	path, dir, err := DiscoverReadOnly(sub)
-	if err != nil || path != filepath.Join(prev, ConfigFile) || dir != configDir {
-		t.Errorf("DiscoverReadOnly = %s, %s, %v", path, dir, err)
+	if !errors.Is(err, ErrConfigAside) || path != "" || dir != "" {
+		t.Errorf("DiscoverReadOnly = %q, %q, %v", path, dir, err)
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -93,7 +94,7 @@ func TestDiscoverReadOnly_LeavesPrevInPlace(t *testing.T) {
 	}
 	path, dir, err = DiscoverReadOnly(sub)
 	if err != nil || path != filepath.Join(configDir, ConfigFile) || dir != configDir {
-		t.Errorf("with the config in place, DiscoverReadOnly = %s, %s, %v", path, dir, err)
+		t.Errorf("with the config in place, DiscoverReadOnly = %q, %q, %v", path, dir, err)
 	}
 }
 
