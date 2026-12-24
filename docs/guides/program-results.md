@@ -2340,7 +2340,7 @@ it can't record is never sent. Readers take no lock. A file niwa can't read
 (wrong owner or mode, not a regular file, bad JSON, an unknown schema or
 `kind`) is set aside as `<session id>.json.unreadable` by the next niwa write,
 except a file of a newer schema, which the write refuses and leaves alone.
-The wake pass writes to neither: it
+The wake pass checks the file first, and when it is either of these
 [refuses the wake](session-watcher.md#unusable-state-file) before it stops or
 sends anything. The resumed-turn hook sets nothing aside: it leaves a file it
 can't read as it is and records nothing.

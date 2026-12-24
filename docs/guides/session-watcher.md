@@ -2135,8 +2135,9 @@ niwa can't tell which of the two turns was its own
 sessions` reads the activity `ambiguous-claim`. The wake then takes the later of
 those turns as the person's: it is held `quiet-period` until 15 minutes after
 that turn, and then goes on. The session's wake count isn't started again, since
-the turn may be niwa's. The removal keep and the session watcher don't use this
-rule.
+the turn may be niwa's. So such a turn doesn't release `wake-limit` either: a
+person who answers within two minutes of the tenth wake has to type once more.
+The removal keep and the session watcher don't use this rule.
 
 <a id="uncountable-entries"></a>
 **An entry niwa can't count.** The transcript can hold an entry that may be a
@@ -2237,10 +2238,11 @@ once more.
 **A state file the wake can't use.** After the limits and the switch, and before
 it stops or sends anything, the wake reads the session's
 [state file](program-results.md#the-session-state-file). When the file is
-damaged or was written by a newer niwa, the wake is refused `state-unknown`,
-whatever niwa read of the person's activity, and the file is left as it was. The
-line `niwa wake run` prints for the session names the file and says which of the
-two it is. A session with no state file is woken as usual.
+damaged or was written by a newer niwa, the wake is refused `state-unknown`, and
+the file is left as it was. That holds for every wake the limits let through,
+whether or not a person ever typed in the session. The line `niwa wake run`
+prints for the session names the file, says which of the two it is and ends with
+what the read found wrong. A session with no state file is woken as usual.
 
 The wake has to write to that file. A write to a damaged file sets it aside and
 starts an empty one, which loses the mode a person set and niwa's record of the
@@ -2251,12 +2253,14 @@ stopped.
 The session isn't woken until the file is put right:
 
 - **Newer:** upgrade niwa.
-- **Damaged:** correct the file, which must be a regular file that belongs to
-  you, with mode 0600. If its contents can't be saved, a person can run
-  `niwa mode set <mode> --session <target>`. That sets the file aside as
-  `<session id>.json.unreadable` and starts a new one holding the mode you name.
-  The mode somebody set before and niwa's record of its prompts aren't carried
-  over, so look up the old mode in the damaged file first if you can.
+- **Damaged:** correct the file the line names. It must be a regular file that
+  belongs to you, with mode 0600, and the directories it sits in must be yours
+  too. If its contents can't be saved, move the file out of its directory by
+  hand, and the session is woken as one with no state file. That loses the mode
+  somebody set, so the session is back in the mode it was launched in, and
+  niwa's record of its prompts, so the older ones read as a person's typing.
+  Look for the old mode in the damaged file first, and set it again with
+  `niwa mode set` (which a `niwa watch` review doesn't take).
 
 No alert is sent for this refusal
 ([#1821](https://github.com/tsukumogami/niwa/issues/1821)). `niwa wake log` and

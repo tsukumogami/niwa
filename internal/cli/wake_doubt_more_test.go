@@ -44,6 +44,25 @@ func TestDoubtfulTurnLeavesTheWakeCount(t *testing.T) {
 	}
 }
 
+// A doubtful turn that arrives between PreStop and PreDeliver holds the wake
+// at the second read of the limits.
+func TestDoubtfulTurnHoldsAtPreDeliver(t *testing.T) {
+	s, later := doubtfulSession(t)
+	w, home := wakeTestRun(t)
+	w.now = func() time.Time { return later.Add(time.Minute) }
+	if err := w.preStop(t.Context(), s.snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	w.person = wakePersonTurnOf
+	if got := hookReason(t, w.preDeliver(t.Context(), s.snapshot())); got != wakeReasonQuietPeriod {
+		t.Fatalf("reason = %q, want quiet-period", got)
+	}
+	end := later.Add(wakeQuietPeriod)
+	if rec := readTestRecord(t, home); w.claimed || rec.State != wake.StateHeld || rec.QuietUntil == nil || !rec.QuietUntil.Equal(end) {
+		t.Errorf("claimed %v, record %+v; want held until %v", w.claimed, rec, end)
+	}
+}
+
 // An entry niwa can't count that may be newer than the doubtful turn still
 // holds from its own time.
 func TestDoubtfulTurnAndANewerUncountedEntry(t *testing.T) {

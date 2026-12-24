@@ -55,8 +55,8 @@ func assertStateFile(t *testing.T, path, data string) {
 }
 
 // The wake runs through retask's own core with its real hooks, for a stopped
-// session and for a live idle one it would stop. The good file is the same
-// session woken, so each refusal is the file's doing.
+// session and for a live idle one it would stop. With no file the same session
+// is woken, so each state-unknown refusal is the file's doing.
 func TestWakeLeavesAnUnusableStateFileAlone(t *testing.T) {
 	turnAt := wakeTestNow.Add(-5 * time.Minute)
 	opening := transcriptTurn(turnAt.Add(-time.Hour).Format(time.RFC3339Nano), "human", "first task")
@@ -73,6 +73,8 @@ func TestWakeLeavesAnUnusableStateFileAlone(t *testing.T) {
 		"damaged with a doubtful turn, in the quiet period": {damagedState, doubtful, afterQuiet.Add(-time.Second), wakeReasonQuietPeriod, "15 minutes"},
 		"damaged with a doubtful turn, after it":            {damagedState, doubtful, afterQuiet, retaskStateUnknown, "is damaged"},
 		"damaged with no typed turn":                        {damagedState, opening, wakeTestNow, retaskStateUnknown, "is damaged"},
+		"newer with a doubtful turn, in the quiet period":   {newerState, doubtful, afterQuiet.Add(-time.Second), wakeReasonQuietPeriod, "15 minutes"},
+		"newer with a doubtful turn, after it":              {newerState, doubtful, afterQuiet, retaskStateUnknown, "is from a newer niwa"},
 		"newer with no typed turn":                          {newerState, opening, wakeTestNow, retaskStateUnknown, "is from a newer niwa"},
 		"no file":                                           {nil, opening, wakeTestNow, "", ""},
 	} {

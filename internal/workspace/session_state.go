@@ -394,9 +394,10 @@ func ReadSessionState(root, sessionID string) (SessionState, error) {
 // would build on what its file holds. It returns nil when the file passes its
 // strict read, and when there is none. A file of a schema newer than any this
 // niwa writes gets the error a write would, wrapping ErrSessionStateNewer; any
-// other error means the file is damaged, and a write would set it aside and
-// start from an empty state (UpdateSessionState). It takes no lock and changes
-// nothing.
+// other error counts as a damaged file, and says what is wrong: most often its
+// contents, owner or mode, where a write would set it aside and start from an
+// empty state (UpdateSessionState), but also a directory it sits in, where the
+// write would fail. It takes no lock and changes nothing.
 func CheckSessionStateFile(root, sessionID string) error {
 	_, schema, err := readSessionStateFile(root, sessionID)
 	switch {
