@@ -2090,11 +2090,15 @@ For a session standing on a dialog the watcher doesn't use this rule, in the
 pass or in its check right before an act: when it can't tell when a person last
 typed, it leaves the session alone.
 
-For a stopped or stalled session the watcher reads the transcript once and
-keeps the times it found, none of the text, in memory until the file changes
-or the session leaves the listing. A read that fails isn't kept. The watcher
-only records its decision about such a session. What it decides about a
-dialog, and everything niwa acts on, reads the transcript afresh.
+For a stopped or stalled session the watcher keeps in memory when somebody
+was last active, as times and none of the text, and doesn't read that again
+while the transcript is unchanged. What it kept goes once a pass doesn't need
+it, because the session works again or has left the listing, for example. A
+read that fails isn't kept. The watcher only records its decision about such a
+session. For a dialog, when a person was last active and whether a `niwa stop`
+stands are read afresh each time the watcher decides. The calls still waiting
+for an answer are read again only when the transcript has changed. Right
+before niwa acts it reads all of these again.
 
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.

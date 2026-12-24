@@ -484,8 +484,8 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Facts:       observerFacts,
 		// The same facts for a stopped or stalled session, where a long
 		// transcript can be settled as quiet. They and StopFacts share one
-		// memory of the transcripts they read; Facts and StopStanding, which
-		// a dialog is acted on, read afresh.
+		// memory of the transcripts they read; Facts and StopStanding, asked
+		// about a dialog, scan the transcript each time.
 		BringBackFacts: observerBringBackFacts(transcripts),
 		// Whether a PermissionRequest hook among the session's recorded
 		// plugin directories owns its dialogs (observe_prompt_owner.go).

@@ -217,10 +217,55 @@ func (f *memoryFixture) expectKept(t *testing.T, want int) {
 	}
 }
 
+// An unchanged transcript that every pass asks for is read once, however many
+// passes there are: serving a kept result counts as asking for it.
+func TestTranscriptMemoryKeepsWhatEveryPassAsksFor(t *testing.T) {
+	at := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	f := newMemoryFixture(t, at)
+	f.expect(t, at, true)
+	for pass := 2; pass <= 4; pass++ {
+		f.m.endPass()
+		f.expect(t, at, false)
+	}
+}
+
+// A kept result is judged at the pass's own time. The first dated line of the
+// part read is 10 minutes old at first, so a person's turn before it could
+// still count; 40 minutes later none can, though the file wasn't read again.
+// It was rewritten unseen with newer lines, which a fresh read would show.
+func TestObserverJudgesAKeptReadAtThePassTime(t *testing.T) {
+	f := newModeFixture(t, "auto")
+	setConfigDir(t, false)
+	now := time.Now().UTC().Truncate(time.Second)
+	later := now.Add(40 * time.Minute)
+	long := func(at time.Time) string { return fillerAt(int(activity.MaxRead)+1000, at) }
+	path := f.writeTranscript(t, long(now.Add(-10*time.Minute)))
+	m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}
+	cfg := observerConfig(userHomeDir(), "", io.Discard)
+
+	if got := cfg.BringBackFacts(m, now).LastPersonActivity; got.OK {
+		t.Fatalf("activity at first = %+v, want it unreadable", got)
+	}
+
+	was, body := modTime(t, path), long(later.Add(-10*time.Minute))
+	if len(body) != len(long(now.Add(-10*time.Minute))) {
+		t.Fatal("the rewritten transcript has another size")
+	}
+	f.writeTranscript(t, body)
+	setModTime(t, path, was)
+	cfg.PassEnd()
+	if got := cfg.BringBackFacts(m, later).LastPersonActivity; !got.OK || !got.Value.IsZero() {
+		t.Errorf("activity 40 minutes later = %+v, want none", got)
+	}
+	if got := observerBringBackFacts(nil)(m, later).LastPersonActivity; got.OK {
+		t.Errorf("activity read afresh = %+v, want it unreadable", got)
+	}
+}
+
 // Only what the observer records about a stopped session reads through the
 // memory. The transcript here is rewritten in place at its old size and time,
 // which a kept read can't see and a fresh one does, so each fact shows which
-// of the two it rests on. What a dialog is decided and acted on is always
+// of the two it rests on. A dialog's activity and its standing stop are always
 // fresh, and a kept result goes once a whole pass didn't ask for it.
 func TestObserverKeepsTranscriptReadsForStoppedSessionsOnly(t *testing.T) {
 	f := newModeFixture(t, "auto")

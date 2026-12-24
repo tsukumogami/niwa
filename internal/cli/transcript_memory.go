@@ -9,8 +9,10 @@ import (
 // transcriptMemory keeps what the observer read from each stopped or stalled
 // session's transcript, so a pass doesn't read up to activity.MaxRead of a
 // file again that hasn't changed since the last one. Only the decisions the
-// observer records about such a session read through it: a dialog's decision,
-// and everything niwa acts on, scan the file each time.
+// observer records about such a session read through it. For a dialog, who was
+// active and whether a niwa stop stands are scanned each time; its pending
+// calls come from a memory of their own while the file is unchanged
+// (sources.PendingReader). Right before an act all of these are read again.
 //
 // It holds the scan's result, which is times and flags and none of the
 // transcript's text, and nothing outlives the process. What a time means now
