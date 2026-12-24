@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A program that runs Claude Code sessions itself can put one in a niwa folder,
   but niwa takes the session for finished as soon as the program closes. A
@@ -19,7 +19,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-registered-sessions](docs/briefs/BRIEF-registered-sessions.md); carried in Absorbed Brief.
 
