@@ -432,7 +432,9 @@ func retryEntries(configPath string, cfg *config.WorkspaceConfig) []retryEntry {
 // RetryRepo reports every step to sink. A signal that comes before RetryRepo
 // starts to save the clone fails the retry, which leaves the repository
 // recorded as not cloned; one that comes later is too late to stop anything,
-// and the retry reports its result. Once this function returns, a signal ends
+// and the retry reports its result. When that save itself fails after such a
+// signal, the error is the signal's, with the save's in it, and the clone
+// stays on disk, as RetryRepo says. Once this function returns, a signal ends
 // niwa at once: one that falls between here and the result leaves a finished
 // retry whose result wasn't printed.
 func runRetryClone(cmd *cobra.Command, sink progressSink, gh *github.APIClient, loaded *config.ParseResult, niwaDir, instancePath, repo string) ([]workspace.RepoFailure, error) {

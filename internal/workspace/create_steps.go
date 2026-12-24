@@ -36,8 +36,9 @@ type createFolder struct {
 	hadStateDir bool
 }
 
-// KeptInstanceError is a create's failure in a folder that was there before
-// the create: the folder was kept. It wraps the failure itself.
+// KeptInstanceError is a failure in a folder that was there before the create:
+// the folder was kept. The failure is the create's, or one its caller had after
+// the create (CreateOutcome.KeepFound). It wraps the failure itself.
 type KeptInstanceError struct {
 	Path string
 	Err  error

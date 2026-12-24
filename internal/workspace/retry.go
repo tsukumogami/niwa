@@ -44,12 +44,12 @@ import (
 // just before the write, but only while it is still what niwa left. A path
 // something else added, changed or deleted during the run stays as it is, one
 // niwa wrote first included, and so does a file a setup script wrote there,
-// which niwa can't tell from anyone else's. The returned error is the pipeline's own followed by the
-// names of the paths kept that way, the first keptPathsNamed of them and a
-// count of the rest. The retried repository's directory goes
-// only when the run made it, a group directory the run made goes once it is
-// empty, and the state file is left as it was, so it still records the
-// repository not cloned.
+// which niwa can't tell from anyone else's. The returned error is the
+// pipeline's own followed by the names of the paths kept that way, the first
+// keptPathsNamed of them and a count of the rest. The retried repository's
+// directory goes only when the run made it, a group directory the run made goes
+// once it is empty, and the state file is left as it was, so it still records
+// the repository not cloned.
 //
 // Two failures take nothing back when no other step fails. When niwa's own
 // plugin or the launch plugin list can't be delivered, the state is saved with

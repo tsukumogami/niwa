@@ -248,12 +248,19 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		releaseInterrupt()
 	}
 	if dispatchInterrupted(ctx) {
+		made, notice := "what it made", ""
 		var kept *workspace.KeptInstanceError
 		if errors.As(err, &kept) {
-			err = fmt.Errorf("niwa: error: %s %w; what it made outside the instance folder is taken back\n%s", verbWorkspaceMake, context.Cause(ctx), kept.Notice())
-		} else {
-			err = fmt.Errorf("niwa: error: %s %w; what it made is taken back", verbWorkspaceMake, context.Cause(ctx))
+			made, notice = "what it made outside the instance folder", "\n"+kept.Notice()
+			err = kept.Err
 		}
+		// The run's own error is shown too: it can be a failure that the
+		// signal didn't cause.
+		own := ""
+		if err != nil {
+			own = fmt.Sprintf(" (%v)", err)
+		}
+		err = fmt.Errorf("niwa: error: %s %w; %s is taken back%s%s", verbWorkspaceMake, context.Cause(ctx), made, own, notice)
 	}
 	if err != nil {
 		rb.run(cmd.ErrOrStderr())

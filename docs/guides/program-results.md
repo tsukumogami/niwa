@@ -88,20 +88,24 @@ A SIGINT or SIGTERM stops `niwa workspace make` and `niwa workspace retry`
 with the git commands they run, and niwa then ends by that signal, which a
 shell reads as 130 or 143. Before that it cleans up as for any other failure: a
 make takes back what it made, and a retry leaves the repository recorded not
-cloned, so the same command can run again. A make leaves an instance folder that
-something else was already using, and anything else it finds in the workspace
-folder that isn't its own, as [`niwa.refusal/v1`](#niwarefusalv1) describes. The
-same make is then refused until that is gone. Under `--json` the last line is
-then the `failed` refusal, and a repository whose clone was cut short has a
-`repo-started` line and no `repo-finished`. A signal that comes once a retry has
-started to record its clone changes nothing: the retry prints its result. In the
-moment between the end of the work and the result, a signal ends niwa at once: the
-workspace or the clone is complete and stays, and no result is printed. One that
-comes while a run is cleaning up after another failure lets it finish, and niwa
-then ends by the signal or exits 1. niwa ends at once, with nothing more cleaned
-up or printed, on a second signal, on a SIGKILL, or when the run hasn't stopped
-and cleaned up 10 seconds after the first signal, as when a retry is in a
-repository's setup script.
+cloned, so the same command can run again. Under `--json` the last line is the
+`failed` refusal, and a repository whose clone was cut short has a
+`repo-started` line and no `repo-finished`.
+
+A make leaves an instance folder that something else was already using, and
+anything else it finds in the workspace folder that isn't its own, as
+[`niwa.refusal/v1`](#niwarefusalv1) describes. The same make is then refused
+until that is gone.
+
+A signal that comes once a retry has started to record its clone changes
+nothing: the retry prints its result. In the moment between the end of the work
+and the result, a signal ends niwa at once: the workspace or the clone is
+complete and stays, and no result is printed. One that comes while a run is
+cleaning up after another failure lets it finish, and niwa then ends by the
+signal or exits 1. niwa ends at once, with nothing more cleaned up or printed,
+on a second signal, on a SIGKILL, or when the run hasn't stopped and cleaned up
+10 seconds after the first signal, as when a retry is in a repository's setup
+script.
 
 A program that starts `niwa workspace make` or `niwa workspace retry` and stops
 it with SIGTERM should wait more than 10 seconds before it sends SIGKILL, because
