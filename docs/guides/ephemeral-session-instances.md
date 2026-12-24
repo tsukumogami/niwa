@@ -1067,6 +1067,31 @@ can't be copied (over the size cap, or an alternate that can't be resolved)
 is a could-not-check item, never a removable instance. See
 `program-results.md` for the document.
 
+One `niwa reap --verdict-only` run asks GitHub about a branch once, however
+many instances hold it, and sends at most 300 requests. It stops asking at that
+limit, and at the first answer that is a rate limit or refuses the login. The
+output then ends with why the run stopped and the names of the instances with a
+branch it didn't look up. Such an instance is normally kept, with a `forge`
+check saying its pull request wasn't checked. Some rare cases look different,
+and in none of them does the missing lookup let an instance go:
+
+- The missing lookup wasn't needed. A recorded release covers the branch, or
+  another branch on the remote holds its commits and GitHub had already
+  answered for that one. The instance has no `forge` check for the branch, and
+  prints as `reap` when nothing else keeps it, though it's named at the end.
+- The instance's own 30 seconds ran out. It prints as `not reached:` with what
+  ran out of time, and without its checks. It counts as kept.
+- Another check reports the commits. A commit checked out without a branch (a
+  detached HEAD) is kept by a `scan` check answered `held`, whose text says the
+  pull request wasn't checked. When git refuses to count a branch's commits, a
+  `scan` check says that instead. The instance is kept.
+
+The pass takes instances in random order, so the next run leaves out different
+ones; `niwa reap --verdict-only <instance>` checks one of them. A 404, or a
+refusal that is about one repository, stops nothing else: only that
+repository's branches go unchecked. The answers last for the run only.
+`niwa destroy`, `niwa cleanup` and `niwa reset` ask GitHub again.
+
 `niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
 a person's direct request, and removes or resets the instance whatever these
 facts say; a running session still keeps it from an unforced destroy or
@@ -1768,7 +1793,9 @@ cleanup clears.
 **The worktrees inside the instance.** Before the flip, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's
 configuration is read again, its HEAD and refs must match what the re-read
-saw, and its `git status` must report nothing. After the flip it reads each
+saw, and its `git status` must report nothing but untracked files the keep
+record names and files `niwa discard` released, which the kept-set move takes
+before the worktree goes. After the flip it reads each
 one again, and any difference keeps the unit. The removal comes after every
 check, in place. It opens one directory at a
 time relative to the one before it, never follows a link and runs no git, so

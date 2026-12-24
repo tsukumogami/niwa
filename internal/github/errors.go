@@ -13,6 +13,9 @@ type StatusError struct {
 	StatusCode int
 	Message    string
 	URL        string
+	// Refusal is what the answer refused. Only the pull request and
+	// repository reads in pulls.go set it.
+	Refusal Refusal
 }
 
 // Error returns the precomputed Message verbatim. Construction sites

@@ -89,6 +89,13 @@ type Forge interface {
 	HeadPR(ctx context.Context, owner, repo, branch string) (HeadPR, error)
 }
 
+// ErrForgeStopped is what a Forge returns for a question it didn't send, or
+// whose answer was the one that made it stop: a refusal that covers every
+// question, or a limit of the caller's. It is no answer about the branch, so
+// the branch is unverified. The note doesn't repeat why, since the caller
+// that stopped says it once for everything it covers.
+var ErrForgeStopped = errors.New("niwa had stopped asking GitHub")
+
 // ScanOption configures ScanInstance and ScanInstancesParallel.
 type ScanOption func(*scanConfig)
 
@@ -704,6 +711,9 @@ func vouch(ctx context.Context, h liveHome, dir, tip string, cfg scanConfig) vou
 	lctx, cancel := context.WithTimeout(ctx, cfg.networkTimeout)
 	defer cancel()
 	pr, err := cfg.forge.HeadPR(lctx, owner, repo, h.branch)
+	if errors.Is(err, ErrForgeStopped) {
+		return unknown("pushed to %s, but its PR state on GitHub wasn't checked", label)
+	}
 	if err != nil {
 		return unknown("pushed to %s, but checking its PR state on GitHub failed: %s", label, oneLine(err))
 	}

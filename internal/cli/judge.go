@@ -224,7 +224,8 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		// hundred thousand files each one takes seconds.
 		policy.JudgedWorktrees = judgedWorktreePaths(worktrees.found)
 		scan.Go(func() {
-			res := runDestroyScan(a.ctx, a.env, a.root, dir, worktrees, unit.Releases, false)
+			res := runDestroyScan(a.ctx, a.env, a.root, dir, worktrees, unit.Releases, false,
+				workspace.WithForge(a.lookups.forge(filepath.Base(dir), func() string { return a.env.GitHubToken(a.ctx) })))
 			scanCut = a.ctx.Err() != nil
 			if res.judging != nil && res.judging != worktrees {
 				defer res.judging.close()
