@@ -59,9 +59,10 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
 - `go vet ./...`
 - `go test -race -timeout 30m ./...`
   (left to hosted CI, see **Settling a timeout on hosted CI** below; unlike CI's Linux "Test
-  (sentinel HOME)" step, which runs this with `HOME` and `XDG_STATE_HOME` at two sentinel
-  directories that must not exist afterwards: here they keep the developer's values, and the cli and
-  workspace `TestMain`s keep those packages' tests out of them. CI also runs it under `umask 0002`; here it runs under the shell's umask.
+  (sentinel HOME)" step, which runs the same tests in three parts through
+  `scripts/ci/unit-suite.sh`, with `HOME` and `XDG_STATE_HOME` at two sentinel directories that must
+  not exist afterwards: here they keep the developer's values, and the cli and workspace `TestMain`s
+  keep those packages' tests out of them. CI also runs it under `umask 0002`; here it runs under the shell's umask.
   `internal/cli` sets umask 022 in its `TestMain` whichever it is, as the functional suite does)
 - `H=$(git rev-parse HEAD) && S=$(git status --porcelain) && NIWA_TEST_TAGS='~@codex-discovery && ~@codex-live && ~@claude-integration' make test-functional && [ "$(git rev-parse HEAD)" = "$H" ] && [ "$(git status --porcelain)" = "$S" ]`
   (left to hosted CI, like the race suite; CI's checkout tripwire around the functional suite; CI
@@ -163,19 +164,22 @@ the others for every pull request that leaves one of the three to the hosted job
    the hosted job runs them nowhere unless someone runs them by hand. Either can skip here too, so
    only a log that shows it passed counts.
 
-The other differences: the hosted `go test` has `-timeout 20m`, not 30, and leaves out `-count=1`,
-so Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. It
-fails, rather than skips, without zsh, and uses sentinel `HOME` and `XDG_*` directories. It skips
-`TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
+The other differences: the hosted job runs `scripts/ci/unit-suite.sh`, three `go test` runs in turn:
+every package but `internal/cli`, then `internal/cli` in two halves. The script fails before any
+test runs unless each package and each `internal/cli` test is in exactly one of them. Each run has
+`-timeout 20m`, not 30, and leaves out `-count=1`, so Go may reuse a cached result; `docs-cli-scan`'s
+tests also run under the race detector there. The script does the same here when it gets the umask
+and the environment the step gives it. The step fails, rather than skips, without zsh, and uses
+sentinel `HOME` and `XDG_*` directories. It skips `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
 suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.
 `TestReviewClearByCallerKind` uses a fake koto there, and `koto-tests` doesn't run it, so it meets a
 real koto only when `go-test-race` or `docs-cli-scan` runs here.
 `TestKotoStore_SessionViewLetsInstalledKotoStatusRun` (koto 0.49.0 up to 0.51.0) and a few tests for
 an older git skip there.
 
-`internal/verificationmap` fails when the job, its trigger or the steps that run these suites
-change, when the workflow's path filter could leave out a path that selects one of the three, when
-`koto-tests` isn't selected beside them, and when a test named above as skipping there no longer
+`internal/verificationmap` fails when the job, its trigger, the steps that run these suites or the
+scripts that decide what the unit step runs change, when the workflow's path filter could leave out
+a path that selects one of the three, when `koto-tests` isn't selected beside them, and when a test named above as skipping there no longer
 exists. It doesn't read the Makefile or what the job's setup steps do, and can't notice a unit test
 that newly skips (the functional suite itself fails in CI on a skip it doesn't declare). A change to
-either of these two files or to the workflow starts the workflow, which runs it.
+either of these two files, to the workflow or to `scripts/ci/**` starts the workflow, which runs it.

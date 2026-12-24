@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,8 +20,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/testhook"
-	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -340,45 +336,18 @@ func releaseGuard(ctx context.Context, root, target, verb string) error {
 // replace it; the default allows every caller.
 var releaseAuthorizer release.Authorizer = release.AllowAll
 
-// releaseAPIURLLoopbackHTTP reports whether a plain-http loopback
-// NIWA_GITHUB_API_URL is accepted: true only in niwa's test build, whose
-// fake forge answers there. A variable so a test can turn it on.
-var releaseAPIURLLoopbackHTTP = testhook.ReleaseAPIURLAcceptsLoopbackHTTP
-
 // releaseAPIURL returns the NIWA_GITHUB_API_URL release add sends the
 // person's GitHub token to and records on the release, "" when it is unset
-// (GitHub's own API). A set value must pass the check niwa watch makes on the
-// same variable (watch.CheckEndpointValue): an https URL with no user or
-// password and no control character. Otherwise release add refuses with
-// release-api-url-invalid before the forge is asked, --unchecked or not. The
-// refusal names the variable and the reason, never the value, which can hold
-// a password.
+// (GitHub's own API). A set value that fails the check every command makes on
+// it (checkedGitHubAPIURL) is refused with release-api-url-invalid before the
+// forge is asked, --unchecked or not. The refusal names the variable and the
+// reason, never the value, which can hold a password.
 func releaseAPIURL(instance string) (string, error) {
-	const name = "NIWA_GITHUB_API_URL"
-	v := os.Getenv(name)
-	if v == "" {
-		return "", nil
+	v, err := checkedGitHubAPIURL()
+	if err != nil {
+		return "", releaseRefuse(instance, releaseAPIURLInvalid, "%v, and release add won't send your GitHub token there; unset it to ask GitHub's own API; nothing was recorded", err)
 	}
-	err := watch.CheckEndpointValue(name, v)
-	if err == nil || (releaseAPIURLLoopbackHTTP() && loopbackHTTPURL(v)) {
-		return v, nil
-	}
-	return "", releaseRefuse(instance, releaseAPIURLInvalid, "%v, and release add won't send your GitHub token there; unset it to ask GitHub's own API; nothing was recorded", err)
-}
-
-// loopbackHTTPURL reports whether v is a plain-http URL on a loopback
-// address that passes every other rule of watch's check: it is checked again
-// with https in http's place, so the two can't differ in anything else.
-func loopbackHTTPURL(v string) bool {
-	u, err := url.Parse(v)
-	if err != nil || u.Scheme != "http" {
-		return false
-	}
-	ip := net.ParseIP(u.Hostname())
-	if ip == nil || !ip.IsLoopback() {
-		return false
-	}
-	return watch.CheckEndpointValue("NIWA_GITHUB_API_URL", "https"+v[len("http"):]) == nil
+	return v, nil
 }
 
 // releaseForge is the forge release add checks proofs against. A variable
@@ -391,22 +360,31 @@ var releaseForge = func(token func() string) release.Forge {
 // githubReleaseForge answers the proof check from the GitHub API. removal
 // is set for the worktree branch proof a destroy makes, which asks
 // GitHub's own API (removalGitHubClient); release add, run by a person,
-// keeps NIWA_GITHUB_API_URL and records it on the release.
+// keeps NIWA_GITHUB_API_URL and records it on the release. budget, set for a
+// sweep's proofs only, counts the requests.
 type githubReleaseForge struct {
 	token   func() string
 	removal bool
+	budget  *askBudget
 	client  *github.APIClient
 }
 
-func (f *githubReleaseForge) api() *github.APIClient {
+func (f *githubReleaseForge) api() (*github.APIClient, error) {
 	if f.client == nil {
-		if f.removal {
+		if f.budget != nil {
+			f.client = budgetedClient(f.token(), f.budget)
+			return f.client, nil
+		} else if f.removal {
 			f.client = removalGitHubClient(f.token())
-		} else {
-			f.client = github.NewAPIClient(f.token())
+			return f.client, nil
 		}
+		client, err := newGitHubClient(f.token)
+		if err != nil {
+			return nil, err
+		}
+		f.client = client
 	}
-	return f.client
+	return f.client, nil
 }
 
 // releaseForgeErr turns a GitHub status error into the check's.
@@ -419,7 +397,11 @@ func releaseForgeErr(err error) error {
 }
 
 func (f *githubReleaseForge) Repo(ctx context.Context, owner, repo string) (release.RepoInfo, error) {
-	r, err := f.api().GetRepoDefault(ctx, owner, repo)
+	api, err := f.api()
+	if err != nil {
+		return release.RepoInfo{}, err
+	}
+	r, err := api.GetRepoDefault(ctx, owner, repo)
 	if err != nil {
 		return release.RepoInfo{}, releaseForgeErr(err)
 	}
@@ -427,7 +409,11 @@ func (f *githubReleaseForge) Repo(ctx context.Context, owner, repo string) (rele
 }
 
 func (f *githubReleaseForge) Pull(ctx context.Context, owner, repo string, n int) (release.PullInfo, error) {
-	p, err := f.api().GetPullProof(ctx, owner, repo, n)
+	api, err := f.api()
+	if err != nil {
+		return release.PullInfo{}, err
+	}
+	p, err := api.GetPullProof(ctx, owner, repo, n)
 	if err != nil {
 		return release.PullInfo{}, releaseForgeErr(err)
 	}
@@ -438,7 +424,11 @@ func (f *githubReleaseForge) Pull(ctx context.Context, owner, repo string, n int
 }
 
 func (f *githubReleaseForge) Compare(ctx context.Context, owner, repo, base, head string) (string, error) {
-	st, err := f.api().CompareStatus(ctx, owner, repo, base, head)
+	api, err := f.api()
+	if err != nil {
+		return "", err
+	}
+	st, err := api.CompareStatus(ctx, owner, repo, base, head)
 	return st, releaseForgeErr(err)
 }
 

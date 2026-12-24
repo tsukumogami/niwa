@@ -72,9 +72,16 @@ or `built-in default`, so you can tell which edit changes it. `niwa create
 
 ## The way out
 
-After the refusal, the launch runs one verdict-only pass, the same one `niwa
-reap --verdict-only` runs, and prints what it found. It removes nothing, and it
-runs only when a launch is refused.
+After the refusal, the launch runs one verdict-only pass and prints what it
+found. It removes nothing, and it runs only when a launch is refused. It asks
+GitHub nothing: an instance with a branch whose pull request would have to be
+looked up is listed as kept, and the block says pull requests weren't checked.
+`niwa reap --verdict-only <instance>` does look them up, for that one instance.
+The reap before the refusal sends no pull request lookups either: when it finds
+free disk under the floor, its
+[sweep of session worktrees](worktree.md#the-worktree-branch-in-git) removes
+finished worktrees without asking GitHub about their branches. With
+`--skip-admission` the launch isn't refused, and its sweep asks as usual.
 
 ```
 way out (the opportunistic reap has already run; nothing here is removed):
@@ -82,7 +89,7 @@ way out (the opportunistic reap has already run; nothing here is removed):
   reap keeps 2 instances:
     ws-3: liveness check: session 4f1c... is live
     ws-5: records check: branch feat/x has commits not on any remote
-  run 'niwa reap --verdict-only' for every check and path.
+  pull requests weren't checked here; run 'niwa reap --verdict-only <instance>' for every check and path of one instance.
   For caches and session transcripts, see docs/cleanup.md
 launch anyway: add --skip-admission
 turn the check off on this machine: [global.admission] enabled = false
@@ -91,7 +98,7 @@ turn the check off on this machine: [global.admission] enabled = false
 The opportunistic reap has already removed what the rule allows, so the "would
 remove" list is usually empty and the useful part is what's kept and why. The
 lines name instances and reasons, never sizes or paths. When the pass can't
-judge, the block says so and points at `niwa reap --verdict-only`.
+judge, the block says so and points at `niwa reap --verdict-only <instance>`.
 
 The `way_out` hint is the optional line before `launch anyway`. It comes from
 the workspace file, so niwa treats it as untrusted: control characters are
@@ -99,8 +106,8 @@ stripped, it's cut to 200 characters and it passes the same scrub as the
 verdicts. Without a hint the line is left out. The last two lines are always at
 column 0.
 
-The refusal is the first line a refused `niwa dispatch` prints, after any skip
-line from a failed reading. The line every dispatch prints with the count of
+The refusal is the first line a refused `niwa dispatch` prints, after the lines
+of the reap in front of it and any skip line from a failed reading. The line every dispatch prints with the count of
 stopped units nobody retired comes after the way-out block, not before the
 refusal; a dispatch that goes ahead prints it before any bypass or skip line.
 

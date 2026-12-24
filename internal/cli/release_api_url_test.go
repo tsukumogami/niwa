@@ -19,6 +19,7 @@ import (
 // value, which can hold a password. In a release build a plain-http loopback
 // URL is refused too; only niwa's test build accepts its fake forge there.
 func TestReleaseAddChecksTheAPIURLBeforeSendingTheToken(t *testing.T) {
+	useReleaseBuildAPIURLRule(t)
 	item := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}
 	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	for _, c := range []struct {

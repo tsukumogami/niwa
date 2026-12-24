@@ -2661,8 +2661,14 @@ Met: checks acme/app#7
 The pass reads GitHub with the token `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth
 token` gives, in that order, resolved at most once a pass and only once a
 `checks` item has passed the checks above. With none, every `checks` item is
-unknown `no-token`. How often the token is used is bounded on the host, not by
-whoever runs `niwa wake run`, by constants with no configuration key:
+unknown `no-token`. A `NIWA_GITHUB_API_URL` that fails the check in
+[Another GitHub server](workspace-config-sources.md#github-api-url)
+leaves them unknown `api-url-invalid`: the pass sends that address nothing,
+starts no spacing window and prints the reason once on stderr, never the
+value. Waits on anything else go on as usual, and the item is read by the
+next pass after the variable is fixed. How often the token is used is bounded
+on the host, not by whoever runs `niwa wake run`, by constants with no
+configuration key:
 
 - The pass reads the forge only when the last pass that read it started 120
   seconds ago or more, by the stamp `~/.niwa/wake/forge.json`. A pass inside
@@ -2738,6 +2744,7 @@ The words, and what to do about each:
 | `ref-invalid` | Have the worker set its wait with the pull request's own URL, `https://github.com/<owner>/<repo>/pull/<n>`, nothing after the number |
 | `repo-outside-workspace` | Wait on a pull request in one of the workspace's repositories, or add the repository to the workspace's `[[sources]]` or as a `[repos.<name>]` override |
 | `config-unreadable` | Fix the workspace's `.niwa/workspace.toml` so it loads; `niwa apply` names the error |
+| `api-url-invalid` | Correct `NIWA_GITHUB_API_URL` where the pass runs, or unset it to use GitHub's own API; the pass's stderr says what is wrong with it |
 | `no-token` | Set `GH_TOKEN` or `GITHUB_TOKEN` where the pass runs, or log in with `gh auth login` |
 | `rate-limited` | Nothing; the pass reads again once the rate limit's reset passes. If it keeps happening, something else on the host is spending the same token |
 | `forbidden` | Give the token read access to the repository's pull requests, checks and Actions |

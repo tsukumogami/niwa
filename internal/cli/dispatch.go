@@ -607,6 +607,13 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 
+	// (3a') Provisioning always builds a GitHub client, so an address it would
+	// refuse is refused here, before the prompt is captured or anything is
+	// created.
+	if err := checkGitHubAPIURL(); err != nil {
+		return &dispatchRefusal{err: fmt.Errorf("niwa: error: %w", err), reason: clidoc.ReasonGitHubAPIURLInvalid}
+	}
+
 	// (3b) A worker is launched at the instance root, and for an agent whose
 	// project layer niwa writes only inside repositories it starts without the
 	// skills, MCP servers and posture the workspace declares -- which it will
@@ -780,7 +787,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// way runCreate does, before creating the new instance (R12), then print
 	// the dispatch line with what the unit records say waits on a person.
 	// The line is printed below, once admission has answered.
-	countLine := reapBeforeDispatch(workspaceRoot)
+	countLine := reapBeforeDispatch(workspaceRoot, dispatchSkipAdmission)
 
 	// (5a) Admission: the reading is what's free once the reap has run. A
 	// launch under the machine's free-disk floor stops here, before the

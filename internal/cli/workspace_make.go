@@ -217,12 +217,17 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 	if entry := globalCfg.LookupWorkspace(name); entry != nil && filepath.Clean(entry.Root) != root {
 		return workspaceRefuse(clidoc.ReasonNameRegistered, "workspace name %q is registered at %s", name, entry.Root)
 	}
+	// The last check before the claim, the run's first write.
+	gh, err := newGitHubClient(resolveGitHubToken)
+	if err != nil {
+		return workspaceRefuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
+	}
 	rb, err := claimMakeFolder(root)
 	if err != nil {
 		return err
 	}
 
-	instancePath, failed, err := runClaimedMake(cmd, sink, rb, globalCfg, name, repos)
+	instancePath, failed, err := runClaimedMake(cmd, sink, rb, gh, globalCfg, name, repos)
 	if err != nil {
 		rb.run(cmd.ErrOrStderr())
 		return &makeFailure{err: err}
@@ -271,7 +276,7 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 // folder rb claimed, recording in rb each thing it makes there and the
 // registry entry it writes. It returns the instance's path and the
 // repositories that didn't clone, in the order their clones finished.
-func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, []workspace.RepoFailure, error) {
+func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, gh *github.APIClient, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, []workspace.RepoFailure, error) {
 	root := rb.root
 	// A program started this run and nobody is there to answer: every git
 	// process and plugin command it starts runs with the unattended settings
@@ -313,7 +318,6 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 
 	// clone and content: CreateWith reports clone's start and finish and
 	// content's start; content finishes here, once the instance is saved.
-	gh := github.NewAPIClient(resolveGitHubToken())
 	applier := workspace.NewApplier(gh)
 	applier.Reporter = workspace.NewReporterWithTTY(os.Stderr, false)
 	configureDeveloperHome(applier)

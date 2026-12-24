@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -207,8 +206,10 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	token := resolveGitHubToken()
-	gh := github.NewAPIClient(token)
+	gh, err := newGitHubClient(resolveGitHubToken)
+	if err != nil {
+		return err
+	}
 
 	// Built here rather than with the rest of the applier wiring below because
 	// the reconcile needs a fetcher and a reporter; everything else it needs
@@ -237,7 +238,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// Opportunistically reclaim orphaned ephemeral instances before creating a
 	// new one, so session fan-out self-bounds. Best-effort: a reap failure must
 	// never block create.
-	reapOpportunistically(workspaceRoot)
+	reapOpportunistically(workspaceRoot, createSkipAdmission)
 
 	// Refuse a launch under the free-disk floor before the instance name is
 	// taken or anything is written. Every admission line goes to stderr, so

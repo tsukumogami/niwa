@@ -1203,8 +1203,9 @@ refuses a hand-edited URL make would refuse, with `url-invalid` or
 `url-credentials`, and a name or group that breaks the name grammar, with
 `repo-name-invalid` or `group-name-invalid`; the refusal never quotes the
 URL. Each failed check is a refusal (`instance-unknown`, `instance-locked`,
-`repo-unknown`, one of the four entry words, `repo-cloned` or
-`repo-path-occupied`, listed with the reason words below), and nothing is
+`repo-unknown`, one of the four entry words, `repo-cloned`,
+`repo-path-occupied` or `github-api-url-invalid`, listed with the reason words
+below), and nothing is
 changed. It clones only that repository and runs the content steps
 for it alone: no git command runs in another repository's directory, and
 every other repository's entry in `.niwa/instance.json` and every file an
@@ -1248,6 +1249,7 @@ stays empty.
 | `schema` | `niwa.verdicts/v1` |
 | `judgment` | The families of checks every unit was judged with, in this order: `scan`, `hand`, `gate`, `session`, `liveness`. A reader that needs all five checks the list is whole; one that doesn't ignores it |
 | `units` | One object per instance the preview judged, each with the fields below |
+| `lookups_stopped` | Present only when the run stopped asking GitHub about pull requests with branches still to look up. `reason` is a word from [Lookup stop reasons](#lookup-stop-reasons); `not_checked` is an array of the names of the instances with a branch it didn't look up. A name there is no verdict: each instance's verdict is the one in `units`, normally `keep` with a `forge` check answered `could-not-check`. Don't rely on that `forge` check being there. When a recorded release covers the branch, or another branch on the remote holds its commits and GitHub had already answered for that one, the missing lookup keeps nothing: the unit has no `forge` check for it and can be `reap`. When the instance's own time ran out, the unit is `keep` with `reached` `false`, `out_of_time` says what ran out, and `checks` is empty. When the commits are checked out without a branch, the unit is `keep` with a `scan` check answered `held` whose item has the kind `detached`. When git refuses to count a branch's commits, it is `keep` with a `scan` check answered `could-not-check` whose item has the kind `scan-error` |
 
 Each unit:
 
@@ -2532,6 +2534,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |
 | `disk-floor` | dispatch | Free disk on the workspace's volume is under this machine's launch floor; dispatch created nothing |
 | `environment-unusable` | dispatch, resume, retask | The `--environment` document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch, stop and wake nothing |
+| `github-api-url-invalid` | dispatch, resume, workspace make, workspace retry | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so niwa won't send GitHub a request there; nothing was made or changed |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
 | `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
@@ -2674,6 +2677,16 @@ The `kind` of an item on a `niwa.verdicts/v1` `scan` or `forge` check is one of 
 | `detached` | A detached HEAD with commits no local branch holds |
 | `external-wt` | A linked worktree outside the instance |
 
+## Lookup stop reasons
+
+The `reason` of a `niwa.verdicts/v1` document's `lookups_stopped` is one of these.
+
+| Word | Meaning |
+|---|---|
+| `rate-limit` | GitHub answered with a rate limit, a secondary one included |
+| `credentials` | GitHub refused the login |
+| `limit` | The run reached niwa's own limit of 300 requests |
+
 ## Steps
 
 A progress line's `step` is one of these. A make run reports `config`,
@@ -2747,6 +2760,7 @@ same word for a session whose last log line is `unknown`.
 | `ref-invalid` | The item's ref isn't exactly `https://github.com/<owner>/<repo>/pull/<n>` |
 | `repo-outside-workspace` | The pull request's repository isn't one the session's workspace declares |
 | `config-unreadable` | The session's workspace configuration can't be read, so its repositories can't be told |
+| `api-url-invalid` | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so the pass made no GitHub request |
 | `no-token` | No GitHub token could be found on the host |
 | `rate-limited` | The forge's rate limit was reached, or the last answer left under 20% of it before its reset |
 | `forbidden` | The forge refused the read: a 401, a 403 that isn't a rate limit, or another 4xx |

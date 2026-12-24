@@ -122,6 +122,23 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 	}
 }
 
+// printLookupStop says, once and after every verdict, why a run stopped asking
+// GitHub and which units it left without that check. A branch's own line only
+// says it wasn't checked. A name here is no verdict, which stays on the
+// instance's own line: normally a keep, but the missing lookup keeps nothing
+// when a release or another live remote branch covers the commits, and an
+// instance whose time ran out prints as not reached.
+func printLookupStop(w io.Writer, s *lookupStop) {
+	if s == nil {
+		return
+	}
+	fmt.Fprintf(w, "%s, so niwa stopped asking about pull requests. Instances with a branch it didn't look up:\n",
+		removal.ScrubEvidence(lookupStopText(s.Reason, s.Limit), verdictEvidenceMax))
+	for _, name := range s.NotChecked {
+		fmt.Fprintf(w, "  %s\n", removal.ScrubEvidence(name, verdictNameMax))
+	}
+}
+
 // verdictsDoc is the niwa.verdicts/v1 document.
 type verdictsDoc struct {
 	Schema string `json:"schema"`
@@ -130,6 +147,15 @@ type verdictsDoc struct {
 	// doesn't read it ignores it.
 	Judgment []string          `json:"judgment"`
 	Units    []verdictUnitJSON `json:"units"`
+	// LookupsStopped is left out when nothing made the run stop asking GitHub.
+	LookupsStopped *lookupsStoppedJSON `json:"lookups_stopped,omitempty"`
+}
+
+// lookupsStoppedJSON is why a run stopped asking GitHub about pull requests,
+// one of clidoc.LookupStopReasons, and the units left without that check.
+type lookupsStoppedJSON struct {
+	Reason     string   `json:"reason"`
+	NotChecked []string `json:"not_checked"`
 }
 
 // verdictJudgment is the families of checks a verdict-only pass judges every
@@ -210,8 +236,8 @@ type verdictPathJSON struct {
 // printVerdictsJSON prints the units as a niwa.verdicts/v1 document, with
 // the fields, collapsed paths and scrubbing the text form has. A unit the
 // pass didn't reach carries verdict "keep", since nothing removes it, and
-// reached false.
-func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
+// reached false. stopped, when given and not nil, is the run's lookup stop.
+func printVerdictsJSON(w io.Writer, vs []unitVerdict, stopped ...*lookupStop) error {
 	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Judgment: append([]string(nil), verdictJudgment...), Units: []verdictUnitJSON{}}
 	for _, u := range vs {
 		out := verdictUnitJSON{
@@ -283,6 +309,15 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 			}
 		}
 		doc.Units = append(doc.Units, out)
+	}
+	for _, s := range stopped {
+		if s == nil {
+			continue
+		}
+		doc.LookupsStopped = &lookupsStoppedJSON{Reason: s.Reason, NotChecked: []string{}}
+		for _, name := range s.NotChecked {
+			doc.LookupsStopped.NotChecked = append(doc.LookupsStopped.NotChecked, removal.ScrubEvidence(name, verdictNameMax))
+		}
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)

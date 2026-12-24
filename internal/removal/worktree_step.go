@@ -100,11 +100,12 @@ func (e *Env) WorktreeStatus(ctx context.Context, w Worktree) ([]string, error) 
 // path instancePath, again: its refs, its own entry in git worktree list
 // (its HEAD, its branch and its flags) and a git status. It returns every
 // difference from the re-read's snapshot snap, and every status entry but
-// those a discard released (the kept-set move takes their files before the
-// worktree goes), each naming the worktree; a read that fails is a
-// difference too. It is empty when the worktree is as the re-read saw it and
-// its status reports nothing else. unread names the differences that are
-// reads that failed rather than something found.
+// those a discard released and the untracked files the keep record names (the
+// kept-set move takes both before the worktree goes), each naming the
+// worktree; a read that fails is a difference too. It is empty when the
+// worktree is as the re-read saw it and its status reports nothing else.
+// unread names the differences that are reads that failed rather than
+// something found.
 func (e *Env) WorktreeChanges(ctx context.Context, v Verdict, snap Snapshot, instancePath string, w Worktree) (diffs, unread []string) {
 	fail := func(out []string, d string) ([]string, []string) {
 		return append(out, d), []string{d}
@@ -146,5 +147,6 @@ func (e *Env) WorktreeChanges(ctx context.Context, v Verdict, snap Snapshot, ins
 	if err != nil {
 		return fail(out, w.Rel+": "+err.Error())
 	}
-	return append(out, pathDiffs(w.Rel, nil, v.Discard.undiscarded(instancePath, w.Rel, status))...), nil
+	status = v.Keep.unnamed(w.Rel, v.Discard.undiscarded(instancePath, w.Rel, status))
+	return append(out, pathDiffs(w.Rel, nil, status)...), nil
 }
