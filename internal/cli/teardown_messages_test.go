@@ -55,6 +55,7 @@ var teardownMessageSources = []string{
 	"../removalpass/pass_unit.go",
 	"../removalpass/reap.go",
 	"../removalpass/resumed_session.go",
+	"../removalpass/verdict_ask.go",
 	"../sessionlist/state.go",
 	"../clidoc/reasons.go",
 }
