@@ -61,9 +61,13 @@ func TestRealRemoveClaudeSessionLooksForTheJobDirectoryAfterwards(t *testing.T) 
 	cc := newClaudeCalls(canonicalTempDir(t))
 	defer cc.Close()
 
-	_, err := removalpass.RealRemoveClaudeSession(removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12")
+	out, err := removalpass.RealRemoveClaudeSession(removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12")
 	if err == nil || !strings.Contains(err.Error(), jobDir) {
 		t.Fatalf("claude rm said removed, but leaves the session's job directory on disk: %v; want an error naming %s", err, jobDir)
+	}
+	// What the callers that don't finish the directory print.
+	if line := removalpass.FirstLine(out, err); !strings.Contains(line, jobDir) {
+		t.Errorf("a caller prints %q, which doesn't name %s", line, jobDir)
 	}
 }
 
@@ -438,6 +442,47 @@ func TestDestroyRemovesALeftJobDirectory(t *testing.T) {
 				assertNothingAt(t, filepath.Join(root, "alpha"), "destroy succeeded")
 			})
 		}
+	}
+}
+
+// With Claude Code's sessions unlisted, destroy and destroy --workspace remove
+// nothing. destroy --force takes the instance, names the job directory it leaves
+// and keeps the session's record, which leads the next reap to it.
+func TestDestroyWhenSessionsCantBeListedKeepsWhatLeadsToTheJobDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		force, workspace bool
+	}{{"destroy", false, false}, {"force", true, false}, {"workspace", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			confirm, args := "", []string{"alpha"}
+			if tc.workspace {
+				confirm, args = "testws", nil
+			}
+			root, jobDir, fake := destroyVetSetup(t, tc.force, tc.workspace, confirm)
+			stderr := quietDestroyCmd()
+			fake.listErr = errors.New("no answer")
+			err := runDestroy(destroyCmd, args)
+			if tc.force {
+				if err != nil {
+					t.Fatalf("destroy --force: %v", err)
+				}
+				assertNothingAt(t, filepath.Join(root, "alpha"), "destroy --force succeeded")
+				if !strings.Contains(stderr.String(), "is still at "+jobDir) {
+					t.Errorf("stderr doesn't name %s:\n%s", jobDir, stderr)
+				}
+			} else {
+				if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
+					t.Fatalf("err = %v; want nothing destroyed", err)
+				}
+				assertInstancesExist(t, root, "alpha", "beta")
+			}
+			if _, err := os.Stat(jobDir); err != nil {
+				t.Errorf("the job directory went, though nothing showed whose it is: %v", err)
+			}
+			if !mappingExists(t, root, ownerSID) {
+				t.Error("the session's record is gone")
+			}
+		})
 	}
 }
 

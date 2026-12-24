@@ -378,7 +378,12 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 		}
 		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
 	}
-	return string(out), jobDirLeft(callCtx, cc.JobsRoot, row)
+	if err := jobDirLeft(callCtx, cc.JobsRoot, row); err != nil {
+		// Without Claude Code's output: it says removed, and a caller that
+		// prints its first line would leave out the directory err names.
+		return "", err
+	}
+	return string(out), nil
 }
 
 // StoppedSessionRow lists Claude Code's sessions through ctx's ClaudeCalls

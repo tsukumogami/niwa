@@ -1792,8 +1792,11 @@ The directory goes first, then the instance, then the session record, because
 those two lead to it. When the directory has to stay, or the removal breaks off or
 a pass runs out of time, they stay too, the message names the directory and the
 reason, and the next run goes on with what is left. A reap settles a stored
-session record with such a directory after those without one. When `niwa destroy`
-can't list Claude Code's sessions it removes none, says so and keeps their
+session record with such a directory after those without one.
+
+When Claude Code's sessions can't be listed, `niwa destroy` and `niwa destroy
+--workspace` stop before they remove anything. `niwa destroy --force` still
+removes the instance. It names each job directory it leaves and keeps the session
 records, and the next reap looks for the directories.
 
 Its limits:
@@ -1808,9 +1811,9 @@ Its limits:
 - Three commands ask Claude Code to remove a session and don't finish a
   directory it leaves: `niwa watch discard`, for a review's session, and `niwa
   retask` and `niwa resume`, for a second copy of a session they woke. They
-  report the removal as failed, and discard keeps the review. The agent entry is
-  gone by then, and a second `niwa watch discard` doesn't look for the
-  directory.
+  report the removal as failed and name the directory, and discard keeps the
+  review. The agent entry is gone by then, though discard says the session is
+  still listed, and a second `niwa watch discard` doesn't look for the directory.
 - niwa doesn't look for a job directory that no instance or session record of the
   workspace leads to.
 

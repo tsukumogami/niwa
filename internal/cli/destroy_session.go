@@ -289,6 +289,20 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 	rows, err := list(ctx)
 	if err != nil {
 		reporter.Warn("could not check the Claude sessions these instances own (%v); left them in place", err)
+		if finisher != nil {
+			// Only a forced destroy of one instance gets here: the check
+			// before any removal refuses every other one on this listing.
+			for _, m := range owners {
+				dir, err := finisher.Find(m.SessionID)
+				if err != nil {
+					reporter.Warn("could not look for their job directories (%v)", err)
+					break
+				}
+				if dir != "" {
+					reporter.Warn("the job directory of Claude session %s is still at %s", m.SessionID, dir)
+				}
+			}
+		}
 		return nil, nil, nil
 	}
 	byID := make(map[string]removalpass.ClaudeSessionRow, len(rows))
