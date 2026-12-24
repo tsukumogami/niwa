@@ -2,8 +2,9 @@
 // session, and which one, from facts the caller didn't choose. It holds the
 // ancestor walk and the caller key lookup dispatch reads (Ancestry,
 // KeySession), the controlling-terminal check (Terminal), the composition of
-// the three into an attribution (Place), and the dispatch subtree under a
-// session (Subtree).
+// the three into an attribution (Place), its fallback to an agent's own
+// session record (PlaceWithSessionRecord), what a caller's claim leaves of one
+// (Narrow), and the dispatch subtree under a session (Subtree).
 //
 // Placement reads only the names of the variables an ancestor started with,
 // never a value. Any failure places the caller as an agent or unknown, never
@@ -19,7 +20,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
 // Agent ancestry: whether niwa runs inside an agent session, read from its
@@ -106,11 +106,20 @@ var readAncestry = func() AncestryVerdict {
 	return walkAncestry(os.Getpid(), walkReader(), os.Getppid, processSignals())
 }
 
+// ancestryStop is the process a walk stops at, or 0 for none.
+var ancestryStop int
+
+// StopAncestryAt makes every walk end at process pid. A pid of 0 or less stops
+// none. Only niwa's own functional test build calls it, once as the command
+// starts, so no build tag or environment variable of a program that uses niwa
+// as a library can shorten a walk.
+func StopAncestryAt(pid int) { ancestryStop = pid }
+
 // walkReader is the process reader a walk uses. Only the functional test
 // build sets a stop: the walk ends at the suite's own process, as if it were
 // the top of the tree.
 func walkReader() func(int) (ProcInfo, error) {
-	stop := testhook.AncestryStopPID()
+	stop := ancestryStop
 	if stop <= 0 {
 		return ReadProc
 	}

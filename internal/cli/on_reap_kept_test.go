@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -30,7 +31,7 @@ func TestRemoveOwningSessions_KeptSessionSaysWhenOnReapRuns(t *testing.T) {
 			if declared {
 				appendOnReapConfig(t, root, fmt.Sprintf(`command = "echo run >> '%s'"`, logPath))
 			}
-			installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
+			installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
 
 			var out bytes.Buffer
 			removeOwningSessions(workspace.NewReporterWithTTY(&out, false), root, []string{instance})
@@ -87,11 +88,11 @@ func TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy(t *testing.T) {
 	instance := filepath.Join(root, "alpha")
 	writeTestMapping(t, root, ownerSID, instance, "")
 	appendOnReapConfig(t, root, `command = "true"`)
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
 
 	var out bytes.Buffer
 	reporter := workspace.NewReporterWithTTY(&out, false)
-	kept, settle := removeOwningSessionsListed(context.Background(), reporter, root, []string{instance}, listClaudeSessionsFunc, nil, true)
+	kept, settle := removeOwningSessionsListed(context.Background(), reporter, root, []string{instance}, removalpass.ListClaudeSessionsFunc, nil, true)
 	settleRemovedSessions(root, reporter.Writer(), settle)
 	if len(kept) != 1 || kept[0] != "11111111" {
 		t.Fatalf("kept running sessions = %v, want [11111111]", kept)

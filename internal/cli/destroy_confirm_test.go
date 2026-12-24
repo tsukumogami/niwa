@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // confirmDestroyAt answers niwa destroy's confirmation with name, as a
@@ -50,9 +51,9 @@ func TestDestroyWorktree_ATypedInstanceNameDoesNotLetAWorktreeTheWalkWontRemoveG
 			setDestroyFlags(t, false, false, "")
 			confirmDestroyAt(t, "alpha")
 			var asked []string
-			prev := worktreeRemover
-			worktreeRemover = recordingRemover{asked: &asked}
-			t.Cleanup(func() { worktreeRemover = prev })
+			prev := removalpass.WorktreeRemover
+			removalpass.WorktreeRemover = recordingRemover{asked: &asked}
+			t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 			err := runDestroy(destroyCmd, []string{"alpha"})
 			if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
 				t.Fatalf("destroy after the instance name was typed = %v; want it refused\nstderr:\n%s", err, stderr.String())
@@ -106,9 +107,9 @@ func declareRepoURL(t *testing.T, root, name, url string) {
 // git calls in admit file:// remotes, as the fixtures' bare remotes are.
 func fileRemoteRemovalEnv(t *testing.T) {
 	t.Helper()
-	prev := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	prev := removalpass.NewRemovalEnv
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { newRemovalEnv = prev })
+	t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 }

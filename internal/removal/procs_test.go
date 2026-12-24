@@ -289,7 +289,17 @@ func TestReadProcSkipsAProcessThatVanishesMidRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			dir := twoProcs(t, root)
-			failProcRead(t, filepath.Join(dir, c.file), c.err)
+			// From the first failed read on, its stat is gone with it.
+			gone := false
+			onProcRead(t, func(name string) error {
+				if name == filepath.Join(dir, c.file) {
+					gone = true
+				}
+				if gone && strings.HasPrefix(name, dir+string(filepath.Separator)) {
+					return c.err
+				}
+				return nil
+			})
 
 			got, err := readProc(root, time.Unix(0, 0), 100)
 			if err != nil {
@@ -297,6 +307,36 @@ func TestReadProcSkipsAProcessThatVanishesMidRead(t *testing.T) {
 			}
 			if len(got) != 1 || got[0].PID != 500 {
 				t.Errorf("read %+v, want only process 500", got)
+			}
+		})
+	}
+}
+
+// A process whose stat shows it running hasn't vanished, whatever its other
+// files answer. Nothing says where it works, so the listing fails and the
+// removal rule reads that it couldn't be checked.
+func TestReadProcFailsWhenARunningProcessKeepsReadingAsGone(t *testing.T) {
+	cases := map[string]struct {
+		file string
+		err  error
+	}{
+		"working directory reports no such file":    {"cwd", syscall.ENOENT},
+		"working directory reports no such process": {"cwd", syscall.ESRCH},
+		"descriptor reports no such process":        {filepath.Join("fd", "0"), syscall.ESRCH},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := twoProcs(t, root)
+			failProcRead(t, filepath.Join(dir, c.file), c.err)
+
+			procs, err := readProc(root, time.Unix(0, 0), 100)
+			if err == nil {
+				t.Errorf("read %+v, want the listing to fail", procs)
+			}
+			tree, checks := readTree(&Listing{Procs: procs, Err: err}, "/ws")
+			if tree != TreeUnreadable || len(checks) != 1 || checks[0].Class != KeepCouldNotCheck {
+				t.Errorf("a tree judged on that listing reads %v with %+v, want one that couldn't be checked", tree, checks)
 			}
 		})
 	}

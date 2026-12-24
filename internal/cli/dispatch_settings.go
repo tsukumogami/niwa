@@ -47,7 +47,7 @@ import (
 //     credential. Their values are copied verbatim from niwa's own
 //     environment, the developer's shell, and are never read from a file a
 //     repository controls;
-//   - NIWA_REAP_KEY, whose value must match reapKeyPattern;
+//   - NIWA_REAP_KEY, whose value must match removalpass.ReapKeyPattern;
 //   - NIWA_DISPATCH_ID and NIWA_WORKSPACE, whose values must match
 //     dispatchIdentityPattern;
 //   - for a profiled dispatch, NIWA_DISPATCH_PROFILE, whose value is a

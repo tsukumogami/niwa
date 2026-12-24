@@ -15,10 +15,13 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
@@ -132,7 +135,7 @@ func TestMain(m *testing.M) {
 	// The host's own identity would reach niwa authority check's machine
 	// object, so the suite's host has none; a test about it stubs it
 	// itself (stubMachineIdentity).
-	machineIdentity = func() (string, error) { return "", errors.New("the test suite's host has no machine identity") }
+	authcheck.MachineIdentity = func() (string, error) { return "", errors.New("the test suite's host has no machine identity") }
 	os.Exit(runWithAgentStubs(m))
 }
 
@@ -308,7 +311,7 @@ func runWithAgentStubs(m *testing.M) int {
 	// in the functional build. These tests, built without the tag, point
 	// them at their fake forges the same way; the one that checks the
 	// release build puts testhook's answer back.
-	removalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
+	removalpass.RemovalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
 
 	// The fake forges these tests start answer on plain http at a loopback
 	// address, which only the functional build accepts. A test of what a
@@ -344,11 +347,11 @@ func runWithAgentStubs(m *testing.M) int {
 // launchedAgentBinaries reads the binary names from the launch specs dispatch
 // itself uses, so an agent that gains a launch spec is stubbed without anyone
 // remembering to add it here. TestMain runs before any test can swap the
-// dispatchLaunchSpec seam, so this sees the production table.
+// enginebase.DispatchLaunchSpec seam, so this sees the production table.
 func launchedAgentBinaries() []string {
 	var names []string
 	for _, ag := range agent.All() {
-		if spec, ok := dispatchLaunchSpec(ag); ok {
+		if spec, ok := enginebase.DispatchLaunchSpec(ag); ok {
 			names = append(names, spec.Binary)
 		}
 	}

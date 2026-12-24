@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -434,7 +435,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// The session's reap key is its session id, the value a reap recomputes
 	// from this mapping. It reaches the session through the hook's env file;
 	// a session whose hook has none simply runs without it.
-	if err := writeReapKeyEnvFile(os.Getenv("CLAUDE_ENV_FILE"), reapKeyFor(mapping)); err != nil {
+	if err := writeReapKeyEnvFile(os.Getenv("CLAUDE_ENV_FILE"), removalpass.ReapKeyFor(mapping)); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: could not give session %s its reap key: %v\n", payload.SessionID, err)
 	}
 
@@ -557,11 +558,11 @@ func instanceProblem(path string, st *workspace.InstanceState, err error, mapped
 	name := filepath.Base(path)
 	next = "A person should copy out anything changed there since, "
 	if !mapped {
-		return what, next + "then run: " + destroyWay(name)
+		return what, next + "then run: " + removalpass.DestroyWay(name)
 	}
-	command, ok := destroyPasteCommand(name, "--keep-session")
+	command, ok := removalpass.DestroyPasteCommand(name, "--keep-session")
 	if !ok {
-		command = "niwa destroy --keep-session, naming the instance; " + noCommandNote
+		command = "niwa destroy --keep-session, naming the instance; " + removalpass.NoCommandNote
 	}
 	return what, next + "stop this session, then run the command below. The session's next start then makes a new instance. " +
 		"Without --keep-session, the command removes the session too.\n" + command
@@ -656,7 +657,7 @@ func writeMappedInstanceContext(cmd *cobra.Command, workspaceRoot string, payloa
 	if notice := notReadyMappingNotice(m, st, stErr); notice != "" {
 		return writeHookMirrorNotices(cmd, workspaceRoot, notice)
 	}
-	if err := writeReapKeyEnvFile(os.Getenv("CLAUDE_ENV_FILE"), reapKeyFor(m)); err != nil {
+	if err := writeReapKeyEnvFile(os.Getenv("CLAUDE_ENV_FILE"), removalpass.ReapKeyFor(m)); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: could not give session %s its reap key: %v\n", payload.SessionID, err)
 	}
 	mirrorNotices := mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot))
@@ -1036,7 +1037,7 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 	// Claude hook whose stdout is a protocol, not a terminal someone is reading.
 	cfg := result.Config
 
-	configName, err := resolveEffectiveWorkspaceName(workspaceRoot, cfg)
+	configName, err := removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return provisionResult{}, err
 	}
@@ -1062,8 +1063,8 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 		// The same lookup dispatch's authority step uses to find the overlay,
 		// so the overlay provisioning applies is the one authority resolved
 		// against. Its only error is a tampered name override, which
-		// resolveEffectiveWorkspaceName above has already returned on.
-		if url, err := registeredConfigSourceURL(workspaceRoot, cfg, globalCfg); err == nil {
+		// removalpass.ResolveEffectiveWorkspaceName above has already returned on.
+		if url, err := removalpass.RegisteredConfigSourceURL(workspaceRoot, cfg, globalCfg); err == nil {
 			applier.ConfigSourceURL = url
 		}
 	}
@@ -1240,7 +1241,7 @@ func realDestroyInstance(instancePath string) error {
 	// The warnings name trust entries and paths read from the instance's own
 	// state, which its agent can write, so each line passes
 	// removal.ScrubEvidence on its way to stderr.
-	w := newScrubLineWriter(os.Stderr, 400)
+	w := removalpass.NewScrubLineWriter(os.Stderr, 400)
 	defer w.Flush()
 	return destroyInstanceWarningTo(instancePath, w)
 }
@@ -1277,11 +1278,11 @@ func destroyWorkspaceRoot(instancePath string) (string, error) {
 // writeReapKeyEnvFile appends `export NIWA_REAP_KEY='<key>'` to the hook's
 // env file, which Claude Code sources into the session's environment. An
 // empty path writes nothing, and so does a key that doesn't match
-// reapKeyPattern: a value with nothing but letters, digits, '_' and '-' needs
+// removalpass.ReapKeyPattern: a value with nothing but letters, digits, '_' and '-' needs
 // no escaping inside single quotes, and nothing else is written at all. A
 // symlink at the path is refused rather than followed.
 func writeReapKeyEnvFile(path, key string) error {
-	if path == "" || !validReapKey(key) {
+	if path == "" || !removalpass.ValidReapKey(key) {
 		return nil
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // vetFailure is a real job-directory vet failure: held, a directory other
@@ -46,10 +47,10 @@ func TestVetAnswersReadTheSameOnEveryCommand(t *testing.T) {
 	heldErr, jobDir := vetFailure(t, true)
 	cncErr, _ := vetFailure(t, false)
 
-	if got := vetAnswer(heldErr); got != clidoc.AnswerHeld {
+	if got := removalpass.VetAnswer(heldErr); got != clidoc.AnswerHeld {
 		t.Errorf("a writable directory answers %q, want held", got)
 	}
-	if got := vetAnswer(cncErr); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.VetAnswer(cncErr); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a vet that ran out of time answers %q, want could-not-check", got)
 	}
 
@@ -57,9 +58,9 @@ func TestVetAnswersReadTheSameOnEveryCommand(t *testing.T) {
 	surfaces := map[string]func(error) string{
 		"destroy": func(err error) string { return destroyVetRefusal(err).Error() },
 		// cleanup and retask word a vet refusal from the same two helpers.
-		"cleanup/retask": func(err error) string { return err.Error() + vetRemedy(err) },
+		"cleanup/retask": func(err error) string { return err.Error() + removalpass.VetRemedy(err) },
 		"the reap pass": func(err error) string {
-			return disagreementReason(removal.Disagreement{Step: markStepVet, Message: err.Error() + vetRemedy(err)})
+			return removalpass.DisagreementReason(removal.Disagreement{Step: removalpass.MarkStepVet, Message: err.Error() + removalpass.VetRemedy(err)})
 		},
 	}
 	for name, text := range surfaces {

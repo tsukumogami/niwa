@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -512,7 +513,7 @@ func TestInstanceCapUnlistableStore(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(sessions, 0o700) })
 	resetParentFrom(t)
-	cap := instanceCap(grantResolver{root: root}, nil, workspace.FoundInstance{Instance: inst}, true)
+	cap := instanceCap(authcheck.GrantResolver{Root: root}, nil, workspace.FoundInstance{Instance: inst}, true)
 	if cap == nil {
 		t.Fatal("instanceCap = nil (no dispatcher), want a cap that holds nothing")
 	}

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -131,13 +133,45 @@ var errLaunchDispatchID = errors.New("not a dispatch id")
 // inside it.
 var ErrLaunchRecordUnchecked = errors.New("launch record fails its file checks")
 
-// uncheckedError wraps a file-check failure so errors.Is finds
-// ErrLaunchRecordUnchecked while the text stays the check's own.
-type uncheckedError struct{ err error }
+// The other marks a launch record's error can carry, for a caller that says
+// why a file couldn't be used in words of its own. An error's text can quote
+// the file.
+var (
+	// ErrLaunchRecordName marks a file whose name isn't a record's.
+	ErrLaunchRecordName = errLaunchDispatchID
+	// ErrLaunchRecordTooLarge marks a file over MaxLaunchRecordBytes.
+	ErrLaunchRecordTooLarge = errors.New("launch record is too large")
+	// ErrLaunchRecordLater marks a file whose schema is a later version of
+	// LaunchRecordSchema.
+	ErrLaunchRecordLater = errors.New("launch record is of a later version")
+	// ErrLaunchRecordMalformed marks a file that was read and holds no
+	// record this niwa takes.
+	ErrLaunchRecordMalformed = errors.New("launch record is malformed")
+)
 
-func (e uncheckedError) Error() string        { return e.err.Error() }
-func (e uncheckedError) Unwrap() error        { return e.err }
-func (e uncheckedError) Is(target error) bool { return target == ErrLaunchRecordUnchecked }
+// markedError is err with a mark errors.Is finds, while the text stays err's
+// own.
+type markedError struct{ err, mark error }
+
+func (e markedError) Error() string        { return e.err.Error() }
+func (e markedError) Unwrap() error        { return e.err }
+func (e markedError) Is(target error) bool { return target == e.mark }
+
+// uncheckedError marks a file-check failure.
+func uncheckedError(err error) error { return markedError{err, ErrLaunchRecordUnchecked} }
+
+// laterLaunchSchema reports whether schema is LaunchRecordSchema with a
+// higher version.
+func laterLaunchSchema(schema string) bool {
+	name, own, _ := strings.Cut(LaunchRecordSchema, "/v")
+	ours, err := strconv.Atoi(own)
+	if err != nil {
+		return false
+	}
+	version, ok := strings.CutPrefix(schema, name+"/v")
+	n, err := strconv.Atoi(version)
+	return ok && err == nil && n > ours && strconv.Itoa(n) == version
+}
 
 func launchRecordPath(root, dispatchID string) (string, error) {
 	if !authority.ValidDispatchID(dispatchID) {
@@ -320,7 +354,7 @@ func openLaunchRecordChecked(root, dispatchID string) (*os.File, error) {
 	if err := CheckLaunchStore(root); errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	} else if err != nil {
-		return nil, uncheckedError{err}
+		return nil, uncheckedError(err)
 	}
 	return openRecordInCheckedStore(root, dispatchID)
 }
@@ -336,7 +370,7 @@ func openRecordInCheckedStore(root, dispatchID string) (*os.File, error) {
 	if err != nil {
 		// ELOOP on Linux and macOS; FreeBSD reports EMLINK.
 		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EMLINK) {
-			return nil, uncheckedError{fmt.Errorf("launch record is a symlink: %w", err)}
+			return nil, uncheckedError(fmt.Errorf("launch record is a symlink: %w", err))
 		}
 		// A record that isn't there is not one that failed its checks.
 		// Any other refused open (EACCES on a mode 0000 file or another
@@ -344,20 +378,20 @@ func openRecordInCheckedStore(root, dispatchID string) (*os.File, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		return nil, uncheckedError{err}
+		return nil, uncheckedError(err)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, uncheckedError{err}
+		return nil, uncheckedError(err)
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return nil, uncheckedError{errors.New("launch record is not a regular file")}
+		return nil, uncheckedError(errors.New("launch record is not a regular file"))
 	}
 	if err := checkOwnerMode(info, 0o600); err != nil {
 		f.Close()
-		return nil, uncheckedError{fmt.Errorf("launch record: %w", err)}
+		return nil, uncheckedError(fmt.Errorf("launch record: %w", err))
 	}
 	return f, nil
 }
@@ -385,14 +419,32 @@ func checkOwnerMode(info fs.FileInfo, want fs.FileMode) error {
 	return nil
 }
 
+// decodeLaunchRecord reads the record in f. An error about what f holds, and
+// not about reading it, carries one of the marks above.
 func decodeLaunchRecord(f io.Reader, dispatchID string) (LaunchRecord, error) {
 	data, err := io.ReadAll(io.LimitReader(f, MaxLaunchRecordBytes+1))
 	if err != nil {
 		return LaunchRecord{}, err
 	}
 	if len(data) > MaxLaunchRecordBytes {
-		return LaunchRecord{}, fmt.Errorf("launch record is larger than %d bytes", MaxLaunchRecordBytes)
+		return LaunchRecord{}, markedError{fmt.Errorf("launch record is larger than %d bytes", MaxLaunchRecordBytes), ErrLaunchRecordTooLarge}
 	}
+	rec, err := parseLaunchRecord(data, dispatchID)
+	if err != nil {
+		// A later version may give a member another type, so its schema is
+		// read by itself.
+		var head struct {
+			Schema string `json:"schema"`
+		}
+		if json.Unmarshal(data, &head) == nil && laterLaunchSchema(head.Schema) {
+			return LaunchRecord{}, markedError{err, ErrLaunchRecordLater}
+		}
+		return LaunchRecord{}, markedError{err, ErrLaunchRecordMalformed}
+	}
+	return rec, nil
+}
+
+func parseLaunchRecord(data []byte, dispatchID string) (LaunchRecord, error) {
 	var rec LaunchRecord
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return LaunchRecord{}, fmt.Errorf("launch record does not parse: %w", err)
@@ -453,17 +505,26 @@ type LaunchRecordEntry struct {
 // that fails the file checks carries ErrLaunchRecordUnchecked. Temporary
 // files from an interrupted write are ignored.
 func ListLaunchRecords(root string) ([]LaunchRecordEntry, error) {
+	return ListLaunchRecordsContext(context.Background(), root)
+}
+
+// ListLaunchRecordsContext is ListLaunchRecords, except that once ctx has
+// ended it returns ctx's error and no list. It looks at ctx before each file.
+func ListLaunchRecordsContext(ctx context.Context, root string) ([]LaunchRecordEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := CheckLaunchStore(root); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
-	return listCheckedStore(root)
+	return listCheckedStore(ctx, root)
 }
 
 // listCheckedStore is ListLaunchRecords after the store check: it reads
 // each file in the store with the file checks only.
-func listCheckedStore(root string) ([]LaunchRecordEntry, error) {
+func listCheckedStore(ctx context.Context, root string) ([]LaunchRecordEntry, error) {
 	entries, err := os.ReadDir(LaunchDir(root))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -473,6 +534,9 @@ func listCheckedStore(root string) ([]LaunchRecordEntry, error) {
 	}
 	var out []LaunchRecordEntry
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		name := e.Name()
 		if e.IsDir() || strings.HasSuffix(name, ".tmp") {
 			continue
@@ -484,6 +548,9 @@ func listCheckedStore(root string) ([]LaunchRecordEntry, error) {
 		}
 		rec, err := readRecordInCheckedStore(root, id)
 		out = append(out, LaunchRecordEntry{Name: name, Record: rec, Err: err})
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

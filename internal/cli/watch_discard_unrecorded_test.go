@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -103,7 +105,7 @@ func unpushedWork(t *testing.T, root, jobDir string) {
 	scanFileRemotes(t)
 	remote := filepath.Join(canonicalTempDir(t), "scratch.git")
 	passGit(t, filepath.Dir(remote), "init", "-q", "--bare", remote)
-	path := workspaceConfigPath(root)
+	path := sessionlist.WorkspaceConfigPath(root)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -179,8 +181,8 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 		},
 		"a listed session with no job directory": {
 			arrange: func(_ *testing.T, d *discardEnv, rec watch.StagedRecord, _ string) {
-				listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
-					return []claudeSessionRow{{ID: "feed1234", SessionID: "feed1234-0000-4000-8000-000000000003", Cwd: rec.InstancePath}}, nil
+				removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+					return []removalpass.ClaudeSessionRow{{ID: "feed1234", SessionID: "feed1234-0000-4000-8000-000000000003", Cwd: rec.InstancePath}}, nil
 				}
 			},
 			kept:   []string{"session feed1234-0000-4000-8000-000000000003 (no job directory"},
@@ -198,7 +200,7 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 		},
 		"a listing that can't be read": {
 			arrange: func(*testing.T, *discardEnv, watch.StagedRecord, string) {
-				listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+				removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 					return nil, errors.New("row 1: cwd isn't a string")
 				}
 			},
@@ -358,7 +360,7 @@ func TestWatchDiscard_LeavesAJobDirectoryNoSessionOwns(t *testing.T) {
 				d, rec, jobDir := unrecordedReview(t)
 				unpushedRepo(t, filepath.Join(jobDir, "scratch"))
 				// newDiscardEnv restores the seam.
-				listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return nil, nil }
+				removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return nil, nil }
 				out, errOut, err := runDiscardWith(t, discardOpts{yes: !jsonOut, jsonOut: jsonOut}, func(r *discardRun) error { return run(r, d, rec) })
 				if err != nil || len(d.stagedNumbers(t)) != 0 || !slices.Equal(*d.destroyed, []string{rec.InstancePath}) {
 					t.Fatalf("%v: staged %v, destroyed %v\n%s%s", err, d.stagedNumbers(t), *d.destroyed, out, errOut)
@@ -422,7 +424,7 @@ func TestWatchDiscard_AnUnusableSessionIDIsNotCalledMissing(t *testing.T) {
 	d, _, _, c := documentDiscarder(t, f)
 	f.rec.SessionID = "not-a-session-id"
 	for _, listErr := range []error{nil, errors.New("no listing")} {
-		listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return nil, listErr } // documentDiscarder restores it
+		removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return nil, listErr } // documentDiscarder restores it
 		why := d.discardWhy(f.discardRow())
 		if !strings.Contains(why.Reason, "holds a session id niwa can't use") || strings.Contains(why.Reason, noSessionID) {
 			t.Errorf("listing error %v: reason %q", listErr, why.Reason)
@@ -448,8 +450,8 @@ func TestWatchDiscardDocument_WithNoSessionIDIsRefused(t *testing.T) {
 		if work {
 			writeJobStateFile(t, filepath.Dir(jobDir), secondShort, secondID, f.rec.InstancePath, nil)
 			unpushedRepo(t, filepath.Join(jobDir, "scratch"))
-			listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { // documentDiscarder restores it
-				return []claudeSessionRow{{ID: secondShort, SessionID: secondID, Cwd: f.rec.InstancePath}}, nil
+			removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { // documentDiscarder restores it
+				return []removalpass.ClaudeSessionRow{{ID: secondShort, SessionID: secondID, Cwd: f.rec.InstancePath}}, nil
 			}
 		}
 		rows := []discardRow{f.discardRow()}

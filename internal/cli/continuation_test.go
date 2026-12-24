@@ -15,7 +15,7 @@ import (
 const testConvID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 // writeJobStateFile writes a fake ~/.claude/jobs/<short>/state.json with the
-// given fields so the continuation readers (readJobState / instanceHasLiveJob)
+// given fields so the continuation readers (readJobState / removalpass.InstanceHasLiveJob)
 // resolve it. Only the fields the classifier reads are set from js; sessionId and
 // cwd are always written so both the prefix scan and the cwd scan match.
 func writeJobStateFile(t *testing.T, jobsDir, short, sessionID, cwd string, extra map[string]any) {

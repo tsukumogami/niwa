@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -28,7 +30,7 @@ func TestARefusedLaunchStoreIsNamedNotReadAsABrokenHold(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := sessionHold(root, factsSession)
+	h := sessionlist.Hold(root, factsSession)
 	if h == nil || !h.Unreadable {
 		t.Fatalf("hold = %+v; want it marked unreadable", h)
 	}
@@ -42,7 +44,7 @@ func TestARefusedLaunchStoreIsNamedNotReadAsABrokenHold(t *testing.T) {
 		}
 	}
 
-	w := removalWait(h)
+	w := removalpass.RemovalWait(h)
 	if !w.Unreadable || w.Present {
 		t.Fatalf("wait = %+v; want unreadable, not present", w)
 	}

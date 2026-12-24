@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,12 +43,12 @@ type turnRead struct {
 }
 
 // readTurn reads sessionID from a listing's rows and from its job state.
-func readTurn(rows []claudeSessionRow, jobsDir, sessionID string) (turnRead, error) {
+func readTurn(rows []removalpass.ClaudeSessionRow, jobsDir, sessionID string) (turnRead, error) {
 	var r turnRead
 	if row, ok := findSessionRow(rows, sessionID); ok {
 		r.Listed, r.PID, r.Status = true, row.PID, row.Status
 	}
-	js, data, err := readJobStateFileChecked(jobsDir, sessionID)
+	js, data, err := sessionlist.ReadJobStateFileChecked(jobsDir, sessionID)
 	if err != nil {
 		return r, err
 	}
@@ -225,7 +227,7 @@ func TestTurnReadRunning(t *testing.T) {
 
 func TestReadTurn(t *testing.T) {
 	const sid = "0d1db1e4-1873-4799-8eaa-9ff986014e3f"
-	rows := []claudeSessionRow{{ID: "other", SessionID: "other", PID: 1, Status: "busy"}, {ID: "0d1db1e4", SessionID: sid, PID: 7, Status: "idle"}}
+	rows := []removalpass.ClaudeSessionRow{{ID: "other", SessionID: "other", PID: 1, Status: "busy"}, {ID: "0d1db1e4", SessionID: sid, PID: 7, Status: "idle"}}
 	for _, tc := range []struct {
 		name, inFlight string
 		over           bool

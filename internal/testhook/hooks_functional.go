@@ -23,13 +23,18 @@ const probeEnv = "NIWA_TEST_GIT_ENV_PROBE"
 
 // Fault returns testfault.Maybe(label): an error when NIWA_TEST_FAULT holds
 // a spec for label.
-func Fault(label string) error { return testfault.Maybe(label) }
+func Fault(label string) error {
+	if !enabled.Load() {
+		return nil
+	}
+	return testfault.Maybe(label)
+}
 
 // MirrorLockWait returns the wait NIWA_TEST_MIRROR_LOCK_WAIT gives when it
 // parses as a Go duration above zero and below def, and def otherwise. It
 // shortens a wait and never lengthens one, as NIWA_TEST_VAULT_TIMEOUT does.
 func MirrorLockWait(def time.Duration) time.Duration {
-	raw := os.Getenv(lockWaitEnv)
+	raw := getenv(lockWaitEnv)
 	if raw == "" {
 		return def
 	}
@@ -55,7 +60,7 @@ type probeLine struct {
 // from concurrent commands land whole. A failure to write is ignored: the
 // probe never changes what the command does.
 func ProbeGitEnv(kind, call string, env []string) {
-	path := os.Getenv(probeEnv)
+	path := getenv(probeEnv)
 	if path == "" {
 		return
 	}

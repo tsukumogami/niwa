@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -197,8 +198,10 @@ if [ -f ".niwa/answers/items-$sid" ]; then items=$(cat ".niwa/answers/items-$sid
 printf '{"v":1,"wait":{"id":"w-1","harness_session":"%s","activity_hook":"seen","items":%s,"ended_at":null}}\n' "$sid" "$items"
 `)
 	f.writeConfig(t, "[[sources]]\norg = \"acme\"\nrepos = [\"app\"]\n\n"+answersTable("waits", script))
-	oldNow, oldToken, oldScope, oldAnswerNow := wakeNow, wakeToken, wakeScopeFor, answerNow
-	t.Cleanup(func() { wakeNow, wakeToken, wakeScopeFor, answerNow = oldNow, oldToken, oldScope, oldAnswerNow })
+	oldNow, oldToken, oldScope, oldAnswerNow := wakeNow, wakeToken, wakeScopeFor, removalpass.AnswerNow
+	t.Cleanup(func() {
+		wakeNow, wakeToken, wakeScopeFor, removalpass.AnswerNow = oldNow, oldToken, oldScope, oldAnswerNow
+	})
 	wakeNow = func() time.Time { return f.clock }
 	wakeToken = func() string {
 		if v := os.Getenv("GH_TOKEN"); v != checksFakeToken || os.Getenv("GITHUB_TOKEN") != "" {
@@ -467,7 +470,7 @@ func TestWakeChecksEachReasonWordOnce(t *testing.T) {
 		{clidoc.WakeUnknownRefInvalid, []string{checksItem("https://github.com/acme/app/pull/7/", "build")}, nil},
 		{clidoc.WakeUnknownRepoOutsideWorkspace, []string{checksItem(checksTestOutsideRef, "build")}, nil},
 		{clidoc.WakeUnknownConfigUnreadable, []string{pull}, func(t *testing.T, f *checksPassFixture) {
-			wakeScopeFor = func(*answerGate, string) (*watch.WorkspaceScope, error) {
+			wakeScopeFor = func(*removalpass.AnswerGate, string) (*watch.WorkspaceScope, error) {
 				return nil, errors.New("the workspace configuration can't be read")
 			}
 		}},
@@ -495,7 +498,7 @@ func TestWakeChecksEachReasonWordOnce(t *testing.T) {
 			// so the waits run spends the pass's whole budget.
 			var mu sync.Mutex
 			at := f.clock
-			answerNow = func() time.Time {
+			removalpass.AnswerNow = func() time.Time {
 				mu.Lock()
 				defer mu.Unlock()
 				at = at.Add(wakePassBudget)

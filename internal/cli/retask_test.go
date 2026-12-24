@@ -24,6 +24,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -83,7 +85,7 @@ func newRetaskFixture(t *testing.T, mod func(*retaskFixture, *retaskSetup)) *ret
 
 	// The real listing, through the stub, replaces the resume fixture's seam;
 	// its cleanup puts the original back.
-	listClaudeSessionsFunc = realListClaudeSessions
+	removalpass.ListClaudeSessionsFunc = removalpass.RealListClaudeSessions
 	stub, err := claudestub.New(t.TempDir(), f.home)
 	if err != nil {
 		t.Fatal(err)
@@ -854,9 +856,9 @@ func TestRetaskStateWords(t *testing.T) {
 	})
 	t.Run("concurrency/no flock", func(t *testing.T) {
 		rf := newRetaskFixture(t, nil)
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		assertRefusal(t, err, resumeTestInstance, retaskConcurrency)
 		if calls := rf.stubCalls(t); len(calls) != 0 {
@@ -1026,11 +1028,11 @@ func TestRetaskBounds(t *testing.T) {
 func TestRetaskFinalReread(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		mutate func(rf *retaskFixture, rows []claudeSessionRow) []claudeSessionRow
+		mutate func(rf *retaskFixture, rows []removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow
 		state  string
 	}{
-		{"job entry removed", func(_ *retaskFixture, rows []claudeSessionRow) []claudeSessionRow {
-			var out []claudeSessionRow
+		{"job entry removed", func(_ *retaskFixture, rows []removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow {
+			var out []removalpass.ClaudeSessionRow
 			for _, r := range rows {
 				if r.SessionID != resumeTestSessionID {
 					out = append(out, r)
@@ -1038,10 +1040,10 @@ func TestRetaskFinalReread(t *testing.T) {
 			}
 			return out
 		}, retaskJobEntryGone},
-		{"stray rooted at the instance", func(rf *retaskFixture, rows []claudeSessionRow) []claudeSessionRow {
-			return append(rows, claudeSessionRow{ID: "22222222", SessionID: retaskTestOtherSID, Cwd: rf.instancePath(), PID: 1, Status: "idle"})
+		{"stray rooted at the instance", func(rf *retaskFixture, rows []removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow {
+			return append(rows, removalpass.ClaudeSessionRow{ID: "22222222", SessionID: retaskTestOtherSID, Cwd: rf.instancePath(), PID: 1, Status: "idle"})
 		}, retaskStraySession},
-		{"mapped row running again", func(_ *retaskFixture, rows []claudeSessionRow) []claudeSessionRow {
+		{"mapped row running again", func(_ *retaskFixture, rows []removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow {
 			for i := range rows {
 				if rows[i].SessionID == resumeTestSessionID {
 					rows[i].PID, rows[i].Status = 4242, "idle"
@@ -1053,8 +1055,8 @@ func TestRetaskFinalReread(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, nil)
 			settled := false
-			listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
-				rows, err := realListClaudeSessions(ctx)
+			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+				rows, err := removalpass.RealListClaudeSessions(ctx)
 				if err != nil || settled {
 					if settled {
 						rows = c.mutate(rf, rows)
@@ -1062,7 +1064,7 @@ func TestRetaskFinalReread(t *testing.T) {
 					return rows, err
 				}
 				if claudestub.Count(rf.stubCalls(t), "stop") > 0 {
-					if r, ok := findSessionRow(rows, resumeTestSessionID); ok && !r.running() {
+					if r, ok := findSessionRow(rows, resumeTestSessionID); ok && !r.Running() {
 						settled = true
 					}
 				}
@@ -1527,11 +1529,11 @@ func TestRetaskWritesNothing(t *testing.T) {
 
 // scriptedList answers the listing seam from a script of answers, repeating
 // the last one.
-func scriptedList(t *testing.T, answers ...[]claudeSessionRow) *int {
+func scriptedList(t *testing.T, answers ...[]removalpass.ClaudeSessionRow) *int {
 	t.Helper()
 	calls := 0
-	prev := listClaudeSessionsFunc
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	prev := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		i := calls
 		calls++
 		if i >= len(answers) {
@@ -1539,26 +1541,26 @@ func scriptedList(t *testing.T, answers ...[]claudeSessionRow) *int {
 		}
 		return answers[i], nil
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
 	return &calls
 }
 
 func TestRetaskVerify(t *testing.T) {
 	inst := canonicalTempDir(t)
 	v := workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: inst}
-	mapped := func(running bool) claudeSessionRow {
-		r := claudeSessionRow{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: inst}
+	mapped := func(running bool) removalpass.ClaudeSessionRow {
+		r := removalpass.ClaudeSessionRow{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: inst}
 		if running {
 			r.PID, r.Status = 4242, "idle"
 		}
 		return r
 	}
-	cp := claudeSessionRow{ID: "c0de0001", SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: inst, PID: 1, Status: "idle"}
+	cp := removalpass.ClaudeSessionRow{ID: "c0de0001", SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: inst, PID: 1, Status: "idle"}
 	before := map[string]bool{resumeTestSessionID: true}
 
 	shortenRetaskBounds(t, time.Second, 10*time.Second)
 	t.Run("delivered at the first running poll", func(t *testing.T) {
-		calls := scriptedList(t, []claudeSessionRow{mapped(false)}, []claudeSessionRow{mapped(true)})
+		calls := scriptedList(t, []removalpass.ClaudeSessionRow{mapped(false)}, []removalpass.ClaudeSessionRow{mapped(true)})
 		r := &retaskRun{ctx: context.Background(), v: v}
 		if got, _ := r.verify(before); got != "" {
 			t.Errorf("verify = %q, want delivered", got)
@@ -1568,7 +1570,7 @@ func TestRetaskVerify(t *testing.T) {
 		}
 	})
 	t.Run("a new rooted id is a copy even when the mapped row runs", func(t *testing.T) {
-		scriptedList(t, []claudeSessionRow{mapped(true), cp})
+		scriptedList(t, []removalpass.ClaudeSessionRow{mapped(true), cp})
 		r := &retaskRun{ctx: context.Background(), v: v}
 		got, copies := r.verify(before)
 		if got != retaskCopyStarted || len(copies) != 1 || copies[0].ID != cp.ID {
@@ -1576,7 +1578,7 @@ func TestRetaskVerify(t *testing.T) {
 		}
 	})
 	t.Run("a vanished row is unconfirmed at once", func(t *testing.T) {
-		scriptedList(t, []claudeSessionRow{})
+		scriptedList(t, []removalpass.ClaudeSessionRow{})
 		r := &retaskRun{ctx: context.Background(), v: v}
 		start := time.Now()
 		if got, _ := r.verify(before); got != retaskWakeUnconfirmed {
@@ -1588,7 +1590,7 @@ func TestRetaskVerify(t *testing.T) {
 	})
 	t.Run("the deadline is unconfirmed", func(t *testing.T) {
 		shortenRetaskBounds(t, time.Second, 50*time.Millisecond)
-		scriptedList(t, []claudeSessionRow{mapped(false)})
+		scriptedList(t, []removalpass.ClaudeSessionRow{mapped(false)})
 		r := &retaskRun{ctx: context.Background(), v: v}
 		if got, _ := r.verify(before); got != retaskWakeUnconfirmed {
 			t.Errorf("verify = %q, want wake-unconfirmed", got)
@@ -1600,32 +1602,38 @@ func TestRetaskCopyRemovalConditions(t *testing.T) {
 	const copySID = "c0de0001-0001-4001-8001-000000000001"
 	type cond struct {
 		name   string
-		copy   func(inst string) claudeSessionRow
-		fresh  func(t *testing.T, inst string, cp claudeSessionRow) []claudeSessionRow
-		before func(cp claudeSessionRow) map[string]bool
+		copy   func(inst string) removalpass.ClaudeSessionRow
+		fresh  func(t *testing.T, inst string, cp removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow
+		before func(cp removalpass.ClaudeSessionRow) map[string]bool
 	}
-	live := func(inst string) claudeSessionRow {
-		return claudeSessionRow{ID: "c0de0001", SessionID: copySID, Cwd: inst, PID: 1, Status: "idle"}
+	live := func(inst string) removalpass.ClaudeSessionRow {
+		return removalpass.ClaudeSessionRow{ID: "c0de0001", SessionID: copySID, Cwd: inst, PID: 1, Status: "idle"}
 	}
-	same := func(_ *testing.T, _ string, cp claudeSessionRow) []claudeSessionRow { return []claudeSessionRow{cp} }
+	same := func(_ *testing.T, _ string, cp removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow {
+		return []removalpass.ClaudeSessionRow{cp}
+	}
 	conds := []cond{
-		{name: "unsafe short id", copy: func(inst string) claudeSessionRow { c := live(inst); c.ID = "-rf"; return c }, fresh: same},
-		{name: "invalid session id", copy: func(inst string) claudeSessionRow { c := live(inst); c.SessionID = "c0de0001;x"; return c }, fresh: same},
-		{name: "missing from a fresh listing", copy: live, fresh: func(*testing.T, string, claudeSessionRow) []claudeSessionRow { return nil }},
-		{name: "cwd in a sibling", copy: live, fresh: func(_ *testing.T, inst string, cp claudeSessionRow) []claudeSessionRow {
+		{name: "unsafe short id", copy: func(inst string) removalpass.ClaudeSessionRow { c := live(inst); c.ID = "-rf"; return c }, fresh: same},
+		{name: "invalid session id", copy: func(inst string) removalpass.ClaudeSessionRow { c := live(inst); c.SessionID = "c0de0001;x"; return c }, fresh: same},
+		{name: "missing from a fresh listing", copy: live, fresh: func(*testing.T, string, removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow { return nil }},
+		{name: "cwd in a sibling", copy: live, fresh: func(_ *testing.T, inst string, cp removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow {
 			cp.Cwd = inst + "x"
-			return []claudeSessionRow{cp}
+			return []removalpass.ClaudeSessionRow{cp}
 		}},
-		{name: "cwd through a symlink out of the instance", copy: live, fresh: func(t *testing.T, inst string, cp claudeSessionRow) []claudeSessionRow {
+		{name: "cwd through a symlink out of the instance", copy: live, fresh: func(t *testing.T, inst string, cp removalpass.ClaudeSessionRow) []removalpass.ClaudeSessionRow {
 			link := filepath.Join(inst, "out")
 			if err := os.Symlink(canonicalTempDir(t), link); err != nil {
 				t.Fatal(err)
 			}
 			cp.Cwd = link
-			return []claudeSessionRow{cp}
+			return []removalpass.ClaudeSessionRow{cp}
 		}},
-		{name: "the mapped id", copy: func(inst string) claudeSessionRow { c := live(inst); c.SessionID = resumeTestSessionID; return c }, fresh: same},
-		{name: "rooted before the wake", copy: live, fresh: same, before: func(cp claudeSessionRow) map[string]bool {
+		{name: "the mapped id", copy: func(inst string) removalpass.ClaudeSessionRow {
+			c := live(inst)
+			c.SessionID = resumeTestSessionID
+			return c
+		}, fresh: same},
+		{name: "rooted before the wake", copy: live, fresh: same, before: func(cp removalpass.ClaudeSessionRow) map[string]bool {
 			return map[string]bool{resumeTestSessionID: true, cp.SessionID: true}
 		}},
 	}
@@ -1640,7 +1648,7 @@ func TestRetaskCopyRemovalConditions(t *testing.T) {
 				before = c.before(cp)
 			}
 			r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: inst}, target: resumeTestInstance}
-			_, err := r.handleCopies([]claudeSessionRow{cp}, before)
+			_, err := r.handleCopies([]removalpass.ClaudeSessionRow{cp}, before)
 			msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
 			if !strings.Contains(msg, "a person stops and removes it in Claude Code:") || !strings.Contains(msg, "\nshort id ") {
 				t.Errorf("copy-left lacks the manual commands: %s", msg)
@@ -1702,8 +1710,8 @@ func TestRetaskHostileIDs(t *testing.T) {
 	for _, bad := range hostile {
 		t.Run("listing row "+bad[:min(len(bad), 8)], func(t *testing.T) {
 			rf := newRetaskFixture(t, nil)
-			listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
-				return []claudeSessionRow{{ID: bad, SessionID: resumeTestSessionID, Cwd: rf.instancePath(), PID: 1, Status: "idle"}}, nil
+			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+				return []removalpass.ClaudeSessionRow{{ID: bad, SessionID: resumeTestSessionID, Cwd: rf.instancePath(), PID: 1, Status: "idle"}}, nil
 			}
 			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 			assertRefusal(t, err, resumeTestInstance, retaskStateUnknown)
@@ -1711,9 +1719,9 @@ func TestRetaskHostileIDs(t *testing.T) {
 		})
 		t.Run("rooted row "+bad[:min(len(bad), 8)], func(t *testing.T) {
 			rf := newRetaskFixture(t, nil)
-			listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
-				rows, err := realListClaudeSessions(ctx)
-				return append(rows, claudeSessionRow{ID: bad, SessionID: bad, Cwd: rf.instancePath(), PID: 1, Status: "idle"}), err
+			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+				rows, err := removalpass.RealListClaudeSessions(ctx)
+				return append(rows, removalpass.ClaudeSessionRow{ID: bad, SessionID: bad, Cwd: rf.instancePath(), PID: 1, Status: "idle"}), err
 			}
 			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 			msg := assertRefusal(t, err, resumeTestInstance, retaskStraySession)
@@ -1758,12 +1766,12 @@ func TestRetaskCoreLockHolderNamesCaller(t *testing.T) {
 	recordHolders := func(t *testing.T) *[]string {
 		t.Helper()
 		var holders []string
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(inst, holder string) (func(), error) {
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(inst, holder string) (func(), error) {
 			holders = append(holders, holder)
 			return prev(inst, holder)
 		}
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		return &holders
 	}
 
@@ -1773,7 +1781,7 @@ func TestRetaskCoreLockHolderNamesCaller(t *testing.T) {
 		if _, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
 			t.Fatalf("retask: %v", err)
 		}
-		if want := instanceLockHolder(verbRetask); !slices.Contains(*holders, want) {
+		if want := instancelock.Holder(verbRetask); !slices.Contains(*holders, want) {
 			t.Errorf("lock holders = %q, want %q among them", *holders, want)
 		}
 		for _, h := range *holders {
@@ -1814,7 +1822,7 @@ func TestRetaskCoreLockHolderNamesCaller(t *testing.T) {
 		if !errors.Is(err, stopHere) {
 			t.Fatalf("core = %v, want the PreStop probe's error", err)
 		}
-		if want := instanceLockHolder("watch"); len(*holders) != 1 || (*holders)[0] != want {
+		if want := instancelock.Holder("watch"); len(*holders) != 1 || (*holders)[0] != want {
 			t.Errorf("lock holders = %q, want only %q", *holders, want)
 		}
 		if !errors.Is(probeErr, workspace.ErrLockHeld) || !strings.Contains(probeErr.Error(), "niwa watch (pid") {

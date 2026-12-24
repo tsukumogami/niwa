@@ -18,6 +18,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -95,7 +97,7 @@ func (f *watchContinueFixture) assertFollowupRefused(t *testing.T, err error, wo
 		t.Errorf("a draft appeared at %s", f.loadRecord(t).DraftPath)
 	}
 	// The review is still listed, by the same record.
-	if recs := stagedReviewRecords(f.root); len(recs) != 1 || recs[0].Handle != watchContinueHandle {
+	if recs := sessionlist.StagedReviewRecords(f.root); len(recs) != 1 || recs[0].Handle != watchContinueHandle {
 		t.Errorf("staged reviews = %+v, want the one review still listed", recs)
 	}
 }
@@ -150,7 +152,7 @@ func TestReviewFollowup_DeliversTheTextExactly(t *testing.T) {
 			if sess["session_id"] != watchCharSessionID {
 				t.Errorf("session = %v, want the review's session id", doc["session"])
 			}
-			if row := reviewSessionRow(f.root, rec, time.Now()); row.SessionRole != watch.SessionRolePRReviewer {
+			if row := sessionlist.ReviewSessionRow(f.root, rec, time.Now(), idleGraceWarning); row.SessionRole != watch.SessionRolePRReviewer {
 				t.Errorf("session_role = %q, want %q", row.SessionRole, watch.SessionRolePRReviewer)
 			}
 		})
@@ -281,9 +283,9 @@ func TestReviewFollowup_Refusals(t *testing.T) {
 	})
 	t.Run("review-locked-unsupported", func(t *testing.T) {
 		f := newFollowupFixture(t, false, nil)
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		before := f.recordBytes(t)
 		_, _, err := f.followup(t, false, false)
 		f.assertFollowupRefused(t, err, retaskReviewLocked, before)

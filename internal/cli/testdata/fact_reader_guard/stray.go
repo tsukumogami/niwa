@@ -6,22 +6,22 @@ package stray
 type destroyer struct{}
 
 func destroyLike(root string, c any) {
-	_ = sessionModeFact(root, c)
-	_ = sessionHold(root, "id")
+	_ = sessionlist.ModeFact(root, c)
+	_ = sessionlist.Hold(root, "id")
 }
 
 func (destroyer) resetLike(c any) {
-	_ = sessionActivity(c, nil)
+	_ = sessionlist.Activity(c, nil)
 	_ = buildSessionFacts(c)
 }
 
 func closureLike() {
-	f := func() { _, _ = unitSessionFacts(nil, "", "", "", nil) }
+	f := func() { _, _ = removalpass.UnitSessionFacts(nil, "", "", "", nil) }
 	f()
 }
 
 func (destroyer) cleanupLike() {
-	_, _ = unitSessionFactsFunc(nil, "", "", "", nil)
+	_, _ = removalpass.UnitSessionFactsFunc(nil, "", "", "", nil)
 	_, _ = runPass(nil, "", 0, nil)
 }
 

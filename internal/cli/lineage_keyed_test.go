@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -86,15 +87,15 @@ func TestDispatchLineage_KeyBoundRootCallerIsKeyed(t *testing.T) {
 			// the child by: the keyed session's own dispatch, read from the
 			// real record and entry, so the child's current grant is still
 			// capped by it rather than falling back to its recorded grant.
-			if ids, ok := dispatchersOf(root, e, &rec); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
-				t.Errorf("dispatchersOf = %v, %v; want [%s], true", ids, ok, parentDispatchID)
+			if ids, ok := authcheck.DispatchersOf(root, e, &rec); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
+				t.Errorf("DispatchersOf = %v, %v; want [%s], true", ids, ok, parentDispatchID)
 			}
 			// A record written before the record linked a keyed parent has
 			// an empty parent dispatch, and finds the same dispatchers.
 			older := rec
 			older.ParentDispatchID, older.ParentDispatchSource = "", authority.ParentSourceNone
-			if ids, ok := dispatchersOf(root, e, &older); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
-				t.Errorf("dispatchersOf with an older record = %v, %v; want [%s], true", ids, ok, parentDispatchID)
+			if ids, ok := authcheck.DispatchersOf(root, e, &older); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
+				t.Errorf("DispatchersOf with an older record = %v, %v; want [%s], true", ids, ok, parentDispatchID)
 			}
 		})
 	}
@@ -271,8 +272,8 @@ func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
 			if tc.recorded != nil {
 				rec = &authority.Record{ParentDispatchID: *tc.recorded}
 			}
-			keyedIDs, keyedOK := dispatchersOf(root, lineage.Entry{ParentSession: tc.keyedS, ParentDispatch: tc.keyedD}, rec)
-			beforeIDs, beforeOK := dispatchersOf(root, lineage.Entry{ParentSession: tc.beforeS, ParentDispatch: tc.beforeD}, rec)
+			keyedIDs, keyedOK := authcheck.DispatchersOf(root, lineage.Entry{ParentSession: tc.keyedS, ParentDispatch: tc.keyedD}, rec)
+			beforeIDs, beforeOK := authcheck.DispatchersOf(root, lineage.Entry{ParentSession: tc.beforeS, ParentDispatch: tc.beforeD}, rec)
 			if keyedOK != beforeOK || !reflect.DeepEqual(keyedIDs, beforeIDs) {
 				t.Errorf("keyed: %v %v; handed/mapped: %v %v; want the same", keyedIDs, keyedOK, beforeIDs, beforeOK)
 			}
@@ -354,7 +355,7 @@ func TestDispatchLineage_KeyedParentLeavesTheGrandchildUnchanged(t *testing.T) {
 			writeShowRecord(t, inst, showRecord(victimDispatchID, authority.Supervised, authority.LayerWorkspace))
 		}
 		all := authority.Authorities()
-		childHeld = grantResolver{root: root, policy: authority.Policy{BaseCeiling: &all}}.grant(rec)
+		childHeld = authcheck.GrantResolver{Root: root, Policy: authority.Policy{BaseCeiling: &all}}.Grant(rec)
 
 		// The child dispatches the grandchild as the session its caller key
 		// identifies: an agent session nothing identifies holds none.

@@ -13,6 +13,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -27,11 +29,11 @@ func newRefusedLaunchFixture(t *testing.T, n int) (*dispatchFakes, *createFlowFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := os.ReadFile(workspaceConfigPath(f.root))
+	cfg, err := os.ReadFile(sessionlist.WorkspaceConfigPath(f.root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, workspaceConfigPath(root), string(cfg))
+	writeTestFile(t, sessionlist.WorkspaceConfigPath(root), string(cfg))
 	mapEphemeral(t, root, heldSessionID, filepath.Join(root, filepath.Base(f.root)), true)
 	listJob(t, jobs, heldSessionID)
 	t.Setenv("NIWA_INSTANCE_ROOT", "")
@@ -155,7 +157,7 @@ func TestRefusedLaunch_CreateSkippingTheCheckAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(root, "testws+held")
-	unlock, err := takeInstanceLock(target, "removal")
+	unlock, err := instancelock.Take(target, "removal")
 	if err != nil {
 		t.Fatal(err)
 	}

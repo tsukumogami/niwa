@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -23,13 +24,13 @@ func TestPlaceJobDirs_AnUnreadableSessionStoreKeepsTheUnit(t *testing.T) {
 	// A file where the directory was: reading it fails, and not as missing.
 	writeTestFile(t, store, "")
 
-	a := &passActor{root: f.root, jobsDir: f.jobsDir}
+	a := &removalpass.PassActor{Root: f.root, JobsDir: f.jobsDir}
 	unit := removal.Unit{InstancePath: f.inst, Marked: true}
-	dirs := a.placeJobDirs(passUnit{reapTarget: reapTarget{SessionID: passSessionID, InstancePath: f.inst}}, &unit)
-	if len(dirs.keeps) != 1 || !strings.Contains(dirs.keeps[0].Evidence, "the session store can't be read") {
-		t.Fatalf("keeps %+v; want the unread session store", dirs.keeps)
+	dirs := a.PlaceJobDirs(removalpass.PassUnit{ReapTarget: removalpass.ReapTarget{SessionID: passSessionID, InstancePath: f.inst}}, &unit)
+	if len(dirs.Keeps) != 1 || !strings.Contains(dirs.Keeps[0].Evidence, "the session store can't be read") {
+		t.Fatalf("keeps %+v; want the unread session store", dirs.Keeps)
 	}
-	if v := a.withJobDirs(removal.Verdict{Kind: removal.Reap}, unit, dirs); v.Kind != removal.Keep {
+	if v := a.WithJobDirs(removal.Verdict{Kind: removal.Reap}, unit, dirs); v.Kind != removal.Keep {
 		t.Fatalf("verdict %+v; want the unit kept", v)
 	}
 }
@@ -55,7 +56,7 @@ func TestJobDirs_AReleaseDoesntLetGoOfWorkInAJobDirectory(t *testing.T) {
 	with := unit
 	with.JobDir = dir
 	for name, v := range map[string]removal.Verdict{
-		"alone":             judgeJobDir(context.Background(), unit, policy, doomedJobDir{session: mappedSessionRow(secondSessionID), dir: dir}),
+		"alone":             removalpass.JudgeJobDir(context.Background(), unit, policy, removalpass.DoomedJobDir{Session: removalpass.MappedSessionRow(secondSessionID), Dir: dir}),
 		"with the instance": removal.EvaluateHand(context.Background(), with, policy),
 	} {
 		kept := slices.ContainsFunc(v.Checks, func(c removal.Check) bool { return strings.Contains(c.Evidence, "never-pushed") })

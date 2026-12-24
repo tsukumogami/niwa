@@ -1,0 +1,41 @@
+niwa reap --verdict-only --json fixture-unnamed
+exit 0
+--- standard output
+{
+  "schema": "niwa.verdicts/v1",
+  "judgment": [
+    "scan",
+    "hand",
+    "gate",
+    "session",
+    "liveness"
+  ],
+  "units": [
+    {
+      "instance": "fixture-unnamed",
+      "verdict": "keep",
+      "reached": true,
+      "checks": [
+        {
+          "check": "session",
+          "paths": [],
+          "evidence": "a damaged record may name it; repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: parsing session record 99999999-0000-4000-8000-000000000009.json: unexpected end of JSON input",
+          "answer": "could-not-check",
+          "due": false
+        }
+      ],
+      "paths": [
+        {
+          "path": ".niwa/",
+          "class": "generated",
+          "notice": ""
+        }
+      ],
+      "trim": [],
+      "trim_kept": [],
+      "over": null,
+      "removal_answer": "could-not-check"
+    }
+  ]
+}
+--- standard error

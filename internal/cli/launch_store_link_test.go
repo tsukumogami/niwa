@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -33,11 +34,11 @@ func TestSweepLeavesASymlinkedLaunchStoreAlone(t *testing.T) {
 	now := time.Now().UTC()
 	// The record is past its grace and its transcript is gone, so a sweep
 	// that read it would remove it.
-	root, home, rec := launchRecordFixture(t, now.Add(-2*launchRecordGrace))
+	root, home, rec := launchRecordFixture(t, now.Add(-2*removalpass.LaunchRecordGrace))
 	target := linkLaunchStore(t, root)
 
 	var w bytes.Buffer
-	if n := sweepLaunchRecords(root, home, &w, now); n != 0 {
+	if n := removalpass.SweepLaunchRecords(root, home, &w, now); n != 0 {
 		t.Errorf("removed %d records through a symlinked store", n)
 	}
 	if _, err := os.Stat(filepath.Join(target, rec.DispatchID+".json")); err != nil {
@@ -51,7 +52,7 @@ func TestSweepLeavesASymlinkedLaunchStoreAlone(t *testing.T) {
 // A missing launch store still sweeps as empty, with nothing said.
 func TestSweepOfAMissingLaunchStoreSaysNothing(t *testing.T) {
 	var w bytes.Buffer
-	if n := sweepLaunchRecords(t.TempDir(), t.TempDir(), &w, time.Now()); n != 0 || w.Len() != 0 {
+	if n := removalpass.SweepLaunchRecords(t.TempDir(), t.TempDir(), &w, time.Now()); n != 0 || w.Len() != 0 {
 		t.Errorf("removed %d, output %q", n, w.String())
 	}
 }

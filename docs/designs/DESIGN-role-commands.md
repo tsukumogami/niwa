@@ -397,7 +397,7 @@ Nothing here may fail the whole policy.
 
 Key assumptions:
 - The gate policy and the authority policy are loaded together, through
-  `loadPolicyLayers`, so the role filter can see the merged command rules.
+  `authcheck.LoadPolicyLayers`, so the role filter can see the merged command rules.
 
 #### Chosen: filter once at policy load into one resolved role set
 
@@ -423,7 +423,7 @@ to an authority stays with that authority. Only then is ask coverage checked.
 Role names keep the existing pattern, lowercase letters, digits and `-`, and
 are compared byte for byte, so `Upkeep` is an undeclared role, not `upkeep`.
 The personal global config (`GlobalConfigOverride`) has no `[authority]` or
-`[gate]` table and isn't one of `loadPolicyLayers`' layers; the design keeps it
+`[gate]` table and isn't one of `authcheck.LoadPolicyLayers`' layers; the design keeps it
 that way. Its parser gains a check that warns and ignores `authority`, `gate`
 and `instance_roles` keys there, so a personal config can't add a role, a
 liftable entry or a machine assignment. Diagnostics go to the
@@ -685,7 +685,7 @@ The binding file:
 
 ### Data Flow
 
-1. `loadPolicyLayers` reads the base config, the overlay and the machine
+1. `authcheck.LoadPolicyLayers` reads the base config, the overlay and the machine
    config as today. The gate command policy is merged first.
 2. The role resolver walks base roles, then overlay roles. For each entry it
    refuses shell syntax, any niwa apply-pipeline command, deny coverage

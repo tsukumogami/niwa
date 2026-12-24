@@ -1,0 +1,59 @@
+niwa reap --verdict-only --json fixture-stopped
+exit 0
+--- standard output
+{
+  "schema": "niwa.verdicts/v1",
+  "judgment": [
+    "scan",
+    "hand",
+    "gate",
+    "session",
+    "liveness"
+  ],
+  "units": [
+    {
+      "instance": "fixture-stopped",
+      "verdict": "reap",
+      "reached": true,
+      "checks": [],
+      "paths": [
+        {
+          "path": ".niwa/",
+          "class": "generated",
+          "notice": ""
+        },
+        {
+          "path": "job:state.json",
+          "class": "generated",
+          "notice": ""
+        }
+      ],
+      "trim": [],
+      "trim_kept": [],
+      "over": {
+        "state": "asked",
+        "answer": "over",
+        "exit": 0,
+        "reason": "the work landed",
+        "mark": {
+          "schema": "niwa.retire/v1",
+          "instance_name": "fixture-stopped",
+          "instance_created": "2026-03-04T05:06:07Z",
+          "marked_at": "<time>",
+          "marked_by": {
+            "niwa": "<version>",
+            "writer": "over"
+          },
+          "basis": {
+            "sessions": [
+              "22222222-0000-4000-8000-000000000002"
+            ],
+            "branches": []
+          }
+        }
+      },
+      "removal_answer": "removed"
+    }
+  ]
+}
+--- standard error

@@ -13,8 +13,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -147,7 +150,7 @@ func TestContinueWhenListedAtTheRootAgain(t *testing.T) {
 	// assertAtRoot checks that the listing and the job state name the root.
 	assertAtRoot := func(t *testing.T, rf *retaskFixture) {
 		t.Helper()
-		rows, err := listClaudeSessionsFunc(context.Background())
+		rows, err := removalpass.ListClaudeSessionsFunc(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -563,18 +566,18 @@ func TestSweepKeepsRecordOfMovedTranscript(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			now := time.Now().UTC()
-			root, home, rec := launchRecordFixture(t, now.Add(-2*launchRecordGrace))
+			root, home, rec := launchRecordFixture(t, now.Add(-2*removalpass.LaunchRecordGrace))
 			writeTranscript(t, root, home, rec)
 			inst := filepath.Join(root, rec.InstanceName)
 			dir := c.dir(inst)
 			p := moveTranscript(t, home, inst, dir, rec.SessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), dir))
-			if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+			if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 				t.Errorf("removed %d with the transcript at %s", n, p)
 			}
 			if err := os.Remove(p); err != nil {
 				t.Fatal(err)
 			}
-			if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 1 || launchRecordKept(t, root, rec) {
+			if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 1 || launchRecordKept(t, root, rec) {
 				t.Errorf("removed %d with the transcript gone, want 1", n)
 			}
 		})
@@ -590,22 +593,22 @@ func TestSessionReadsMovedTranscript(t *testing.T) {
 	f.writeTranscript(t, opening+transcriptTurn(at.Format(time.RFC3339Nano), "human", "reply"))
 	inst := filepath.Join(f.root, "inst-mode")
 	wt := filepath.Join(inst, ".niwa", "worktrees", "niwa-abcd1234")
-	p := moveTranscript(t, userHomeDir(), inst, wt, modeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
+	p := moveTranscript(t, enginebase.HomeDir(), inst, wt, modeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
 
 	doc, _ := f.facts(t, modeTestSession)
 	if want := (clidoc.Activity{State: clidoc.ActivityAt, At: at.Format(time.RFC3339)}); doc.Activity != want {
 		t.Errorf("activity = %+v, want %+v", doc.Activity, want)
 	}
-	if got := sessionTranscriptPath(userHomeDir(), inst, modeTestSession, ""); got != p {
-		t.Errorf("sessionTranscriptPath = %s, want %s", got, p)
+	if got := sessionlist.TranscriptPath(enginebase.HomeDir(), inst, modeTestSession, ""); got != p {
+		t.Errorf("TranscriptPath = %s, want %s", got, p)
 	}
 	// With nothing to find, readers get the root's path and report it
 	// missing themselves.
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := sessionTranscriptPath(userHomeDir(), inst, modeTestSession, ""), sessionattach.TranscriptPath(userHomeDir(), inst, modeTestSession); got != want {
-		t.Errorf("sessionTranscriptPath = %s, want %s", got, want)
+	if got, want := sessionlist.TranscriptPath(enginebase.HomeDir(), inst, modeTestSession, ""), sessionattach.TranscriptPath(enginebase.HomeDir(), inst, modeTestSession); got != want {
+		t.Errorf("TranscriptPath = %s, want %s", got, want)
 	}
 }
 
@@ -616,8 +619,8 @@ func TestWakeReadsAMovedDialog(t *testing.T) {
 	t.Setenv("HOME", home)
 	inst := t.TempDir()
 	wt := filepath.Join(inst, ".niwa", "worktrees", "niwa-abcd1234")
-	writeTestFile(t, sessionattach.TranscriptPath(userHomeDir(), inst, wakeTestSession), "")
-	p := moveTranscript(t, userHomeDir(), inst, wt, wakeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
+	writeTestFile(t, sessionattach.TranscriptPath(enginebase.HomeDir(), inst, wakeTestSession), "")
+	p := moveTranscript(t, enginebase.HomeDir(), inst, wt, wakeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
 
 	answer, read := readPendingCallsFunc, ""
 	readPendingCallsFunc = func(path string) ([]sources.PendingCall, error) {

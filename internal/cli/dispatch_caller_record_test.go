@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -21,7 +23,7 @@ func callerCapFor(t *testing.T, root, dir string, caller callerSession) *authori
 		t.Fatal(err)
 	}
 	all := authority.Authorities()
-	grants := grantResolver{root: root, policy: authority.Policy{BaseCeiling: &all}}
+	grants := authcheck.GrantResolver{Root: root, Policy: authority.Policy{BaseCeiling: &all}}
 	return callerCap(grants, caller, parent, cwdInstance, cwdInInstance)
 }
 
@@ -262,7 +264,7 @@ func TestReadCallerRecordID_OnlyASafeRecordIsRead(t *testing.T) {
 	})
 	t.Run("record too large", func(t *testing.T) {
 		dir := t.TempDir()
-		big := `{"pad":"` + strings.Repeat("x", maxCallerRecordBytes) + `"}`
+		big := `{"pad":"` + strings.Repeat("x", removalpass.MaxCallerRecordBytes) + `"}`
 		if err := os.WriteFile(filepath.Join(dir, r.FileName), []byte(big), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -271,9 +273,9 @@ func TestReadCallerRecordID_OnlyASafeRecordIsRead(t *testing.T) {
 		}
 	})
 	t.Run("record owned by someone else", func(t *testing.T) {
-		prev := callerRecordOwnerUID
-		callerRecordOwnerUID = func() int { return os.Getuid() + 1 }
-		t.Cleanup(func() { callerRecordOwnerUID = prev })
+		prev := removalpass.CallerRecordOwnerUID
+		removalpass.CallerRecordOwnerUID = func() int { return os.Getuid() + 1 }
+		t.Cleanup(func() { removalpass.CallerRecordOwnerUID = prev })
 		if got := readCallerRecordID(good, r); got != "" {
 			t.Errorf("read %q from a record another user owns", got)
 		}

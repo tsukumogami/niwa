@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -400,11 +402,11 @@ func TestStageDocument_KeptInstanceIsNotStagedAgain(t *testing.T) {
 	}
 	t.Cleanup(func() { dispatchLaunch = prevLaunch })
 	// The rule keeps any instance whose sessions' facts can't be read.
-	prevFacts := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+	prevFacts := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prevFacts })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prevFacts })
 	destroyed := 0
 	destroyInstanceFunc = func(string) error { destroyed++; return nil } // installWatchCharFakes restores the original
 

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -41,7 +43,7 @@ func (f *liveProofFixture) config(t *testing.T, url, defaultBranch string) {
 	}
 	cfg += "\n[groups." + f.group + "]\n\n[repos." + f.repo + "]\nurl = \"" + url + "\"\ngroup = \"" + f.group +
 		"\"\n\n[repos." + f.repo + ".claude]\nenabled = false\n"
-	putFile(t, workspaceConfigPath(f.ws), cfg)
+	putFile(t, sessionlist.WorkspaceConfigPath(f.ws), cfg)
 }
 
 // committed makes a worktree with one commit of its own and returns it and
@@ -167,7 +169,7 @@ func TestWorktreeBranchLive_AGlobalInsteadOfDoesNotApply(t *testing.T) {
 	other := filepath.Join(canonicalTempDir(t), "other.git")
 	passGit(t, f.repoPath, "init", "-q", "--bare", "-b", "main", other)
 	passGit(t, st.WorktreePath, "push", "-q", "file://"+other, tip+":refs/heads/main")
-	putFile(t, filepath.Join(userHomeDir(), ".gitconfig"), "[url \"file://"+other+"\"]\n\tinsteadOf = file://"+f.bare+"\n")
+	putFile(t, filepath.Join(enginebase.HomeDir(), ".gitconfig"), "[url \"file://"+other+"\"]\n\tinsteadOf = file://"+f.bare+"\n")
 	f.wantBranchKept(t, st, f.destroyWorktree(t, st))
 }
 

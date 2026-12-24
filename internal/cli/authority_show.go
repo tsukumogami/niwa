@@ -14,19 +14,17 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The read side's seams. Production uses the real readers and a two-second
-// watchdog; tests replace them to stall a read or count the mapping reads.
+// The read side's own seams; the record reads' are authcheck's. Production
+// uses a two-second watchdog, which a test shortens.
 var (
-	authorityReadRecord         = workspace.ReadAuthorityRecord
-	authorityReadCopy           = workspace.ReadAuthorityCopy
-	authorityReadSessionMapping = workspace.ReadSessionMapping
-	authorityReadLaunchRecord   = workspace.ReadLaunchRecordChecked
-	authorityWatchdog           = 2 * time.Second
+	authorityWatchdog = 2 * time.Second
 
 	// watchdogWorkStarted, when set, is handed a channel that closes once
 	// the work runUnderWatchdog or runGateUnderWatchdog started has
@@ -152,7 +150,7 @@ func selectBySession(id, cwd string) (dispatchSelection, error) {
 	if err != nil {
 		return dispatchSelection{}, err
 	}
-	m, err := authorityReadSessionMapping(root, id)
+	m, err := removalpass.AuthorityReadSessionMapping(root, id)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return dispatchSelection{PolicyDir: cwd}, nil
@@ -250,7 +248,7 @@ func readSelectedDispatch(sel dispatchSelectors, warn io.Writer) (dispatchAnswer
 		return dispatchAnswer{}, err
 	}
 	if s.Instance != "" {
-		rec, found, err := authorityReadRecord(s.Instance)
+		rec, found, err := authcheck.ReadRecord(s.Instance)
 		if err != nil {
 			var re *workspace.AuthorityRecordError
 			if errors.As(err, &re) {
@@ -432,12 +430,12 @@ func showHeldNow(ans dispatchAnswer) string {
 	if err != nil {
 		return "unknown (the workspace config can't be read)"
 	}
-	return authority.GrantListText(grantResolver{root: found.WorkspaceRoot, policy: p}.grant(ans.Record))
+	return authority.GrantListText(authcheck.GrantResolver{Root: found.WorkspaceRoot, Policy: p}.Grant(ans.Record))
 }
 
 // showPassable is the live passable set of the shown dispatch: what it may
 // pass on to the sessions it dispatches without holding it, as niwa authority
-// check reads it (grantResolver.passable, from the workspace-root copy, never
+// check reads it (authcheck.GrantResolver.Passable, from the workspace-root copy, never
 // the record's stored pass_on member). It is empty when the instance's
 // workspace or its config can't be read, so nothing reads as passable that
 // check wouldn't confirm.
@@ -453,7 +451,7 @@ func showPassable(ans dispatchAnswer) []authority.Authority {
 	if err != nil {
 		return nil
 	}
-	return grantResolver{root: found.WorkspaceRoot, policy: p}.passable(ans.Record.DispatchID, map[string]bool{})
+	return authcheck.GrantResolver{Root: found.WorkspaceRoot, Policy: p}.Passable(ans.Record.DispatchID, map[string]bool{})
 }
 
 // showLaunchPermission reads the permission mode the shown dispatch's worker
@@ -465,7 +463,7 @@ func showLaunchPermission(ans dispatchAnswer) authority.LaunchPermission {
 	if err != nil || !ok {
 		return authority.LaunchPermission{}
 	}
-	return launchPermission(found.WorkspaceRoot, ans.Record.DispatchID)
+	return authcheck.LaunchPermission(found.WorkspaceRoot, ans.Record.DispatchID)
 }
 
 // newAuthorityDecideCmd builds `niwa authority decide <point>`.
@@ -563,7 +561,7 @@ func printDecide(w io.Writer, point string, ans dispatchAnswer, jsonOut bool) er
 // failure class (never the path or the file's contents) for a record that
 // can't be used, so one bad record doesn't hide the other instances.
 func listAuthority(instancePath string) json.RawMessage {
-	rec, found, err := authorityReadRecord(instancePath)
+	rec, found, err := authcheck.ReadRecord(instancePath)
 	if err == nil && !found {
 		return nil
 	}

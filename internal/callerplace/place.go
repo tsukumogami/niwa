@@ -8,13 +8,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
-// The evidence phrases Place records. None holds a value read from an
-// environment.
+// The evidence phrases Place records, and the one Narrow does. None holds a
+// value read from an environment.
 const (
 	EvidenceCallerKey        = "caller key"
 	EvidenceUnmatchedKey     = "caller key identifies no session"
 	EvidenceNoTerminal       = "no controlling terminal"
 	EvidenceTerminalNoAgent  = "controlling terminal, no agent ancestor"
+	EvidenceNarrowedByClaim  = "narrowed by the caller's claim"
 	evidenceOwnVariableIsSet = " is set"
 )
 
@@ -71,4 +72,37 @@ func Place(root string) attribution.Attribution {
 		return attribution.Attribution{Kind: attribution.Unknown, Evidence: EvidenceNoTerminal}
 	}
 	return attribution.Attribution{Kind: attribution.Person, Evidence: EvidenceTerminalNoAgent}
+}
+
+// Narrow applies what a caller claims to be to what niwa worked out about it.
+// The order is person, agent, unknown, and a claim only ever moves placed
+// along it: a claim as wide as placed's kind or wider, and an empty one, which
+// claims nothing, returns placed as it is. A claim that is no Kind counts as
+// Unknown.
+//
+// A narrowed attribution names no session, and its evidence is
+// EvidenceNarrowedByClaim, which no placement records. So nothing that acts on
+// a placement's own evidence, as the unattended-person key does on
+// EvidenceNoTerminal, takes one for that placement.
+func Narrow(placed attribution.Attribution, claim attribution.Kind) attribution.Attribution {
+	if claim == "" || width(claim) >= width(placed.Kind) {
+		return placed
+	}
+	narrowed := attribution.Attribution{Kind: attribution.Unknown, Evidence: EvidenceNarrowedByClaim}
+	if claim == attribution.Agent {
+		narrowed.Kind = attribution.Agent
+	}
+	return narrowed
+}
+
+// width orders the kinds for Narrow, the widest highest. Anything else is as
+// narrow as Unknown.
+func width(k attribution.Kind) int {
+	switch k {
+	case attribution.Person:
+		return 2
+	case attribution.Agent:
+		return 1
+	}
+	return 0
 }

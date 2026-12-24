@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -31,21 +31,6 @@ import (
 //
 // Which modes are within which is internal/modecap's to say. This file finds
 // the dispatchers, decides which have no known mode, and words what is printed.
-
-// takesClaudeModes reports whether flags' permission flag is Claude Code's
-// own, so its values are the modes this cap compares.
-func takesClaudeModes(flags agentplan.LaunchFlags) bool {
-	return flags.PermissionMode == "--permission-mode"
-}
-
-// takesPermissionMode reports whether mode is one the agent spec describes
-// can have been launched with. The spec's own list is the set resume can put
-// in order, which leaves out auto and dontAsk; dispatch launches Claude Code
-// in those too, and a record of one is as good as any other.
-func takesPermissionMode(spec agentplan.LaunchSpec, mode string) bool {
-	return slices.Contains(spec.PermissionModes, mode) ||
-		takesClaudeModes(spec.Flags) && slices.Contains(config.DispatchPermissionModes, mode)
-}
 
 // dispatcherMode is the permission mode of one dispatcher this dispatch is
 // held to.
@@ -140,7 +125,7 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 	if c == nil || len(c.dispatchers) == 0 {
 		return nil
 	}
-	if !takesClaudeModes(flags) {
+	if !authcheck.TakesClaudeModes(flags) {
 		if c.permits(modecap.Bypass) {
 			return nil
 		}
@@ -168,7 +153,7 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
 		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.unplaced)
 	}
-	if c == nil || !takesClaudeModes(flags) {
+	if c == nil || !authcheck.TakesClaudeModes(flags) {
 		return mode, source
 	}
 	if c.permits(mode) {
@@ -212,7 +197,7 @@ func wakeNote(mode string) string {
 // to, and the calling session's own. No cap is no dispatcher, and so is an
 // agent session that shows no sign of one (placeUnkeyedCaller). Every other
 // caller niwa can't verify has an unknown mode.
-func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.DispatcherCap, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
+func dispatcherModes(grants authcheck.GrantResolver, caller callerSession, cap *authority.DispatcherCap, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
 	if cap == nil {
 		return nil
 	}
@@ -223,12 +208,12 @@ func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.
 	case anchored.DispatchID == "":
 		c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: "niwa can't tell which dispatch made the instance this runs in"})
 	default:
-		c.dispatchers = append(c.dispatchers, launchedMode(grants.root, anchored.DispatchID))
+		c.dispatchers = append(c.dispatchers, launchedMode(grants.Root, anchored.DispatchID))
 	}
 	switch {
 	case cap.Stripped == "":
 		if anchored == nil || cap.DispatchID != anchored.DispatchID {
-			c.dispatchers = append(c.dispatchers, launchedMode(grants.root, cap.DispatchID))
+			c.dispatchers = append(c.dispatchers, launchedMode(grants.Root, cap.DispatchID))
 		}
 	case caller.Unattended:
 		c.dispatchers = append(c.dispatchers, dispatcherMode{
@@ -236,7 +221,7 @@ func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.
 			wayOut:  dispatchUnattendedRoute,
 		})
 	default:
-		origin := placeUnkeyedCaller(grants.root, caller)
+		origin := placeUnkeyedCaller(grants.Root, caller)
 		c.unplaced = origin.unplaced
 		if origin.unknown != "" {
 			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: origin.unknown})
@@ -254,7 +239,7 @@ func launchedMode(root, dispatchID string) dispatcherMode {
 		d.unknown = "the workspace's launch records can't be read"
 		return d
 	}
-	rec, err := authorityReadLaunchRecord(root, dispatchID)
+	rec, err := workspace.ReadLaunchRecordChecked(root, dispatchID)
 	if err != nil {
 		d.unknown = "its launch record is missing or fails its checks"
 		return d
@@ -264,11 +249,11 @@ func launchedMode(root, dispatchID string) dispatcherMode {
 		d.unknown = "its launch record names an agent niwa doesn't know"
 		return d
 	}
-	if spec, ok := dispatchLaunchSpec(ag); !ok || !takesClaudeModes(spec.Flags) {
+	if spec, ok := enginebase.DispatchLaunchSpec(ag); !ok || !authcheck.TakesClaudeModes(spec.Flags) {
 		d.unknown = fmt.Sprintf("it is a %s session, which has no permission mode", ag)
 		return d
 	}
-	perm := recordLaunchPermission(rec)
+	perm := authcheck.RecordLaunchPermission(rec)
 	if !perm.Found {
 		d.unknown = "its launch record holds a mode its agent doesn't have"
 		return d

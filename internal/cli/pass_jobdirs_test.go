@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 const secondSessionID = "77777777-7777-4777-8777-777777777777"
@@ -39,7 +40,7 @@ func (f markedPass) addSession(t *testing.T, id string) string {
 	if err := os.Chtimes(state, old, old); err != nil {
 		t.Fatal(err)
 	}
-	f.fake.rows = append(f.fake.rows, claudeSessionRow{ID: id[:8], SessionID: id})
+	f.fake.rows = append(f.fake.rows, removalpass.ClaudeSessionRow{ID: id[:8], SessionID: id})
 	return dir
 }
 
@@ -73,14 +74,14 @@ func (f markedPass) keepJobFile(t *testing.T, path, content string) {
 // failJobsRoot makes every listing of the jobs root from the nth on fail.
 func failJobsRoot(t *testing.T, nth int, err error) {
 	t.Helper()
-	prev, calls := listJobsRoot, 0
-	listJobsRoot = func(dir string) ([]os.DirEntry, error) {
+	prev, calls := removalpass.ListJobsRoot, 0
+	removalpass.ListJobsRoot = func(dir string) ([]os.DirEntry, error) {
 		if calls++; calls >= nth {
 			return nil, &fs.PathError{Op: "open", Path: dir, Err: err}
 		}
 		return prev(dir)
 	}
-	t.Cleanup(func() { listJobsRoot = prev })
+	t.Cleanup(func() { removalpass.ListJobsRoot = prev })
 }
 
 func TestPassJobDirs_TwoCleanSessionsAreReaped(t *testing.T) {
@@ -227,7 +228,7 @@ func TestPassJobDirs_AJobsRootThatCantBeListed(t *testing.T) {
 				removed, claudeRm = realRemoval(t), &fake.removed
 			}
 			failJobsRoot(t, tc.nth, tc.err)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -278,11 +279,11 @@ func TestPassJobDirs_AMissingJobsRootKeepsAnUnmarkedUnit(t *testing.T) {
 	lockTestHome(t)
 	installFakeClaudeSessions(t, &fakeClaudeSessions{})
 	removed := realRemoval(t)
-	var res passResult
+	var res removalpass.PassResult
 	var err error
 	kept := captureOSStderr(t, func() {
-		res, err = runPass(context.Background(), f.root, passActAll, passScope{JobsDir: filepath.Join(f.jobsDir, "gone"), Now: time.Now()})
-	})
+		res, err = runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: filepath.Join(f.jobsDir, "gone"), Now: time.Now()})
+	}) + f.stderr.String()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,10 +350,10 @@ func TestPassJobDirs_TheKeepRecordsFileInBothDirectoriesKeepsTheUnit(t *testing.
 func TestJudgeJobDir_IgnoresDiscardedPaths(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "notes.txt"), "n\n")
-	v := judgeJobDir(context.Background(),
+	v := removalpass.JudgeJobDir(context.Background(),
 		removal.Unit{Name: "u", InstancePath: t.TempDir(), Discarded: []string{"notes.txt", "job:notes.txt"}},
 		removal.Policy{JobScratchUnique: true},
-		doomedJobDir{session: mappedSessionRow(secondSessionID), dir: dir})
+		removalpass.DoomedJobDir{Session: removalpass.MappedSessionRow(secondSessionID), Dir: dir})
 	if !slices.ContainsFunc(v.Checks, func(c removal.Check) bool { return slices.Contains(c.Paths, "job:notes.txt") }) {
 		t.Fatalf("checks %+v; want job:notes.txt kept", v.Checks)
 	}
@@ -362,9 +363,9 @@ func TestJudgeJobDir_IgnoresDiscardedPaths(t *testing.T) {
 // check that couldn't run.
 func TestRecheckJobDirs_AFailedListingIsCouldNotCheck(t *testing.T) {
 	failJobsRoot(t, 1, errors.New("input/output error"))
-	a := &passActor{jobsDir: t.TempDir()}
-	why := a.recheckJobDirs(removal.Unit{}, unitJobDirs{}, []claudeSessionRow{mappedSessionRow(passSessionID)}, nil)
-	if want := failedWhy(why.Reason); why.Reason == "" || why != want {
+	a := &removalpass.PassActor{JobsDir: t.TempDir()}
+	why := a.RecheckJobDirs(removal.Unit{}, removalpass.UnitJobDirs{}, []removalpass.ClaudeSessionRow{removalpass.MappedSessionRow(passSessionID)}, nil)
+	if want := removalpass.FailedWhy(why.Reason); why.Reason == "" || why != want {
 		t.Fatalf("recheck = %+v; want a could-not-check keep", why)
 	}
 }
