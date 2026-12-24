@@ -314,8 +314,9 @@ func (s *Snapshot) NotOurs(pid int, ids []string) bool {
 }
 
 // sessionIDs is the set of ids to look for: those in ids, the second id each
-// one's job entry names, and in turn the one that id's own entry names. The cause is set when the set may be short, and
-// badJob with it when a job entry is why.
+// one's job entry names, and in turn the one that id's own entry names. The
+// cause is set when the set may be short, and badJob with it when a job entry
+// is why.
 func (s *Snapshot) sessionIDs(ids []string) (all map[string]bool, cause, badJob string) {
 	all = map[string]bool{}
 	var todo []string
@@ -332,15 +333,22 @@ func (s *Snapshot) sessionIDs(ids []string) (all map[string]bool, cause, badJob 
 	if len(all) == 0 {
 		return all, CauseNiwaRecordUnusable, ""
 	}
+	var bad *jobEntry
 	for i := 0; i < len(todo); i++ {
-		second, bad := secondID(s.jobs, todo[i])
-		if bad != nil && cause == "" {
-			cause, badJob = CauseJobEntryUnreadable, scrub.ScrubEvidence(bad.name, maxNameRunes)
+		second, b := secondID(s.jobs, todo[i])
+		if bad == nil {
+			bad = b
 		}
 		if second != "" && !all[second] {
 			all[second] = true
 			todo = append(todo, second)
 		}
+	}
+	if bad == nil {
+		bad = misnamedJob(s.jobs, all)
+	}
+	if bad != nil && cause == "" {
+		cause, badJob = CauseJobEntryUnreadable, scrub.ScrubEvidence(bad.name, maxNameRunes)
 	}
 	return all, cause, badJob
 }

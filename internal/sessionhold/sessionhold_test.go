@@ -455,6 +455,19 @@ func TestJobEntries(t *testing.T) {
 			f.job(sid[:8], resumed(second))
 			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": 7})
 		}, badJob(second[:8])},
+		// Whichever of a session's ids a folder is named for, its entry is the
+		// session's.
+		"in a folder named for the second id": {func(f *fixture) {
+			f.job(second[:8], resumed(second))
+		}, notHeld},
+		"in folders named for each other's ids": {func(f *fixture) {
+			f.job(second[:8], resumed(second))
+			f.job(sid[:8], map[string]any{"sessionId": second, "resumeSessionId": second})
+		}, notHeld},
+		"another session's, in a folder named for the second id": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": other, "resumeSessionId": other})
+		}, badJob(second[:8])},
 		"ids that name each other": {func(f *fixture) {
 			f.job(sid[:8], resumed(second))
 			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": sid})

@@ -73,15 +73,14 @@ func decodeJob(data []byte) (session, second string, unreadable bool) {
 // is an entry that leaves it undecided, or nil. An entry that gives no session
 // id does so for every session, whatever its folder is called and even beside a
 // good entry of the session's own: it could be a later one of that session's.
-// So does the session's own entry when its second id can't be read, one in a
-// folder named for the session that names another, and the later of two that
-// name different ids.
+// So does the session's own entry when its second id can't be read, and the
+// later of two that name different ids.
 func secondID(jobs []jobEntry, id string) (second string, bad *jobEntry) {
 	for i := range jobs {
 		j := &jobs[i]
 		own := j.session == id
 		switch {
-		case j.session == "", own && j.unreadable, !own && strings.HasPrefix(id, j.name):
+		case j.session == "", own && j.unreadable:
 			if bad == nil {
 				bad = j
 			}
@@ -93,4 +92,22 @@ func secondID(jobs []jobEntry, id string) (second string, bad *jobEntry) {
 		}
 	}
 	return second, bad
+}
+
+// misnamedJob is an entry in a folder named for one of a session's ids that
+// names a session that is none of them, or nil. ids has to be complete: until
+// then an entry of the session's own can look like another's.
+func misnamedJob(jobs []jobEntry, ids map[string]bool) *jobEntry {
+	for i := range jobs {
+		j := &jobs[i]
+		if j.session == "" || ids[j.session] {
+			continue
+		}
+		for id := range ids {
+			if strings.HasPrefix(id, j.name) {
+				return j
+			}
+		}
+	}
+	return nil
 }
