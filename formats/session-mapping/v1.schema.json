@@ -1,0 +1,124 @@
+{
+  "type": "object",
+  "description": "Which instance a session runs in, version 1. The file has no version member: a mapping with no schema member is version 1. Check for a schema member before reading anything else. When there is one, the file is of a later version, which the member states, and this definition doesn't describe it. Every later version carries the member.",
+  "properties": {
+    "session_id": {
+      "type": "string",
+      "description": "The session's id, a lowercase UUID. The file is named for it."
+    },
+    "instance_name": {
+      "type": "string",
+      "description": "The name of the instance's directory."
+    },
+    "instance_path": {
+      "type": "string",
+      "description": "The absolute path of the instance's directory, as the command that wrote the file spelled it. It may name the directory through a symbolic link."
+    },
+    "transcript_path": {
+      "type": "string",
+      "description": "The path of the session's transcript. Empty unless the session's start hook gave it."
+    },
+    "created": {
+      "type": "string",
+      "description": "When the mapping was made, an RFC 3339 time."
+    },
+    "ephemeral": {
+      "type": "boolean",
+      "description": "Whether niwa reap may remove the instance once the session is gone."
+    },
+    "agent": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "codex"
+      ],
+      "description": "The coding agent whose session this is. Absent means claude."
+    },
+    "handle": {
+      "type": "string",
+      "description": "What the agent's own commands call the session, when niwa learned it."
+    },
+    "label": {
+      "type": "string",
+      "description": "A name for people to read."
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "dispatch",
+        "watch"
+      ],
+      "description": "What made the mapping: niwa dispatch, or a review niwa watch started. Absent when a session's start hook made it."
+    },
+    "reap_key": {
+      "type": "string",
+      "description": "The key a niwa watch review was launched with. Absent on every other mapping, whose key is its dispatch_id, or its session_id when it has none."
+    },
+    "keep_alive": {
+      "type": "boolean",
+      "description": "True when the session was set up to stay reachable while idle. Absent otherwise."
+    },
+    "accepts_session_messages": {
+      "type": "boolean",
+      "description": "True when the session was launched to take messages from other sessions without asking. Absent otherwise."
+    },
+    "session_name": {
+      "type": "string",
+      "description": "The display name the agent was given."
+    },
+    "dispatch_id": {
+      "type": "string",
+      "description": "The id of the dispatch that started the session. Its lineage entry is named for it."
+    },
+    "parent_session_id": {
+      "type": "string",
+      "description": "The id of the session that ran the dispatch, when one did."
+    },
+    "dispatch_profile": {
+      "type": "string",
+      "description": "The dispatch profile the session was launched with."
+    },
+    "dispatch_mode": {
+      "type": "string",
+      "enum": [
+        "interactive",
+        "auto"
+      ],
+      "description": "The mode the session was launched with. A later change of mode is in the session-state file."
+    },
+    "purpose": {
+      "type": "string",
+      "enum": [
+        "delivery",
+        "evaluation"
+      ],
+      "description": "What the dispatch is for, when it was said."
+    },
+    "dispatch_role": {
+      "type": "string",
+      "enum": [
+        "director",
+        "manager",
+        "worker"
+      ],
+      "description": "The role the session was dispatched in, when it was given one."
+    },
+    "on_reap_failures": {
+      "type": "integer",
+      "description": "How many times the workspace's on-reap command has failed for the session since its instance was removed. Absent until one does."
+    },
+    "caller_key_sha256": {
+      "type": "string",
+      "description": "The SHA-256, in hexadecimal, of the key the session identifies itself with when it runs niwa. The key itself is never here."
+    }
+  },
+  "required": [
+    "session_id",
+    "instance_name",
+    "instance_path",
+    "transcript_path",
+    "created",
+    "ephemeral"
+  ],
+  "additionalProperties": false
+}
