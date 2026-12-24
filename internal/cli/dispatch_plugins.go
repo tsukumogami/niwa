@@ -133,7 +133,12 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// pins is the worse outcome, and inline warnings scroll past during a dispatch.
 	// It does not fail the apply -- pre-warming is best-effort by contract and the
 	// instance is otherwise usable -- and niwa still never edits user settings.
+	//
+	// A pinned marketplace whose plugins this instance already has at the pin gets
+	// none of its commands, here or below, since they would change nothing.
+	// Marketplaces don't share commands, so each is decided on its own.
 	pinned := map[string]bool{}
+	skipped := map[string]bool{}
 	var registered map[string]bool
 	for _, name := range sortedKeys(marketplaceNames(settings.ExtraKnownMarketplaces)) {
 		mkt := settings.ExtraKnownMarketplaces[name]
@@ -152,6 +157,10 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 			continue
 		}
 		if mkt.Source.Source != "github" || mkt.Source.Repo == "" {
+			continue
+		}
+		if pinnedInstallProven(ctx, instanceRoot, name, settings) {
+			skipped[name] = true
 			continue
 		}
 		target := marketplaceAddTarget(mkt.Source)
@@ -192,6 +201,9 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// marketplaces keep install-only behaviour, so an apply does not start silently
 	// upgrading them to the branch tip.
 	for _, plugin := range sortedKeys(pluginNames(settings.EnabledPlugins)) {
+		if skipped[pluginMarketplace(plugin)] {
+			continue
+		}
 		if err := runClaudePluginCmd(ctx, instanceRoot, "install", plugin, "--scope", "local"); err != nil {
 			warnPrewarm(reporter, "pre-warming plugin %q: %v; it will install on startup instead", plugin, err)
 			continue
@@ -203,6 +215,20 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 			warnPrewarm(reporter, "moving plugin %q to its pinned version: %v", plugin, err)
 		}
 	}
+}
+
+// pinnedInstallProven reports whether files on disk prove that the instance
+// already has every plugin it enables from the marketplace called name, at the
+// ref its settings pin. Anything missing, different or unreadable is false.
+func pinnedInstallProven(ctx context.Context, instanceRoot, name string, settings *instanceSettings) bool {
+	source := settings.ExtraKnownMarketplaces[name].Source
+	m := pluginrecord.PinnedMarketplace{Name: name, Repo: source.Repo, Ref: source.Ref}
+	for _, plugin := range pluginNames(settings.EnabledPlugins) {
+		if pluginMarketplace(plugin) == name {
+			m.Plugins = append(m.Plugins, plugin)
+		}
+	}
+	return pluginrecord.CheckPinnedInstall(ctx, instanceRoot, m) == nil
 }
 
 // declaredSourceConflictPhrases are the substrings Claude Code has used when it
