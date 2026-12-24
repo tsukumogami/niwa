@@ -837,8 +837,10 @@ func TestNoSwitchReachesACallersPlacement(t *testing.T) {
 		}
 		return nil
 	}))
-	if want := []string{"internal/callerplace/ancestry.go", installer}; placement == 0 || !slices.Equal(namers, want) {
-		t.Errorf("among %d files that place a caller and the rest, %q name StopAncestryAt, want its definition and its one caller, %q", placement, namers, want)
+	// The caller program's tests stop the walk at the suite's own process. A
+	// _test.go file is in no build of niwa and in no program that uses it.
+	if want := []string{"internal/callerplace/ancestry.go", "internal/cli/caller_program_test.go", installer}; placement == 0 || !slices.Equal(namers, want) {
+		t.Errorf("among %d files that place a caller and the rest, %q name StopAncestryAt, want its definition, one test file and its one caller outside tests, %q", placement, namers, want)
 	}
 	if src := string(contents(t, installer)); !strings.HasPrefix(src, "//go:build niwa_functional\n") {
 		t.Errorf("%s isn't built by the tag niwa_functional alone", installer)
