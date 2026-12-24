@@ -73,7 +73,7 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 	if err != nil {
 		return CreateOutcome{}, fmt.Errorf("snapshotting the instance before the retry: %w", err)
 	}
-	cloneTargets := map[string]bool{}
+	cloneTargets := map[string]cloneTarget{}
 
 	result, err := a.runPipeline(ctx, cfg, configDir, instanceRoot, now, &pipelineOpts{
 		command:              "retry",

@@ -182,7 +182,7 @@ func (a *Applier) borrowingClone(ctx context.Context, job cloneJob, r *Reporter)
 		if err == nil && after == before {
 			return ""
 		}
-		clearCloneTarget(job.targetDir, job.keepTarget)
+		job.target.clear(job.targetDir)
 		if attempt > 0 {
 			return fallbackStoreChanged
 		}
@@ -196,8 +196,6 @@ func (a *Applier) borrowingClone(ctx context.Context, job cloneJob, r *Reporter)
 // error.
 func (a *Applier) borrowOnce(ctx context.Context, job cloneJob, r *Reporter) error {
 	src := job.borrow.source
-	_, statErr := os.Lstat(job.targetDir)
-	existed := statErr == nil
 	cloned, err := a.Cloner.CloneWith(ctx, job.cloneURL, job.targetDir, CloneOptions{Ref: job.branch, Reference: src.stable}, r)
 	if err == nil && !cloned {
 		return errors.New("the repo directory already holds a clone")
@@ -210,14 +208,11 @@ func (a *Applier) borrowOnce(ctx context.Context, job cloneJob, r *Reporter) err
 		err = writeStableAlternates(job.targetDir, src.stable)
 	}
 	if err != nil {
-		// The target had no clone before this attempt, so a directory that
-		// wasn't there, or a .git in one that was (empty, as git requires),
-		// is this attempt's own. A directory that was there before the run
-		// (job.keepTarget) keeps itself and loses only what is in it.
-		if !existed {
-			_ = os.RemoveAll(job.targetDir)
-		} else if repoAlreadyCloned(job.targetDir) {
-			clearCloneTarget(job.targetDir, job.keepTarget)
+		// The target had no clone before this attempt, so a .git in it now is
+		// the attempt's own. Without one git made nothing or took it back, so
+		// what is there isn't the attempt's and stays.
+		if repoAlreadyCloned(job.targetDir) {
+			job.target.clear(job.targetDir)
 		}
 		return err
 	}

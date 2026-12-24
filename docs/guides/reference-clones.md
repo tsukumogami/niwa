@@ -32,6 +32,35 @@ reading. Only new clones borrow: a clone that already exists is never turned
 into a borrower, or back into a full clone, by `niwa apply` or any other
 command except `niwa dissociate`.
 
+## When a repository's folder already holds something
+
+`niwa apply` clones a repository, borrowing or in full, only into a folder that
+is missing or empty. It looks before the first attempt:
+
+- A folder with a `.git` in it, a directory or a file, is a clone already. Apply
+  never clears it.
+- A folder that holds files but no `.git` is left as it is, and that repository
+  fails without a retry:
+
+  ```
+  cloning repo myapp: /path/to/instance/tools/myapp has files in it but isn't a git clone, so niwa left it as it is. Move the files somewhere else or remove the folder, then run the command again
+  ```
+
+- A plain file at that path, a symlink that points to nothing, and a folder niwa
+  can't read fail the same way, with the message saying which it is.
+
+This holds for a folder with only files niwa wrote in it too. There is no flag to
+clear the folder anyway: move the files or remove the folder yourself.
+
+When a clone into a missing or empty folder fails part of the way for a reason
+that may pass, niwa clears what the attempt left and tries again. It looks once
+more just before each full clone starts, so a file that turned up in between is
+kept and the repository fails as above. A file put in the folder while git is
+cloning into it is removed with that attempt's leftovers if the attempt fails.
+When the repository's folder is itself a symlink, niwa clones through it but
+never empties what it points to, so a failed attempt's leftovers stay there for
+you to remove.
+
 ## When a lost mirror held the only copy of a commit
 
 A mirror keeps commits the remote has dropped, and borrowing clones read them

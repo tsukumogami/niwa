@@ -80,6 +80,11 @@ func classifyCloneFailure(err error) (reason, detail string) {
 		return clidoc.CloneReasonOther, ""
 	}
 	text := err.Error()
+	var occupied *occupiedTargetError
+	if errors.As(err, &occupied) {
+		// niwa's own message: the path in it could hold any marker's text.
+		return clidoc.CloneReasonOther, cloneDetailOf(occupied.Error())
+	}
 	return cloneReasonOf(text), cloneDetailOf(text)
 }
 

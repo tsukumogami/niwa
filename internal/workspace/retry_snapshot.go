@@ -266,25 +266,25 @@ func (e retrySnapshotEntry) put(path string) error {
 }
 
 // restoreFailedRetry puts the instance back after a retry's pipeline failed.
-// cloneTargets maps each repository directory the run cloned into to whether
-// it was there before the run: one that was there loses only what the run put
-// in it, one the run made goes. A target whose group directory isn't a real
-// directory any more, a symlink included, is left alone, so nothing is
-// removed through a link. Then the snapshot puts back the files outside the
-// repository directories.
+// cloneTargets maps each repository directory the run cloned into to what was
+// there before the run: one that was there, empty, loses only what the run put
+// in it, one the run made goes, and any other is left alone. A target whose
+// group directory isn't a real directory any more, a symlink included, is left
+// alone, so nothing is removed through a link. Then the snapshot puts back the
+// files outside the repository directories.
 //
 // restore never removes a group directory itself, since holdsRepository
 // matches every one. So last, each group directory the snapshot didn't
 // record, which the run made (the pipeline makes every group it classifies,
 // not only the retried repository's), goes when it is empty. A group that
 // was there before the run is in the snapshot and stays.
-func restoreFailedRetry(snap *retrySnapshot, cloneTargets map[string]bool) error {
-	for dir, keep := range cloneTargets {
+func restoreFailedRetry(snap *retrySnapshot, cloneTargets map[string]cloneTarget) error {
+	for dir, target := range cloneTargets {
 		fi, err := os.Lstat(filepath.Dir(dir))
 		if err != nil || !fi.IsDir() {
 			continue
 		}
-		clearCloneTarget(dir, keep)
+		target.clear(dir)
 	}
 	var restoreErr error
 	if err := snap.restore(); err != nil {
