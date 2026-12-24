@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   Every niwa package sits under internal/, and the four answers a program
   outside niwa wants (sessions and launch records, the removal verdict, a
@@ -48,7 +48,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   A Go program that builds on niwa's sessions can't import niwa's code, because
   every package is internal. It runs the binary and parses output, which can't
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-niwa-session-export](docs/briefs/BRIEF-niwa-session-export.md); carried in Absorbed Brief.
 
