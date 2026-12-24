@@ -161,9 +161,9 @@ destroy, cleanup and the reap keep the instance, worktree destroy keeps the
 branch, and the refusal word is `removal-record-unwritten`. When the removal
 then fails and deletes nothing, the record is taken back, so the log names no
 removal that didn't happen. It stays once anything it lists may be gone: after
-`claude rm` ran, which can delete a session's own directory, after a worktree
-with a released detached HEAD may have been removed, and when a branch can't be
-shown to be where it was.
+`claude rm` ran, which can delete a session's own directory, after the removal
+of a worktree was tried when the record lists a leftover commit or a released
+detached HEAD, and when a branch can't be shown to be where it was.
 
 `niwa release log` lists the records, newest first, one line per released
 item: the instance, the item, its commit, the proof, whether it was checked,

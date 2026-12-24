@@ -36,6 +36,9 @@ type fileStates struct {
 	// fresh are the files each leftover gave content they never had before.
 	// One that has none did nothing but put files back.
 	fresh map[string][]string
+	// merged are the states worked out for a merge that doesn't change the
+	// file, by commit and path.
+	merged map[[2]string]*fileState
 }
 
 // fileChange is one file's mode and content id on both sides of a diff.
@@ -52,9 +55,39 @@ func (j *leftoverJudge) state(id, path string) *fileState {
 		if len(ps) == 0 {
 			return nil
 		}
-		// It is the same in every parent, or the commit would be listed.
+		if len(ps) > 1 {
+			return j.mergedState(id, path)
+		}
 		id = ps[0]
 	}
+}
+
+// mergedState is state for a merge that doesn't change the file. Its content is
+// the same in every parent, but one side may have changed it and put it back.
+func (j *leftoverJudge) mergedState(id, path string) *fileState {
+	key := [2]string{id, path}
+	if s, ok := j.files.merged[key]; ok {
+		return s
+	}
+	var all []*fileState
+	for _, p := range j.past[id].parents {
+		if s := j.state(p, path); s != nil && !slices.Contains(all, s) {
+			all = append(all, s)
+		}
+	}
+	var s *fileState
+	switch len(all) {
+	case 0:
+	case 1:
+		s = all[0]
+	default:
+		s = &fileState{blob: all[0].blob, has: map[string]bool{}, prev: all}
+		for _, a := range all {
+			maps.Copy(s.has, a.has)
+		}
+	}
+	j.files.merged[key] = s
+	return s
 }
 
 // gone reports whether nothing of what c did to its files is in tip.
@@ -106,7 +139,7 @@ func (j *leftoverJudge) readFiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	fs := &fileStates{at: map[string]map[string]*fileState{}, fresh: map[string][]string{}}
+	fs := &fileStates{at: map[string]map[string]*fileState{}, fresh: map[string][]string{}, merged: map[[2]string]*fileState{}}
 	j.files = fs
 	for _, id := range order {
 		if err := ctx.Err(); err != nil {

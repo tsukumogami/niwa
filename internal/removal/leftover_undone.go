@@ -45,7 +45,8 @@ import (
 //
 // Nothing else counts, so one kind goes unseen: a commit that takes out part of
 // an earlier one, or takes work out while it does something else, and doesn't
-// say so. In an ordinary line that looks the same as a commit that rewrites an
+// say so. One that takes out several commits at once, of which a later changed
+// lines of an earlier, is the same when the file was changed elsewhere since. In an ordinary line that looks the same as a commit that rewrites an
 // earlier one's lines, so taking it for one would keep most squash merges. What
 // it took out then goes with the line, and the removal record has its id and
 // subject.
@@ -83,20 +84,36 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		in[id] = true
 	}
 	out, before := map[string]bool{}, map[string]bool{}
-	// took are the commits each one took back. Taking that one back in turn,
-	// by git's own words, brings them back.
-	took := map[string][]string{}
-	// dropped are the commits a merge never took in, so taking back what took
-	// back the merge doesn't bring them back.
-	dropped := map[string]bool{}
+	// took are the commits each one took back, and remade those whose change
+	// it made again. Taking that one back in turn, by git's own words, brings
+	// back the first and takes back the second.
+	took, remade := map[string][]string{}, map[string][]string{}
+	// by are the commits that took back each one and weren't taken back
+	// themselves. It comes back only when none is left: that one of them was
+	// a mistake says nothing about the others.
+	by := map[string]map[string]bool{}
 	var set func(id string, gone bool)
+	hold := func(c, id string, holds bool) {
+		if !holds {
+			delete(by[c], id)
+		} else if by[c] == nil {
+			by[c] = map[string]bool{id: true}
+		} else {
+			by[c][id] = true
+		}
+	}
 	set = func(id string, gone bool) {
-		if out[id] == gone || dropped[id] {
+		if out[id] == gone {
 			return
 		}
 		out[id] = gone
 		for _, t := range took[id] {
-			set(t, !gone)
+			hold(t, id, !gone)
+			set(t, len(by[t]) > 0)
+		}
+		for _, t := range remade[id] {
+			hold(t, id, gone)
+			set(t, len(by[t]) > 0)
 		}
 	}
 	for _, id := range slices.Backward(j.left) {
@@ -110,14 +127,25 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		earlier := func(ids []string) []string {
 			return slices.DeleteFunc(slices.Clone(ids), func(c string) bool { return !before[c] })
 		}
+		var again []string
 		for c, gone := range out {
-			if (gone || dropped[c]) && j.madeAgain(id, c) {
-				delete(dropped, c)
-				out[c] = false
+			if gone && j.madeAgain(id, c) {
+				again = append(again, c)
 			}
 		}
+		slices.Sort(again)
+		// A take-back made again takes its commits back again.
+		for _, c := range again {
+			by[c] = nil
+			set(c, false)
+		}
+		for _, c := range again {
+			by[c], out[c] = nil, false
+		}
+		remade[id] = again
 		targets := earlier(tb.reverts)
 		for _, c := range targets {
+			hold(c, id, true)
 			set(c, true)
 		}
 		if tb.only {
@@ -125,13 +153,16 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 			// that one took back stays so.
 			byLine := earlier(tb.takes)
 			for _, c := range byLine {
+				hold(c, id, true)
 				out[c] = true
 			}
 			targets = uniq(append(targets, byLine...))
 		}
+		// These aren't in took: the merge never had them, so taking back what
+		// took back the merge doesn't bring them back.
 		for _, c := range earlier(tb.dropped) {
+			hold(c, id, true)
 			set(c, true)
-			dropped[c] = true
 		}
 		took[id] = targets
 		before[id] = true

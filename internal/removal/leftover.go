@@ -336,9 +336,11 @@ func (e *Env) readLogs(ctx context.Context, dirs repoDirs, o callOpts, common st
 	for _, id := range own {
 		logs.made[id] = true
 	}
+	// Hashed apart from the logs: a removed worktree takes its log along.
+	mine := sha256.Sum256([]byte(strings.Join(own, "\n")))
+	logs.sums[ownCommits] = hex.EncodeToString(mine[:])
 	sum := sha256.Sum256([]byte(logs.digest + "\n" + strings.Join(own, "\n")))
 	logs.digest = hex.EncodeToString(sum[:])
-	logs.sums[ownCommits] = logs.digest
 	return logs, nil
 }
 

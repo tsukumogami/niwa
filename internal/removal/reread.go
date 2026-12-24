@@ -99,6 +99,8 @@ func (r RepoRead) Prunable() bool { return r.prunable }
 // repoState is one repository as one snapshot read it.
 type repoState struct {
 	workTree bool
+	// inJobDir is true for a repository in the job directory.
+	inJobDir bool
 	// program is the key the snapshot's own configuration read flagged.
 	program string
 	// rechecked is why the configuration read right before the snapshot's
@@ -283,7 +285,7 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		return nil, err
 	}
 	key, _ := e.refusal(rc)
-	st := &repoState{workTree: dirs.WorkTree != "", program: key, gitDir: dirs.GitDir}
+	st := &repoState{workTree: dirs.WorkTree != "", inJobDir: !r.inInstance, program: key, gitDir: dirs.GitDir}
 	if key != "" {
 		// Nothing else runs in a repository whose configuration names a
 		// program; the flagged key is the difference.
@@ -624,7 +626,7 @@ func (s Snapshot) WorkSince(before Snapshot, removed []Worktree) []string {
 	b, a := Snapshot{repos: map[string]*repoState{}}, Snapshot{repos: map[string]*repoState{}, failed: s.failed}
 	var logs []string
 	for rel, was := range before.repos {
-		if strings.HasPrefix(rel, jobPrefix) {
+		if was.inJobDir {
 			continue
 		}
 		now, ok := s.repos[rel]
@@ -632,8 +634,9 @@ func (s Snapshot) WorkSince(before Snapshot, removed []Worktree) []string {
 		if ok {
 			gone := func(k string) bool { return !slices.Contains(now.status, k) }
 			then.status = slices.DeleteFunc(slices.Clone(was.status), gone)
-			// The logs are compared one by one: a removed worktree's is gone.
-			may := map[string]bool{}
+			// The logs are compared one by one: a removed worktree's is gone,
+			// and so may be the only one that had none (ownCommits).
+			may := map[string]bool{ownCommits: len(removed) > 0}
 			for _, w := range removed {
 				if admin, err := filepath.Rel(was.gitDir, w.AdminDir); err == nil {
 					may[filepath.ToSlash(admin)+"/logs/HEAD"] = true
@@ -645,7 +648,7 @@ func (s Snapshot) WorkSince(before Snapshot, removed []Worktree) []string {
 		b.repos[rel] = &then
 	}
 	for rel, now := range s.repos {
-		if !strings.HasPrefix(rel, jobPrefix) {
+		if !now.inJobDir {
 			a.repos[rel] = now
 		}
 	}

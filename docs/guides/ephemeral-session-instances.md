@@ -607,11 +607,19 @@ several commits and then deleted, when work was reverted and then done again in
 another way, and when all that one side of a merge
 changed was rewritten by hand in the merge. `niwa discard` or a push lets it go.
 
-`niwa destroy --workspace` judges everything again after the prompt, and
-compares each instance's repositories with that judgment right before it
-removes the instance. A new commit, ref, stash or file there keeps the
-instance and those after it. A repository cloned into an instance after the
-second judgment isn't seen.
+`niwa destroy --workspace` judges everything again after the prompt, since the
+prompt can stay open while work goes on. It compares each instance with that
+judgment right before it removes one of its worktrees and again right before it
+removes the instance. A new commit, ref, stash, file or clone there keeps the
+instance and everything not removed yet. By then clean worktrees may be gone
+and sessions removed, in every instance. The refusal says so.
+
+Those comparisons don't see a repository cloned into a directory that git
+already ignored, or a file written under the instance's own `.niwa/`. And
+work that arrives in the moment between a comparison and the removal it
+guards is lost. The on-reap commands run once the instances are gone. Files one
+of them writes at a removed instance's path go with the workspace, but a
+repository there keeps the root, and so does a new directory elsewhere in it.
 
 A branch let go on a [release](release-by-proof.md) still counts as holding a
 commit, so releasing an amended branch doesn't bring its older versions back.
@@ -664,8 +672,7 @@ while the clone's logs, every ref, every `HEAD` and every stash are what they
 were; after any change, the whole clone is judged again. What a remote holds
 and what a person discarded are never remembered. The last look `niwa reap` and
 `niwa retire` take before a removal reads git again and doesn't use the
-remembered answer. `niwa destroy --workspace` judges everything again after its
-confirmation, since the prompt can stay open while work goes on.
+remembered answer.
 
 Some lost work gets past this check:
 
@@ -677,18 +684,20 @@ Some lost work gets past this check:
   words `This reverts commit <id>`, or when all it does is put back the whole
   change of one or more earlier commits. A commit that takes out only part of
   one, or takes work out while doing something else, and doesn't say so, isn't
-  seen, and the removed work's content is gone with the instance. The same goes for a merge that takes only part of a side.
-  A merge that takes nothing from a side is seen.
+  seen, and the removed work's content is gone with the instance. Neither is one
+  that takes out several commits at once, when one of them had changed another's
+  lines and the file was also edited elsewhere in between. The same goes for a
+  merge that takes only part of a side. A merge that takes nothing from a side
+  is seen.
 - A stash that was dropped. Only the stashes still listed are looked at.
 - A change dropped or altered while resolving a conflict in a rebase, or by a
   rebase option that settles conflicts, such as `-X ours`. The rebased commit
   keeps the author, time and subject of the first one. The same goes for an
   amended commit whose older version was put in the rebase's list by hand.
-- An amend made after `git checkout --detach <branch>`, when that same branch
-  was then rebased by name from there and deleted. Git logs that checkout as if
-  the branch itself was checked out.
-- A commit made with `git commit-tree` that was only checked out or reset onto.
-  The log can't tell it from a commit that was fetched.
+- A commit made with `git commit-tree` that was only checked out, reset onto or
+  merged by a fast-forward. The log can't tell it from a commit that was
+  fetched. The same goes for one made while `GIT_REFLOG_ACTION` was set to a
+  word git logs for a move, such as `checkout`.
 - A commit whose copy is on another branch that later took the change back, when
   that branch is itself let go or was deleted on the remote.
 - A commit let go because a remote holds it, when somebody deletes it there

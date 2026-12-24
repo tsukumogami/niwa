@@ -1171,6 +1171,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
+	judgment.checkWorktrees(ctx)
 	for _, w := range worktrees {
 		if err := w.removeChecked(cmd.ErrOrStderr()); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
@@ -1195,16 +1196,15 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		Instances:             instances,
 		BeforeInstanceRemoval: func(dir string) error { return judgment.instanceUnchanged(ctx, dir) },
 		BeforeRootRemoval: func() error {
+			// Every instance is gone and the root, with the on-reap
+			// configuration, is not yet: the command and the records. The
+			// commands take time, so the checks of the root come after them.
+			judgment.instancesGone = true
+			settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
 			if err := guard(); err != nil {
 				return err
 			}
-			if err := judgment.unlistedUnchanged(ctx); err != nil {
-				return err
-			}
-			// Every instance is gone and the root, with the on-reap
-			// configuration, is not yet: the command and the records.
-			settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
-			return nil
+			return judgment.unlistedUnchanged(ctx)
 		},
 		Home:     home,
 		StoreOut: cmd.ErrOrStderr(),
