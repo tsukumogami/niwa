@@ -714,6 +714,16 @@ func TestAKilledPrepareIsTakenBack(t *testing.T) {
 			must(t, os.WriteFile(path, []byte("someone's\n"), 0o644))
 		}
 	}
+	// inApp runs git commands in the clone, one per line.
+	inApp := func(t *testing.T, folder string, commands ...string) {
+		t.Helper()
+		for _, c := range commands {
+			args := append([]string{"-C", filepath.Join(folder, "all", "app"), "-c", "user.name=a", "-c", "user.email=a@example.com"}, strings.Fields(c)...)
+			if out, err := exec.Command("/usr/bin/git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %s: %v\n%s", c, err, out)
+			}
+		}
+	}
 	type work struct {
 		name string
 		put  func(t *testing.T, folder string)
@@ -753,13 +763,17 @@ exec /usr/bin/git "$@"
 			{", with a file in a clone", writes("all/app/new.go"), "all/app: untracked files: new.go"},
 			{", with a commit in a clone", func(t *testing.T, folder string) {
 				writes("all/app/new.go")(t, folder)
-				app := filepath.Join(folder, "all", "app")
-				for _, args := range [][]string{{"add", "new.go"}, {"-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "--quiet", "-m", "work"}} {
-					if out, err := exec.Command("/usr/bin/git", append([]string{"-C", app}, args...)...).CombinedOutput(); err != nil {
-						t.Fatalf("git: %v\n%s", err, out)
-					}
-				}
+				inApp(t, folder, "add new.go", "commit --quiet -m work")
 			}, "all/app: commits the clone URL does not show"},
+			// No branch, tag or remote has the commit: only the log of HEAD
+			// does. The same steps without the commit keep nothing.
+			{", with a commit in a clone that only git's logs know", func(t *testing.T, folder string) {
+				writes("all/app/new.go")(t, folder)
+				inApp(t, folder, "checkout --quiet --detach", "add new.go", "commit --quiet -m work", "checkout --quiet -")
+			}, `"work" is on no branch, tag, stash or remote`},
+			{", with HEAD detached in a clone and put back", func(t *testing.T, folder string) {
+				inApp(t, folder, "checkout --quiet --detach", "checkout --quiet -")
+			}, ""},
 		}},
 	} {
 		for _, some := range c.works {
