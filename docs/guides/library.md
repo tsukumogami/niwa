@@ -382,8 +382,8 @@ the workspace root:
 
 | Format | Files | Versions |
 |--------|-------|----------|
-| `session-mapping` | `.niwa/sessions/<session id>.json`, [which instance a session runs in](ephemeral-session-instances.md#the-mapping-store) | 1 |
-| `lineage-entry` | `.niwa-lineage/<dispatch id>.json`, [who dispatched a session](dispatch-lineage.md#the-lineage-record) | 1 |
+| `session-mapping` | `.niwa/sessions/<session id>.json`, [the instance niwa recorded for a session](ephemeral-session-instances.md#the-mapping-store) | 1 |
+| `lineage-entry` | `.niwa-lineage/<dispatch id>.json`, [what niwa recorded about a dispatch](dispatch-lineage.md#the-lineage-record) | 1 |
 | `session-state` | `.niwa-launch/session-state/<session id>.json`, [what niwa records about a session after its launch](ephemeral-session-instances.md) | 1 and 2 |
 
 Read `schema` before anything else: a file may be of a version later than the

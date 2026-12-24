@@ -115,13 +115,13 @@ doesn't take its predecessor's. It is a label hooks read, not an authority
 grant: it changes nothing about what the worker may do (see
 [authority-grants.md](authority-grants.md) for that).
 
-The mode a session is in now is a separate record. `niwa mode set
-<interactive|auto>` records a new mode in the session's state record in the
-launch store. It leaves the variable, the launch record and the saved
-settings as they were, so retask and resume still accept the worker, and it
-doesn't wake the session. `niwa sessions <target>` shows the mode in force,
-who set it and how, beside the session's wait. Like the mark, the record
-grants no authority.
+A later change of mode is a separate record.
+`niwa mode set <interactive|auto>` records a new mode in the session's state
+record in the launch store. It leaves the variable, the launch record and the
+saved settings as they were, so retask and resume still accept the worker, and
+it doesn't wake the session. `niwa sessions <target>` shows the mode niwa
+recorded, who it recorded as setting it and how, beside the session's wait.
+Like the mark, the record grants no authority.
 
 ## Who records a mode change
 
