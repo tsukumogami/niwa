@@ -23,10 +23,12 @@ const (
 )
 
 // gateReasonMax bounds the reason the removal gate or another acting step
-// gave for keeping a path, wherever niwa prints or records it. What the
-// before_remove command said is cut far shorter where the gate quotes it; the
-// room is for the names of missing secrets, why each has no value and what to
-// do, which are lost at the end of the line when it is cut like evidence.
+// gave for keeping a path, in what the removal commands and niwa list print
+// and record of it. The launch floor's refusal is the exception: its list of
+// what a reap would keep (formatWayOut) cuts the reason like evidence. What
+// the before_remove command said is cut far shorter where the gate quotes it;
+// the room is for the names of missing secrets, why each has no value and what
+// to do, which are lost at the end of the line when it is cut like evidence.
 const gateReasonMax = 2400
 
 // checkEvidenceMax bounds the evidence of the check named name: the gate's is

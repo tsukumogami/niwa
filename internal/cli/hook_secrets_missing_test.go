@@ -190,11 +190,11 @@ func TestReapAndVerdictOnlyGiveTheSameMissingSecretReason(t *testing.T) {
 	}
 }
 
-// A reason naming many keys reaches every place niwa prints or records it
-// whole: the preview's text and JSON, the pass, and what niwa list shows.
-func TestMissingSecretReasonIsNeverCutShort(t *testing.T) {
-	f := newPassFixture(t)
-	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+// declareManyMissingSecrets declares a before_remove command listing 20
+// secrets, none of which has a value, and returns their names. The gate's
+// reason is then far longer than the 400 bytes other evidence is cut to.
+func declareManyMissingSecrets(t *testing.T, root string) []string {
+	t.Helper()
 	useFailingVault(t, failingVault{err: loggedOut()}, 300*time.Millisecond)
 	var decls, listed strings.Builder
 	var names []string
@@ -205,8 +205,29 @@ func TestMissingSecretReasonIsNeverCutShort(t *testing.T) {
 		fmt.Fprintf(&decls, "%s = \"vault://key-%d\"\n", name, i)
 		fmt.Fprintf(&listed, "%q, ", name)
 	}
-	appendConfigText(t, f.root, decls.String())
-	appendBeforeRemoveConfig(t, f.root, "command = \"exit 0\"\nsecrets = ["+listed.String()+"]")
+	appendConfigText(t, root, decls.String())
+	appendBeforeRemoveConfig(t, root, "command = \"exit 0\"\nsecrets = ["+listed.String()+"]")
+	return names
+}
+
+// assertWholeMissingReason checks that text holds the reason of
+// declareManyMissingSecrets with every name, the cause and both ways out.
+func assertWholeMissingReason(t *testing.T, what, text string, names []string) {
+	t.Helper()
+	reason := missingReasonIn(t, what, text)
+	for _, want := range append([]string{"infisical login"}, names...) {
+		if !strings.Contains(reason, want) {
+			t.Errorf("%s leaves out %s:\n%s", what, want, reason)
+		}
+	}
+}
+
+// A reason naming many keys reaches the preview's text and JSON, the pass,
+// and what niwa list shows of it whole.
+func TestMissingSecretReasonIsNeverCutShort(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	names := declareManyMissingSecrets(t, f.root)
 
 	run := func(args ...string) string {
 		f.stderr.Reset()
@@ -244,12 +265,69 @@ func TestMissingSecretReasonIsNeverCutShort(t *testing.T) {
 		t.Error("the pass recorded no unit as kept by the gate")
 	}
 	for what, text := range texts {
-		reason := missingReasonIn(t, what, text)
-		for _, want := range append(names, "infisical login") {
-			if !strings.Contains(reason, want) {
-				t.Errorf("%s leaves out %s:\n%s", what, want, reason)
-			}
+		assertWholeMissingReason(t, what, text, names)
+	}
+}
+
+// The error niwa destroy and niwa reset end with gives the reason whole too,
+// not only the lines above it: a caller that keeps just the error needs it.
+func TestDestroyAndResetEndWithTheWholeMissingSecretReason(t *testing.T) {
+	t.Run("destroy", func(t *testing.T) {
+		root, _ := destroyScanInstance(t, nil)
+		names := declareManyMissingSecrets(t, root)
+		stderr := quietDestroyCmd()
+		err := runDestroy(destroyCmd, []string{"alpha"})
+		if err == nil {
+			t.Fatal("destroy went ahead without the command's answer")
 		}
+		assertInstancesExist(t, root, "alpha")
+		assertWholeMissingReason(t, "destroy's closing error", err.Error(), names)
+		assertWholeMissingReason(t, "destroy's list", stderr.String(), names)
+	})
+	t.Run("reset", func(t *testing.T) {
+		root, _, _ := resetCheckInstance(t, nil)
+		names := declareManyMissingSecrets(t, root)
+		err, stderr := runResetCheck(t)
+		if err == nil || errors.Is(err, errResetSeam) {
+			t.Fatalf("reset went ahead without the command's answer: %v", err)
+		}
+		assertInstancesExist(t, root, "alpha")
+		assertWholeMissingReason(t, "reset's closing error", err.Error(), names)
+		assertWholeMissingReason(t, "reset's list", stderr, names)
+	})
+}
+
+// For a unit marked over, the gate's reason is a disagreement with the mark.
+// Retire gives it whole as text and JSON, and so does what niwa list shows of
+// the unit afterwards.
+func TestRetireAndListGiveTheWholeMissingSecretReason(t *testing.T) {
+	f := newRetireFixture(t, true)
+	names := declareManyMissingSecrets(t, f.root)
+	for _, args := range [][]string{{"test-ws-pass"}, {"--json", "test-ws-pass"}} {
+		out, errOut, err := f.run(t, args...)
+		if err != nil {
+			t.Fatalf("niwa retire %v: %v\n%s", args, err, errOut)
+		}
+		assertWholeMissingReason(t, fmt.Sprintf("niwa retire %v", args), out, names)
+	}
+	r := removal.ReadUnit(removal.NewLedgerStore(userHomeDir(), f.root), filepath.Join(f.root, "test-ws-pass"))
+	if r.Kind != removal.UnitValid || r.Record.Disagreement == nil {
+		t.Fatalf("retire recorded no disagreement: %+v", r)
+	}
+	assertWholeMissingReason(t, "the list line", strings.Join(unitStateLines(r, time.Now()), "\n"), names)
+	doc, _ := unitDoc(r, time.Now())
+	if doc.Disagreement == nil {
+		t.Fatal("the list document has no disagreement")
+	}
+	assertWholeMissingReason(t, "the list document", doc.Disagreement.Message, names)
+}
+
+// A kept reason that isn't a disagreement gets the same room in retire's
+// output as in the unit record.
+func TestRetireKeptReasonIsNotCutLikeEvidence(t *testing.T) {
+	long := strings.Repeat("word ", 200) + "end"
+	if got := retireKeptReason(unitOutcome{Reason: long}); got != long {
+		t.Errorf("the reason was cut to %d of %d bytes", len(got), len(long))
 	}
 }
 

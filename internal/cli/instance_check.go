@@ -44,7 +44,8 @@ func refuseStillNeeded(w io.Writer, v instanceVerb, workspaceRoot, instanceDir s
 	// --force for reset: its caller adds that line to both, unless the session
 	// records would make a forced reset refuse too (resetRefused).
 	if answer == clidoc.AnswerCouldNotCheck {
-		return withAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again", v.past, removal.ScrubEvidence(kept[0].Reasons[0], unitEvidenceMax), v.cmd), answer)
+		first := kept[0].Items[0]
+		return withAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again", v.past, removal.ScrubEvidence(first.Reason, checkEvidenceMax(first.Check)), v.cmd), answer)
 	}
 	again := fmt.Errorf("nothing was %s; once nothing needs it, run niwa %s again", v.past, v.cmd)
 	if v == verbReset {

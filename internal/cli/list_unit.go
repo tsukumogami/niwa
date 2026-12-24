@@ -94,7 +94,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 	if g := u.Disagreement; g != nil {
 		d.Disagreement = &clidoc.UnitDisagreement{
 			Step:    removal.ScrubEvidence(g.Step, 80),
-			Message: removal.ScrubEvidence(g.Message, unitEvidenceMax),
+			Message: removal.ScrubEvidence(g.Message, gateReasonMax),
 		}
 		if !g.At.IsZero() {
 			d.Disagreement.At = g.At.UTC().Format(time.RFC3339)
