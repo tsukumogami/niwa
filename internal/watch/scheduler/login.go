@@ -154,6 +154,14 @@ func (s Spec) removeRecordFiles() error {
 	return RemoveRecordFiles(s.Home, s.Key)
 }
 
+// noun is what errors call the installed job.
+func (s Spec) noun() string {
+	if s.atLogin() {
+		return "login item"
+	}
+	return "schedule"
+}
+
 // firstRun is what install's errors call the proof.
 func (s Spec) firstRun() string {
 	if s.atLogin() {
@@ -194,12 +202,7 @@ func (d Systemd) renderLogin(spec Spec) Rendered {
 	}
 	svc.WriteString("\n[Install]\nWantedBy=default.target\n")
 	return Rendered{
-		Files: []File{{Path: LoginSystemdPath(spec.Home), Mode: 0o644, Content: []byte(svc.String())}},
-		Commands: []Command{
-			d.systemctl("daemon-reload"),
-			d.proofStart(spec),
-			d.arm(spec),
-		},
+		Files:   []File{{Path: LoginSystemdPath(spec.Home), Mode: 0o644, Content: []byte(svc.String())}},
 		LogHint: d.LogHint(spec),
 	}
 }
@@ -217,10 +220,9 @@ func (d Launchd) renderLogin(spec Spec) Rendered {
 	b.WriteString("\t<true/>\n")
 	plistTail(&b, spec.Env, spec.logPath())
 	return Rendered{
-		Files:    []File{{Path: LoginPlistPath(spec.Home), Mode: 0o644, Content: b.Bytes()}},
-		Commands: []Command{d.bootstrap(spec)},
-		LogPath:  spec.logPath(),
-		LogHint:  d.LogHint(spec),
+		Files:   []File{{Path: LoginPlistPath(spec.Home), Mode: 0o644, Content: b.Bytes()}},
+		LogPath: spec.logPath(),
+		LogHint: d.LogHint(spec),
 	}
 }
 
@@ -233,13 +235,8 @@ func (d Cron) renderLogin(spec Spec) Rendered {
 		loginCronEnd + "\n"
 	return Rendered{
 		CrontabBlock: block,
-		Commands: []Command{
-			d.proofCommand(spec),
-			{Name: "crontab", Args: []string{"-l"}},
-			{Name: "crontab", Args: []string{"-"}},
-		},
-		LogPath: spec.logPath(),
-		LogHint: d.LogHint(spec),
+		LogPath:      spec.logPath(),
+		LogHint:      d.LogHint(spec),
 	}
 }
 
@@ -305,8 +302,8 @@ func loginFailure(home, fallback string) string {
 // agent still loaded after its plist went, and on Linux the crontab block. A
 // crontab holding only one of the block's markers counts, so removal reports
 // it instead of calling the item gone. The error is a crontab that couldn't
-// be read, which may hold a block the list lacks; a host with no crontab
-// command has none.
+// be read or a launchctl that couldn't be asked, which may have an item the
+// list lacks; a host with no crontab command has no block.
 func FindLogin(ctx context.Context, home, goos string, r Runner) ([]watch.ScheduleDriver, error) {
 	var out []watch.ScheduleDriver
 	if lexists(LoginSystemdPath(home)) {
@@ -314,7 +311,11 @@ func FindLogin(ctx context.Context, home, goos string, r Runner) ([]watch.Schedu
 	}
 	inPlace := lexists(LoginPlistPath(home))
 	if !inPlace && goos == "darwin" {
-		inPlace, _, _ = Launchd{Runner: r, UID: os.Getuid()}.loaded(ctx, LoginSpec(home, "", nil, ""))
+		loaded, detail, err := Launchd{Runner: r, UID: os.Getuid()}.loaded(ctx, LoginSpec(home, "", nil, ""))
+		if err != nil {
+			return out, errors.New(detail)
+		}
+		inPlace = loaded
 	}
 	if inPlace {
 		out = append(out, watch.DriverLaunchd)

@@ -76,7 +76,8 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	// observe ensure is the check below as a command: its own run makes it
-	// once and reports how it went, so the hook doesn't make it first.
+	// once and reports how it went, so the hook doesn't make it first. The
+	// notice below is for a person at a workspace, and the scheduler runs this.
 	if cmd == observeEnsureCmd {
 		return nil
 	}

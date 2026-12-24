@@ -475,6 +475,18 @@ func TestFindLogin_NoCrontabToRead(t *testing.T) {
 	}
 }
 
+// A launchctl that can't be asked may have the agent loaded with its plist
+// gone, so the search says so instead of finding nothing.
+func TestFindLogin_NoLaunchctlToAsk(t *testing.T) {
+	spec := testLoginSpec(t)
+	none := &fakeRunner{t: t, handler: func(c Command) (Result, error) {
+		return Result{}, &exec.Error{Name: c.Name, Err: exec.ErrNotFound}
+	}}
+	if got, err := FindLogin(context.Background(), spec.Home, "darwin", none); err == nil || !strings.Contains(err.Error(), "launchctl") || len(got) != 0 {
+		t.Errorf("FindLogin = %v, %v, want an error naming launchctl", got, err)
+	}
+}
+
 // The record niwa wrote before there was a second job, as it is on disk: it
 // has no field naming a job, and still reads as a watch schedule.
 func TestRecordFromBeforeTheLoginJobIsAWatchSchedule(t *testing.T) {

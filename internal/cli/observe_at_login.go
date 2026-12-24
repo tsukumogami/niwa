@@ -248,7 +248,7 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("niwa observe at-login on: removing the login item already here: %w", err)
 	}
 	if unread != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login on: a login item in the crontab would be left there: %v\n", unread)
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login on: another login item may be left in place: %v\n", unread)
 	}
 	rec := scheduler.LoginRecord{
 		Schema:      scheduler.LoginRecordSchema,
@@ -381,10 +381,10 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("niwa observe at-login off: %w", err)
 	}
 	if unread != nil && len(removed) == 0 {
-		return fmt.Errorf("niwa observe at-login off: can't tell whether there is a login item in the crontab: %w", unread)
+		return fmt.Errorf("niwa observe at-login off: can't tell whether there is a login item: %w", unread)
 	}
 	if unread != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login off: a login item in the crontab would be left there: %v\n", unread)
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login off: another login item may be left in place: %v\n", unread)
 	}
 	if len(removed) == 0 && statErr != nil {
 		fmt.Fprintln(cmd.OutOrStdout(), "The login item is already off: there is none on this host.")
@@ -404,7 +404,7 @@ func runObserveAtLoginStatus(cmd *cobra.Command, _ []string) error {
 	rec, err := scheduler.LoadLoginRecord(home)
 	switch {
 	case errors.Is(err, scheduler.ErrNoLoginRecord) && len(found) == 0 && unread != nil:
-		fmt.Fprintf(out, "No login item was found, but one could be in the crontab: %v\n", unread)
+		fmt.Fprintf(out, "No login item was found, but one may be in place: %v\n", unread)
 		return nil
 	case errors.Is(err, scheduler.ErrNoLoginRecord) && len(found) == 0:
 		fmt.Fprintln(out, "The login item is off. Turn it on with `niwa observe at-login on`.")
@@ -446,6 +446,10 @@ func runObserveAtLoginStatus(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintf(out, "  output:    %s\n", watch.ShowPath(driver.LogHint(spec)))
 	if others := slices.DeleteFunc(found, func(d watch.ScheduleDriver) bool { return d == rec.Driver }); len(others) > 0 {
 		fmt.Fprintf(out, "A second login item (%s) is in place too. `niwa observe at-login on` leaves only one.\n", joinDrivers(others))
+	}
+	// A cron record's own line above already says the crontab can't be read.
+	if unread != nil && rec.Driver != watch.DriverCron {
+		fmt.Fprintf(out, "Another login item may be in place: %v\n", unread)
 	}
 	return nil
 }

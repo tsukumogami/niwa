@@ -274,11 +274,18 @@ func TestAtLogin_SaysWhenItCannotTell(t *testing.T) {
 	if err := os.Remove(scheduler.LoginRecordPath(e.home)); err != nil {
 		t.Fatal(err)
 	}
-	if out := mustAtLogin(t, observeAtLoginStatusCmd); !strings.Contains(out, "could be in the crontab") || strings.Contains(out, "is off") {
+	if out := mustAtLogin(t, observeAtLoginStatusCmd); !strings.Contains(out, "one may be in place: crontab -l failed") || strings.Contains(out, "is off") {
 		t.Errorf("status without a record: %s", out)
 	}
 	if _, _, err := atLogin(t, observeAtLoginOffCmd); err == nil || !strings.Contains(err.Error(), "can't tell") {
 		t.Errorf("off = %v, want it to say it can't tell", err)
+	}
+
+	e = newLoginTestEnv(t, watch.DriverSystemd)
+	mustAtLogin(t, observeAtLoginOnCmd)
+	e.fake.cronFail = true
+	if out := mustAtLogin(t, observeAtLoginStatusCmd); !strings.Contains(out, "is on (systemd)") || !strings.Contains(out, "Another login item may be in place: crontab -l failed") {
+		t.Errorf("status with a systemd record: %s", out)
 	}
 }
 

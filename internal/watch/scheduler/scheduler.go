@@ -9,7 +9,9 @@
 // Unload serve remove and install's rollback (Remove in remove.go). The
 // sequences never look at which driver they hold, so another driver plugs in
 // by implementing Driver, adding a case to Probe and ForRecord, and listing
-// its units in FindUnits and FindUnitFiles (find.go).
+// its units in FindUnits and FindUnitFiles (find.go) and its login item in
+// FindLogin. One whose Prove doesn't run the login item to its end needs a
+// case in LoginOutcome too.
 //
 // Every scheduler command goes through a Runner, which tests replace with a
 // fake. Every path a driver writes or deletes is computed from the schedule
@@ -31,8 +33,8 @@ import (
 )
 
 // Spec is what a driver needs to render, load and remove one schedule.
-// Disarm, Unload and State use only ID, Key and Home, which is all remove has
-// once the workspace is gone.
+// Disarm, Unload and State use only Job, ID, Key and Home, which is all
+// remove has once the workspace is gone.
 type Spec struct {
 	// Job is what the unit runs; the zero value is the watch pass. The login
 	// item (LoginSpec) leaves ID, Key, Root and Interval empty.
@@ -77,7 +79,8 @@ type Rendered struct {
 	Files []File
 	// CrontabBlock is the block Arm writes into the user crontab, cron only.
 	CrontabBlock string
-	// Commands are the commands Load, Prove and Arm run, in order.
+	// Commands are the commands Load, Prove and Arm run, in order, for
+	// --dry-run; none for the login item, which has no dry run.
 	Commands []Command
 	// LogPath is the file the unit appends the pass's output to, which
 	// install creates at 0600 before arming; "" when the scheduler keeps the
@@ -113,7 +116,9 @@ type Driver interface {
 	// RunAtLoad, starts the proof pass and the agent's own interval.
 	Load(ctx context.Context, spec Spec) error
 	// Prove starts the proof pass, whose outcome record install then waits
-	// for (launchd: nothing, since Load started it).
+	// for (launchd: nothing, since Load started it). The login item keeps no
+	// such record: except on launchd, Prove runs it to its end and returns
+	// its failure.
 	Prove(ctx context.Context, spec Spec) error
 	// Arm makes the scheduler start passes on its own (systemd: enable --now
 	// on the timer; cron: the crontab block; launchd: nothing, since Load

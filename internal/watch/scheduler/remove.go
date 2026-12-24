@@ -85,7 +85,7 @@ func (rm Remover) Remove(ctx context.Context, spec Spec) error {
 		clock = RealClock{}
 	}
 	if err := rm.Driver.Disarm(ctx, spec); err != nil {
-		return fmt.Errorf("disarming the %s schedule: %w", rm.Driver.Name(), err)
+		return fmt.Errorf("disarming the %s %s: %w", rm.Driver.Name(), spec.noun(), err)
 	}
 	if rm.Lock != nil {
 		wait := rm.Wait
