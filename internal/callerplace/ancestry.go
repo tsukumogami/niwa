@@ -2,8 +2,9 @@
 // session, and which one, from facts the caller didn't choose. It holds the
 // ancestor walk and the caller key lookup dispatch reads (Ancestry,
 // KeySession), the controlling-terminal check (Terminal), the composition of
-// the three into an attribution (Place), and the dispatch subtree under a
-// session (Subtree).
+// the three into an attribution (Place), its fallback to an agent's own
+// session record (PlaceWithSessionRecord), what a caller's claim leaves of one
+// (Narrow), and the dispatch subtree under a session (Subtree).
 //
 // Placement reads only the names of the variables an ancestor started with,
 // never a value. Any failure places the caller as an agent or unknown, never

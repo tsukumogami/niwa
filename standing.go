@@ -25,7 +25,10 @@ const (
 	ClaimUnknown Claim = "unknown"
 )
 
-// StandingKind is who niwa takes a caller for.
+// StandingKind is who niwa takes a caller for. A later release may add a kind,
+// so take one you don't know for something less than a person. The constants
+// say what each means when Standing.Narrowed is false; when it is true, the
+// kind is only what the claim left.
 type StandingKind string
 
 const (

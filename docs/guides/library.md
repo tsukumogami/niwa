@@ -301,6 +301,10 @@ of these:
 | `StandingUnidentifiedAgent` | your program runs under an agent, and niwa can't say in which session |
 | `StandingUnknown` | nothing marks an agent, but there is no controlling terminal, or a process above yours couldn't be read |
 
+The meanings are those of an answer no claim narrowed, as the next part
+explains. A later release may add a kind, so take one your program doesn't know
+for something less than a person.
+
 It is niwa's reading of the process, not proof that a person is there.
 `Evidence` is a short phrase that says what decided it, for a person to read.
 
@@ -329,7 +333,9 @@ library doesn't know counts as `ClaimUnknown`.
 
 `Narrowed` is true when the claim changed the answer. The answer then names no
 session, and its `Evidence` says only that a claim narrowed it. When `Narrowed`
-is false the answer is what niwa worked out, whatever you claimed.
+is false the answer is what niwa worked out, whatever you claimed. A narrowed
+`Kind` says only what your claim left: unknown under a claim of unknown doesn't
+mean that nothing marks an agent.
 
 ### What it reads
 

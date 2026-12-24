@@ -63,9 +63,11 @@ import (
 // call can't write it, but a process the user runs outside the gate can. A caller
 // key can't be forged that way, which is why
 // this is a fallback for keyless sessions only: a session whose mapping holds
-// a key hash is placed by its key alone, never by a record, and
-// PlaceWithSessionRecord is used only by the commands that stop or remove a
-// caller's own workers.
+// a key hash is placed by its key alone, never by a record. The placement's
+// evidence starts with EvidenceSessionRecordPrefix, so whatever acts on one
+// can tell it from a key's. niwa doesn't choose every use: the library's
+// CallerStanding gives this placement to any program, whose guide says that
+// this evidence is the weaker.
 //
 // A manager that ran /clear runs a new session id that no mapping names, so
 // its record places nobody and it stays an agent niwa can't identify.

@@ -39,10 +39,10 @@ import (
 // this pass (reap, watch's discard), naming the holder.
 //
 // The commands that write into an instance as their job (apply, create, the
-// provisioning paths and workspace retry) take takeInstanceLockWait instead (so
-// does the SessionStart hook for a session's own lock, see internal/cli's
-// takeSessionStartLock),
-// which repeats that single try for a short, bounded time before it gives up.
+// provisioning paths and workspace retry) take internal/cli's
+// takeInstanceLockWait instead (so does the SessionStart hook for a session's own
+// lock, see takeSessionStartLock there), which repeats that single try for a
+// short, bounded time before it gives up.
 // A removal usually ends in seconds, and an apply started a moment before one
 // should not fail for that. Waiting is the callers' choice alone: the removal
 // routes still make one try, so they never wait on an apply, and the reap
