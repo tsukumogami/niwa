@@ -712,6 +712,22 @@ anything but `status`. A new version passes. It finds the last release as the
 compatibility check does, so it needs the full history and the release tags. It
 builds nothing.
 
+### When each check runs
+
+`.github/workflows/library-checks.yml` runs three of the checks on every pull
+request into main and every push to main, whatever files changed:
+
+- The job `Library compatibility` runs the compatibility check.
+- The job `Library formats` runs `formats-frozen`, then the format check.
+
+`go test ./...` runs the format check too, and the tests that compare the outside
+program with the command.
+
+A release doesn't wait for the two jobs yet, so look at their results on the
+commit you release. A job also passes when its log has a declared
+[did-not-run line](#when-a-check-doesnt-run), and then it compared nothing with a
+release. The check of the release notes runs only by hand.
+
 ### When a check doesn't run
 
 A check that can't do its work says so in one line,
@@ -757,11 +773,8 @@ an earlier release of their own, such as `TestARenameFailsUntilItIsDeclared` and
   niwa writes always fails it, but a new value of a closed set can go unseen:
   the check's own table says what niwa's writers are asked for, and it follows
   only the lists the code has, of agents and of dispatch roles.
-- No workflow runs the compatibility check, the check of the release notes or
-  `formats-frozen`, so nothing stops a release whose notes leave out a declared
-  break, or one that edits a released definition. `go test ./...`
-  runs the format check and the tests that compare the outside program with the
-  command. The workflows that run the checks come in a later change.
+- No workflow checks the release notes, so nothing stops a release whose notes
+  leave out a declared break. Whoever makes the release runs that check by hand.
 
 ## Changing the library
 
