@@ -1,0 +1,85 @@
+package niwa
+
+import (
+	"bytes"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// A session-state file of the version after the newest one niwa writes is a
+// later niwa's. The read a change starts with says so by that version's name,
+// and no call of the library changes the file or puts another beside it.
+func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
+	// Publishing this version makes the next one the later one.
+	const later = "niwa.session-state/v3"
+	w := inside(t)
+	s, ctx := w.Stopped, t.Context()
+	path := fixturews.SessionStatePath(s)
+	body, err := os.ReadFile(path)
+	must(t, err)
+	want := bytes.Replace(body, []byte(workspace.SessionStateSchema), []byte(later), 1)
+	if bytes.Equal(body, want) {
+		t.Fatalf("the fixture's session state doesn't state %s:\n%s", workspace.SessionStateSchema, body)
+	}
+	must(t, os.WriteFile(path, want, 0o600))
+	beside := func() []string {
+		entries, err := os.ReadDir(filepath.Dir(path))
+		must(t, err)
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return names
+	}
+	names := beside()
+
+	calls := map[string]func() error{
+		"ListSessions": func() error {
+			_, err := ListSessions(ctx, SessionsOptions{Workspace: w.Root})
+			return err
+		},
+		"LockInstance": func() error {
+			l, err := LockInstance(s.Dir, "later version")
+			l.Release()
+			return err
+		},
+		"SessionAuthority": func() error { _, err := standing(ctx, s, "merge-pr", "close"); return err },
+		"ReadLaunchRecords": func() error {
+			_, err := ReadLaunchRecords(ctx, s.Root)
+			return err
+		},
+		"RemovalVerdict": func() error { _, err := asked(ctx, s, nil); return err },
+		"CallerStanding": func() error { CallerStanding(w.Root, ClaimNone); return nil },
+	}
+	if called, all := slices.Sorted(maps.Keys(calls)), ExportedCalls(t); !slices.Equal(called, all) {
+		t.Errorf("the test makes the calls %q, and the package exports %q", called, all)
+	}
+	for name, call := range calls {
+		if err := call(); err != nil {
+			t.Errorf("%s returned %v", name, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("after %s the file reads as %v and\n%s\nwant\n%s", name, err, got, want)
+		}
+		if got := beside(); !slices.Equal(got, names) {
+			t.Errorf("after %s the files are %q, want %q", name, got, names)
+		}
+	}
+
+	// Last, since a change may make its lock beside the file.
+	_, err = workspace.UpdateSessionState(ctx, s.Root, s.ID, "a test", func(*workspace.SessionState) error { return nil })
+	if !errors.Is(err, workspace.ErrSessionStateNewer) || !strings.Contains(err.Error(), later) {
+		t.Errorf("a change was refused with %v, want a later version named %s", err, later)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("after a refused change the file reads as %v and\n%s\nwant\n%s", err, got, want)
+	}
+}
