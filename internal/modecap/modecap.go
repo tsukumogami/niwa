@@ -7,6 +7,14 @@
 // can tell. A dispatcher left out of the list limits nothing, so a session
 // that might be one has to be passed as unknown rather than dropped.
 //
+// Two more things are the caller's to do, or a worker can still end up wider
+// than its dispatcher:
+//   - Permits accepts "", but a worker launched with no mode takes whatever its
+//     own settings name. Launch it in Default explicitly unless Bypass is
+//     permitted.
+//   - An agent whose sandbox isn't one of these modes can't be compared. Start
+//     it only when Bypass is permitted.
+//
 // The package only compares. It reads no environment, file or terminal, and it
 // prints nothing: what to refuse, what to narrow and what to say about it are
 // the caller's.
@@ -70,7 +78,10 @@ func (d Dispatcher) held() string {
 	return d.Mode
 }
 
-// Permits reports whether every dispatcher's mode has mode within it. With no
+// Permits reports whether every dispatcher's mode has mode within it. The order
+// is plan, default, acceptEdits, bypassPermissions, the strictest first. Any
+// other mode, auto and dontAsk included, has only itself and plan within it, and
+// is within itself and bypassPermissions. "" counts as default. With no
 // dispatcher, every mode is permitted.
 func Permits(dispatchers []Dispatcher, mode string) bool {
 	for _, d := range dispatchers {
