@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -175,17 +177,58 @@ func TestLockReleaseLeavesASuccessorsLock(t *testing.T) {
 	}
 }
 
+// waitingForLock reports whether a goroutine is asleep in acquireLock, which
+// it is only after finding the lock held.
+//
+// It reads the goroutines' stacks because a refused try leaves no other trace:
+// a refused mkdir changes nothing on disk, and acquireLock has no hook. The name
+// comes from the function itself, so a rename can't leave this looking for the
+// old one; if the wait moves to another function, the callers' own limits fail
+// the test.
+func waitingForLock() bool {
+	name := runtime.FuncForPC(reflect.ValueOf(acquireLock).Pointer()).Name()
+	buf := make([]byte, 1<<20)
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "time.Sleep(") && strings.Contains(g, name+"(") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestLockWaitsForRelease(t *testing.T) {
 	f := newFixture(t)
+	// The release below ends the wait, however long this machine takes to get
+	// there: neither the wait nor the lock's age may end it first.
+	fastLock(t, time.Minute)
+	lockStale = time.Hour
 	lock := f.file + lockSuffix
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		_ = os.Remove(lock)
-	}()
-	out := Ensure(f.env, f.root, nil, SourceWorkspace)
+	done := make(chan Outcome, 1)
+	go func() { done <- Ensure(f.env, f.root, nil, SourceWorkspace) }()
+	for deadline := time.Now().Add(20 * time.Second); !waitingForLock(); time.Sleep(time.Millisecond) {
+		select {
+		case out := <-done:
+			t.Fatalf("outcome = %+v with the lock held, want a wait", out)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Ensure hasn't returned, and no goroutine is asleep in acquireLock; if the wait for the lock moved, waitingForLock has to look there")
+		}
+	}
+	// It has been refused once. Held through several more tries, the lock
+	// also stops an Ensure that waits a moment and then goes on without it.
+	select {
+	case out := <-done:
+		t.Fatalf("outcome = %+v with the lock held, want it still waiting", out)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	out := <-done
 	if out.Warning != "" || out.Grant == nil {
 		t.Errorf("outcome = %+v, want the write after the holder released", out)
 	}

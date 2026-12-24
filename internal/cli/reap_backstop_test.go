@@ -3,13 +3,16 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -955,17 +958,65 @@ func TestOnReap_TimeoutHonoredAndGrandchildren(t *testing.T) {
 
 // TestOnReap_ProcessGroupKilledOnTimeout: on timeout the whole process group
 // goes, so a grandchild in the group doesn't live on.
+//
+// The grandchild holds a pipe open for as long as it lives, so the pipe's end
+// of file is its death, however late the test looks. A timeout that ran out
+// before the grandchild had started shows nothing, so the run is repeated with
+// a longer one.
 func TestOnReap_ProcessGroupKilledOnTimeout(t *testing.T) {
+	for _, timeout := range []string{"1s", "5s", "20s"} {
+		if onReapGrandchildKilled(t, timeout) {
+			return
+		}
+		t.Logf("the grandchild hadn't started after %s", timeout)
+	}
+	t.Fatal("the grandchild never started, so nothing was tested")
+}
+
+// onReapGrandchildKilled runs an on-reap command that outlasts timeout with a
+// grandchild in its process group, and fails the test if the grandchild
+// outlives the run. It returns false when the grandchild never started.
+func onReapGrandchildKilled(t *testing.T, timeout string) bool {
+	t.Helper()
 	root := setupHookWorkspace(t, true)
-	marker := filepath.Join(t.TempDir(), "survived")
-	appendOnReapConfig(t, root, fmt.Sprintf("command = \"(sleep 2; touch '%s') & sleep 10\"\ntimeout = \"1s\"", marker))
+	pipe := filepath.Join(t.TempDir(), "alive")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Open(pipe, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fd)
+	// The grandchild writes its process id, then holds the pipe for longer
+	// than the test looks.
+	command := fmt.Sprintf("sh -c 'echo $$; exec sleep 120' > '%s' & sleep 120", pipe)
+	appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = %q", command, timeout))
 	step := newOnReapStep(root, io.Discard)
 	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
 		t.Fatal("a timed-out run did not report a failed run")
 	}
-	time.Sleep(2500 * time.Millisecond)
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("a grandchild in the command's process group outlived the timeout")
+	var wrote []byte
+	buf := make([]byte, 64)
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		n, err := syscall.Read(fd, buf)
+		switch {
+		case n > 0:
+			wrote = append(wrote, buf[:n]...)
+			continue
+		case err == nil:
+			// End of file: nothing holds the pipe.
+			return len(wrote) > 0
+		case !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR):
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(wrote))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+			t.Fatal("a grandchild in the command's process group outlived the timeout")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

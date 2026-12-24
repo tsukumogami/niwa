@@ -501,14 +501,41 @@ func TestSessionStart_WaitsForAConfigRefresh(t *testing.T) {
 	if err := os.Rename(store, store+".away"); err != nil {
 		t.Fatal(err)
 	}
+	// Each try at the store's lock that is refused writes tried and, once
+	// goOn exists, tries again. The store comes back after waitTries of them.
+	goOn := filepath.Join(t.TempDir(), "wait")
+	tried := goOn + ".held"
+	t.Setenv("NIWA_TEST_FAULT", "hold:"+goOn+"@snapshot-lock-wait")
+	ended := make(chan struct{})
+	refresh := func() error {
+		defer release()
+		for n := range waitTries {
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				if err := os.Remove(tried); err == nil {
+					break
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+				select {
+				case <-ended:
+					return fmt.Errorf("the start ended after %d refused tries at the store's lock: it didn't wait for the refresh", n)
+				default:
+				}
+				if time.Now().After(deadline) {
+					return fmt.Errorf("no try %d at the store's lock", n+1)
+				}
+			}
+			if err := os.WriteFile(goOn, nil, 0o600); err != nil {
+				return err
+			}
+		}
+		return os.Rename(store+".away", store)
+	}
 	back := make(chan error, 1)
-	go func() {
-		time.Sleep(500 * time.Millisecond)
-		back <- os.Rename(store+".away", store)
-		release()
-	}()
+	go func() { back <- refresh() }()
 	failIfProvisioned(t)
 	out, stderr, err := startAtRoot(t, root, jobsDir)
+	close(ended)
 	if backErr := <-back; backErr != nil {
 		t.Fatal(backErr)
 	}
