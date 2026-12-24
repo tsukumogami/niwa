@@ -19,7 +19,14 @@
 # All three run even when one fails; the script then exits 1 at the end. The
 # last lines give each run's result, how long it took, and the time of its
 # slowest package next to the limit, so a limit that gets close shows there
-# first. Each half of internal/cli also prints its 25 slowest tests.
+# first.
+#
+# Each half of internal/cli runs with -json through go-test-report.sh, as the
+# macOS shards do, for its list of the 25 slowest tests: when a half gets close
+# to its limit, that list says which tests to speed up or pin to the other
+# half. The cost is that a half's output comes only once its go test exits,
+# and holds the failed and unfinished tests' output, not a passing test's.
+# Plain go test holds a passing package's output back too.
 #
 # The caller sets the umask and the environment. Nothing is written in the
 # checkout. internal/verificationmap holds a hash of this file, check-split.sh

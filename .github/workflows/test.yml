@@ -198,7 +198,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
 
       # The tests of the scripts that pick and run the unit suite, below and in
-      # macos-unit, where a failing one only warns. Here it fails the job.
+      # macos-unit, where a failing one only warns. Here it fails the job
+      # before the suite: these take seconds, and a suite picked or judged by a
+      # broken script says nothing either way.
       - name: Test the unit suite's scripts
         if: matrix.os == 'ubuntu-latest'
         run: |

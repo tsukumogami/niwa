@@ -90,10 +90,12 @@ setup() {
   for f in "$@"; do : > "$work/fake/$f"; done
 }
 
-# suite: runs the copy from another folder; sets status and $work/out.
+# suite: runs the copy from another folder; sets status and $work/out. It runs
+# it by path, as the job does, so a wrong first line shows here: the hash in
+# internal/verificationmap leaves that line out with the comments.
 suite() {
   status=0
-  (cd "$work" && FAKE="$work/fake" PATH="$work/bin:$PATH" bash "$tree/scripts/ci/unit-suite.sh") > "$work/out" 2>&1 || status=$?
+  (cd "$work" && FAKE="$work/fake" PATH="$work/bin:$PATH" "$tree/scripts/ci/unit-suite.sh") > "$work/out" 2>&1 || status=$?
 }
 
 # expect <label> <exit status> <number of test runs> <text>...
