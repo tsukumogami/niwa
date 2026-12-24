@@ -152,6 +152,20 @@ func TestOnlyTheReleasedFilesAreServed(t *testing.T) {
 	}
 }
 
+// While a merge isn't settled, git's index holds up to three sides of a file.
+func TestAFileInAnUnsettledMergeIsServedOnce(t *testing.T) {
+	root := released(t, map[string]string{"notes.txt": "first\n"})
+	commit(t, root, map[string]string{"notes.txt": "second\n"})
+	commit(t, root, map[string]string{"notes.txt": "third\n"})
+	run(t, root, "read-tree", "-i", "-m", "HEAD~2", "HEAD", "HEAD~1")
+	cmd := exec.Command("git", "ls-files", "--unmerged")
+	cmd.Dir = root
+	if out, err := cmd.Output(); err != nil || strings.Count(string(out), "\tnotes.txt\n") != 3 {
+		t.Fatalf("the index holds %q (%v), want three sides of notes.txt", out, err)
+	}
+	passing(t, root, "with a merge not settled")
+}
+
 func TestEarlierRelease(t *testing.T) {
 	for name, c := range map[string]struct {
 		git [][]string

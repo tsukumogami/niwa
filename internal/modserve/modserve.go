@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -58,13 +59,14 @@ func serve(ctx context.Context, root string, files []string, dir string) (modPat
 	return modPath, writeZip(filepath.Join(v, Version+".zip"), root, modPath+"@"+Version+"/", ownFiles(files))
 }
 
-// trackedFiles lists what git tracks under root.
+// trackedFiles lists what git tracks under root, each file once. While a merge
+// isn't settled, git lists a file for each side of it, one after another.
 func trackedFiles(ctx context.Context, root string) ([]string, error) {
 	out, err := output(ctx, root, nil, "git", "ls-files", "-z")
 	if err != nil {
 		return nil, err
 	}
-	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+	return slices.Compact(strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")), nil
 }
 
 // everyFile lists the files under root.
