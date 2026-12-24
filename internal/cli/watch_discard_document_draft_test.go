@@ -166,7 +166,7 @@ func TestDiscardDocument_TheDraftKeepsItUntilItIsMoved(t *testing.T) {
 	}
 }
 
-// The advice warns that the command doesn't stop at one session: it takes one
+// niwa watch discard --source documents doesn't stop at one session: it takes one
 // that's still running and hasn't written anything yet.
 func TestDiscardDocument_TakesARunningSessionWithNothingWritten(t *testing.T) {
 	f := newDocDraftEnv(t)

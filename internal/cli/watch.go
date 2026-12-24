@@ -1677,7 +1677,7 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 // keptDocumentAdvice is what a line that kept an ended document session says
 // to do about it.
 func keptDocumentAdvice(rec watch.StagedRecord) string {
-	return fmt.Sprintf("Its record and koto store stay with it. Move what you want to keep out of %s, or delete it; "+
+	return fmt.Sprintf("Its record and koto store stay with it. Push what you want to keep, or move it out of %s, or delete it; "+
 		"once nothing keeps the instance, a later pass removes the session, or niwa watch discard %s does", rec.InstancePath, rec.Handle)
 }
 
