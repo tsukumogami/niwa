@@ -1839,6 +1839,12 @@ after one of them can take the person's next turn for it. So niwa's own last
 prompt also holds a session like this: it can't be woken until a full quiet
 period after that prompt.
 
+A command a person types, such as `/model`, isn't counted yet, in a
+transcript of any length: like a tool result, its entry carries no label that
+says where it came from. So a wake can arrive while someone is in the session
+and has only typed commands
+([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
+
 The session watcher doesn't use this rule: when it can't tell when a person
 last typed, it leaves the session alone.
 
