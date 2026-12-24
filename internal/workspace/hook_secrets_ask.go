@@ -38,33 +38,35 @@ const (
 	CauseSecretLoggedOut MissingSecretCause = "the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`"
 	// CauseSecretTimedOut: the provider hadn't answered when its time ended.
 	// niwa can't know why, so the words say only what it can look like and
-	// which command can show it. That command asks only the vaults the
-	// workspace's own configuration declares, never a personal one.
-	CauseSecretTimedOut MissingSecretCause = "the vault didn't answer in time and niwa has no stored value it can use; an expired sign-in can look like this, and `niwa status --check-vault` in an instance can show it for a vault the workspace declares"
+	// which command can show it. That command asks only the vaults
+	// workspace.toml declares, never the overlay's or a personal one.
+	CauseSecretTimedOut MissingSecretCause = "the vault didn't answer in time and niwa has no stored value it can use; an expired sign-in can look like this, and `niwa status --check-vault` in an instance can show it for a vault that workspace.toml declares"
 	// CauseSecretUnreachable: the provider could not be reached.
 	CauseSecretUnreachable MissingSecretCause = "the vault can't be reached and niwa has no stored value it can use"
 	// CauseSecretNotFound: the provider answered that it has no such key.
 	CauseSecretNotFound MissingSecretCause = "the vault has no such key"
 	// CauseSecretRefused: the provider answered with a refusal.
-	CauseSecretRefused MissingSecretCause = "the vault refused access to it"
+	CauseSecretRefused MissingSecretCause = "the vault refused access"
 	// CauseSecretNoClient: the provider's command-line client is missing.
 	CauseSecretNoClient MissingSecretCause = "the vault's client is not installed"
-	// CauseSecretNoValue: no configuration layer gives the name a value.
-	CauseSecretNoValue MissingSecretCause = "no configuration layer gives it a value"
-	// CauseSecretUnreadable: no layer that could be read gives the name a
-	// value, and one couldn't be read.
-	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may hold it could not be read"
+	// CauseSecretNoValue: no configuration layer names the secret, or the one
+	// that decides gives it an empty value.
+	CauseSecretNoValue MissingSecretCause = "the configuration gives no value"
+	// CauseSecretUnreadable: a layer that couldn't be read may give the name a
+	// value: the personal config, which would then win over any other, or the
+	// workspace overlay, for a name no other layer has.
+	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may give the value could not be read"
 	// CauseSecretUnusable: the value holds a NUL byte, which no process
 	// environment can carry.
-	CauseSecretUnusable MissingSecretCause = "its value can't be put in an environment"
+	CauseSecretUnusable MissingSecretCause = "the value can't be put in an environment"
 	// CauseSecretStopped: the name's own reference may be fine, but another
-	// key's failure ended the reading of the layer that holds it.
-	CauseSecretStopped MissingSecretCause = "niwa stopped reading its configuration layer when another key failed"
+	// key's failure ended the reading of the layer that decides its value.
+	CauseSecretStopped MissingSecretCause = "niwa stopped reading the configuration layer when another key in it failed"
 	// CauseSecretAbandoned: the whole bound passed with something still
 	// running outside the providers' own calls, so no vault is to blame.
 	CauseSecretAbandoned MissingSecretCause = "niwa ran out of time before it could tell"
 	// CauseSecretOther: anything else.
-	CauseSecretOther MissingSecretCause = "it could not be resolved"
+	CauseSecretOther MissingSecretCause = "resolving the value failed"
 )
 
 // missingCauseOf is the cause a provider's error stands for. It reads the same
@@ -113,8 +115,17 @@ type hookProviders struct {
 	// calls holds every call started. It is filled before the walk begins and
 	// only read after.
 	calls map[hookSecretRef]*hookCall
-	// causes says why a call the walk asked for gave no value.
+
+	// The walk fills the rest, one call at a time.
+
+	// causes says why a reference the walk came to has no value, stored
+	// values included.
 	causes map[hookSecretRef]MissingSecretCause
+	// unanswered is the vault project a stored value would have to come from,
+	// for each reference its provider gave no value for.
+	unanswered map[hookSecretRef]vault.Identity
+	// given holds every value the walk got, stored ones included.
+	given []secret.Value
 }
 
 // hookSecretRef is one reference as one configuration layer makes it.
@@ -140,31 +151,40 @@ type hookCall struct {
 
 func newHookProviders(ctx context.Context) *hookProviders {
 	return &hookProviders{
-		ctx:    ctx,
-		calls:  map[hookSecretRef]*hookCall{},
-		causes: map[hookSecretRef]MissingSecretCause{},
+		ctx:        ctx,
+		calls:      map[hookSecretRef]*hookCall{},
+		causes:     map[hookSecretRef]MissingSecretCause{},
+		unanswered: map[hookSecretRef]vault.Identity{},
 	}
 }
 
-// start asks b's providers for every reference in layer's tables. Each
-// provider answers its own keys one at a time, in a fixed order, since a
-// backend remembers what its first call found.
-func (h *hookProviders) start(b *vault.Bundle, layer hookSecretLayer) {
+// start asks b's providers for every reference in those of tables that are
+// layer's. Each provider answers its own keys one at a time, in a fixed order,
+// since a backend remembers what its first call found.
+func (h *hookProviders) start(b *vault.Bundle, layer string, tables []hookSecretLayer) {
 	mode := vault.ParseAnonymous
 	if b.HasNamedProviders() {
 		mode = vault.ParseNamed
 	}
+	redactor := secret.RedactorFrom(h.ctx)
 	queues := map[string][]*hookCall{}
-	for _, t := range layer.tables {
+	ask := func(t config.EnvVarsTable) {
 		for _, name := range slices.Sorted(maps.Keys(t.Values)) {
 			ref, err := vault.ParseRef(t.Values[name].Plain, mode)
 			if err != nil {
 				continue // Not a reference, or one the walk reports.
 			}
-			key := hookRef(layer.label, ref)
+			key := hookRef(layer, ref)
 			if h.calls[key] == nil {
 				h.calls[key] = &hookCall{done: make(chan struct{}), ref: ref}
 				queues[ref.ProviderName] = append(queues[ref.ProviderName], h.calls[key])
+			}
+		}
+	}
+	for _, l := range tables {
+		if l.label == layer {
+			for _, t := range l.tables {
+				ask(t)
 			}
 		}
 	}
@@ -180,21 +200,50 @@ func (h *hookProviders) start(b *vault.Bundle, layer hookSecretLayer) {
 				}
 				c.val, c.token, c.err = p.Resolve(h.ctx, c.ref)
 				c.late = h.ctx.Err() != nil
+				// The walk may never come to this value, and another
+				// provider's error could still quote it.
+				if c.err == nil && redactor != nil {
+					redactor.RegisterValue(c.val)
+				}
 				close(c.done)
 			}
 		}()
 	}
 }
 
-// wrap returns the function a layer's bundle wraps its providers with.
-func (h *hookProviders) wrap(layer string) func(vault.Provider) vault.Provider {
-	return func(p vault.Provider) vault.Provider {
-		b := &boundedProvider{Provider: p, layer: layer, h: h}
+// wrap returns b as layer's walk reads it: its providers answer from the calls
+// already started, fallback stands in for one that couldn't be asked, and what
+// comes out of the two is noted.
+func (h *hookProviders) wrap(b *vault.Bundle, layer string, fallback func(vault.Provider) vault.Provider) *vault.Bundle {
+	return b.Wrap(func(p vault.Provider) vault.Provider {
+		var asked vault.Provider
+		bounded := &boundedProvider{Provider: p, layer: layer, h: h}
 		if ider, ok := p.(vault.StoreIdentifier); ok {
-			return &boundedIdentifier{boundedProvider: b, StoreIdentifier: ider}
+			asked = fallback(&boundedIdentifier{boundedProvider: bounded, StoreIdentifier: ider})
+		} else {
+			asked = bounded
 		}
-		return b
+		return &notedProvider{Provider: asked, layer: layer, h: h}
+	})
+}
+
+// notedProvider notes what the walk was finally given for each reference. It
+// sits above the store fallback, so a reference a stored value answered has no
+// cause, whatever its provider did.
+type notedProvider struct {
+	vault.Provider
+	layer string
+	h     *hookProviders
+}
+
+func (n *notedProvider) Resolve(ctx context.Context, ref vault.Ref) (secret.Value, vault.VersionToken, error) {
+	val, token, err := n.Provider.Resolve(ctx, ref)
+	if err != nil {
+		n.h.causes[hookRef(n.layer, ref)] = missingCauseOf(err)
+	} else {
+		n.h.given = append(n.h.given, val)
 	}
+	return val, token, err
 }
 
 // boundedProvider is a provider that answers from the calls already started.
@@ -218,10 +267,17 @@ type boundedIdentifier struct {
 // left. An answer that is in, a missing key or a refusal among them, is
 // returned untouched.
 func (b *boundedProvider) Resolve(_ context.Context, ref vault.Ref) (secret.Value, vault.VersionToken, error) {
-	key := hookRef(b.layer, ref)
-	val, token, err := b.h.answer(b.Name(), b.h.calls[key])
+	return b.h.answer(b.Name(), b.h.calls[hookRef(b.layer, ref)])
+}
+
+// Resolve is boundedProvider's, and notes where a stored value would come from
+// when there is no answer.
+func (b *boundedIdentifier) Resolve(ctx context.Context, ref vault.Ref) (secret.Value, vault.VersionToken, error) {
+	val, token, err := b.boundedProvider.Resolve(ctx, ref)
 	if err != nil {
-		b.h.causes[key] = missingCauseOf(err)
+		if id, ok := b.StoreIdentity(ref); ok {
+			b.h.unanswered[hookRef(b.layer, ref)] = vault.NormalizeIdentity(id)
+		}
 	}
 	return val, token, err
 }
@@ -254,55 +310,108 @@ func timedOut(provider string) (secret.Value, vault.VersionToken, error) {
 }
 
 // cutOff reports whether err, returned after the time ended, says only that
-// the call was stopped: it carries neither a class nor a definite answer.
+// the call was stopped: it carries neither a class nor a definite answer. A
+// backend can't start its client once the time has ended, and reports that as
+// a client that isn't installed; the context's error in it tells the two apart.
 func cutOff(err error) bool {
 	var class *vault.FailureClass
-	return err != nil && !errors.As(err, &class) &&
-		!errors.Is(err, vault.ErrKeyNotFound) && !errors.Is(err, vault.ErrClientNotInstalled)
+	switch {
+	case err == nil, errors.As(err, &class), errors.Is(err, vault.ErrKeyNotFound):
+		return false
+	case errors.Is(err, vault.ErrClientNotInstalled):
+		return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	}
+	return true
 }
 
-// hookSecretLayer is one configuration layer's secrets tables, for finding
-// where a missing name was meant to come from.
+// hookSecretLayer is secrets tables of one configuration layer, as written.
 type hookSecretLayer struct {
 	label  string
 	tables []config.EnvVarsTable
 }
 
-// cause is why name has no value: the failure of the first reference to it, in
-// the order the layers are given (highest precedence first), else what stopped
-// that layer (failed, by label) before it reached the name.
-func (h *hookProviders) cause(name string, layers []hookSecretLayer, failed map[string]MissingSecretCause) MissingSecretCause {
-	found := CauseSecretNoValue
-	for _, l := range layers {
+// decidingEntry is the entry that decides name's value: the first that names
+// it in tables, which are given highest precedence first. An entry that gives
+// no value still decides, so a lower one is never used in its place.
+func decidingEntry(name string, tables []hookSecretLayer) (layer string, entry config.MaybeSecret, ok bool) {
+	for _, l := range tables {
 		for _, t := range l.tables {
-			ms, ok := t.Values[name]
-			if !ok {
-				continue
-			}
-			// A layer reads its references as named or anonymous, never both,
-			// so at most one of the two readings was asked.
-			for _, mode := range []vault.ParseMode{vault.ParseNamed, vault.ParseAnonymous} {
-				if ref, err := vault.ParseRef(ms.Plain, mode); err == nil {
-					key := hookRef(l.label, ref)
-					if c, ok := h.causes[key]; ok {
-						return c
-					}
-					if failed[l.label] != "" {
-						if c, ok := h.unread(key); ok {
-							return c
-						}
-					}
-				}
-			}
-			if c, ok := failed[l.label]; ok {
-				return c
-			}
-			if strings.HasPrefix(ms.Plain, "vault://") {
-				found = CauseSecretOther
+			if ms, ok := t.Values[name]; ok {
+				return l.label, ms, true
 			}
 		}
 	}
-	return found
+	return "", config.MaybeSecret{}, false
+}
+
+// refOf is the call that was started for entry, if it is a reference.
+func (h *hookProviders) refOf(layer string, entry config.MaybeSecret) (hookSecretRef, bool) {
+	// A layer reads its references as named or anonymous, never both, so at
+	// most one of the two readings was asked.
+	for _, mode := range []vault.ParseMode{vault.ParseNamed, vault.ParseAnonymous} {
+		if ref, err := vault.ParseRef(entry.Plain, mode); err == nil {
+			if key := hookRef(layer, ref); h.calls[key] != nil {
+				return key, true
+			}
+		}
+	}
+	return hookSecretRef{}, false
+}
+
+// cause is why name has no value: the failure of the reference that decides it
+// (see decidingEntry), else what stopped that layer (failed, by label) before
+// it reached the name.
+func (h *hookProviders) cause(name string, tables []hookSecretLayer, failed map[string]MissingSecretCause) MissingSecretCause {
+	layer, entry, ok := decidingEntry(name, tables)
+	if !ok {
+		return CauseSecretNoValue
+	}
+	stopped := failed[layer]
+	if key, ok := h.refOf(layer, entry); ok {
+		if c, ok := h.causes[key]; ok {
+			return c
+		}
+		if stopped != "" {
+			if c, ok := h.unread(key); ok {
+				return c
+			}
+		}
+	}
+	switch {
+	case stopped != "":
+		return stopped
+	case strings.HasPrefix(entry.Plain, "vault://"):
+		return CauseSecretOther
+	}
+	return CauseSecretNoValue
+}
+
+// storedFor is the vault project name's value was stored for, when it is a
+// stored one: the reference that decides it has no answer of its own.
+func (h *hookProviders) storedFor(name string, tables []hookSecretLayer) (vault.Identity, bool) {
+	layer, entry, _ := decidingEntry(name, tables)
+	key, ok := h.refOf(layer, entry)
+	if !ok {
+		return vault.Identity{}, false
+	}
+	id, ok := h.unanswered[key]
+	return id, ok
+}
+
+// arrived is every value a provider or the store gave, used or not. One can
+// be unused because the walk of its layer stopped, or another layer won.
+func (h *hookProviders) arrived() []secret.Value {
+	out := slices.Clone(h.given)
+	for _, c := range h.calls {
+		select {
+		case <-c.done:
+			if c.err == nil {
+				out = append(out, c.val)
+			}
+		default:
+		}
+	}
+	return out
 }
 
 // unread is the cause for a call the walk never got to, when its own answer is
@@ -378,13 +487,17 @@ func (h *HookSecrets) DescribeMissing() string {
 	return strings.Join(parts, ", ")
 }
 
-// staleNotices are the served warnings of notices, in the words apply and
-// dispatch print, one line each without the "warning: " lead. Nothing else the
-// collector holds is about a removal: nothing is written to the store here.
-func staleNotices(notices *fallbacknotice.Collector) []string {
+// staleNotices are the served warnings of notices for the vault projects in
+// used, in the words apply and dispatch print, one line each without the
+// "warning: " lead. A project none of whose stored values were used gets none:
+// its layer stopped, or another layer's value won. Nothing else the collector
+// holds is about a removal: nothing is written to the store here.
+func staleNotices(notices *fallbacknotice.Collector, used map[vault.Identity]bool) []string {
 	served := fallbacknotice.New(notices.Now)
 	for _, n := range notices.ServedNotes() {
-		served.Served(n.Identity, n.Reason, n.OldestResolvedAt)
+		if used[vault.Identity(n.Identity)] {
+			served.Served(n.Identity, n.Reason, n.OldestResolvedAt)
+		}
 	}
 	var out []string
 	for _, line := range strings.Split(served.RenderText(), "\n") {

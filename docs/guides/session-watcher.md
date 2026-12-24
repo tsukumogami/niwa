@@ -1124,7 +1124,9 @@ each name must be declared in this file's `[env.secrets]` or
 `[claude.env.secrets]` and can't also be in the table's `env`; the names
 resolve from the same layers, once per pass or act for each table, inside the
 pass's or act's budget, with one warning line naming any that didn't resolve
-(the command then runs without them) and one for each vault project whose
+(the command then runs without them, also when your personal config sets the
+name and can't give its value: the workspace's value isn't used in its place)
+and one for each vault project whose
 stored values were used in its place; the values reach only the command's
 process environment, never its command line or request; and every value is
 replaced by `***` in what niwa keeps of the command's stderr, in any detail

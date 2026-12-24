@@ -26,10 +26,12 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 		WorkspaceRoot: workspaceRoot,
 		Timeout:       bound,
 	}
+	// The personal config wins over the workspace's, so it is looked for even
+	// when niwa's own configuration file can't be loaded.
+	if dir, err := config.GlobalConfigDir(); err == nil {
+		req.GlobalConfigDir = dir
+	}
 	if gc, err := config.LoadGlobalConfig(); err == nil {
-		if dir, err := config.GlobalConfigDir(); err == nil {
-			req.GlobalConfigDir = dir
-		}
 		if url, err := registeredConfigSourceURL(workspaceRoot, cfg, gc); err == nil {
 			req.ConfigSourceURL = url
 		}
@@ -121,9 +123,10 @@ func (s *stepSecrets) missingReason(table string) string {
 		table, s.secrets.DescribeMissing())
 }
 
-// redactor returns the secrets' Redact, or nil with no secrets.
+// secretsRedactor returns the secrets' Redact, or nil when none were resolved
+// for. Redact knows values no name got, so it matters with none resolved too.
 func secretsRedactor(h *workspace.HookSecrets) func(string) string {
-	if h == nil || h.Resolved() == 0 {
+	if h == nil {
 		return nil
 	}
 	return h.Redact

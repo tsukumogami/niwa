@@ -2677,8 +2677,7 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   can't list it. A command that reads it should treat anything other than
   exactly `1` as "not known to have ended";
 - each name in `env` that is set in niwa's environment;
-- each name in `secrets` that resolves (see "Secrets for the removal commands"
-  below).
+- every name in `secrets` (see "Secrets for the removal commands" below).
 
 `env` gets the same load-time refusals as the other session lists (a name
 starting `NIWA_` or a credential-shaped name among them), and a `timeout`
@@ -2809,7 +2808,28 @@ niwa: warning: before_remove: using stored values that may be stale for infisica
 ```
 
 A provider that answers is believed: a key it says doesn't exist, or refuses
-access to, gets no stored value. Each layer is cut down to the listed names before anything is
+access to, gets no stored value.
+
+The layer that wins for a name decides alone. When it names the key and can't
+give its value, the name has no value, and niwa doesn't use a lower layer's in
+its place: that may be another credential, and an answer obtained with the
+wrong one could remove an instance. So:
+
+- When your personal config sets a listed name and its vault refuses, has no
+  such key, or gives no answer and nothing is stored, the workspace's value for
+  that name isn't used. `niwa apply` doesn't use it then either.
+- When your personal config can't be read or parsed, niwa can't know which
+  names it sets, so no listed name gets a value. It is read even when niwa's
+  own `config.toml` can't be loaded. When it sets a key
+  `[vault].team_only` locks, none of the names it sets does.
+- A `[claude.env.secrets]` entry decides over an `[env.secrets]` one even when
+  it gives no value.
+- A personal config that doesn't exist, or doesn't set the name, is passed
+  over, and the workspace's value is used.
+- The workspace overlay only fills gaps, so one that can't be read takes no
+  value from the workspace config. A name nothing else gives then has none.
+
+Each layer is cut down to the listed names before anything is
 resolved, so niwa asks a provider only for the listed keys, and a layer
 that holds none of them opens no provider. What a provider fetches to answer
 is its own: Infisical, for one, exports the whole folder a key sits in and
@@ -2850,7 +2870,7 @@ its failure would read as a decision to keep the path. The path is kept as
 the same reason:
 
 ```
-niwa: kept <instance>: [session.before_remove] was not started: its secrets list names keys with no value: MY_TOOL_ACCESS_KEY (the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`). Either store a value (`niwa apply` does once the vault gives one) or take the key off that list
+niwa: kept <instance>: could not check: [session.before_remove] was not started: its secrets list names keys with no value: MY_TOOL_ACCESS_KEY (the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`). Either store a value (`niwa apply` does once the vault gives one) or take the key off that list
 ```
 
 There are two ways out. Store a value: sign in and run `niwa apply`, which
@@ -2860,22 +2880,24 @@ layer. Or, when the command can answer without the key, take it off
 
 The reason tells these apart: the sign-in is missing or expired, the vault
 didn't answer in time, it can't be reached, it has no such key, it refused
-access, its client isn't installed, no configuration layer gives the key a
-value, a layer that may hold it couldn't be read, its value holds a NUL byte
-and can't be put in an environment, niwa stopped reading the key's layer
-because another key in it was refused, and niwa's own time ran out before it
-could tell. When niwa ran into
-something else, such as a configuration file it couldn't read, a warning line
-before the reason says what.
+access, its client isn't installed, the configuration gives the key no value, a
+layer that may give it couldn't be read, its value holds a NUL byte and can't
+be put in an environment, niwa stopped reading the key's layer because another
+key in it failed, and niwa's own time ran out before it could tell. Anything
+else reads as "resolving the value failed". A warning line before the reason
+then says what niwa ran into, as it does for a configuration file that couldn't
+be read.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
-that. `niwa status --check-vault`, run in an instance, asks the vaults the
-workspace's own configuration declares for the keys behind the instance's
-files, without this step's short limit, and shows an error a vault gives. It
-doesn't ask a vault only your personal configuration declares: check that
+that. `niwa status --check-vault`, run in an instance, asks the vaults
+`workspace.toml` declares for the keys behind the instance's files, without
+this step's short limit, and shows an error a vault gives. It doesn't ask a
+vault only the workspace overlay or your personal config declares: check that
 sign-in with the vault's own client, such as `infisical login status`.
 
-`on_reap` still runs, without the missing name. The session it is about is
+`on_reap` still runs, without the missing name. That includes a name whose
+winning layer couldn't give its value: the command runs without it, never with
+a lower layer's. The session it is about is
 already removed, so not starting it could leave its work undone for good. The
 step prints one line naming the keys and why, never a value, and a run that
 fails for the missing credential counts as a failed run and is tried again:
