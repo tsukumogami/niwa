@@ -3,13 +3,16 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -955,17 +958,96 @@ func TestOnReap_TimeoutHonoredAndGrandchildren(t *testing.T) {
 
 // TestOnReap_ProcessGroupKilledOnTimeout: on timeout the whole process group
 // goes, so a grandchild in the group doesn't live on.
+//
+// The grandchild holds a pipe open for as long as it lives and answers on it
+// when asked. The test asks once the run has returned, so a grandchild that
+// outlived the run answers, unless it is killed before it gets the chance. The
+// pipe's end of file shows that it is dead, however late the test looks.
+//
+// The run is repeated with a longer timeout when the grandchild hadn't started
+// before the timeout, which shows nothing, and when it was still alive 5 s
+// after it, which one stall of the machine can cause but a late kill causes
+// every time.
 func TestOnReap_ProcessGroupKilledOnTimeout(t *testing.T) {
+	for _, timeout := range []int{1, 5, 20} {
+		if onReapGrandchildKilled(t, timeout) {
+			return
+		}
+	}
+	t.Fatal("no run showed a grandchild that had started and was dead 5s after the timeout")
+}
+
+// onReapGrandchildKilled runs an on-reap command that outlasts timeout with a
+// grandchild in its process group, and fails the test if the grandchild
+// outlives the run. It returns false when the run has to be repeated: the
+// grandchild never started, or was still alive 5 s after the timeout.
+func onReapGrandchildKilled(t *testing.T, timeout int) bool {
+	t.Helper()
 	root := setupHookWorkspace(t, true)
-	marker := filepath.Join(t.TempDir(), "survived")
-	appendOnReapConfig(t, root, fmt.Sprintf("command = \"(sleep 2; touch '%s') & sleep 10\"\ntimeout = \"1s\"", marker))
+	dir := t.TempDir()
+	pipe, ask := filepath.Join(dir, "alive"), filepath.Join(dir, "ask")
+	for _, p := range []string{pipe, ask} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fd, err := syscall.Open(pipe, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fd)
+	// Open for reading too, so that neither this nor the write below waits
+	// for a grandchild that is gone.
+	askFile, err := os.OpenFile(ask, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer askFile.Close()
+	// The grandchild writes its process id, writes late if it lives to 5 s
+	// after the timeout, answers when asked, and then holds the pipe for
+	// longer than the test looks.
+	command := fmt.Sprintf("sh -c 'echo $$; (sleep %d; echo late) & read x < \"$1\"; echo outlived; exec sleep 120' sh '%s' > '%s' & sleep 120", timeout+5, ask, pipe)
+	appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"%ds\"", command, timeout))
 	step := newOnReapStep(root, io.Discard)
 	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
 		t.Fatal("a timed-out run did not report a failed run")
 	}
-	time.Sleep(2500 * time.Millisecond)
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("a grandchild in the command's process group outlived the timeout")
+	if _, err := askFile.WriteString("alive?\n"); err != nil {
+		t.Fatal(err)
+	}
+	var wrote []byte
+	buf := make([]byte, 64)
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		n, err := syscall.Read(fd, buf)
+		switch {
+		case n > 0:
+			wrote = append(wrote, buf[:n]...)
+			continue
+		case err == nil:
+			// End of file: nothing holds the pipe.
+			if strings.Contains(string(wrote), "outlived") {
+				t.Fatal("a grandchild in the command's process group outlived the timeout")
+			}
+			if strings.Contains(string(wrote), "late") {
+				t.Logf("the grandchild was still alive 5s after the %ds timeout", timeout)
+				return false
+			}
+			if len(wrote) == 0 {
+				t.Logf("the grandchild hadn't started after %ds", timeout)
+				return false
+			}
+			return true
+		case !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR):
+			t.Fatal(err)
+		}
+		pid, answer, _ := strings.Cut(string(wrote), "\n")
+		if strings.Contains(answer, "outlived") || time.Now().After(deadline) {
+			if pid, err := strconv.Atoi(pid); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+			t.Fatal("a grandchild in the command's process group outlived the timeout")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

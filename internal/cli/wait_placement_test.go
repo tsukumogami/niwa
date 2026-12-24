@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -288,6 +289,58 @@ func TestWaitSetRecordsNoTurnForAnotherCaller(t *testing.T) {
 	}
 }
 
+// waitTries is how many refused tries at a hold's lock a test waits to see
+// before it calls the other side waiting. At a try every 50 ms that takes at
+// least 250 ms, so a side that tries once and goes on without the lock is
+// caught, and so is one that gives up early.
+const waitTries = 6
+
+// triesContext counts the refused tries of a filelock wait: the wait asks for
+// Done only after the lock was refused, once each time.
+type triesContext struct {
+	context.Context
+	tries   atomic.Int32
+	waiting chan struct{} // closed at the waitTries-th refusal
+}
+
+func newTriesContext() *triesContext {
+	return &triesContext{Context: context.Background(), waiting: make(chan struct{})}
+}
+
+func (c *triesContext) Done() <-chan struct{} {
+	if c.tries.Add(1) == waitTries {
+		close(c.waiting)
+	}
+	return c.Context.Done()
+}
+
+// contendAfterHoldCheck starts write once wait clear has checked the hold, and
+// lets the clear go on to its removal when write is seen waiting for the
+// hold's lock. A write that ends instead never competed for the lock, which
+// fails the test. The returned channel carries write's error.
+func contendAfterHoldCheck(t *testing.T, write func(ctx context.Context) error) <-chan error {
+	t.Helper()
+	result := make(chan error, 1)
+	old := afterHoldCheck
+	t.Cleanup(func() { afterHoldCheck = old })
+	afterHoldCheck = func() {
+		ctx := newTriesContext()
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			result <- write(ctx)
+		}()
+		select {
+		case <-ctx.waiting:
+		case <-ended:
+			t.Error("the write ended before the clear's removal: it didn't wait for the clear")
+		case <-time.After(30 * time.Second):
+			t.Error("the write neither waited for the clear nor ended")
+		}
+	}
+	return result
+}
+
 // An agent's wait clear reads, checks and removes the hold under the lock
 // wait set takes. A person's hold set after the agent's check, in place of
 // the agent's own, waits for the clear and is kept.
@@ -296,24 +349,15 @@ func TestWaitClearKeepsAHoldSetAfterItsCheck(t *testing.T) {
 	f.holdBy(t, modeTestSession, &workerAgent, boolPtr(false))
 	placeAgent(t, modeTestSession)
 
-	written := make(chan error, 1)
-	old := afterHoldCheck
-	t.Cleanup(func() { afterHoldCheck = old })
-	afterHoldCheck = func() {
-		go func() {
-			release, err := workspace.LockHold(context.Background(), f.root, modeTestSession, "test")
-			if err != nil {
-				written <- err
-				return
-			}
-			_, err = workspace.WriteHoldBy(f.root, modeTestSession, "a person's question", &suitePerson)
-			release()
-			written <- err
-		}()
-		// Give the writer time to reach the lock; without it, the write
-		// would land here and the removal below would take it.
-		time.Sleep(200 * time.Millisecond)
-	}
+	written := contendAfterHoldCheck(t, func(ctx context.Context) error {
+		release, err := workspace.LockHold(ctx, f.root, modeTestSession, "test")
+		if err != nil {
+			return err
+		}
+		defer release()
+		_, err = workspace.WriteHoldBy(f.root, modeTestSession, "a person's question", &suitePerson)
+		return err
+	})
 	out, err := f.wait(t, "clear")
 	if err != nil {
 		t.Fatalf("wait clear: %v (%s)", err, out)
@@ -346,18 +390,10 @@ func TestWaitClearKeepsAHoldMovedInAfterItsCheck(t *testing.T) {
 	agent := attribution.Attribution{Kind: attribution.Agent, Session: newID, Evidence: "caller key"}
 	placeAs(t, agent)
 
-	moved := make(chan error, 1)
-	old := afterHoldCheck
-	t.Cleanup(func() { afterHoldCheck = old })
-	afterHoldCheck = func() {
-		go func() {
-			_, err := workspace.MoveHoldLocked(context.Background(), f.root, modeTestSession, newID, "test")
-			moved <- err
-		}()
-		// Give the move time to reach the lock; without it, the hold would
-		// land here and the removal below would take it.
-		time.Sleep(200 * time.Millisecond)
-	}
+	moved := contendAfterHoldCheck(t, func(ctx context.Context) error {
+		_, err := workspace.MoveHoldLocked(ctx, f.root, modeTestSession, newID, "test")
+		return err
+	})
 	out, err := f.wait(t, "clear")
 	if err != nil {
 		t.Fatalf("wait clear: %v (%s)", err, out)
