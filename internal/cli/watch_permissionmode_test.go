@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -162,6 +163,44 @@ func TestContinueReview_RefusesAReviewStagedWithoutTheMode(t *testing.T) {
 func withoutMode(opts []string) []string {
 	i := slices.Index(opts, "--permission-mode")
 	return slices.Delete(slices.Clone(opts), i, i+2)
+}
+
+// A host or configuration problem keeps open from checking a review, so its
+// refusal says to fix that and doesn't send the reader to discard the review.
+// Settings that don't match still do.
+func TestWatchOpen_UnresolvedPostureKeepsTheReview(t *testing.T) {
+	prevPlan := reviewFollowupPlanFunc
+	t.Cleanup(func() { reviewFollowupPlanFunc = prevPlan })
+	for _, tt := range []struct {
+		name    string
+		planErr error
+		discard bool
+	}{
+		{"posture can't be resolved", errors.New("run `niwa setup-sandbox` once to enable it"), false},
+		{"settings don't match", nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newWatchOpenFixture(t)
+			watchOpenContainedFunc = checkOpenContained
+			reviewFollowupPlanFunc = func(context.Context) (reviewPlan, error) { return reviewPlan{sandbox: true}, tt.planErr }
+			f.rec.InstancePath = t.TempDir()
+			writeTestFile(t, filepath.Join(f.rec.InstancePath, ".claude", "settings.json"), `{}`)
+			_, err := f.open(t, &fakeWatchOpenClient{
+				requested:           requestedPR(7),
+				fakeFreshnessClient: fakeFreshnessClient{headByNum: map[int]github.PullHead{7: {SHA: "aaaa111"}}},
+			})
+			if err == nil || len(f.attached) != 0 || !f.recordKept(t) {
+				t.Fatalf("err %v, attached %v, record kept %v; want a refusal that keeps the review", err, f.attached, f.recordKept(t))
+			}
+			if got := strings.Contains(err.Error(), dismissReviewHint(f.rec)); got != tt.discard {
+				t.Errorf("discard advice = %v, want %v: %v", got, tt.discard, err)
+			}
+			if tt.planErr != nil && (!strings.Contains(err.Error(), tt.planErr.Error()) ||
+				!strings.Contains(err.Error(), "then run niwa watch open "+f.rec.Handle+" again")) {
+				t.Errorf("the refusal doesn't name the fix and the next command: %v", err)
+			}
+		})
+	}
 }
 
 // watch open's check, on a real instance and saved options.

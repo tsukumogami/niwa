@@ -152,7 +152,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	} else {
 		plan, err := reviewFollowupPlanFunc(ctx)
 		if err != nil {
-			return fmt.Errorf("the sandbox posture a review's settings are checked under can't be resolved (%v)", err)
+			return fmt.Errorf("%w (%v)", errPostureUnresolved, err)
 		}
 		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox) != nil {
 			return errors.New(badSettings + " (if watch_sandbox was changed after it was staged, change it back to open it)")
@@ -179,6 +179,11 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	}
 	return nil
 }
+
+// errPostureUnresolved is checkOpenContained's refusal when this host's sandbox
+// or niwa's configuration keeps it from checking a review at all. Nothing is
+// known to be wrong with the review, so the way on is to fix that, not discard.
+var errPostureUnresolved = errors.New("the sandbox posture a review's settings are checked under can't be resolved")
 
 // errRecordedNiwaGone is acceptRecordedGuardPath's refusal when the niwa a
 // session's hooks run is gone. Only open needs that niwa: decide runs no hook.
@@ -300,6 +305,9 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	}
 
 	if err := watchOpenContainedFunc(ctx, rec, nil); err != nil {
+		if errors.Is(err, errPostureUnresolved) {
+			return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w; the review is kept: fix that, then run niwa watch open %s again", pr, handle, err, handle)
+		}
 		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w; read its draft in %s, then %s, and %s", pr, handle, err, rec.InstancePath, dismissReviewHint(rec), freshReviewAfterDiscard)
 	}
 
