@@ -749,6 +749,9 @@ func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *au
 // capped by the narrower of the instance's record and its own dispatch, and
 // an agent session nothing identifies, in an instance no dispatch made,
 // holds none, as it would at the workspace root.
+//
+// A dispatch passes a caller asPerson or asAgent has settled. One that
+// neither has is read by atRoot, which holds a caller it can't tell to none.
 func callerCap(grants authcheck.GrantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if !cwdInInstance || caller.Stripped() {
 		return callerCapAt(grants, caller, parent, cwdInstance, cwdInInstance)

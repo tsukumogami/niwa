@@ -254,6 +254,8 @@ func walkWholeAncestry(self int, read func(int) (ProcInfo, error), ppid func() i
 	return walk(self, read, ppid, sig, true)
 }
 
+// walk is walkAncestry, or walkWholeAncestry when past is set: the walk then
+// goes on above a process whose environment alone couldn't be read.
 func walk(self int, read func(int) (ProcInfo, error), ppid func() int, sig agentSignals, past bool) AncestryVerdict {
 	unread := ""
 	// end is the verdict of a walk that found no agent.

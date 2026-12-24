@@ -306,12 +306,22 @@ func authorityRoot(t *testing.T) string {
 	return root
 }
 
-// An agent found above a process whose environment niwa couldn't read is an
-// agent's dispatch, held to none, and the refusal says which process it is.
-func TestDispatch_AnAgentAboveAnUnreadProcess(t *testing.T) {
+// A dispatch goes by one read of the processes above it: the agent found there
+// decides both the share and the launch record, whatever a second read, one
+// that stops at a process it can't read among them, would say.
+func TestDispatch_ReadsTheProcessesAboveOnce(t *testing.T) {
+	for name, above := range map[string]callerplace.AncestryVerdict{"no agent": noAgentAbove, "an unread process": unreadAbove} {
+		t.Run("a second read says "+name, func(t *testing.T) { dispatchBelowAnAgent(t, above) })
+	}
+}
+
+// dispatchBelowAnAgent dispatches below an agent only the dispatch's own read
+// finds, where any later read of the processes above answers second.
+func dispatchBelowAnAgent(t *testing.T, second callerplace.AncestryVerdict) {
+	t.Helper()
 	resetParentFrom(t)
-	_, f := authorityWorkspace(t, r8aExample, "")
-	callerRow{above: unreadAbove, terminal: true}.become(t)
+	root, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
+	callerRow{above: second, terminal: true}.become(t)
 	prev := dispatchCaller
 	dispatchCaller = func(string) callerplace.Found {
 		return callerplace.Found{Terminal: true, Agent: attribution.Attribution{Kind: attribution.Agent, Evidence: agentAbove.Detail}}
@@ -326,25 +336,6 @@ func TestDispatch_AnAgentAboveAnUnreadProcess(t *testing.T) {
 	if strings.Contains(err.Error(), "can't read this process's ancestors") {
 		t.Errorf("the refusal doesn't say what was found: %v", err)
 	}
-}
-
-// A dispatch goes by one read of the processes above it: the agent found there
-// decides both the share and the launch record.
-func TestDispatch_ReadsTheProcessesAboveOnce(t *testing.T) {
-	resetParentFrom(t)
-	root, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
-	callerRow{above: noAgentAbove, terminal: true}.become(t)
-	prev := dispatchCaller
-	dispatchCaller = func(string) callerplace.Found {
-		return callerplace.Found{Terminal: true, Agent: attribution.Attribution{Kind: attribution.Agent, Evidence: agentAbove.Detail}}
-	}
-	t.Cleanup(func() { dispatchCaller = prev })
-	dispatchGrants = []string{"merge-pr"}
-	_, _, err := runDispatchCmd(t, "do a thing")
-	if err == nil || f.provisionCalled != 0 {
-		t.Fatalf("err = %v, provisioned %d; want a refusal", err, f.provisionCalled)
-	}
-	requireAll(t, err.Error(), "this runs in an agent session (process 5 is claude)")
 
 	dispatchGrants = nil
 	var pass []string

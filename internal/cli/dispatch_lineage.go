@@ -241,8 +241,8 @@ type callerSession struct {
 	rooted     bool // atRoot, asPerson or asAgent has run
 }
 
-// callerHasTerminal reports whether the caller atRoot identifies has a
-// controlling terminal. The functional suite, which has none on CI, says it
+// callerHasTerminal reports whether the caller has a controlling terminal, for
+// atRoot and for findCaller, which dispatch and authority change go by. The functional suite, which has none on CI, says it
 // has one through a hook only its build reads. A variable so a unit test
 // says what the caller has.
 var callerHasTerminal = func() bool { return callerplace.Terminal() || testhook.CallerTerminal() }
