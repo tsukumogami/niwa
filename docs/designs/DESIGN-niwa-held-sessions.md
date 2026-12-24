@@ -1025,7 +1025,10 @@ sequences.
 **Reused process ids.** A new process that got an old number isn't taken for a holder,
 because the start times differ. That test could itself hide a live holder, for example
 when a clock was changed, so a file written after the process started is never
-skipped.
+skipped. One case is left, on Linux only: a record that gives its start as a date, by a
+process that was running when the clock was set forward, can look like a leftover. A
+record that gives the kernel's own number can't. Check B's step 3 writes down which one
+Claude Code uses there.
 
 **Ways a held session can still read as not held.** These stay, and the guide lists
 them.

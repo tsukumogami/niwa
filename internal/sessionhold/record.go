@@ -37,6 +37,9 @@ type record struct {
 	pid int
 	// session is the session the record names, or "".
 	session string
+	// instance is the instance the process of an unusable record that names
+	// no session works in, or "" when that can't be told.
+	instance string
 	// usable: the record was read and is the live process pid's own. The
 	// fields below it are only set then.
 	usable     bool
@@ -44,9 +47,6 @@ type record struct {
 	entrypoint string
 	start      uint64
 	ppid       int
-	// instance is the instance the process of an unusable record that names
-	// no session works in, or "" when that can't be told.
-	instance string
 }
 
 // readRecord reads the file name in the folder of records. ok is false for one

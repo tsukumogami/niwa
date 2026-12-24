@@ -138,7 +138,8 @@ type Config struct {
 }
 
 // Snapshot is one read of the machine's records. Only Read makes one: the zero
-// Snapshot can't tell about any session.
+// Snapshot can't tell about any session. Whether a process is attached to a job,
+// and which program started a holder, are looked up when an answer is given.
 type Snapshot struct {
 	// taken is set by Read.
 	taken    bool
@@ -206,13 +207,19 @@ func listDir(dir string) ([]os.DirEntry, error) {
 }
 
 // Of answers for one session. ids are the session's own id and, when it
-// differs, the id it runs under now; an empty id is ignored. instance is the
-// instance the session belongs to.
+// differs, the id it runs under now. An empty id is ignored, and with none left
+// the answer is Unknown. instance is the instance the session belongs to. A
+// record that can't be used and names no session makes the answer Unknown
+// unless its process is known to work in another instance, so with an empty
+// instance it always does.
 //
 // While niwa's worker runs the session the answer is NotHeld, since the
 // session is running. short is the short id of the session's job: a terminal
 // attached to that job isn't a holder. With an empty short no process is
-// taken for such a terminal.
+// taken for such a terminal, and that is what a caller passes unless it has
+// itself just stopped the session's worker: at any other time an attached
+// terminal is a person using the session. Check D in
+// docs/designs/DESIGN-niwa-held-sessions.md comes before the first such caller.
 func (s *Snapshot) Of(ids []string, short, instance string) Answer {
 	a := s.answer(ids, short, instance)
 	if a.WorkerPID != 0 {
@@ -277,8 +284,8 @@ func (s *Snapshot) answer(ids []string, short, instance string) Answer {
 // niwa's workers for the sessions ids: one that can't be used, isn't in the
 // background, or is for another session. ids are those of every session in
 // the folder. It is false for a process with no record, so false alone doesn't
-// make a process niwa's worker. When the records couldn't be read at all it is true, so nobody
-// takes the process for niwa's own.
+// make a process niwa's worker. When the records couldn't be read at all it is
+// true, so nobody takes the process for niwa's own.
 func (s *Snapshot) NotOurs(pid int, ids []string) bool {
 	if s == nil || !s.taken || s.cause != "" {
 		return true

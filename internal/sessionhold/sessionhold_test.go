@@ -384,7 +384,12 @@ func TestJobEntries(t *testing.T) {
 		set  func(f *fixture)
 		want Answer
 	}{
-		"gone":                   {func(f *fixture) { os.RemoveAll(filepath.Join(f.c.JobsDir, sid[:8])) }, notHeld},
+		"gone": {func(f *fixture) { os.RemoveAll(filepath.Join(f.c.JobsDir, sid[:8])) }, notHeld},
+		"a plain file": {func(f *fixture) {
+			dir := filepath.Join(f.c.JobsDir, sid[:8])
+			os.RemoveAll(dir)
+			f.write(dir, "x")
+		}, notHeld},
 		"a folder with no state": {func(f *fixture) { os.Remove(filepath.Join(f.c.JobsDir, sid[:8], "state.json")) }, notHeld},
 		"no jobs folder":         {func(f *fixture) { os.RemoveAll(f.c.JobsDir) }, notHeld},
 		"same second id":         {func(f *fixture) { f.job(sid[:8], resumed(sid)) }, notHeld},
@@ -591,6 +596,23 @@ func TestRecordBeingWritten(t *testing.T) {
 	if got := f.read().Of([]string{sid}, "", f.one); got.State != Held {
 		t.Errorf("Of = %+v, want held", got)
 	}
+}
+
+// A record that goes away between the listing and the read is a process ending.
+func TestRecordThatGoesAway(t *testing.T) {
+	f := newFixture(t)
+	pid := os.Getpid()
+	path := f.record(pid, mine(t, sid, "interactive"))
+	asked := 0
+	stubProcs(t, func(p int) (callerplace.ProcInfo, error) {
+		if p == pid {
+			if asked++; asked == 2 {
+				os.Remove(path)
+			}
+		}
+		return callerplace.ReadProc(p)
+	})
+	both(t, f.read(), []string{sid}, f.one, notHeld)
 }
 
 // A process number in use again: the record is a leftover only when it was
