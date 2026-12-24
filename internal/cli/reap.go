@@ -204,7 +204,10 @@ chain leads back inside the root is copied instead). Each instance gets 30
 seconds of its own, with no limit on the whole run, and each verdict is
 printed as soon as the instance is judged; one whose time ran out is printed
 as not reached, naming the check that ran out of time, and one whose instance
-was removed after the pass listed it says so. --json prints the same as a niwa.verdicts/v1
+was removed after the pass listed it says so. One run asks GitHub about each
+branch once and sends it at most 300 requests. At that limit, at a rate limit
+or when GitHub refuses the login it stops asking, and names at the end the
+instances with a branch it didn't look up. --json prints the same as a niwa.verdicts/v1
 document, in which a reader that ignores unknown members still reads every
 older field. When the workspace's removal settings are invalid, or the pass
 can't run, or the instances can't be listed or the working directory can't be
@@ -395,7 +398,7 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 			streamed++
 		}
 	}
-	verdicts, err := removalpass.Verdicts(context.Background(), workspaceRoot, scope)
+	verdicts, stop, err := removalpass.Verdicts(context.Background(), workspaceRoot, scope)
 	var invalid *removalpass.SettingsInvalidError
 	if errors.As(err, &invalid) {
 		// The pass printed why on stderr and judged nothing. Nothing goes
@@ -408,11 +411,12 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit, Msg: err.Error()}
 	}
 	if reapJSON {
-		return removalpass.PrintVerdictsJSON(cmd.OutOrStdout(), verdicts)
+		return removalpass.PrintVerdictsJSON(cmd.OutOrStdout(), verdicts, stop)
 	}
 	if streamed < len(verdicts) {
 		printVerdictsText(cmd.OutOrStdout(), verdicts[streamed:])
 	}
+	printLookupStop(cmd.OutOrStdout(), stop)
 	return nil
 }
 
@@ -482,8 +486,10 @@ func newBackstopActor(ctx context.Context, workspaceRoot, jobsDir string, now ti
 // start of niwa create so session fan-out self-bounds (DESIGN Decision 6, R5,
 // R11). It NEVER returns an error: a reap failure must not block create.
 // Failures are swallowed (the on-demand `niwa reap` surfaces them); only
-// successful reclamations are noted on stderr.
-func reapOpportunistically(workspaceRoot string) {
+// successful reclamations are noted on stderr. skipAdmission is the launch's
+// --skip-admission, for sweepBeforeLaunch; a launch without the flag leaves it
+// out.
+func reapOpportunistically(workspaceRoot string, skipAdmission ...bool) {
 	if workspaceRoot == "" {
 		return
 	}
@@ -492,7 +498,7 @@ func reapOpportunistically(workspaceRoot string) {
 		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", n)
 	}
 	// The worktree sweep prints a line per worktree it removes.
-	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+	sweepBeforeLaunch(workspaceRoot, skipAdmission...)
 }
 
 // reapBeforeDispatch is reapOpportunistically for niwa dispatch: the same
@@ -501,8 +507,8 @@ func reapOpportunistically(workspaceRoot string) {
 // the caller to print: every pass that ran has one, with or without an over
 // command, and it is empty when no pass ran. The caller prints it, not this,
 // because a dispatch admission refuses prints the refusal first and this line
-// after it.
-func reapBeforeDispatch(workspaceRoot string) string {
+// after it. skipAdmission is as in reapOpportunistically.
+func reapBeforeDispatch(workspaceRoot string, skipAdmission ...bool) string {
 	if workspaceRoot == "" {
 		return ""
 	}
@@ -510,7 +516,7 @@ func reapBeforeDispatch(workspaceRoot string) string {
 	if err == nil && res.Reaped > 0 {
 		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", res.Reaped)
 	}
-	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+	sweepBeforeLaunch(workspaceRoot, skipAdmission...)
 	if err == nil && !res.SettingsInvalid {
 		return countPass(workspaceRoot, res).dispatchLine()
 	}

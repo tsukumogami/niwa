@@ -33,30 +33,33 @@ func (e *SettingsInvalidError) Unwrap() error { return e.Err }
 // are. An error means there is no answer: the pass couldn't run, the removal
 // settings are invalid (*SettingsInvalidError), a named instance has no unit
 // to judge, or ctx ended first.
-func Verdicts(ctx context.Context, workspaceRoot string, scope PassScope) ([]UnitVerdict, error) {
+//
+// The *LookupStop is why the pass stopped asking GitHub about pull requests
+// before it was done, nil when it didn't. Each call counts its own requests.
+func Verdicts(ctx context.Context, workspaceRoot string, scope PassScope) ([]UnitVerdict, *LookupStop, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	scope.Now, scope.NoPassDeadline = time.Now(), true
 	res, err := VerdictPassFunc(ctx, workspaceRoot, PassVerdictOnly, scope)
 	if ctx.Err() != nil {
 		// What it cut short reads as a check that couldn't run, which isn't
 		// what a caller that gave up asked about.
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if res.SettingsInvalid {
-		return nil, &SettingsInvalidError{Err: res.SettingsErr}
+		return nil, nil, &SettingsInvalidError{Err: res.SettingsErr}
 	}
 	if scope.Instance != "" && len(res.Verdicts) == 0 {
 		// The instance was named and listed, yet the pass found no unit
 		// for it (it went away, or has no readable record). An empty
 		// document would read as a workspace with nothing to judge.
-		return nil, fmt.Errorf("no unit to judge for instance %q: it has no readable instance record or it was removed since", scope.Instance)
+		return nil, nil, fmt.Errorf("no unit to judge for instance %q: it has no readable instance record or it was removed since", scope.Instance)
 	}
-	return res.Verdicts, nil
+	return res.Verdicts, res.LookupStop, nil
 }
 
 // JobsRoot resolves a pass's jobs root once, as Claude Code resolves

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -225,7 +226,8 @@ func (a *PassActor) askQuestion(t PassUnit, unit removal.Unit) removal.Verdict {
 		// hundred thousand files each one takes seconds.
 		policy.JudgedWorktrees = JudgedWorktreePaths(worktrees.Found)
 		scan.Go(func() {
-			res := RunDestroyScan(a.Ctx, a.env, a.Root, dir, worktrees, unit.Releases, false)
+			res := RunDestroyScan(a.Ctx, a.env, a.Root, dir, worktrees, unit.Releases, false,
+				workspace.WithForge(a.lookups.forge(filepath.Base(dir), func() string { return a.env.GitHubToken(a.Ctx) })))
 			scanCut = a.Ctx.Err() != nil
 			if res.Judging != nil && res.Judging != worktrees {
 				defer res.Judging.Close()

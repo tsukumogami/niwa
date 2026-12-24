@@ -162,8 +162,9 @@ If tsukumogami/niwa#1713 merges before step 1, step 1 also makes its calls handl
 function's third answer, can't tell, and keeps decide from ending a process that is a
 holder. Those are the only edits it makes there.
 
-One part of step 1 can be written and merged before that: `internal/procinfo`,
-`internal/sessionhold` and the stand-in for a holder touch nothing that branch changes.
+One part of step 1 can be written and merged before that: `internal/sessionhold` and the
+stand-in for a holder touch nothing that branch changes. `internal/procinfo` comes with the
+rest, since moving code there would.
 Nobody would notice them alone, so they're part of step 1 and not a step.
 
 Each result the work is for, and where it's met:

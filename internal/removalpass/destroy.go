@@ -33,7 +33,11 @@ type DestroyScanResult struct {
 // of worktrees to judge and runs everything under ctx's deadline: every git
 // call the scan makes is started on ctx, whatever the scan passes, and a scan
 // still running at the deadline is given up on, with its error saying so.
-func RunDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, instanceDir string, worktrees *DestroyWorktrees, releases release.Set, force bool) DestroyScanResult {
+//
+// The forge it makes is new and asks GitHub again, which a removal needs: its
+// scan is the last look. opts come after niwa's own options, and only the
+// verdict-only pass gives one, its run's shared forge.
+func RunDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, instanceDir string, worktrees *DestroyWorktrees, releases release.Set, force bool, opts ...workspace.ScanOption) DestroyScanResult {
 	run := func() DestroyScanResult {
 		res := DestroyScanResult{Judging: worktrees}
 		gitCmd := workspace.GitCommandFunc(scanEnv.ScanCommand)
@@ -78,7 +82,7 @@ func RunDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			// the scan named as what ran out of time.
 			workspace.WithContext(ctx),
 		}
-		scan, err := workspace.ScanInstance(instanceDir, append(scanOpts, ExtraScanOptions...)...)
+		scan, err := workspace.ScanInstance(instanceDir, append(append(scanOpts, opts...), ExtraScanOptions...)...)
 		res.Scan = scan
 		if err != nil {
 			res.Err = fmt.Errorf("scanning the instance's repositories: %w", err)

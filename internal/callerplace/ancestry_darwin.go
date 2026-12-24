@@ -26,13 +26,15 @@ const nodev = -1
 // absent. For this user's own process a failure marks it EnvUnreadable. (The
 // OS returns a signed system binary's arguments without its environment,
 // with no error; that process reads as one that started with nothing set.)
+//
+// The error matches ErrNoProcess when no process has the id.
 func ReadProc(pid int) (ProcInfo, error) {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
-		return ProcInfo{}, err
+		return ProcInfo{}, noProcess(pid, err)
 	}
 	if kp.Proc.P_pid != int32(pid) {
-		return ProcInfo{}, fmt.Errorf("no such process")
+		return ProcInfo{}, noProcess(pid, fmt.Errorf("no such process"))
 	}
 	st := kp.Proc.P_starttime
 	info := ProcInfo{PPid: int(kp.Eproc.Ppid), Start: uint64(st.Sec)*1_000_000 + uint64(st.Usec)}

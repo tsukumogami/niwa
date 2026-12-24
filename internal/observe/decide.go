@@ -8,6 +8,9 @@ import "time"
 // pure function of the session's facts, its kept state and the clock; it
 // changes nothing. Its last row is act only on a host that is armed and has
 // an acting function (DecideInput.CanAct), and would-act everywhere else.
+//
+// Stopped and stalled sessions have a table of their own (bringback.go),
+// which shares the words here.
 
 // Decision is what the observer decided for a session standing on a dialog.
 type Decision string
@@ -87,7 +90,65 @@ const (
 	// listing or couldn't be read (DecidesFromRecordAlone). It is cant-tell
 	// and never enters the table.
 	WhyTranscriptUndecided DecisionReason = "transcript-undecided"
+	// WhyStoppedOnPurpose is a session stopped with niwa stop that nobody has
+	// taken up again since: a wake it was owed is dropped, and it is neither
+	// stopped nor woken.
+	WhyStoppedOnPurpose DecisionReason = "stopped-on-purpose"
+	// WhyReleaseUnknown is a session stopped with niwa stop when niwa can't
+	// tell whether somebody has taken it up again since.
+	WhyReleaseUnknown DecisionReason = "release-unknown"
+	// WhyStopNoteUnreadable is a session whose stop note is there and can't
+	// be read.
+	WhyStopNoteUnreadable DecisionReason = "stop-note-unreadable"
 )
+
+// The reason words of the bring-back table (bringback.go), beside those it
+// shares with the dialog's. The second group are cause words standing as the
+// reason: a cause that is never brought back, or the one a session past every
+// row would be brought back for. Some are written only by rows that aren't in
+// the table yet, and their meanings say so.
+const (
+	WhyOverUnreadable     DecisionReason = "over-unreadable"
+	WhyOver               DecisionReason = "over"
+	WhyWakeOwned          DecisionReason = "wake-owned"
+	WhyGaveUp             DecisionReason = "gave-up"
+	WhyRetryWait          DecisionReason = "retry-wait"
+	WhyBeforeReset        DecisionReason = "before-reset"
+	WhyBackingOff         DecisionReason = "backing-off"
+	WhyNoWork             DecisionReason = "no-work"
+	WhyQueueUnreadable    DecisionReason = "queue-unreadable"
+	WhyHolderUnreadable   DecisionReason = "holder-unreadable"
+	WhyHeldElsewhere      DecisionReason = "held-elsewhere"
+	WhyStopNotRuledOut    DecisionReason = "stop-not-ruled-out"
+	WhyWorkInFlight       DecisionReason = "work-in-flight"
+	WhyInFlightUnreadable DecisionReason = "in-flight-unreadable"
+	WhyCauseChanged       DecisionReason = "cause-changed"
+
+	WhyRetaskStopped   DecisionReason = "retask-stopped"
+	WhyHandover        DecisionReason = "handover"
+	WhyContextFull     DecisionReason = "context-full"
+	WhyStalledOnPerson DecisionReason = "stalled-on-person"
+	WhyWaitingOnPerson DecisionReason = "waiting-on-person"
+	WhyNeedsPerson     DecisionReason = "needs-person"
+	WhyResetUnknown    DecisionReason = "reset-unknown"
+	WhyCauseUnknown    DecisionReason = "cause-unknown"
+	WhyUsageLimit      DecisionReason = "usage-limit"
+	WhyRequestFailed   DecisionReason = "request-failed"
+	WhyHostRestarted   DecisionReason = "host-restarted"
+	WhyIdleRetired     DecisionReason = "idle-retired"
+	WhyProcessDied     DecisionReason = "process-died"
+)
+
+// stopStands reports whether reason is one a standing niwa stop gives. Each
+// drops a wake the session was owed: the person who stopped it wants it down,
+// and one niwa can't rule out counts the same.
+func stopStands(reason DecisionReason) bool {
+	switch reason {
+	case WhyStoppedOnPurpose, WhyReleaseUnknown, WhyStopNoteUnreadable:
+		return true
+	}
+	return false
+}
 
 // The reason words a workspace's answering commands give (answers.go). A
 // command's hold is leave. A failed, timed-out, undecided or unreadable run,
@@ -153,7 +214,8 @@ type Fact[T any] struct {
 // it (the zero time, read, means no person has been), and when its last
 // unattributed turn was: a human-labelled turn a resume started that niwa
 // can't tell from a person's. Package cli supplies them; the observer reads
-// nothing of the kind itself.
+// nothing of the kind itself. From Config.BringBackFacts, a zero time can also
+// mean none within PersonWindow, in a transcript too long to read whole.
 //
 // An unattributed turn only ever holds: it leaves the session alone as a
 // person's turn does, and it never resets the attempt count, which a person's
@@ -326,7 +388,7 @@ var decisionWords = []decisionWordRow{
 	{DecisionLeave, "the session is left as it is for the reason the line names"},
 	{DecisionCantTell, "the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass"},
 	{DecisionAct, "the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered`"},
-	{DecisionWouldAct, "the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, which nothing sends yet"},
+	{DecisionWouldAct, "the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, and with a cause word it would have brought a stopped or stalled session back, neither of which it does yet on any host"},
 }
 
 // decisionReasonRow is one reason word, the decision it comes with, and what
@@ -347,12 +409,12 @@ var decisionReasons = []decisionReasonRow{
 	{WhyPromptOwnerUnreadable, DecisionCantTell, "the session stands on a permission prompt or question dialog, and its launch record or a plugin directory it was dispatched with couldn't be read, so whether a PermissionRequest hook owns the dialog is unknown; the line carries `would: leave-alone`, and the session is left as it is"},
 	{WhyModeUnreadable, DecisionCantTell, "the session's mode couldn't be read, and no workspace `mode` command with `final_say` answered for it"},
 	{WhyHoldUnreadable, DecisionCantTell, "whether the session holds a wait record couldn't be read; on an act's line, retask's hold check found the hold record unreadable, or, with a `needs` read configured, couldn't read the needs or the open calls it checks a held session's dialog against (retask's state word `hold-unreadable`)"},
-	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is"},
+	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes, and what a stop's line needs) or the host's act history couldn't be read; the file is left as it is"},
 	{WhyActivityUnreadable, DecisionCantTell, "when a person was last active in the session couldn't be read"},
 	{WhyUnattributedUnreadable, DecisionCantTell, "the time of the session's last unattributed turn, a human-labelled turn niwa can give to neither a person nor a program, couldn't be read"},
 	{WhyAgeUnknown, DecisionCantTell, "the kept state holds no first-seen time for the dialog"},
 	{WhyInteractive, DecisionLeave, "the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command that has `final_say`, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them and `mode_source: workspace`)"},
-	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case"},
+	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case. On a stopped or stalled session's line it is any wait record the session holds"},
 	{WhyNeedsUnreadable, DecisionCantTell, "the workspace configures a `needs` read and it couldn't be used: the command failed, ran past its time limit, or printed a document niwa can't read (an unknown `v`, an error object, a document for another session, a tag that isn't `[need <identity>]` for its own entry), or the dialog's pending calls couldn't be read; the line carries `case: unreadable`, and a failed read never reads as no needs"},
 	{WhyBlockingNeed, DecisionLeave, "the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking`"},
 	{WhyAttemptsUsed, DecisionLeave, "the session's attempt count has reached 3"},
@@ -364,6 +426,9 @@ var decisionReasons = []decisionReasonRow{
 	{WhyNobodyThere, DecisionWouldAct, "nothing above applies: `act` where acting is on, `would-act` where it's off"},
 	{WhyOutcomeLost, DecisionCantTell, "the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted"},
 	{WhyWakeStale, DecisionCantTell, "a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old"},
+	{WhyStoppedOnPurpose, DecisionLeave, "somebody stopped the session with `niwa stop`, and nobody has taken it up again since with a turn typed in it, an answer to a permission prompt, `niwa retask` or `niwa resume`; it is neither stopped nor woken, and a wake it was owed is dropped"},
+	{WhyReleaseUnknown, DecisionCantTell, "somebody stopped the session with `niwa stop`, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger couldn't be read or doesn't reach back to the stop; it is neither stopped nor woken, and a wake it was owed is dropped"},
+	{WhyStopNoteUnreadable, DecisionCantTell, "the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped"},
 	{WhyDisarmed, DecisionLeave, "the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `" + ConditionLedgerMissing + "` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session"},
 	{WhyNoAuthority, DecisionCantTell, "niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and decides again on the next pass, since authority can change in place"},
 	{WhyAuthorityUnreadable, DecisionCantTell, "niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session"},
@@ -388,4 +453,32 @@ var decisionReasons = []decisionReasonRow{
 	{WhyAncestorCantTell, DecisionCantTell, "the workspace's `question-owner` command answered `orphaned`, but a session above the parent couldn't be read or isn't a Claude session, or the walk up niwa's lineage couldn't finish (`walk`); the line names it"},
 	{WhyOrphaned, DecisionWouldAct, "an idle worker's parent has had no job entry for 10 minutes, the workspace's `question-owner` command answered `orphaned`, and no session above the parent is left; the line names the parent, the message (`" + MessageOrphanReturn + "`) and the questions. Nothing is sent: the observer records what it would tell the worker"},
 	{WhyStateUnreadable, DecisionCantTell, "an idle worker's kept state couldn't be read; written once per observer run, and the file is left as it is"},
+	{WhyOverUnreadable, DecisionCantTell, "whether a stopped or stalled session's unit is marked over couldn't be read: its mark, the ledger beside it, its `.niwa` directory or the instance's creation time couldn't be"},
+	{WhyOver, DecisionLeave, "a stopped or stalled session's unit is marked over, so its work is done and the removal pass takes it from there"},
+	{WhyRetaskStopped, DecisionLeave, "a `niwa retask` stopped the session to wake it, and no turn is known to have come since; the command has already said the wake didn't go through, and whoever ran it decides what's next"},
+	{WhyStopNotRuledOut, DecisionCantTell, "the session has no live process, and the runner's record of the stop doesn't rule out that somebody made it; the line's `settle` is the runner's word for how the job ended, or for an earlier end niwa couldn't rule out"},
+	{WhyHandover, DecisionLeave, "the stop handed the session's work to a successor; no line carries it yet"},
+	{WhyContextFull, DecisionLeave, "the session ran out of context, which a wake can't fix; no line carries it yet"},
+	{WhyStalledOnPerson, DecisionLeave, "the session ended a turn on an error while a person's answer was owed to it; no line carries it yet"},
+	{WhyWaitingOnPerson, DecisionLeave, "the session stopped while a person's answer was owed to it; no line carries it yet"},
+	{WhyNeedsPerson, DecisionLeave, "the session's last request failed in a way only a person can fix; no line carries it yet"},
+	{WhyResetUnknown, DecisionCantTell, "the session hit a usage limit, and its error line gives no reset time niwa can use: none, one no later than the error, or one more than 8 days after the error or after the pass"},
+	{WhyCauseUnknown, DecisionCantTell, "niwa can't tell what stopped the session, or the cause is one it doesn't record yet; also a session the listing holds more than one row for, such as a stopped one that is open in another program too, since niwa can't tell whether it runs"},
+	{WhyWakeOwned, DecisionLeave, "the wake pass has a wake of its own waiting for the session; no line carries it yet"},
+	{WhyGaveUp, DecisionLeave, "3 tries in a row to bring the session back ended without a delivered wake; niwa makes no such try yet, so no line carries it"},
+	{WhyRetryWait, DecisionLeave, "a try to bring the session back ended without a delivered wake less than 30 minutes ago, or found its instance locked a shorter while ago; niwa makes no such try yet, so no line carries it"},
+	{WhyBeforeReset, DecisionLeave, "the session hit a usage limit, and the pass is earlier than 2 minutes after its reset time (the line's `resets`)"},
+	{WhyBackingOff, DecisionLeave, "the session's request failed on a server error, and its 5, 15 or 45 minute wait since it was first seen isn't over; no line carries it yet"},
+	{WhyNoWork, DecisionLeave, "the session stopped while idle, and nothing is queued for it; no line carries it yet"},
+	{WhyQueueUnreadable, DecisionCantTell, "the session stopped while idle, and whether anything is queued for it couldn't be read; no line carries it yet"},
+	{WhyHolderUnreadable, DecisionCantTell, "nothing above applies, and whether another program has the session open or is driving it couldn't be read; niwa has no way to read that yet, so every session that gets this far ends here"},
+	{WhyHeldElsewhere, DecisionLeave, "nothing above applies, and another program has the session open or is driving it; no line carries it yet"},
+	{WhyUsageLimit, DecisionWouldAct, "a session stopped or stalled on a usage limit whose reset time has passed would be brought back; no line carries it as a reason yet"},
+	{WhyRequestFailed, DecisionWouldAct, "a session stopped or stalled on a server error would be brought back; no line carries it yet"},
+	{WhyHostRestarted, DecisionWouldAct, "a session that was working when its host restarted would be brought back; no line carries it yet"},
+	{WhyIdleRetired, DecisionWouldAct, "a session that stopped while idle and has work queued for it would be brought back; no line carries it yet"},
+	{WhyProcessDied, DecisionWouldAct, "a session whose process died would be brought back; no line carries it yet"},
+	{WhyWorkInFlight, DecisionLeave, "a live stalled session still has work of its own running, which a stop would end; no line carries it yet"},
+	{WhyInFlightUnreadable, DecisionCantTell, "whether a live stalled session still has work of its own running couldn't be read; no line carries it yet"},
+	{WhyCauseChanged, DecisionLeave, "right before a session was to be brought back, its cause was no longer the one decided on; no line carries it yet"},
 }

@@ -68,6 +68,7 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   (left to hosted CI, like the race suite; CI's checkout tripwire around the functional suite; CI
   also runs the suite under the sentinel `HOME` and `XDG_STATE_HOME` and checks them afterwards,
   which this line doesn't; "another functional test run holds" the lock means a run is already going in this checkout: rerun it, the change is not at fault.
+  On Linux the target also runs `TestDecidingIsQuick`, which skips under `go test -race`.
   It runs on macOS as well as Linux, and CI runs it on both. The JSON file gives it a
   one-hour deadline, and it and `go test -race` a 1024-process bound.
   Unlike CI, three tags are skipped, for two different reasons. `@codex-live` and
@@ -165,9 +166,10 @@ the others for every pull request that leaves one of the three to the hosted job
 
 The other differences: the hosted job runs `scripts/ci/unit-suite.sh`, three `go test` runs in turn:
 every package but `internal/cli`, then `internal/cli` in two halves. The script fails before any
-test runs unless each package and each `internal/cli` test is in exactly one of them. Each run has
-`-timeout 20m`, not 30, and leaves out `-count=1`, so Go may reuse a cached result; `docs-cli-scan`'s
-tests also run under the race detector there. The script does the same here when it gets the umask
+test runs unless each package and each `internal/cli` test is in exactly one of them, and when the
+test names of a half reach 120,000 bytes, a little under what one argument can hold on Linux. Each
+run has `-timeout 20m`, not 30, and leaves out `-count=1`, so Go may reuse a cached result;
+`docs-cli-scan`'s tests also run under the race detector there. The script does the same here when it gets the umask
 and the environment the step gives it. The step fails, rather than skips, without zsh, and uses
 sentinel `HOME` and `XDG_*` directories. It skips `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
 suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.
@@ -179,6 +181,9 @@ an older git skip there.
 `internal/verificationmap` fails when the job, its trigger, the steps that run these suites or the
 scripts that decide what the unit step runs change, when the workflow's path filter could leave out
 a path that selects one of the three, when `koto-tests` isn't selected beside them, and when a test named above as skipping there no longer
-exists. It doesn't read the Makefile or what the job's setup steps do, and can't notice a unit test
+exists. It also runs two of the Makefile's targets with a stand-in `go`: on Linux `test-functional`
+has to check the deciding time and run the suite, and fail when either does, and
+`test-deciding-time` has to fail when its test skips or is gone. It checks nothing else in the
+Makefile, nor what the job's setup steps do, and can't notice a unit test
 that newly skips (the functional suite itself fails in CI on a skip it doesn't declare). A change to
 either of these two files, to the workflow or to `scripts/ci/**` starts the workflow, which runs it.

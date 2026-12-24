@@ -54,6 +54,10 @@ type PathEnv struct {
 	// depend on Cwd, so ResolveWrites builds them once for all its targets.
 	// They hold parallel's configuration, so noParallel builds its own.
 	built *anchors
+	// globs, when set, reads every write glob's directories, so that writes
+	// judged from many directories (LineDirWrites) read each once and share
+	// its bounds.
+	globs *globReader
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
@@ -383,7 +387,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		stop, sessionReason, globRoot := "", "", ""
 		globOver := false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
-			matches, over := expandGlob(w.Path, e.Cwd)
+			matches, over := e.expandGlob(w.Path, e.Cwd)
 			// Past the bounds a glob $HOME places counts when its literal
 			// part is protected, or a component after the glob could be a
 			// protected name.
@@ -394,7 +398,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			// Nor is it read more narrowly than with each ** as a single *,
 			// which may stay inside the bounds where the walk didn't.
 			if starred := starsOnly(w.Path); over && !hit && starred != w.Path {
-				if sm, sover := expandGlob(starred, e.Cwd); !sover {
+				if sm, sover := e.expandGlob(starred, e.Cwd); !sover {
 					matches = sm
 					if len(sm) == 0 && w.Name == "" {
 						matches = []string{unescapeGlob(starred)}
@@ -1668,6 +1672,14 @@ func unescapeGlob(p string) string {
 		b.WriteByte(p[i])
 	}
 	return b.String()
+}
+
+// expandGlob is expandGlob, reading through env.globs when it is set.
+func (env PathEnv) expandGlob(pattern, cwd string) (matches []string, over bool) {
+	if env.globs != nil {
+		return expandGlobShared(pattern, cwd, env.globs)
+	}
+	return expandGlob(pattern, cwd)
 }
 
 // expandGlob expands a glob path against the filesystem the way a shell

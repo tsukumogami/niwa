@@ -47,6 +47,10 @@ type Verdict struct {
 	Gone          bool     // not reached: the instance was removed meanwhile
 	OutOfTime     string   // not reached: what ran out of time
 	Reasons       []Reason // each check that keeps the instance
+	// LookupsStopped is why the read stopped asking GitHub about pull requests
+	// with a branch still unchecked: rate-limit, credentials or limit, niwa's
+	// own limit on one call's requests. It is empty otherwise.
+	LookupsStopped string
 	// Warnings are the lines niwa reap --verdict-only prints to standard
 	// error.
 	Warnings []string
@@ -93,7 +97,7 @@ func RemovalVerdict(ctx context.Context, instancePath string, opts VerdictOption
 	}
 	var warnings bytes.Buffer
 	jobsDir, jobsErr := removalpass.JobsRoot(os.UserHomeDir)
-	units, err := removalpass.Verdicts(ctx, found.WorkspaceRoot, removalpass.PassScope{
+	units, stop, err := removalpass.Verdicts(ctx, found.WorkspaceRoot, removalpass.PassScope{
 		JobsDir:  jobsDir,
 		JobsErr:  jobsErr,
 		Instance: filepath.Base(found.Instance),
@@ -104,7 +108,7 @@ func RemovalVerdict(ctx context.Context, instancePath string, opts VerdictOption
 	if err != nil {
 		return nil, newError(err)
 	}
-	v := projectVerdict(removalpass.VerdictsDocument(units))
+	v := projectVerdict(removalpass.VerdictsDocument(units, stop))
 	for line := range strings.Lines(warnings.String()) {
 		v.Warnings = append(v.Warnings, enginebase.Text(line))
 	}
@@ -138,6 +142,9 @@ func projectVerdict(doc removalpass.VerdictsDoc) *Verdict {
 	}
 	for _, c := range u.Checks {
 		v.Reasons = append(v.Reasons, Reason{Check: c.Check, Answer: c.Answer, Evidence: c.Evidence})
+	}
+	if doc.LookupsStopped != nil {
+		v.LookupsStopped = doc.LookupsStopped.Reason
 	}
 	return v
 }

@@ -43,11 +43,13 @@ func statFields(stat []byte) ([]string, error) {
 // failed read marks it EnvUnreadable, and so does a withheld process whose
 // command name and line are hidden too (hidepid), since then nothing about
 // it can be checked.
+//
+// The error matches ErrNoProcess when no process has the id.
 func ReadProc(pid int) (ProcInfo, error) {
 	dir := filepath.Join(procRoot, strconv.Itoa(pid))
 	ppid, start, err := readStat(dir)
 	if err != nil {
-		return ProcInfo{}, err
+		return ProcInfo{}, noProcess(pid, err)
 	}
 	info := ProcInfo{PPid: ppid, Start: start}
 	namesRead := false
@@ -85,7 +87,11 @@ func ReadProc(pid int) (ProcInfo, error) {
 	// changed makes the whole read fail, and the walk reads it as unknown.
 	procReadHook(dir)
 	if _, again, err := readStat(dir); err != nil || again != start {
-		return ProcInfo{}, fmt.Errorf("process %d changed while it was read", pid)
+		changed := fmt.Errorf("process %d changed while it was read", pid)
+		if err != nil {
+			return ProcInfo{}, noProcess(pid, changed)
+		}
+		return ProcInfo{}, changed
 	}
 	return info, nil
 }

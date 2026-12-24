@@ -571,6 +571,11 @@ type workerView struct {
 	// Only watch sets it: a review's continuation is withheld what its stage
 	// was.
 	WithholdCredentials bool
+
+	// transcripts holds the transcript reads the observer keeps between
+	// passes. Only observerStopFacts sets it, for what it records; nil, as
+	// everywhere niwa acts, reads the file each time.
+	transcripts *transcriptMemory
 }
 
 // running is the id the worker's session runs under now: RunningID, or
@@ -1021,7 +1026,9 @@ type retaskRun struct {
 //     --interrupt), stopped with its job entry, or a refusal; refuse a stray
 //     session, then ask the deliverer whether it accepts the state;
 //  4. check the saved options and the permission policy (the CLI), run
-//     PreStop (watch), or both in that order (the observer);
+//     PreStop (watch), or both in that order (the observer); then refuse
+//     while a niwa stop stands, for every caller but niwa retask itself
+//     (checkStanding), which step 7 asks again right before the wake;
 //  5. for a live worker, list it, find its transcript and classify it again
 //     unless it is busy under --interrupt (recheckBeforeStop), and refuse
 //     when a turn started or anything else changed since step 3; stop it by
@@ -1135,6 +1142,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		}
 	}
 
+	// (4a) A niwa stop that stands is left standing by every caller that acts
+	// by itself: nothing is stopped or woken. It comes after PreStop so the
+	// wake pass's own hold is recorded first.
+	if res, err := r.checkStanding(); err != nil {
+		return res, err
+	}
+
 	// (4b) The wake carries the saved --model in ANTHROPIC_MODEL, which is
 	// what a copy Claude Code might start takes its model from. A saved
 	// --model the wake can't carry would give a copy the machine's default,
@@ -1227,6 +1241,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		row, ok := findSessionRow(rows, v.running())
 		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
 			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.running(), v.ShortID)
+		}
+		// The stop note about to be written replaces the one there, so a niwa
+		// stop's is looked for once more.
+		if res, err := r.checkStanding(); err != nil {
+			return res, err
 		}
 		prior := stopPriorIdle
 		switch snap.State {
@@ -1364,6 +1383,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 			res, err = r.refuse(retaskNoticeDelivered, "the session has been told of every change to its authority%s", r.stoppedSuffix())
 		case undo != nil:
 			notice, undoNotice = n, undo
+		}
+	}
+	if err == nil {
+		// (7a'') The niwa stop again, right before the wake. niwa stop takes
+		// the instance lock this run holds, so none can land after it.
+		if res, err = r.checkStanding(); err != nil {
+			undoNotice()
 		}
 	}
 	if err == nil {

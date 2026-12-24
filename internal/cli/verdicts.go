@@ -51,6 +51,25 @@ func printVerdictsText(w io.Writer, vs []removalpass.UnitVerdict) {
 	}
 }
 
+// printLookupStop says, once and after every verdict, why a run stopped asking
+// GitHub and which units it left without that check. A branch's own line only
+// says it wasn't checked. A name here is no verdict, which stays on the
+// instance's own line: normally a keep, but the missing lookup keeps nothing
+// when a release or another live remote branch covers the commits, an instance
+// whose time ran out prints as not reached, and in two cases a `scan` check
+// reports the commits instead of a `forge` one: commits checked out without a
+// branch (`held`) and commits niwa refused to count (`could-not-check`).
+func printLookupStop(w io.Writer, s *removalpass.LookupStop) {
+	if s == nil {
+		return
+	}
+	fmt.Fprintf(w, "%s, so niwa stopped asking about pull requests. Instances with a branch it didn't look up:\n",
+		removal.ScrubEvidence(removalpass.LookupStopText(s.Reason, s.Limit), removalpass.VerdictEvidenceMax))
+	for _, name := range s.NotChecked {
+		fmt.Fprintf(w, "  %s\n", removal.ScrubEvidence(name, removalpass.VerdictNameMax))
+	}
+}
+
 // recordAnswer is the removal answer of a unit record, from its verdict and
 // the class of each check that kept it. A unit the rule never judged has
 // none. A unit the rule let go but an acting step kept (KeptReason) answers

@@ -240,7 +240,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// Opportunistically reclaim orphaned ephemeral instances before creating a
 	// new one, so session fan-out self-bounds. Best-effort: a reap failure must
 	// never block create.
-	reapOpportunistically(workspaceRoot)
+	reapOpportunistically(workspaceRoot, createSkipAdmission)
 
 	// Refuse a launch under the free-disk floor before the instance name is
 	// taken or anything is written. Every admission line goes to stderr, so

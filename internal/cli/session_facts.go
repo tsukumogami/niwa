@@ -72,12 +72,18 @@ func namesWatchReview(root, arg string) bool {
 // reads at now. The hold is the document's wait, so the session object
 // carries none.
 func buildSessionFacts(c sessionlist.Candidate, now time.Time) clidoc.SessionFacts {
+	return sessionFactsWith(c, sessionlist.Activity(c, now))
+}
+
+// sessionFactsWith is buildSessionFacts for a caller that has already read
+// c's activity.
+func sessionFactsWith(c sessionlist.Candidate, a clidoc.Activity) clidoc.SessionFacts {
 	return clidoc.SessionFacts{
 		Schema:   clidoc.KindSessionFacts,
 		Session:  sessionlist.Identity(c),
 		Mode:     sessionlist.ModeFact(c.WorkspaceRoot, c),
 		Wait:     sessionlist.Hold(c.WorkspaceRoot, c.SessionID),
-		Activity: sessionlist.Activity(c, now),
+		Activity: a,
 	}
 }
 

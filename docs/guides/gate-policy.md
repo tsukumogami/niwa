@@ -2049,6 +2049,51 @@ clears either state. Eval text niwa reads in full that neither changes
 directory nor sources a file keeps the directory: `eval x; rm -f
 .claude/settings.json` is checked as `x; rm -f .claude/settings.json` is.
 
+In a function body, after a call to a function, and after a `cd` to a
+directory known only at run time (`cd "$dir"`), the gate can't tell which
+directory a relative path is in. A relative path a command writes there is
+refused in either of two cases. One is by its text: a part that is a pattern
+counts as each protected name it matches, so `f() { rm -f .claude/set*; }; f`
+is denied as `rm -f .claude/set*` is. The other is by place: the path is
+judged from the directory the line starts in and from each one the line's
+own `cd`s lead to, in any order, so `f() { cd .claude; rm -f settings.json;
+}; f` is denied. The directory `env -C`, `sudo -D` or `git -C` names counts
+as a `cd` does here. The rule is `gate-write`, the reason says the gate can't
+tell the directory, and no role lifts it.
+
+A line that starts with one function of plain commands and has one call to it,
+with no arguments, before or after other plain commands, is let through when
+the same line with the body in place of the call is. `f() { cd repo && rm -f
+*.json; }; f` is read as `cd repo && rm -f *.json`. That holds when each `cd`
+is the first command of its statement and leads to a directory that exists or
+is known only at run time. A function with a loop, an `if` or a subshell in it
+is judged as above, and so is a line that uses an argument of its own (`$1`,
+`$@` and the like), one with a comment or a backslash in it, and one with a
+`return` in the function and commands after the call.
+
+This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied where
+`rm -rf *.json` outside the function is, at the instance root for one, and so
+is `for d in a b; do cd "$d"; rm -f *.json; cd ..; done`. In place of the `cd`,
+write the folder in front of the path: `rm -f /path/repo/src/**/*.json`, or
+`for d in a b; do rm -f "/path/repo/$d"/*.json; done`. In a worktree, a line
+with a `cd` known only at run time and a `cd ..` may end up in the `.niwa`
+directory the worktree is in. A plain name is refused there when its first part
+is in that directory, in any letter case, when it is `authority.json` or
+`workspace.toml`, when the directory can't be read, and when the line names
+`.niwa` or a directory in it: `for d in a b; do cd "$d"; rm -f instance.json;
+cd ..; done` is denied. Write `(cd "$d" && rm -f instance.json)` or
+`rm -f "$d/instance.json"` in the loop.
+Where the path is `.`, write the folder instead of it: `gofmt -w "$root"`, not
+`cd "$root" && gofmt -w .`. For a pattern in a folder known only at run time,
+write `tmp=$(mktemp -d); rm -rf "${tmp:?}"/*`; the `:?` stops the command when
+the name is empty. A pattern can be refused for taking more than 10,000
+directory entries to read, so name a smaller folder in it. A line with more
+than 256 moves, 64 directories to judge from or 2,048 judgments can have each
+relative write of this kind refused; a full path on it is checked as usual.
+For a line or a pattern past those bounds the reason says there are too many
+directories or entries to check. This second reading has a short time limit;
+when it runs out, the line keeps the answer of the first reading.
+
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any
 spelling either program takes: a cluster (`env -iC DIR`, `sudo -nD DIR`),

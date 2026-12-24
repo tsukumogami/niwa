@@ -3,6 +3,7 @@ package sessionlist
 import (
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -36,6 +37,12 @@ type Candidate struct {
 	// resolveSessionTarget returns, it has been read a second time, strictly
 	// (ReadLaunchRecordChecked).
 	Launch *workspace.LaunchRecord
+
+	// ScanTranscript, when set, stands in for the scan of the transcript at
+	// path. It holds the transcript reads the observer keeps between passes.
+	// Only observerBringBackFacts sets it; nil, as everywhere else, reads the
+	// file each time.
+	ScanTranscript func(path string) (activity.Result, error)
 }
 
 // JoinCandidates builds one candidate per session record, each joined

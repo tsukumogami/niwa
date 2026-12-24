@@ -87,6 +87,15 @@ type VerdictsDoc struct {
 	// doesn't read it ignores it.
 	Judgment []string          `json:"judgment"`
 	Units    []verdictUnitJSON `json:"units"`
+	// LookupsStopped is left out when nothing made the run stop asking GitHub.
+	LookupsStopped *lookupsStoppedJSON `json:"lookups_stopped,omitempty"`
+}
+
+// lookupsStoppedJSON is why a run stopped asking GitHub about pull requests,
+// one of clidoc.LookupStopReasons, and the units left without that check.
+type lookupsStoppedJSON struct {
+	Reason     string   `json:"reason"`
+	NotChecked []string `json:"not_checked"`
 }
 
 // verdictJudgment is the families of checks a verdict-only pass judges every
@@ -165,8 +174,9 @@ type verdictPathJSON struct {
 }
 
 // PrintVerdictsJSON prints the units as a niwa.verdicts/v1 document.
-func PrintVerdictsJSON(w io.Writer, vs []UnitVerdict) error {
-	return EncodeVerdicts(w, VerdictsDocument(vs))
+// stopped is as in VerdictsDocument.
+func PrintVerdictsJSON(w io.Writer, vs []UnitVerdict, stopped ...*LookupStop) error {
+	return EncodeVerdicts(w, VerdictsDocument(vs, stopped...))
 }
 
 // EncodeVerdicts writes doc as niwa reap --verdict-only --json prints it.
@@ -180,8 +190,8 @@ func EncodeVerdicts(w io.Writer, doc VerdictsDoc) error {
 // VerdictsDocument is the units as a niwa.verdicts/v1 document, with
 // the fields, collapsed paths and scrubbing the text form has. A unit the
 // pass didn't reach carries verdict "keep", since nothing removes it, and
-// reached false.
-func VerdictsDocument(vs []UnitVerdict) VerdictsDoc {
+// reached false. stopped, when given and not nil, is the run's lookup stop.
+func VerdictsDocument(vs []UnitVerdict, stopped ...*LookupStop) VerdictsDoc {
 	doc := VerdictsDoc{Schema: clidoc.KindVerdicts, Judgment: append([]string(nil), verdictJudgment...), Units: []verdictUnitJSON{}}
 	for _, u := range vs {
 		out := verdictUnitJSON{
@@ -253,6 +263,15 @@ func VerdictsDocument(vs []UnitVerdict) VerdictsDoc {
 			}
 		}
 		doc.Units = append(doc.Units, out)
+	}
+	for _, s := range stopped {
+		if s == nil {
+			continue
+		}
+		doc.LookupsStopped = &lookupsStoppedJSON{Reason: s.Reason, NotChecked: []string{}}
+		for _, name := range s.NotChecked {
+			doc.LookupsStopped.NotChecked = append(doc.LookupsStopped.NotChecked, removal.ScrubEvidence(name, VerdictNameMax))
+		}
 	}
 	return doc
 }

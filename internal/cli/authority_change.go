@@ -125,7 +125,9 @@ the stale instance copy, printing "instance copy repaired".
 The session is then told: niwa stops it if it is idle or waiting on a person,
 and wakes it with a notice of the change, as niwa retask would, in the same
 session. "notice delivered" means it was told. "notice pending: <word>" means
-it couldn't be told now (busy, held for a person, or a retask state word);
+it couldn't be told now (busy, held for a person, another retask state word,
+or stopped-on-purpose, release-unknown or stop-note-unreadable for a session
+niwa stop stopped, or may have stopped, which the change leaves down);
 the change stands, standard error says why the session wasn't told, and the
 session's next niwa wake (niwa retask, a niwa watch or observer wake, or niwa
 resume) carries one notice of every pending change, in order, ahead of its
@@ -502,7 +504,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		// Another wake told the session first; it has heard of this change.
 		doc.Notice = noticeDoc{State: noticeStateDelivered}
 	default:
-		word, _ := refusalReasonAndDetail(werr)
+		word, _ := pendingNoticeReason(werr)
 		doc.Notice = noticeDoc{State: noticeStatePending, Reason: word}
 	}
 	if jsonOut {
@@ -520,13 +522,26 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 	return nil
 }
 
+// pendingNoticeReason is why the wake couldn't tell the session: its refusal
+// word and the text beside it. A standing niwa stop's word is kept as the core
+// gave it. niwa retask never refuses with one, so it isn't among the refusal
+// document's reason words, and refusalReasonAndDetail turns it into failed.
+func pendingNoticeReason(werr error) (word, detail string) {
+	word, detail = refusalReasonAndDetail(werr)
+	var wr *workerRefusal
+	if errors.As(werr, &wr) && standingStopWord(wr.State) {
+		word = wr.State
+	}
+	return word, detail
+}
+
 // noticePendingExit is the clidoc.ExitNoticePending (9) error for a change
 // whose session the wake couldn't tell, apart from 0 (changed and told, or
 // nothing to change) and 1 (a refusal, nothing changed). Its one line for
 // standard error says the change stands, why the session wasn't told, and
 // what tells it.
 func noticePendingExit(sessionID string, werr error) error {
-	word, detail := refusalReasonAndDetail(werr)
+	word, detail := pendingNoticeReason(werr)
 	why := strings.TrimRight(strings.Join(strings.Fields(stripControlChars(detail)), " "), ".")
 	tellNow := ""
 	if word == retaskBusy {

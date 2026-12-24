@@ -224,6 +224,10 @@ type PassActor struct {
 	// vover is the verdict-only mode's over question (verdict_over.go);
 	// nil in an acting pass.
 	vover *verdictOverStep
+
+	// lookups is the verdict-only run's questions to GitHub; nil in an
+	// acting pass, which asks none for its units.
+	lookups *pullLookups
 }
 
 // PassSessions is a pass's one `claude agents --json --all` listing, taken

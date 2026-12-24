@@ -217,17 +217,17 @@ func TestWakeStoppedOnPurpose(t *testing.T) {
 			if err := os.Chmod(filepath.Join(workspace.StopNoteDir(s.root), stopNoteSID+".json"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, wakeReasonCantTell},
+		}, wakeReasonStopNoteUnreadable},
 		{"a transcript that can't be read", func(t *testing.T, s stopNoteSession) {
 			s.note(t, workspace.StopNoteByNiwaStop, turn)
-		}, wakeReasonStoppedOnPurpose},
+		}, wakeReasonReleaseUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStopNoteSession(t)
 			tc.setup(t, s)
 			w, home := wakeTestRun(t)
-			w.onPurp = wakeStoppedOnPurposeOf
+			w.standing = wakeStandingOf
 			err := w.preStop(context.Background(), s.snapshot())
 			if tc.wantReason == "" {
 				if err != nil {
@@ -239,12 +239,12 @@ func TestWakeStoppedOnPurpose(t *testing.T) {
 			if got := hookReason(t, err); got != tc.wantReason {
 				t.Fatalf("reason = %q, want %q", got, tc.wantReason)
 			}
-			if tc.wantReason == wakeReasonCantTell {
+			if tc.wantReason == wakeReasonStopNoteUnreadable {
 				assertNoRecord(t, home)
 				return
 			}
 			rec := readTestRecordAt(t, home)
-			if rec.State != wake.StateHeld || rec.Reason != wakeReasonStoppedOnPurpose {
+			if rec.State != wake.StateHeld || rec.Reason != tc.wantReason {
 				t.Fatalf("record = %+v", rec)
 			}
 		})
@@ -563,7 +563,7 @@ func TestWakeCheckOrder(t *testing.T) {
 			w.unitOver = func(workerSnapshot, time.Time) bool { return true }
 		}
 		if l.purpose {
-			w.onPurp = func(workerSnapshot) (bool, error) { return true, nil }
+			w.standing = func(workerSnapshot, time.Time) standingStop { return standingStop{Word: retaskStoppedOnPurpose} }
 		}
 		if l.limit {
 			writeTestRecord(t, home, wake.Record{WaitID: "w-000000000000", State: wake.StateDelivered, Wakes: wakeLimit, WakesSince: &since})
@@ -687,7 +687,9 @@ func TestWakeEveryRecordRestartsTheCountAtAPersonsTurn(t *testing.T) {
 		reason string
 	}{
 		{"unit-over", func(w *wakeRun) { w.unitOver = func(workerSnapshot, time.Time) bool { return true } }, wakeReasonUnitOver},
-		{"stopped-on-purpose", func(w *wakeRun) { w.onPurp = func(workerSnapshot) (bool, error) { return true, nil } }, wakeReasonStoppedOnPurpose},
+		{"stopped-on-purpose", func(w *wakeRun) {
+			w.standing = func(workerSnapshot, time.Time) standingStop { return standingStop{Word: retaskStoppedOnPurpose} }
+		}, wakeReasonStoppedOnPurpose},
 		{"switch-off", func(w *wakeRun) {
 			w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
 		}, wakeReasonSwitchOff},

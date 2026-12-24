@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
@@ -143,8 +144,11 @@ Each pass prints its pass line followed by the reading of every session it
 watched, rebuilt from the record, then a decision line (kind "decision")
 for each session it found standing on a permission prompt or question
 dialog: the decision, its reason word and the attempt count. On an armed
-host an act's line also carries retask's outcome. With --session, only the passes that
-watched that session are printed, each with that session's reading alone.
+host an act's line also carries retask's outcome. A session that stopped or
+stalled gets a decision line too, when the decision, its reason or the reset
+time changed: what stopped it, and whether it would be brought back. With
+--session, only the passes that watched that session are printed, each with
+that session's reading alone.
 --since and --until keep only the passes inside that span, each end
 included; each takes an RFC 3339 time or a date, which is a UTC day.
 
@@ -462,6 +466,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	answers := &observerAnswers{home: home, log: log}
 	jobsDir := jobsDirFor(home)
 	orphan := newOrphanFacts(home, jobsDir)
+	transcripts := newTranscriptMemory()
 	return observe.Config{
 		Home: home,
 		Host: host,
@@ -483,9 +488,22 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		BootTime:    removal.BootTime,
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
+		// The same facts for a stopped or stalled session, where a long
+		// transcript can be settled as quiet. They and StopFacts share one
+		// memory of the transcripts they read; Facts and StopStanding, asked
+		// about a dialog, scan the transcript each time.
+		BringBackFacts: observerBringBackFacts(transcripts),
 		// Whether a PermissionRequest hook among the session's recorded
 		// plugin directories owns its dialogs (observe_prompt_owner.go).
 		PromptOwner: observerPromptOwner,
+		// Whether a niwa stop of the session still stands (stop_standing.go).
+		StopStanding: observerStopStanding,
+		// What the decision about a stopped or stalled session needs of its
+		// stop note, its unit's over mark and the wake pass's record
+		// (observe_bringback.go). Holder stays unset: niwa has no way yet to
+		// tell whether another program holds a session, so none is ever
+		// recorded as one niwa would bring back.
+		StopFacts: observerStopFacts(home, transcripts),
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed
 		// host.
@@ -501,7 +519,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		NeedsConnected: answers.needsConnected,
 		AnswersActive:  answers.active,
 		PassBegin:      answers.begin,
-		PassEnd:        answers.end,
+		PassEnd: func() {
+			answers.end()
+			transcripts.endPass()
+		},
 		// The orphan path's facts for an idle worker (observe_orphan.go)
 		// and the workspace's question-owner command (removalpass.AnswerGate). They
 		// only read: the orphan path records what it would send and sends
@@ -578,12 +599,46 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 // the marker's workspace the same way, as of now, the pass's time. It takes
 // no lock and writes nothing. A session the workspace's records don't
 // resolve as a dispatched session reads every fact as unreadable.
+//
+// These are the facts a dialog is decided on, in the pass and again right
+// before an act. A turn that could sit before the part of a long transcript
+// the read reached leaves the activity unreadable, however old it would be,
+// unless a saved checkpoint the read reaches back to settles it.
 func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
 	if err != nil || c.SessionID != m.SessionID {
 		return observe.SessionFacts{}
 	}
 	return factsFromDocument(buildSessionFacts(c, now))
+}
+
+// observerBringBackFacts is observerFacts for the decision about a stopped or
+// stalled session, and differs from it in one thing. A turn that could only
+// sit before the part of a long transcript the read reached is no turn here
+// once it can't be newer than observe.PersonWindow (activity.QuietBeyondRead):
+// the window is all a turn holds a session for. Otherwise a long session
+// nobody types in could never be brought back. Such a fact has no time.
+//
+// The transcript is read through transcripts, nil for a fresh read each time.
+// These facts are recorded and nothing acts on them; an act has to read them
+// again without it.
+func observerBringBackFacts(transcripts *transcriptMemory) func(observe.Marker, time.Time) observe.SessionFacts {
+	return func(m observe.Marker, now time.Time) observe.SessionFacts {
+		c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
+		if err != nil || c.SessionID != m.SessionID {
+			return observe.SessionFacts{}
+		}
+		c.ScanTranscript = transcripts.scan
+		person, unattributed, res := sessionlist.ScanPersonTurn(c, now)
+		f := factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed)))
+		if activity.QuietBeyondRead(res, person, now, observe.PersonWindow) {
+			f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
+		}
+		if activity.QuietBeyondRead(res, unattributed, now, observe.PersonWindow) {
+			f.LastUnattributedActivity = observe.Fact[time.Time]{OK: true}
+		}
+		return f
+	}
 }
 
 // verbObserve names the observer in the refusals a facts read can build; none

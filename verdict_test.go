@@ -34,6 +34,8 @@ var verdictOnlyInDocument = map[string]string{
 	"schema":   "names the document's format, which only a reader of the JSON needs",
 	"judgment": "names the groups of checks this niwa makes, the same for every instance",
 
+	"lookups_stopped.not_checked": "the instances left unchecked, which for one instance's verdict is that one",
+
 	"units.checks.paths":        "where in the instance the check looked; Evidence says what it found",
 	"units.checks.items.repo":   "what Evidence says, in parts",
 	"units.checks.items.kind":   "what Evidence says, in parts",

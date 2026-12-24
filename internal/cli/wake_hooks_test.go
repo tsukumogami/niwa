@@ -43,7 +43,7 @@ func wakeTestRun(t *testing.T) (*wakeRun, string) {
 func noLimits(w *wakeRun) {
 	w.person = func(workerSnapshot, time.Time) activity.Activity { return activity.Activity{State: activity.StateNone} }
 	w.unitOver = func(workerSnapshot, time.Time) bool { return false }
-	w.onPurp = func(workerSnapshot) (bool, error) { return false, nil }
+	w.standing = func(workerSnapshot, time.Time) standingStop { return standingStop{} }
 }
 
 func metTimeAnswer(id string) wake.Answer {

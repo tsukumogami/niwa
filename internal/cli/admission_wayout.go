@@ -17,18 +17,22 @@ const wayOutHintMax = 200
 
 const (
 	wayOutHeading = "way out (the opportunistic reap has already run; nothing here is removed):"
-	wayOutClosing = "run 'niwa reap --verdict-only' for every check and path."
+	// The command names one instance: over a whole workspace it asks GitHub
+	// about every unlanded branch.
+	wayOutClosing = "pull requests weren't checked here; run 'niwa reap --verdict-only <instance>' for every check and path of one instance."
 )
 
 // wayOutBlock returns the block a refused launch ends with: what a reap would
 // remove, what it keeps and why, and the workspace's own hint. It runs one
 // verdict-only pass, which removes nothing, and only the refusing path calls
-// it. When the pass can't judge, the block says so and points at the command.
+// it. The pass asks GitHub nothing: a launch can be refused many times an hour,
+// and every one would send the same questions. When the pass can't judge, the
+// block says so and points at the command.
 func wayOutBlock(workspaceRoot string) string {
 	hint := workspaceWayOutHint(workspaceRoot)
 	jobsDir, jobsErr := passJobsRoot()
 	res, err := runPass(context.Background(), workspaceRoot, removalpass.PassVerdictOnly,
-		removalpass.PassScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now()})
+		removalpass.PassScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), NoPullLookups: true})
 	if err != nil || res.SettingsInvalid {
 		return formatWayOut(nil, false, hint)
 	}
@@ -41,7 +45,7 @@ func formatWayOut(vs []removalpass.UnitVerdict, judged bool, hint string) string
 	var b strings.Builder
 	b.WriteString(wayOutHeading + "\n")
 	if !judged {
-		b.WriteString("  the verdict pass could not judge the instances; run 'niwa reap --verdict-only' to see why.\n")
+		b.WriteString("  the verdict pass could not judge the instances; run 'niwa reap --verdict-only <instance>' with any one of them to see why.\n")
 		return strings.TrimSuffix(b.String(), "\n")
 	}
 	var reap, kept []removalpass.UnitVerdict

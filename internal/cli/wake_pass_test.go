@@ -66,11 +66,11 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 	}
 	// No limit applies unless a test sets one: nobody has typed in the
 	// session, its unit isn't marked over and nobody stopped it.
-	oldPerson, oldOver, oldPurpose := wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose
-	t.Cleanup(func() { wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose = oldPerson, oldOver, oldPurpose })
+	oldPerson, oldOver, oldStanding := wakePersonTurn, wakeUnitOver, wakeStanding
+	t.Cleanup(func() { wakePersonTurn, wakeUnitOver, wakeStanding = oldPerson, oldOver, oldStanding })
 	wakePersonTurn = func(workerSnapshot, time.Time) activity.Activity { return activity.Activity{State: activity.StateNone} }
 	wakeUnitOver = func(workerSnapshot, time.Time) bool { return false }
-	wakeStoppedOnPurpose = func(workerSnapshot) (bool, error) { return false, nil }
+	wakeStanding = func(workerSnapshot, time.Time) standingStop { return standingStop{} }
 	wakeResolve = func(root, sid string) (workerView, error) {
 		v := workerView{SessionID: sid, InstancePath: f.inst, Root: root}
 		if sid != passNoRecordSession {

@@ -85,6 +85,10 @@ type PassScope struct {
 	// OnVerdict, when set, is handed each verdict of a verdict-only pass as
 	// soon as the unit is judged, in the order of res.Verdicts.
 	OnVerdict func(UnitVerdict)
+	// NoPullLookups makes a verdict-only pass ask GitHub nothing: a branch
+	// only its pull request can decide is kept as one that couldn't be
+	// checked.
+	NoPullLookups bool
 	// Out takes every line the pass prints, and the warnings of the commands
 	// it runs. It can't be nil.
 	Out io.Writer
@@ -167,6 +171,9 @@ type PassResult struct {
 	SettingsInvalid bool
 	// SettingsErr is what is invalid in them, when SettingsInvalid is true.
 	SettingsErr error
+	// LookupStop is set when a verdict-only pass stopped asking GitHub about
+	// pull requests before it was done.
+	LookupStop *LookupStop
 	// Over is what the over question did for each stopped unit, in the
 	// order the pass took them. Only an acting pass with [session.over]
 	// configured asks.
@@ -332,6 +339,10 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 	defer a.Close()
 	if verdictOnly {
 		a.LockHolder = "reap --verdict-only"
+		a.lookups = newPullLookups(VerdictRequestLimit)
+		if scope.NoPullLookups {
+			a.lookups.off()
+		}
 	}
 	if len(targets) > 0 {
 		instances := make([]string, 0, len(targets))
@@ -525,6 +536,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 	if verdictOnly {
 		// Nothing past the units: the stored mappings, the launch records
 		// and the backstop all act, and this mode acts on nothing.
+		res.LookupStop = a.lookups.stop()
 		return res, nil
 	}
 	// Each unit still in place gets its record, after its take, so the
