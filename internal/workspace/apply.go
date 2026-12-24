@@ -530,6 +530,8 @@ type pipelineOpts struct {
 	// per-repository steps skip the repository. False for every caller but
 	// niwa workspace make and RetryRepo.
 	keepGoing bool
+	// recordAsWritten is CreateOptions.RecordAsWritten.
+	recordAsWritten bool
 	// onlyRepos, when set, names the repositories this run clones: the
 	// others are still discovered and classified, so the instance-level
 	// steps see every repository, but the mirror step, the clone loop and
@@ -873,6 +875,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		withholdTrust:        opts.WithholdTrust,
 		keepGoing:            opts.KeepGoing,
 		reviewEnv:            a.ReviewInstance,
+		recordAsWritten:      opts.RecordAsWritten,
 	})
 	if err != nil {
 		return CreateOutcome{}, folder.discard(err)
@@ -1350,6 +1353,21 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	var overlayDir string
 
 	var writtenFiles []string
+	// recordWritten records the files written since it was last called
+	// (CreateOptions.RecordAsWritten). It is called before each step that can
+	// take long, so little time passes between a file's write and its record.
+	recorded := 0
+	recordWritten := func() error {
+		if !opts.recordAsWritten {
+			return nil
+		}
+		since := writtenFiles[recorded:]
+		recorded = len(writtenFiles)
+		if err := recordWrittenFiles(instanceRoot, since, now); err != nil {
+			return err
+		}
+		return createStepHook(createStepRecorded)
+	}
 	var allWarnings []string
 	// exemptPaths collects the paths this run refused to write because
 	// something niwa did not write occupies them. cleanRemovedFiles consults
@@ -2364,6 +2382,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		writtenFiles = append(writtenFiles, wsFiles...)
 		allWarnings = append(allWarnings, wsWarnings...)
 	}
+	if err := recordWritten(); err != nil {
+		return nil, err
+	}
 
 	// Build repo name -> on-disk path index (used by marketplace resolution
 	// and materializers).
@@ -2533,6 +2554,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			contentExcludes[repoDir] = append(contentExcludes[repoDir], result.Excludes...)
 			contextChains[contextChainKey{agent: ag, dir: repoDir}] = result.ChainBytes
 		}
+	}
+	if err := recordWritten(); err != nil {
+		return nil, err
 	}
 
 	// Step 6.2: Deliver the workspace's declared plugin skills into each
@@ -2735,6 +2759,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			contentExcludes[repoDir] = append(contentExcludes[repoDir], repoPayload.Excludes...)
 		}
 	}
+	if err := recordWritten(); err != nil {
+		return nil, err
+	}
 
 	// Step 6.5: Run materializers (hooks, settings, env) for each repo.
 	discoveredHooks, _ := DiscoverHooks(configDir)
@@ -2798,6 +2825,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		if err := gitexclude.EnsureRepoExclude(repoDir, excludeExtras...); err != nil {
 			return nil, fmt.Errorf("recording git exclude coverage for repo %s: %w", cr.Repo.Name, err)
 		}
+	}
+	if err := recordWritten(); err != nil {
+		return nil, err
 	}
 
 	// Step 6.5: Deliver the procedure-routed capabilities -- today, directory

@@ -16,6 +16,7 @@ const (
 	createStepGitignore    = "gitignore"     // the instance .gitignore is written
 	createStepClaimDropped = "claim-dropped" // the claim marker is removed
 	createStepClone        = "clone"         // a repository's clone finished
+	createStepRecorded     = "recorded"      // a create with RecordAsWritten recorded the files so far
 	createStepBeforeReady  = "before-ready"  // everything is written but the ready marker
 )
 

@@ -251,6 +251,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 			NiwaPath:        opts.NiwaPath,
 			PendingMarker:   func(path string) error { return launchreg.WritePrepared(path, p.dispatchID, p.at) },
 			RemoveOnFailure: true,
+			RecordAsWritten: true,
 		},
 	})
 	if err != nil {

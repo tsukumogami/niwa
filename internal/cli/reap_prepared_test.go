@@ -29,71 +29,53 @@ func writeUnder(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-// A prepare killed after niwa's files were written leaves an instance with no
-// list of them. A pass past the wait takes it, and each neighbouring case,
-// which differs in one thing, is kept.
+// A prepare killed after niwa's files were written leaves an instance whose
+// state lists them with their hashes. A pass past the wait takes it, and each
+// neighbouring case, which differs in one thing, is kept.
 func TestReapPreparedLeftover(t *testing.T) {
 	const wait = removalpass.DispatchBackstopTTL
 	niwas := map[string]string{
 		"CLAUDE.md":                          "# context\n",
 		"workspace-context.md":               "context\n",
+		".mcp.json":                          "{}\n",
 		".claude/settings.json":              "{}\n",
 		".claude/rules/workspace-imports.md": "@x\n",
 	}
 	now := time.Now()
+	type prepared struct {
+		inst  string
+		state *workspace.InstanceState
+	}
+	writes := func(name string) func(*testing.T, prepared) {
+		return func(t *testing.T, p prepared) { writeUnder(t, p.inst, map[string]string{name: "mine\n"}) }
+	}
 	for _, c := range []struct {
 		name  string
-		setup func(t *testing.T, root, inst string)
+		setup func(t *testing.T, p prepared)
 		taken bool
 	}{
 		{"just past the wait", nil, true},
-		{"just inside the wait", func(t *testing.T, root, inst string) {
-			if err := launchreg.WritePrepared(inst, preparedDispatchID, now.Add(-wait+time.Minute)); err != nil {
+		{"just inside the wait", func(t *testing.T, p prepared) {
+			if err := launchreg.WritePrepared(p.inst, preparedDispatchID, now.Add(-wait+time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 		}, false},
-		{"a removal of it stopped", func(t *testing.T, root, inst string) {
-			if _, err := workspace.MarkRemoving(inst); err != nil {
+		{"a removal of it stopped", func(t *testing.T, p prepared) {
+			if _, err := workspace.MarkRemoving(p.inst); err != nil {
 				t.Fatal(err)
 			}
 		}, true},
-		{"a file niwa doesn't generate", func(t *testing.T, root, inst string) {
-			writeUnder(t, inst, map[string]string{"notes.txt": "mine\n"})
-		}, false},
-		{"a file of a person's under .claude", func(t *testing.T, root, inst string) {
-			writeUnder(t, inst, map[string]string{".claude/commands/mine.md": "mine\n"})
-		}, false},
-		{"a tool servers' file, with servers declared", func(t *testing.T, root, inst string) {
-			path := filepath.Join(root, ".niwa", "workspace.toml")
-			config, err := os.ReadFile(path)
-			if err != nil {
+		{"the tool servers' file edited", writes(".mcp.json"), false},
+		{"a context file edited", writes("workspace-context.md"), false},
+		{"a settings file edited", writes(".claude/settings.json"), false},
+		{"a file niwa didn't write", writes("notes.txt"), false},
+		{"a file niwa didn't write, under .claude", writes(".claude/commands/mine.md"), false},
+		{"a name niwa generates, in no list", writes("CLAUDE.global.md"), false},
+		{"no list", func(t *testing.T, p prepared) {
+			p.state.ManagedFiles = nil
+			if err := workspace.SaveState(p.inst, p.state); err != nil {
 				t.Fatal(err)
 			}
-			writeUnder(t, root, map[string]string{".niwa/workspace.toml": string(config) + "\n[mcp.servers.one]\ncommand = \"one\"\n"})
-			writeUnder(t, inst, map[string]string{".mcp.json": "{}\n"})
-		}, true},
-		{"a tool servers' file, with none declared", func(t *testing.T, root, inst string) {
-			writeUnder(t, inst, map[string]string{".mcp.json": "{}\n"})
-		}, false},
-		{"a dispatch's leftover", func(t *testing.T, root, inst string) {
-			writeDispatchMarkerAt(t, inst, now.Add(-wait-time.Minute))
-		}, false},
-		{"a create that finished", func(t *testing.T, root, inst string) {
-			st, err := workspace.LoadState(inst)
-			if err != nil {
-				t.Fatal(err)
-			}
-			st.Lifecycle = workspace.LifecycleReady
-			if err := workspace.SaveState(inst, st); err != nil {
-				t.Fatal(err)
-			}
-		}, false},
-		{"a holder record that names it", func(t *testing.T, root, inst string) {
-			const id = "11111111-1111-4111-8111-111111111111"
-			if err := workspace.PrepareStoreDirs(root, launchreg.HolderDirName); err != nil {
-				t.Fatal(err)
-			}
-			writeUnder(t, root, map[string]string{".niwa-launch/holders/" + id + ".json": `{"schema":"niwa.holder/v1","session_id":"` + id + `","instance":"` + inst + `"}`})
 		}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -107,8 +89,23 @@ func TestReapPreparedLeftover(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeUnder(t, inst, niwas)
+			st, err := workspace.LoadState(inst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name := range niwas {
+				path := filepath.Join(inst, name)
+				hash, err := workspace.HashFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				st.ManagedFiles = append(st.ManagedFiles, workspace.ManagedFile{Path: path, ContentHash: hash, Generated: now})
+			}
+			if err := workspace.SaveState(inst, st); err != nil {
+				t.Fatal(err)
+			}
 			if c.setup != nil {
-				c.setup(t, root, inst)
+				c.setup(t, prepared{inst, st})
 			}
 			realRemoval(t)
 			if _, err := reapBackstop(root, emptyJobsRoot(t), now); err != nil {

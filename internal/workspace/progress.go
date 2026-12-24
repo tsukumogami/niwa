@@ -67,6 +67,12 @@ type CreateOptions struct {
 	// at the directory's path fails and changes nothing there. For a caller that
 	// gives nobody the directory until the create has succeeded.
 	RemoveOnFailure bool
+	// RecordAsWritten makes the create put the files it writes, with their
+	// hashes, into the instance's state several times on the way instead of
+	// once at its end. A create that's killed then leaves a record of what is
+	// niwa's own, by content, and a removal pass can tell its folder from one
+	// somebody has put work in.
+	RecordAsWritten bool
 }
 
 // RepoFailure is one repository whose clone failed in a KeepGoing run.

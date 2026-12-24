@@ -285,6 +285,92 @@ func everythingAt(t *testing.T, root string) map[string]string {
 	return held
 }
 
+// A create killed with everything written has recorded each file a finished one
+// records, and is still being made. A file changed after its record keeps the
+// hash niwa wrote it with. Without the option the killed create records nothing.
+func TestCreateWith_RecordAsWritten(t *testing.T) {
+	for _, record := range []bool{true, false} {
+		t.Run(fmt.Sprint(record), func(t *testing.T) {
+			f := newTrustFixture(t)
+			opts := CreateOptions{RecordAsWritten: record}
+			fresh := func() {
+				if err := os.RemoveAll(f.instanceRoot); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fresh()
+			if _, err := createAfresh(t, f, opts); err != nil {
+				t.Fatal(err)
+			}
+			finished, err := LoadState(f.instanceRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(finished.ManagedFiles) == 0 {
+				t.Fatal("the finished create recorded no file")
+			}
+
+			fresh()
+			orig := createStepHook
+			t.Cleanup(func() { createStepHook = orig })
+			edited, was := "", ""
+			createStepHook = func(step string) error {
+				switch step {
+				case createStepRecorded:
+					st, err := LoadState(f.instanceRoot)
+					if err != nil {
+						return err
+					}
+					if edited == "" && len(st.ManagedFiles) > 0 {
+						edited, was = st.ManagedFiles[0].Path, st.ManagedFiles[0].ContentHash
+						return os.WriteFile(edited, []byte("somebody's\n"), 0o644)
+					}
+				case createStepBeforeReady:
+					return errSimulatedKill
+				}
+				return nil
+			}
+			if _, err := createAfresh(t, f, opts); !errors.Is(err, errSimulatedKill) {
+				t.Fatalf("the create gave %v", err)
+			}
+			killed, err := LoadState(f.instanceRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if killed.EffectiveLifecycle() != LifecycleProvisioning {
+				t.Errorf("the lifecycle is %q", killed.EffectiveLifecycle())
+			}
+			if !record {
+				if len(killed.ManagedFiles) != 0 {
+					t.Errorf("recorded without the option: %v", killed.ManagedFiles)
+				}
+				return
+			}
+			has := map[string]string{}
+			for _, mf := range killed.ManagedFiles {
+				has[mf.Path] = mf.ContentHash
+			}
+			for _, mf := range finished.ManagedFiles {
+				if mf.Provisioned {
+					// Recorded by the walk at the end of a create, not as written.
+					continue
+				}
+				hash, ok := has[mf.Path]
+				if !ok {
+					t.Errorf("%s isn't recorded", mf.Path)
+					continue
+				}
+				if now, err := HashFile(mf.Path); err != nil || (now == hash) != (mf.Path != edited) {
+					t.Errorf("%s: recorded %s, holds %s, %v", mf.Path, hash, now, err)
+				}
+			}
+			if edited == "" || has[edited] != was {
+				t.Errorf("the edited file %q is recorded as %q, was %q", edited, has[edited], was)
+			}
+		})
+	}
+}
+
 // A setup script that fails under Apart is a warning and a failure whose
 // output is in neither; without the mark its output is printed as always.
 func TestRunSetupScripts_OutputApart(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -703,12 +704,28 @@ func TestComposeLaunch(t *testing.T) {
 }
 
 // A prepare killed part of the way leaves its folder, and a pass inside the
-// wait leaves it alone. One past the wait takes it, unless a file is in it that
-// niwa doesn't generate.
+// wait leaves it alone. One past the wait takes it, unless it holds something
+// niwa didn't write: a file, a change to one of niwa's, or work in a clone.
 func TestAKilledPrepareIsTakenBack(t *testing.T) {
+	writes := func(name string) func(*testing.T, string) {
+		return func(t *testing.T, folder string) {
+			path := filepath.Join(folder, name)
+			must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			must(t, os.WriteFile(path, []byte("someone's\n"), 0o644))
+		}
+	}
+	type work struct {
+		name string
+		put  func(t *testing.T, folder string)
+		// kept is what the pass says kept the folder, none for one it takes.
+		kept string
+	}
+	nothing := work{"", nil, ""}
+	aFile := work{", with a file of someone's", writes("notes.txt"), "files outside every repository: notes.txt"}
 	for _, c := range []struct {
 		name  string
 		setup func(t *testing.T, w *launchFixture)
+		works []work
 	}{
 		// What git leaves when it's killed while it fetches: a repository with
 		// no commit and part of a pack.
@@ -725,17 +742,28 @@ case " $* " in
 esac
 exec /usr/bin/git "$@"
 `, 0o755)
-		}},
+		}, []work{nothing, aFile}},
 		{"after niwa's files were written", func(t *testing.T, w *launchFixture) {
 			w.setup(t, ": > "+w.base+"/reached\nexec sleep 600\n")
+		}, []work{
+			nothing, aFile,
+			{", with the tool servers' file changed", writes(".mcp.json"), "files outside every repository: .mcp.json"},
+			{", with a context file changed", writes("workspace-context.md"), "files outside every repository: workspace-context.md"},
+			{", with a command of someone's", writes(".claude/commands/mine.md"), "files outside every repository: .claude/commands/mine.md"},
+			{", with a file in a clone", writes("all/app/new.go"), "all/app: untracked files: new.go"},
+			{", with a commit in a clone", func(t *testing.T, folder string) {
+				writes("all/app/new.go")(t, folder)
+				app := filepath.Join(folder, "all", "app")
+				for _, args := range [][]string{{"add", "new.go"}, {"-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "--quiet", "-m", "work"}} {
+					if out, err := exec.Command("/usr/bin/git", append([]string{"-C", app}, args...)...).CombinedOutput(); err != nil {
+						t.Fatalf("git: %v\n%s", err, out)
+					}
+				}
+			}, "all/app: commits the clone URL does not show"},
 		}},
 	} {
-		for _, foreign := range []bool{false, true} {
-			name := c.name
-			if foreign {
-				name += ", with a file of someone's"
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, some := range c.works {
+			t.Run(c.name+some.name, func(t *testing.T) {
 				p := outsideProgram(t)
 				w := launchHere(t, recordedKind{name: "skips"})
 				w.env = append(w.env, "BASE="+w.base)
@@ -758,20 +786,30 @@ exec /usr/bin/git "$@"
 						t.Logf("left behind: %s", path)
 					}
 				}
-				if foreign {
-					must(t, os.WriteFile(filepath.Join(left[0], "notes.txt"), []byte("someone's\n"), 0o644))
+				if some.put != nil {
+					some.put(t, left[0])
 				}
+				before := w.files(t)
 				said := w.pass(t, removalpass.DispatchBackstopTTL-time.Minute)
 				if !isThere(left[0]) {
 					t.Fatalf("a pass inside the wait took it:\n%s", said)
 				}
 				said = w.pass(t, removalpass.DispatchBackstopTTL+time.Minute)
-				if isThere(left[0]) != foreign {
-					t.Errorf("after a pass past the wait the folder is there: %v, want %v:\n%s", !foreign, foreign, said)
-				}
 				t.Logf("the pass said:\n%s", said)
-				if foreign && !isThere(filepath.Join(left[0], "notes.txt")) {
-					t.Error("the file is gone")
+				if some.kept == "" {
+					if isThere(left[0]) {
+						t.Error("a pass past the wait left the folder")
+					}
+					return
+				}
+				if !strings.Contains(said, some.kept) {
+					t.Errorf("the pass doesn't name %q", some.kept)
+				}
+				after := w.files(t)
+				for path := range before {
+					if _, ok := after[path]; !ok {
+						t.Errorf("%s is gone", path)
+					}
 				}
 			})
 		}
