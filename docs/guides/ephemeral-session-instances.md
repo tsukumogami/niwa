@@ -437,7 +437,50 @@ review's edited settings files with its instance, after naming them (see
 remove an instance that holds nothing else. A later `niwa apply` in the
 instance keeps each record while its file still holds those bytes and never
 deletes the file; once a file has changed, its record goes and the rule
-keeps the instance on it. If niwa can't record every file (the record is
+keeps the instance on it.
+
+An apply records new bytes for one file only, the instance-root
+`.claude/settings.local.json`, because its own plugin pre-warm writes each
+new plugin version there. Right after the pre-warm it reads the file once,
+and records the new hash, size and time in one of two cases:
+
+- The file held its recorded bytes right before the pre-warm, and now holds
+  those settings plus only what the pre-warm writes: the plugins and
+  marketplaces the workspace declares.
+- The file holds exactly the plugins and marketplaces the workspace
+  declares, and nothing else, whatever was recorded before. Only a
+  marketplace in a directory may be missing, since the pre-warm skips one
+  Claude Code already has registered.
+
+The second case frees an instance that lost its record to an earlier apply:
+run `niwa apply` in it, and the rule stops keeping it on the file. An apply
+that skips the pre-warm (`--no-install-plugins`, or a workspace that sets
+`leave_user_config`) doesn't. What the workspace declares is taken from the
+run itself, never from a file in the instance.
+
+A setting of anyone else's that is still in the file keeps the instance,
+whether it was written before the pre-warm or while it ran. An edit can be
+recorded when it leaves the same settings (other spacing or key order), or
+when nothing of it is left: the pre-warm wrote over it, or it only took out
+an entry the workspace doesn't declare and left exactly the declared ones.
+
+The record is saved with the rest of the apply, so an apply that fails or is
+stopped before that records nothing. The next one that finishes records the
+file if the second case holds. When the record is gone, any of these in the
+file keeps the instance, and `niwa apply` doesn't free it:
+
+- a plugin or marketplace the workspace no longer declares;
+- an old ref on a marketplace the workspace now declares without one;
+- a marketplace that is served from a clone inside the instance rather than
+  from the workspace's managed copy, since a session could have changed the
+  name it gives itself;
+- a GitHub marketplace under a name other than its repository's (a new
+  version of one also drops a record that is still there).
+
+So does a declared plugin or GitHub marketplace that is missing from the file
+because its install or clone failed, until an apply installs it.
+
+If niwa can't record every file (the record is
 bounded in time and in file count), it warns that the rule will keep the
 instance on any file left unrecorded.
 

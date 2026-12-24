@@ -19,9 +19,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// maxConfirmTips bounds how many tips the ancestry confirmation tries for one
-// commit the pre-filter found reachable. Past it the commit is left unheld,
-// which keeps.
+// maxConfirmTips bounds how many tips confirmEach asks one by one, a git
+// process each. It doesn't bound the search for the tip that reaches a
+// commit, which asks about every tip a remote lists.
 const maxConfirmTips = 64
 
 // heldOutcome is what the held check found in one repository: evidence for
@@ -642,13 +642,14 @@ func (st *store) objectTypes(ctx context.Context, ids []string) (map[string]stri
 
 // isAncestorOfSome reports whether commit c is an ancestor of one of tips.
 // A rev-list pre-filter asks whether any tip reaches it at all, and
-// merge-base --is-ancestor then confirms it against one tip: the first of
-// the first maxConfirmTips tips that reaches it.
+// merge-base --is-ancestor then confirms it against one tip: the first that
+// reaches it, wherever it is in the list.
 //
 // The first tip is asked directly. Past it, the first tip that reaches c is
 // found with the pre-filter's own question asked of ever longer leading runs
 // of the tips (two, four, eight, and so on, then halving), so finding it costs
-// at most about a dozen git calls rather than one per tip tried. A clone with
+// about twice the logarithm of its place in the list rather than one git call
+// per tip tried: a dozen or so for 64 tips, 20 or so for 1,000. A clone with
 // many stale branches judged against many live tips otherwise starts
 // hundreds of git processes, which on a busy host is the whole of a pass's
 // time.
@@ -660,37 +661,28 @@ func (st *store) isAncestorOfSome(ctx context.Context, c string, tips []string) 
 	if err != nil || !ok {
 		return false, err
 	}
-	confirm := tips
-	if len(confirm) > maxConfirmTips {
-		confirm = confirm[:maxConfirmTips]
-		if ok, err := st.reachedBySome(ctx, c, confirm); err != nil || !ok {
-			// Only a tip past the confirmation's bound reaches it: left
-			// unheld, as the bound says.
-			return false, err
-		}
-	}
 	// The first tip is asked directly, as most commits are reached by it.
-	code, err := st.exitOf(ctx, "merge-base", "--is-ancestor", c, confirm[0])
+	code, err := st.exitOf(ctx, "merge-base", "--is-ancestor", c, tips[0])
 	if err != nil {
 		return false, err
 	}
 	if code == 0 {
-		return st.confirmChain(ctx, c, confirm[0])
+		return st.confirmChain(ctx, c, tips[0])
 	}
-	first, err := st.firstReaching(ctx, c, confirm, 1)
+	first, err := st.firstReaching(ctx, c, tips, 1)
 	if err != nil {
 		return false, err
 	}
-	code, err = st.exitOf(ctx, "merge-base", "--is-ancestor", c, confirm[first])
+	code, err = st.exitOf(ctx, "merge-base", "--is-ancestor", c, tips[first])
 	if err != nil {
 		return false, err
 	}
 	if code != 0 {
 		// rev-list and merge-base disagree about the same history: confirm
 		// against each tip in turn instead, as the search would have found.
-		return st.confirmEach(ctx, c, confirm)
+		return st.confirmEach(ctx, c, tips)
 	}
-	return st.confirmChain(ctx, c, confirm[first])
+	return st.confirmChain(ctx, c, tips[first])
 }
 
 // reachedBySome asks whether some tip in tips reaches commit c: a rev-list of
@@ -748,9 +740,14 @@ func (st *store) firstReaching(ctx context.Context, c string, tips []string, kno
 }
 
 // confirmEach confirms c against each tip in turn, the first that reaches it
-// deciding.
+// deciding. It asks at most maxConfirmTips of them, since each is a git
+// process of its own. When none of those reaches c and more are left, it is
+// an error that says so: c reads as not checked, not as missing.
 func (st *store) confirmEach(ctx context.Context, c string, tips []string) (bool, error) {
-	for _, tip := range tips {
+	for i, tip := range tips {
+		if i == maxConfirmTips {
+			return false, fmt.Errorf("rev-list and merge-base disagree about commit %s: asked one by one, only the first %d of %d listed commits were tried and none reaches it", c, maxConfirmTips, len(tips))
+		}
 		code, err := st.exitOf(ctx, "merge-base", "--is-ancestor", c, tip)
 		if err != nil {
 			return false, err
