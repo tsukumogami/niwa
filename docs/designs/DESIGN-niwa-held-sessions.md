@@ -138,14 +138,25 @@ Resolved inline.
 
 #### Chosen: a small package, `internal/sessionhold`
 
-It sits beside `internal/jobstate` and imports only the standard library,
-`internal/scrub` and a new `internal/procinfo`. `internal/procinfo` receives
+It sits beside `internal/jobstate` and imports only the standard library, two packages
+that import nothing of niwa's (`internal/jobstate`, for its session id check and size
+limit, and `internal/scrub`), and a new `internal/procinfo`. `internal/procinfo` receives
 `ReadProc`, `ProcInfo` and the start-time comparison, which move out of
 `internal/callerplace`. The moved code gains what today's lacks: an error that means
 "no such process" and nothing else, one that means "not supported on this system",
 and a comparison that can say it couldn't compare. `callerplace` keeps its exported names as
 aliases, so its callers don't change. Both packages join the library list in the
 export branch's `source_test.go`, and neither reaches a package `internal/observe` is barred from.
+
+The move comes with the wiring. tsukumogami/niwa#1653 edits `internal/callerplace/ancestry.go`,
+so the read is written first and uses `internal/callerplace` where it is. The two errors and
+the comparison are added there, in files that branch doesn't touch. Until the move,
+`internal/sessionhold` reaches `internal/workspace` and `internal/agentplan` through
+`internal/callerplace`, so the move has to land before the watcher imports it.
+
+"No such process" is definite only when the system says so for that number. A process
+table that isn't mounted, or that hides a process, fails like one without the process.
+So a failed read is followed by signal 0, which sends nothing, and only `ESRCH` counts.
 
 #### Alternatives Considered
 
@@ -281,8 +292,8 @@ registers itself later adds a source and changes nothing else (Decision 3).
 
 ### Components
 
-- **`internal/procinfo`** (moved code): one process's start, parent and name, and
-  whether a record's `procStart` matches.
+- **`internal/procinfo`** (moved code, with the wiring): one process's start, parent and
+  name, and whether a record's `procStart` matches. Until then `internal/callerplace` has it.
 - **`internal/sessionhold`** (new): the read and the answer.
 - **`internal/clidoc`**: the `OpenElsewhere` type, the two reason words, and
   `force_overrides` on `Refusal` and `Blocker`.
@@ -299,16 +310,21 @@ registers itself later adds a source and changes nothing else (Decision 3).
 ```go
 package sessionhold
 
-type State string // "yes", "no", "unknown"; the zero Answer reads as unknown
+type State int // Unknown (the zero value), Held, NotHeld
+
+func (s State) String() string // "unknown", "yes", "no"
+
+const Source = "process" // of every answer
 
 type Answer struct {
-    State  State
-    Reason string  // open-elsewhere, open-elsewhere-unknown, or empty
-    Cause  string  // why a read failed, for unknown
-    Source string  // "process"
-    Holder *Holder // for yes
-    RecordPID int  // for unknown, the process whose record can't be used
+    State     State
+    Cause     string  // why a read failed, for Unknown
+    Holder    *Holder // for Held
+    RecordPID int     // for Unknown, the process whose record can't be used
+    WorkerPID int     // a live bg process whose record names the session, whatever State is
 }
+
+func (a Answer) Reason() string // open-elsewhere, open-elsewhere-unknown, or empty
 
 type Holder struct {
     PID        int
@@ -326,7 +342,7 @@ type Config struct {
 }
 
 func Read(c Config) *Snapshot
-func (s *Snapshot) Of(ids []string, instance string) Answer
+func (s *Snapshot) Of(ids []string, short, instance string) Answer
 // ForRemoval is Of without the rule that a live bg record means no.
 func (s *Snapshot) ForRemoval(ids []string, short, instance string) Answer
 // NotOurs: a live record that can't be used, isn't bg, or is bg for a session not in ids.
@@ -339,15 +355,29 @@ alone, because a running one answers `no` and would hide a held one beside it. F
 folder a `yes` from any of them wins, then `unknown`. `NotOurs` takes the ids of all of
 them together.
 
-Every removal asks `ForRemoval`, and everything else asks `Of`. They differ in two ways:
+`WorkerPID` is filled in by both functions, whatever the answer is and wherever that
+process works. Force needs it: it treats a running session more strictly, and `ForRemoval`
+passes over the worker's own record when it decides. When the records couldn't be read at
+all it is 0, so a caller reads 0 as "none was seen" and never as "none runs". `NotOurs` is
+true for every process then.
+
+An id that isn't a session id, or no id at all, gives `unknown` with the cause
+`niwa-record-unusable`. A hold under a good id beside a bad one is still a `yes`.
+
+Every removal asks `ForRemoval`, and everything else asks `Of`. They differ in the first of
+these, and share the second:
 
 - While niwa's own worker runs, `Of` says `no`, since the session is running and niwa treats
   it as such. But another program can have it open as well, and `niwa destroy --force`
   deletes a running session's folder without stopping it. So `ForRemoval` still counts a
   live record that isn't `bg`, beside the worker's own.
-- `ForRemoval` leaves out a `claude attach` process, which is a terminal showing the
-  worker. It does so whether or not the worker still runs: reset and `niwa watch discard`
-  stop the worker and read again, and the terminal may outlive it for a moment.
+- Both leave out a `claude attach` process for the short id they are given, which is a
+  terminal showing the worker. They do so whether or not the worker still runs: reset,
+  `niwa watch discard` and retask stop the worker and read again, and the terminal may
+  outlive it for a moment. With an empty short id, nothing is left out. Removals pass the
+  short id. A caller of `Of` passes none, except retask, and only for the read after its
+  own stop. Retask starts doing so once Check D has shown that such a terminal ends
+  without carrying on the conversation. Until then it passes none and refuses.
 
 `Attached` decides the second. It reads that one process's own arguments, and says yes only
 when the process runs Claude Code, its first argument is exactly `attach` and its second is
@@ -358,7 +388,7 @@ delays a wake, and here it would let force delete a folder. `internal/removal` a
 reads the first two words of a command line (`readProcCommand`), and `Attached` needs a
 third. It never prints them.
 
-The caller passes that short id to `ForRemoval`. It comes from the session mapping's
+The caller passes that short id. It comes from the session mapping's
 `Handle`, the staged record's `ShortID` or the job entry seen at the first read, since
 `niwa watch discard` has removed the job entry by its last one. With no short id known, the
 process counts as a holder.
@@ -403,7 +433,9 @@ instance fails, and it ignores `CLAUDE_CONFIG_DIR`. The new read takes
 `resumeSessionId` from the session's own job entry under `Config.JobsDir` and asks
 about both ids. When that entry can't be read, or two entries name different second
 ids for the session, the answer is `unknown` (`job-entry-unreadable`). A job entry
-that is gone isn't a failed read: only the first id is asked about.
+that is gone isn't a failed read: only the first id is asked about. The entries are read with
+the records, in the same `Read`. An entry that can't be read counts as the session's when
+its folder's name is the start of the session's id.
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -512,6 +544,8 @@ One read goes like this.
    likely mean a different `CLAUDE_CONFIG_DIR`. Any other failure, or a folder niwa
    can't work out, is `records-unreadable`. On a system whose processes niwa can't
    read, an empty `jobs/` gives `no` and the rest `unknown` (`system-unsupported`).
+   An unreadable `jobs/` is `records-unreadable` even when `sessions/` can be read, since
+   any session may then run under an id niwa doesn't know. A missing one isn't.
 2. An entry that doesn't end in `.json` is skipped. One that does, with a name that
    isn't a process id, is an unusable record with no process: niwa opens it as in step 3,
    takes the session id if there is one, and goes to step 6. For each `<pid>.json`, ask
@@ -522,17 +556,19 @@ One read goes like this.
    step 1 is skipped.
 4. Compare `procStart`. When it matches, go on. When it doesn't, the file is a
    leftover, and skipped, only if it was last written before the process now holding
-   that number started. Otherwise the record is unusable, and so is one whose start is
+   that number started, by more than a second, since a start worked out from Linux's boot
+   time is only good to the second. Otherwise the record is unusable, and so is one whose start is
    missing, in an unknown form, or can't be compared.
 5. Keep the session id and whether `kind` is `bg`. A `kind` that is missing, empty or
    not a string makes the record unusable. An id that isn't a valid session id counts
-   as naming none.
+   as naming none, and a live process's record that names none is unusable, a `bg` one
+   included.
 6. Handle an unusable record as Decision 4 says.
 
 `Of` then answers: a live `bg` record for the session gives `no`. Otherwise a
 holder gives `yes`, a bad record that could be this session's gives `unknown`, and
-the rest is `no`. `ForRemoval` skips the first of these, and leaves out a `claude attach`
-for the session.
+the rest is `no`. `ForRemoval` skips the first of these. Both leave out a `claude attach`
+for the short id they are given.
 
 **Where each path asks.** "Again" is a new read right before the change. The reap, trim,
 destroy, reset, cleanup, retire, watch discard, review discard and worktree sweep rows ask
@@ -698,7 +734,9 @@ median and 27 ms at worst in 200 runs on a Mac. It listed the folder, checked 55
 processes and opened 50 files. A pass or command makes one such read for all its
 sessions. A reap makes one more for each removal, and any other removal or a trim at
 most two. A wake makes at most four more for each attempt, so waking eight sessions
-adds 32 reads, or about 50 ms at that median. On macOS an unusable record that names
+adds 32 reads, or about 50 ms at that median. The package's own benchmark, which also
+reads 50 job entries and more about each process, has a median of about 14 ms on a busy
+Linux machine. On macOS an unusable record that names
 no session adds one `lsof` run over that one process, stopped after two seconds, in
 which case niwa can't tell where it works. A removal reads the arguments of each process
 whose record makes it a holder, which starts no program. Nothing else in the read runs a program. When
@@ -728,6 +766,7 @@ and `outside_test.go`, which compares a whole row before and after a takeover an
 | 10 | Every `.json` file Claude Code keeps in `sessions/` is named `<number>.json` | One file with another name makes every Claude Code session undecided, which stops every cleanup, wake and retask on the machine | A, step 5, and C, step 4 |
 | 11 | A `claude attach` process writes no record, or one under its own process id | Force refuses until that terminal is closed | D, a person |
 | 12 | A worker's parent process doesn't work in the session's folder, or isn't Claude Code | Force refuses a running session, and names that process | D |
+| 13 | A `claude attach` terminal ends when its session is stopped, and doesn't carry on the conversation | Leaving it out after a stop would miss a program that has the session open: retask keeps refusing, and the removals that stop the worker first have to as well | D, a person |
 
 ### Checks by Hand
 
@@ -836,11 +875,31 @@ for each instance left. Do steps 1 to 3 of Check A with the new niwa, then:
 2. Open a second terminal, stay in your home folder, and run `claude attach <short id>`.
    The short id is the first eight characters of the session id. Leave it open. It must
    show the conversation. If it doesn't, the check has no result; go to step 4.
-3. In the first terminal, run `niwa destroy --force <instance name>` from the workspace's
-   root folder. **Pass:** the instance folder is gone. **Fail:** it refuses. Report the
-   process it names.
+3. In the first terminal, run the lines below with the full session id in place of `ID`,
+   and the file the first one names in place of `FILE`.
+
+   ```
+   grep -l "ID" ~/.claude/sessions/*.json
+   jq '{sessionId, kind, entrypoint}' FILE
+   ```
+
+   **Pass:** one file is named, and its `kind` is `bg`. If no file is named, or one has
+   another `kind`, write down what you saw and go to step 4: the check has no result.
+
+   `--force` skips niwa's checks for unsaved work. It deletes the instance's folder with
+   any change in it that isn't committed and pushed, so check that the name is the one from
+   step 1. Then run `niwa destroy --force <instance name>` from the workspace's root folder.
+   **Pass:** the instance folder is gone. **Fail:** it refuses. Report the process it names.
 4. Close the second terminal. Run `claude stop <short id>` and then `claude rm <short id>`.
    If step 3 refused, or you didn't reach it, run `niwa destroy <instance name>` too.
+5. Repeat steps 1 and 2 with the name `hold-attach`, and `hold.attach` in the `jq` line.
+   Leave the second terminal open and, in the first, run `niwa stop <session id>`. It must
+   say the session is stopped. Wait ten seconds, look at the second terminal without typing
+   in it, and run the `grep` line from step 3 with this session's id. **Pass:** the second
+   terminal is back at its shell prompt, and no file is named. **Fail:** it still shows the
+   conversation, or a file is named. Report which, with the `kind` in that file.
+6. Close the second terminal and run `niwa destroy <instance name>` with this session's
+   instance name.
 
 ## Implementation Approach
 
@@ -858,7 +917,9 @@ they share its function, and leaving them on the listing would keep two reads.
 
 Deliverables:
 
-- `internal/procinfo`, `internal/sessionhold`, the test stand-ins
+- `internal/sessionhold` and its holder stand-in, which come first and are wired to
+  nothing; then `internal/procinfo`, before the watcher imports the read, and the rest of
+  the stand-ins
 - `internal/clidoc`, `internal/sessionlist`, `sessions.go`
 - `open_elsewhere.go`, `retask.go`, `resume.go`, `watch_discard.go`,
   `authority_change.go` and the unasked paths in `internal/cli`
