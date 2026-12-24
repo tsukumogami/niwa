@@ -64,6 +64,22 @@ Feature: niwa reap moves a unit's named files into the kept set
     And the output contains "tools/myapp/results.txt"
     And the output contains "not-due"
 
+  Scenario: a reap moves a named untracked file from a linked worktree, and another file there keeps the unit
+    When a clean session worktree "wt-one" of repo "tools/myapp" is made in the dispatch instance
+    And a file ".niwa/worktrees/wt-one/results.csv" is written in the dispatch instance with content "1,2"
+    And a file ".niwa/worktrees/wt-one/other.csv" is written in the dispatch instance with content "3,4"
+    And the dispatch instance carries a keep record naming its files "tools/myapp/results.txt, .niwa/worktrees/wt-one/results.csv"
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output contains "untracked files: other.csv"
+    And the kept set holds no entry
+    When a file ".niwa/worktrees/wt-one/other.csv" is removed from the dispatch instance
+    And I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance no longer exists
+    And the kept set holds ".niwa/worktrees/wt-one/results.csv" from the dispatch instance with its recorded sha256
+
   Scenario: niwa kept clear leaves an entry not yet due and refuses a name it doesn't hold
     When I run niwa reap from the workspace root
     Then the exit code is 0
