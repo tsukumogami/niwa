@@ -159,7 +159,7 @@
     },
     "hook_evicted_through": {
       "type": "string",
-      "description": "The newest time of an outside-resume entry dropped because the ledger held too many of them, an RFC 3339 time. A turn at or before it that no ledger entry claims isn't known to be a person's."
+      "description": "The newest time of an outside-resume entry dropped because the ledger held too many of them, an RFC 3339 time. A dropped entry could have claimed a turn up to 120 seconds after its own time, the claiming window every reader of this file uses, so a turn dated no later than 120 seconds after this time that no ledger entry claims isn't known to be a person's."
     }
   },
   "required": [

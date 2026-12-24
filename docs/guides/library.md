@@ -345,8 +345,12 @@ A workspace that is registered but can't be read isn't an error. It is in
 a control character, invalid UTF-8 or a character that changes the direction of
 text is left out, as the command leaves it out.
 
-The library never writes to your program's standard output or standard error
-and never ends the process. A warning the command prints to standard error
+The library never writes to your program's standard output or standard error.
+It never ends the process either, with one exception: a configuration file
+nested too deeply for niwa's TOML parser ends it, and your program can't recover
+from that ([niwa#1790](https://github.com/tsukumogami/niwa/issues/1790)). If
+your program has to survive any file it finds, make the calls in a process of
+their own. A warning the command prints to standard error
 comes back in `Warnings`. Error messages, warnings and names have credentials
 and terminal escapes removed and are cut to a fixed length. Paths and ids come
 back as they are, and so does everything in the documents `WriteJSON`
@@ -565,13 +569,21 @@ It fails, naming the format, the version and the member, when:
 - niwa's code has a member for the format that no version it writes defines;
 - niwa's own reader refuses a file, or gives a member back with another value.
 
+#### Retiring a version
+
 A format always has a version niwa writes, so add the new version before you
-retire the old one. Then change or remove the scenarios in
+retire the old one, both in one change. [Changing the library](#changing-the-library)
+says how to add it. Then change or remove the scenarios in
 `internal/formatcheck/scenarios_test.go` that still write the old one. A version
 niwa has stopped writing is marked `read` in the index and needs a sample of it,
 committed as `formats/<format>/samples/v<version>/<name>.json`. The check reads
 the sample in place of a file niwa writes. It doesn't check that the samples hold
-every member of the version, so commit one that does.
+every member of the version, so commit one that does. A sample holds no real path,
+and only session ids that are on the `allowedIDs` list in `library_page_test.go`.
+
+When niwa's code keeps a member that only the retired version has,
+`TestEveryMemberNiwaCanWriteIsDefined` fails: give the member a line in the
+`unwritten` table in `internal/formatcheck/members_test.go`.
 
 ### The check of released definitions
 
@@ -664,4 +676,7 @@ Until one holds `formats/index.json`, the check of released definitions prints
   the definition of one a release has shipped. List the new version in
   `formats/index.json`, and add a scenario that writes it to
   `internal/formatcheck/scenarios_test.go`. A new member of the session mapping
-  makes a version 2, with a `schema` member.
+  makes a version 2, with a `schema` member. For the session-state file, raise
+  `const later` in `later_version_test.go` too: it names the version after the
+  newest. If niwa stops writing the old version, [retire it](#retiring-a-version)
+  in the same change.
