@@ -25,7 +25,7 @@ import (
 const handMadeKey = "/elsewhere/hand-made"
 
 // seedReviewGrant writes a review grant for inst into home's Claude config,
-// as resolveAskPosture would, records it in inst's state, and returns its key.
+// as seedReviewInstanceTrust would, records it in inst's state, and returns its key.
 func seedReviewGrant(t *testing.T, home, inst string) string {
 	t.Helper()
 	out := claudetrust.Ensure(claudetrust.Env{Home: home}, inst, nil, claudetrust.SourceReview)

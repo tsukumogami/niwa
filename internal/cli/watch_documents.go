@@ -469,7 +469,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return err
 	}
 	storeCreated = true
-	resolveAskPosture(stderr, instancePath, true)
+	seedReviewInstanceTrust(stderr, instancePath, true)
 	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
 		return err
 	}

@@ -1988,7 +1988,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 
 	// Mark a sandboxed review's instance trusted when it can be. The settings
 	// are the same either way.
-	resolveAskPosture(cmd.ErrOrStderr(), instancePath, plan.sandbox)
+	seedReviewInstanceTrust(cmd.ErrOrStderr(), instancePath, plan.sandbox)
 
 	// Apply the review-session settings: always the post-guard rule, plus the OS
 	// no-egress sandbox stanza when plan.sandbox, with the permission mode and the
@@ -2257,16 +2257,18 @@ func reviewWritePosture(sandbox bool) string {
 }
 
 // reviewHomeDir and saveReviewState are seams so a test can drive
-// resolveAskPosture against a temporary HOME and inject a failed state save.
+// seedReviewInstanceTrust against a temporary HOME and inject a failed state save.
 var (
 	reviewHomeDir   = os.UserHomeDir
 	saveReviewState = workspace.SaveState
 )
 
-// resolveAskPosture seeds Claude Code trust for a sandboxed review's instance
+// seedReviewInstanceTrust seeds Claude Code trust for a sandboxed review's instance
 // root and reports whether the root is trusted. The review's settings are the
 // same either way. Trust is still seeded because Claude Code can refuse a
-// background launch in a directory it doesn't trust. It returns false when the sandbox is off,
+// background launch in a directory it doesn't trust. No launch reads the
+// result: the tests do, to tell a seeded root from each way of not seeding one.
+// It returns false when the sandbox is off,
 // HOME cannot be resolved, CLAUDE_CONFIG_DIR is relative, the instance lives under
 // the Claude config home (a location Claude Code protects independently of mode/trust/hooks), or the root doesn't end up trusted: the trust
 // write was skipped, or its grant couldn't be saved and the write was undone. An
@@ -2274,7 +2276,7 @@ var (
 // since niwa didn't write it and won't withdraw it. A relative
 // CLAUDE_CONFIG_DIR, an instance root that can't be resolved and a skipped trust
 // write are reported on w.
-func resolveAskPosture(w io.Writer, instancePath string, sandbox bool) bool {
+func seedReviewInstanceTrust(w io.Writer, instancePath string, sandbox bool) bool {
 	if !sandbox {
 		return false
 	}
@@ -2329,7 +2331,7 @@ func resolveAskPosture(w io.Writer, instancePath string, sandbox bool) bool {
 // 2.1.296 binaries contain no such string, so there is no separate hooks-trust
 // prompt to pre-answer.
 //
-// env is the one resolveAskPosture guarded with, so the entry is written to the
+// env is the one seedReviewInstanceTrust guarded with, so the entry is written to the
 // file its config-home check was made against.
 func seedReviewTrust(w io.Writer, env claudetrust.Env, instancePath string) bool {
 	state, err := workspace.LoadState(instancePath)

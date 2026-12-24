@@ -547,7 +547,7 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 // state words only. It writes the instance's settings (the re-apply) and may
 // seed the instance's Claude trust, but never the staged record.
 func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sandbox bool, opts []string, pre reviewSettingsSnapshot) (string, error) {
-	resolveAskPosture(stderr, inst, sandbox)
+	seedReviewInstanceTrust(stderr, inst, sandbox)
 
 	// The re-apply merges whatever .claude/settings.json holds, and the
 	// post-apply check below can't tell that file's edits from the re-apply's.

@@ -246,7 +246,7 @@ func (h *liveGateHarness) report(t *testing.T, line string) {
 }
 
 // newInstance creates an instance under the run's temp root with a minimal
-// niwa state, as a provisioned instance has one, so resolveAskPosture can seed
+// niwa state, as a provisioned instance has one, so seedReviewInstanceTrust can seed
 // Claude Code's trust for it (in the run's private config) and record the
 // grant.
 func (h *liveGateHarness) newInstance(t *testing.T, name string) string {
@@ -314,7 +314,7 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 		provision(inst)
 	}
 	var postureOut bytes.Buffer
-	trusted := resolveAskPosture(&postureOut, inst, true)
+	trusted := seedReviewInstanceTrust(&postureOut, inst, true)
 	t.Logf("live gate: trust for %s: %v %s", name, trusted, strings.TrimSpace(postureOut.String()))
 	if err := watch.ApplyReviewSettings(inst, stanza); err != nil {
 		t.Fatalf("applying the review settings: %v", err)

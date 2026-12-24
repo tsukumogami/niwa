@@ -19,22 +19,22 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// resolveAskPostureCallers names every non-test function in this package
-// that calls resolveAskPosture, as "<file>:<function>", with why it may.
-// resolveAskPosture seeds Claude trust for the instance root, so a new caller
+// seedReviewInstanceTrustCallers names every non-test function in this package
+// that calls seedReviewInstanceTrust, as "<file>:<function>", with why it may.
+// seedReviewInstanceTrust seeds Claude trust for the instance root, so a new caller
 // has to be added here on purpose.
-var resolveAskPostureCallers = map[string]string{
-	"watch.go:stageReview": "a fresh review stage resolves its write posture before it applies the review settings",
-	"watch_documents.go:Stage": "a document stage resolves its write posture before it applies the review settings, " +
+var seedReviewInstanceTrustCallers = map[string]string{
+	"watch.go:stageReview": "a fresh review stage seeds its instance root before it applies the review settings",
+	"watch_documents.go:Stage": "a document stage seeds its instance root before it applies the review settings, " +
 		"as a fresh review stage does",
-	"watch_continue.go:runReviewWakeGate": "the pre-wake gate of a review continuation resolves the posture again " +
+	"watch_continue.go:runReviewWakeGate": "the pre-wake gate of a review continuation seeds the root again " +
 		"before it re-applies the review settings, under the instance lock after the stop settled",
 }
 
-// TestResolveAskPostureCallers fails when a non-test function calls
-// resolveAskPosture and isn't in resolveAskPostureCallers, or when a listed
+// TestSeedReviewInstanceTrustCallers fails when a non-test function calls
+// seedReviewInstanceTrust and isn't in seedReviewInstanceTrustCallers, or when a listed
 // one no longer does.
-func TestResolveAskPostureCallers(t *testing.T) {
+func TestSeedReviewInstanceTrustCallers(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestResolveAskPostureCallers(t *testing.T) {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				// A reference counts, not only a call: a function value
 				// handed elsewhere reaches the trust write just the same.
-				if id, ok := n.(*ast.Ident); ok && id.Name == "resolveAskPosture" {
+				if id, ok := n.(*ast.Ident); ok && id.Name == "seedReviewInstanceTrust" {
 					found[name+":"+fn.Name.Name] = true
 				}
 				return true
@@ -66,11 +66,11 @@ func TestResolveAskPostureCallers(t *testing.T) {
 	}
 	var unlisted, stale []string
 	for k := range found {
-		if _, ok := resolveAskPostureCallers[k]; !ok {
+		if _, ok := seedReviewInstanceTrustCallers[k]; !ok {
 			unlisted = append(unlisted, k)
 		}
 	}
-	for k := range resolveAskPostureCallers {
+	for k := range seedReviewInstanceTrustCallers {
 		if !found[k] {
 			stale = append(stale, k)
 		}
@@ -78,19 +78,19 @@ func TestResolveAskPostureCallers(t *testing.T) {
 	sort.Strings(unlisted)
 	sort.Strings(stale)
 	if len(unlisted) > 0 {
-		t.Errorf("resolveAskPosture callers not in resolveAskPostureCallers (it seeds Claude trust; list each on purpose): %v", unlisted)
+		t.Errorf("seedReviewInstanceTrust callers not in seedReviewInstanceTrustCallers (it seeds Claude trust; list each on purpose): %v", unlisted)
 	}
 	if len(stale) > 0 {
-		t.Errorf("resolveAskPostureCallers names functions that no longer call it: %v", stale)
+		t.Errorf("seedReviewInstanceTrustCallers names functions that no longer call it: %v", stale)
 	}
 }
 
-// These tests drive resolveAskPosture through the real claudetrust writer. HOME
+// These tests drive seedReviewInstanceTrust through the real claudetrust writer. HOME
 // and the reviewHomeDir seam point at a t.TempDir and CLAUDE_CONFIG_DIR is
 // cleared or set to another one, so no test can reach the developer's own
 // Claude config.
 
-// stubReviewHome points resolveAskPosture (and anything else reading HOME) at a
+// stubReviewHome points seedReviewInstanceTrust (and anything else reading HOME) at a
 // fresh temporary home with CLAUDE_CONFIG_DIR cleared, and returns the home and
 // the config file it names.
 func stubReviewHome(t *testing.T) (home, claudeJSON string) {
@@ -227,11 +227,11 @@ func writeTestFile(t *testing.T, path, contents string) {
 	}
 }
 
-// TestResolveAskPosture_RecordsReviewGrant checks the grant lands in the file
+// TestSeedReviewInstanceTrust_RecordsReviewGrant checks the grant lands in the file
 // CLAUDE_CONFIG_DIR or HOME names, keyed by the symlink-resolved root, and is
 // recorded with source review; a second call (a continuation) rewrites
 // nothing.
-func TestResolveAskPosture_RecordsReviewGrant(t *testing.T) {
+func TestSeedReviewInstanceTrust_RecordsReviewGrant(t *testing.T) {
 	for _, viaConfigDir := range []bool{false, true} {
 		name := "HOME"
 		if viaConfigDir {
@@ -249,8 +249,8 @@ func TestResolveAskPosture_RecordsReviewGrant(t *testing.T) {
 			key := resolvedKey(t, inst)
 
 			var stderr bytes.Buffer
-			if !resolveAskPosture(&stderr, inst, true) {
-				t.Fatalf("resolveAskPosture = false, want true; stderr: %s", stderr.String())
+			if !seedReviewInstanceTrust(&stderr, inst, true) {
+				t.Fatalf("seedReviewInstanceTrust = false, want true; stderr: %s", stderr.String())
 			}
 			if stderr.Len() != 0 {
 				t.Errorf("unexpected warnings: %s", stderr.String())
@@ -267,8 +267,8 @@ func TestResolveAskPosture_RecordsReviewGrant(t *testing.T) {
 			}
 
 			before := statFile(t, file)
-			if !resolveAskPosture(io.Discard, inst, true) {
-				t.Fatal("second resolveAskPosture = false, want true")
+			if !seedReviewInstanceTrust(io.Discard, inst, true) {
+				t.Fatal("second seedReviewInstanceTrust = false, want true")
 			}
 			assertUnchanged(t, file, before)
 			if g := recordedGrant(t, inst); !reflect.DeepEqual(g, want) {
@@ -278,13 +278,13 @@ func TestResolveAskPosture_RecordsReviewGrant(t *testing.T) {
 	}
 }
 
-// TestResolveAskPosture_NoSandbox: a non-sandboxed review never uses the ask
-// posture and never writes trust.
-func TestResolveAskPosture_NoSandbox(t *testing.T) {
+// TestSeedReviewInstanceTrust_NoSandbox: a non-sandboxed review is never
+// reported trusted and never writes trust.
+func TestSeedReviewInstanceTrust_NoSandbox(t *testing.T) {
 	_, file := stubReviewHome(t)
 	inst := makeReviewInstance(t)
-	if resolveAskPosture(io.Discard, inst, false) {
-		t.Error("a non-sandboxed review must not use the ask posture")
+	if seedReviewInstanceTrust(io.Discard, inst, false) {
+		t.Error("a non-sandboxed review must not be reported trusted")
 	}
 	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s was created (err %v)", file, err)
@@ -294,12 +294,12 @@ func TestResolveAskPosture_NoSandbox(t *testing.T) {
 	}
 }
 
-// TestResolveAskPosture_UnderClaudeConfigHomeFallsBack: an instance under the
-// Claude config home (HOME/.claude, or CLAUDE_CONFIG_DIR when set) falls back
-// to the hard-deny posture and writes nothing, and so does a relative
+// TestSeedReviewInstanceTrust_UnderClaudeConfigHomeFallsBack: an instance under the
+// Claude config home (HOME/.claude, or CLAUDE_CONFIG_DIR when set) is not
+// trusted and nothing is written. The same goes for a relative
 // CLAUDE_CONFIG_DIR, which claudetrust would refuse anyway and which is the
 // one case reported on w.
-func TestResolveAskPosture_UnderClaudeConfigHomeFallsBack(t *testing.T) {
+func TestSeedReviewInstanceTrust_UnderClaudeConfigHomeFallsBack(t *testing.T) {
 	cases := []struct {
 		name string
 		// setup returns the instance path and the config file to check.
@@ -359,8 +359,8 @@ func TestResolveAskPosture_UnderClaudeConfigHomeFallsBack(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stderr bytes.Buffer
-			if resolveAskPosture(&stderr, inst, true) {
-				t.Error("resolveAskPosture = true, want the hard-deny fallback")
+			if seedReviewInstanceTrust(&stderr, inst, true) {
+				t.Error("seedReviewInstanceTrust = true, want false")
 			}
 			if got := stderr.String(); tc.wantWarn == "" && got != "" {
 				t.Errorf("printed %q, want nothing", got)
@@ -377,18 +377,18 @@ func TestResolveAskPosture_UnderClaudeConfigHomeFallsBack(t *testing.T) {
 	}
 }
 
-// TestResolveAskPosture_SkippedWriteFallsBack: a config file claudetrust can't
+// TestSeedReviewInstanceTrust_SkippedWriteFallsBack: a config file claudetrust can't
 // parse is left byte-identical, the skip is reported naming the file, nothing
-// is recorded, and the posture is hard-deny.
-func TestResolveAskPosture_SkippedWriteFallsBack(t *testing.T) {
+// is recorded, and the root is not trusted.
+func TestSeedReviewInstanceTrust_SkippedWriteFallsBack(t *testing.T) {
 	_, file := stubReviewHome(t)
 	writeTestFile(t, file, "{ this is not json")
 	before := statFile(t, file)
 	inst := makeReviewInstance(t)
 
 	var stderr bytes.Buffer
-	if resolveAskPosture(&stderr, inst, true) {
-		t.Error("resolveAskPosture = true after a skipped trust write, want false")
+	if seedReviewInstanceTrust(&stderr, inst, true) {
+		t.Error("seedReviewInstanceTrust = true after a skipped trust write, want false")
 	}
 	assertUnchanged(t, file, before)
 	if g := recordedGrant(t, inst); g != nil {
@@ -399,19 +399,19 @@ func TestResolveAskPosture_SkippedWriteFallsBack(t *testing.T) {
 	}
 }
 
-// TestResolveAskPosture_LegacyConfigFallsBack: a legacy .config.json in the
+// TestSeedReviewInstanceTrust_LegacyConfigFallsBack: a legacy .config.json in the
 // config home, which Claude Code reads instead of .claude.json, means the
 // write would trust nothing Claude Code looks at, so nothing is written, the
-// skip is reported naming the legacy file, and the posture is hard-deny.
-func TestResolveAskPosture_LegacyConfigFallsBack(t *testing.T) {
+// skip is reported naming the legacy file, and the root is not trusted.
+func TestSeedReviewInstanceTrust_LegacyConfigFallsBack(t *testing.T) {
 	home, file := stubReviewHome(t)
 	legacy := filepath.Join(home, ".claude", ".config.json")
 	writeTestFile(t, legacy, `{}`)
 	inst := makeReviewInstance(t)
 
 	var stderr bytes.Buffer
-	if resolveAskPosture(&stderr, inst, true) {
-		t.Error("resolveAskPosture = true with a legacy config present, want false")
+	if seedReviewInstanceTrust(&stderr, inst, true) {
+		t.Error("seedReviewInstanceTrust = true with a legacy config present, want false")
 	}
 	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s was created (err %v)", file, err)
@@ -424,24 +424,24 @@ func TestResolveAskPosture_LegacyConfigFallsBack(t *testing.T) {
 	}
 }
 
-// TestResolveAskPosture_NoInstanceStateFallsBack: with no instance state to
-// record a grant in, nothing is written and the posture is hard-deny.
-func TestResolveAskPosture_NoInstanceStateFallsBack(t *testing.T) {
+// TestSeedReviewInstanceTrust_NoInstanceStateFallsBack: with no instance state to
+// record a grant in, nothing is written and the root is not trusted.
+func TestSeedReviewInstanceTrust_NoInstanceStateFallsBack(t *testing.T) {
 	_, file := stubReviewHome(t)
 	inst := t.TempDir()
-	if resolveAskPosture(io.Discard, inst, true) {
-		t.Error("resolveAskPosture = true with no instance state, want false")
+	if seedReviewInstanceTrust(io.Discard, inst, true) {
+		t.Error("seedReviewInstanceTrust = true with no instance state, want false")
 	}
 	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("%s was created (err %v)", file, err)
 	}
 }
 
-// TestResolveAskPosture_SaveFailureUndoesTheWrite: when the instance state
+// TestSeedReviewInstanceTrust_SaveFailureUndoesTheWrite: when the instance state
 // can't be saved after seeding, this call's write is taken back -- a created
 // entry removed, a flag set on an existing entry retracted with the entry's
-// other keys kept -- and the posture is hard-deny.
-func TestResolveAskPosture_SaveFailureUndoesTheWrite(t *testing.T) {
+// other keys kept -- and the root is not trusted.
+func TestSeedReviewInstanceTrust_SaveFailureUndoesTheWrite(t *testing.T) {
 	cases := []struct {
 		name     string
 		existing bool // an untrusted entry for the root is already there
@@ -463,8 +463,8 @@ func TestResolveAskPosture_SaveFailureUndoesTheWrite(t *testing.T) {
 			t.Cleanup(func() { saveReviewState = prev })
 
 			var stderr bytes.Buffer
-			if resolveAskPosture(&stderr, inst, true) {
-				t.Error("resolveAskPosture = true after a failed state save, want false")
+			if seedReviewInstanceTrust(&stderr, inst, true) {
+				t.Error("seedReviewInstanceTrust = true after a failed state save, want false")
 			}
 			if tc.existing {
 				e, ok := claudeEntry(t, file, key)
@@ -490,10 +490,10 @@ func TestResolveAskPosture_SaveFailureUndoesTheWrite(t *testing.T) {
 	}
 }
 
-// TestResolveAskPosture_RelabelsWorkspaceGrant: an instance created with
+// TestSeedReviewInstanceTrust_RelabelsWorkspaceGrant: an instance created with
 // trust_instances on already holds a workspace grant; the review takes it
 // over as source review without rewriting the file.
-func TestResolveAskPosture_RelabelsWorkspaceGrant(t *testing.T) {
+func TestSeedReviewInstanceTrust_RelabelsWorkspaceGrant(t *testing.T) {
 	home, file := stubReviewHome(t)
 	inst := makeReviewInstance(t)
 	seeded := claudetrust.Ensure(claudetrust.Env{Home: home}, inst, nil, claudetrust.SourceWorkspace)
@@ -503,8 +503,8 @@ func TestResolveAskPosture_RelabelsWorkspaceGrant(t *testing.T) {
 	recordGrant(t, inst, seeded.Grant)
 	before := statFile(t, file)
 
-	if !resolveAskPosture(io.Discard, inst, true) {
-		t.Fatal("resolveAskPosture = false, want true")
+	if !seedReviewInstanceTrust(io.Discard, inst, true) {
+		t.Fatal("seedReviewInstanceTrust = false, want true")
 	}
 	assertUnchanged(t, file, before)
 	want := *seeded.Grant
@@ -514,18 +514,18 @@ func TestResolveAskPosture_RelabelsWorkspaceGrant(t *testing.T) {
 	}
 }
 
-// TestResolveAskPosture_AlreadyTrustedIsNotRecorded: an entry someone else
+// TestSeedReviewInstanceTrust_AlreadyTrustedIsNotRecorded: an entry someone else
 // already trusted counts as trusted, but it isn't niwa's, so nothing is
 // recorded and the file is left alone.
-func TestResolveAskPosture_AlreadyTrustedIsNotRecorded(t *testing.T) {
+func TestSeedReviewInstanceTrust_AlreadyTrustedIsNotRecorded(t *testing.T) {
 	_, file := stubReviewHome(t)
 	inst := makeReviewInstance(t)
 	keyJSON, _ := json.Marshal(resolvedKey(t, inst))
 	writeTestFile(t, file, `{"projects": {`+string(keyJSON)+`: {"hasTrustDialogAccepted": true}}}`)
 	before := statFile(t, file)
 
-	if !resolveAskPosture(io.Discard, inst, true) {
-		t.Error("resolveAskPosture = false for an already-trusted root, want true")
+	if !seedReviewInstanceTrust(io.Discard, inst, true) {
+		t.Error("seedReviewInstanceTrust = false for an already-trusted root, want true")
 	}
 	assertUnchanged(t, file, before)
 	if g := recordedGrant(t, inst); g != nil {

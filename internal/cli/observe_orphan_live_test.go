@@ -287,7 +287,7 @@ func (s *liveOrphanScene) start(t *testing.T, ctx context.Context, name string, 
 	// Claude Code won't start a session in an untrusted directory; the
 	// posture check seeds trust in the run's private config. The instance
 	// allows Write, the one tool a turn here uses.
-	resolveAskPosture(&strings.Builder{}, inst, true)
+	seedReviewInstanceTrust(&strings.Builder{}, inst, true)
 	if err := os.MkdirAll(filepath.Join(inst, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
