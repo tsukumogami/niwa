@@ -57,6 +57,12 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 	sha := isCommitSHA(opts.Ref)
 
 	cmd := gitCommand(ctx, cloneArgs(ctx, url, targetDir, opts)...)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	// Untranslated, since isPermanentCloneError, gitFoundTargetOccupied and
+	// classifyCloneFailure read git's words.
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	if err := runGitWithReporter(r, cmd); err != nil {
 		return false, fmt.Errorf("cloning %s: %w", url, err)
 	}

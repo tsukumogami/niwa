@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,12 +20,18 @@ var errPassing = errors.New("fatal: the remote end hung up unexpectedly")
 
 func putFile(t *testing.T, path string) {
 	t.Helper()
+	if err := writeWork(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeWork is putFile for a clone worker's goroutine, where t.Fatal would
+// leave the run waiting for the worker's result.
+func writeWork(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if err := os.WriteFile(path, []byte("work"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return os.WriteFile(path, []byte("work"), 0o644)
 }
 
 func requireFile(t *testing.T, path string) {
@@ -270,7 +277,9 @@ func TestCloneWorker_KeepsWhatGitRefusesToCloneOver(t *testing.T) {
 		a := borrowApplier()
 		a.cloneRepo = func(ctx context.Context, url, dir, _ string, _ *Reporter) (bool, error) {
 			putFile(t, work)
-			out, err := exec.Command("git", "clone", url, dir).CombinedOutput()
+			cmd := exec.Command("git", "clone", url, dir)
+			cmd.Env = append(os.Environ(), "LC_ALL=C")
+			out, err := cmd.CombinedOutput()
 			if err == nil {
 				t.Error("git cloned over a file")
 			}
@@ -298,6 +307,21 @@ func TestCloneWorker_KeepsWhatGitRefusesToCloneOver(t *testing.T) {
 	}
 }
 
+// niwa reads git's words when a clone fails, so git gets a locale that leaves
+// them untranslated whatever the person's own is.
+func TestCloneWith_AsksForUntranslatedMessages(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"fatal: locale $LC_ALL\" >&2\nexit 128\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+	_, err := (&Cloner{}).CloneWith(context.Background(), "https://host/o/r.git", filepath.Join(t.TempDir(), "r"), CloneOptions{}, NewReporterWithTTY(io.Discard, false))
+	if err == nil || !strings.HasSuffix(err.Error(), "fatal: locale C") {
+		t.Errorf("CloneWith's error = %v, want git run with LC_ALL=C", err)
+	}
+}
+
 // In a plain apply an occupied folder ends the run and cancels the clones still
 // going. One cut short that way is cleared, so the next apply clones it rather
 // than taking what is left for a clone.
@@ -316,7 +340,9 @@ func TestApply_ClearsACloneAnotherFailureCutShort(t *testing.T) {
 	work := filepath.Join(alpha, "work.txt")
 	putFile(t, work)
 	h.applier.cloneRepo = func(ctx context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
-		putFile(t, filepath.Join(dir, ".git", "partial"))
+		if err := writeWork(filepath.Join(dir, ".git", "partial")); err != nil {
+			return false, err
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(10 * time.Second):
@@ -478,7 +504,9 @@ func TestRetryRepo_RestoreAfterAFailedClone(t *testing.T) {
 			dir := filepath.Join(instanceRoot, "all", "beta")
 			locked := filepath.Join(dir, "locked")
 			h.applier.cloneRepo = func(context.Context, string, string, string, *Reporter) (bool, error) {
-				putFile(t, filepath.Join(locked, "partial"))
+				if err := writeWork(filepath.Join(locked, "partial")); err != nil {
+					return false, err
+				}
 				if stuck {
 					if err := os.Chmod(locked, 0o555); err != nil {
 						t.Error(err)

@@ -267,8 +267,8 @@ func (e retrySnapshotEntry) put(path string) error {
 
 // restoreFailedRetry puts the instance back after a retry's pipeline failed.
 // cloneTargets maps each repository directory the run cloned into to what was
-// there before the run: one that was there, empty, loses only what the run put
-// in it, one the run made goes, and any other is left alone. A target whose
+// there before the run: one that was there, empty, is emptied, one the run made
+// goes, each with any file somebody added meanwhile, and any other is left alone. A target whose
 // group directory isn't a real directory any more, a symlink included, is left
 // alone, so nothing is removed through a link. Then the snapshot puts back the
 // files outside the repository directories.

@@ -91,8 +91,8 @@ func lookAtCloneTarget(dir string) (cloneTarget, error) {
 
 // gitFoundTargetOccupied reports whether err is git refusing to clone into a
 // directory that isn't empty. git has written nothing then, so whatever is
-// there was put there after niwa's last look, and stays. Like
-// isPermanentCloneError it reads git's English message.
+// there was put there after niwa's last look, and stays. It reads git's
+// English message, which CloneWith asks for.
 func gitFoundTargetOccupied(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "already exists and is not an empty directory")
 }

@@ -52,7 +52,9 @@ func failClones(t *testing.T, h *setupVerdictHarness, names ...string) {
 	h.applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
 		name := filepath.Base(dir)
 		if slices.Contains(names, name) {
-			putFile(t, filepath.Join(dir, "partial"))
+			if err := writeWork(filepath.Join(dir, "partial")); err != nil {
+				return false, err
+			}
 			return false, errors.New("cloning " + name + ": exit status 128\nfatal: repository 'https://u:s3cret@host/o/" + name + ".git/' not found")
 		}
 		return false, nil

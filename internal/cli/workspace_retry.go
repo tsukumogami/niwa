@@ -44,10 +44,10 @@ would never have written (a name or group that breaks the name grammar, or a
 URL make refuses), a repository that is already cloned, one whose group
 directory or directory is a symlink, and one whose directory holds anything:
 it clones only into a missing or empty directory, and when that clone fails
-it removes what is in the directory. When a step after the clone fails, the
+it removes what the attempt left there. When a step after the clone fails, the
 retry puts the instance's files back as they were, removes the clone when it
 made the directory, and leaves the repository recorded as not cloned. So add no
-files to the directory until the retry has finished: it can't tell them from
+files to the directory until the retry has finished: they can be removed with
 its own.
 
 The retry writes no Claude Code trust and approves no MCP server, for the

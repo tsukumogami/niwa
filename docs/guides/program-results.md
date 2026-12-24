@@ -1167,10 +1167,10 @@ A clone that fails again isn't a refusal: the repository stays recorded not
 cloned, its `repo-finished` line and its entry in `repos` say `failed` with a
 clone reason word, and the run exits 7 after printing the result. When the
 directory was there before the retry, empty, it is still there afterwards,
-emptied of what the failed attempt left and of any file added to it while git
-ran. A file that turned up when git wasn't running is kept, and the repository
-fails because of it. The run also exits 7, with the retried repository cloned,
-when another repository is still `not-tried`.
+emptied of what the failed attempt left and of any file added to it before that
+was cleared. A file added between attempts, once the last one has been cleared, is
+kept, and the repository fails because of it. The run also exits 7, with the
+retried repository cloned, when another repository is still `not-tried`.
 
 A step that fails after the clone, a content step for instance, ends the run
 with the `failed` refusal and exit 1, after the `step-finished` line with

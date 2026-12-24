@@ -4205,7 +4205,8 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 // Only a target that was missing or empty when the worker looked is cleared
 // (job.target). It is checked to be so still (checkStillFresh) before each
 // attempt, when the wait for one is cut short, and when git says the directory
-// isn't empty, so a file that appeared while no clone was running is kept.
+// isn't empty, so a file that appeared after the last attempt was cleared and
+// before the next one's git started is kept.
 func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter) (cloned bool, retries int, err error) {
 	cloneOnce := a.cloneRepo
 	if cloneOnce == nil {
