@@ -2093,9 +2093,9 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   or `failed` when the workspace configuration or the global config won't
   load or carries a bad dispatch mode or authority key, and cleanup's
   `removal-gate` when it can't read the workspace's before-removal gate
-  setting (no gate ran then; the message is scrubbed and cut at 2400 bytes as
-  a gate's reason is). Workspace check's warning that registry names were
-  left out quotes the same message.
+  setting (no gate ran then; the configuration's path and the message are
+  scrubbed and each cut at 400 bytes). Workspace check's warning that
+  registry names were left out quotes the same message.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
 retask and stop leave out one that fails it. Ids niwa checks before it uses

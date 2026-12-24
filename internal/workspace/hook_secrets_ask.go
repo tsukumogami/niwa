@@ -38,8 +38,9 @@ const (
 	CauseSecretLoggedOut MissingSecretCause = "the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`"
 	// CauseSecretTimedOut: the provider hadn't answered when its time ended.
 	// niwa can't know why, so the words say only what it can look like and
-	// which command shows it.
-	CauseSecretTimedOut MissingSecretCause = "the vault didn't answer in time and niwa has no stored value it can use; an expired sign-in can look like this, and `niwa status --check-vault` in an instance shows it"
+	// which command can show it. That command asks only the vaults the
+	// workspace's own configuration declares, never a personal one.
+	CauseSecretTimedOut MissingSecretCause = "the vault didn't answer in time and niwa has no stored value it can use; an expired sign-in can look like this, and `niwa status --check-vault` in an instance can show it for a vault the workspace declares"
 	// CauseSecretUnreachable: the provider could not be reached.
 	CauseSecretUnreachable MissingSecretCause = "the vault can't be reached and niwa has no stored value it can use"
 	// CauseSecretNotFound: the provider answered that it has no such key.

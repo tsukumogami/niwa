@@ -2861,14 +2861,19 @@ layer. Or, when the command can answer without the key, take it off
 The reason tells these apart: the sign-in is missing or expired, the vault
 didn't answer in time, it can't be reached, it has no such key, it refused
 access, its client isn't installed, no configuration layer gives the key a
-value, niwa stopped reading the key's layer because another key in it was
-refused, and niwa's own time ran out before it could tell. When niwa ran into
+value, a layer that may hold it couldn't be read, its value holds a NUL byte
+and can't be put in an environment, niwa stopped reading the key's layer
+because another key in it was refused, and niwa's own time ran out before it
+could tell. When niwa ran into
 something else, such as a configuration file it couldn't read, a warning line
 before the reason says what.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
-that, and `niwa status --check-vault`, run in an instance, asks the vault
-without niwa's short limit and shows what it says.
+that. `niwa status --check-vault`, run in an instance, asks the vaults the
+workspace's own configuration declares for the keys behind the instance's
+files, without this step's short limit, and shows an error a vault gives. It
+doesn't ask a vault only your personal configuration declares: check that
+sign-in with the vault's own client, such as `infisical login status`.
 
 `on_reap` still runs, without the missing name. The session it is about is
 already removed, so not starting it could leave its work undone for good. The
