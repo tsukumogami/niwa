@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
@@ -143,8 +144,8 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // not-workspace-root, folder-missing, mid-refresh, config-unreadable,
 // config-syntax, config-invalid, global-config-unreadable,
 // global-config-invalid, disk-floor (a *LowDiskError), claude-not-found,
-// environment-mismatch (a *VariableError), inside-agent-session,
-// caller-unplaced, permission-mode-unsupported and permission-mode-too-loose
+// environment-mismatch (a *VariableError), github-api-url-invalid,
+// inside-agent-session, caller-unplaced, permission-mode-unsupported and permission-mode-too-loose
 // (a *PermissionModeError), authority-unsupported, request-invalid and failed
 // (a *StepError when a child process failed).
 // Every one but failed is given before anything is created, except that a
@@ -169,6 +170,9 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	env := slices.Clone(opts.Env)
 	if err := checkEnv(env, os.LookupEnv); err != nil {
 		return nil, err
+	}
+	if err := githubclient.Check(); err != nil {
+		return nil, addressRefusal(err)
 	}
 	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
 	if !ok {
@@ -266,7 +270,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("creating the instance: %w", err)
+		return nil, addressRefusal(fmt.Errorf("creating the instance: %w", err))
 	}
 	p.path, p.name = res.Path, res.Name
 	for _, w := range res.Warnings {
@@ -428,6 +432,17 @@ func (p *prepared) remove(why error) error {
 		return &workspace.LeftoverError{What: "folder", Path: p.path, Err: why, Remove: err}
 	}
 	return why
+}
+
+// addressRefusal gives err its reason when it is about the server niwa's GitHub
+// requests, and the person's token with them, would go to. provision checks the
+// address again when it builds the client.
+func addressRefusal(err error) error {
+	var address *githubclient.AddressError
+	if errors.As(err, &address) {
+		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", address)
+	}
+	return err
 }
 
 func invalid(format string, args ...any) error {

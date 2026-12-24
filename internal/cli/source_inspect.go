@@ -71,8 +71,12 @@ type sourceInspectFetcher interface {
 
 // newInspectFetcher is the production constructor; tests can
 // reassign this variable to inject a fake.
-var newInspectFetcher = func() sourceInspectFetcher {
-	return github.NewAPIClient(provision.GitHubToken())
+var newInspectFetcher = func() (sourceInspectFetcher, error) {
+	client, err := newGitHubClient(provision.GitHubToken)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
 }
 
 // inspectExit allows tests to capture the exit code instead of
@@ -128,7 +132,10 @@ func runSourceInspect(cmd *cobra.Command, args []string) error {
 		MarkersFoundAtRoot: []string{},
 	}
 
-	fetcher := newInspectFetcher()
+	fetcher, err := newInspectFetcher()
+	if err != nil {
+		return err
+	}
 	ref := src.Ref
 	if ref == "" {
 		ref = "HEAD"

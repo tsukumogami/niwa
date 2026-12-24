@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -309,6 +310,11 @@ func runWithAgentStubs(m *testing.M) int {
 	// them at their fake forges the same way; the one that checks the
 	// release build puts testhook's answer back.
 	removalpass.RemovalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
+
+	// The fake forges these tests start answer on plain http at a loopback
+	// address, which only the functional build accepts. A test of what a
+	// release build refuses puts testhook's answer back.
+	githubclient.LoopbackHTTP = func() bool { return true }
 
 	// A test that holds an instance's lock and expects the refusal shouldn't
 	// wait the production 20 seconds for it; one that tests the wait sets its

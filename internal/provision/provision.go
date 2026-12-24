@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -125,8 +126,10 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 		return Result{}, err
 	}
 
-	token := GitHubToken()
-	gh := github.NewAPIClient(token)
+	gh, err := githubclient.New(GitHubToken)
+	if err != nil {
+		return Result{}, err
+	}
 
 	applier := newApplier(gh, opts.Output, reporter)
 	ConfigureDeveloperHome(applier)

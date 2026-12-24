@@ -39,7 +39,11 @@ var worktreeProofForge = func(token func() string) branchProofForge {
 // ListPullsByHead lists the pull requests in repoOwner/repo whose head is
 // headOwner's branch.
 func (f *githubReleaseForge) ListPullsByHead(ctx context.Context, repoOwner, repo, headOwner, branch string) ([]github.PullByHead, error) {
-	pulls, err := f.api().ListPullsByHead(ctx, repoOwner, repo, headOwner, branch)
+	api, err := f.api()
+	if err != nil {
+		return nil, err
+	}
+	pulls, err := api.ListPullsByHead(ctx, repoOwner, repo, headOwner, branch)
 	return pulls, releaseForgeErr(err)
 }
 

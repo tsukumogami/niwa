@@ -200,6 +200,7 @@ word.
 | `disk-floor` | prepare | too little room. `*niwa.LowDiskError` has both amounts |
 | `claude-not-found` | prepare | no Claude Code on the `PATH` in `Env` |
 | `environment-mismatch` | prepare | a variable isn't the same as the process's. `*niwa.VariableError` names it |
+| `github-api-url-invalid` | prepare | `NIWA_GITHUB_API_URL` is set, but isn't an address niwa sends a GitHub token to ([Another GitHub server](workspace-config-sources.md#github-api-url)) |
 | `inside-agent-session` | prepare | the program runs in an agent's session |
 | `caller-unplaced` | prepare | niwa can't tell whether it does |
 | `permission-mode-unsupported` | prepare | the launch would use `auto` or `dontAsk` |

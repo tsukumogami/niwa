@@ -406,7 +406,9 @@ safe to overlap.
 
 1. Checks the options and settles what can be settled without an instance: the
    niwa path, Claude Code on the PATH in `Env`, the permission mode, the profile,
-   the authority request, and that the folder variables agree.
+   the authority request, that the folder variables agree, and that
+   `NIWA_GITHUB_API_URL` holds an address the commands accept. The create checks that
+   address again where it makes its GitHub client.
 2. Clears unfinished registrations past the wait, then runs the removal pass. A
    failure becomes a warning.
 3. Reads the disk check.
@@ -770,6 +772,7 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | `disk-floor` | x | | | | too little room. `*LowDiskError` has both amounts |
 | **`claude-not-found`** | x | | | x | none on the PATH in `Env` |
 | **`environment-mismatch`** | x | | | x | a variable that must equal the process's doesn't. `*VariableError` has its name |
+| `github-api-url-invalid` | x | | | | `NIWA_GITHUB_API_URL` is set, but isn't an address niwa sends a GitHub token to |
 | **`inside-agent-session`** | x | | | | the program runs in an agent's session. A trial name: it may change |
 | **`caller-unplaced`** | x | | | | niwa can't tell whether it does. A trial name: it may change |
 | **`permission-mode-unsupported`** | x | | | | the launch would use `auto` or `dontAsk`. `*PermissionModeError` has the modes the request may name |

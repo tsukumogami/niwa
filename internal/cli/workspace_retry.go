@@ -234,7 +234,11 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 		return err
 	}
 
-	failed, err := runRetryClone(cmd, sink, loaded, niwaDir, instancePath, repo)
+	gh, err := newGitHubClient(provision.GitHubToken)
+	if err != nil {
+		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
+	}
+	failed, err := runRetryClone(cmd, sink, gh, loaded, niwaDir, instancePath, repo)
 	if err != nil {
 		return &retryFailure{err: err}
 	}
@@ -418,7 +422,7 @@ func retryEntries(configPath string, cfg *config.WorkspaceConfig) []retryEntry {
 // runRetryClone runs the clone, content and state steps for repo in the
 // instance at instancePath, and returns the repositories that didn't clone.
 // RetryRepo reports every step to sink.
-func runRetryClone(cmd *cobra.Command, sink progressSink, loaded *config.ParseResult, niwaDir, instancePath, repo string) ([]workspace.RepoFailure, error) {
+func runRetryClone(cmd *cobra.Command, sink progressSink, gh *github.APIClient, loaded *config.ParseResult, niwaDir, instancePath, repo string) ([]workspace.RepoFailure, error) {
 	// A program may have started this run and nobody may be there to answer:
 	// every git process it starts runs with the unattended settings, each
 	// clone has a deadline, and each git process stops with its whole
@@ -428,7 +432,6 @@ func runRetryClone(cmd *cobra.Command, sink progressSink, loaded *config.ParseRe
 	if err != nil {
 		return nil, fmt.Errorf("reading niwa's global config: %w", err)
 	}
-	gh := github.NewAPIClient(provision.GitHubToken())
 	applier := workspace.NewApplier(gh)
 	applier.Reporter = workspace.NewReporterWithTTY(os.Stderr, false)
 	provision.ConfigureDeveloperHome(applier)

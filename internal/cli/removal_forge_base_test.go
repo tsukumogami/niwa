@@ -24,10 +24,10 @@ func TestRemovalForgesAskGitHubWhateverTheOverride(t *testing.T) {
 	if got := removalpass.NewDestroyForge(token).(*removalpass.GithubForge).Api().BaseURL; got != github.DefaultAPIURL {
 		t.Errorf("destroy scan forge asks %q, want %q", got, github.DefaultAPIURL)
 	}
-	if got := worktreeProofForge(token).(*githubReleaseForge).api().BaseURL; got != github.DefaultAPIURL {
+	if got := releaseForgeBase(t, worktreeProofForge(token)); got != github.DefaultAPIURL {
 		t.Errorf("worktree branch proof forge asks %q, want %q", got, github.DefaultAPIURL)
 	}
-	if got := releaseForge(token).(*githubReleaseForge).api().BaseURL; got != planted {
+	if got := releaseForgeBase(t, releaseForge(token)); got != planted {
 		t.Errorf("release add's forge asks %q, want the override %q", got, planted)
 	}
 }
@@ -43,7 +43,17 @@ func TestRemovalForgesFollowTheTestHook(t *testing.T) {
 	if got := removalpass.NewDestroyForge(token).(*removalpass.GithubForge).Api().BaseURL; got != "http://127.0.0.1:1/fake" {
 		t.Errorf("destroy scan forge asks %q, want the hook's fake", got)
 	}
-	if got := worktreeProofForge(token).(*githubReleaseForge).api().BaseURL; got != "http://127.0.0.1:1/fake" {
+	if got := releaseForgeBase(t, worktreeProofForge(token)); got != "http://127.0.0.1:1/fake" {
 		t.Errorf("worktree branch proof forge asks %q, want the hook's fake", got)
 	}
+}
+
+// releaseForgeBase is the API base the client f makes asks.
+func releaseForgeBase(t *testing.T, f any) string {
+	t.Helper()
+	client, err := f.(*githubReleaseForge).api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client.BaseURL
 }

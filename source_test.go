@@ -14,7 +14,7 @@ import (
 
 // library is the packages the library is made of: the exported one and the
 // engines behind it. Each is a directory of this module.
-var library = []string{".", "internal/enginebase", "internal/launchplan", "internal/launchreg", "internal/provision", "internal/sessionlist"}
+var library = []string{".", "internal/enginebase", "internal/githubclient", "internal/launchplan", "internal/launchreg", "internal/provision", "internal/sessionlist"}
 
 // neverSkip is the packages whose tests report a check that can't run
 // through checkrun and never skip.
@@ -132,6 +132,7 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"ConfigureDeveloperHome":     "internal/provision",
 		"ConfigurePluginInstall":     "internal/provision",
 		"GitHubToken":                "internal/provision",
+		"APIURL":                     "internal/githubclient",
 		"PrewarmDeclaredPlugins":     "internal/provision",
 		"ProvisionedNamesFromConfig": "internal/removalpass",
 		"Read":                       "internal/admission",
@@ -145,7 +146,7 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"writeAuthorityRecordFunc", "createLineageEntryFunc", "writeLaunchRecordFunc",
 		"provisionInstance", "newProvisionApplier", "sanitizeInstanceSlug", "newDispatchToken", "dispatchInstancePrefix",
 		"dispatchSessionName", "takeInstanceLockWait", "configureDeveloperHome", "configurePluginAutoInstall",
-		"resolveGitHubToken", "prewarmDeclaredPlugins", "provisionedNamesFromConfig"}
+		"resolveGitHubToken", "checkedGitHubAPIURL", "prewarmDeclaredPlugins", "provisionedNamesFromConfig"}
 	for name, owner := range owners {
 		if got := count(t, owner, name); got != 1 {
 			t.Errorf("%s defines %s %d times, want once", owner, name, got)

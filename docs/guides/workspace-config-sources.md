@@ -431,6 +431,47 @@ in summary:
 `Authorization: Bearer <token>` on outbound requests. The token
 never appears in error messages, log lines, or surfaced API types.
 
+### Another GitHub server {#github-api-url}
+
+`NIWA_GITHUB_API_URL` sends niwa's GitHub requests, and the token with them,
+to another server's API, such as a GitHub Enterprise one. The commands and
+the library call below check the value before they build a GitHub client: it
+has to be an https URL that names a host, with no user, password, query,
+fragment, control character, format character or line separator. Anything else
+is refused before a request is sent and before anything is written. The refusal
+names the variable and what is wrong with it, never the value. Unset, niwa uses
+`https://api.github.com`.
+
+- `niwa apply`, `create`, `reset`, `init`, `config set global` and
+  `source inspect` stop with that error.
+- `niwa dispatch`, `resume`, `workspace make` and `workspace retry` refuse
+  with the reason word `github-api-url-invalid`
+  ([program-results.md](program-results.md)). `niwa release add` has its own,
+  `release-api-url-invalid`.
+- The Go library's `PrepareInstance` refuses with the same word
+  ([library.md](library.md)).
+- `niwa wake run` leaves a wait that needs GitHub unread, as `api-url-invalid`,
+  and handles the others as usual ([session-watcher.md](session-watcher.md)).
+- The SessionStart hook reports it as it does any other failure to provision,
+  and the session still starts.
+
+`niwa watch` isn't covered yet
+([#1688](https://github.com/tsukumogami/niwa/issues/1688)). Only a scheduled
+pass checks the value ([watch-scheduling.md](watch-scheduling.md)). A
+`niwa watch` pass you start by hand, `niwa watch open` and the lookup of the
+account a review posts as use whatever the variable holds, and send the token
+there. When such a pass goes on to make an instance for a review, it is refused
+at that point, with the token already sent.
+
+A command that provisions or updates an instance checks the value even when
+nothing in the workspace is on GitHub. These build no GitHub client and don't
+check it: applying one worktree, `niwa init` with no source and no `--overlay`,
+and resuming a session whose instance is still there. `niwa config set global`
+with a source that isn't on GitHub clones it with git and isn't refused either. Nor is `niwa init` from a
+`file://` source. From an https or SSH source on another host, `niwa init` still
+looks for the workspace's overlay on GitHub, so it is refused unless you pass
+`--no-overlay`.
+
 ### Which workspace a command binds
 
 Commands that find their workspace from the working directory (`niwa
