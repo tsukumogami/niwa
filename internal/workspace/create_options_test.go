@@ -3,6 +3,9 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,50 +182,107 @@ func TestCreateWith_RemoveOnFailure(t *testing.T) {
 }
 
 // A create that removes what fails takes nothing it didn't make: whatever is at
-// the instance's path stays as it was and the error names it. The same create
-// with nothing there fails later and leaves no folder.
+// the instance's path, before the create starts or only once it has looked,
+// stays as it was, and the error names it and says what it is. The same create
+// with nothing there fails later and leaves no folder, and one that doesn't fail
+// succeeds.
 func TestCreateWith_RemoveOnFailureKeepsWhatWasThere(t *testing.T) {
-	for name, put := range map[string]func(path string) error{
-		"a folder":        func(path string) error { return os.MkdirAll(filepath.Join(path, "work"), 0o755) },
-		"an empty one":    func(path string) error { return os.Mkdir(path, 0o755) },
-		"a dangling link": func(path string) error { return os.Symlink("nowhere", path) },
-		"nothing":         nil,
+	folder := func(path string) error {
+		if err := os.MkdirAll(filepath.Join(path, StateDir), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(path, StateDir, StateFile), []byte("theirs\n"), 0o644)
+	}
+	for _, c := range []struct {
+		name, found string
+		put         func(path string) error
+	}{
+		{"a folder", "a folder", folder},
+		{"an empty one", "a folder", func(path string) error { return os.Mkdir(path, 0o755) }},
+		{"a file", "a file", func(path string) error { return os.WriteFile(path, []byte("theirs\n"), 0o644) }},
+		{"a link to a folder", "a link", func(path string) error { return os.Symlink(".niwa", path) }},
+		{"a dangling link", "a link", func(path string) error { return os.Symlink("nowhere", path) }},
+		{"nothing", "", func(string) error { return nil }},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newTrustFixture(t)
-			f.applier.saveState = func(string, *InstanceState) error { return errors.New("injected save failure") }
-			if err := os.RemoveAll(f.instanceRoot); err != nil {
-				t.Fatal(err)
-			}
-			if put != nil {
-				if err := put(f.instanceRoot); err != nil {
+		for _, late := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, late %v", c.name, late), func(t *testing.T) {
+				f := newTrustFixture(t)
+				f.applier.saveState = func(string, *InstanceState) error { return errors.New("injected save failure") }
+				if err := os.RemoveAll(f.instanceRoot); err != nil {
 					t.Fatal(err)
 				}
-			}
-			before, _ := os.Lstat(f.instanceRoot)
-			entries, _ := os.ReadDir(f.instanceRoot)
-			_, err := createAfresh(t, f, CreateOptions{NiwaPath: "/opt/niwa", RemoveOnFailure: true})
-			after, lstatErr := os.Lstat(f.instanceRoot)
-			if put == nil {
-				if err == nil || !strings.Contains(err.Error(), "injected save failure") || !os.IsNotExist(lstatErr) {
-					t.Errorf("a create of its own folder gave %v and left %v", err, lstatErr)
+				var before map[string]string
+				put := func() {
+					if err := c.put(f.instanceRoot); err != nil {
+						t.Fatal(err)
+					}
+					before = everythingAt(t, f.instanceRoot)
 				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), f.instanceRoot) || strings.Contains(err.Error(), "injected") {
-				t.Errorf("the create gave %v, want a refusal naming %s", err, f.instanceRoot)
-			}
-			if lstatErr != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
-				t.Errorf("what was there changed: %v, %v", after, lstatErr)
-			}
-			if now, _ := os.ReadDir(f.instanceRoot); len(now) != len(entries) {
-				t.Errorf("the folder holds %v, held %v", now, entries)
-			}
-			if _, err := os.Lstat(HookNiwaLink(f.workspaceRoot, "posture-ws")); !os.IsNotExist(err) {
-				t.Errorf("the refused create left a link: %v", err)
-			}
-		})
+				if late {
+					orig := createStepHook
+					t.Cleanup(func() { createStepHook = orig })
+					createStepHook = func(step string) error {
+						if step == createStepLooked {
+							put()
+						}
+						return nil
+					}
+				} else {
+					put()
+				}
+				opts := CreateOptions{NiwaPath: "/opt/niwa", RemoveOnFailure: true}
+				_, err := createAfresh(t, f, opts)
+				after := everythingAt(t, f.instanceRoot)
+				if !maps.Equal(before, after) {
+					t.Errorf("the path held %v and holds %v", before, after)
+				}
+				if _, err := os.Lstat(HookNiwaLink(f.workspaceRoot, "posture-ws")); !os.IsNotExist(err) {
+					t.Errorf("the failed create left a link: %v", err)
+				}
+				if c.found != "" {
+					if err == nil || !strings.Contains(err.Error(), c.found+" is already at "+f.instanceRoot) {
+						t.Errorf("the create gave %v, want a refusal that found %s at %s", err, c.found, f.instanceRoot)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "injected save failure") {
+					t.Errorf("a create of its own folder gave %v", err)
+				}
+				f.applier.saveState = nil
+				if _, err := createAfresh(t, f, opts); err != nil {
+					t.Errorf("a create that doesn't fail gave %v", err)
+				}
+			})
+		}
 	}
+}
+
+// everythingAt is each path at and below root with its kind, time and bytes,
+// empty when nothing is there.
+func everythingAt(t *testing.T, root string) map[string]string {
+	t.Helper()
+	held := map[string]string{}
+	if _, err := os.Lstat(root); os.IsNotExist(err) {
+		return held
+	}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		held[path] = fmt.Sprint(fi.Mode(), fi.ModTime())
+		if fi.Mode().IsRegular() {
+			held[path] += string(mustRead(t, path))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
 }
 
 // A setup script that fails under Apart is a warning and a failure whose

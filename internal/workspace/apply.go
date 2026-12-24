@@ -737,6 +737,9 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return CreateOutcome{}, fmt.Errorf("looking for the instance directory: %w", err)
 		}
+		if err := createStepHook(createStepLooked); err != nil {
+			return CreateOutcome{}, err
+		}
 	}
 	now := time.Now()
 
@@ -749,6 +752,9 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	instanceRoot := filepath.Join(workspaceRoot, instanceName)
 	folder, err := openCreateFolder(instanceRoot, a.ClaimedInstance)
 	if err != nil {
+		if _, statErr := os.Lstat(instanceRoot); statErr == nil && opts.RemoveOnFailure {
+			return CreateOutcome{}, foundAtCreatePath(instanceRoot)
+		}
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
 	if opts.RemoveOnFailure {

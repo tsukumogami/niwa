@@ -9,8 +9,9 @@ import (
 )
 
 // The named points of a create where a test can stop it, to reproduce a kill
-// there. Each is reached only after what its name says is on disk.
+// there. Each after the first is reached only once what its name says is on disk.
 const (
+	createStepLooked       = "looked"        // a create with RemoveOnFailure found nothing at its path
 	createStepMarker       = "marker"        // the provisioning marker is written
 	createStepGitignore    = "gitignore"     // the instance .gitignore is written
 	createStepClaimDropped = "claim-dropped" // the claim marker is removed
@@ -175,7 +176,18 @@ func replaceMarker(path string, data []byte) error {
 // foundAtCreatePath is the refusal of a create with RemoveOnFailure that found
 // something at its folder's path.
 func foundAtCreatePath(path string) error {
-	return fmt.Errorf("something is already at %s, and this create didn't make it, so niwa changed nothing there; look at what it holds and move or remove it", path)
+	what := "something"
+	if fi, err := os.Lstat(path); err == nil {
+		switch {
+		case fi.IsDir():
+			what = "a folder"
+		case fi.Mode()&fs.ModeSymlink != 0:
+			what = "a link"
+		case fi.Mode().IsRegular():
+			what = "a file"
+		}
+	}
+	return fmt.Errorf("%s is already at %s, and this create didn't make it, so niwa changed nothing there; look at what it holds and move or remove it", what, path)
 }
 
 // removeFailedCreate is what CreateOptions.RemoveOnFailure adds once a create
