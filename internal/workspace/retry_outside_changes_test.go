@@ -191,8 +191,9 @@ url = "https://docs.example.com"
 // nothing changed from outside, the error names no path. A step that stops
 // logging what it writes fails this test or one of the four after it, which
 // cover what the instance here already has, what another step has done first,
-// the removal of what an earlier run delivered, and an import line an older
-// niwa wrote.
+// the removal of what an earlier run delivered, and the workspace context
+// import line an older niwa wrote. The older overlay and global import lines
+// have no test of their own.
 func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
 	instanceRoot := keptRetryInstance(t, h, "beta")
