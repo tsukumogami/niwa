@@ -39,7 +39,7 @@ import (
 // than retrySnapshotLimit. It also logs what niwa's own steps write or remove
 // outside the repository directories as they do it (retryWrites). When the
 // pipeline fails, after the clone (a content or materializer step) or before
-// it, that log is undone and the snapshot is only compared with: a
+// it, or ctx is cancelled by the time it ends, that log is undone and the snapshot is only compared with: a
 // path niwa wrote goes back to what it was just before the write, but only
 // while it is still what niwa left. A path something else added, changed or
 // deleted during the run stays as it is, one niwa wrote first included, and
@@ -112,7 +112,8 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 	})
 	if err == nil {
 		// The steps after the clone can finish without an error though ctx
-		// was cancelled. Such a run stops here, before its clone is recorded.
+		// was cancelled. Such a run fails here, before its clone is
+		// recorded, and what niwa wrote is taken back below.
 		err = ctx.Err()
 	}
 	if err != nil {

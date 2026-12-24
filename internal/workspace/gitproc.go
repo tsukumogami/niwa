@@ -29,10 +29,11 @@ type disposableGitKey struct{}
 // It is opt-in because the session takes git off the terminal. A Ctrl-C at the
 // terminal no longer reaches git directly, so a caller that marks ctx has to
 // cancel it on the signals it wants honoured (niwa dispatch, niwa workspace
-// make and niwa workspace retry cancel on SIGINT and SIGTERM). And git can't prompt there: with no controlling terminal, a
-// credential or ssh prompt fails at once rather than waiting on a keyboard. A
-// process group alone would leave git on the terminal's session but off its
-// foreground group, where reading /dev/tty stops the process instead.
+// make and niwa workspace retry cancel on SIGINT and SIGTERM). And git can't
+// prompt there: with no controlling terminal, a credential or ssh prompt fails
+// at once rather than waiting on a keyboard. A process group alone would leave
+// git on the terminal's session but off its foreground group, where reading
+// /dev/tty stops the process instead.
 // GIT_TERMINAL_PROMPT=0 makes git say why the prompt failed.
 //
 // The mark also reaches the host mirror's git processes, through
