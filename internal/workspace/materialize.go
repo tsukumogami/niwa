@@ -205,6 +205,9 @@ type MaterializeContext struct {
 	// after the applier's post-merge gate has already let the run through.
 	// The worktree path never sets it (see repoMaterializeInputs).
 	StrictSecrets bool
+
+	// writes logs what this writes when a retry is running; nil otherwise.
+	writes *retryWrites
 }
 
 // unresolvedEnvKey is one omitted env key: the record written into the
@@ -2302,6 +2305,7 @@ func (ctx *MaterializeContext) writeManagedFile(targetPath, sourceID string, dat
 		return fmt.Errorf("file destination %q: %w", targetPath, err)
 	}
 
+	defer ctx.writes.begin(targetPath)()
 	targetDir := filepath.Dir(targetPath)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return fmt.Errorf("creating directory %s: %w", targetDir, err)

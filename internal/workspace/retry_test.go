@@ -438,54 +438,10 @@ func TestRetryRepo_StopsBeforeCloning(t *testing.T) {
 	}
 }
 
-// retryFailingMaterializer stands in for a content step that fails after the
-// clone: for the repository named in repo it writes into the clone, changes,
-// removes and adds files at the instance root, swaps a link for a file and
-// changes a mode, and then fails.
-type retryFailingMaterializer struct {
-	repo string
-}
-
-func (m *retryFailingMaterializer) Name() string { return "retry-failing" }
-
-func (m *retryFailingMaterializer) Materialize(ctx *MaterializeContext) ([]string, error) {
-	if ctx.RepoName != m.repo {
-		return nil, nil
-	}
-	instanceRoot := filepath.Dir(filepath.Dir(ctx.RepoDir))
-	steps := []func() error{
-		func() error {
-			return os.WriteFile(filepath.Join(ctx.RepoDir, "content.md"), []byte("written by the run\n"), 0o644)
-		},
-		func() error {
-			return os.WriteFile(filepath.Join(instanceRoot, "notes.md"), []byte("changed by the run\n"), 0o644)
-		},
-		func() error { return os.Chmod(filepath.Join(instanceRoot, "run.sh"), 0o600) },
-		func() error { return os.Remove(filepath.Join(instanceRoot, "sub", "inner.txt")) },
-		func() error { return os.Remove(filepath.Join(instanceRoot, "outside-link")) },
-		func() error {
-			return os.WriteFile(filepath.Join(instanceRoot, "outside-link"), []byte("a file where the link was\n"), 0o644)
-		},
-		func() error {
-			return os.WriteFile(filepath.Join(instanceRoot, "created.txt"), []byte("created by the run\n"), 0o644)
-		},
-		func() error { return os.MkdirAll(filepath.Join(instanceRoot, "created-dir", "deep"), 0o755) },
-		func() error {
-			return os.WriteFile(filepath.Join(instanceRoot, "created-dir", "deep", "file"), []byte("created\n"), 0o644)
-		},
-	}
-	for _, step := range steps {
-		if err := step(); err != nil {
-			return nil, err
-		}
-	}
-	return nil, errors.New("the content step failed on purpose")
-}
-
 // A content step that fails after a successful clone leaves the instance as
-// the retry found it: every file outside the repository directories is back
-// byte for byte with its mode, what the run added there is gone, a link is a
-// link again and its target untouched, the retried directory is gone when
+// the retry found it: every file niwa's steps changed outside the repository
+// directories is back byte for byte with its mode, what they added there is
+// gone, a link and its target are untouched, the retried directory is gone when
 // the run made it and there and empty when it was there before, the other
 // repository is unchanged, and the state file is as it was, so the
 // repository is still recorded not cloned.
@@ -527,6 +483,7 @@ func TestRetryRepo_RestoresTheInstanceWhenAContentStepFails(t *testing.T) {
 				t.Fatal(err)
 			}
 			repoDirs := []string{filepath.Join("all", "alpha"), filepath.Join("all", "beta")}
+			growRetryConfig(t, h)
 			before := retryTreeOutside(t, instanceRoot, repoDirs...)
 			alphaBefore := retrySnapshotTree(t, filepath.Join(instanceRoot, "all", "alpha"))
 			outsideBefore := retrySnapshotTree(t, outside)
@@ -534,7 +491,14 @@ func TestRetryRepo_RestoresTheInstanceWhenAContentStepFails(t *testing.T) {
 
 			var cloned []string
 			cloneRetriedInto(h, &cloned)
-			h.applier.Materializers = append(h.applier.Materializers, &retryFailingMaterializer{repo: "beta"})
+			var during map[string]string
+			h.applier.Materializers = append(h.applier.Materializers, &retryStep{repo: "beta", do: func(string) error {
+				during = retryTreeOutside(t, instanceRoot, repoDirs...)
+				if err := os.WriteFile(filepath.Join(betaDir, "content.md"), []byte("written by the run\n"), 0o644); err != nil {
+					return err
+				}
+				return errRetryStep
+			}})
 			sink := &recordingSink{}
 
 			_, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{Progress: sink})
@@ -548,6 +512,9 @@ func TestRetryRepo_RestoresTheInstanceWhenAContentStepFails(t *testing.T) {
 				t.Errorf("the clone didn't finish before the failure:\n%s", strings.Join(sink.calls, "\n"))
 			}
 
+			if during["CLAUDE.md"] == before["CLAUDE.md"] || during[filepath.Join("made", "by-niwa", "shared.json")] == "" {
+				t.Error("niwa's steps changed nothing before the failure, so nothing here shows they are undone")
+			}
 			retryTreesDiffer(t, before, retryTreeOutside(t, instanceRoot, repoDirs...))
 			retryTreesDiffer(t, alphaBefore, retrySnapshotTree(t, filepath.Join(instanceRoot, "all", "alpha")))
 			retryTreesDiffer(t, outsideBefore, retrySnapshotTree(t, outside))

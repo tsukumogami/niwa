@@ -372,6 +372,9 @@ type PayloadRequest struct {
 	// context before the payload passes what that install measured and a caller
 	// with no context install behind it passes zero.
 	ContextChainBytes int
+
+	// writes logs what this writes when a retry is running; nil otherwise.
+	writes *retryWrites
 }
 
 // InstallPayloadConfig generates one tree's payload configuration for one agent.
@@ -409,7 +412,9 @@ func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*Pay
 		return nil, err
 	}
 
+	done := req.writes.beginPlan(plan)
 	written, excludes, err := applyPlan(plan)
+	done()
 	if err != nil {
 		return nil, err
 	}

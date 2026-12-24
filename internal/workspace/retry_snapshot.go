@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/config"
 )
@@ -24,7 +25,9 @@ var errRetrySnapshotTooLarge = errors.New("the instance's files outside its repo
 
 // retrySnapshot is what a retry records of an instance before its pipeline
 // runs: every directory, regular file and symlink under root outside the
-// repository directories, so a failed run can put the instance back.
+// repository directories. A failed run is compared with it to name what is
+// still different once niwa's own writes are taken back (retryWrites); it is
+// never written back.
 type retrySnapshot struct {
 	root string
 	// repoDirs are the repository directories the configuration or the state
@@ -140,65 +143,85 @@ func (s *retrySnapshot) holdsRepository(dir string) bool {
 	return false
 }
 
-// restore puts root back as the snapshot recorded it, outside the repository
-// directories. It first removes every path the snapshot doesn't have, and
-// every path whose kind changed, without following a symlink: what the run
-// created goes, a directory along with what is in it unless a repository
-// directory is below it. It then puts back every recorded directory, file
-// and link: a missing directory is made, a file whose content or mode
-// differs is written afresh byte for byte with its mode, and a link whose
-// target differs is made again. A path that already matches is left alone.
-// It returns every error it met and goes on past each one.
-func (s *retrySnapshot) restore() error {
-	var errs []error
-	walkErr := filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
+// changed names every path outside the repository directories that isn't what
+// the snapshot recorded, relative to root, quoted, with what happened to it.
+// A directory that was added or removed is named once, without what is in it.
+func (s *retrySnapshot) changed() []string {
+	var named []string
+	name := func(path, what string) {
+		rel, err := filepath.Rel(s.root, path)
 		if err != nil {
-			errs = append(errs, err)
-			if d != nil && d.IsDir() && path != s.root {
+			rel = path
+		}
+		named = append(named, fmt.Sprintf("%q (%s)", rel, what))
+	}
+	// gone holds each recorded path that isn't there any more, or is of
+	// another kind, so what was below it isn't named too.
+	gone := map[string]bool{}
+	_ = filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
+		if path == s.root && err == nil {
+			return nil
+		}
+		if s.repoDirs[path] {
+			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if path == s.root {
+		if err != nil {
+			// Without a listing, nothing below path can be called removed.
+			gone[path] = true
+			name(path, "can't be read")
 			return nil
 		}
-		if s.repoDirs[path] {
+		was, recorded := s.entries[path]
+		if !recorded {
+			if d.IsDir() && s.holdsRepository(path) {
+				return nil
+			}
+			name(path, "added")
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if was, ok := s.entries[path]; ok && was.mode.Type() == d.Type() {
-			return nil
-		}
-		if d.IsDir() && s.holdsRepository(path) {
-			return nil
-		}
-		if err := os.RemoveAll(path); err != nil {
-			errs = append(errs, err)
-		}
-		if d.IsDir() {
-			return filepath.SkipDir
+		now, err := readRetryEntry(path)
+		switch {
+		case err != nil:
+			name(path, "can't be read")
+		case now == nil:
+			// Deleted since the listing; the loop below names it.
+		case !now.same(&was):
+			name(path, "changed")
+			if now.mode.Type() != was.mode.Type() {
+				gone[path] = true
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+			}
 		}
 		return nil
 	})
-	if walkErr != nil {
-		errs = append(errs, walkErr)
-	}
 
 	paths := make([]string, 0, len(s.entries))
 	for p := range s.entries {
 		paths = append(paths, p)
 	}
-	// A directory sorts before every path below it, so it is back before
-	// anything is put in it.
 	sort.Strings(paths)
 	for _, p := range paths {
-		if err := s.entries[p].put(p); err != nil {
-			errs = append(errs, err)
+		if gone[p] {
+			continue
+		}
+		if gone[filepath.Dir(p)] {
+			gone[p] = true
+			continue
+		}
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			gone[p] = true
+			name(p, "removed")
 		}
 	}
-	return errors.Join(errs...)
+	return named
 }
 
 // snapshotMode is the part of a recorded mode os.Chmod sets.
@@ -206,8 +229,8 @@ func snapshotMode(m fs.FileMode) fs.FileMode {
 	return m & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 }
 
-// put makes path what e records, when it isn't already. restore's first
-// pass has removed anything at path of another kind.
+// put makes path what e records, when it isn't already. The caller has
+// removed anything at path of another kind.
 func (e retrySnapshotEntry) put(path string) error {
 	fi, err := os.Lstat(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -261,24 +284,36 @@ func (e retrySnapshotEntry) put(path string) error {
 		}
 		return os.Chmod(path, snapshotMode(e.mode))
 	}
-	// A socket, pipe or device is recorded only so the first pass leaves it.
+	// A socket, pipe or device is recorded only so its removal can be named.
 	return nil
 }
 
-// restoreFailedRetry puts the instance back after a retry's pipeline failed.
+// keptPathsNamed is how many paths a failed retry's error names before it
+// gives a count: a setup script can leave hundreds.
+const keptPathsNamed = 20
+
+// listKeptPaths is the text naming kept, the first keptPathsNamed of them and
+// how many more there are.
+func listKeptPaths(kept []string) string {
+	if len(kept) <= keptPathsNamed {
+		return strings.Join(kept, ", ")
+	}
+	return fmt.Sprintf("%s, and %d more", strings.Join(kept[:keptPathsNamed], ", "), len(kept)-keptPathsNamed)
+}
+
+// restoreFailedRetry takes back what a retry whose pipeline failed did, and
+// returns the paths outside the repository directories that are still not
+// what they were before the run, each named with what happened to it.
+//
 // cloneTargets maps each repository directory the run cloned into to what was
 // there before the run: one that was there, empty, is emptied, one the run made
 // goes, each with any file somebody added meanwhile, and any other is left alone. A target whose
 // group directory isn't a real directory any more, a symlink included, is left
-// alone, so nothing is removed through a link. Then the snapshot puts back the
-// files outside the repository directories.
-//
-// restore never removes a group directory itself, since holdsRepository
-// matches every one. So last, each group directory the snapshot didn't
-// record, which the run made (the pipeline makes every group it classifies,
-// not only the retried repository's), goes when it is empty. A group that
-// was there before the run is in the snapshot and stays.
-func restoreFailedRetry(snap *retrySnapshot, cloneTargets map[string]cloneTarget) error {
+// alone, so nothing is removed through a link. Then writes takes back what
+// niwa's own steps wrote outside the repository directories, the group
+// directories they made included, and what differs from snap after that is
+// something else's, or something niwa can't account for, and stays.
+func restoreFailedRetry(snap *retrySnapshot, writes *retryWrites, cloneTargets map[string]cloneTarget) (kept []string, err error) {
 	for dir, target := range cloneTargets {
 		fi, err := os.Lstat(filepath.Dir(dir))
 		if err != nil || !fi.IsDir() {
@@ -286,25 +321,8 @@ func restoreFailedRetry(snap *retrySnapshot, cloneTargets map[string]cloneTarget
 		}
 		target.clear(dir)
 	}
-	var restoreErr error
-	if err := snap.restore(); err != nil {
-		restoreErr = fmt.Errorf("restoring the instance's files: %w", err)
+	if uerr := writes.undo(); uerr != nil {
+		err = fmt.Errorf("restoring the instance's files: %w", uerr)
 	}
-	groups := map[string]bool{}
-	for dir := range snap.repoDirs {
-		groups[filepath.Dir(dir)] = true
-	}
-	for group := range groups {
-		if _, recorded := snap.entries[group]; recorded {
-			continue
-		}
-		fi, err := os.Lstat(group)
-		if err != nil || !fi.IsDir() {
-			continue
-		}
-		// os.Remove takes only an empty directory, so one still holding
-		// anything stays, and that error is expected.
-		_ = os.Remove(group)
-	}
-	return restoreErr
+	return snap.changed(), err
 }

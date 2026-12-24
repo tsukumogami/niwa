@@ -128,6 +128,9 @@ type PluginSkillsInputs struct {
 	// used and a marketplace is fetched into the instance instead, naming the
 	// store, its condition and the marketplace. Nil records nothing.
 	Notices *fallbacknotice.Collector
+
+	// writes logs what this writes when a retry is running; nil otherwise.
+	writes *retryWrites
 }
 
 // ResolvePluginTrees resolves every configured plugin to the tree its skills are
@@ -263,6 +266,11 @@ func ensureMarketplaceContent(ctx context.Context, in PluginSkillsInputs, name s
 	if name == "." || name == ".." || filepath.Dir(dest) != filepath.Clean(contentRoot) {
 		return "", fmt.Errorf("marketplace %q: name escapes the instance content directory", name)
 	}
+
+	// A fetch puts a download between the two looks, so a change something
+	// else makes to this marketplace's own directory meanwhile counts as
+	// niwa's.
+	defer in.writes.begin(dest, dest+".staging")()
 
 	info, lerr := os.Lstat(dest)
 	switch {
@@ -628,7 +636,7 @@ func InstallRepoSkills(repoDir string, trees []agentplan.PluginTree, producer ag
 
 	result := &RepoSkillsResult{}
 
-	warnings, err := reconcileSkillsDir(producer.SkillsReconcileSpec(in))
+	warnings, err := reconcileSkillsDir(producer.SkillsReconcileSpec(in), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -663,7 +671,7 @@ func InstallRepoSkills(repoDir string, trees []agentplan.PluginTree, producer ag
 // left exactly as it is and reported -- the directory is niwa's, so an entry it
 // did not write means something unexpected happened, and deleting it to make
 // room is not a call this reconciliation should make on its own.
-func reconcileSkillsDir(spec agentplan.SkillsReconcileSpec) ([]string, error) {
+func reconcileSkillsDir(spec agentplan.SkillsReconcileSpec, writes *retryWrites) ([]string, error) {
 	if spec.Dir == "" {
 		return nil, nil
 	}
@@ -698,7 +706,10 @@ func reconcileSkillsDir(spec agentplan.SkillsReconcileSpec) ([]string, error) {
 			warnings = append(warnings, fmt.Sprintf("%s is not something niwa delivered; leaving it as it is", path))
 			continue
 		}
-		if rmErr := os.RemoveAll(path); rmErr != nil {
+		done := writes.begin(path)
+		rmErr := os.RemoveAll(path)
+		done()
+		if rmErr != nil {
 			return nil, fmt.Errorf("removing de-configured delivery %s: %w", path, rmErr)
 		}
 	}

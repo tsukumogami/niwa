@@ -102,6 +102,9 @@ type procedureInput struct {
 	// would otherwise repeat itself forever; this is what it checks before
 	// speaking, and Disclosed in the result is how it records that it did.
 	Disclosed []string
+
+	// writes logs what this writes when a retry is running; nil otherwise.
+	writes *retryWrites
 }
 
 // procedureResult is what one returns: the record to persist and what the user

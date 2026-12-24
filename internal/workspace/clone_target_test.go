@@ -469,7 +469,7 @@ func TestRestoreFailedRetry_LeavesAnOccupiedFolderAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := restoreFailedRetry(snap, map[string]cloneTarget{dir: target}); err != nil {
+	if _, err := restoreFailedRetry(snap, &retryWrites{root: root, repoDirs: map[string]bool{dir: true}}, map[string]cloneTarget{dir: target}); err != nil {
 		t.Fatal(err)
 	}
 	requireFile(t, work)

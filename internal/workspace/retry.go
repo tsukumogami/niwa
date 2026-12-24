@@ -36,13 +36,19 @@ import (
 // file and symlink under the instance root outside the repository
 // directories the configuration or the state lists, links kept as links,
 // and stops with an error, having changed nothing, when that would hold more
-// than retrySnapshotLimit. When the pipeline fails, after the clone (a
-// content, materializer or setup step) or before it, the snapshot is put
-// back: each recorded file and link byte for byte with its mode, and each
-// path the run made outside the repository directories removed. The retried
-// repository's directory goes only when the run made it, a group directory
-// the run made goes once it is empty, and the state file
-// is left as it was, so it still records the repository not cloned.
+// than retrySnapshotLimit. It also logs what niwa's own steps write or remove
+// outside the repository directories as they do it (retryWrites). When the
+// pipeline fails, after the clone (a content, materializer or setup step) or
+// before it, that log is undone and the snapshot is only compared with: a
+// path niwa wrote goes back to what it was just before the write, but only
+// while it is still what niwa left. A path something else added, changed or
+// deleted during the run stays as it is, one niwa wrote first included, and
+// so does a file a setup script wrote there, which niwa can't tell from
+// anyone else's. The returned error is the pipeline's own followed by the
+// name of each path kept that way. The retried repository's directory goes
+// only when the run made it, a group directory the run made goes once it is
+// empty, and the state file is left as it was, so it still records the
+// repository not cloned.
 //
 // opts.Progress hears the clone step's start, the repository list (repo
 // alone), repo's start and finish, the clone step's finish, the content
@@ -66,14 +72,15 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		wsDisclosedNotices = wsRootState.DisclosedNotices
 	}
 
-	// The snapshot is taken before anything changes, so a run that fails
-	// after its clone can put the instance back; one too large to take stops
-	// the retry here.
-	snap, err := takeRetrySnapshot(instanceRoot, retryRepoDirs(cfg, existing, instanceRoot))
+	// The snapshot is taken before anything changes, so a run that fails can
+	// name what is different; one too large to take stops the retry here.
+	repoDirs := retryRepoDirs(cfg, existing, instanceRoot)
+	snap, err := takeRetrySnapshot(instanceRoot, repoDirs)
 	if err != nil {
 		return CreateOutcome{}, fmt.Errorf("snapshotting the instance before the retry: %w", err)
 	}
 	cloneTargets := map[string]cloneTarget{}
+	writes := &retryWrites{root: snap.root, repoDirs: repoDirs}
 
 	result, err := a.runPipeline(ctx, cfg, configDir, instanceRoot, now, &pipelineOpts{
 		command:              "retry",
@@ -89,15 +96,21 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		keepGoing:            true,
 		onlyRepos:            map[string]bool{repo: true},
 		cloneTargets:         cloneTargets,
+		writes:               writes,
 		reviewEnv:            existing.isReviewInstance(),
 	})
 	if err != nil {
-		// A step after the clone failed, or the run stopped before it: the
-		// instance goes back to what the snapshot recorded, the retried
-		// directory goes when the run made it, and the state file, which the
-		// run hadn't saved, still records the repository not cloned.
-		if rerr := restoreFailedRetry(snap, cloneTargets); rerr != nil {
-			return CreateOutcome{}, fmt.Errorf("%w; %v", err, rerr)
+		// A step after the clone failed, or the run stopped before it: what
+		// niwa wrote is taken back, the retried directory goes when the run
+		// made it, and the state file, which the run hadn't saved, still
+		// records the repository not cloned. The failure itself comes first
+		// in the error, unchanged.
+		kept, rerr := restoreFailedRetry(snap, writes, cloneTargets)
+		if rerr != nil {
+			err = fmt.Errorf("%w; %v", err, rerr)
+		}
+		if len(kept) > 0 {
+			err = fmt.Errorf("%w; left as they are, because something other than niwa may have changed them during the retry: %s", err, listKeptPaths(kept))
 		}
 		return CreateOutcome{}, err
 	}
