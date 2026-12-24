@@ -21,9 +21,8 @@ const (
 	maxLineDirs = 64
 	// maxLineJudged bounds how often a write is judged from a directory.
 	maxLineJudged = 2048
-	// maxLineCost bounds the work of every expansion those judgments make
-	// (globReader.cost). They share one reader, so MaxGlobEntries bounds the
-	// entries read for all of them.
+	// maxLineCost bounds the work of all their expansions (globReader.cost).
+	// They share one reader, so MaxGlobEntries bounds the entries read for all.
 	maxLineCost = 500000
 )
 
@@ -79,6 +78,7 @@ func LineDirWrites(text string, opts shellops.Options, res shellops.Result, ws [
 var (
 	oneFunc  = regexp.MustCompile(`(?s)^\s*(?:function\s+)?([A-Za-z_]\w*)\s*(?:\(\s*\)\s*)?\{\s(.*?)[;\n]\s*\}\s*[;\n]\s*(.*?)[;\s]*$`)
 	joined   = regexp.MustCompile(`(&&|\|\|?)\s*\n`)
+	ownArg   = regexp.MustCompile(`\$\{?([\d@*]|(argv|ARGC)\b)`)
 	callEnd  = regexp.MustCompile(`^\s*(;|\n|&&|\|\||$)`)
 	callHead = regexp.MustCompile(`(^|;|\n|&&|\|\|)\s*$`)
 	anyCd    = regexp.MustCompile(`\b(cd|chdir|pushd|popd)\b`)
@@ -87,11 +87,11 @@ var (
 
 // plainAllows reports whether text is one function of plain commands and one
 // bare call to it, before or after other plain commands, and is let through
-// with the body written in place of the call. Each cd has to be sure to run,
-// and to lead to a directory that is there or known only at run time.
+// with the body in place of the call. No $1, which is the function's own, and
+// each cd sure to run, to a directory there or known only at run time.
 func plainAllows(text string, opts shellops.Options, env PathEnv, stop *atomic.Bool) bool {
 	m := oneFunc.FindStringSubmatch(joined.ReplaceAllString(text, "$1 "))
-	if m == nil || strings.ContainsAny(text, "#\\") {
+	if m == nil || strings.ContainsAny(text, "#\\\r") || ownArg.MatchString(text) {
 		return false
 	}
 	before, last := strings.CutSuffix(m[3], m[1])
