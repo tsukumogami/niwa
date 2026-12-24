@@ -2232,12 +2232,12 @@ func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.Claude
 // ids pass niwa's validators; a fresh listing taken just before the removal
 // still lists it; its working directory is inside the instance; it isn't the
 // worker's own session; and it wasn't rooted at the instance before the wake.
-// A copy that is running is stopped first, and its process, or the one an
-// earlier listing showed for a copy that has stopped since, left to exit. Its
-// job directory, which the removal deletes, is then judged as the other
-// removals judge one, and a copy whose directory holds unsaved work or can't
-// be checked, or whose process no listing showed, is kept. It reports whether
-// the copy is gone, why it was left, or the kept copy.
+// A copy that is running is stopped first, and each process it was listed
+// with before the stop left to exit. Its job directory, which the removal
+// deletes, is then judged as the other removals judge one, and a copy whose
+// directory holds unsaved work or can't be checked, or whose process no
+// listing showed, is kept. It reports whether the copy is gone, why it was
+// left, or the kept copy.
 func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[string]bool) (bool, string, *keptSession) {
 	v := r.v
 	// unjudged leaves the copy before anything looked at its job directory.
@@ -2253,7 +2253,10 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	}
 	// Read from the first sight of the copy: one that stops by itself before
 	// the listing below shows no pid there, and can still be writing.
-	proc := observeExtraProcess(cp.PID)
+	var procs []workerProcess
+	if p := observeExtraProcess(cp.PID); p.pid > 0 {
+		procs = append(procs, p)
+	}
 	rows, err := removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
 		return unjudged("Claude Code's sessions could not be listed again")
@@ -2279,9 +2282,11 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 		return false, "", k
 	}
 	if fresh.Running() {
-		// Read before the stop: the stopped row no longer shows the pid.
+		// Read before the stop: the stopped row no longer shows the pid. It
+		// can be another process than the first sight's, which may not have
+		// exited yet, so both are waited on.
 		if p := observeExtraProcess(fresh.PID); p.pid > 0 {
-			proc = p
+			procs = append(procs, p)
 		}
 		if err := stopSessionFunc(r.ctx, cp.ID); err != nil {
 			return unjudged("Claude Code's stop failed on it")
@@ -2298,7 +2303,7 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 		if unseen && fresh.PID == 0 {
 			return keep(unseenSession(r.ctx, fresh))
 		}
-		if kept := waitExtraExited(r.ctx, fresh, proc); kept != nil {
+		if kept := waitExtraExited(r.ctx, fresh, procs...); kept != nil {
 			return keep(kept)
 		}
 		kept, err := judgeExtraSession(r.ctx, v.Root, v.InstancePath, fresh)

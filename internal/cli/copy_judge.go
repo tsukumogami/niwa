@@ -120,14 +120,16 @@ func namedJobFiles(instanceDir string, j removalpass.DoomedJobDir) []removal.Che
 	return keepRecordJobFiles(keep, []removalpass.DoomedJobDir{j})
 }
 
-// waitExtraExited waits, for at most retaskSettleBound, until the process
-// behind s has exited, and returns the kept session when it hasn't. Claude
-// Code stops listing a process that is still writing (waitWorkerExited), so a
-// check before the exit could miss what it writes. p is the process as it was
-// before the stop. A session no listing showed a pid for has nothing to wait
-// on, and is kept instead (unseenSession).
-func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p workerProcess) *keptSession {
-	if waitExtraGone(ctx, p) {
+// waitExtraExited waits, for at most retaskSettleBound in all, until every
+// process seen behind s has exited, and returns the kept session when one
+// hasn't. Claude Code stops listing a process that is still writing
+// (waitWorkerExited), so a check before the exit could miss what it writes.
+// procs are the processes as they were before the stop. A session no listing
+// showed a pid for has nothing to wait on, and is kept instead
+// (unseenSession).
+func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, procs ...workerProcess) *keptSession {
+	p, gone := waitExtraGone(ctx, procs)
+	if gone {
 		return nil
 	}
 	why := fmt.Sprintf("its process (pid %d) was still running %s after it stopped", p.pid, retaskSettleBound)
@@ -176,16 +178,20 @@ func observeExtraProcess(pid int) workerProcess {
 	return p
 }
 
-// waitExtraGone polls until p is gone, or retaskSettleBound passes or ctx
-// ends, and reports whether it is gone.
-func waitExtraGone(ctx context.Context, p workerProcess) bool {
+// waitExtraGone polls until all of procs are gone, or retaskSettleBound passes
+// or ctx ends. It reports whether they are gone, and one that isn't. The bound
+// covers them together, so a second process adds nothing to the longest wait.
+func waitExtraGone(ctx context.Context, procs []workerProcess) (workerProcess, bool) {
 	deadline := time.Now().Add(retaskSettleBound)
-	for extraProcessThere(p) {
+	for {
+		i := slices.IndexFunc(procs, extraProcessThere)
+		if i < 0 {
+			return workerProcess{}, true
+		}
 		if !time.Now().Before(deadline) || retaskSleep(ctx, retaskSettlePoll) != nil {
-			return false
+			return procs[i], false
 		}
 	}
-	return true
 }
 
 // sightExtraProcess lists until s shows a pid, for at most retaskSettleBound,

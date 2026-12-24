@@ -733,6 +733,70 @@ func TestACopyRunningInAProcessNotSeenIsKept(t *testing.T) {
 	}
 }
 
+// A copy listed under one process and then under another may have two that can
+// still write, so its directory is judged only once both have exited.
+func TestACopySeenInTwoProcessesIsJudgedOnceBothHaveExited(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		settle  time.Duration
+		exits   bool // whether the first process ends during the wait
+		removed int
+	}{
+		{"kept while the first still runs", 50 * time.Millisecond, false, 0},
+		{"removed once the first has exited", 5 * time.Second, true, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			shortenRetaskBounds(t, c.settle, time.Second)
+			row := removalpass.ClaudeSessionRow{ID: stubCopyShort, SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: rf.instancePath(), PID: 4343, Status: "busy"}
+			first := row
+			first.PID = 4242
+			polls, removed, stopped := 0, 0, false
+			// The machine's own process under either pid must not be read.
+			noProcessBehindPIDs(t)
+			extraProcessesAre(t, 5, func(pid int) bool {
+				// Both run until the stop, which ends the second at once.
+				if pid != first.PID || !stopped {
+					return !stopped
+				}
+				polls++
+				return !c.exits || polls < 4
+			})
+			prevList, prevStop, prevRemove := removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc
+			t.Cleanup(func() {
+				removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevStop, prevRemove
+			})
+			removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+				if removed > 0 {
+					return nil, nil
+				}
+				now := row
+				if stopped {
+					now.PID, now.Status = 0, ""
+				}
+				return []removalpass.ClaudeSessionRow{now}, nil
+			}
+			stopSessionFunc = func(context.Context, string) error { stopped = true; return nil }
+			removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
+				if c.exits && polls < 4 {
+					t.Errorf("claude rm ran after %d looks at the first process, before it had exited", polls)
+				}
+				removed++
+				return "", nil
+			}
+
+			r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath(), Root: rf.root}, target: resumeTestInstance}
+			gone, why, kept := r.removeCopy(first, map[string]bool{resumeTestSessionID: true})
+			if removed != c.removed || gone != (c.removed == 1) || (kept == nil) != (c.removed == 1) {
+				t.Fatalf("%d claude rm calls, gone %v, left because %q, kept %+v; want %d calls", removed, gone, why, kept, c.removed)
+			}
+			if kept != nil && !strings.Contains(kept.why(), "pid 4242") {
+				t.Errorf("the reason doesn't name the process still running: %s", kept.why())
+			}
+		})
+	}
+}
+
 // A job whose directory failed niwa's vet was stopped by then, and the refusal
 // says so and where to look.
 func TestResumeSaysAJobItCouldNotRemoveWasStopped(t *testing.T) {
