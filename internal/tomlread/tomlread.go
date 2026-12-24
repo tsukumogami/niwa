@@ -31,8 +31,10 @@ const (
 
 	// maxNameBytes bounds what the parser spends on names. For each part of a
 	// name and each array or inline table, it builds the full name from the
-	// top of the document, and keeps it. A long table name above many short
-	// keys therefore costs far more than the file's size.
+	// top of the document, and it keeps each different one. A long table name
+	// above many short keys therefore costs far more than the file's size:
+	// without this limit, a file of 0.8 MiB took more than 4 GiB. Within all
+	// three limits, the costliest content measured took about 2 GiB.
 	maxNameBytes = 64 << 20
 )
 

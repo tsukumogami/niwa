@@ -28,7 +28,8 @@ type scan struct {
 }
 
 // name is the size of a full name: its parts, and their bytes with one more
-// for each part.
+// for each part. The bytes are those in the content. The parser escapes some
+// of them, which can double the figure at most.
 type name struct{ parts, bytes int }
 
 // frame is an open array or inline table, and the name it is the value of.
