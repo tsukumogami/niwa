@@ -220,7 +220,7 @@ reads the file (see [Published formats](library.md#published-formats)).
 | `ephemeral` | Always `true` for a provisioned instance. The load-bearing marker that gates teardown and reaping. |
 | `label` | Optional human-friendly alias derived later from the session topic. Metadata only — never used to rename the on-disk instance. |
 | `dispatch_id` | Set by `niwa dispatch`: the dispatch's own id. It is also the session's reap key (see [The reap key and the on-reap command](#the-reap-key-and-the-on-reap-command)). |
-| `on_reap_failures` | How many on-reap runs that started and failed this file records for the session. A run that never started (skipped for lack of time, say) doesn't count. The true number can be higher, and an absent field doesn't mean none failed. |
+| `on_reap_failures` | The number of failed on-reap runs recorded in this file. A run that never started (skipped for lack of time, say) doesn't count. The true number can be higher. |
 
 `session_id` flows from untrusted hook stdin straight into a path component and
 command arguments, so it is validated against the UUID format before any path is

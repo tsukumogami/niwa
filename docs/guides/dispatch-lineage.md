@@ -455,10 +455,10 @@ outside a workspace; 2 usage.
 Each readable level is the entry exactly as stored, members this niwa doesn't
 know included. A level of a later version is `{"dispatch_id", "schema",
 "known": false}`; one that can't be read, or isn't on record, is
-`{"dispatch_id", "error"}`. `session_id` is there once niwa has
-recorded the worker's session, which it may never do, and a `parent_session`
-link that is `unverified` also carries `mapped_session_id`. `purpose` is absent
-when none was recorded, which doesn't say why.
+`{"dispatch_id", "error"}`. `session_id` is the worker's session id as niwa
+first recorded it, so it can be missing or out of date. A `parent_session` link
+that is `unverified` also carries `mapped_session_id`. `purpose` is absent when
+none was recorded.
 
 ### `niwa lineage list`
 
