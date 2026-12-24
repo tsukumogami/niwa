@@ -30,8 +30,10 @@ Four things wait for a decision by niwa's maintainer: what authority a registere
 be given, which session a call acts for, the permission mode of a session a person starts in a
 program, and whether force may delete a registered folder when nothing runs. The steps build
 what the design does until each is decided. No step waits for an answer to be built, and the
-steps' text says which criteria an answer would change. The release does wait: none carries
-this before the authority is decided, so no session keeps the interim record.
+steps' text says which criteria an answer would change. The merge does wait. The build is one pull
+request, and whatever is on main goes into the next release. So it doesn't merge before the
+authority is decided and someone has checked on a real Claude Code that niwa's gate hook runs
+in a session a program starts.
 
 ## Decomposition Strategy
 
@@ -67,7 +69,7 @@ Tests and guide text go in the step whose behavior they cover.
 
 - [ ] `niwa sessions register` on an instance niwa has no session for succeeds, and its `--json` document gives the session, the dispatch id, the program, the copy, the time, and `running` as `no`. An instance that already has a session, a hold, or an authority record, lineage entry, launch record or session mapping is refused with `instance-in-use`; step 3 gives another program's hold its own word. A session id that is held in or mapped to another instance, or is on Claude Code's background list, is refused with `session-id-in-use`. Any id is refused with `state-unknown` when niwa can't read what would tell. A background list that isn't there is an empty one: a first registration succeeds without it, and without the process records too, where `running` is `unknown`. A name with a space is refused with `holder-name-invalid`. Nothing on disk changes. Step 3 handles repeats and the other refusals.
 - [ ] The first line of `.niwa/dispatch-retain` reads as the design's sentence with the program and copy in it, and the file is mode 0600 and under 1,024 bytes with both names at 64 characters.
-- [ ] A session registered in a `niwa create` instance and then cleared, resumed and finished keeps its folder through a reap, with its work pushed and past the age a reap removes at. The session has left Claude Code's list by then. The clear doesn't say that a pass may remove the folder, and the same reap removes a twin put through the same steps whose instance had the prepare call's marker (AC29). For this, `niwa resume` keeps the mapping's `Ephemeral` value, and it and `niwa retask` accept an instance name that isn't a dispatch's while the instance is there.
+- [ ] A session registered in a `niwa create` instance and then cleared, resumed and finished keeps its folder through a reap, with its work pushed and past the age a reap removes at. The session has left Claude Code's list by then. The clear doesn't say that a pass may remove the folder, and the same reap removes a twin put through the same steps whose instance had the prepare call's marker (AC29). For this, `niwa resume` keeps the mapping's `Ephemeral` value, and it and `niwa retask` accept an instance name that isn't a dispatch's while the instance is there. When a person has deleted that folder instead, resume refuses under the lock before it restores anything, and retask's refusal doesn't say that resume restores it.
 - [ ] With nothing running, `niwa sessions` prints the program, the copy, the start of the hold and the command that clears it. `--json` has state `yes`, reason `open-elsewhere`, source `registered` and the `registration` object, and the instance's `niwa list --json` record has the same `open_elsewhere` object. The same is true with the clock a year on, and the process id and its start are there too while a stand-in runs. Two copies of one program, each with a session in the workspace, are listed side by side with their own copy (AC8).
 - [ ] With the clock a year on, `niwa reap`, `--verdict-only` and the pass before a dispatch keep the registered folder, giving `open-elsewhere` and the program as the reason, and remove its unregistered twin, or judge it removable (AC9, for the passes).
 - [ ] When a registration finishes between the first check of a reap, or of the pass before a dispatch, and its delete, the folder stays (AC26, for the passes).
@@ -111,7 +113,7 @@ Tests and guide text go in the step whose behavior they cover.
 
 ### Step 3: a registration that was cut short, repeated or mistaken never loses a folder or a grant
 
-Repeating a call finishes one that stopped after any write and keeps the dispatch id and any changed grant. Each case in the design's word table is refused without changing a record. Of two calls that register one session in two instances at once, one is refused and writes nothing. A session that Claude Code's background worker runs answers yes. A session dispatched with `--no-dispatch` that lost its workspace record still can't dispatch, and one dispatched with `--no-mcp-server` that lost its launch record still resumes with its servers disabled. A registration that can't read the instance's approved servers is an error that writes no hold. A session that registers itself from its shell or a hook gains nothing, and a dispatch id in the instance's own files is never used. The file the prepare call leaves becomes the launch record when the pending marker is beside it (AC1's file, AC2, AC3, AC4, AC5, AC7, AC16, AC19, AC20, AC22, AC23, AC25, AC26). The tests write that file and marker themselves, in the design's format, so this step doesn't wait for tsukumogami/niwa#1711, whose prepare call will write them.
+Repeating a call finishes one that stopped after any write and keeps the dispatch id and any changed grant. Each case in the design's word table is refused without changing a record. Of two calls that register one session in two instances at once, one is refused and writes nothing. A session that Claude Code's background worker runs answers yes. A session dispatched with `--no-dispatch` that lost its workspace record still can't dispatch, and one dispatched with `--no-mcp-server` that lost its launch record still resumes with its servers disabled. A registration that can't read the instance's approved servers is an error that writes no hold. A session that registers itself from its shell or a hook gains nothing, and a dispatch id in the instance's own files, or in the records of an earlier session whose instance had the same name, is never used. Records of the session that disagree on the id, another session's mapping that has it, and a record with it that can't be read or is from a later version are each an error that writes no hold. The file the prepare call leaves becomes the launch record when the pending marker is beside it, and one that can't be read or has the wrong mode or owner is an error that writes no hold (AC1's file, AC2, AC3, AC4, AC5, AC7, AC16, AC19, AC20, AC22, AC23, AC25, AC26). The tests write that file and marker themselves, in the design's format, so this step doesn't wait for tsukumogami/niwa#1711, whose prepare call will write them.
 
 ### Step 4: a hold is cleared by its own program or a person, never by an unrelated session or under a running one
 
@@ -123,7 +125,7 @@ Repeating a call finishes one that stopped after any write and keeps the dispatc
 
 ### Step 6: a niwa from v0.67.15 on keeps a registered folder and tells a person what to do about it
 
-A test runs the released binaries of v0.67.15 and of the last release before this one, their checksums checked, over a registered folder and its twin for reap, the pass before a dispatch and the unforced removals. The guide says what a program does on yes, no and can't tell, that no means only that no live record on this machine names the session now, that a program saves a note before each start, looks for its leftover process before every later one, has only one running program for each copy id and ends its own process before it clears a hold, when a first start needs no answer, what fixes each cause, which facts about Claude Code nobody has checked, what to do about `/clear`, which variables a program drops, what v0.67.15 can still remove and what earlier releases do (AC21, AC28).
+A test runs the released binaries of v0.67.15 and of the last release before this one, their checksums checked, over a registered folder and its twin for reap, the pass before a dispatch and the unforced removals. The guide says what a program does on yes, no and can't tell, that no means only that no live record on this machine names the session now, that a program saves a note before each start, looks for its leftover process before every later one, has only one running program for each copy id and ends its own process before it clears a hold, when a first start needs no answer and until when, what fixes each cause, which facts about Claude Code nobody has checked, what to do about `/clear`, which variables a program drops, what v0.67.15 can still remove and what earlier releases do (AC21, AC28).
 
 ## Implementation Sequence
 
@@ -136,9 +138,9 @@ it together. The names of the Go calls, the flags and the reason words can still
 that release, if the programs that build on them object.
 
 The design lists eight facts about Claude Code that nobody has checked. No step waits for
-them, and no test here can show them. One has to be checked before the release: that niwa's
-gate hook runs in a session a program starts. The others have to be checked before a program
-relies on them. The release also waits for the decision on authority.
+them, and no test here can show them. One has to be checked before the pull request
+merges: that niwa's gate hook runs in a session a program starts. The others have to be checked
+before a program relies on them. The merge also waits for the decision on authority.
 
 The prepare call in tsukumogami/niwa#1711 is the only thing that will write the file step 3
 reads. Until it's there, every real registration is of an instance it didn't make, with the

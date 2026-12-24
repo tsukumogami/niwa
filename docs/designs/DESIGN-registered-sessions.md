@@ -500,8 +500,9 @@ does four things itself:
 
 A first start doesn't need `no`. When this very call created the registration, so `Existing`
 and `HoldRestored` are both false, and the program has just made the session id itself, nothing
-can have the conversation open. `Running` still says only what niwa can tell. Every later start
-needs `no`.
+can have the conversation open. That holds until the program has saved its note that it's about
+to start, so one that was stopped before the note may still make its first start after a
+repeated call. `Running` still says only what niwa can tell. Every later start needs `no`.
 
 `RunningCause` is one of held sessions' fixed words, and the guide says what fixes each. On a
 machine where Claude Code has never run, it's `records-missing`. niwa can't tell that from a
@@ -530,8 +531,10 @@ there.
    lineage entry that names this session and this instance, else in the launch record that
    does. If none has one, make a new id. It's never taken from a file inside the instance,
    which the session can write. It's an error if these records disagree, if another session's
-   mapping has the id, or if a record with the id can't be read or is of a later version.
-   Then write the hold, if it isn't there, and let go of the session id's lock.
+   mapping has the id, or if a record with the id can't be read or is of a later version. An
+   error here writes no hold. A record that names another session doesn't count, even when its
+   instance had the same name. Then write the hold, if it isn't there, and let go of the
+   session id's lock.
 5. Write each record that's missing, in the order of the picture above, and leave the others as
    they are. The lineage entry comes first and has the session id in it, so a call that was cut
    short after it is finished under the same dispatch id. A mapping for this session and
@@ -585,10 +588,14 @@ such as one a person made with `niwa create`. A mapping that's already there kee
 So registering a session in a person's own folder never lets a pass remove that folder later.
 
 `niwa resume` needs two changes for that. It writes true today. It has to keep the value it
-finds, and without a mapping write true only for an instance name of the form `niwa dispatch`
-gives. It also refuses a launch record whose instance name isn't of that form, and has to
-accept any valid name as long as the instance is there. `niwa retask` has the same check and
-gets the same change. Resume still never makes such an instance again.
+finds, write false when it finds a mapping it can't read, and without a mapping write true only
+for an instance name of the form `niwa dispatch` gives. It also refuses a launch record whose
+instance name isn't of that form, and has to accept any valid name as long as the instance is
+there. `niwa retask` has the same check and gets the same change. The name check runs before
+the lock today, so resume asks again under the lock, before it restores anything, and refuses
+an absent instance whose name isn't of that form. Otherwise it could bring back a folder a
+person deleted. Retask's refusal for an absent instance says that `niwa resume` restores it,
+and for these it no longer does.
 
 The launch record is what `niwa resume` needs after a clear. The prepare call leaves what it
 settled in `.niwa/launch-prepared.json`, a regular file of mode 0600: a `schema` of
@@ -596,8 +603,8 @@ settled in `.niwa/launch-prepared.json`, a regular file of mode 0600: a `schema`
 `settings`, `env`, `dispatch_profile`, `dispatch_mode` and `environment`, whose `plugin_dirs`
 has the program's plugin folders. It has no dispatch id, since registering makes that and adds
 it wherever `niwa dispatch` records it. niwa reads the file only when the session has no launch
-record and the pending marker is beside it. If it's there and can't be read, that's an error
-found before the hold is written.
+record and the pending marker is beside it. If it's there and can't be read, or has another
+mode or owner, that's an error found before the hold is written.
 
 Without the file, the launch record has only the ids, the agent, the name and the tool server
 limits below, and the answer has a warning that says so. That's the case for an instance the
@@ -700,38 +707,41 @@ The rest of the design holds whichever way these are answered. The requirements 
 results that wait for
 them](../prds/PRD-registered-sessions.md#results-this-doesnt-deliver-yet).
 
-- **Authority.** No release carries this feature before it's decided, so no session keeps the
-  interim record. Until it's decided a registration records no named authority, the level
-  `strict`, dispatching withheld and no tool servers, and the gate refuses what it refuses
-  to any session with none. So `niwa dispatch` is refused in a newly registered session's
-  instance. A session that niwa dispatched earlier keeps its record and its workers. An
-  answer adds a field to the call and a check before step 4 that refuses a session asking
-  for a grant for itself. Registering without the field stays open to agent sessions, and
-  registering again still changes no recorded grant.
+- **Authority.** The build doesn't merge before it's decided, so no release carries this
+  feature and no session keeps the interim record. Until it's decided a registration records no
+  named authority, the level `strict`, dispatching withheld and no tool servers, and the gate
+  refuses what it refuses to any session with none. So `niwa dispatch` is refused in a newly
+  registered session's instance. A session that niwa dispatched earlier keeps its record and
+  its workers. An answer adds a field to the call and a check before step 4 that refuses a
+  session asking for a grant for itself. Registering without the field stays open to agent
+  sessions, and registering again still changes no recorded grant.
 - **The session a call acts for.** A program may register a session on behalf of another one,
   which would be its parent. Until it's decided a new registration records no parent, and
   registering opens no koto anchor. Every answer has a warning that says so. The check on who
   may clear a hold rests on the same decision: with a launcher on record, that session may
   release the hold. Until then even a session niwa dispatched, and so has a recorded parent
-  for, is cleared only by its program or a person once it's registered.
+  for, is cleared only by its program or a person once it's registered. A launcher is never
+  filled in later: a session registered without one before the decision stays without it.
 
-  A registered session can still have an anchor. koto's plugin for Claude Code opens one in
-  its start hook, on every start and resume, when the instance has the plugin and `koto` and
-  `jq` are on the path. niwa's own dispatches rely on the same hook. So koto workflows run in
-  a registered session as in any other, but koto knows of no session above it. Without the
-  plugin they still run, and nothing ties them to the session. The hook takes the launching
-  session from the environment, so a program opened from an agent's shell would name that
-  agent. The guide tells a program to drop these when it starts a session:
-  `KOTO_DISPATCHER_ANCHOR`, `KOTO_DISPATCHER_PREFIX`, `KOTO_ANCHOR`, `KOTO_WAKE_WATCHER` and
-  `KOTO_WAKE_WATCHER_ON`. A later answer sets the first two, as `niwa dispatch` does. The
-  guide's list also has `NIWA_CALLER_KEY`, `NIWA_DISPATCH_ID`, `NIWA_DISPATCH_MODE`,
-  `NIWA_DISPATCH_PROFILE`, `NIWA_DISPATCH_PURPOSE`, `NIWA_REAP_KEY`, `NIWA_RESUMED_FROM`,
-  `NIWA_SESSION_STATE_DIR`, `NIWA_STAGED_SESSION`, `NIWA_WORKSPACE`,
-  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and `OTEL_RESOURCE_ATTRIBUTES`.
+  A registered session can still have an anchor. koto's plugin for Claude Code opens one in its
+  start hook, on every start and resume, when the instance has the plugin and `koto` and `jq`
+  are on the path. niwa's own dispatches rely on the same hook. So koto workflows run in a
+  registered session as in any other, but koto knows of no session above it. Without the plugin
+  they still run, and nothing ties them to the session. The hook takes the launching session
+  from the environment, so a program opened from an agent's shell would name that agent. The
+  guide tells a program to drop these when it starts a session: `KOTO_DISPATCHER_ANCHOR`,
+  `KOTO_DISPATCHER_PREFIX`, `KOTO_ANCHOR`, `KOTO_WAKE_WATCHER` and `KOTO_WAKE_WATCHER_ON`. A
+  later answer sets the first two, as `niwa dispatch` does. The guide's list also has
+  `NIWA_CALLER_KEY`, `NIWA_DISPATCH_ID`, `NIWA_DISPATCH_MODE`, `NIWA_DISPATCH_PROFILE`,
+  `NIWA_DISPATCH_PURPOSE`, `NIWA_REAP_KEY`, `NIWA_RESUMED_FROM`, `NIWA_SESSION_STATE_DIR`,
+  `NIWA_STAGED_SESSION`, `NIWA_WORKSPACE`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDECODE`,
+  `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT` and `OTEL_RESOURCE_ATTRIBUTES`, and, when
+  `NIWA_DISPATCH_PROFILE` was set, the values a profile sets.
 - **The permission mode of a person's own launch.** Until it's decided a registration records
   no mode, no call reports one, and `niwa resume` after a clear uses Claude Code's default, or
-  the machine's mode if that's stricter. A later answer has the launch record to put it in.
-  Whatever the answer, a session's own report of its mode is refused.
+  the machine's mode if that's stricter. A later answer has the launch record to put it in, for
+  sessions registered earlier too, at the program's next report. Whatever the answer, a
+  session's own report of its mode is refused.
 - **Force once nothing runs.** Until it's decided force never deletes a registered folder.
   The other answer changes the force cell for `niwa destroy` and `niwa reset`, and one
   condition in the removal code.
@@ -773,7 +783,7 @@ has checked them. The guide lists each one until somebody has.
 
 | Fact | If it's wrong | Check before |
 |---|---|---|
-| A `claude -p` process, or one a program starts through an SDK, loads the instance's settings, so niwa's own gate hook runs in it | the session runs with no gate, and nothing says so | a release has this feature |
+| A `claude -p` process, or one a program starts through an SDK, loads the instance's settings, so niwa's own gate hook runs in it | the session runs with no gate, and nothing says so | the build merges |
 | A `claude -p` process started with `--session-id` or `--resume` writes a process record with that session id and its start, on Linux and on macOS | niwa answers `no` or `unknown` while it runs | a program relies on `no` |
 | That record has a `kind`, and it isn't `bg` | without one niwa answers `unknown`; with `bg` it calls the process Claude Code's own background worker | a program relies on `no` |
 | The program's Claude Code and niwa use the same config folder | niwa answers `no` while the session runs, if both folders have records | a program relies on `no` |
