@@ -1043,6 +1043,29 @@ func VerifyDocumentSettings(merged map[string]any, instancePath string, store Ko
 	return verifyContainedSettings(merged, instancePath, true, &store)
 }
 
+// StagedKotoHome returns the developer's koto home a document session's
+// settings were written under, when that is all that keeps them from passing
+// VerifyDocumentSettings for store, and "" otherwise. The store's KotoHome
+// follows KOTO_HOME, so it differs in a shell that sets another one than the
+// pass that staged the session had.
+func StagedKotoHome(merged map[string]any, instancePath string, store KotoStore) string {
+	sb, _ := merged["sandbox"].(map[string]any)
+	fs, _ := sb["filesystem"].(map[string]any)
+	deny, _ := fs["denyRead"].([]any)
+	if len(deny) == 0 {
+		return ""
+	}
+	staged, _ := deny[0].(string)
+	if staged == store.KotoHome {
+		return ""
+	}
+	store.KotoHome = staged
+	if store.validate() != nil || VerifyDocumentSettings(merged, instancePath, store) != nil {
+		return ""
+	}
+	return staged
+}
+
 func verifyContainedSettings(merged map[string]any, instancePath string, sandbox bool, store *KotoStore) error {
 	if err := refuseDisableAllHooks(merged); err != nil {
 		return err

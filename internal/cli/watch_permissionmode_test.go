@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -163,6 +164,60 @@ func TestContinueReview_RefusesAReviewStagedWithoutTheMode(t *testing.T) {
 func withoutMode(opts []string) []string {
 	i := slices.Index(opts, "--permission-mode")
 	return slices.Delete(slices.Clone(opts), i, i+2)
+}
+
+// A shell with another KOTO_HOME than the pass that staged a document session
+// had is told which one to set, by decide and by open, and never to discard
+// the session. With it set, both go on.
+func TestDocument_OtherKotoHomeNamesTheOneToSet(t *testing.T) {
+	refused := func(t *testing.T, f *watchDecideFixture, err error) {
+		t.Helper()
+		want := fmt.Sprintf("KOTO_HOME set to %q", filepath.Join(f.home, ".koto"))
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "discard") {
+			t.Errorf("err = %v, want a refusal that says %s and names no discard", err, want)
+		}
+	}
+	t.Run("decide", func(t *testing.T) {
+		f := setupDecide(t)
+		t.Setenv("KOTO_HOME", t.TempDir())
+		_, _, err := runDecide(t, false, decideTestHandle, "accept")
+		if decideWord(err) != decideFailed {
+			t.Errorf("err = %v, want %s", err, decideFailed)
+		}
+		refused(t, f, err)
+		f.assertNothingRecorded(t)
+		t.Setenv("KOTO_HOME", filepath.Join(f.home, ".koto"))
+		if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
+			t.Errorf("decide with the staged KOTO_HOME: %v", err)
+		}
+	})
+	t.Run("open", func(t *testing.T) {
+		f := setupDecide(t)
+		prev := readSavedOptionsFunc
+		t.Cleanup(func() { readSavedOptionsFunc = prev })
+		readSavedOptionsFunc = func(string, string) ([]string, error) {
+			return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", launchEnvShape{}).Passthrough, nil
+		}
+		t.Setenv("KOTO_HOME", t.TempDir())
+		_, attached, err := f.openDocument(t)
+		refused(t, f, err)
+		if len(attached) != 0 {
+			t.Errorf("attached %v, want nothing", attached)
+		}
+		t.Setenv("KOTO_HOME", filepath.Join(f.home, ".koto"))
+		if _, _, err := f.openDocument(t); err != nil {
+			t.Errorf("open with the staged KOTO_HOME: %v", err)
+		}
+	})
+	// Settings that differ in anything else too keep the other refusal.
+	t.Run("another difference", func(t *testing.T) {
+		f := setupDecide(t)
+		editReviewSettings(t, f.inst, func(s map[string]any) { s["disableAllHooks"] = true })
+		t.Setenv("KOTO_HOME", t.TempDir())
+		if _, _, err := f.openDocument(t); err == nil || strings.Contains(err.Error(), "KOTO_HOME") {
+			t.Errorf("err = %v, want the refusal for settings that aren't niwa's", err)
+		}
+	})
 }
 
 // A host or configuration problem keeps open from checking a review, so its

@@ -1438,6 +1438,11 @@ live, its settings are the ones this niwa gives a document session, and its
 saved options set the `dontAsk` mode, with no option that turns permission
 checks off.
 
+A document session's settings name your koto home, `KOTO_HOME` or `~/.koto`,
+as it was when niwa staged the session. If `KOTO_HOME` gives another one in
+your shell, `niwa watch open` and `niwa watch decide` refuse, keep the session
+and name the value to set.
+
 ### Deciding a staged draft: niwa watch decide
 
 When the document session has written its draft and asked for a decision, you

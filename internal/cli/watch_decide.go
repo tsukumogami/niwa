@@ -1078,12 +1078,15 @@ func (d *decideRun) tamperCheck() error {
 	}
 	// The settings are the ones niwa staged, so the path recorded with them is
 	// the one their hooks name niwa by. That niwa may be gone: decide runs no
-	// hook. When they still don't verify, an older niwa staged them, and
-	// nobody tampered with anything.
+	// hook. When they still don't verify, this shell's KOTO_HOME differs or an
+	// older niwa staged them, and nobody tampered with anything.
 	if d.rec.GuardPath != "" {
 		watch.RenameGuardPath(merged, d.rec.GuardPath)
 	}
 	if err := watch.VerifyDocumentSettings(merged, inst, d.store); err != nil {
+		if staged := watch.StagedKotoHome(merged, inst, d.store); staged != "" {
+			return refuseDecide(decideFailed, "%s", otherKotoHomeAdvice(staged, d.store.KotoHome, "decide"))
+		}
 		return refuseDecide(decideStagedEarlier, "an older niwa staged this session, and its settings aren't the ones this niwa requires. %s", discardDocumentAdvice(d.rec))
 	}
 	if err := watch.CheckStoreTree(d.store.Live); err != nil {

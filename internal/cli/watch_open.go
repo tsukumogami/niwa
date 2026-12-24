@@ -147,6 +147,9 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	checkOptions := watch.CheckSessionPermissionMode
 	if store != nil {
 		if watch.VerifyDocumentSettings(merged, rec.InstancePath, *store) != nil {
+			if staged := watch.StagedKotoHome(merged, rec.InstancePath, *store); staged != "" {
+				return fmt.Errorf("%w: %s", errOtherKotoHome, otherKotoHomeAdvice(staged, store.KotoHome, "open"))
+			}
 			return errors.New(badSettings)
 		}
 	} else {
@@ -184,6 +187,17 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 // or niwa's configuration keeps it from checking a review at all. Nothing is
 // known to be wrong with the review, so the way on is to fix that, not discard.
 var errPostureUnresolved = errors.New("the sandbox posture a review's settings are checked under can't be resolved")
+
+// errOtherKotoHome is checkOpenContained's refusal when only KOTO_HOME keeps a
+// document session's settings from passing. The session is as niwa staged it,
+// so the way on is to set the variable, not discard.
+var errOtherKotoHome = errors.New("KOTO_HOME differs from when it was staged")
+
+// otherKotoHomeAdvice says which koto home a document session was staged under
+// and how to run command, open or decide, so that its settings pass.
+func otherKotoHomeAdvice(staged, current, command string) string {
+	return fmt.Sprintf("niwa staged the session with your koto home at %q, and here it is %q. The session is kept: run niwa watch %s again with KOTO_HOME set to %q", staged, current, command, staged)
+}
 
 // errRecordedNiwaGone is acceptRecordedGuardPath's refusal when the niwa a
 // session's hooks run is gone. Only open needs that niwa: decide runs no hook.
@@ -268,6 +282,9 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %s", label, handle, store.UnseededStoreReason())
 		}
 		if err := watchOpenContainedFunc(ctx, rec, &store); err != nil {
+			if errors.Is(err, errOtherKotoHome) {
+				return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w", label, handle, err)
+			}
 			advice := discardDocumentAdvice(rec)
 			if errors.Is(err, errRecordedNiwaGone) {
 				advice = fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", handle, advice)
