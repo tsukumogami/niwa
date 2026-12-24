@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"io/fs"
 	"os"
@@ -34,7 +35,9 @@ type retryWrites struct {
 }
 
 // retryWrite is one path a step changed: what was there just before the step
-// and what the step left. nil means nothing was there.
+// and what the step left. nil means nothing was there. after is only compared
+// with, so it holds a hash of a file's content and not the content: a step can
+// leave a whole marketplace.
 type retryWrite struct {
 	path          string
 	before, after *retrySnapshotEntry
@@ -48,9 +51,9 @@ func (w *retryWrites) begin(paths ...string) (done func()) {
 	if w == nil {
 		return func() {}
 	}
-	before := w.look(paths)
+	before := w.look(paths, true)
 	return func() {
-		after := w.look(paths)
+		after := w.look(paths, false)
 		names := map[string]bool{}
 		for p := range before.entries {
 			names[p] = true
@@ -104,8 +107,9 @@ func (l retryLook) unsure(path string) bool {
 
 // look reads each path, everything below one that is a directory, and the
 // directories between root and it. It follows no symlink, and skips a path
-// outside root and anything in a repository directory.
-func (w *retryWrites) look(paths []string) retryLook {
+// outside root and anything in a repository directory. Without keep, it holds
+// a hash of each file's content in place of the content.
+func (w *retryWrites) look(paths []string, keep bool) retryLook {
 	l := retryLook{entries: map[string]*retrySnapshotEntry{}}
 	// add records one path and reports whether it is a real directory.
 	add := func(path string) bool {
@@ -116,6 +120,9 @@ func (w *retryWrites) look(paths []string) retryLook {
 		}
 		if e == nil {
 			return false
+		}
+		if !keep {
+			e.forgetContent()
 		}
 		l.entries[path] = e
 		return e.mode.IsDir()
@@ -200,7 +207,28 @@ func (e *retrySnapshotEntry) same(o *retrySnapshotEntry) bool {
 	if e.mode&fs.ModeSymlink != 0 {
 		return e.target == o.target
 	}
-	return e.mode == o.mode && bytes.Equal(e.data, o.data)
+	if e.mode != o.mode {
+		return false
+	}
+	if e.sum == nil && o.sum == nil {
+		return bytes.Equal(e.data, o.data)
+	}
+	return e.contentSum() == o.contentSum()
+}
+
+// forgetContent keeps the hash of a regular file's content in its place.
+func (e *retrySnapshotEntry) forgetContent() {
+	if e.mode.IsRegular() {
+		sum := e.contentSum()
+		e.sum, e.data = &sum, nil
+	}
+}
+
+func (e *retrySnapshotEntry) contentSum() [sha256.Size]byte {
+	if e.sum != nil {
+		return *e.sum
+	}
+	return sha256.Sum256(e.data)
 }
 
 // undo takes back what the log records, the newest step first. A path goes

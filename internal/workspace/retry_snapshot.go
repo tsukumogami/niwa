@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -42,6 +43,9 @@ type retrySnapshotEntry struct {
 	mode   fs.FileMode
 	data   []byte
 	target string
+	// sum is the hash of a regular file's content when only that was kept
+	// (forgetContent). Such an entry can be compared and not written back.
+	sum *[sha256.Size]byte
 }
 
 // retryRepoDirs returns the directory of every repository the configuration

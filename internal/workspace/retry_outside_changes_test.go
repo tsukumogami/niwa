@@ -612,3 +612,46 @@ func TestRetrySnapshot_NamesAnUnreadableFolderOnce(t *testing.T) {
 		t.Errorf("changed = %v, want %v", got, want)
 	}
 }
+
+// The log holds no content a step left, since a step can leave a whole
+// marketplace. The undo still tells what niwa left from an edit of the same
+// length.
+func TestRetryWrites_HoldsNoContentAStepLeft(t *testing.T) {
+	root := t.TempDir()
+	added, edited, theirs := filepath.Join(root, "added"), filepath.Join(root, "edited"), filepath.Join(root, "theirs")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(edited, "before")
+	writes := &retryWrites{root: root}
+	done := writes.begin(added, edited, theirs)
+	for _, path := range []string{added, edited, theirs} {
+		write(path, "niwa's")
+	}
+	done()
+
+	if len(writes.steps) != 1 || len(writes.steps[0]) != 3 {
+		t.Fatalf("the log holds %+v, want one step of three paths", writes.steps)
+	}
+	for _, c := range writes.steps[0] {
+		if c.after.data != nil {
+			t.Errorf("the log holds the content the step left at %s", c.path)
+		}
+	}
+
+	write(theirs, "theirs")
+	if err := writes.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(added); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file the step added is still there: %v", err)
+	}
+	for path, want := range map[string]string{edited: "before", theirs: "theirs"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("%s holds %q (%v), want %q", filepath.Base(path), got, err, want)
+		}
+	}
+}
