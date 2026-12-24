@@ -377,8 +377,12 @@ everyone else gets them back at the next niwa command run on the host.
   the command is asked only when the table gives `act` or `would-act`, and
   can only hold the session back: `interactive` gives `leave`
   `workspace-held`. A command that can't answer leaves the session alone
-  with the dialog work's word for it, as `cant-tell`. The workspace's other
-  questions are about a dialog that is standing and aren't asked here.
+  with the dialog work's word for it, as `cant-tell`. A pass that has no time
+  left to ask it leaves the session alone too, and writes no line when the
+  session already has one for the same cause and reset time, so sessions
+  about which nothing changed don't take turns at `answer-timeout`. The
+  workspace's other questions are about a dialog that is standing and aren't
+  asked here.
 
 - **R6.** The cause decides whether a stop or stall is ever brought back,
   and when. The rows are checked in order and the first that applies is the
@@ -414,6 +418,11 @@ everyone else gets them back at the next niwa command run on the host.
   A row marked "decision `cant-tell`" gives decision `cant-tell` at order 4,
   with the cause word as the reason unless the row names another; every
   other never-brought-back cause gives `leave`.
+
+  A session the runner lists more than once is one the observer can't tell
+  about, whatever each listing would give alone: `cause-unknown`, decision
+  `cant-tell`. This is checked right after row 2, so a stop somebody recorded
+  still names itself.
 
   Rows 11 to 15 come before the deaths and the retirement on purpose. A
   session that stalled and was then retired, crashed, or was cut off by a
@@ -896,9 +905,11 @@ everyone else gets them back at the next niwa command run on the host.
   the limit type when the cause is `usage-limit`, for an act its outcome,
   and for `gave-up` the reason of the last act (R19). It writes one when a
   session's decision or reason differs from the last one recorded for it (R3)
-  or the reset time on it changed, and one for every act outcome, and no other. An act writes its outcome line and no
-  line before it. Decision lines don't change the stop, can't-tell and
-  correction counts `niwa observe summary` reports.
+  or the reset time on it changed, and one for every act outcome, and no other.
+  The one exception is a pass with no time left to ask the workspace's mode
+  command, which writes no line about a stop that already has one (R5a). An act
+  writes its outcome line and no line before it. Decision lines don't change
+  the stop, can't-tell and correction counts `niwa observe summary` reports.
 - **R25.** The classes, cause words, decision words and reason words this
   feature adds, and their meanings, are listed in
   `docs/guides/session-watcher.md`, and a test fails when the list there

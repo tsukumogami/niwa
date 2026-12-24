@@ -86,6 +86,43 @@ func TestReadJobBlock(t *testing.T) {
 	}
 }
 
+// TestReadJobRecordQueued reads the queued count as a count only when the job
+// state gives a whole number that isn't negative, and never lets a count it
+// can't read look like an empty queue.
+func TestReadJobRecordQueued(t *testing.T) {
+	head := `{"sessionId":"` + askSession + `",`
+	for name, tc := range map[string]struct {
+		body string
+		want Queued
+	}{
+		"none queued":           {head + `"inFlight":{"tasks":2,"queued":0,"kinds":[]}}`, Queued{Known: true}},
+		"three queued":          {head + `"inFlight":{"tasks":0,"queued":3}}`, Queued{Known: true, Count: 3}},
+		"no inFlight":           {head + `"state":"done"}`, Queued{}},
+		"a null inFlight":       {head + `"inFlight":null}`, Queued{}},
+		"no queued":             {head + `"inFlight":{"tasks":1}}`, Queued{}},
+		"a null queued":         {head + `"inFlight":{"queued":null}}`, Queued{}},
+		"queued not a number":   {head + `"inFlight":{"queued":"1"}}`, Queued{}},
+		"queued not whole":      {head + `"inFlight":{"queued":1.5}}`, Queued{}},
+		"queued below zero":     {head + `"inFlight":{"queued":-1}}`, Queued{}},
+		"inFlight not a object": {head + `"inFlight":[1]}`, Queued{}},
+		"doesn't decode":        {`{"sessionId":`, Queued{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := ReadJobRecord(writeJobState(t, tc.body), askSession).Queued; got != tc.want {
+				t.Fatalf("queued = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	if got := ReadJobRecord(t.TempDir(), askSession); got.Queued.Known || got.Ask != AskNoEntry || got.Block != JobBlockNoEntry {
+		t.Fatalf("no entry: %+v", got)
+	}
+	// A count of the wrong type leaves the rest of the record readable.
+	got := ReadJobRecord(writeJobState(t, head+`"inFlight":3,"needsAsk":{"id":"q"},"block":{"reason":"r"}}`), askSession)
+	if want := (JobRecord{Ask: AskAsked, Block: JobBlockRecord}); got != want {
+		t.Fatalf("a bad inFlight: %+v, want %+v", got, want)
+	}
+}
+
 func TestReadAskWithNoEntry(t *testing.T) {
 	if got := ReadAsk(t.TempDir(), askSession); got != AskNoEntry {
 		t.Fatalf("an empty jobs directory: %q, want %q", got, AskNoEntry)

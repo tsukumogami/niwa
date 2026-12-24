@@ -513,6 +513,9 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// about a session the table would get moving.
 		Answers: answers.decide,
 		Mode:    answers.mode,
+		// The mode command alone, about a stopped or stalled session
+		// (answers_bringback.go).
+		BringBackMode: answers.bringBackMode,
 		// The workspace's needs read, asked before the table about a
 		// session whose mode reads auto (answers_needs.go).
 		Needs:          answers.needs,
@@ -600,10 +603,12 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 // no lock and writes nothing. A session the workspace's records don't
 // resolve as a dispatched session reads every fact as unreadable.
 //
-// These are the facts a dialog is decided on, in the pass and again right
-// before an act. A turn that could sit before the part of a long transcript
-// the read reached leaves the activity unreadable, however old it would be,
-// unless a saved checkpoint the read reaches back to settles it.
+// These are the facts a dialog is decided on, and a wake still owed to a
+// session a dialog's act stopped, in the pass and again right before an act.
+// A stopped or stalled session is decided on observerBringBackFacts' instead.
+// A turn that could sit before the part of a long transcript the read reached
+// leaves the activity unreadable, however old it would be, unless a saved
+// checkpoint the read reaches back to settles it.
 func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
 	if err != nil || c.SessionID != m.SessionID {

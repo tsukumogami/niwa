@@ -508,7 +508,8 @@ type ModeFact struct {
 	Reason      string                   `json:"reason,omitempty"`
 	Unreadable  bool                     `json:"unreadable,omitempty"`
 	// Answered is the last answer the workspace's mode command gave about
-	// the session, as the observer kept it. It is left out when the
+	// the session on a dialog, as the observer kept it. An answer about a
+	// stop is on its decision line alone. It is left out when the
 	// workspace configures no mode command or no answer is kept.
 	Answered *ModeAnswered `json:"answered,omitempty"`
 }
