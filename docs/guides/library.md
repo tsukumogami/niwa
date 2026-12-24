@@ -5,7 +5,7 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-Five calls exist so far:
+Six calls exist so far:
 
 - `ListSessions` lists sessions, as `niwa sessions` does.
 - `LockInstance` takes the lock niwa's commands take on an instance.
@@ -14,6 +14,8 @@ Five calls exist so far:
 - `SessionAuthority` says what a session may settle, as `niwa authority check`
   does.
 - `ReadLaunchRecords` reads which sessions niwa dispatched in a workspace.
+- `CallerStanding` says who is running your program: a person, an agent, or
+  neither that niwa can tell.
 
 Several goroutines may make any of these calls at once.
 
@@ -192,9 +194,9 @@ gives the mode.
 The session id is your program's word for which session it asks about. The
 answer doesn't show who is asking. An id that came from niwa's caller key is
 better evidence than one read from an agent's own session record, which any
-program of the same account can write. When niwa itself works out
-where a caller stands, the evidence in that standing says which of the two named
-the session.
+program of the same account can write.
+[`CallerStanding`](#who-is-running-your-program) works out which session is
+calling, and its `Evidence` says which of the two named it.
 
 The answer reads your program's environment as the command reads its own:
 
@@ -278,6 +280,69 @@ writes, which have to equal the commands'.
 
 A later release may add a field to any exported struct. Don't compare results
 with `==`, and name the fields when you write a struct literal.
+
+## Who is running your program
+
+```go
+s := niwa.CallerStanding(workspaceRoot, niwa.ClaimNone)
+if s.Kind != niwa.StandingPerson {
+	return fmt.Errorf("a person has to run this at a terminal: %s", s.Evidence)
+}
+```
+
+`CallerStanding` works out who is running the process that calls it, as
+`niwa stop`, `niwa retire` and `niwa destroy` do for themselves. `Kind` is one
+of these:
+
+| Kind | Meaning |
+|------|---------|
+| `StandingPerson` | niwa read every process above yours, none is an agent, and yours has a controlling terminal |
+| `StandingAgent` | your program runs in the session `Session` names, which niwa dispatched |
+| `StandingUnidentifiedAgent` | your program runs under an agent, and niwa can't say in which session |
+| `StandingUnknown` | nothing marks an agent, but there is no controlling terminal, or a process above yours couldn't be read |
+
+It is niwa's reading of the process, not proof that a person is there.
+`Evidence` is a short phrase that says what decided it, for a person to read.
+
+For a `StandingAgent` it also says what named the session, and the two ways
+aren't equally good. `caller key` means the process holds the key niwa gave that
+session when it dispatched it. `Claude Code session record of process` and a
+process id means that niwa read the session's id from the agent's own record.
+That is weaker evidence, since any program of the same account can write the
+record. niwa uses it only for a session that was dispatched without a key.
+
+### Claiming less
+
+Your program can say who it acts for, with `ClaimPerson`, `ClaimAgent` or
+`ClaimUnknown`. A claim only narrows the answer. The order is person, agent,
+unknown, and the answer is the narrower of what niwa works out and what you
+claim:
+
+| niwa works out | `ClaimNone`, `ClaimPerson` | `ClaimAgent` | `ClaimUnknown` |
+|----------------|----------------------------|--------------|----------------|
+| a person | a person | an unidentified agent | unknown |
+| an agent, identified or not | the same agent | the same agent | unknown |
+| unknown | unknown | unknown | unknown |
+
+`ClaimPerson` is the widest claim, so it never changes an answer. A claim the
+library doesn't know counts as `ClaimUnknown`.
+
+`Narrowed` is true when the claim changed the answer. The answer then names no
+session, and its `Evidence` says only that a claim narrowed it. When `Narrowed`
+is false the answer is what niwa worked out, whatever you claimed.
+
+### What it reads
+
+The first argument is the absolute path of the workspace whose sessions your
+program may be one of. With any other path the kind is what it would be with
+none, and no session is named. The call gives no error: what it can't read makes
+the answer narrower. While a refresh has the workspace's configuration aside, for
+one, a dispatched session reads as an agent niwa can't identify. The call leaves
+the configuration where it is and writes nothing.
+
+niwa's setting for scheduled jobs, `unattended_person_commands`, lets a command
+it lists run with no terminal. It is for niwa's own commands and doesn't change
+this answer.
 
 ## Published formats
 

@@ -89,9 +89,8 @@ type PointAnswer struct {
 // The session id is the caller's word for which session it asks about; the
 // answer doesn't prove who is asking. An id that niwa's caller key named is
 // better evidence than one read from an agent's own session record, which any
-// program under the same account can write. When niwa itself works out where a
-// caller stands, the evidence in that standing says which of the two named the
-// session.
+// program under the same account can write. CallerStanding works out which
+// session is calling, and its Evidence says which of the two named it.
 //
 // The answer depends on the calling process's environment as the command's
 // does: HOME and XDG_CONFIG_HOME say where niwa's settings are, an agent's own
