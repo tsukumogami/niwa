@@ -3041,6 +3041,8 @@ keep-alive self-wake and the remote-control setting stay attached to the
 session they already name. On success it prints the session id, the instance
 and two niwa lines for following the worker: `niwa sessions <target>
 --last-message`, which prints what it said last, and `niwa stop <target>`.
+When niwa can tell the saved model and the one the worker last ran on differ,
+or can't tell, a `model:` line names both.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
 ends. A worker is busy when the listing says so, or when its job state shows a
@@ -3339,8 +3341,8 @@ on its resume command line, so the dispatched name, settings and permission
 mode are gone, and with no `--model` it runs on the machine's default model.
 A hand resume also skips every check above. Retask waits for the stop to
 settle, wakes with no flags, removes a copy if one starts anyway, and names
-both models when the saved one isn't, or may not be, the one the worker last
-ran on.
+the saved model and the one the worker last ran on when niwa can tell they
+differ, or can't tell.
 
 Every refusal names one state word, right after the target:
 `niwa: error: cannot retask "<target>": <state>: ...`. The words are stable,

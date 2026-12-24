@@ -12,9 +12,7 @@ The two commands that make a workspace, `niwa workspace make` and
 program can show the work as it happens. [Reading a stream](#reading-a-stream)
 says how to read them.
 
-Without `--json` nothing here applies. Each command prints the text it always
-has, and `niwa retask`, `niwa resume` and `niwa dispatch` print exactly what
-they printed before the flag existed.
+Without `--json` nothing here applies: each command prints its usual text.
 
 ## Reading a result
 
@@ -318,13 +316,16 @@ another model while it ran can come back on the earlier one, so a delivered
 |---|---|
 | `started_on` | The model the worker was started on, as it was saved or recorded |
 | `last_ran_on` | The model of the last reply in the session's transcript before the start, leaving out subagents' replies |
-| `comparison` | `different` when they are two models; `unknown` when niwa can't tell whether the two names are one model, as with an alias such as `opusplan`, a provider's own id or two snapshot dates of one version |
+| `comparison` | `different` when they are two models; `unknown` when niwa can't tell whether the two names are one model, as with an alias such as `opusplan`, a provider's own id, an older id with the version first (`claude-3-5-sonnet-20241022`) or two snapshot dates of one version |
 
 The object only reports: it never comes with a refusal and never changes the
-exit code, and niwa doesn't change the model. Only these results carry it: a
-wake from `niwa authority change`, the session watcher or `niwa wake` reports
-no models. No `models` means niwa can tell no difference, not that the models
-are the same:
+exit code. niwa can't carry the switch over: to work on the switched model,
+switch again inside the session, or dispatch the work again with `--model`.
+
+Only these results carry the object. A wake from `niwa authority change`, the
+session watcher, `niwa wake` or a `niwa watch` pass that continues a review
+reports no models. No `models` means niwa can tell no difference, not that the
+models are the same:
 
 - A short name such as `opus` counts as the same model as any version in its
   family. A full id is compared by family and version, and a snapshot date on

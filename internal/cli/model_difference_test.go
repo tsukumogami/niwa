@@ -248,6 +248,7 @@ func TestCompareModels(t *testing.T) {
 		{"opusplan", "claude-opus-5-5", modelsUnknown},
 		{"claude-newfamily-1", "claude-opus-5-5", modelsUnknown},
 		{"us.anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5", modelsUnknown},
+		{"claude-3-5-sonnet-20241022", "sonnet", modelsUnknown},
 		{"us.anthropic.claude-opus-5-5-v1:0", "us.anthropic.claude-opus-5-5-v1:0", ""},
 	} {
 		if got := compareModels(c.a, c.b, families); got != c.want {
@@ -370,7 +371,7 @@ func TestModelHelp(t *testing.T) {
 }
 
 // TestRetaskComparesTheModelSavedWhenItWakes: a switch Claude Code saves while
-// the worker stops is what the wake runs on, so it is no difference. Saved
+// the worker stops is what the wake runs on, so it is the model named. Saved
 // options that can't be read at that point say nothing and refuse nothing.
 func TestRetaskComparesTheModelSavedWhenItWakes(t *testing.T) {
 	for _, unreadable := range []bool{false, true} {
@@ -385,7 +386,7 @@ func TestRetaskComparesTheModelSavedWhenItWakes(t *testing.T) {
 			stopSessionFunc = func(ctx context.Context, id string) error {
 				err := prevStop(ctx, id)
 				if !unreadable {
-					rf.setJobFields(t, map[string]any{"respawnFlags": withSavedModel(recordRespawn(rf.rec), "opus")})
+					rf.setJobFields(t, map[string]any{"respawnFlags": withSavedModel(recordRespawn(rf.rec), "haiku")})
 					return err
 				}
 				// The first read after the stop is the comparison's; the
@@ -400,7 +401,11 @@ func TestRetaskComparesTheModelSavedWhenItWakes(t *testing.T) {
 			if err != nil || code != 0 {
 				t.Fatalf("retask exited %d (%v)\n%s", code, err, stderr)
 			}
-			checkModelsJSON(t, stdout, nil)
+			want := &modelsMember{StartedOn: "haiku", LastRanOn: "claude-opus-5-5", Comparison: "different"}
+			if unreadable {
+				want = nil
+			}
+			checkModelsJSON(t, stdout, want)
 		})
 	}
 }

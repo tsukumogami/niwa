@@ -59,7 +59,7 @@ func theRetaskWorkerEndsItsTurnAndItsJobEntryIsGone(ctx context.Context) error {
 
 // theRetaskWorkersSavedModelIsSwitchedTo rewrites the options Claude Code
 // saved for the worker so they carry --model model, the way a model switch
-// inside the session leaves them, in the stub's state and the job state niwa
+// inside the session can leave them, in the stub's state and the job state niwa
 // reads.
 func theRetaskWorkersSavedModelIsSwitchedTo(ctx context.Context, model string) error {
 	_, rs, err := retaskState(ctx)
