@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -377,7 +378,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if err := admitWatchStage(stderr, gc, s.root); err != nil {
 		return err
 	}
-	model, modelWarning := resolveDispatchModel(claudeLaunchSpec(), gc.Global.DispatchModel)
+	model, modelWarning := launchplan.ResolveModel(claudeLaunchSpec(), gc.Global.DispatchModel)
 	if modelWarning != "" {
 		fmt.Fprintf(stderr, "niwa watch: %s\n", modelWarning)
 	}

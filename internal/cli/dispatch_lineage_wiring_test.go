@@ -360,7 +360,7 @@ func TestDispatch_Lineage_DispatchIDReadFailureProvisionsNothing(t *testing.T) {
 	}
 }
 
-// TestLaunchSettingsEnvHasOneWriter: applyLaunchEnv assigns the settings
+// TestLaunchSettingsEnvHasOneWriter: launchplan.ApplyEnv assigns the settings
 // document's "env" object whole, so a second production line that assigned it
 // would silently drop every entry the first one wrote. A second writer has to
 // merge into the one object instead; this test is where that gets noticed.

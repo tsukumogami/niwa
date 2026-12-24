@@ -8,11 +8,12 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // Under a capped share the launch disables every server the instance
 // approves that the share withholds. The disabled list carries only names the
-// launch name pattern accepts, and at most maxLaunchMCPServers of them, so a
+// launch name pattern accepts, and at most launchplan.MaxMCPServers of them, so a
 // withheld server outside either bound can't be disabled there. Such a
 // dispatch is refused rather than launched with that server approvable.
 
@@ -51,7 +52,7 @@ var withheldCases = []struct {
 }{
 	{"pattern", []string{"s1", "s2", "bad.name"}, []string{"bad.name"}},
 	{"two outside the pattern", []string{"s1", "bad.name", "s2", "also bad"}, []string{"bad.name", "also bad"}},
-	{"count", append([]string{"s1"}, manyServers(maxLaunchMCPServers+2)...), []string{fmt.Sprintf("x%d", maxLaunchMCPServers), fmt.Sprintf("x%d", maxLaunchMCPServers+1)}},
+	{"count", append([]string{"s1"}, manyServers(launchplan.MaxMCPServers+2)...), []string{fmt.Sprintf("x%d", launchplan.MaxMCPServers), fmt.Sprintf("x%d", launchplan.MaxMCPServers+1)}},
 }
 
 // requireUndisableableRefusal asserts a capped dispatch was refused before
@@ -126,13 +127,13 @@ func TestDispatchMCPShare_UndisableableWithheldRefusesDispatcherCap(t *testing.T
 // as one launch list carries, so the approval keeps all of them. A dispatcher
 // record holding a name outside the pattern can't be used at all.
 func TestDispatchMCPShare_CappedHeldServersAllFitTheApproval(t *testing.T) {
-	if authority.MaxMCPServers > maxLaunchMCPServers {
-		t.Fatalf("a share holds up to %d servers, but a launch list carries %d", authority.MaxMCPServers, maxLaunchMCPServers)
+	if authority.MaxMCPServers > launchplan.MaxMCPServers {
+		t.Fatalf("a share holds up to %d servers, but a launch list carries %d", authority.MaxMCPServers, launchplan.MaxMCPServers)
 	}
 	rec := authority.Record{MCPServers: manyServers(authority.MaxMCPServers), MCPServersSource: authority.LayerFlag}
 	approved := append(manyServers(authority.MaxMCPServers+2), "bad.name")
 	held, _ := shareMCPApproval(approved, rec)
-	if kept, dropped := filterMCPServerNames(held); len(dropped) != 0 || len(kept) != authority.MaxMCPServers {
+	if kept, dropped := launchplan.FilterMCPServerNames(held); len(dropped) != 0 || len(kept) != authority.MaxMCPServers {
 		t.Errorf("a capped launch left held servers %q out of the approval", dropped)
 	}
 	for _, name := range []string{"bad.name", "also bad", strings.Repeat("a", 65)} {

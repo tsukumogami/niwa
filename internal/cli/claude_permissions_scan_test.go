@@ -24,7 +24,7 @@ import (
 // never to loosen it: it reads the posture of an instance it just restored,
 // as dispatch does, and of an instance that was already there only when that
 // posture equals the one the current configuration gives. It also calls
-// derivePermissionMode, so the mode it launches with is never more permissive
+// launchplan.DerivePermissionMode, so the mode it launches with is never more permissive
 // than a new dispatch would get.
 //
 // niwa retask's checkOptionsAndPolicy reads it the same way and for the same
@@ -37,7 +37,7 @@ import (
 // mention in a comment is not a violation. A field read anywhere else (`niwa
 // watch`, `niwa list`, the workspace-root state `niwa init` saves,
 // effective-name resolution), a field-level copy from earlier state, or any use
-// of derivePermissionMode outside runDispatch and runResume fails it. It matches syntax only: a
+// of launchplan.DerivePermissionMode outside runDispatch and runResume fails it. It matches syntax only: a
 // whole-struct copy of loaded state, or a load-modify-save round trip, carries
 // the field forward without naming it and is not caught here.
 func TestClaudePermissionsHasOneReader(t *testing.T) {

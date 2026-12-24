@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -49,8 +50,8 @@ func TestDispatchPurposeContract(t *testing.T) {
 	if err := config.ValidateSessionEnvName(config.DispatchPurposeEnv); err == nil {
 		t.Errorf("[session.dispatch_env] may declare %s", config.DispatchPurposeEnv)
 	}
-	if attrDispatchPurpose != "niwa.dispatch.purpose" || lineageAttributeNames[len(lineageAttributeNames)-1] != attrDispatchPurpose {
-		t.Errorf("purpose attribute = %q, last of %q", attrDispatchPurpose, lineageAttributeNames)
+	if launchplan.AttrDispatchPurpose != "niwa.dispatch.purpose" || launchplan.AttributeNames[len(launchplan.AttributeNames)-1] != launchplan.AttrDispatchPurpose {
+		t.Errorf("purpose attribute = %q, last of %q", launchplan.AttrDispatchPurpose, launchplan.AttributeNames)
 	}
 }
 
@@ -115,12 +116,12 @@ func checkDispatchPurpose(t *testing.T, got profileFixtureLaunch, want *lineage.
 		attrs = append(attrs, v)
 	}
 	for _, list := range attrs {
-		n := strings.Count(","+list+",", ","+attrDispatchPurpose+"=")
+		n := strings.Count(","+list+",", ","+launchplan.AttrDispatchPurpose+"=")
 		switch {
 		case want == nil && n != 0:
-			t.Errorf("resource attributes carry %s: %s", attrDispatchPurpose, list)
-		case want != nil && (n != 1 || !strings.Contains(","+list+",", ","+attrDispatchPurpose+"="+value+",")):
-			t.Errorf("resource attributes hold %s %d times, want once as %s: %s", attrDispatchPurpose, n, value, list)
+			t.Errorf("resource attributes carry %s: %s", launchplan.AttrDispatchPurpose, list)
+		case want != nil && (n != 1 || !strings.Contains(","+list+",", ","+launchplan.AttrDispatchPurpose+"="+value+",")):
+			t.Errorf("resource attributes hold %s %d times, want once as %s: %s", launchplan.AttrDispatchPurpose, n, value, list)
 		}
 	}
 

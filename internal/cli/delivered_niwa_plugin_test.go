@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/plugin"
 )
 
@@ -65,7 +66,7 @@ func requireOwnPluginRefusal(t *testing.T, err error, wants ...string) {
 	if err == nil {
 		t.Fatalf("niwa's own plugin was accepted; want a refusal saying %q", wants)
 	}
-	var unusable *errEnvironmentUnusable
+	var unusable *launchplan.UnusableError
 	if !errors.As(err, &unusable) {
 		t.Fatalf("refusal is %T, want *errEnvironmentUnusable: %v", err, err)
 	}

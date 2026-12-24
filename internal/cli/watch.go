@@ -26,6 +26,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
@@ -1889,7 +1890,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// way niwa dispatch resolves it. With nothing configured the launch carries
 	// no --model and the review runs on Claude Code's own default, as a
 	// dispatch does.
-	reviewModel, modelWarning := resolveDispatchModel(claudeLaunchSpec(), gc.Global.DispatchModel)
+	reviewModel, modelWarning := launchplan.ResolveModel(claudeLaunchSpec(), gc.Global.DispatchModel)
 	if modelWarning != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: %s\n", modelWarning)
 	}
@@ -2151,10 +2152,10 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) erro
 // The final "" (the permission mode) handed to buildDispatchPassthrough is
 // that rule.
 //
-// model is the already-resolved --model value (see resolveDispatchModel), or
+// model is the already-resolved --model value (see launchplan.ResolveModel), or
 // "" for none. Claude Code saves it with the job, so a continuation's wake
 // keeps it.
-func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, env launchEnvShape) launchRequest {
+func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, env launchplan.EnvShape) launchRequest {
 	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, "")
 	if sandbox {
 		// Belt-and-suspenders: reduce MCP server loading so the egress-deny hook
@@ -2170,7 +2171,7 @@ func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, e
 // a document launch carries a plugin directory. A review is woken later with
 // the options this launch saved, and its saved-options check refuses a
 // plugin directory, while a document session is never continued.
-func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, env launchEnvShape) launchRequest {
+func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, env launchplan.EnvShape) launchRequest {
 	spec := claudeLaunchSpec()
 	passthrough := buildDispatchPassthrough(spec.Flags, slug, model, "")
 	passthrough = append(passthrough, "--strict-mcp-config", spec.Flags.PluginDir, pluginDir)
@@ -2182,9 +2183,9 @@ func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, en
 // shaping `niwa dispatch` applies, and on top of it every credential-shaped
 // name but the model's withheld (config.ReviewWithheldEnvName). A review
 // carries no lineage.
-func watchLaunchEnv(root, reapKey string) launchEnvShape {
+func watchLaunchEnv(root, reapKey string) launchplan.EnvShape {
 	passthrough, unset := loadDispatchEnvLists(root)
-	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true, WakeWatcherOn: wakeWatcherOnPath()}
+	return launchplan.EnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true, WakeWatcherOn: launchplan.WakeWatcherOnPath()}
 }
 
 // reportWithheldEnv tells the operator which variables a review session was
@@ -2201,22 +2202,22 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
-// applyLaunchEnv, the path `niwa dispatch` uses, and the settings document it
+// launchplan.ApplyEnv, the path `niwa dispatch` uses, and the settings document it
 // produces is the only one the launch carries. A sandboxed review's document
 // also carries watch.ReviewLaunchSettings' strictAllowlist, so a request to a
 // host off the allowlist is refused rather than asked about; Claude Code saves
 // the document with the session, and a continuation's saved-options check
 // requires the setting on every wake.
-func watchLaunchRequest(instancePath, prompt string, passthrough []string, sandbox bool, env launchEnvShape) launchRequest {
+func watchLaunchRequest(instancePath, prompt string, passthrough []string, sandbox bool, env launchplan.EnvShape) launchRequest {
 	spec := claudeLaunchSpec()
 	settings := map[string]any{}
-	workerEnv := applyLaunchEnv(spec, settings, os.Environ(), env)
+	workerEnv := launchplan.ApplyEnv(spec, settings, os.Environ(), env)
 	// The env object the saved-options check requires beside the sandbox key
 	// is always there: a review launch carries its reap key in it.
 	for k, v := range watch.ReviewLaunchSettings(sandbox) {
 		settings[k] = v
 	}
-	if doc, ok := renderLaunchSettings(settings); ok {
+	if doc, ok := launchplan.RenderSettings(settings); ok {
 		passthrough = append(passthrough, spec.Flags.Settings, doc)
 	}
 	return launchRequest{

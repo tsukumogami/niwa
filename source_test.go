@@ -14,7 +14,7 @@ import (
 
 // library is the packages the library is made of: the exported one and the
 // engines behind it. Each is a directory of this module.
-var library = []string{".", "internal/enginebase", "internal/sessionlist"}
+var library = []string{".", "internal/enginebase", "internal/launchplan", "internal/sessionlist"}
 
 // neverSkip is the packages whose tests report a check that can't run
 // through checkrun and never skip.
@@ -87,7 +87,7 @@ func TestTheLibraryLeavesTheProcessAlone(t *testing.T) {
 	}
 }
 
-// Each seam the listing shares with other commands is defined in the package
+// Each seam the library shares with the commands is defined in the package
 // that owns it, and nowhere in the command package.
 func TestSharedSeamsHaveOneOwner(t *testing.T) {
 	owners := map[string]string{
@@ -96,10 +96,21 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"GroupRegistryRoots": "internal/enginebase",
 		"DispatchLaunchSpec": "internal/enginebase",
 		"State":              "internal/sessionlist",
+		// How a worker session is started.
+		"ShapeEnv":             "internal/launchplan",
+		"AttributeEntries":     "internal/launchplan",
+		"RenderSettings":       "internal/launchplan",
+		"ResolveModel":         "internal/launchplan",
+		"DerivePermissionMode": "internal/launchplan",
+		"FilterMCPServerNames": "internal/launchplan",
+		"MergeDeclaredPlugins": "internal/launchplan",
+		"ResumedHook":          "internal/launchplan",
 	}
 	// The names they had in the command package, where a second definition
 	// would come back.
-	before := []string{"userHomeDir", "loadRegistry", "groupRegistryRoots", "dispatchLaunchSpec", "sessionState", "recordStoreRoot"}
+	before := []string{"userHomeDir", "loadRegistry", "groupRegistryRoots", "dispatchLaunchSpec", "sessionState", "recordStoreRoot",
+		"shapeLaunchEnv", "lineageEntries", "renderLaunchSettings", "resolveDispatchModel", "derivePermissionMode",
+		"filterMCPServerNames", "mergeDeclaredPlugins", "resumedHookHooks"}
 	for name, owner := range owners {
 		if got := count(t, owner, name); got != 1 {
 			t.Errorf("%s defines %s %d times, want once", owner, name, got)
@@ -107,7 +118,7 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 	}
 	for _, name := range before {
 		if got := count(t, "internal/cli", name); got != 0 {
-			t.Errorf("internal/cli defines %s, which the listing's packages own now", name)
+			t.Errorf("internal/cli defines %s, which one of the library's packages owns now", name)
 		}
 	}
 }

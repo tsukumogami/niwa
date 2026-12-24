@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/otelprecedence"
 )
 
@@ -76,9 +77,9 @@ func dispatchedFixtureSession(t *testing.T, skill string, withBrief bool) lineag
 	}
 
 	attrs, _ := attributeMap(t, got.settings)
-	id := attrs[attrDispatchID]
+	id := attrs[launchplan.AttrDispatchID]
 	if !authority.ValidDispatchID(id) {
-		t.Fatalf("%s = %q, want a dispatch id", attrDispatchID, id)
+		t.Fatalf("%s = %q, want a dispatch id", launchplan.AttrDispatchID, id)
 	}
 	raw := readSingleMappingJSON(t, root)
 	if raw["dispatch_id"] != id {
@@ -88,7 +89,7 @@ func dispatchedFixtureSession(t *testing.T, skill string, withBrief bool) lineag
 	if p, ok := raw["parent_session_id"].(string); ok {
 		record["parent_session_id"] = p
 	}
-	attrs[attrDispatchID] = dispatchIDPlaceholder
+	attrs[launchplan.AttrDispatchID] = dispatchIDPlaceholder
 	return lineageFixtureSession{LaunchedByNiwa: true, SessionRecord: record, ResourceAttributes: attrs}
 }
 
@@ -133,16 +134,16 @@ func TestLineageFixture_DispatchedWorkerCarriesDispatchIdentity(t *testing.T) {
 
 func TestLineageFixture_NoSkillMeansNoRequestedSkill(t *testing.T) {
 	s := dispatchedFixtureSession(t, "", true)
-	if v, ok := s.ResourceAttributes[attrRequestedSkill]; ok {
-		t.Errorf("a dispatch without --skill carries %s=%q; it must carry none", attrRequestedSkill, v)
+	if v, ok := s.ResourceAttributes[launchplan.AttrRequestedSkill]; ok {
+		t.Errorf("a dispatch without --skill carries %s=%q; it must carry none", launchplan.AttrRequestedSkill, v)
 	}
 	checkLineageFixture(t, "no_skill_means_no_requested_skill", lineageFixture{Sessions: []lineageFixtureSession{s}})
 }
 
 func TestLineageFixture_WorkspaceNameOnlyOnDispatchedSessions(t *testing.T) {
 	dispatched := dispatchedFixtureSession(t, "", false)
-	if dispatched.ResourceAttributes[attrWorkspace] != "test-ws" {
-		t.Errorf("a dispatched session carries %s=%q, want the workspace name", attrWorkspace, dispatched.ResourceAttributes[attrWorkspace])
+	if dispatched.ResourceAttributes[launchplan.AttrWorkspace] != "test-ws" {
+		t.Errorf("a dispatched session carries %s=%q, want the workspace name", launchplan.AttrWorkspace, dispatched.ResourceAttributes[launchplan.AttrWorkspace])
 	}
 
 	// The second session states the invariant rather than observing it: a

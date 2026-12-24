@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -51,7 +52,7 @@ func startDirTrustDirs(instancePath, dir string) []string {
 	dirs := []string{dir}
 	inRepo := false
 	instance := workspace.CanonicalPath(instancePath)
-	for d := workspace.CanonicalPath(dir); withinDir(instance, d) && d != instance; d = filepath.Dir(d) {
+	for d := workspace.CanonicalPath(dir); launchplan.WithinDir(instance, d) && d != instance; d = filepath.Dir(d) {
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err != nil {
 			continue
 		}

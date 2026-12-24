@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -417,11 +418,11 @@ func TestDispatchSessionStateDirEnv(t *testing.T) {
 		t.Errorf("the settings env lacks %s=%s: %s", config.SessionStateDirEnv, want, rec.Settings)
 	}
 
-	proc, env := shapeLaunchEnv([]string{config.SessionStateDirEnv + "=/elsewhere"}, launchEnvShape{})
+	proc, env := launchplan.ShapeEnv([]string{config.SessionStateDirEnv + "=/elsewhere"}, launchplan.EnvShape{})
 	if slices.ContainsFunc(proc, func(kv string) bool { return strings.HasPrefix(kv, config.SessionStateDirEnv+"=") }) || env.Len() != 0 {
 		t.Errorf("an inherited %s survived a launch without one: %q", config.SessionStateDirEnv, proc)
 	}
-	proc, _ = shapeLaunchEnv(nil, launchEnvShape{SessionStateDir: "relative/dir"})
+	proc, _ = launchplan.ShapeEnv(nil, launchplan.EnvShape{SessionStateDir: "relative/dir"})
 	if len(proc) != 0 {
 		t.Errorf("a relative directory was set: %q", proc)
 	}

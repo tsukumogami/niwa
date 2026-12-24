@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1116,10 +1117,10 @@ func TestDispatchAuthority_LineageAttributes(t *testing.T) {
 			}
 			for name, value := range map[string]string{"settings document": got.settings, "launch environment": got.env} {
 				attrs, _ := attributeMap(t, value)
-				if attrs[attrAuthorityLevel] != tc.level || attrs[attrAuthorityGrant] != tc.grant {
-					t.Errorf("%s: level %q grant %q, want %q and %q", name, attrs[attrAuthorityLevel], attrs[attrAuthorityGrant], tc.level, tc.grant)
+				if attrs[launchplan.AttrAuthorityLevel] != tc.level || attrs[launchplan.AttrAuthorityGrant] != tc.grant {
+					t.Errorf("%s: level %q grant %q, want %q and %q", name, attrs[launchplan.AttrAuthorityLevel], attrs[launchplan.AttrAuthorityGrant], tc.level, tc.grant)
 				}
-				for _, other := range []string{attrDispatchID, attrBriefID, attrWorkspace, "team"} {
+				for _, other := range []string{launchplan.AttrDispatchID, launchplan.AttrBriefID, launchplan.AttrWorkspace, "team"} {
 					if attrs[other] == "" {
 						t.Errorf("%s dropped %s: %q", name, other, value)
 					}
@@ -1207,10 +1208,10 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 	launchOTEL, _ := envValue(t, req.Env, "OTEL_RESOURCE_ATTRIBUTES")
 	for where, value := range map[string]string{"settings env": env["OTEL_RESOURCE_ATTRIBUTES"], "launch environment": launchOTEL} {
 		attrs, _ := attributeMap(t, value)
-		if attrs[attrDispatchID] != dispatchID {
-			t.Errorf("%s: %s is not the dispatch id", where, attrDispatchID)
+		if attrs[launchplan.AttrDispatchID] != dispatchID {
+			t.Errorf("%s: %s is not the dispatch id", where, launchplan.AttrDispatchID)
 		}
-		for _, name := range []string{attrDispatchSlug, attrBriefID, attrWorkspace} {
+		for _, name := range []string{launchplan.AttrDispatchSlug, launchplan.AttrBriefID, launchplan.AttrWorkspace} {
 			if attrs[name] == "" {
 				t.Errorf("%s: lineage attribute %s is missing", where, name)
 			}
@@ -1218,8 +1219,8 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 		if attrs["team"] != "x" {
 			t.Errorf("%s: the dispatcher's own attribute team=x is missing", where)
 		}
-		if attrs[attrAuthorityLevel] != "supervised" || attrs[attrAuthorityGrant] != "merge-pr" {
-			t.Errorf("%s: level %q grant %q, want supervised and merge-pr", where, attrs[attrAuthorityLevel], attrs[attrAuthorityGrant])
+		if attrs[launchplan.AttrAuthorityLevel] != "supervised" || attrs[launchplan.AttrAuthorityGrant] != "merge-pr" {
+			t.Errorf("%s: level %q grant %q, want supervised and merge-pr", where, attrs[launchplan.AttrAuthorityLevel], attrs[launchplan.AttrAuthorityGrant])
 		}
 	}
 

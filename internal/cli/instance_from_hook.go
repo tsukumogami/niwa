@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -595,7 +596,7 @@ func ephemeralMCPNotice(names []string) string {
 	if len(names) == 0 {
 		return ""
 	}
-	kept, dropped := filterMCPServerNames(names)
+	kept, dropped := launchplan.FilterMCPServerNames(names)
 
 	quoted := make([]string, len(kept))
 	for i, name := range kept {

@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
@@ -37,47 +38,10 @@ import (
 // This file resolves the inputs, validates every value, and composes the list.
 // It does not decide where the value goes; the dispatch path does.
 
-// The lineage attribute names, in the order niwa writes them. They are fixed:
-// other tools read them by name, so a rename here breaks every reader
-// silently. lineageAttributeNames pins the order and a test pins the list.
-//
-// The two authority attributes carry the dispatch's resolved level and grant
-// as observability only; the authority record in the instance is what any
-// reader that decides something reads.
-const (
-	attrDispatchID      = "niwa.dispatch.id"
-	attrDispatchSlug    = "niwa.dispatch.slug"
-	attrParentSessionID = "niwa.parent.session.id"
-	attrRequestedSkill  = "niwa.requested.skill"
-	attrBriefID         = "niwa.brief.id"
-	attrWorkspace       = "niwa.workspace"
-	attrAuthorityLevel  = "niwa.authority.level"
-	attrAuthorityGrant  = "niwa.authority.grant"
-	attrDispatchPurpose = "niwa.dispatch.purpose"
-)
-
-var lineageAttributeNames = []string{
-	attrDispatchID,
-	attrDispatchSlug,
-	attrParentSessionID,
-	attrRequestedSkill,
-	attrBriefID,
-	attrWorkspace,
-	attrAuthorityLevel,
-	attrAuthorityGrant,
-	attrDispatchPurpose,
-}
-
 // lineageNamespace is the prefix niwa owns. An inherited entry under it is
 // replaced by niwa's own value, or dropped when niwa sets none, so a worker
 // never carries a stale lineage attribute from whatever launched niwa.
 const lineageNamespace = "niwa."
-
-// lineageValuePattern is the alphabet every niwa value must fit. It leaves out
-// the characters that would split or corrupt the list (',', '=', '%', spaces,
-// quotes), so no value niwa writes can add an attribute or break the ones
-// beside it. A value outside it is dropped, not truncated or encoded.
-var lineageValuePattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 
 // The calling session's id and the dispatch id are checked through
 // authority.ValidSessionID and authority.ValidDispatchID: the authority
@@ -92,56 +56,6 @@ var requestedSkillPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z
 // what it claims to be, and reading it whole would be the wrong response.
 const maxLineageFileBytes = 1 << 20
 
-// lineageInputs are the values before validation. An empty field means the
-// value doesn't exist for this dispatch, and its attribute is left out.
-type lineageInputs struct {
-	DispatchID      string
-	Slug            string
-	ParentSessionID string
-	RequestedSkill  string
-	BriefID         string
-	Workspace       string
-	// AuthorityLevel is the resolved level's name. AuthorityGrant is the
-	// granted authorities joined with "/" (a comma would split the list), or
-	// "none" (see grantAttribute).
-	AuthorityLevel string
-	AuthorityGrant string
-	// Purpose is the purpose the dispatch's lineage entry records, "" when
-	// it records none.
-	Purpose string
-}
-
-// lineageEntries renders the inputs as `key=value` entries in the fixed order.
-// An empty value is left out. A value outside lineageValuePattern is left out
-// too, and warn gets one line naming the attribute -- never the value, which
-// may be input the developer didn't mean to publish.
-func lineageEntries(in lineageInputs, warn io.Writer) []string {
-	values := map[string]string{
-		attrDispatchID:      in.DispatchID,
-		attrDispatchSlug:    in.Slug,
-		attrParentSessionID: in.ParentSessionID,
-		attrRequestedSkill:  in.RequestedSkill,
-		attrBriefID:         in.BriefID,
-		attrWorkspace:       in.Workspace,
-		attrAuthorityLevel:  in.AuthorityLevel,
-		attrAuthorityGrant:  in.AuthorityGrant,
-		attrDispatchPurpose: in.Purpose,
-	}
-	entries := make([]string, 0, len(lineageAttributeNames))
-	for _, name := range lineageAttributeNames {
-		v := values[name]
-		if v == "" {
-			continue
-		}
-		if !lineageValuePattern.MatchString(v) {
-			fmt.Fprintf(warn, "niwa dispatch: %s left out: its value doesn't fit the attribute alphabet\n", name)
-			continue
-		}
-		entries = append(entries, name+"="+v)
-	}
-	return entries
-}
-
 // newDispatchID returns a version-4 UUID read from r, the dispatch's identity.
 // It is independent of the instance token: the token only has to be unique in
 // one workspace's directory, and this has to be unique everywhere the
@@ -155,28 +69,6 @@ func newDispatchID(r io.Reader) (string, error) {
 	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
 	h := hex.EncodeToString(b[:])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32], nil
-}
-
-// lineageSlug is the dispatch slug as an attribute value. The instance slug
-// separates words with '_', which the attribute alphabet leaves out, so each
-// '_' is written as '-'. The slug has no '-' of its own (sanitizeInstanceSlug
-// collapses every other character to '_'), so the mapping is one-to-one.
-func lineageSlug(slug string) string {
-	return strings.ReplaceAll(slug, "_", "-")
-}
-
-// lineageWorkspace is the workspace attribute's value: the name in the
-// workspace's own configuration, the same for every instance and every
-// machine -- not the instance's directory name, and not a local alias a
-// workspace was initialized under, which only names the instance directories.
-// A configuration that couldn't be read leaves the attribute out, and warn
-// says so.
-func lineageWorkspace(cfg *config.WorkspaceConfig, warn io.Writer) string {
-	if cfg == nil {
-		fmt.Fprintf(warn, "niwa dispatch: %s left out: the workspace configuration couldn't be read\n", attrWorkspace)
-		return ""
-	}
-	return cfg.Workspace.Name
 }
 
 // parentSessionVar is the raw value of the variable the agent's launch spec
@@ -654,8 +546,8 @@ func composeResourceAttributes(settingsValue, envValue string, own []string) (st
 // then niwa's own. When an inherited value can't be carried it says so on
 // warn, quoting nothing, and returns "": the dispatch goes ahead and the
 // worker keeps exactly the attributes it would have had without niwa.
-func composeDispatchLineage(warn io.Writer, spec agentplan.LaunchSpec, in lineageInputs) string {
-	own := lineageEntries(in, warn)
+func composeDispatchLineage(warn io.Writer, spec agentplan.LaunchSpec, in launchplan.AttributeInputs) string {
+	own := launchplan.AttributeEntries(in, warn)
 	settingsValue, err := userSettingsAttributes(spec, enginebase.HomeDir(), os.Getenv)
 	if err == nil {
 		var value string

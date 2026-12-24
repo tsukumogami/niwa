@@ -25,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -1155,10 +1156,10 @@ func TestRetaskAllowedSavedOptions(t *testing.T) {
 	argv = append(argv, spec.DetachedArgs...)
 	argv = append(argv, formatWorkdirGrant(spec, "/w")...)
 	argv = append(argv, buildDispatchPassthrough(spec.Flags, "work-0123abcd", "opus", "default")...)
-	doc, ok := renderLaunchSettings(map[string]any{
+	doc, ok := launchplan.RenderSettings(map[string]any{
 		config.RemoteControlAtStartupKey: true,
 		config.CrossSessionInboundKey:    crossSessionInboundAccept,
-		config.EnabledMcpjsonServersKey:  mcpApprovalList{names: []string{"docs"}},
+		config.EnabledMcpjsonServersKey:  launchplan.MCPApprovalList{Names: []string{"docs"}},
 		"env":                            map[string]string{config.ReapKeyEnv: "x"},
 	})
 	if !ok {
@@ -1384,7 +1385,7 @@ func TestRetaskLaunchEnvironmentNoLongerUsable(t *testing.T) {
 			c.spoil(t, dir)
 			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 			msg := assertRefusal(t, err, resumeTestInstance, clidoc.ReasonEnvironmentUnusable)
-			if want := field + " directory " + quoteEntry(dir) + " " + c.want; !strings.Contains(msg, want) {
+			if want := field + " directory " + launchplan.QuoteEntry(dir) + " " + c.want; !strings.Contains(msg, want) {
 				t.Errorf("refusal doesn't name the directory (%q): %s", want, msg)
 			}
 			if strings.Contains(msg, "--environment") {

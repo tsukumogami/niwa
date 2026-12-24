@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1305,7 +1306,7 @@ func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 				if code == 0 {
 					t.Fatalf("resume succeeded; want a refusal\nstdout:\n%s", stdout)
 				}
-				want := field + " directory " + quoteEntry(dir) + " " + c.want
+				want := field + " directory " + launchplan.QuoteEntry(dir) + " " + c.want
 				if !strings.Contains(stderr, `cannot resume "`+resumeTestInstance+`"`) || !strings.Contains(stderr, want) {
 					t.Errorf("standard error doesn't name the directory (%q):\n%s", want, stderr)
 				}

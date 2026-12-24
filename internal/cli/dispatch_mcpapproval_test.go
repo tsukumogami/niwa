@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -394,7 +395,7 @@ func TestDispatch_MCPApproval_UnreadableStateWarns(t *testing.T) {
 // prompt and no option at all.
 func TestWatchLaunches_CarryNoMCPApproval(t *testing.T) {
 	for _, sandbox := range []bool{false, true} {
-		req := watchReviewLaunch("/tmp/inst", "slug", "review this", "", sandbox, launchEnvShape{})
+		req := watchReviewLaunch("/tmp/inst", "slug", "review this", "", sandbox, launchplan.EnvShape{})
 		for _, el := range req.Passthrough {
 			if strings.Contains(el, config.EnabledMcpjsonServersKey) || strings.Contains(el, "enableAllProjectMcpServers") {
 				t.Fatalf("review launch (sandbox %v) carries an MCP approval: %v", sandbox, req.Passthrough)
@@ -425,7 +426,7 @@ func TestFilterMCPServerNames(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			kept, dropped := filterMCPServerNames(tc.in)
+			kept, dropped := launchplan.FilterMCPServerNames(tc.in)
 			if !slices.Equal(kept, tc.kept) || !slices.Equal(dropped, tc.dropd) {
 				t.Fatalf("filterMCPServerNames(%q) = (%q, %q), want (%q, %q)", tc.in, kept, dropped, tc.kept, tc.dropd)
 			}
@@ -434,14 +435,14 @@ func TestFilterMCPServerNames(t *testing.T) {
 
 	t.Run("cap", func(t *testing.T) {
 		var in []string
-		for i := 0; i < maxLaunchMCPServers+3; i++ {
+		for i := 0; i < launchplan.MaxMCPServers+3; i++ {
 			in = append(in, "s"+strings.Repeat("x", i%10)+string(rune('a'+i%26)))
 		}
-		kept, dropped := filterMCPServerNames(in)
-		if len(kept) != maxLaunchMCPServers || len(dropped) != 3 {
-			t.Fatalf("kept %d, dropped %d; want %d and 3", len(kept), len(dropped), maxLaunchMCPServers)
+		kept, dropped := launchplan.FilterMCPServerNames(in)
+		if len(kept) != launchplan.MaxMCPServers || len(dropped) != 3 {
+			t.Fatalf("kept %d, dropped %d; want %d and 3", len(kept), len(dropped), launchplan.MaxMCPServers)
 		}
-		if !slices.Equal(kept, in[:maxLaunchMCPServers]) || !slices.Equal(dropped, in[maxLaunchMCPServers:]) {
+		if !slices.Equal(kept, in[:launchplan.MaxMCPServers]) || !slices.Equal(dropped, in[launchplan.MaxMCPServers:]) {
 			t.Fatal("the cap must keep the first names in order and drop the rest")
 		}
 	})
@@ -461,7 +462,7 @@ func TestMCPApprovalListMarshal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := json.Marshal(mcpApprovalList{names: tc.in})
+			got, err := json.Marshal(launchplan.MCPApprovalList{Names: tc.in})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -476,20 +477,20 @@ func TestMCPApprovalListMarshal(t *testing.T) {
 	}
 
 	// Inside a rendered document it is one key holding an array.
-	doc, ok := renderLaunchSettings(map[string]any{config.EnabledMcpjsonServersKey: mcpApprovalList{names: []string{"example"}}})
+	doc, ok := launchplan.RenderSettings(map[string]any{config.EnabledMcpjsonServersKey: launchplan.MCPApprovalList{Names: []string{"example"}}})
 	if !ok || doc != `{"enabledMcpjsonServers":["example"]}` {
 		t.Fatalf("renderLaunchSettings = (%s, %v)", doc, ok)
 	}
 }
 
 func TestQuoteDroppedName(t *testing.T) {
-	if got := quoteDroppedName("bad name"); got != `"bad name"` {
+	if got := launchplan.QuoteDroppedName("bad name"); got != `"bad name"` {
 		t.Fatalf("quoteDroppedName = %s", got)
 	}
 	for _, name := range []string{strings.Repeat("x", 500), strings.Repeat("\x1b", 500), strings.Repeat("\u00e9", 200)} {
-		got := quoteDroppedName(name)
-		if len(got) > maxWarnedNameBytes {
-			t.Fatalf("quoted %d bytes, want at most %d: %s", len(got), maxWarnedNameBytes, got)
+		got := launchplan.QuoteDroppedName(name)
+		if len(got) > launchplan.MaxWarnedNameBytes {
+			t.Fatalf("quoted %d bytes, want at most %d: %s", len(got), launchplan.MaxWarnedNameBytes, got)
 		}
 		if !strings.HasPrefix(got, `"`) || !strings.HasSuffix(got, `"...`) {
 			t.Fatalf("a cut name must read as a quoted prefix and an ellipsis: %s", got)
