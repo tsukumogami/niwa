@@ -41,8 +41,9 @@ go get github.com/tsukumogami/niwa@main
 
 No niwa release holds the library yet, so this takes the newest commit of the
 `main` branch. `@latest` would take the newest release, which doesn't have it.
-Until a release does, "the release you build against" in this guide means the
-commit you took.
+Until a release does, read "a niwa release" in
+[the advice on which one to build against](#which-niwa-release-to-build-against)
+as the commit you took.
 
 niwa's `go.mod` asks for Go 1.26.12, so your program needs that version or a
 later one. An older go command, from 1.21 on, downloads it for you unless your
@@ -209,7 +210,7 @@ instance's root when all of these hold:
 - Its name holds no control character and no invisible formatting character.
 
 `LockInstance` needs the two files to be there and doesn't read them, so both can
-be empty. `RemovalVerdict` takes the same folders and reads both files.
+be empty. `RemovalVerdict` reads both.
 `instance.json` has to hold a JSON object, `{}` at the least, and
 `workspace.toml` has to give the workspace a name. When niwa can't read one of
 them, `RemovalAnswer` is never `AnswerRemoved`: it is `AnswerCouldNotCheck`, or
@@ -247,9 +248,9 @@ a person, but don't act on it: any program of the same account can write one.
 Your own process is refused too when it already holds the lock. On a platform
 niwa has no lock for, the error matches `ErrLockUnsupported`.
 
-The lock is a file niwa keeps under the home directory, found through `HOME` at
-each `LockInstance`. A program that runs with another `HOME` than niwa's commands,
-or changes its own, takes a lock they don't see.
+The lock is a file niwa keeps under the home directory, which each `LockInstance`
+call finds through `HOME`. A program that runs with another `HOME` than niwa's
+commands, or changes `HOME` while it runs, takes a lock they don't see.
 
 The lock ends with `Release` or with your process. A second `Release` does
 nothing, even when someone has taken the lock since. The lock keeps niwa's
@@ -557,8 +558,9 @@ No other file niwa writes is a published format, whatever its `schema` member
 says, and any other file may change at any release.
 
 Read `schema` before anything else: a file may be of a version later than the
-ones you know. A session mapping has no `schema` member, and that means version
-1. Look for the member all the same, because every later version carries it.
+ones you know. A session mapping has no `schema` member, and that means
+version 1. Look for the member all the same, because every later version carries
+it.
 
 Take care with an older niwa beside a newer one: when it rewrites a mapping of a
 later version, the members it doesn't know are lost.
