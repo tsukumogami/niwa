@@ -35,11 +35,6 @@ const (
 	cleanupJSONFlag            = "json"
 	cleanupWorkspaceFlag       = "workspace"
 	cleanupDiscardUnpushedFlag = "discard-unpushed"
-
-	// maxCleanupGateReasonBytes bounds the gate's stated reason a removal-gate
-	// refusal quotes, after credentials and escape sequences are scrubbed
-	// from it.
-	maxCleanupGateReasonBytes = 300
 )
 
 // The refusal words only cleanup prints. The others it shares with retask
@@ -885,7 +880,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		} else {
 			ended := cleanupEnded(root, dir, p, listing)
 			if allowed, reason := gate.CheckEnded(dir, p.sessionIDs, ended.Ended); !allowed {
-				detail := removalpass.ScrubGateText(reason, maxCleanupGateReasonBytes)
+				detail := removalpass.ScrubGateText(reason, removalpass.GateReasonMax)
 				if ended.Why != "" && removalpass.GateAnswerOf(gate) == clidoc.AnswerHeld {
 					detail += "; " + removalpass.WithheldReason(ended.Why)
 				}

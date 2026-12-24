@@ -860,7 +860,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	defer cc.Close()
 	ctx := removalpass.WithClaudeCalls(context.Background(), cc)
 	listSessions := listClaudeSessionsOnce(cc)
-	if kept := destroyPreflight(workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
+	if kept := destroyPreflight(cmd.ErrOrStderr(), workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, false)
 		answers := make([]string, 0, len(kept))
 		for _, k := range kept {
@@ -1225,7 +1225,7 @@ func loadWorkspaceName(workspaceRoot string) (string, error) {
 	configPath := filepath.Join(workspaceRoot, config.ConfigDir, config.ConfigFile)
 	result, err := config.Load(configPath)
 	if err != nil {
-		return "", fmt.Errorf("loading workspace config: %w", err)
+		return "", fmt.Errorf("loading workspace config: %w", config.ParseProblem(config.ConfigFile, err))
 	}
 	return removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, result.Config)
 }

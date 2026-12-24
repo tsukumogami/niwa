@@ -33,10 +33,12 @@ import (
 // never reads as no session. And so is a session record that can't be read or
 // parsed, for an instance no readable record names (removalpass.UnreadMayName).
 //
-// It prints nothing; the caller reports the result.
-func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list removalpass.ClaudeSessionLister) []removalpass.DestroyKept {
+// It prints none of what it found: the caller reports that. w takes only the
+// warnings the gate's secrets give, such as stored values that may be stale,
+// which the caller couldn't know of otherwise.
+func destroyPreflight(w io.Writer, workspaceRoot string, instanceDirs []string, step string, list removalpass.ClaudeSessionLister) []removalpass.DestroyKept {
 	return removalpass.PreflightKept(removalpass.PreflightRun{
-		Root: workspaceRoot, Dirs: instanceDirs, Step: step, List: list, Grace: idleGraceWarning,
+		Root: workspaceRoot, Dirs: instanceDirs, Step: step, List: list, Out: w, Grace: idleGraceWarning,
 		JobsRoot: oneUnitJobsRoot,
 		Processes: func() *removal.Listing {
 			return removalpass.ListProcessesFunc(context.Background(), removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot))

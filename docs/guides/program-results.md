@@ -1359,7 +1359,7 @@ Each check:
 
 | Field | Value |
 |---|---|
-| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
+| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
 | `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`. `items` is the per-finding record and `paths` only the check's repository list, so act on `items`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
@@ -2149,7 +2149,7 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   removed and cut at 40 characters.
 - A `removal-gate` refusal from cleanup quotes the reason the workspace's
   before-removal gate stated, with escape sequences, control characters and
-  anything shaped like a credential removed, cut at 300 bytes.
+  anything shaped like a credential removed, cut at 2400 bytes.
 - An `instance-in-use` refusal from cleanup names each process by its
   program's name and first argument, which whoever started it chose, with
   invisible characters, leading combining marks and anything shaped like a
@@ -2184,9 +2184,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   or `failed` when the workspace configuration or the global config won't
   load or carries a bad dispatch mode or authority key, and cleanup's
   `removal-gate` when it can't read the workspace's before-removal gate
-  setting (no gate ran then; the message is scrubbed and cut at 300 bytes as
-  a gate's reason is). Workspace check's warning that registry names were
-  left out quotes the same message.
+  setting (no gate ran then; the configuration's path and the message are
+  scrubbed and each cut at 400 bytes). Workspace check's warning that
+  registry names were left out quotes the same message. `removal-gate` is the
+  exception for a workspace configuration that doesn't parse: it gives only the
+  file and the line, never the parser's message.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
 retask and stop leave out one that fails it. Ids niwa checks before it uses
@@ -2675,7 +2677,7 @@ words. Which one isn't part of the contract.
 
 ## Removal answers by reason
 
-A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. A path that holds no instance state carries no answer, since nothing was found there.
+A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out, wasn't started because a secret it lists has no value (the detail names the keys and why), or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. A path that holds no instance state carries no answer, since nothing was found there.
 
 | Reason | Answer |
 |---|---|

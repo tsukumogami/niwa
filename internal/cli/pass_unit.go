@@ -226,7 +226,7 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 		switch {
 		case u.Disagreement != nil:
 			return []string{fmt.Sprintf("%s by a disagreement: %s refused: %s", prefix,
-				removal.ScrubEvidence(u.Disagreement.Step, 80), removal.ScrubEvidence(u.Disagreement.Message, removalpass.UnitEvidenceMax))}
+				removal.ScrubEvidence(u.Disagreement.Step, 80), removal.ScrubEvidence(u.Disagreement.Message, removalpass.GateReasonMax))}
 		case len(u.KeptBy) > 0:
 			out := []string{fmt.Sprintf("%s by %s: %s", prefix, removal.ScrubEvidence(string(u.KeptBy[0].Check), 40), keepDetail(u.KeptBy[0]))}
 			for _, k := range u.KeptBy[1:] {
@@ -234,7 +234,7 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 			}
 			return out
 		case u.KeptReason != "":
-			return []string{prefix + ": " + removal.ScrubEvidence(u.KeptReason, removalpass.UnitEvidenceMax)}
+			return []string{prefix + ": " + removal.ScrubEvidence(u.KeptReason, removalpass.GateReasonMax)}
 		}
 		return nil
 	}

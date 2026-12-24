@@ -204,7 +204,10 @@ log out for the last time, and the next login starts it again.
 
 `on` finds niwa on your `PATH` and keeps `PATH`, `CLAUDE_CONFIG_DIR`,
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
-entry others can write, which it names. Run it again after one of them
+entry others can write, which it names. When a vault's client, such as
+`infisical`, is only in an entry left out, a watcher the item starts can't find
+it, and the secrets an answers command lists from that vault have no value:
+stored values don't stand in for a missing client. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
 removes everything it wrote and exits 1. An item installed earlier is removed
@@ -1426,16 +1429,20 @@ Each table takes `command` (run with `sh -c` from the workspace root),
 `PATH`, `/usr/local/bin:/usr/bin:/bin` when left out), `env` (names of
 variables to pass through from niwa's environment, each listed once) and
 `secrets` (names of workspace secrets the command receives). `secrets` works
-exactly as on `[session.on_reap]` and `[session.before_remove]` (see
+exactly as on `[session.on_reap]` (see
 "Secrets for the removal commands" in the ephemeral session instances guide):
 each name must be declared in this file's `[env.secrets]` or
 `[claude.env.secrets]` and can't also be in the table's `env`; the names
 resolve from the same layers, once per pass or act for each table, inside the
 pass's or act's budget, with one warning line naming any that didn't resolve
-(the command then runs without them); the values reach only the command's
-process environment, never its command line or request; and every value is
-replaced by `***` in what niwa keeps of the command's stderr, in any detail
-or reason a line or the kept state carries, and in a question-owner's lists.
+and one for each vault project whose stored values were used in its place. The
+command runs without a name that didn't resolve. When your personal config sets
+a name and can't give its value, the workspace's value isn't used in its place;
+when your personal config can't be read, no listed name gets a value. The
+values reach only the command's process environment, never its command line or
+request; and every value is replaced by `***` in what niwa keeps of the
+command's stderr, in any detail or reason a line or the kept state carries, and
+in a question-owner's lists.
 A table with no `command` is the same as no table. A key the observer doesn't
 know, a timeout over 20s, an `env` name that's malformed, repeated or also
 declared in `[session.env]`, or a `secrets` name that isn't declared,

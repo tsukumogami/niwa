@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,7 +210,7 @@ func TestDestroy_AnUnreadableSessionStoreKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, store, "not a directory")
-	kept := destroyPreflight(f.root, []string{f.inst}, removalpass.RemoveStepDestroy, func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return f.fake.rows, nil })
+	kept := destroyPreflight(io.Discard, f.root, []string{f.inst}, removalpass.RemoveStepDestroy, func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return f.fake.rows, nil })
 	if len(kept) != 1 || kept[0].Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(strings.Join(kept[0].Reasons, " "), "could not read the session store") {
 		t.Errorf("kept = %+v, want the instance kept for the unread store", kept)
 	}
