@@ -261,7 +261,7 @@ func TestNamesThatExpandAreTooLarge(t *testing.T) {
 	}
 }
 
-const tooLongNames = "some/file.toml has table and key names that are too long: written out in full, as in table.key, once for each key, array and inline table, they come to more than 64 MiB; shorten the longest names or keep less under them"
+const tooLongNames = "some/file.toml has table and key names that are too long: written out in full, as in table.key, once for each part of a name and each array and inline table, they come to more than 64 MiB; shorten the longest names or keep less under them"
 
 func TestNamesLimit(t *testing.T) {
 	// A header of n bytes counts n+1, and each key under it n+1 again and one

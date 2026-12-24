@@ -448,9 +448,10 @@ It never ends the process either.
 niwa, its commands and this library alike, reads a TOML file of at most 16 MiB,
 nested at most 64 levels deep, where each open array and each part of a table or
 key name is a level. Its table and key names can come to at most 64 MiB, written
-out in full (`table.key`) once for each key, array and inline table. niwa's
-parser never sees a file past one of these limits, and the error for such a file
-names it and says which limit it is past. No setting changes them.
+out in full (`table.key`) once for each part of a name and each array and inline
+table. niwa's parser never sees a file past one of these limits, and the error
+for such a file names it and says which limit it is past. No setting changes
+them.
 
 A warning `niwa sessions` or `niwa reap --verdict-only` prints to
 standard error comes back in the `Warnings` of the `SessionList` or the `Verdict`.
