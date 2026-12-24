@@ -1802,7 +1802,9 @@ that are already gone too. When one of those still leads to a job directory of a
 session Claude Code no longer lists, `niwa destroy --workspace`, and `niwa
 destroy` in a workspace with no instances, keep the workspace, name the directory
 and the `niwa cleanup` command that removes it. A record that can't be read keeps
-the workspace too. With `--keep-session` neither looks.
+the workspace too. When the cleanup keeps the directory as well, `--keep-session`
+removes the workspace without looking; the directory then stays with no record
+leading to it, for you to remove by hand.
 
 When Claude Code's sessions can't be listed, `niwa destroy` and `niwa destroy
 --workspace` stop before they remove anything. `niwa destroy --force` still

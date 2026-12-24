@@ -11,7 +11,7 @@ import (
 )
 
 // mountInfoPath lists this process's mounts, on Linux alone. Empty means the
-// system has no such list and mountsUnder isn't asked. A variable so tests can
+// system has no such list and noMountUnder asks nothing. A variable so tests can
 // name a mount without making one, which takes root.
 var mountInfoPath = func() string {
 	if runtime.GOOS == "linux" {

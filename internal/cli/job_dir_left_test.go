@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -559,6 +560,40 @@ func TestDestroyWorkspaceKeepsARecordThatLeadsToAJobDirectory(t *testing.T) {
 			}
 			assertNothingAt(t, root, "destroy succeeded")
 		})
+	}
+}
+
+// When the cleanup the refusal names keeps the directory too, the refusal has
+// named the other way on: --keep-session, which leaves the directory.
+func TestDestroyWorkspaceNamesAWayOnWhenTheCleanupKeepsTheDirectoryToo(t *testing.T) {
+	root, jobDir := leftDestroySetup(t, false, true, false)
+	if err := os.RemoveAll(filepath.Join(root, "alpha")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(jobDir, "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+
+	savedPlace := cleanupPlace
+	cleanupPlace = func(string) attribution.Attribution { return testPerson }
+	t.Cleanup(func() { cleanupPlace = savedPlace })
+
+	refusal := runDestroy(destroyCmd, nil)
+	if _, _, err := runCleanupCommand(t, ownerSID); err == nil || !names(err.Error(), jobDir) {
+		t.Fatalf("cleanup err = %v; want one that keeps %s", err, jobDir)
+	}
+	if refusal == nil || !strings.Contains(refusal.Error(), "niwa destroy --workspace --keep-session") {
+		t.Errorf("err = %v; want a refusal that names --keep-session", refusal)
+	}
+
+	setKeepSession(t, true)
+	if err := runDestroy(destroyCmd, nil); err != nil {
+		t.Fatalf("destroy --keep-session: %v", err)
+	}
+	assertNothingAt(t, root, "destroy --keep-session succeeded")
+	if _, err := os.Lstat(link); err != nil {
+		t.Errorf("the directory --keep-session leaves is gone: %v", err)
 	}
 }
 

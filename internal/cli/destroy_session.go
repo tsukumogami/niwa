@@ -107,13 +107,14 @@ func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, ins
 // directory: one whose session Claude Code no longer lists. A reap keeps such
 // a record when its instance is gone and it couldn't remove the directory. The
 // directory isn't judged or removed here; the error names the command that
-// does both. handled are the records whose directories the caller sees to
+// does both, and --keep-session for a directory that command keeps too.
+// handled are the records whose directories the caller sees to
 // itself, and next is the destroy to run after the cleanup. A record, a jobs
 // root or a listing that can't be read refuses too, the listing only once a
 // directory is found.
 func refuseRecordsLeftWithRoot(ctx context.Context, f *removalpass.JobDirFinisher, handled []workspace.SessionMapping, list removalpass.ClaudeSessionLister, next string) error {
 	unknown := func(err error) error {
-		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: whether a session record in it still leads to a job directory is unknown: %w; run %s again once that is settled", err, next), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: whether a session record in it still leads to a job directory is unknown: %w; run %s again once that is settled, or run %s --keep-session, which removes the workspace and leaves any such directory with nothing leading to it", err, next, next), clidoc.AnswerCouldNotCheck)
 	}
 	mappings, unread, err := workspace.ReadSessionStore(f.WorkspaceRoot)
 	if err != nil {
@@ -145,7 +146,7 @@ func refuseRecordsLeftWithRoot(ctx context.Context, f *removalpass.JobDirFinishe
 		if slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool { return r.SessionID == m.SessionID }) {
 			continue
 		}
-		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: session %s's job directory %s is still there, and only its session record in the workspace leads to it; remove it with niwa cleanup %s, then run %s again", m.SessionID, dir, m.SessionID, next), clidoc.AnswerHeld)
+		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: session %s's job directory %s is still there, and only its session record in the workspace leads to it; remove it with niwa cleanup %s, then run %s again, or run %s --keep-session, which removes the workspace and leaves the directory for you to remove by hand", m.SessionID, dir, m.SessionID, next, next), clidoc.AnswerHeld)
 	}
 	return nil
 }
