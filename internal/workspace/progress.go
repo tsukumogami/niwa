@@ -62,8 +62,9 @@ type CreateOptions struct {
 	PendingMarker func(instanceRoot string) error
 	// RemoveOnFailure makes a create that fails leave no directory in the two
 	// cases where one otherwise stays: a failed save of the instance's state
-	// and a failed delivery outside the instance. For a caller that gives
-	// nobody the directory until the create has succeeded.
+	// and a failed delivery outside the instance. A create that finds anything
+	// at the directory's path fails and changes nothing there. For a caller that
+	// gives nobody the directory until the create has succeeded.
 	RemoveOnFailure bool
 }
 

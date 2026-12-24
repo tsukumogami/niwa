@@ -715,6 +715,14 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 // instance on disk.
 func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (outcome CreateOutcome, failed error) {
 	if opts.RemoveOnFailure {
+		// What fails is removed, so it has to be this create's own. The caller
+		// holds the lock of the instance's name.
+		path := filepath.Join(workspaceRoot, instanceName)
+		if _, err := os.Lstat(path); err == nil {
+			return CreateOutcome{}, fmt.Errorf("something is already at %s, and this create didn't make it, so niwa changed nothing there; look at what it holds and move or remove it", path)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return CreateOutcome{}, fmt.Errorf("looking for the instance directory: %w", err)
+		}
 		defer func() {
 			if failed != nil {
 				failed = a.removeFailedCreate(workspaceRoot, filepath.Join(workspaceRoot, instanceName), outcome.InstanceRoot != "", failed)
