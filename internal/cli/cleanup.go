@@ -146,7 +146,12 @@ Only once every check has passed does the removal run: the agent's entry
 through Claude Code's own removal (niwa runs it; the caller never does),
 which lists the session again and refuses one that is
 running, then the linked worktrees and the instance directory, then the
-session record, which the workspace's on-reap command settles. A removal step
+session record, which the workspace's on-reap command settles. When the
+session's job directory is still there with the entry gone, because Claude
+Code's removal left it or because the entry went earlier, cleanup removes it
+itself before the instance, once it is shown to be the session's, unused and
+without work; otherwise it stays, with the instance and the record that lead
+to it, and the refusal names it. A removal step
 that fails stops there, and the refusal says what happened to each record
 and, under --discard-unpushed once the instance's removal has started, lists
 the work the scan found, which may already be gone. The launch record, the

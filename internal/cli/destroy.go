@@ -195,7 +195,10 @@ Claude Code deletes each of those job directories with its session, so destroy
 judges what they hold by the rule it judges the instance by, and refuses,
 removing nothing, when one holds work (an unpushed commit in a scratch clone,
 say) or can't be read. The refusal names the session and its job directory.
---force removes them anyway and lists that work. With --keep-session the job
+--force removes them anyway and lists that work. When a job directory is still
+there with its session's entry gone, destroy removes it itself before the
+instance; one it can't remove stops destroy with the path named and keeps the
+instance and the session's record. With --keep-session the job
 directories stay and aren't judged. The sessions and their mappings are read
 once more right before the first removal; if they changed, destroy keeps
 everything, --force included.

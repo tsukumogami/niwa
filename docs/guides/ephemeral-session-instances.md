@@ -447,6 +447,8 @@ doesn't look for one in an instance with no mapped session.
   can't be read, destroy can't tell whether a mapped session is running, so it
   refuses an instance that has one and says the listing failed. `--force`
   proceeds. An instance with no mapped session never needs the listing.
+- **A job directory left behind stops the teardown** when destroy can't remove
+  it. See "A job directory Claude Code leaves behind" below.
 - **Other failures don't block the teardown.** If `claude rm` fails, destroy
   warns, leaves the session, and still removes the instance:
 
@@ -1752,11 +1754,57 @@ alone, so the worktree case above applies to them. It is the one holding the
 files the keep record names with `job:` paths, and the reap moves those files
 into the kept set from there. When the named files are in more than one
 session's directory, niwa can't tell which the record means, and keeps the
-unit. A reap of an unmarked unit runs no `claude rm` and judges only the job
-directory of the session the unit belongs to. A jobs root that isn't there
+unit. A reap of an unmarked unit runs no `claude rm`. It judges the job
+directory of the session the unit belongs to with the instance, and any other
+that is left of a session mapped to the instance alone. A jobs root that isn't there
 leaves it no directory to judge, but the session's liveness then reads as
 unreadable (see [The liveness rule](#the-liveness-rule)), so the unit is kept
 either way.
+
+**A job directory Claude Code leaves behind.** Claude Code can drop a session's
+agent entry and leave its job directory on disk, and after that no `claude rm`
+finds the directory again. niwa doesn't count a session as removed while its
+directory is there. After every `claude rm` that reports success it looks for the
+directory, for up to three seconds in case the deletion is still going on, and a
+session whose entry went earlier gets the same look before its instance or its
+record goes. `niwa cleanup`, `niwa destroy`, `niwa retire` and the reap then
+remove the directory themselves, the reap also for a session record whose
+instance is already gone.
+
+By then only the directory's name leads to it: its first characters are the
+session's id. So right before anything in it is removed, niwa checks that:
+
+- no other directory under the jobs root matches the session's id, and a
+  `state.json` in this one, when there is one, names the session;
+- Claude Code lists neither the session nor any other the directory could
+  belong to, and no other session record of the workspace could name it;
+- no process works in it or holds a file in it open;
+- it passes the same check for links, owners and modes as before a `claude rm`;
+- the rule that judges every job directory lets it go.
+
+Anything that can't be read keeps it. `niwa destroy --force` and `niwa cleanup
+--discard-unpushed` waive the last of these and no other. The removal then works
+from an open descriptor of the directory, follows no link and doesn't leave its
+filesystem. It gives a read-only directory below it the owner's write permission,
+which a Go module cache needs.
+
+The directory goes first, then the instance, then the session record, because
+those two lead to it. When the directory has to stay, or the removal breaks off or
+a pass runs out of time, they stay too, the message names the directory and the
+reason, and the next run goes on with what is left. A reap settles a stored
+session record with such a directory after those without one.
+
+Three limits:
+
+- niwa reads the tree before the judgment, compares it afterwards, and compares
+  each entry once more right before it deletes it. Something written between that
+  last comparison and the delete, or into a file that is already open without
+  changing its size and time, isn't seen.
+- Where a removal broke off inside a clone, the rest of the clone is judged as
+  ordinary files. With `job_scratch = "unique"` they keep the directory, and it
+  goes with `niwa cleanup --discard-unpushed`.
+- `niwa watch discard` doesn't do any of this yet, and niwa doesn't look for a job
+  directory that no instance or session record of the workspace leads to.
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -1802,7 +1850,7 @@ directory reached through a link: run
 `claude rm <id>` yourself. The way out is printed after the failure's text,
 never cut off by the bound on it. A reap makes the same check for a unit
 marked over, and a refusal keeps the unit. A reap of an unmarked unit runs no
-`claude rm`, so it makes no such check.
+`claude rm` and makes the check only when a job directory was left behind.
 `docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why,
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
 the system-binary shims, and
