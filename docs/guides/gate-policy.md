@@ -2079,9 +2079,9 @@ write the folder in front of the path: `rm -f /path/repo/src/**/*.json`, or
 with a `cd` known only at run time and a `cd ..` may end up in the `.niwa`
 directory the worktree is in. A plain name is refused there when its first part
 is in that directory, in any letter case, when it is `authority.json` or
-`workspace.toml`, when the directory can't be read, and when the line names it
-or a directory in it: `for d in a b; do cd "$d"; rm -f instance.json; cd ..;
-done` is denied. Write `(cd "$d" && rm -f instance.json)` or
+`workspace.toml`, when the directory can't be read, and when the line names
+`.niwa` or a directory in it: `for d in a b; do cd "$d"; rm -f instance.json;
+cd ..; done` is denied. Write `(cd "$d" && rm -f instance.json)` or
 `rm -f "$d/instance.json"` in the loop.
 Where the path is `.`, write the folder instead of it: `gofmt -w "$root"`, not
 `cd "$root" && gofmt -w .`. For a pattern in a folder known only at run time,

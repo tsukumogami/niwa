@@ -159,7 +159,9 @@ func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathE
 //     wherever the line is.
 //   - The directories the line could be in (reachesFrom): the one it starts
 //     in, and each one its moves lead to from there, in any order and any
-//     number of times. The write is judged in each as if the line had said so.
+//     number of times. The write is judged in each as if the line had said
+//     so, except for a plain name in a .niwa directory the line only strays
+//     into (strayName).
 //
 // A write neither reaches keeps the answer it had.
 type lineDirs struct {
@@ -220,7 +222,7 @@ func newLineDirs(cmds []shellops.Command, env PathEnv, stop *atomic.Bool) *lineD
 // lineMoves returns the directory changes cmds make: each directory the line
 // reader placed a command in, the operand of each cd, chdir and pushd, and the
 // directory env, sudo and git are told to run in. One known only at run time
-// is left out, and sets strays.
+// is left out; strays is whether a cd, chdir or pushd had one.
 func lineMoves(cmds []shellops.Command, env PathEnv) (out []lineMove, strays bool) {
 	seen := map[lineMove]bool{}
 	add := func(m lineMove) {
@@ -511,6 +513,8 @@ func (l *lineDirs) followMoves(moves []lineMove) {
 		}
 		l.dirs = append(l.dirs, lineDir{path: d, gone: !there, above: climbed && l.isAbove(d)})
 	}
+	// from and move say which move led to the directory both is given, for
+	// nameNiwa. They are empty for the line's own directory and a full path.
 	from, move := "", ""
 	// A .. after a link leads elsewhere by name than on disk: both count.
 	both := func(d string) {
