@@ -462,7 +462,8 @@ since the last release:
 - A name counts anywhere under `## Breaking changes`, in backquotes or a list or
   under a deeper heading, up to the next heading that starts with `#` or `##`.
   Headings underlined with `=` or `-` aren't seen, and a name in an HTML comment
-  counts.
+  counts. A name in underscores (`_name_`) reads as part of a longer one, so use
+  backquotes or asterisks.
 - A longer name doesn't stand in for a shorter one: `SomeType.Field` in the notes
   doesn't carry a line for `SomeType`.
 

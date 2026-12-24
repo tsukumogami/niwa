@@ -134,6 +134,15 @@ func TestWhatTheNotesCantBeHeldTo(t *testing.T) {
 	}
 }
 
+// The answer comes from the ledger and the tags alone, so a tree that can't be
+// built has one too.
+func TestReleaseNotesBuildsNothing(t *testing.T) {
+	root := released(t, nil)
+	commit(t, root, map[string]string{ledgerFile: answerLine, "lib.go": "package lib\n\nfunc Answer( {\n"})
+	lacks(t, root, "with a library that doesn't build", "", "Answer")
+	carries(t, root, "with a library that doesn't build, named", answerNote)
+}
+
 func TestReleaseNotesLeavesNothingBehind(t *testing.T) {
 	root := released(t, nil)
 	commit(t, root, map[string]string{ledgerFile: answerLine})
@@ -163,12 +172,19 @@ func TestWhereANameCounts(t *testing.T) {
 		"## Breaking changes\n#1 is fixed\n" + name:                      true,
 		"## Breaking changes\n## Breaking changes\n" + name:              true,
 
+		"- ```sh\n  # x\n  ```\n## Breaking changes\n" + name:        true,
+		"## Breaking changes\n2. > ~~~\n   > # x\n   > ~~~\n" + name: true,
+		"## Breaking changes\n```\n- ```\n# x\n```\n" + name:         true,
+
 		name:                                                               false,
 		name + "\n## Breaking changes\n":                                   false,
 		"## Breaking changes\n## Fixes\n" + name:                           false,
 		"## Breaking changes\n# Next\n" + name:                             false,
 		"## Breaking changes\r\n##\r\n" + name:                             false,
 		"## Breaking changes\n```\n```\n## Fixes\n" + name:                 false,
+		"## Breaking changes\n- ```sh\n  x\n  ```\n## Fixes\n" + name:      false,
+		"## Breaking changes\n1. ```\n   x\n   ```\n## Fixes\n" + name:     false,
+		"## Breaking changes\n> ```\n> x\n> ```\n## Fixes\n" + name:        false,
 		"### Breaking changes\n" + name:                                    false,
 		"# Breaking changes\n" + name:                                      false,
 		"##Breaking changes\n" + name:                                      false,

@@ -55,6 +55,8 @@ func unshippedBreaks(ctx context.Context, root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// compatibility answers such a clone with a did-not-run line, which outside
+	// CI is no failure. This runs just before a tag, by hand too, so it fails.
 	if why != "" && why != checkrun.NoEarlierRelease {
 		return nil, errors.New("this clone can't say which breaks the last release shipped: fetch the full history and the release tags")
 	}
@@ -100,7 +102,8 @@ func declaredSince(ctx context.Context, root, module, tag string) ([]declaration
 
 var (
 	heading = regexp.MustCompile(`^ {0,3}(#{1,6})(?:[ \t](.*))?$`)
-	fence   = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})(.*)$")
+	// A block may open on the line of a list item or a quote.
+	fence = regexp.MustCompile("^((?:[ \t>]|[-*+][ \t]|[0-9]{1,9}[.)][ \t])*)(`{3,}|~{3,})(.*)$")
 )
 
 // breakingSection is the text of notes, which is Markdown, under each
@@ -116,10 +119,11 @@ func breakingSection(notes string) string {
 			switch {
 			case open == "":
 				// Backquotes after the opening ones make it code in a line of text.
-				if m[1][0] == '~' || !strings.Contains(m[2], "`") {
-					open = m[1]
+				if m[2][0] == '~' || !strings.Contains(m[3], "`") {
+					open = m[2]
 				}
-			case strings.HasPrefix(m[1], open) && strings.TrimSpace(m[2]) == "":
+			// After a list marker the marks are the block's text, and don't end it.
+			case strings.Trim(m[1], " \t>") == "" && strings.HasPrefix(m[2], open) && strings.TrimSpace(m[3]) == "":
 				open = ""
 			}
 		} else if m := heading.FindStringSubmatch(line); m != nil && open == "" && len(m[1]) <= 2 {
