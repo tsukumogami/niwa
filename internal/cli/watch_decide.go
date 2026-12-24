@@ -97,6 +97,7 @@ const (
 	decideNotWaiting      = "not-waiting"
 	decideStopUnconfirmed = "stop-unconfirmed"
 	decideStoreTampered   = "store-tampered"
+	decideStagedEarlier   = "staged-earlier"
 	decideCopyLimit       = "copy-limit"
 	decideKotoFailed      = "koto-failed"
 	decideAlreadyDecided  = "already-decided"
@@ -804,7 +805,7 @@ func (d *decideRun) waitingCheck() (openQuestion, error) {
 	}
 	q, ok := parseOpenQuestion(out, d.rec.StagedSession)
 	if !ok {
-		return openQuestion{}, refuseDecide(decideNotWaiting, "no open question is addressed to %s; the session hasn't asked for a decision yet", d.rec.StagedSession)
+		return openQuestion{}, refuseDecide(decideNotWaiting, "no open question is addressed to %s; the session hasn't asked for a decision yet, or stopped without one; what it wrote is in %s", d.rec.StagedSession, d.rec.InstancePath)
 	}
 	if _, code, err := d.kotoIn(snap, "status", q.Session); err != nil || code != 0 {
 		return openQuestion{}, refuseDecide(decideNotWaiting, "koto status on %s didn't succeed (%s)", q.Session, kotoOutcome(code, err))
@@ -939,16 +940,15 @@ func (d *decideRun) tamperCheck() error {
 	if err != nil {
 		return refuseDecide(decideStoreTampered, "the instance's settings can't be read: %v", err)
 	}
-	// The record doesn't keep the ask posture the session launched with, so
-	// either of the two documents niwa writes passes.
-	if plainErr := watch.VerifyDocumentSettings(merged, inst, false, d.store); plainErr != nil {
-		if askErr := watch.VerifyDocumentSettings(merged, inst, true, d.store); askErr != nil {
-			return refuseDecide(decideStoreTampered, "%v (and under the operator-approval posture: %v)", plainErr, askErr)
-		}
-	}
 	digest, err := watch.ReviewSettingsDigest(inst)
 	if err != nil || d.rec.SettingsDigest == "" || digest != d.rec.SettingsDigest {
 		return refuseDecide(decideStoreTampered, "the instance's settings changed since niwa staged the session")
+	}
+	// The settings are the ones niwa staged. When they still don't verify, an
+	// older niwa staged them, or one at another path, which their hooks name,
+	// and nobody tampered with anything.
+	if err := watch.VerifyDocumentSettings(merged, inst, false, d.store); err != nil {
+		return refuseDecide(decideStagedEarlier, "an older niwa, or one at another path, staged this session, and its settings aren't the ones this niwa requires; read what it wrote in %s, then %s", inst, dismissReviewHint(d.rec))
 	}
 	if err := watch.CheckStoreTree(d.store.Live); err != nil {
 		return copyRefusal(err, "checking live/")

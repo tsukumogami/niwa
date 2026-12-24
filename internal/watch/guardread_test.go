@@ -297,7 +297,7 @@ func TestGuardReadDecision_FailsClosed(t *testing.T) {
 func TestReadGuard_AskPostureDenyStands(t *testing.T) {
 	f := newReadGuardFixture(t)
 	inst := t.TempDir()
-	if err := ApplyDocumentSettings(inst, true, f.store); err != nil {
+	if err := ApplyDocumentSettings(inst, true, f.store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	merged := readSettings(t, inst)

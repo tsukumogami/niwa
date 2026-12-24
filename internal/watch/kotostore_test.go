@@ -138,7 +138,7 @@ func TestKotoStore_RemoveLive(t *testing.T) {
 func TestApplyDocumentSettings_StoreIsTheOnlyAddedWritePath(t *testing.T) {
 	inst := t.TempDir()
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(inst, false, store); err != nil {
+	if err := ApplyDocumentSettings(inst, false, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))

@@ -194,7 +194,7 @@ policy allows and whether the dispatched model supports the mode.
 
 ## What it doesn't cover
 
-The setting is read by `niwa dispatch` only. `niwa watch` review sessions run
-under their own containment setting and forward no permission mode, and
-ephemeral sessions provisioned by the SessionStart hook aren't launched by
-dispatch, so neither is affected.
+The setting is read by `niwa dispatch` only. `niwa watch` sets the permission
+mode of its own review and document sessions (see
+[watch-reviews.md](watch-reviews.md)), and ephemeral sessions provisioned by the
+SessionStart hook aren't launched by dispatch, so neither is affected.

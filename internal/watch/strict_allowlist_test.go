@@ -30,7 +30,7 @@ func TestCheckReviewSavedOptionsRequiresStrictAllowlist(t *testing.T) {
 		t.Fatalf("refusal for a missing strictAllowlist (the check that stops Claude Code asking about an unlisted host) prints an env value")
 	}
 
-	accepted := []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", withStanza}
+	accepted := []string{"--name", "watch_acme_widget_7", "--permission-mode", "dontAsk", "--strict-mcp-config", "--settings", withStanza}
 	if err := CheckReviewSavedOptions(accepted, true); err != nil {
 		var got *SavedOptionsError
 		flag := ""

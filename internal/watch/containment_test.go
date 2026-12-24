@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -60,7 +61,7 @@ func countPreToolUseMatcher(t *testing.T, settings map[string]any, matcher strin
 	return n
 }
 
-// TestApplyReviewSettings_NoSandbox writes only the Bash post-guard hook and
+// TestApplyReviewSettings_NoSandbox writes the hooks every mode needs and
 // leaves no sandbox stanza and no egress-deny hook.
 func TestApplyReviewSettings_NoSandbox(t *testing.T) {
 	inst := t.TempDir()
@@ -83,14 +84,10 @@ func TestApplyReviewSettings_NoSandbox(t *testing.T) {
 	if n := countPreToolUseMatcher(t, got, egressDenyMatcher); n != 0 {
 		t.Errorf("no-sandbox apply must not add the egress-deny hook, got %d", n)
 	}
-	if n := countPreToolUseMatcher(t, got, fsGuardMatcher); n != 0 {
-		t.Errorf("no-sandbox apply must not add the filesystem-guard hook, got %d", n)
+	if n := countPreToolUseMatcher(t, got, fsGuardMatcher); n != 1 {
+		t.Errorf("no-sandbox apply must add the filesystem-guard hook exactly once, got %d", n)
 	}
-	// No fail-closed permission mode is imposed.
 	if perms, ok := got["permissions"].(map[string]any); ok {
-		if _, present := perms["defaultMode"]; present {
-			t.Error("ApplyReviewSettings must not set permissions.defaultMode")
-		}
 		if _, present := perms["ask"]; present {
 			t.Error("ApplyReviewSettings must not set permissions.ask")
 		}
@@ -155,10 +152,6 @@ func TestApplyReviewSettings_Sandbox(t *testing.T) {
 	if _, ok := perms["deny"]; !ok {
 		t.Error("pre-existing permissions.deny was dropped")
 	}
-	// No fail-closed permission mode is imposed.
-	if _, present := perms["defaultMode"]; present {
-		t.Error("ApplyReviewSettings must not set permissions.defaultMode")
-	}
 }
 
 // preToolUseCommand returns the command string of the first PreToolUse hook with the
@@ -183,113 +176,57 @@ func preToolUseCommand(t *testing.T, settings map[string]any, matcher string) st
 	return ""
 }
 
-// TestApplyReviewSettings_AskPosture writes the operator-approval posture: the
-// non-bypass permission mode, the auto-allow hook, and the --ask-outside filesystem
-// guard, on top of the sandbox baseline.
-func TestApplyReviewSettings_AskPosture(t *testing.T) {
-	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true, true); err != nil {
-		t.Fatalf("ApplyReviewSettings(sandbox, ask): %v", err)
-	}
-	got := readSettings(t, inst)
-	if err := VerifyReviewSettings(got, inst, true, true); err != nil {
-		t.Errorf("ask-posture settings do not verify: %v", err)
-	}
-	// permissions.defaultMode owned as "default" so a hook ask is honored.
-	perms, ok := got["permissions"].(map[string]any)
-	if !ok || perms["defaultMode"] != "default" {
-		t.Errorf("ask posture must set permissions.defaultMode=default, got %v", got["permissions"])
-	}
-	// The auto-allow hook is present exactly once.
-	if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != 1 {
-		t.Errorf("ask posture must add the auto-allow hook exactly once, got %d", n)
-	}
-	// The egress-deny, fs-guard, and post-guard remain.
-	if n := countPreToolUseMatcher(t, got, egressDenyMatcher); n != 1 {
-		t.Errorf("egress-deny hook must remain, got %d", n)
-	}
-	if n := countPreToolUseHook(got, postGuardMatcher, hookCommand(postGuardHook())); n != 1 {
-		t.Errorf("post-guard hook must remain, got %d", n)
-	}
-	if n := countPreToolUseMatcher(t, got, sessionReachDenyMatcher); n != 1 {
-		t.Errorf("session-reach deny hook must be present exactly once, got %d", n)
-	}
-	// The fs-guard hook runs with --ask-outside (operator-approval form).
-	if cmd := preToolUseCommand(t, got, fsGuardMatcher); !strings.Contains(cmd, "--ask-outside") {
-		t.Errorf("ask-posture fs-guard hook must pass --ask-outside, got %q", cmd)
-	}
-}
+// TestApplyReviewSettings_SameInEveryPosture: whether the instance could be
+// marked trusted changes nothing the settings say.
+func TestApplyReviewSettings_SameInEveryPosture(t *testing.T) {
+	for _, sandbox := range []bool{true, false} {
+		inst := t.TempDir()
+		path := filepath.Join(inst, ".claude", "settings.json")
+		var docs []string
+		for _, ask := range []bool{true, false} {
+			if err := ApplyReviewSettings(inst, sandbox, ask); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs = append(docs, string(data))
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if docs[0] != docs[1] {
+			t.Errorf("sandbox=%v: the settings differ between the postures", sandbox)
+		}
 
-// TestApplyReviewSettings_HardDenyPostureUnchanged asserts the ask=false posture is
-// byte-for-byte the shipped floor: no defaultMode, no auto-allow hook, and the fs-guard
-// in its exit-code wrapper form (no --ask-outside).
-func TestApplyReviewSettings_HardDenyPostureUnchanged(t *testing.T) {
-	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true, false); err != nil {
-		t.Fatalf("ApplyReviewSettings(sandbox, hard-deny): %v", err)
-	}
-	got := readSettings(t, inst)
-	if perms, ok := got["permissions"].(map[string]any); ok {
-		if _, present := perms["defaultMode"]; present {
-			t.Error("hard-deny posture must not set permissions.defaultMode")
+		if err := ApplyReviewSettings(inst, sandbox, false); err != nil {
+			t.Fatal(err)
+		}
+		cmd := preToolUseCommand(t, readSettings(t, inst), fsGuardMatcher)
+		if strings.Contains(cmd, "--ask-outside") {
+			t.Errorf("sandbox=%v: the fs-guard hook must not pass --ask-outside, got %q", sandbox, cmd)
+		}
+		if !strings.Contains(cmd, "exit 2") {
+			t.Errorf("sandbox=%v: the fs-guard hook must keep its exit-code wrapper, got %q", sandbox, cmd)
 		}
 	}
-	if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != 0 {
-		t.Errorf("hard-deny posture must not add the auto-allow hook, got %d", n)
-	}
-	if n := countPreToolUseMatcher(t, got, sessionReachDenyMatcher); n != 1 {
-		t.Errorf("hard-deny posture must add the session-reach deny hook exactly once, got %d", n)
-	}
-	cmd := preToolUseCommand(t, got, fsGuardMatcher)
-	if strings.Contains(cmd, "--ask-outside") {
-		t.Errorf("hard-deny fs-guard hook must not pass --ask-outside, got %q", cmd)
-	}
-	if !strings.Contains(cmd, "exit 2") {
-		t.Errorf("hard-deny fs-guard hook must keep its exit-code wrapper, got %q", cmd)
-	}
 }
 
-// TestVerifyReviewSettings_RequiresAskPostureBits rejects an ask-posture doc that is
-// missing the non-bypass mode or the auto-allow hook.
-func TestVerifyReviewSettings_RequiresAskPostureBits(t *testing.T) {
-	// A sandbox doc with all hard-deny hooks but no defaultMode / auto-allow: valid as
-	// hard-deny, rejected as ask.
-	base := map[string]any{
-		"sandbox":     reviewSandboxStanza("/inst"),
-		"permissions": sandboxedPermissions(""),
+// TestVerifyReviewSettings_RequiresAutoAllow rejects a sandboxed doc without
+// the auto-allow hook: in ReviewPermissionMode the session's Bash calls would
+// all be refused.
+func TestVerifyReviewSettings_RequiresAutoAllow(t *testing.T) {
+	doc := map[string]any{
+		"disableAllHooks": false,
+		"sandbox":         reviewSandboxStanza("/inst"),
+		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
+			"PreToolUse": []any{toolListHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
 		},
 	}
-	if err := VerifyReviewSettings(base, "/inst", true, false); err != nil {
-		t.Fatalf("base doc must verify as hard-deny: %v", err)
-	}
-	if err := VerifyReviewSettings(base, "/inst", true, true); err == nil || !strings.Contains(err.Error(), "defaultMode") {
-		t.Errorf("ask posture must reject a doc missing defaultMode + auto-allow for the missing defaultMode, got %v", err)
-	}
-
-	// Add defaultMode but still no auto-allow -> still rejected as ask.
-	withMode := map[string]any{
-		"sandbox":     reviewSandboxStanza("/inst"),
-		"permissions": sandboxedPermissions("default"),
-		"hooks": map[string]any{
-			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true)},
-		},
-	}
-	if err := VerifyReviewSettings(withMode, "/inst", true, true); err == nil || !strings.Contains(err.Error(), "auto-allow") {
-		t.Errorf("ask posture must reject a doc missing the auto-allow hook for that reason, got %v", err)
-	}
-
-	// Full ask-posture doc verifies.
-	full := map[string]any{
-		"sandbox":     reviewSandboxStanza("/inst"),
-		"permissions": sandboxedPermissions("default"),
-		"hooks": map[string]any{
-			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), autoAllowHook(), fsGuardHook("/inst", true)},
-		},
-	}
-	if err := VerifyReviewSettings(full, "/inst", true, true); err != nil {
-		t.Errorf("full ask-posture doc must verify: %v", err)
+	if err := VerifyReviewSettings(doc, "/inst", true, false); err == nil || !strings.Contains(err.Error(), "auto-allow") {
+		t.Errorf("a doc without the auto-allow hook must be rejected for that reason, got %v", err)
 	}
 }
 
@@ -460,10 +397,11 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 	}
 	// A sandbox doc that has every other hook but not the post-guard -> reject.
 	noGuard := map[string]any{
-		"sandbox":     reviewSandboxStanza("/inst"),
-		"permissions": sandboxedPermissions(""),
+		"disableAllHooks": false,
+		"sandbox":         reviewSandboxStanza("/inst"),
+		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
 		},
 	}
 	if err := VerifyReviewSettings(noGuard, "/inst", true, false); err == nil || !strings.Contains(err.Error(), "post-guard") {
@@ -475,16 +413,20 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 // missing the egress-deny hook (WebFetch/WebSearch/MCP would be reachable).
 func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 	noEgress := map[string]any{
-		"sandbox":     reviewSandboxStanza("/inst"),
-		"permissions": sandboxedPermissions(""),
+		"disableAllHooks": false,
+		"sandbox":         reviewSandboxStanza("/inst"),
+		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", false)},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", true, "")},
 		},
 	}
 	if err := VerifyReviewSettings(noEgress, "/inst", true, false); err == nil || !strings.Contains(err.Error(), "egress-deny") {
 		t.Errorf("missing egress-deny hook must be rejected under sandbox mode for that reason, got %v", err)
 	}
-	// The same doc is fine in non-sandbox mode (egress-deny not required there).
+	// With the other mode's filesystem guard, the same doc is fine in
+	// non-sandbox mode (egress-deny not required there).
+	hooks := noEgress["hooks"].(map[string]any)
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), fsGuardHook("/inst", false, ""))
 	if err := VerifyReviewSettings(noEgress, "/inst", false, false); err != nil {
 		t.Errorf("non-sandbox mode must not require the egress-deny hook: %v", err)
 	}
@@ -494,20 +436,20 @@ func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 // the filesystem-guard hook (Write/Edit/NotebookEdit could escape the instance).
 func TestVerifyReviewSettings_RequiresFSGuard(t *testing.T) {
 	noFSGuard := map[string]any{
-		"sandbox":     reviewSandboxStanza("/inst"),
-		"permissions": sandboxedPermissions(""),
+		"disableAllHooks": false,
+		"sandbox":         reviewSandboxStanza("/inst"),
+		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
 			// Has the post-guard, session-reach deny, and egress-deny hooks, but not
 			// the filesystem guard.
-			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
 		},
 	}
 	if err := VerifyReviewSettings(noFSGuard, "/inst", true, false); err == nil || !strings.Contains(err.Error(), "filesystem-guard") {
 		t.Errorf("missing filesystem-guard hook must be rejected under sandbox mode for that reason, got %v", err)
 	}
-	// The same doc is fine in non-sandbox mode (filesystem guard not required there).
-	if err := VerifyReviewSettings(noFSGuard, "/inst", false, false); err != nil {
-		t.Errorf("non-sandbox mode must not require the filesystem-guard hook: %v", err)
+	if err := VerifyReviewSettings(noFSGuard, "/inst", false, false); err == nil || !strings.Contains(err.Error(), "filesystem-guard") {
+		t.Errorf("missing filesystem-guard hook must be rejected without the sandbox too, got %v", err)
 	}
 }
 
@@ -517,10 +459,11 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 	// Build a valid sandbox doc, then relax one field at a time.
 	base := func() map[string]any {
 		return map[string]any{
-			"sandbox":     reviewSandboxStanza("/inst"),
-			"permissions": sandboxedPermissions(""),
+			"disableAllHooks": false,
+			"sandbox":         reviewSandboxStanza("/inst"),
+			"permissions":     sandboxedPermissions(),
 			"hooks": map[string]any{
-				"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
+				"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
 			},
 		}
 	}
@@ -559,7 +502,9 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 
 	// Missing sandbox stanza (a merge dropped it) -> reject.
 	noSandbox := map[string]any{
-		"hooks": map[string]any{"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)}},
+		"disableAllHooks": false,
+		"permissions":     sandboxedPermissions(),
+		"hooks":           map[string]any{"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")}},
 	}
 	if err := VerifyReviewSettings(noSandbox, "/inst", true, false); err == nil || !strings.Contains(err.Error(), "sandbox stanza missing") {
 		t.Errorf("missing sandbox stanza must be rejected for that reason, got %v", err)
@@ -567,13 +512,14 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 }
 
 // sandboxedPermissions is the permissions block a sandboxed review's settings
-// hold: the WebFetch deny, and defaultMode when mode isn't empty.
-func sandboxedPermissions(mode string) map[string]any {
-	perms := map[string]any{"deny": []any{WebFetchDenyRule}}
-	if mode != "" {
-		perms["defaultMode"] = mode
-	}
-	return perms
+// hold: the WebFetch deny and the mode.
+func sandboxedPermissions() map[string]any {
+	return map[string]any{"deny": []any{WebFetchDenyRule}, "defaultMode": "dontAsk"}
+}
+
+// toolListHook is a review's tool-list entry.
+func toolListHook() map[string]any {
+	return hookEntry(toolListMatcher, toolListCommand(false))
 }
 
 // hasPreToolUseMatcher reports whether any PreToolUse entry in a settings document
@@ -605,7 +551,7 @@ func countPreToolUseHook(settings map[string]any, matcher, command string) int {
 func TestHasPreToolUseHook(t *testing.T) {
 	doc := map[string]any{
 		"hooks": map[string]any{
-			"PreToolUse": []any{postGuardHook(), egressDenyHook()},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), egressDenyHook()},
 		},
 	}
 	if !hasPreToolUseHook(doc, postGuardMatcher, hookCommand(postGuardHook())) {
@@ -1077,7 +1023,13 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := CheckReviewSavedOptions(tc.opts, tc.sandbox)
+			opts := tc.opts
+			if !tc.refused {
+				// Every accepted shape also names the mode; the cases that
+				// miss it are in TestSavedOptionsRequireTheMode.
+				opts = append(slices.Clone(opts), "--permission-mode", "dontAsk")
+			}
+			err := CheckReviewSavedOptions(opts, tc.sandbox)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("refused: %v", err)

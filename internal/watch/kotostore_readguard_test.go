@@ -29,7 +29,7 @@ func TestApplyDocumentSettings_ReadGuardHook(t *testing.T) {
 	for _, ask := range []bool{false, true} {
 		inst := t.TempDir()
 		store := testKotoStore(t)
-		if err := ApplyDocumentSettings(inst, ask, store); err != nil {
+		if err := ApplyDocumentSettings(inst, ask, store, "flow"); err != nil {
 			t.Fatal(err)
 		}
 		merged := readSettings(t, inst)

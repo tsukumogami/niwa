@@ -2508,6 +2508,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `not-waiting` | watch decide | The staged session has no open question addressed to it, or koto can't read one |
 | `stop-unconfirmed` | watch decide | niwa can't confirm the staged session stopped: the process listing failed, or a process still uses its instance or koto store |
 | `store-tampered` | watch decide | The staged instance's settings changed, or its koto store holds a link, a hard-linked or non-regular file, a denied name, or a decision or answer niwa didn't record |
+| `staged-earlier` | watch decide | An older niwa, or one at another path, staged the session, and its settings aren't the ones this niwa requires; they are as they were staged |
 | `copy-limit` | watch decide | The koto store or the exported docs/ tree is over 4096 entries or 64 MiB |
 | `koto-failed` | watch decide | koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read |
 | `already-decided` | watch decide | The staged document was decided already; decide finished any step left undone and recorded no new decision |

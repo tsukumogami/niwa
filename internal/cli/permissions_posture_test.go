@@ -207,17 +207,14 @@ func TestRootApplyRepairsRetiredPermissionModes(t *testing.T) {
 // TestReviewSettingsOverMaterializedPostures applies niwa watch's review
 // settings, in both postures, on top of an instance materialized under S1
 // (bypass), S2 (ask), and S3 (undeclared), and checks that verification
-// passes and the instance root ends with the expected permission mode.
+// passes and the instance root always ends with the review sessions' own mode.
 func TestReviewSettingsOverMaterializedPostures(t *testing.T) {
 	scenarios := []struct {
 		name string
 		decl string
-		// hardDenyMode is the instance-root cell the hard-deny posture leaves
-		// in place: "" means no permissions.defaultMode.
-		hardDenyMode string
 	}{
 		{name: "S1", decl: postureS1},
-		{name: "S2", decl: postureS2, hardDenyMode: "default"},
+		{name: "S2", decl: postureS2},
 		{name: "S3", decl: postureS3},
 	}
 	for _, sc := range scenarios {
@@ -241,13 +238,8 @@ func TestReviewSettingsOverMaterializedPostures(t *testing.T) {
 				if err := watch.VerifyReviewSettings(merged, instance, true, operatorApproval); err != nil {
 					t.Fatalf("VerifyReviewSettings: %v", err)
 				}
-				want := sc.hardDenyMode
-				if operatorApproval {
-					want = "default"
-				}
-				mode, present := postureDefaultMode(merged)
-				if mode != want || present != (want != "") {
-					t.Errorf("instance-root permissions.defaultMode = %q (present %v), want %q", mode, present, want)
+				if mode, _ := postureDefaultMode(merged); mode != "dontAsk" {
+					t.Errorf("instance-root permissions.defaultMode = %q, want dontAsk", mode)
 				}
 			})
 		}

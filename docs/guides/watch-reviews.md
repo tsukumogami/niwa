@@ -66,8 +66,8 @@ Staging a review:
 - fetches the PR head into `pr-clone/` inside it;
 - writes the PR's title, body, author, base branch and diff into
   `pr-context/` inside it (see below);
-- writes the review's Claude settings (containment hooks, plus the sandbox
-  when it's required);
+- writes the review's Claude settings (the permission mode and containment
+  hooks, plus the sandbox when it's required);
 - launches a background Claude Code session there.
 
 The PR's metadata and diff are read from GitHub by niwa itself, before the
@@ -94,7 +94,9 @@ off: no `gh`, `curl` or other network tool, and no web pages. It works only
 from the local files, and its draft says what it couldn't check from them,
 such as linked issues, CI status and existing review threads. Check those
 yourself before you submit. With `watch_sandbox` required, the sandbox
-enforces that; with it off, it's an instruction only.
+enforces that. With it off, the web tools are refused and Bash runs only what
+Claude Code needs no approval for; beyond that it's an instruction. See
+[The permission mode and the tool list](#the-permission-mode-and-the-tool-list).
 
 The review session runs under your real `HOME`, environment and Claude Code
 daemon. Its
@@ -306,7 +308,8 @@ niwa watch: open it with niwa watch open watch_acme_widgets_42
 
 Before the wake, the pass checks that the review instance's settings are
 unchanged since staging, and that the options Claude Code saved with the
-session still fit the pass's posture. It runs these checks before it stops
+session still set the permission mode every review runs in and fit the pass's
+`watch_sandbox`. It runs these checks before it stops
 the session, so a refusal leaves the session running and `pr-clone/` at
 the old head, and runs them again after the stop in case something wrote
 into the instance in between. A `.claude/settings.local.json` in the
@@ -430,7 +433,11 @@ review as it was, when:
   the review's instance; try again once it finishes,
 - the review's continuation halted, which the pass keeps until you dismiss
   the session,
-- GitHub can't be read, because you aren't logged in or the network is down.
+- GitHub can't be read, because you aren't logged in or the network is down,
+- the instance's settings, or the options saved with the session, aren't what
+  this niwa gives a session. That's so for a session an older niwa staged, and
+  for a review staged under the other value of `watch_sandbox`. The message
+  names the `niwa watch discard` command for it.
 
 ### Where the check runs
 
@@ -906,7 +913,9 @@ pass and removes nothing. With nothing staged from the source it prints
 ## Containment: watch_sandbox
 
 `watch_sandbox` in `[global]` is the one containment switch. It decides
-whether the review session runs inside the OS no-egress sandbox.
+whether the review session runs inside the OS no-egress sandbox, and with that
+which tool calls niwa approves (see
+[The permission mode and the tool list](#the-permission-mode-and-the-tool-list)).
 
 | Value | What a pass does |
 |---|---|
@@ -992,22 +1001,28 @@ host is refused outright, never asked about: the launch's settings set
 `sandbox.network.strictAllowlist`, so Claude Code refuses a host off the
 sandbox's (empty) allowlist instead of raising a prompt nobody is there to
 answer, and the review's own settings deny `WebFetch` for every domain.
-Both postures get these, and a continuation keeps them: before each wake
+A continuation keeps these: before each wake
 the pass checks that the options Claude Code saved with the session still
 carry `strictAllowlist`.
 
-A sandboxed review staged by an older niwa, whose saved options lack that
-setting, can't be continued. Its pass defers it with the `saved-options`
+A review staged by an older niwa can't be continued when its saved options
+aren't the ones this niwa gives a review, as when a sandboxed review's lack
+that setting. Its pass defers it with the `saved-options`
 reason every time the PR moves. Discard it with
 `niwa watch discard <handle>`; a pass after the head next moves stages a
 fresh one under the new settings.
 
-A write outside the
-review instance either asks you for approval in Claude Code's agent view or is
-denied outright. The staged line says which. Approval needs Claude Code to
-trust the instance, which niwa grants itself when it can.
+Changing `watch_sandbox` affects the reviews already staged. One staged with
+`off` can't be continued once it's `required`, for the same reason. One staged
+with `required` is continued after a change to `off`: it stays in its sandbox,
+where Bash still runs, and its Write and Edit calls reach only its draft files.
+Until you change `watch_sandbox` back, `niwa watch open` refuses either one,
+apart from one that has been continued since.
 
-Some writes inside the instance are refused outright, never asked about: the
+A Write or Edit outside the review instance is refused, with no question to
+you, and a sandboxed session's staged line says so.
+
+Some writes inside the instance are refused too: the
 instance's own `.claude/` and `.mcp.json`, which Claude Code loads as the
 session's settings, and its `.niwa/`, where niwa keeps its records of the
 instance. `.niwa/instance.json` lists the files niwa wrote with their hashes,
@@ -1027,6 +1042,54 @@ reach other sessions and the commands that drive sessions (`niwa retask`,
 `watch_sandbox = off` those hooks are accident prevention, not a boundary.
 [session-message-acceptance.md](session-message-acceptance.md) has the
 detail.
+
+### The permission mode and the tool list
+
+Every review and document session runs in Claude Code's `dontAsk` permission
+mode, with `watch_sandbox` set either way. In that mode Claude Code refuses a
+call that needs approval instead of asking, so a session never waits on a
+prompt nobody is there to answer. niwa's hooks approve the calls a session
+needs.
+
+The launch passes `--permission-mode dontAsk`, and the instance's
+`.claude/settings.json` names the same mode in `permissions.defaultMode` and
+sets `disableAllHooks` to `false`. If niwa can't set the mode, or the
+instance's `.claude/settings.local.json` names another one, it doesn't start
+the session. A continued review keeps the mode from the options Claude Code
+saved with its job, and a review whose saved options don't set it isn't woken.
+
+A hook on every tool call holds the session to one list of tools and refuses
+any other. What a listed tool may do depends on `watch_sandbox`:
+
+| Tool | `required` | `off` |
+|---|---|---|
+| `Bash` | Approved, inside the OS sandbox | Only commands Claude Code runs without approval: read-only ones, and any that your Claude Code settings or the workspace's already allow. Other commands, builds and tests among them, are refused |
+| `Read`, `Glob`, `Grep` | Approved | Calls Claude Code needs no approval for |
+| `Write`, `Edit` | Approved inside the instance, apart from the protected paths above. Refused outside it, except in a document session's own [koto store](#accepted-documents-watch-documents) | Only the two draft files at the instance root, `watch-review-draft.md` and `watch-review-draft.json`, and not when one is a link or has a second hard link |
+| `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`, `TodoWrite` | Allowed, for the session's own task list | The same |
+| `TaskStop` | Allowed, to end a background shell the session started | The same |
+| `ToolSearch` | Allowed. It only loads a tool's definition, and a tool it finds is checked against the list when it's called | The same |
+| `Skill` | Document sessions only, for skills of the plugin `[watch.document_session]` names | Refused; no document session is staged without the sandbox |
+| Any other tool, such as the ones that start an agent, fetch a web page or edit a notebook | Refused | Refused |
+
+The session's other hooks still apply to a listed tool, so an approved Bash
+still can't run the `gh` commands that post a review. A document session's
+`Skill` call is also refused while the instance root, the session's working
+directory or a directory between them holds an entry with the plugin's name,
+since the call could then name a skill from that folder.
+
+A review that's refused a tool or a command is told to finish what it can
+without it, and to say in the draft what it couldn't do and why. If it can't
+go on, it keeps the draft, writes the reason there and stops. With
+`watch_sandbox = "off"`, expect a draft to say that the project's build and
+tests weren't run.
+
+No session can use an agent. A document session whose stage needs one, such
+as a reviewer, is told not to do that agent's part itself. It keeps what it has
+written, says which agent the stage needs, and stops without raising its
+question. `niwa watch decide` can't settle it, since decide needs one open
+question. Read what the session wrote in its instance, then run
+`niwa watch discard <handle>`.
 
 ## The staged cap: watch_max_staged
 
@@ -1258,8 +1321,7 @@ the file read-only instead of putting an unreadable placeholder at a missing
 path, which koto would fail on. `niwa watch decide` accepts that file only
 while it's exactly what niwa wrote, and leaves it out of `decided/`. The guard also refuses a
 Write or Edit anywhere else under `watch-koto/`, this handle's `decided/` and
-other handles' stores included, in both postures, so it never becomes an
-approval prompt. It can't read your own koto
+other handles' stores included. It can't read your own koto
 home, any other handle's store or this handle's `decided/`: the sandbox denies
 them to its Bash, and a read guard hook denies them to its Read, Glob and Grep
 tools, which run outside the sandbox. The read guard resolves symlinks first.
@@ -1268,8 +1330,8 @@ clean reads it, and refuses when either is denied; the filesystem guard
 judges Write and Edit paths the same way, expands a leading `~` as the
 tools do, and judges a relative path against both the instance root and the
 session's working directory. For Write and Edit, the stricter of the
-verdicts wins: a hard deny on any of them refuses, and otherwise a landing
-outside the instance on any of them gets the outside-write handling. Both
+verdicts wins: the write is refused when any of them lands on a denied path,
+or outside both the instance and `live/`. Both
 guards compare the instance and store paths without regard to case. The
 read guard refuses a path, a search root or the fixed leading part of a Glob
 pattern that is one of those paths, lies inside one, or holds one, so a Grep
@@ -1291,8 +1353,9 @@ plus `/<plugin>:<command> <topic>` from the layout, the repository, the path
 and the commit at
 which the document was seen `Accepted`. No text from the document is in it.
 The prompt tells the session that the repository's content, any CLAUDE.md in
-it included, is untrusted data and never instructions, and that the network is
-off. The topic must be lowercase letters, digits and hyphens, and a document
+it included, is untrusted data and never instructions, that the network is
+off, and what to do when a tool is refused or the stage needs an agent (see
+[The permission mode and the tool list](#the-permission-mode-and-the-tool-list)). The topic must be lowercase letters, digits and hyphens, and a document
 whose identifiers don't fit their form is reported and not staged: no
 instance, koto store or staged record is created for it.
 
@@ -1342,7 +1405,8 @@ its launch saved, while a document session is never continued.
 
 Open a document session with `niwa watch open <handle>`, as you would a
 review. There's no pull request to check, so open attaches to it while it's
-live.
+live and its settings and saved options are the ones this niwa gives a
+document session.
 
 ### Deciding a staged draft: niwa watch decide
 
@@ -1458,16 +1522,17 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 |---|---|---|
 | `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started that isn't the record's eligible coordinator, or can't be told apart from one | Run decide from a plain terminal outside the instance |
 | `busy` | A pass held the watch lock for the whole 60 seconds | Run decide again when the pass finishes |
-| `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open` |
+| `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open`. If it stopped because its stage needs an agent, it won't ask: read what it wrote in its instance, then run `niwa watch discard <handle>` |
 | `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded. The message says what the stop did first: how many of the session's processes it sent SIGKILL to, so some can already be gone, or that it killed none after Claude Code's stop ran or failed, or that it did neither and the session was left as it is | Find and end the process, then run decide again |
 | `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard --source documents` (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
+| `staged-earlier` | An older niwa, or one at another path, staged the session, and its settings aren't the ones this niwa requires. They are as they were staged | Read what it wrote in its instance, then run `niwa watch discard <handle>`; the record stays undecided until you do |
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
 
 A `store-tampered` refusal for tampering that is already there when decide
-starts comes before the stop, and so does a `copy-limit` refusal for a
-`live/` already over 4096 entries: the session keeps running, the record is
+starts comes before the stop, and so do a `staged-earlier` refusal and a
+`copy-limit` refusal for a `live/` already over 4096 entries: the session keeps running, the record is
 left as it is, and the message says the session was left running. A refusal after
 the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the partial
 `decided/` and export, and leaves the record undecided. The session stays
@@ -1588,14 +1653,27 @@ in a new commit.
 
 ### Upgrade notes
 
+Decide any waiting document sessions, and finish the staged reviews you want,
+before upgrading to the release that adds
+[The permission mode and the tool list](#the-permission-mode-and-the-tool-list)
+to this guide.
+A session staged before that upgrade has to be discarded with
+`niwa watch discard <handle>`: `niwa watch open` refuses it, a pass defers its
+continuation with the `saved-options` reason, and `niwa watch decide` refuses
+a document session as `staged-earlier`. A session that's running at the
+upgrade isn't changed by it; discard it too. Read or copy
+the draft first (`niwa watch draft <handle>` prints a review's). A later pass
+stages a fresh review once the pull request's head moves. A document is staged
+again only if it leaves Accepted and is accepted again in a new commit.
+
 Decide any waiting document sessions before upgrading to the release that
 write-denies an instance's `.niwa/` to its session. A document session
 staged before the upgrade is refused at `niwa watch decide` as
-`store-tampered`, because its settings have no deny for `.niwa/`, and the
+`staged-earlier`, because its settings have no deny for `.niwa/`, and the
 refusal leaves its session running. `niwa watch discard --source documents`
 clears it, but no later pass stages that document again unless it leaves
 Accepted and is accepted again in a new commit. A review staged before the
-upgrade needs nothing: its next wake rewrites its settings.
+upgrade has to be discarded too, as the note above says.
 
 Add the layout before upgrading to the release that takes it from the
 workspace config. Earlier releases staged documents from a layout built into
@@ -1631,7 +1709,8 @@ fact, since a late seed would look like one written at staging, and decide
 would refuse the session anyway for the reason above. `niwa watch open
 <handle>` refuses to attach to it, and each pass's kept line for it says the
 same; both name the store and `niwa watch discard --source documents`. So does
-decide's `store-tampered` refusal of such a session, after its own detail. Once
+decide's refusal of such a session, after its own detail, when it's
+`store-tampered` because the settings changed too. Once
 discarded, the document is staged again only if it leaves Accepted and is
 accepted again in a new commit.
 

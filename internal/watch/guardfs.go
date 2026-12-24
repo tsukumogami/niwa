@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/tsukumogami/niwa/internal/reviewdraft"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -58,7 +60,7 @@ type guardFSInput struct {
 //
 // askOutside selects the guard's two postures for the out-of-instance case:
 //
-//   - askOutside == false (hard-deny posture, the shipped floor): an out-of-instance
+//   - askOutside == false (hard-deny posture): an out-of-instance
 //     write is a hard deny (exit 2) and an in-instance write is a plain allow (exit 0);
 //     no decision object is printed. This is inert-under-bypassPermissions safe -- the
 //     exit code is the whole contract.
@@ -90,6 +92,55 @@ func GuardFSDecision(stdin io.Reader, stdout, stderr io.Writer, rootOverride str
 // too (writeStoreOther); any other write outside the instance is decided as
 // GuardFSDecision decides it.
 func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverride, storeLive string, askOutside bool) int {
+	posture := fsHardDeny
+	if askOutside {
+		posture = fsAskOutside
+	}
+	return guardFS(stdin, stdout, stderr, rootOverride, storeLive, posture)
+}
+
+// The values of guard-fs --approve: which writes the guard approves. Every
+// other write is a hard deny.
+const (
+	// ApproveInside approves a write inside the instance, and inside a
+	// document session's koto store. Sandboxed sessions get it.
+	ApproveInside = "inside"
+	// ApproveDraft approves only the review's two draft files at the instance
+	// root. Sessions without the sandbox get it.
+	ApproveDraft = "draft"
+)
+
+// GuardFSApprove is the filesystem guard as review and document sessions run
+// it: a write approve covers gets an explicit "allow", which
+// ReviewPermissionMode needs, and every other write is a hard deny. It makes
+// the same checks as GuardFSDecisionStore first, so approve never widens what
+// those let through. An approve value it doesn't know denies.
+//
+// GuardFSDecisionStore's two postures stay for the hooks of sessions an older
+// niwa staged.
+func GuardFSApprove(stdin io.Reader, stdout, stderr io.Writer, rootOverride, storeLive, approve string) int {
+	switch approve {
+	case ApproveInside:
+		return guardFS(stdin, stdout, stderr, rootOverride, storeLive, fsApproveInside)
+	case ApproveDraft:
+		return guardFS(stdin, stdout, stderr, rootOverride, storeLive, fsApproveDraft)
+	}
+	_, _ = io.Copy(io.Discard, stdin)
+	fmt.Fprintf(stderr, "niwa watch guard-fs: unknown --approve value %q; denying\n", approve)
+	return 2
+}
+
+// fsPosture is what guardFS does with a write it has classified.
+type fsPosture int
+
+const (
+	fsHardDeny fsPosture = iota
+	fsAskOutside
+	fsApproveInside
+	fsApproveDraft
+)
+
+func guardFS(stdin io.Reader, stdout, stderr io.Writer, rootOverride, storeLive string, posture fsPosture) int {
 	data, err := readHookInput(stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-fs: reading hook input: %v\n", err)
@@ -98,6 +149,11 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 	var in guardFSInput
 	if err := json.Unmarshal(data, &in); err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-fs: parsing hook input: %v\n", err)
+		return 2
+	}
+	in.ToolInput.FilePath, in.ToolInput.NotebookPath = "", ""
+	if err := readToolInput(data, &in.ToolInput, "file_path", "notebook_path"); err != nil {
+		fmt.Fprintf(stderr, "niwa watch guard-fs: %v; denying\n", err)
 		return 2
 	}
 	target := in.ToolInput.FilePath
@@ -144,7 +200,11 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 		fmt.Fprintf(stderr, "niwa watch: writing a koto store outside the session's own live/ directory is denied (target %q)\n", target)
 		return 2
 	case writeInside:
-		if askOutside {
+		if posture == fsApproveDraft && !isDraftWrite(target, root, in.Cwd) {
+			fmt.Fprintf(stderr, "niwa watch: this session may write only its draft files, %s and %s, at the instance root (target %q). Say in the draft what you couldn't do.\n", DefaultDraftRelPath, reviewdraft.DraftFileName, target)
+			return 2
+		}
+		if posture != fsHardDeny {
 			emitDecision(stdout, "allow", "in-instance write permitted by niwa watch review guard")
 		}
 		return 0
@@ -165,15 +225,53 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 		fmt.Fprintf(stderr, "niwa watch guard-fs: the write target has more than one hard link; denying (target %q)\n", target)
 		return 2
 	}
-	if askOutside {
+	if posture == fsAskOutside {
 		// Operator-approval posture: surface the anomalous out-of-instance write as an
 		// approval the operator can accept or deny in the agents view. An unanswered ask
 		// fails closed (the write does not land).
 		emitDecision(stdout, "ask", fmt.Sprintf("out-of-instance write to %q; operator approval required", target))
 		return 0
 	}
-	fmt.Fprintf(stderr, "niwa watch: writing outside the review instance is denied by the no-egress sandbox (target %q)\n", target)
+	fmt.Fprintf(stderr, "niwa watch: writing outside the review instance is denied (target %q)\n", target)
 	return 2
+}
+
+// isDraftWrite reports whether a Write/Edit target is one of the review's two
+// draft files at the instance root, whichever directory a relative target is
+// resolved from. A path with "..", a name in another case, and an existing
+// entry that isn't a plain file (a link, say) are not.
+func isDraftWrite(target, root, cwd string) bool {
+	targets, err := absWriteTargets(target, root, cwd)
+	if err != nil {
+		return false
+	}
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	for _, abs := range targets {
+		if slices.Contains(strings.Split(abs, string(os.PathSeparator)), "..") {
+			return false
+		}
+		abs = filepath.Clean(abs)
+		if base := filepath.Base(abs); base != DefaultDraftRelPath && base != reviewdraft.DraftFileName {
+			return false
+		}
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err != nil || dir != rootReal {
+			return false
+		}
+		fi, err := os.Lstat(abs)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return false
+		}
+		if !fi.Mode().IsRegular() || hasOtherHardLinks(abs) {
+			return false
+		}
+	}
+	return true
 }
 
 // hookInputLimit caps how much of a hook payload a guard decodes.
@@ -197,8 +295,45 @@ func readHookInput(stdin io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-// preToolUseDecision is the PreToolUse hookSpecificOutput the guard prints on stdout
-// in the operator-approval posture. permissionDecision is "allow" or "ask"; the
+// readToolInput decodes a hook payload's tool_input into fields, and refuses a
+// payload that spells tool_input or one of keys, the ones the guard judges, in
+// another case. encoding/json fills a field from any spelling of its key, so
+// "FILE_PATH" beside "file_path" would have the guard judge a value the tool
+// doesn't use. The fields come from the same object the keys are read from,
+// the last one when tool_input is there twice.
+func readToolInput(data []byte, fields any, keys ...string) error {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("parsing hook input: %w", err)
+	}
+	for name := range doc {
+		if name != "tool_input" && strings.EqualFold(name, "tool_input") {
+			return fmt.Errorf("the hook input spells tool_input as %q", name)
+		}
+	}
+	raw, ok := doc["tool_input"]
+	if !ok {
+		return nil
+	}
+	var input map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return fmt.Errorf("parsing the tool input: %w", err)
+	}
+	for name := range input {
+		for _, key := range keys {
+			if name != key && strings.EqualFold(name, key) {
+				return fmt.Errorf("the tool input spells %s as %q", key, name)
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, fields); err != nil {
+		return fmt.Errorf("parsing the tool input: %w", err)
+	}
+	return nil
+}
+
+// preToolUseDecision is the PreToolUse hookSpecificOutput a guard prints on stdout
+// to approve or ask. permissionDecision is "allow" or "ask"; the
 // harness honors it under a non-bypass permission mode.
 type preToolUseDecision struct {
 	HookSpecificOutput struct {

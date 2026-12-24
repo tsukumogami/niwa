@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -121,6 +123,60 @@ func runWatchOpen(cmd *cobra.Command, args []string) error {
 		newWatchOpenClientFunc(resolveGitHubToken()))
 }
 
+// watchOpenContainedFunc is the check openStagedReview makes before it
+// attaches; a seam so a test of the rest needs no instance on disk.
+var watchOpenContainedFunc = checkOpenContained
+
+// checkOpenContained refuses to open a session whose settings or saved options
+// don't hold the permission mode and tool list this niwa gives every session,
+// as the wake gate refuses to wake one (runReviewWakeGate). Attaching runs an
+// idle session again. It writes nothing. The saved options are read only for a
+// record with a short id, since open attaches to no other.
+//
+// The errors of the settings checks can quote a value, so the refusal names
+// the file instead.
+func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watch.KotoStore) error {
+	const badSettings = "the settings in its .claude/settings.json aren't the ones this niwa gives a session"
+	merged, err := readReviewSettings(rec.InstancePath)
+	if err != nil {
+		return errors.New("its .claude/settings.json can't be read")
+	}
+	checkOptions := watch.CheckSessionPermissionMode
+	if store != nil {
+		if watch.VerifyDocumentSettings(merged, rec.InstancePath, false, *store) != nil {
+			return errors.New(badSettings)
+		}
+	} else {
+		plan, err := reviewFollowupPlanFunc(ctx)
+		if err != nil {
+			return fmt.Errorf("the sandbox posture a review's settings are checked under can't be resolved (%v)", err)
+		}
+		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox, false) != nil {
+			return errors.New(badSettings + " (if watch_sandbox was changed after it was staged, change it back to open it)")
+		}
+		checkOptions = func(opts []string) error { return watch.CheckReviewSavedOptions(opts, plan.sandbox) }
+	}
+	// settings.json passed above, so what this refuses is settings.local.json.
+	// An empty one is a mount point Claude Code's Linux sandbox keeps there
+	// while a command runs, so a session at work isn't refused for it.
+	local, err := os.Lstat(filepath.Join(rec.InstancePath, ".claude", "settings.local.json"))
+	empty := err == nil && local.Mode().IsRegular() && local.Size() == 0
+	if !empty && watch.CheckReviewSettingsSources(rec.InstancePath) != nil {
+		return errors.New("its .claude/settings.local.json can't be read, turns hooks off or names another permission mode")
+	}
+	if !safeShortID(rec.ShortID) {
+		return nil
+	}
+	opts, err := readSavedOptionsFunc(defaultJobsDir(), rec.SessionID)
+	if err != nil {
+		return errors.New("the options saved with its session can't be read")
+	}
+	if err := checkOptions(opts); err != nil {
+		return errors.New(savedOptionsReason(err))
+	}
+	return nil
+}
+
 // openStagedReview is watch open's decision for one staged review. It mirrors
 // pruneStagedRecord's order, so open and the prune never disagree about a
 // record: lock, liveness, halted, freshness. It differs in what a keep means:
@@ -169,8 +225,15 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	// before the config seed, which no attach can make work.
 	if rec.IsDocument() {
 		label := rec.Owner + "/" + rec.Repo + ":" + rec.Path
-		if _, store, ok := documentStoreFor(root, handle, rec); ok && !store.HasSeed() {
+		_, store, ok := documentStoreFor(root, handle, rec)
+		if !ok {
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): its koto store can't be placed, so its settings can't be checked; %s", label, handle, dismissReviewHint(rec))
+		}
+		if !store.HasSeed() {
 			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %s", label, handle, store.UnseededStoreReason())
+		}
+		if err := watchOpenContainedFunc(ctx, rec, &store); err != nil {
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w; read what it wrote in %s, then %s", label, handle, err, rec.InstancePath, dismissReviewHint(rec))
 		}
 		release()
 		if !safeShortID(rec.ShortID) {
@@ -200,6 +263,10 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		// a later pass never stages a second review beside a listed session.
 		return fmt.Errorf("watch open: the staged review for %s (handle %s) is stale: %s, and its review session is still live; the record is discarded only once that session's job entry is gone, so %s",
 			pr, handle, reason, dismissReviewHint(rec))
+	}
+
+	if err := watchOpenContainedFunc(ctx, rec, nil); err != nil {
+		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w; read its draft in %s, then %s, and %s", pr, handle, err, rec.InstancePath, dismissReviewHint(rec), freshReviewAfterDiscard)
 	}
 
 	release()

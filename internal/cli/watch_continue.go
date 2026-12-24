@@ -125,7 +125,6 @@ type watchContinuation struct {
 	sandbox   bool
 	stderr    io.Writer
 
-	ask       bool  // the write posture the gate resolved
 	marked    bool  // the pending marker is on disk
 	commitErr error // a record write after PreWake that failed
 
@@ -253,7 +252,7 @@ func (wc *watchContinuation) report(out io.Writer, res retaskResult, err error) 
 	}
 	if err == nil {
 		fmt.Fprintf(out, "niwa watch: continued review for %s (handle %s)%s\n",
-			wc.prName(), wc.rec.Handle, reviewWritePosture(wc.sandbox, wc.ask))
+			wc.prName(), wc.rec.Handle, reviewWritePosture(wc.sandbox))
 		printOpenHint(out, wc.rec.Handle)
 		return nil
 	}
@@ -434,11 +433,10 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 		return err
 	}
 
-	ask, post, err := runReviewWakeGate(wc.stderr, wc.inst, wc.rec, wc.sandbox, snap.Options, pre)
+	_, post, err := runReviewWakeGate(wc.stderr, wc.inst, wc.rec, wc.sandbox, snap.Options, pre)
 	if err != nil {
 		return err
 	}
-	wc.ask = ask
 
 	// The marker names the head the wake is about to send. It goes with the
 	// digest as it stands after the re-apply, so a change only niwa made (a
@@ -534,13 +532,13 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 }
 
 // runReviewWakeGate is the containment gate a review session passes before
-// every wake, in this order: resolve the write posture; refuse when the
+// every wake, in this order: seed the instance's trust; refuse when the
 // instance no longer matches pre at any path; re-apply the file layer
 // (watch.ApplyReviewSettings) and verify it from disk; refuse an .mcp.json,
 // and a .claude/settings.local.json other than the one the stage recorded
 // (checkReviewSettingsFiles); compare the recorded
 // settings digest with pre, the instance as it stood before the re-apply; and
-// check the saved option argv opts. It returns the write posture and the
+// check the saved option argv opts. It returns whether the instance is trusted and the
 // digest after the re-apply, which the caller records with the pending marker,
 // once that digest is checked to differ from pre only in .claude/settings.json.
 //

@@ -47,7 +47,7 @@ const maxGlobAlternatives = 256
 // filesystem guard does.
 //
 // It returns the hook's exit code: 0 to let the call go on, 2 to block. It
-// prints no decision object, so in the operator-approval posture the
+// prints no decision object, so the
 // auto-allow hook's allow stands for a permitted read and the block wins for
 // a refused one. Every path it can't decide is a block: unreadable or
 // unparseable input, a call naming no path, a relative path with no working

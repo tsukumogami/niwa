@@ -219,7 +219,7 @@ func TestSandboxSettings1055_ReviewBashCannotWriteItsNiwaState(t *testing.T) {
 func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 	root := niwaStateFixture(t)
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(root, false, store); err != nil {
+	if err := ApplyDocumentSettings(root, false, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	settings := readSettings(t, root)
@@ -258,7 +258,7 @@ func TestSandboxSettings1055_VerifyRequiresTheNiwaDeny(t *testing.T) {
 	}
 
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(root, false, store); err != nil {
+	if err := ApplyDocumentSettings(root, false, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	doc := readSettings(t, root)

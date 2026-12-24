@@ -33,17 +33,13 @@ var reviewToolNames = []string{
 // holding everything the given mode requires except the session-reach deny hook,
 // plus any extra PreToolUse entries.
 func reviewDocFor(sandbox, ask bool, extra ...any) map[string]any {
-	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook()}
-	doc := map[string]any{}
+	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), toolListHook(), fsGuardHook("/inst", sandbox, "")}
+	perms := map[string]any{"defaultMode": "dontAsk"}
+	doc := map[string]any{"permissions": perms, "disableAllHooks": false}
 	if sandbox {
 		doc["sandbox"] = reviewSandboxStanza("/inst")
-		pre = append(pre, egressDenyHook(), fsGuardHook("/inst", ask))
-		perms := map[string]any{"deny": []any{WebFetchDenyRule}}
-		if ask {
-			perms["defaultMode"] = "default"
-			pre = append(pre, autoAllowHook())
-		}
-		doc["permissions"] = perms
+		pre = append(pre, egressDenyHook(), autoAllowHook())
+		perms["deny"] = []any{WebFetchDenyRule}
 	}
 	pre = append(pre, extra...)
 	doc["hooks"] = map[string]any{"PreToolUse": pre}
