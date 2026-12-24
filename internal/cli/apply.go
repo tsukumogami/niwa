@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -160,6 +159,13 @@ func runApply(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("could not locate workspace configuration")
 	}
 
+	// Built before anything is taken or written, so an address the check
+	// refuses changes nothing. Only a worktree apply, handled above, builds none.
+	gh, err := newGitHubClient(resolveGitHubToken)
+	if err != nil {
+		return err
+	}
+
 	// A root apply holds the workspace's apply lock for its run, so the
 	// removal pass's trim removes no build tree while it converges the
 	// instances.
@@ -185,8 +191,6 @@ func runApply(cmd *cobra.Command, args []string) error {
 		return changeErr
 	}
 
-	token := resolveGitHubToken()
-	gh := github.NewAPIClient(token)
 	applier := newInteractiveApplier(gh)
 	configureDeveloperHome(applier)
 	applier.NoPull = applyNoPull
