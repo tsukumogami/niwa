@@ -253,8 +253,8 @@ func TestResumeRekeyNeverOverwritesState(t *testing.T) {
 }
 
 // When the job a failed move launched can't be removed, the refusal still
-// fails the resume and says what is left running and how to stop it.
-func TestResumeFailedMoveSaysWhatIsLeftRunning(t *testing.T) {
+// fails the resume and says what is left there and how to remove it.
+func TestResumeFailedMoveSaysWhatIsLeft(t *testing.T) {
 	f := newLifecycleResumeFixture(t)
 	seedSessionState(t, f.root, resumeTestSessionID)
 	if _, err := workspace.UpdateSessionState(context.Background(), f.root, lifecycleNewID, "test", func(*workspace.SessionState) error { return nil }); err != nil {
@@ -270,7 +270,7 @@ func TestResumeFailedMoveSaysWhatIsLeftRunning(t *testing.T) {
 		t.Fatal("a resume whose state move failed succeeded")
 	}
 	short := lifecycleNewID[:8]
-	for _, want := range []string{"left running", "short id " + short, "a person stops and removes it in Claude Code"} {
+	for _, want := range []string{"was stopped but not removed", "short id " + short, "a person removes it in Claude Code"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}
