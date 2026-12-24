@@ -25,8 +25,8 @@ calls, have none.
 
 Several goroutines may make any of these calls at once. They may also share an
 answer: several can read one `SessionList`, `Verdict`, `Authority` or
-`LaunchRecords`, and call its `WriteJSON` where it has one, as long as none of
-them changes it.
+`LaunchRecords`, and write it out as JSON where it has a `WriteJSON`, as long as
+none of them changes it.
 
 A program in another language runs niwa's commands instead and reads their
 `--json` output, which stays as [its guide](program-results.md) documents it.
@@ -40,14 +40,16 @@ go get github.com/tsukumogami/niwa@main
 ```
 
 No niwa release holds the library yet, so this takes the newest commit of the
-`main` branch. `@latest` would take the newest release, which has the `niwa`
-command and no package your program can import. Until a release holds the library,
-where this guide speaks of the release you build against, read the commit you
-took.
+`main` branch. `@latest` would take the newest release, which doesn't have it.
+Until a release does, "the release you build against" in this guide means the
+commit you took.
 
 niwa's `go.mod` asks for Go 1.26.12, so your program needs that version or a
 later one. An older go command, from 1.21 on, downloads it for you unless your
 `GOTOOLCHAIN` setting forbids that.
+
+This guide doesn't list every field and constant. For those, run
+`go doc -all github.com/tsukumogami/niwa` in your module.
 
 ### The environment the calls read
 
@@ -84,7 +86,9 @@ older library can read it wrongly and not notice.
 A program that builds against one release of niwa builds against the next. A
 release keeps every name the root package exports, with the same signature, type
 or value, on every platform niwa releases for. It may add names: a function, a
-type, a field, a method, a constant or a variable.
+type, a field, a method, a constant or a variable. The promise starts with the
+first release that holds the library, and it doesn't cover a move from one commit
+of `main` to another.
 
 An added name can break a program that does one of these, so the promise leaves
 them out:
@@ -96,9 +100,9 @@ them out:
 - imports niwa with a dot (`import . "github.com/tsukumogami/niwa"`)
 
 When a name does have to change, the change declares it in
-`compat/breaking.txt`. The [compatibility check](#running-the-checks-by-hand)
-fails until it does, once there is
-[a release to compare with](#when-a-check-doesnt-run).
+`compat/breaking.txt`. Once there is
+[a release to compare with](#when-a-check-doesnt-run), the
+[compatibility check](#running-the-checks-by-hand) fails until it does.
 
 The promise covers one package, `github.com/tsukumogami/niwa`. The packages
 under `internal/` can't be imported. Anything else in the module that you can
@@ -154,8 +158,7 @@ runs. Codex never removes a session's record, so for a Codex session `Exists` is
 either agent it is `unknown` when niwa can't tell. So don't take the listing as
 proof that nobody is using a session.
 
-`list.WriteJSON(w)` writes the listing to any `io.Writer`, as the document
-`niwa sessions --json` prints:
+`list.WriteJSON(w)` writes the document `niwa sessions --json` prints:
 
 - For a listing of every workspace, the document equals the command's, run by
   the same account in the same environment.
@@ -193,26 +196,29 @@ if v.RemovalAnswer != niwa.AnswerRemoved {
 
 ### Which folder is an instance
 
-Both calls take the absolute path of the instance's root, and refuse any other
-path with the reason `not-instance-root` before they read, lock or run anything.
-A folder is an instance's root when all of these hold:
+`LockInstance`, `RemovalVerdict` and `SessionAuthority` take the absolute path of
+the instance's root, and refuse any other path with the reason
+`not-instance-root` before they read, lock or run anything. A folder is an
+instance's root when all of these hold:
 
 - It holds `.niwa/instance.json`.
 - The folder directly above it, the workspace's root, holds the file
   `.niwa/workspace.toml`.
 - It holds no `.niwa/workspace.toml` of its own, and it isn't inside another
   instance.
+- Its name holds no control character and no invisible formatting character.
 
 `LockInstance` needs the two files to be there and doesn't read them, so both can
 be empty. `RemovalVerdict` takes the same folders and reads both files.
 `instance.json` has to hold a JSON object, `{}` at the least, and
 `workspace.toml` has to give the workspace a name. When niwa can't read one of
-them, `RemovalAnswer` is `AnswerCouldNotCheck` and `Reasons` says why. Removal
-settings in `workspace.toml` that niwa refuses give an error with the reason
-`failed` instead.
+them, `RemovalAnswer` is never `AnswerRemoved`: it is `AnswerCouldNotCheck`, or
+`AnswerHeld` when something else keeps the instance, and `Reasons` says why.
+Removal settings in `workspace.toml` that niwa refuses give an error with the
+reason `failed` instead.
 
-To try the two calls away from your real workspaces, make an instance in a new
-folder:
+To try the lock and the verdict away from your real workspaces, make an instance
+in a new folder:
 
 ```bash
 root=$(mktemp -d)
@@ -221,11 +227,11 @@ printf '[workspace]\nname = "try"\n' > "$root/.niwa/workspace.toml"
 echo '{}' > "$root/one/.niwa/instance.json"
 ```
 
-The instance's root is `$root/one`. While you hold its lock, a second
-`LockInstance` is refused. Its verdict is `AnswerRemoved`, because nothing is in
-it, and `AnswerHeld` once you put a file in `$root/one`. Both calls keep files
-under `.niwa` in the home directory, so run your program with `HOME` set to
-another new folder to leave yours as it is.
+The instance's root is `$root/one`. Take its lock and pass that to
+`RemovalVerdict`, as above. The answer is `AnswerRemoved`, because the folder
+holds only niwa's own file, and `AnswerHeld` once you put another file in
+`$root/one`. Both calls keep files under `.niwa` in the home directory, so run
+your program with `HOME` set to another new folder to leave yours as it is.
 
 ### The lock
 
@@ -241,14 +247,14 @@ a person, but don't act on it: any program of the same account can write one.
 Your own process is refused too when it already holds the lock. On a platform
 niwa has no lock for, the error matches `ErrLockUnsupported`.
 
-The lock is a file niwa keeps under the home directory, found through `HOME`.
-A program started with another `HOME` than niwa's commands takes a lock they
-don't see.
+The lock is a file niwa keeps under the home directory, found through `HOME` at
+each `LockInstance`. A program that runs with another `HOME` than niwa's commands,
+or changes its own, takes a lock they don't see.
 
-The lock ends with `Release`, which returns nothing, or with your process. A
-second `Release` does nothing, even when someone has taken the lock since. The
-lock keeps niwa's commands off the instance. It doesn't stop a session that is
-running in it.
+The lock ends with `Release` or with your process. A second `Release` does
+nothing, even when someone has taken the lock since. The lock keeps niwa's
+commands off the instance. It doesn't stop a session that is running in it.
+`Release` has no return value.
 
 ### The verdict
 
@@ -375,12 +381,12 @@ for _, u := range launches.Unread {
 `ReadLaunchRecords` takes the absolute path of a workspace's root, which needn't
 be registered, and returns the launch records its store holds. `Records` has one
 `LaunchRecord` for each dispatch, in the order of the dispatch ids. Its four
-fields are strings: `DispatchID`, `Instance`, which is the instance's name,
-`Agent` and `SessionID`. `Instance` or `SessionID` is empty when the record holds
-no valid one. The instance may be gone, and niwa removes a record once the
-agent's transcript of the session is gone. niwa keeps more about a launch, the
-worker's environment among it, and the library leaves that out. A workspace that
-has launched nothing gives no records and no error.
+fields are strings: `DispatchID`, `Instance` (the instance's name), `Agent` and
+`SessionID`. `Instance` or `SessionID` is empty when the record holds no valid
+one. The instance may be gone, and niwa removes a record once the agent's
+transcript of the session is gone. niwa keeps more about a launch, the worker's
+environment among it, and the library leaves that out. A workspace that has
+launched nothing gives no records and no error.
 
 A file in the launch store that gives no record is in `Unread`, as an
 `UnreadRecord` with the file's `Name` and one of these as its `Reason`:
@@ -394,10 +400,10 @@ A file in the launch store that gives no record is in `Unread`, as an
 | `later-version` | was written by a later niwa; `LaterNiwa` is true too |
 | `read-failed` | couldn't be read |
 
-The reason never quotes the file. A directory in the store, and the temporary
-file of a write that didn't finish (its name ends in `.tmp`), aren't listed. A
-store that is itself a symlink, or that another account can open, gives an error
-and no list.
+The library has a constant for each, such as `UnreadLater`. The reason never
+quotes the file. A directory in the store, and the temporary file of a write that
+didn't finish (its name ends in `.tmp`), aren't listed. A store that is itself a
+symlink, or that another account can open, gives an error and no list.
 
 Neither this call nor `SessionAuthority` writes anything or sets a time limit.
 End `ctx` to stop either. Where a refresh was cut short and left the workspace's
@@ -411,8 +417,8 @@ put the configuration back.
 
 Every error a call returns is a `*niwa.Error`, but for the two that match
 `ErrLockHeld` and `ErrLockUnsupported`. `WriteJSON` returns its encoder's or its
-writer's error as it is. The `Reason` of a `*niwa.Error` is a string. The library
-has no constants for its values. It is the reason value `niwa sessions --json`
+writer's error as it is. The `Reason` of a `*niwa.Error` is a string, and the
+library has no constants for it. The value is the one `niwa sessions --json`
 gives for the same refusal, or one only the library has:
 
 | Reason | When |
@@ -442,9 +448,9 @@ from that ([niwa#1790](https://github.com/tsukumogami/niwa/issues/1790)). If
 your program has to survive any file it finds, make the calls in a process of
 their own. A warning `niwa sessions` or `niwa reap --verdict-only` prints to
 standard error comes back in the `Warnings` of the `SessionList` or the `Verdict`.
-The other answers have no such field. Error messages, warnings and names other than an
-instance's have credentials and terminal escapes removed and are cut to a fixed
-length. Paths, ids and instance names come back as they are, except that
+The other answers have no such field. Error messages, warnings and names other
+than an instance's have credentials and terminal escapes removed and are cut to a
+fixed length. Paths, ids and instance names come back as they are, except that
 `Verdict.Instance` is cleaned the same way and cut to 80 characters, as it is in
 the command's document. `WriteJSON` writes the text the command's document has
 and cleans nothing further.
@@ -514,10 +520,10 @@ mean that nothing marks an agent.
 
 The first argument is the absolute path of the workspace whose sessions your
 program may be one of. With any other path, or an empty one, `Kind` is worked out
-without a workspace, and no session is named. The call gives no error: what it can't read makes
-the answer narrower. While a refresh has the workspace's configuration aside, for
-one, a dispatched session reads as an agent niwa can't identify. The call leaves
-the configuration where it is and writes nothing.
+without a workspace, and no session is named. The call gives no error: what it
+can't read makes the answer narrower. While a refresh has the workspace's
+configuration aside, for one, a dispatched session reads as an agent niwa can't
+identify. The call leaves the configuration where it is and writes nothing.
 
 niwa's setting for scheduled jobs, `unattended_person_commands`, lets a command
 it lists run with no terminal. It is for niwa's own commands and doesn't change
@@ -716,12 +722,12 @@ Until a release holds `compat/consumer`, the compatibility check prints
 Until one holds `formats/index.json`, the check of released definitions prints
 `formats-frozen: did not run: no-earlier-release`, which is declared too.
 
-Both then exit 0, so until that release neither refuses a break. A renamed
-function passes `compatibility`, declared or not, as soon as `compat/consumer`
-builds with the new name, and an edited definition passes `formats-frozen`. What
-shows a refusal before then is `release-notes`, which asks for every line of
-`compat/breaking.txt`, and the tests in `compat/check` that make up an earlier
-release, such as `TestARenameFailsUntilItIsDeclared` and
+Neither line is a failure: when nothing else is wrong, the command exits 0. So
+until that release a renamed function passes `compatibility`, declared or not,
+once `compat/consumer` builds with the new name, and an edited definition passes
+`formats-frozen`. To see a refusal before then, run `release-notes`, which asks
+for every line of `compat/breaking.txt`, or the tests in `compat/check` that build
+an earlier release of their own, such as `TestARenameFailsUntilItIsDeclared` and
 `TestAReleasedDefinitionIsFrozen`.
 
 ### What the checks don't cover yet
@@ -779,12 +785,12 @@ release, such as `TestARenameFailsUntilItIsDeclared` and
   the definition of one a release has shipped. List the new version in
   `formats/index.json`, with the status `written`, and in the table under
   [Published formats](#published-formats), and add scenarios that write it to
-  `internal/formatcheck/scenarios_test.go`. Between them, their files have to
-  hold every member the new definition lists, optional ones included, and every
-  value of each `enum`. For a member they leave out, the format check fails with
-  a line such as
+  `internal/formatcheck/scenarios_test.go`. Together, the files those scenarios
+  write have to hold every member the new definition lists, optional ones
+  included, and every value of each `enum`. When a member is in none of them, the
+  [format check](#the-format-check) fails with a line such as
   `session-mapping version 2: the definition lists the member handle, and no file niwa's writers produced holds it`.
   A new member of the session mapping makes a version 2, with a `schema` member.
   For the session-state file, raise `const later` in `later_version_test.go` too:
-  it names the version after the newest. If niwa stops writing the old version, [retire it](#retiring-a-version)
-  in the same change.
+  it names the version after the newest. If niwa stops writing the old version,
+  [retire it](#retiring-a-version) in the same change.
