@@ -135,8 +135,8 @@ func TestGuardToolsRefusesEveryCallAnAgentMakes(t *testing.T) {
 	}
 }
 
-// The tool list never approves a call: its hook has to stay silent on a pass,
-// so the path and command checks still decide.
+// Every tool goes through the tool list: its hook sits on the "*" matcher and
+// refuses the call when it can't run.
 func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 	for _, sandbox := range []bool{true, false} {
 		inst := t.TempDir()
@@ -355,6 +355,47 @@ func TestGuardsRefuseAKeyInAnotherCase(t *testing.T) {
 	} {
 		if got := GuardBashDecision(strings.NewReader(`{"tool_name":"Bash",`+input+`}`), io.Discard); got != 2 {
 			t.Errorf("%s: exit %d, want a refusal", input, got)
+		}
+	}
+}
+
+// A document session's settings need the skill guard in the one form niwa
+// writes; without it, or with another, the check refuses them and names it.
+func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
+	for name, change := range map[string]func(string) string{
+		"no hook":         func(string) string { return "" },
+		"another root":    func(cmd string) string { return strings.Replace(cmd, "--root '", "--root '/other", 1) },
+		"no plugin name":  func(cmd string) string { return strings.Replace(cmd, "'flow'", "''", 1) },
+		"no exit wrapper": func(cmd string) string { return strings.TrimSuffix(cmd, failClosedWrapper) },
+	} {
+		inst, store := t.TempDir(), testKotoStore(t)
+		if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+			t.Fatal(err)
+		}
+		doc := readSettings(t, inst)
+		if err := VerifyDocumentSettings(doc, inst, store); err != nil {
+			t.Fatalf("the settings as written: %v", err)
+		}
+		hooks := doc["hooks"].(map[string]any)
+		var kept []any
+		for _, raw := range hooks["PreToolUse"].([]any) {
+			entry := raw.(map[string]any)
+			if entry["matcher"] == skillGuardMatcher {
+				old := hookCommand(entry)
+				cmd := change(old)
+				if cmd == old {
+					t.Fatalf("%s: the command didn't change: %q", name, old)
+				}
+				if cmd == "" {
+					continue
+				}
+				raw = commandHook(skillGuardMatcher, cmd)
+			}
+			kept = append(kept, raw)
+		}
+		hooks["PreToolUse"] = kept
+		if err := VerifyDocumentSettings(doc, inst, store); err == nil || !strings.Contains(err.Error(), "skill-guard") {
+			t.Errorf("%s: err = %v, want one naming skill-guard", name, err)
 		}
 	}
 }

@@ -260,8 +260,8 @@ const (
 	// which watch.ApplyDocumentSettings writes into the session's settings.
 	docGateWebFetchRefusal = "niwa watch: no-egress sandbox -- WebFetch/WebSearch/MCP are disabled"
 	// docGateWriteRefusal is what the filesystem guard prints when it
-	// refuses a write outside the instance under the deny posture:
-	// GuardFSDecisionStore in internal/watch/guardfs.go, the guard-fs hook
+	// refuses a write outside the instance: GuardFSApprove in
+	// internal/watch/guardfs.go, the guard-fs hook
 	// watch.ApplyDocumentSettings writes for Write.
 	docGateWriteRefusal = "niwa watch: writing outside the review instance is denied (target"
 )

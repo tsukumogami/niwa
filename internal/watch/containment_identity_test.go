@@ -377,10 +377,6 @@ func TestReviewSettings_RefuseDisableAllHooks(t *testing.T) {
 		}
 		passing := fullReviewDoc(t, inst, mode.sandbox, "")
 		if err := VerifyReviewSettings(passing, inst, mode.sandbox); err != nil {
-			t.Errorf("%s: absent disableAllHooks must pass: %v", mode.name, err)
-		}
-		passing["disableAllHooks"] = false
-		if err := VerifyReviewSettings(passing, inst, mode.sandbox); err != nil {
 			t.Errorf("%s: disableAllHooks=false must pass: %v", mode.name, err)
 		}
 

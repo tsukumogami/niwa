@@ -372,9 +372,9 @@ func TestApplyReviewSettings_DedupesHooks(t *testing.T) {
 // TestVerifyReviewSettings_RequiresPostGuard rejects a doc without the Bash
 // post-guard hook, in both modes.
 func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
-	// No hooks at all, non-sandbox -> reject.
-	if err := VerifyReviewSettings(map[string]any{}, "/inst", false); err == nil {
-		t.Error("missing post-guard hook must be rejected (non-sandbox)")
+	// A document with every other hook, non-sandbox -> reject.
+	if err := VerifyReviewSettings(fullReviewDoc(t, "/inst", false, "post-guard"), "/inst", false); err == nil || !strings.Contains(err.Error(), "post-guard") {
+		t.Errorf("missing post-guard hook must be rejected (non-sandbox), got %v", err)
 	}
 	// A sandbox doc that has every other hook but not the post-guard -> reject.
 	noGuard := map[string]any{

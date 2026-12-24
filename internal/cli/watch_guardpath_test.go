@@ -92,7 +92,7 @@ func TestCheckOpenContained_GuardPath(t *testing.T) {
 // one the hooks don't name, is refused, and edited settings are tampering.
 func TestDecide_GuardPath(t *testing.T) {
 	for _, tt := range guardPathCases {
-		want := map[string]string{
+		want, known := map[string]string{
 			"recorded path":                                    "",
 			"recorded niwa gone":                               "",
 			"no recorded path":                                 decideStagedEarlier,
@@ -100,6 +100,9 @@ func TestDecide_GuardPath(t *testing.T) {
 			"settings.json edited":                             decideStoreTampered,
 			"another entry of the instance's settings changed": decideStoreTampered,
 		}[tt.name]
+		if !known {
+			t.Fatalf("no answer listed for the case %q", tt.name)
+		}
 		t.Run(tt.name, func(t *testing.T) {
 			old := installedNiwa(t)
 			t.Cleanup(watch.SetGuardBinPath(old))
@@ -145,8 +148,8 @@ func TestCheckOpenContained_GuardPathOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	watch.SetGuardBinPath("/new/niwa")
-	if err := checkOpenContained(context.Background(), rec, &f.store); err == nil {
-		t.Error("open passed a guard hook this niwa wouldn't write")
+	if err := checkOpenContained(context.Background(), rec, &f.store); err == nil || !strings.Contains(err.Error(), "aren't the ones") {
+		t.Errorf("err = %v, want a refusal for a guard hook this niwa wouldn't write", err)
 	}
 }
 

@@ -58,8 +58,8 @@ func TestApplyDocumentSettings_ReadGuardHook(t *testing.T) {
 		kept = append(kept, raw)
 	}
 	hooks["PreToolUse"] = kept
-	if err := VerifyDocumentSettings(merged, inst, store); err == nil {
-		t.Errorf("VerifyDocumentSettings accepted settings without the read guard hook")
+	if err := VerifyDocumentSettings(merged, inst, store); err == nil || !strings.Contains(err.Error(), "read-guard") {
+		t.Errorf("err = %v, want one naming read-guard", err)
 	}
 
 	review := t.TempDir()

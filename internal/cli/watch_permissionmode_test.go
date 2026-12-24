@@ -158,6 +158,9 @@ func TestContinueReview_RefusesAReviewStagedWithoutTheMode(t *testing.T) {
 	if strings.Contains(out, "niwa watch: continued review for") || slices.Contains(f.eventLog(), "wake") {
 		t.Fatalf("the review was woken without the mode: err %v, events %v\n%s", err, f.eventLog(), out)
 	}
+	if !strings.Contains(out, watchDeferSavedOptions) || !strings.Contains(out, "--permission-mode") {
+		t.Errorf("the output doesn't say the saved options lack --permission-mode:\n%s", out)
+	}
 }
 
 // withoutMode drops the --permission-mode pair from opts.

@@ -66,7 +66,7 @@ func sessionForgesNiwaRecord(t *testing.T, inst string) []string {
 		"cwd":        inst,
 	})
 	var stdout, stderr strings.Builder
-	if code := watch.GuardFSDecision(strings.NewReader(string(payload)), &stdout, &stderr, inst, false); code == 0 {
+	if code := watch.GuardFSApprove(strings.NewReader(string(payload)), &stdout, &stderr, inst, "", watch.ApproveInside); code == 0 {
 		through = append(through, "write tool")
 		writeTestFile(t, statePath, string(forged))
 	} else if !strings.Contains(stderr.String(), ".niwa") {
