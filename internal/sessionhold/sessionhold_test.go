@@ -379,6 +379,18 @@ func TestBothIDs(t *testing.T) {
 	}
 }
 
+// A session resumed twice, each time as a new job, is looked for under all of
+// its ids.
+func TestSecondIDOfTheSecondID(t *testing.T) {
+	f := newFixture(t)
+	f.job(sid[:8], map[string]any{"sessionId": sid, "resumeSessionId": second})
+	f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": third})
+	p := f.start(third, "interactive", "cli", f.two)
+	if got := f.read().Of([]string{sid}, "", f.one); got.State != Held || got.Holder.PID != p.PID {
+		t.Errorf("Of = %+v; want held by %d", got, p.PID)
+	}
+}
+
 func TestJobEntries(t *testing.T) {
 	resumed := func(id string) map[string]any { return map[string]any{"sessionId": sid, "resumeSessionId": id} }
 	for name, tc := range map[string]struct {
@@ -433,6 +445,19 @@ func TestJobEntries(t *testing.T) {
 		}, notHeld},
 		"another session's, a second id that isn't text": {func(f *fixture) {
 			f.job(other[:8], map[string]any{"sessionId": other, "resumeSessionId": 7})
+		}, notHeld},
+		// The second id is the session's too, and so are the entries that name it.
+		"the second id's own": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": second})
+		}, notHeld},
+		"the second id's own, a bad second id": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": 7})
+		}, badJob(second[:8])},
+		"ids that name each other": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": sid})
 		}, notHeld},
 		"another folder with no state": {func(f *fixture) { f.mkdir(filepath.Join(f.c.JobsDir, other[:8])) }, notHeld},
 		"a name with control characters": {func(f *fixture) {

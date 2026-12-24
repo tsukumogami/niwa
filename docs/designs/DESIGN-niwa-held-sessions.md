@@ -432,18 +432,23 @@ Today's lookup of a session's second id, `ResumedRunningID`, can't be used for t
 the first id when a read fails, when two records disagree and when the tie to the
 instance fails, and it ignores `CLAUDE_CONFIG_DIR`. The new read takes
 `resumeSessionId` from the session's own job entry under `Config.JobsDir` and asks
-about both ids. When that entry can't be read, or two entries name different second
-ids for the session, the answer is `unknown` (`job-entry-unreadable`). A job entry
+about both ids. The second id is the session's as much as the first, so its own job entry
+is read the same way, and so on until no entry names a new id. When such an entry can't be
+read, or two entries name different second ids for one id, the answer is `unknown`
+(`job-entry-unreadable`). A job entry
 that is gone isn't a failed read: only the first id is asked about. Nor is a folder with no
 state file, or an entry that goes between the listing and the read. The entries are read with
-the records, in the same `Read`.
+the records, in the same `Read`. One isn't read again in case it was being written, as a
+process record is: Claude Code was seen to put a new file in its place, not to write over
+the old one.
 
 An entry counts as another session's only when something in it shows that it is. So one
 that gives no valid `sessionId` counts for every session, whatever its folder is called: one
 that isn't JSON, is too large, isn't a regular file of the user's, or whose folder is a
-symlink. An entry that names another session counts for that session alone, even when its
-second id can't be read, unless its folder's name is the start of this session's id. That
-one contradicts itself, and leaves this session undecided too.
+symlink. An entry that names another session, one that is none of this session's ids, counts
+for that session alone, even when its second id can't be read. The exception is one whose
+folder's name is the start of one of this session's ids. It contradicts itself, and leaves
+this session undecided too.
 
 The folder's name can't set an entry aside, because a folder named for the second id would
 look like another session's, and that is the entry that ties the two ids. Nor does a good
@@ -456,10 +461,12 @@ cleanup doesn't. The answer names the entry's folder in `JobEntry`. When several
 it names one, and the next answer names another once that is cleared.
 
 Nobody has read the entry of a session that runs under a different second id. None was found
-to look at, and no session was resumed to make one. In the entries looked at, the folder's
-name is the first eight characters of `sessionId`, and `resumeSessionId` is there and equals
-it. That a different id appears in the same field is what niwa's `claudestub` and its
-other readers of the field already assume.
+to look at. Making one takes a real Claude Code session, on a person's account, that comes
+back under a new id, and the hand checks have no steps that bring that about. So it stays
+unmeasured (row 14 under "Facts Nobody Has Measured"). In the entries looked at, the
+folder's name is the first eight characters of `sessionId`, and `resumeSessionId` is there
+and equals it. That a different id appears in the same field is what niwa's `claudestub` and
+its other readers of the field already assume.
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -794,6 +801,7 @@ and `outside_test.go`, which compares a whole row before and after a takeover an
 | 11 | A `claude attach` process writes no record, or one under its own process id | Force refuses until that terminal is closed | D, a person |
 | 12 | A worker's parent process doesn't work in the session's folder, or isn't Claude Code | Force refuses a running session, and names that process | D |
 | 13 | A `claude attach` terminal ends when its session is stopped, and doesn't carry on the conversation | Leaving it out after a stop would miss a program that has the session open: retask keeps refusing, and the removals that stop the worker first have to as well | D, a person |
+| 14 | The job entry of a session that runs under a second id keeps the first in `sessionId` and has the second in `resumeSessionId` | niwa doesn't know the second id, and a program that has the session open under it isn't seen | none written: when such an entry turns up, a person reads its folder's name and those two fields |
 
 ### Checks by Hand
 

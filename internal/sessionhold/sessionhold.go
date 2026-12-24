@@ -89,7 +89,8 @@ type Answer struct {
 	RecordPID int
 	// JobEntry is, for the cause CauseJobEntryUnreadable, the folder in JobsDir
 	// of the entry at fault, so a person can clear it. Control characters and
-	// secrets are taken out of the name, so it is for showing, not for opening.
+	// secrets are taken out of the name, so it is for showing, not for opening, and empty
+	// when nothing is left of it.
 	JobEntry string
 	// WorkerPID is a live process whose record says it runs the session in
 	// the background, as niwa's worker does; 0 when none was seen. It is set
@@ -312,16 +313,18 @@ func (s *Snapshot) NotOurs(pid int, ids []string) bool {
 	return false
 }
 
-// sessionIDs is the set of ids to look for: those in ids and the second id
-// each one's job entry names. The cause is set when the set may be short, and
+// sessionIDs is the set of ids to look for: those in ids, the second id each
+// one's job entry names, and in turn the one that id's own entry names. The cause is set when the set may be short, and
 // badJob with it when a job entry is why.
 func (s *Snapshot) sessionIDs(ids []string) (all map[string]bool, cause, badJob string) {
 	all = map[string]bool{}
+	var todo []string
 	for _, id := range ids {
 		switch {
 		case id == "":
 		case jobstate.ValidSessionID(id):
 			all[id] = true
+			todo = append(todo, id)
 		default:
 			cause = CauseNiwaRecordUnusable
 		}
@@ -329,16 +332,14 @@ func (s *Snapshot) sessionIDs(ids []string) (all map[string]bool, cause, badJob 
 	if len(all) == 0 {
 		return all, CauseNiwaRecordUnusable, ""
 	}
-	for _, id := range ids {
-		if !all[id] {
-			continue
-		}
-		second, bad := secondID(s.jobs, id)
+	for i := 0; i < len(todo); i++ {
+		second, bad := secondID(s.jobs, todo[i])
 		if bad != nil && cause == "" {
 			cause, badJob = CauseJobEntryUnreadable, scrub.ScrubEvidence(bad.name, maxNameRunes)
 		}
-		if second != "" {
+		if second != "" && !all[second] {
 			all[second] = true
+			todo = append(todo, second)
 		}
 	}
 	return all, cause, badJob
