@@ -814,8 +814,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	renderNotices(cmd.ErrOrStderr(), res.Notices)
 	if err != nil {
 		if dispatchInterrupted(prepCtx) {
-			// Create removes the instance directory on any failure, this one
-			// included, and no mapping exists yet.
+			// Create removes the instance directory it made on any failure,
+			// this one included, and no mapping exists yet.
 			return interruptedDispatchError(prepCtx, "while provisioning its instance; no instance was created")
 		}
 		return fmt.Errorf("niwa: error: provisioning dispatch instance: %w", err)

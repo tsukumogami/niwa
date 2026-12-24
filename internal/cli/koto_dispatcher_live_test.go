@@ -37,7 +37,6 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 		t.Skipf("set %s to a koto binary to run this check", liveKotoBinEnv)
 	}
 	t.Setenv("KOTO_HOME", t.TempDir())
-	t.Setenv("KOTO_SESSION_BACKEND", "local")
 	for _, name := range []string{"KOTO_SESSIONS_BASE", "KOTO_ANCHOR", config.KotoDispatcherAnchorEnv, config.KotoDispatcherPrefixEnv} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)

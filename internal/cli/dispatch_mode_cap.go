@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -28,37 +28,9 @@ import (
 // mode that a setting gives is narrowed, and dispatch prints one line saying
 // so: nobody typed it, and refusing would stop every dispatch on a machine
 // whose setting is wider than one session's mode.
-
-const (
-	modePlan        = "plan"
-	modeDefault     = "default"
-	modeAcceptEdits = "acceptEdits"
-	modeBypass      = "bypassPermissions"
-)
-
-// orderedModes are the modes that compare with each other, the strictest
-// first. auto and dontAsk aren't here: each allows and refuses things the
-// others don't, so neither is wider or narrower than acceptEdits or default.
-var orderedModes = []string{modePlan, modeDefault, modeAcceptEdits, modeBypass}
-
-// modeWithin reports whether a worker in child may be started by a session in
-// dispatcher. Every mode is within itself and within bypassPermissions, plan
-// is within every mode, and the ordered modes keep their order. Anything
-// else, including a mode niwa doesn't know, is within bypassPermissions only.
-// "" is the agent's own default, for either.
-func modeWithin(child, dispatcher string) bool {
-	if child == "" {
-		child = modeDefault
-	}
-	if dispatcher == "" {
-		dispatcher = modeDefault
-	}
-	if dispatcher == modeBypass || child == dispatcher || child == modePlan {
-		return true
-	}
-	c, d := slices.Index(orderedModes, child), slices.Index(orderedModes, dispatcher)
-	return c >= 0 && d >= 0 && c <= d
-}
+//
+// Which modes are within which is internal/modecap's to say. This file finds
+// the dispatchers, decides which have no known mode, and words what is printed.
 
 // dispatcherMode is the permission mode of one dispatcher this dispatch is
 // held to.
@@ -69,19 +41,11 @@ type dispatcherMode struct {
 	// mode is the mode it was last launched with, "" when none was passed.
 	mode string
 	// unknown is why niwa has no mode for it, "" when it has one. It then
-	// counts as default.
+	// counts as default (modecap.Dispatcher).
 	unknown string
 	// wayOut replaces the usual advice when set, unless there is another
 	// dispatcher, whose limit it wouldn't lift.
 	wayOut string
-}
-
-// held is the mode a worker is compared with.
-func (d dispatcherMode) held() string {
-	if d.unknown != "" || d.mode == "" {
-		return modeDefault
-	}
-	return d.mode
 }
 
 // describe names the dispatcher and its mode for a message.
@@ -92,9 +56,9 @@ func (d dispatcherMode) describe() string {
 	}
 	switch {
 	case d.unknown != "":
-		return fmt.Sprintf("%s has no permission mode on record (%s), so it counts as %s", who, d.unknown, modeDefault)
+		return fmt.Sprintf("%s has no permission mode on record (%s), so it counts as %s", who, d.unknown, modecap.Default)
 	case d.mode == "":
-		return fmt.Sprintf("%s was launched with no permission mode, which counts as %s", who, modeDefault)
+		return fmt.Sprintf("%s was launched with no permission mode, which counts as %s", who, modecap.Default)
 	}
 	return fmt.Sprintf("%s runs in %s", who, d.mode)
 }
@@ -108,30 +72,22 @@ type modeCap struct {
 	unplaced string
 }
 
-// permits reports whether every dispatcher's mode has mode within it.
-func (c *modeCap) permits(mode string) bool {
+// modes is what the rule compares: each dispatcher's mode, without the text
+// about it.
+func (c *modeCap) modes() []modecap.Dispatcher {
 	if c == nil {
-		return true
+		return nil
 	}
+	var out []modecap.Dispatcher
 	for _, d := range c.dispatchers {
-		if !modeWithin(mode, d.held()) {
-			return false
-		}
+		out = append(out, modecap.Dispatcher{Mode: d.mode, Unknown: d.unknown != ""})
 	}
-	return true
+	return out
 }
 
-// widest is the mode a worker gets when what it would have had isn't
-// permitted: the dispatcher's own, or, with two dispatchers, the one of
-// theirs that is within the other. Two that don't compare, such as auto and
-// acceptEdits, leave plan, the only mode within both.
-func (c *modeCap) widest() string {
-	for _, d := range c.dispatchers {
-		if c.permits(d.held()) {
-			return d.held()
-		}
-	}
-	return modePlan
+// permits reports whether every dispatcher's mode has mode within it.
+func (c *modeCap) permits(mode string) bool {
+	return modecap.Permits(c.modes(), mode)
 }
 
 // why names every dispatcher's mode, and what a person can do about it.
@@ -170,11 +126,11 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 		return nil
 	}
 	if !authcheck.TakesClaudeModes(flags) {
-		if c.permits(modeBypass) {
+		if c.permits(modecap.Bypass) {
 			return nil
 		}
 		return refuse("only a dispatcher in %s can start a %s worker, since niwa can't compare that agent's sandbox with a permission mode: %s",
-			modeBypass, ag, c.why(""))
+			modecap.Bypass, ag, c.why(""))
 	}
 	if explicit == "" || c.permits(explicit) {
 		return nil
@@ -201,13 +157,13 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 		return mode, source
 	}
 	if c.permits(mode) {
-		if mode == "" && !c.permits(modeBypass) {
-			return modeDefault, source
+		if mode == "" && !c.permits(modecap.Bypass) {
+			return modecap.Default, source
 		}
 		return mode, source
 	}
-	capped := c.widest()
-	from := fmt.Sprintf("not in %s, which a worker with no permission mode set starts in", modeDefault)
+	capped := modecap.Widest(c.modes())
+	from := fmt.Sprintf("not in %s, which a worker with no permission mode set starts in", modecap.Default)
 	switch source {
 	case permissionSourceFlag:
 		// refuseWider has already refused this one. It is narrowed here too,
@@ -220,7 +176,7 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 	}
 	wanted := mode
 	if wanted == "" {
-		wanted = modeDefault
+		wanted = modecap.Default
 	}
 	fmt.Fprintf(warn, "niwa dispatch: the worker launches with --permission-mode %s, %s, because a worker's mode is held within its dispatcher's: %s%s\n",
 		capped, from, c.why(wanted), wakeNote(capped))
@@ -230,7 +186,7 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 // wakeNote says what a worker narrowed to mode loses: resume and retask refuse
 // a recorded mode they can't order (validateLaunchRecord). "" for one they can.
 func wakeNote(mode string) string {
-	if mode == "" || slices.Contains(orderedModes, mode) {
+	if mode == "" || modecap.Ordered(mode) {
 		return ""
 	}
 	return fmt.Sprintf(". niwa resume and niwa retask refuse a worker launched in %s, so continue its work with a new dispatch", mode)

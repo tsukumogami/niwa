@@ -64,6 +64,12 @@ func TestFunctional_EveryHookIsInertUntilEnabled(t *testing.T) {
 		"RemovalBeforeStatus": func() bool {
 			return plant(StageRule, func() { RemovalBeforeStatus(StageRule, dir, dir) })
 		},
+		"RemovalBeforeRule": func() bool {
+			t.Setenv(removalPlantAtEnv, StageRule)
+			waited := false
+			RemovalBeforeRule(func() { waited = true })
+			return waited
+		},
 		"RemovalAtTombstoneLock": func() bool {
 			return plant(StageTombstoneLock, func() { RemovalAtTombstoneLock(dir) })
 		},

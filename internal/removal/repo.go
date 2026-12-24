@@ -767,8 +767,8 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	entries, warn, statusErr := repoStatus(ctx, e, t.Dirs, opts)
 	var refused *configRefused
 	if errors.As(statusErr, &refused) {
-		// The re-check right before the status found a key that keeps: the
-		// status wasn't started, and nothing more runs here.
+		// The read right before the status, or the one right after it, found a
+		// key that keeps: no status answer is used, and nothing more runs here.
 		keepAt(&w.errs, statusErr.Error(), nil)
 		w.classes = append(w.classes, PathClass{Path: dirPath(rel), Class: ClassUnique})
 		return w
@@ -1295,7 +1295,8 @@ func (e *Env) RepoStatus(ctx context.Context, gitDir, workTree string, excludesU
 // A key that keeps returns a *configRefused, and the status isn't started.
 // The re-check and the status are separate processes, so the configuration
 // is read once more right after the status too, and a key that keeps there
-// returns a *configRefused in place of what the status printed.
+// returns a *configRefused in place of what the status printed, saying a
+// program may have run.
 func repoStatus(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]statusEntry, string, error) {
 	if e == nil {
 		return nil, "", errors.New("git can't be run for this pass")
@@ -1316,7 +1317,7 @@ func repoStatus(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]statusEn
 	if err != nil {
 		return nil, "", fmt.Errorf("reading status: %v", err)
 	}
-	if _, err := e.recheckConfig(ctx, r); err != nil {
+	if err := e.recheckAfter(ctx, r, "status"); err != nil {
 		return nil, "", err
 	}
 	entries, err := parseStatus(out)

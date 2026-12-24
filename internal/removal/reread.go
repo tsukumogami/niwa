@@ -92,9 +92,9 @@ type repoState struct {
 	workTree bool
 	// program is the key the snapshot's own configuration read flagged.
 	program string
-	// rechecked is why the configuration read right before the snapshot's
-	// status kept the repository, a key written after the snapshot's own
-	// read; the status wasn't started.
+	// rechecked is why the configuration read right before or right after the
+	// snapshot's status kept the repository, a key written after the
+	// snapshot's own read. It says so when the status had run.
 	rechecked string
 	status    []string
 	index     []string
@@ -282,9 +282,10 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		entries, warn, err := repoStatus(ctx, e, dirs, opts)
 		var refused *configRefused
 		if errors.As(err, &refused) {
-			// The re-check right before the status found a key written
-			// since this read's own configuration read: the status wasn't
-			// started, and the reason is the difference.
+			// The read right before the status, or the one right after it,
+			// found a key written since this read's own configuration
+			// read. The reason is the difference, and one found after the
+			// status says a program may have run.
 			st.rechecked = refused.why
 			return st, nil
 		}

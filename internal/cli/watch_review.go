@@ -63,7 +63,8 @@ than 1 MiB is refused (draft-unsafe-path), and so is one that isn't valid
 (draft-invalid, naming the field). With no draft yet it says so
 (draft-missing). Each of these exits 1. A draft that is there but can't be
 read exits 8 (draft-unreadable). A staged session can't run it
-(caller-in-staged-instance).
+(caller-in-staged-instance), nor can an agent session niwa can't identify
+(caller-unplaced). It works from a plain terminal outside any agent session.
 
 It changes nothing on GitHub.`,
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -209,8 +210,10 @@ type draftReview struct {
 }
 
 // findReview refuses a caller in or under a staged instance, then finds the
-// review name names in roots. Every finding the caller check can't settle is
-// a refusal, so an unknown caller never reads as allowed.
+// review name names in roots. A caller the check can't settle is refused, so
+// an unknown caller never reads as allowed. The one exception is a program
+// marked only by having no terminal, which refuseStagedReviewCaller lets
+// through: a command that posts a review needs a check of its own.
 func findReview(roots []string, verb, name string) (draftReview, error) {
 	cwd, err := os.Getwd()
 	if err != nil {

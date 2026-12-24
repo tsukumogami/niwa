@@ -561,7 +561,7 @@ func TestReviewOpenRefusesStagedCallers(t *testing.T) {
 		{"a review's own session", answer(decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonWatchMapping}, nil), "review's own session"},
 		{"a dispatched session", answer(decideCallerAnswer{State: authority.StateBound}, nil), ""},
 		{"a hook-provisioned session", answer(decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil), ""},
-		{"an authority that can't be read", answer(decideCallerAnswer{}, errors.New("no record")), ""},
+		{"an authority that can't be read", answer(decideCallerAnswer{}, errors.New("no record")), "no record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setupReviewOpen(t)
@@ -573,7 +573,11 @@ func TestReviewOpenRefusesStagedCallers(t *testing.T) {
 				}
 				return
 			}
-			refused(t, err, clidoc.ReasonCallerInStagedInstance, tc.says)
+			word := clidoc.ReasonCallerInStagedInstance
+			if tc.says == "no record" { // the caller check's own error
+				word = clidoc.ReasonCallerUnplaced
+			}
+			refused(t, err, word, tc.says)
 			if f.stored(t) {
 				t.Fatal("captured for a staged caller")
 			}

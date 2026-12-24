@@ -66,7 +66,9 @@ high-entropy run in the text.
 With no captured draft it says so (draft-missing). A captured copy for an
 earlier commit, or one that changed while the editor was open, is refused
 (draft-not-current). A staged session can't run it
-(caller-in-staged-instance). Each of these exits 1, and nothing is written.
+(caller-in-staged-instance), nor can an agent session niwa can't identify
+(caller-unplaced). Each of these exits 1, and nothing is written. It works
+from a plain terminal outside any agent session.
 
 It reads which GitHub account the host's token belongs to, as open does,
 and changes nothing on GitHub.`,

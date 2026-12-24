@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The machine's admission record under the gates. Each test points HOME at its
@@ -227,13 +228,24 @@ func TestRecord_HookFailedWriteChangesNeitherPayloadNorStderr(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 
 	healthy := recordHome(t)
-	_, out1, err1 := runPassingStart(t, root)
+	first, out1, err1 := runPassingStart(t, root)
 	if len(recordLines(t, healthy)) != 1 {
 		t.Fatal("the healthy hook wrote no line")
 	}
+	// The session starts again as if for the first time, in the same folder,
+	// so the two outputs can be compared whole.
+	if err := workspace.DeleteSessionMapping(root, testSessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(first.result.Path); err != nil {
+		t.Fatal(err)
+	}
 	broken := recordHome(t)
 	breakRecord(t, broken)
-	_, out2, err2 := runPassingStart(t, root)
+	second, out2, err2 := runPassingStart(t, root)
+	if !first.called || !second.called {
+		t.Fatalf("provisioned: first %v, second %v; want both", first.called, second.called)
+	}
 
 	if out1 != out2 || err1 != err2 {
 		t.Errorf("a failed write changed the hook's output:\nstdout %q vs %q\nstderr %q vs %q", out1, out2, err1, err2)

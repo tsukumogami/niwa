@@ -940,6 +940,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			workspace.WithForge(removalpass.NewDestroyForge(func() string { return env.GitHubToken(ctx) })),
 			workspace.WithRepositoryWalk(removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), worktrees.Found)),
 			workspace.WithGitCommand(env.ScanCommand),
+			workspace.WithRecheck(env.ScanRecheck),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(env.ScanFetch))
 		if err != nil {
