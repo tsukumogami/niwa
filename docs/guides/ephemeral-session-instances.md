@@ -2835,6 +2835,8 @@ the step has left, and never more than 5 seconds; that time comes out of the
 step's budget, not out of the command's own `timeout`. The providers get four
 fifths of it (4 of the 5 seconds), and the rest is for reading the stored
 values. They are all asked at once, so a slow vault takes no time from another.
+The exception is a personal vault that holds the other vaults' machine
+credentials: it is asked first, and its time comes out of theirs.
 A provider that hasn't answered by then counts as timed out, however long its
 own limits are.
 

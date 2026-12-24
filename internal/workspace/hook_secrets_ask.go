@@ -96,7 +96,8 @@ func missingCauseOf(err error) MissingSecretCause {
 // until the same moment, earlier than the resolution's own end. One slow vault
 // then costs only its own keys, never the time to ask the next. The layers are
 // still walked one after the other, by the shared resolver: its calls get the
-// answers from here.
+// answers from here. Fetching machine credentials comes before all this, since
+// the providers are opened with them, and does use up their time.
 //
 // It sits under the store fallback, which sees a call that ran out of time as
 // the timed-out failure it is and decides what to serve by the rules apply and
