@@ -153,6 +153,27 @@ func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 	}
 }
 
+// What only a document session's guards are given: the longer tool list, the
+// store the write guard lets it write, and the instance and plugin its skills
+// load from. The settings and their check are built by the same code, so these
+// commands are spelled out here.
+func TestDocumentSessionGuardsNameTheirSession(t *testing.T) {
+	inst, store := t.TempDir(), testKotoStore(t)
+	if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+		t.Fatal(err)
+	}
+	got := readSettings(t, inst)
+	for matcher, want := range map[string]string{
+		"*":                                 " watch guard-tools --document",
+		"Write|Edit|MultiEdit|NotebookEdit": " watch guard-fs --root '" + inst + "' --store '" + store.Live + "' --approve inside",
+		"Skill":                             " watch guard-skill --root '" + inst + "' --plugin 'flow'",
+	} {
+		if cmd := preToolUseCommand(t, got, matcher); !strings.HasSuffix(cmd, want+failClosedWrapper) {
+			t.Errorf("the hook on %s runs %q, want it to end in %q", matcher, cmd, want)
+		}
+	}
+}
+
 func skillPayload(t *testing.T, skill any, cwd string) string {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{
