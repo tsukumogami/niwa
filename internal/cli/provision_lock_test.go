@@ -62,8 +62,8 @@ func assertLockFree(t *testing.T, dir string) {
 func TestProvisionInstance_TakesTheInstanceLock(t *testing.T) {
 	isolateProvisioning(t)
 	root := fallbackWorkspace(t, false)
-	named := func(name string) func(string) (string, error) {
-		return func(string) (string, error) { return name, nil }
+	named := func(name string) func(string) (string, bool, error) {
+		return func(string) (string, bool, error) { return name, false, nil }
 	}
 
 	held := filepath.Join(root, "fb-cli+held")

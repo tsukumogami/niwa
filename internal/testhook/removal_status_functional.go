@@ -7,8 +7,8 @@ import (
 	"os/exec"
 )
 
-// removalPlantAtEnv names the stage the plant command runs at, StageRule or
-// StageReread, and removalPlantCmdEnv the command.
+// removalPlantAtEnv names the stage the plant command runs at, StageRule,
+// StageReread or StageScan, and removalPlantCmdEnv the command.
 const (
 	removalPlantAtEnv  = "NIWA_TEST_REMOVAL_PLANT_AT"
 	removalPlantCmdEnv = "NIWA_TEST_REMOVAL_PLANT_CMD"
@@ -30,6 +30,17 @@ func RemovalBeforeStatus(stage, gitDir, workTree string) {
 	cmd := exec.Command("/bin/sh", "-c", cmdText)
 	cmd.Env = append(os.Environ(), "NIWA_PLANT_GIT_DIR="+gitDir, "NIWA_PLANT_WORK_TREE="+workTree)
 	_ = cmd.Run()
+}
+
+// RemovalBeforeRule lets a unit's scan finish before its rule starts when the
+// plant command is set for StageRule: only in the test build. niwa reap
+// --verdict-only runs the two at once, so a key planted at the rule's point
+// could otherwise land between the scan's own check and its status.
+func RemovalBeforeRule(waitForScan func()) {
+	if os.Getenv(removalPlantCmdEnv) == "" || os.Getenv(removalPlantAtEnv) != StageRule {
+		return
+	}
+	waitForScan()
 }
 
 // RemovalAtTombstoneLock runs the plant command when NIWA_TEST_REMOVAL_PLANT_AT

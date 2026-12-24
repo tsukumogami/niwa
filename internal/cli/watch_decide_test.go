@@ -741,14 +741,17 @@ func TestRealDecideCallerAuthorityAtTheRoot(t *testing.T) {
 		{"record of a dispatched session", func(t *testing.T) {
 			t.Setenv("CLAUDECODE", "1")
 			t.Setenv("CLAUDE_JOB_DIR", callerRecordDir(t, dispatched, root))
+			stubBoundSessionRecord(t, 4343, dispatched)
 		}, want{state: authority.StateBound}},
 		{"record of a hook-provisioned session", func(t *testing.T) {
 			t.Setenv("CLAUDECODE", "1")
 			t.Setenv("CLAUDE_JOB_DIR", callerRecordDir(t, hooked, root))
+			stubBoundSessionRecord(t, 4343, hooked)
 		}, want{state: authority.StateNotDispatched, reason: authority.ReasonHookMapping}},
 		{"record of a chat with no mapping", func(t *testing.T) {
 			t.Setenv("CLAUDECODE", "1")
 			t.Setenv("CLAUDE_JOB_DIR", callerRecordDir(t, "c3c3c3c3-3333-4333-8333-c3c3c3c3c3c3", root))
+			stubBoundSessionRecord(t, 4343, "c3c3c3c3-3333-4333-8333-c3c3c3c3c3c3")
 		}, want{state: authority.StateNotDispatched, reason: authority.ReasonNoMapping}},
 		{"variable disagreeing with the record", func(t *testing.T) {
 			t.Setenv("CLAUDECODE", "1")

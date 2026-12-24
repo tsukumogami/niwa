@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -240,6 +241,8 @@ func (a *PassActor) askQuestion(t PassUnit, unit removal.Unit) removal.Verdict {
 		})
 	}
 
+	// Only the test build may wait for the scan here.
+	testhook.RemovalBeforeRule(scan.Wait)
 	verdict := EvaluateFunc(a.Ctx, unit, policy)
 	scan.Wait()
 	// A unit whose scan was cut short names the scan, whether or not the rule

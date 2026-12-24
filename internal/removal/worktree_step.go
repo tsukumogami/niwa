@@ -61,7 +61,8 @@ func FindWorktrees(ctx context.Context, instance string) []Worktree {
 // reports, modified and untracked alike, as "<kind> <path>" in sorted
 // order; git-ignored paths aren't asked for. Like every status on the
 // removal path, the configuration is read again right before it and right
-// after, and a key that keeps, or a read that fails, is the error.
+// after, and a key that keeps, or a read that fails, is the error. One found
+// after says a program may have run.
 func (e *Env) WorktreeStatus(ctx context.Context, w Worktree) ([]string, error) {
 	if e == nil {
 		return nil, errors.New("git can't be run for this pass")
@@ -82,7 +83,7 @@ func (e *Env) WorktreeStatus(ctx context.Context, w Worktree) ([]string, error) 
 	if warn != "" {
 		return nil, fmt.Errorf("the status read reported a problem: %s", warn)
 	}
-	if _, err := e.recheckConfig(ctx, r); err != nil {
+	if err := e.recheckAfter(ctx, r, "status"); err != nil {
 		return nil, err
 	}
 	entries, err := parseStatus(out)

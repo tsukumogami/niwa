@@ -49,7 +49,8 @@ type CreateOptions struct {
 	// other clones finish, the failed repository's partial directory is
 	// removed, it is recorded cloned: false, and every per-repository step
 	// skips it. The instance is kept and the outcome's Failed names it. Any
-	// failure that isn't a clone still ends the run and removes the instance.
+	// failure that isn't a clone still ends the run and removes an instance the
+	// run made.
 	KeepGoing bool
 	// NiwaPath is the niwa the instance's hooks run and its NIWA_BIN leads to.
 	// With it set, the create makes the instance's hook-niwa link to it, before

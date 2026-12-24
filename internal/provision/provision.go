@@ -23,8 +23,12 @@ type Options struct {
 	// Dir is the folder the workspace's configuration is looked up from.
 	Dir string
 	// InstanceName turns the effective workspace name into the name of the
-	// instance to create.
-	InstanceName func(configName string) (string, error)
+	// instance to create, and says whether it made that directory to claim the
+	// name.
+	InstanceName func(configName string) (name string, claimed bool, err error)
+	// CheckFolder, when set, is asked about the instance's folder once its lock
+	// is held; an error ends the run before anything is made.
+	CheckFolder func(path string) error
 	// CloneWorkers overrides the machine's clone concurrency when it is > 0.
 	CloneWorkers int
 	// TakeLock is false for a caller that already holds the instance's lock.
@@ -157,10 +161,11 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 		return Result{}, err
 	}
 
-	name, err := opts.InstanceName(configName)
+	name, claimed, err := opts.InstanceName(configName)
 	if err != nil {
 		return Result{}, err
 	}
+	applier.ClaimedInstance = claimed
 
 	ConfigurePluginInstall(applier, false)
 	if opts.Collect {
@@ -210,12 +215,20 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 			return Result{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, BusyError(filepath.Join(opts.WorkspaceRoot, name), lockErr)
 		}
 		defer releaseInstance()
+		// The name was checked before the wait for the lock, and its holder
+		// may have built there since (a reset deletes the folder and makes it
+		// again), so it is checked again now that nothing else can.
+		if opts.CheckFolder != nil {
+			if err := opts.CheckFolder(filepath.Join(opts.WorkspaceRoot, name)); err != nil {
+				return Result{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
+			}
+		}
 	}
 	created, err := applier.CreateWith(ctx, cfg, configDir, opts.WorkspaceRoot, name, opts.Create)
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict
 		// refusal is the one failure whose explanation is the report, and the
-		// hook caller cannot read it off disk: Create removed the instance.
+		// hook caller cannot read it off disk: Create removed the instance it made.
 		return Result{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
 	}
 

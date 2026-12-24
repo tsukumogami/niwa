@@ -2,10 +2,12 @@ package removal
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func worktreeEnv(t *testing.T, f wtFixture) *Env {
@@ -48,5 +50,44 @@ func TestWorktreeStatus_AKeyThatNamesAProgramIsTheError(t *testing.T) {
 	_, err := e.WorktreeStatus(context.Background(), Worktree{Rel: "wt", WorkTree: f.wt, AdminDir: f.admin})
 	if err == nil || !strings.Contains(err.Error(), "repository configuration names a program: filter.x.clean") {
 		t.Fatalf("status err = %v; want the key named", err)
+	}
+}
+
+// A key added after the read ahead of the status can start a program, so the
+// read after the status says one may have run.
+func TestWorktreeStatus_AKeyAddedAfterTheFirstReadSaysAProgramMayHaveRun(t *testing.T) {
+	for _, planted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("planted %t", planted), func(t *testing.T) {
+			f := newWorktreeFixture(t)
+			script, marker := markerScript(t)
+			writeFile(t, filepath.Join(f.clone, ".git", "info", "attributes"), "* filter=x\n")
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(filepath.Join(f.wt, "README"), later, later); err != nil {
+				t.Fatal(err)
+			}
+			e := worktreeEnv(t, f)
+			var log callLog
+			log.before = func(c gitCall, _ int) {
+				if planted && c.args[0] == "status" {
+					gitRun(t, f.clone, "config", "filter.x.clean", script)
+				}
+			}
+			log.attach(e)
+
+			_, err := e.WorktreeStatus(context.Background(), Worktree{Rel: "wt", WorkTree: f.wt, AdminDir: f.admin})
+
+			if !planted {
+				if err != nil {
+					t.Fatalf("status err = %v with nothing planted; want none", err)
+				}
+				return
+			}
+			if _, statErr := os.Stat(marker); statErr != nil {
+				t.Fatal("the status didn't run the planted filter, so this shows nothing")
+			}
+			if err == nil || !strings.Contains(err.Error(), "a program may have run during git status: repository configuration names a program: filter.x.clean") {
+				t.Fatalf("status err = %v; want the key named and that a program may have run", err)
+			}
+		})
 	}
 }

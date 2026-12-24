@@ -178,6 +178,19 @@ var printScrubAllow = []printAllow{
 			"not anything an instance holds",
 	},
 	{
+		file: "instance_from_hook.go", fn: "writeMappedInstanceContext", what: "the SessionStart reply",
+		args: []string{"out"},
+		why: "the JSON reply niwa marshals from its own sessionStartInjection for Claude Code to read, not a terminal line; " +
+			"encoding/json escapes every control character in it",
+	},
+	{
+		file: "instance_from_hook.go", fn: "writeMappedInstanceContext", what: "the reap key warning's session id and error",
+		args: []string{"payload.SessionID", "err"},
+		why: "the session id is the hook's own, which its one caller, runInstanceHookStart, passed through " +
+			"workspace.ValidSessionID, never the one the record holds; the error is writeReapKeyEnvFile's own, from " +
+			"opening or writing the env file whose path Claude Code sets, and never holds the key",
+	},
+	{
 		file: "instance_from_hook.go", fn: "writeHookMirrorNotices", what: "the mirror notices reply",
 		args: []string{"append(encoded, '\\n')"},
 		why: "the JSON reply niwa marshals from its own sessionStartInjection for Claude Code to read, not a terminal line; " +

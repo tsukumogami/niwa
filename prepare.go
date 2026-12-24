@@ -237,8 +237,8 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	res, err := provision.Instance(workspace.WithDisposableGit(ctx), provision.Options{
 		WorkspaceRoot: root,
 		Dir:           root,
-		InstanceName: func(configName string) (string, error) {
-			return configName + "+" + provision.InstancePrefix(slug, token), nil
+		InstanceName: func(configName string) (string, bool, error) {
+			return configName + "+" + provision.InstancePrefix(slug, token), false, nil
 		},
 		TakeLock: true,
 		Collect:  true,

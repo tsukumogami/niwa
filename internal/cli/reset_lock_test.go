@@ -116,7 +116,7 @@ func TestReset_RunsThroughItsCreateUnderOneHold(t *testing.T) {
 	}
 	name := "fb-cli+reset"
 	inst := filepath.Join(root, name)
-	if _, err := provisionHere(context.Background(), root, root, 0, true, func(string) (string, error) { return name, nil }); err != nil {
+	if _, err := provisionHere(context.Background(), root, root, 0, true, func(string) (string, bool, error) { return name, false, nil }); err != nil {
 		t.Fatal(err)
 	}
 	chdirTo(t, root)

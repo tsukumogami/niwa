@@ -160,7 +160,9 @@ func TestCreateWith_RemoveOnFailure(t *testing.T) {
 				}
 				_, dirErr := os.Lstat(f.instanceRoot)
 				_, linkErr := os.Lstat(HookNiwaLink(f.workspaceRoot, "posture-ws"))
-				if gone := os.IsNotExist(dirErr); gone != remove {
+				// Every create removes a folder it made when the state save
+				// fails; a failed delivery leaves it without the option.
+				if gone := os.IsNotExist(dirErr); gone != (remove || marker == nil) {
 					t.Errorf("RemoveOnFailure %v: the folder is gone: %v", remove, gone)
 				}
 				if gone := os.IsNotExist(linkErr); gone != remove {

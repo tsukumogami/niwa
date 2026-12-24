@@ -24,7 +24,7 @@ func registerReapConfigSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^repo "([^"]*)" of the dispatch instance sets "([^"]*)" in its config\.worktree to a marker-writing script$`, repoSetsWorktreeKeyToAMarkerScript)
 	ctx.Step(`^repo "([^"]*)" of the dispatch instance selects filter x for every path and has a stat-dirty tracked file$`, repoSelectsFilterX)
 	ctx.Step(`^repo "([^"]*)" of the dispatch instance holds a signed commit in refs/stash$`, repoHoldsASignedStash)
-	ctx.Step(`^a marker-writing filter x is planted between the (rule|re-read)'s configuration read and its status$`, aFilterIsPlantedBeforeStatus)
+	ctx.Step(`^a marker-writing filter x is planted between the (rule|re-read|scan)'s configuration read and its status$`, aFilterIsPlantedBeforeStatus)
 	ctx.Step(`^the planted filter is removed from repo "([^"]*)" of the dispatch instance$`, thePlantedFilterIsRemoved)
 	ctx.Step(`^no marker-writing script ran$`, noMarkerScriptRan)
 	ctx.Step(`^the host's git is older than 2\.45$`, theHostsGitIsOlderThan245)
@@ -221,8 +221,11 @@ func aFilterIsPlantedBeforeStatus(ctx context.Context, stage string) (context.Co
 		return ctx, err
 	}
 	at := "rule"
-	if stage == "re-read" {
+	switch stage {
+	case "re-read":
 		at = "reread"
+	case "scan":
+		at = "scan"
 	}
 	s.envOverrides["NIWA_TEST_REMOVAL_PLANT_AT"] = at
 	s.envOverrides["NIWA_TEST_REMOVAL_PLANT_CMD"] = `git config --file "$NIWA_PLANT_GIT_DIR/config" filter.x.clean '` + script + `'`

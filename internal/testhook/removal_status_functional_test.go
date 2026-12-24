@@ -32,3 +32,27 @@ func TestFunctional_RemovalBeforeStatusRunsAtItsStageOnly(t *testing.T) {
 		t.Fatalf("plant command saw %q, want the repository's directories", got)
 	}
 }
+
+// TestFunctional_RemovalBeforeRuleWaitsOnlyForThePlantAtTheRule checks the
+// test build waits for the scan when a command is planted at the rule's
+// status, and otherwise runs the scan and the rule at once as a release does.
+func TestFunctional_RemovalBeforeRuleWaitsOnlyForThePlantAtTheRule(t *testing.T) {
+	for _, tc := range []struct {
+		stage, cmd string
+		want       bool
+	}{
+		{StageRule, "true", true},
+		{StageRule, "", false},
+		{StageScan, "true", false},
+		{StageReread, "true", false},
+		{"", "true", false},
+	} {
+		t.Setenv(removalPlantAtEnv, tc.stage)
+		t.Setenv(removalPlantCmdEnv, tc.cmd)
+		waited := false
+		RemovalBeforeRule(func() { waited = true })
+		if waited != tc.want {
+			t.Errorf("stage %q, command %q: waited %t, want %t", tc.stage, tc.cmd, waited, tc.want)
+		}
+	}
+}

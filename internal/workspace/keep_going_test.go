@@ -169,7 +169,7 @@ func TestCreateWith_KeepGoingKeepsTheInstanceWhenEveryCloneFails(t *testing.T) {
 // Without KeepGoing a clone error ends the run and removes the instance, as
 // every caller but make has always had it.
 func TestCreateWith_WithoutKeepGoingAFailedCloneRemovesTheInstance(t *testing.T) {
-	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	h, _ := newCreateHarness(t)
 	failClones(t, h, "beta")
 
 	outcome, err := h.applier.CreateWith(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{})
@@ -191,7 +191,7 @@ func TestCreateWith_WithoutKeepGoingAFailedCloneRemovesTheInstance(t *testing.T)
 // cancellation cut short isn't counted as a failed repository, the run
 // returns an error, and the instance is removed.
 func TestCreateWith_KeepGoingEndsTheRunWhenTheCallerCancels(t *testing.T) {
-	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	h, _ := newCreateHarness(t)
 	failClones(t, h, "beta")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -303,7 +303,7 @@ func TestRunPipeline_PerRepositoryLoopsRangeOverRepoSteps(t *testing.T) {
 // KeepGoing covers clones only: a later failure still ends the run and
 // removes the instance, failed clone and all.
 func TestCreateWith_KeepGoingStillStopsOnAContentFailure(t *testing.T) {
-	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	h, _ := newCreateHarness(t)
 	failClones(t, h, "beta")
 	h.applier.Materializers = append(h.applier.Materializers, &recordingMaterializer{fail: "alpha"})
 
