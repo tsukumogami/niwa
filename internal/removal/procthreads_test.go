@@ -126,6 +126,18 @@ func wantFailed(t *testing.T, root, want string) {
 	}
 }
 
+// wantListedByALaterLook is wantListed for a process whose first look has to
+// be unclear, which one wait shows. Had it wrongly read as gone, the look at
+// all that read so would have found it too, without a wait.
+func wantListedByALaterLook(t *testing.T, root, cwd string) {
+	t.Helper()
+	pauses := countPauses(t)
+	wantListed(t, root, cwd)
+	if *pauses != 1 {
+		t.Errorf("waited %d times, want once, after an unclear look", *pauses)
+	}
+}
+
 func TestReadProcReadsAProcessFromAThreadThatStillRuns(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	fakeThread(t, dir, 601, endedLine(601, 8), "")
@@ -157,7 +169,7 @@ func TestReadProcFindsAThreadMissingFromTheList(t *testing.T) {
 		}
 		return nil
 	})
-	wantListed(t, root, "/ws")
+	wantListedByALaterLook(t, root, "/ws")
 }
 
 // While an exec replaces the first thread, the process's stat can count no
@@ -280,8 +292,8 @@ func TestReadProcFindsAProcessTheFirstLookTookForGone(t *testing.T) {
 	})
 }
 
-// The same when a thread that ended has gone since: the count then fits the
-// list although a running thread is missing from it.
+// A thread that ended can go before the count is read. The count then fits
+// the list although a running thread is missing from it.
 func TestReadProcTrustsTheCountOnlyWhileTheEndedThreadsAreThere(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 2))
@@ -299,7 +311,24 @@ func TestReadProcTrustsTheCountOnlyWhileTheEndedThreadsAreThere(t *testing.T) {
 		fakeThread(t, dir, 602, statLine(602, "make", 500, 9), "/ws")
 		return syscall.ESRCH
 	})
-	wantListed(t, root, "/ws")
+	wantListedByALaterLook(t, root, "/ws")
+}
+
+// An exec can take over the pid once every thread was seen ending. The process
+// then runs again, and that it did have only ended threads proves nothing.
+func TestReadProcLooksAgainWhenTheProcessRunsAgainAfterItsThreadsEnded(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	reads := 0
+	onProcRead(t, func(name string) error {
+		// The fourth read of its stat is the one for the count.
+		if name == filepath.Join(dir, "stat") {
+			if reads++; reads == 4 {
+				fakeProc(t, root, endedPID, statLine(endedPID, "make", 500, endedTicks), "/ws", map[string]string{"3": "/ws/out.o"})
+			}
+		}
+		return nil
+	})
+	wantListedByALaterLook(t, root, "/ws")
 }
 
 // Another user's process is left out whatever its threads do: here its task

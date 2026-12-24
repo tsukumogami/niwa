@@ -142,8 +142,8 @@ func readableByUser(dir string, pid int, ticks uint64) error {
 // is free or belongs to a process with another start time. A process whose
 // stat shows it running isn't gone, whatever its other files answer.
 // errWithheld means it runs and refuses the read, and errUnclear that another
-// look may tell more.
-// Any other error means the process is still there and can't be read.
+// look may tell more. Any other error means the process is still there and
+// can't be read.
 func readRunning(dir string, pid int, ticks uint64, read func(from string) (whole bool, err error)) error {
 	for reads := 1; ; reads++ {
 		whole, readErr := read(dir)

@@ -479,8 +479,8 @@ func readProc(root string, bootTime time.Time, ticksPerSec int64) ([]Process, er
 	// calls exec. So every process that was in the table and reads as gone is
 	// looked at a second time from the start, with nothing kept from the first
 	// look, and only one that both looks say is gone is left out. One with
-	// another start time by then is a later process under the same pid, and is
-	// listed as that.
+	// another start time by then is a later process under the same pid, or in a
+	// rare case a thread of another process under it, and is listed as that.
 	again, _, err := readPids(root, gone, bootTime, ticksPerSec)
 	if err != nil {
 		return nil, err
