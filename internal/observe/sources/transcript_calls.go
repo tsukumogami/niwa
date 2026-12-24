@@ -378,9 +378,10 @@ func isInterruptedMarker(raw json.RawMessage) bool {
 // 32 MiB leaves room for sixty times that.
 const FirstModelScanBytes = 32 << 20
 
-// ErrNoModel is returned by ReadFirstModel when the transcript holds no
-// model reply within FirstModelScanBytes.
-var ErrNoModel = errors.New("the transcript's start names no model")
+// ErrNoModel is returned by ReadFirstModel and ReadLastModel when the part of
+// the transcript they read, FirstModelScanBytes from its start or
+// LastModelMaxBytes from its end, holds no model reply.
+var ErrNoModel = errors.New("the part of the transcript read names no model")
 
 // assistantMark is a byte string every assistant line holds; a line without
 // it is skipped without decoding.

@@ -550,6 +550,11 @@ var excusedAgentNamingFiles = map[string]string{
 	// rest of retask and resume.
 	"start_dir_hooks.go": "reads the settings files one agent's harness loads hooks from, in a directory a session is continued in because its transcript is kept there; only that agent's harness keeps transcripts by working directory, at the path its records make derivable (DispatchLaunch, row 22), so no other agent's session reaches the check",
 
+	// Kept to its own file so the excusal covers placing a caller with no
+	// record and not the limit itself, which dispatch_mode_cap.go holds
+	// without naming an agent.
+	"dispatch_mode_undispatched.go": "decides whether a caller niwa has no dispatch record for can be ruled out as a dispatched session (DispatchLaunch, row 22). Only one agent's harness keeps a record of each running process, so that agent's callers are placed from it; the other agent's are placed from what the process itself holds, found by the binary its launch description names. A caller of any other agent is never ruled out",
+
 	"start_dir_trust.go": "reads one agent's user configuration for whether its harness will start a session in a directory, and whether the workspace has that agent on for the repo; asked at the same place as start_dir_hooks.go, which only that agent's sessions reach (DispatchLaunch, row 22)",
 
 	// niwa wait finds the session it acts on from the session-id variable

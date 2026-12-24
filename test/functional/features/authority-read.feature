@@ -88,7 +88,7 @@ Feature: niwa authority show, decide and niwa list read back a dispatch's grant
     When I run niwa init from config repo "ws"
     Then the exit code is 0
     Given a fake claude for dispatch that mints a new session per launch
-    When I run "niwa dispatch coordinator --detach --role coordinator" from the workspace root
+    When I run "niwa dispatch coordinator --detach --role coordinator --permission-mode bypassPermissions" from the workspace root
     Then the exit code is 0
     Given I keep the dispatch instance as the first dispatch
     And the dispatching session is the first dispatch's session

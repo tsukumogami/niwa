@@ -115,6 +115,8 @@ func serverDispatcherWith(t *testing.T, record string, route levelCapRoute) (*di
 	var pass []string
 	captureLaunchPassthrough(f, &pass)
 	inst := installedInstance(t, root, "test-ws-parent", record)
+	// The widest mode, so what these tests refuse is never the mode.
+	recordLaunchMode(t, root, parentDispatchID, "bypassPermissions")
 	route.setup(t, root, inst)
 	return f, &pass
 }

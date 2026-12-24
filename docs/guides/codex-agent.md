@@ -51,6 +51,17 @@ runs with your environment — so it reaches that worker, and anything that
 worker dispatches, with no bound. If you want one command in codex, the flag is
 the narrower instrument.
 
+Whichever source picks codex, a dispatched session can start a Codex worker
+only when niwa recorded that session's launch in `bypassPermissions`. That
+leaves out a session dispatched with no permission mode, and every Codex
+session, which has none. So with codex as the variable's value, or as the
+workspace's or your machine's default, a dispatched Codex worker's own plain
+`niwa dispatch` is refused. It can pass `--harness claude`, and that worker is
+held to `default` or `plan`. To get a Codex worker instead, run the dispatch
+yourself from a terminal at the workspace root, or start the work from a Claude
+Code session you dispatched with `--permission-mode bypassPermissions`. See
+[dispatch-permission-mode.md](dispatch-permission-mode.md#codex).
+
 The variable used to be called `NIWA_AGENT`. It is renamed rather than aliased,
 so if your shell profile still exports the old name, niwa no longer reads it —
 and `niwa dispatch` says so on stderr, naming the value you set and the line to

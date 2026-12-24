@@ -594,7 +594,7 @@ func TestRetaskStateWordsAreStable(t *testing.T) {
 		"unknown-target", "ambiguous-target", "invalid-record", "instance-gone",
 		"instance-occupied", "transcript-gone", "transcript-dir-gone", "hooks-missing", "dir-not-trusted", "job-entry-gone", "state-unknown",
 		"held-for-person", "hold-unreadable", "busy", "policy-tightened", "options-drift",
-		"stray-session", "concurrency", "agent-unsupported", "build-forks",
+		"stray-session", "open-elsewhere", "concurrency", "agent-unsupported", "build-forks",
 		"stop-failed", "settle-timeout", "copy-started", "copy-left",
 		"wake-unconfirmed", "woke-with-drift",
 	}
@@ -706,6 +706,13 @@ func TestRetaskStateWords(t *testing.T) {
 			name: "stray-session", state: retaskStraySession, contains: []string{"22222222"},
 			before: func(t *testing.T, rf *retaskFixture) {
 				addStray(t, rf, filepath.Join(rf.instancePath(), "tools", "app"))
+			},
+		},
+		{
+			name: "open-elsewhere", state: retaskOpenElsewhere, contains: []string{"another program", "closing the session in that program"},
+			mod: stoppedWorker,
+			before: func(t *testing.T, rf *retaskFixture) {
+				openElsewhere(t, resumeTestSessionID, rf.instancePath(), true)
 			},
 		},
 		{
@@ -1935,4 +1942,22 @@ func TestRetaskCoreWatchCaller(t *testing.T) {
 			t.Errorf("core = %+v, %v; want a refused build-forks result", res, err)
 		}
 	})
+}
+
+// A session recorded in auto or dontAsk isn't one retask can compare with
+// current policy, so it is refused before the worker is touched.
+func TestRetask_RefusesAModeItCantOrder(t *testing.T) {
+	for _, recorded := range []string{"auto", "dontAsk"} {
+		t.Run(recorded, func(t *testing.T) {
+			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+				s.Record.PermissionMode = recorded
+				rf.setHostMode(t, "bypassPermissions")
+			})
+			_, err := resolveRetaskTarget(rf.root, resumeTestInstance)
+			assertRefusal(t, err, resumeTestInstance, retaskInvalidRecord)
+			if got, err := workspace.ReadLaunchRecord(rf.root, resumeTestDispatchID); err != nil || got.PermissionMode != recorded {
+				t.Errorf("the record reads %q (%v), want %s", got.PermissionMode, err, recorded)
+			}
+		})
+	}
 }
