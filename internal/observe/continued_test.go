@@ -303,3 +303,167 @@ func TestALaterSpellOfUnreadableStateIsSaidAgain(t *testing.T) {
 		t.Fatalf("stop lines = %v, want %v", got, want)
 	}
 }
+
+// continuedRig is a stopRig whose sessA continues sessFirst: its job entry,
+// its row and the daemon log go by the first id, and removal answers for it
+// alone.
+func continuedRig(t *testing.T) *stopRig {
+	t.Helper()
+	r := newStopRig(t)
+	if err := os.RemoveAll(filepath.Join(r.jobs, sessA[:8])); err != nil {
+		t.Fatal(err)
+	}
+	m := testMarker(sessA)
+	m.RecordedID = sessFirst
+	if err := WriteMarker(hostdir.ObserverWatchedDir(r.home), m); err != nil {
+		t.Fatal(err)
+	}
+	r.rows(runner.Row{ID: sessFirst[:8], SessionID: sessA, State: "failed"})
+	r.log("claimed-spare "+sessFirst[:8]+" (shell)", "settled "+sessFirst[:8]+" (crashed): exit 1")
+	r.holder = nobodyHolds
+	r.w.cfg.Trees = func(context.Context, []TreeQuery) map[string]TreeReading {
+		return map[string]TreeReading{sessFirst: {Tree: TreeQuiet, Process: ProcessGone}}
+	}
+	r.w.cfg.CurrentID = func(m Marker) CurrentIDs {
+		return CurrentIDs{Running: m.SessionID, Recorded: m.Recorded(), Certain: true}
+	}
+	return r
+}
+
+// entry writes a job state filed under first that names resumed, with fields
+// after the two.
+func (r *stopRig) entry(first, resumed, fields string) {
+	r.t.Helper()
+	dir := filepath.Join(r.jobs, first[:8])
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	r.write(filepath.Join(dir, "state.json"), `{"sessionId":"`+first+`","resumeSessionId":"`+resumed+`"`+fields+`}`)
+}
+
+// TestAContinuedSessionsStopIsDecidedOnItsOwnEntry decides a continued
+// session's stop on the job entry filed under its first id, and brings back
+// none whose entry niwa can't be certain of, on an armed host as well.
+func TestAContinuedSessionsStopIsDecidedOnItsOwnEntry(t *testing.T) {
+	const queued = `,"inFlight":{"queued":0}`
+	const asked = queued + `,"needsAsk":{"id":"q1"}`
+	const other = "eeeeeeee-5555-4555-8555-555555555555"
+	uncertain := func(ids CurrentIDs) func(*stopRig) {
+		return func(r *stopRig) {
+			r.entry(sessFirst, sessA, queued)
+			r.w.cfg.CurrentID = func(Marker) CurrentIDs { return ids }
+		}
+	}
+	for name, tc := range map[string]struct {
+		set  func(r *stopRig)
+		want string
+	}{
+		"nothing asked":              {func(r *stopRig) { r.entry(sessFirst, sessA, queued) }, limitDue},
+		"a question open":            {func(r *stopRig) { r.entry(sessFirst, sessA, asked) }, onPerson},
+		"a question, no error":       {func(r *stopRig) { r.entry(sessFirst, sessA, asked); r.transcript = cleanTranscript(r.t) }, forPerson},
+		"no entry":                   {func(*stopRig) {}, causeUnknown},
+		"under another first id":     {func(r *stopRig) { r.entry(other, sessA, queued) }, causeUnknown},
+		"two entries":                {func(r *stopRig) { r.entry(sessFirst, sessA, queued); r.entry(other, sessA, queued) }, causeUnknown},
+		"the entry names another id": {func(r *stopRig) { r.entry(sessFirst, other, queued) }, causeUnknown},
+		"the ids aren't certain":     {uncertain(CurrentIDs{Running: sessA, Recorded: sessFirst}), causeUnknown},
+		"the ids can't be told":      {uncertain(CurrentIDs{}), causeUnknown},
+		"a niwa stop after the change": {func(r *stopRig) {
+			r.entry(sessFirst, sessA, queued)
+			r.w.cfg.StopFacts = func(m Marker, _ time.Time) StopFacts {
+				if m.SessionID == sessA && m.Recorded() == sessFirst {
+					r.stop.StopNote.Kind = NoteStanding
+				}
+				return r.stop
+			}
+		}, "stopped-on-purpose/leave/stopped-on-purpose"},
+	} {
+		for _, armed := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: ", armed"}[armed], func(t *testing.T) {
+				r := continuedRig(t)
+				tc.set(r)
+				if armed {
+					seedRecord(t, r.home, armAt, 0)
+					if _, err := Arm(r.home, true, testArmedBy, nil, armAt); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.at(limitResets.Add(time.Hour))
+				r.want(tc.want)
+				if armed && !isArmed(r.home) {
+					t.Fatal("the pass disarmed the host")
+				}
+				if n := hostActs(t, r.home); n != 0 {
+					t.Fatalf("the host's history holds %d acts", n)
+				}
+			})
+		}
+	}
+}
+
+// TestAContinuedWorkersParentWaitGoesOn changes an idle worker's id while its
+// parent is gone: it still reads idle from the entry under its first id, the
+// parent and the time it went are the same, and no line is written again.
+func TestAContinuedWorkersParentWaitGoesOn(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := idleJobs(t)
+	reader := idleReader()
+	f := &orphanFacts{
+		parent: ParentFacts{OK: true, SessionID: parentA, Presence: PresenceAbsent},
+		owner:  &OwnerAnswer{Answer: OwnerOrphaned, Identities: []string{parentA + "/d1"}, Answers: []string{"question-owner=orphaned"}},
+	}
+	changed := false
+	var askedAs, walkedAs []string
+	w := orphanWatcher(t, home, jobs, reader, f, orphanStart, func(cfg *Config) {
+		cfg.CurrentID = func(m Marker) CurrentIDs {
+			if changed {
+				return continued
+			}
+			return CurrentIDs{Running: m.SessionID, Recorded: m.Recorded(), Certain: true}
+		}
+		cfg.Parent = func(m Marker) ParentFacts {
+			askedAs = append(askedAs, m.DispatchID)
+			return f.parent
+		}
+		cfg.Ancestors = func(m Marker, parent string) AncestorFacts {
+			walkedAs = append(walkedAs, m.DispatchID+"/"+parent)
+			return f.ancestors
+		}
+	})
+	passes(t, w, 5)
+	changed = true
+	reader.listing.Rows[0].SessionID = sessB
+	if err := os.WriteFile(filepath.Join(jobs, sessA[:8], "state.json"), []byte(`{"sessionId":"`+sessA+`","resumeSessionId":"`+sessB+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	passes(t, w, 10)
+
+	if got := lineWords(decisionLines(t, home, sessA)); !reflect.DeepEqual(got, []string{"leave/parent-gone-waiting"}) {
+		t.Fatalf("lines before the change = %v", got)
+	}
+	after := decisionLines(t, home, sessB)
+	if got := lineWords(after); !reflect.DeepEqual(got, []string{"would-act/orphaned"}) {
+		t.Fatalf("lines after the change = %v", got)
+	}
+	if after[0]["parent"] != parentA {
+		t.Fatalf("line = %v", after[0])
+	}
+	if at, _ := time.Parse(time.RFC3339Nano, after[0]["t"].(string)); at.Sub(orphanStart) != OrphanWait {
+		t.Fatalf("the would-send came at %v, want %v after the first absent pass", at, OrphanWait)
+	}
+	for _, d := range askedAs {
+		if d != testMarker(sessA).DispatchID {
+			t.Fatalf("the parent was asked for as %v", askedAs)
+		}
+	}
+	if len(walkedAs) == 0 {
+		t.Fatal("no ancestor was asked for")
+	}
+	for _, d := range walkedAs {
+		if d != testMarker(sessA).DispatchID+"/"+parentA {
+			t.Fatalf("the ancestors were asked for as %v", walkedAs)
+		}
+	}
+	if l := lastReading(t, home, sessB); l["class"] != string(ClassTurnEndedIdle) {
+		t.Fatalf("line = %v", l)
+	}
+}

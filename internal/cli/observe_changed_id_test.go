@@ -643,3 +643,18 @@ func TestAUnitThatIsOverReadsSoAfterItsSessionMoved(t *testing.T) {
 		}
 	}
 }
+
+// TestAContinuedWorkerHasTheSameParent looks a worker's parent and ancestors
+// up by its dispatch, which a new id doesn't change.
+func TestAContinuedWorkerHasTheSameParent(t *testing.T) {
+	moved := orphanMarker
+	moved.SessionID, moved.RecordedID, moved.PreviousID = retaskResumedSID, orphanWorkerS, orphanWorkerS
+	f := orphanChain().facts()
+	parent := f.parent(moved)
+	if parent.SessionID != orphanParentS || parent != f.parent(orphanMarker) {
+		t.Fatalf("parent = %+v, want %+v", parent, f.parent(orphanMarker))
+	}
+	if got, want := f.ancestors(moved, orphanParentS), f.ancestors(orphanMarker, orphanParentS); got != want {
+		t.Fatalf("ancestors = %+v, want %+v", got, want)
+	}
+}

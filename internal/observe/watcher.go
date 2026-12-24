@@ -580,7 +580,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		case NeedsJob(rows):
 			// One read gives both the hold and the open question, and
 			// both are used for every live row.
-			seen[i].Record = w.readJob(m.SessionID)
+			seen[i].Record = w.readJob(m, ids.certain[m.SessionID])
 			snaps[i].Ask, snaps[i].Job = seen[i].Record.Ask, seen[i].Record.Block
 			if NeedsSize(rows) {
 				path, err := w.entryTranscriptPath(*e)
@@ -620,7 +620,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			snaps[i].TurnEnd = sources.TurnEndUnreadable
 			// The class of a session with no process doesn't depend on its
 			// job state, so only its stop's decision gets this.
-			seen[i].Record = w.readJob(m.SessionID)
+			seen[i].Record = w.readJob(m, ids.certain[m.SessionID])
 			if w.cfg.Transcript != nil {
 				if path := w.cfg.Transcript(m); path != "" {
 					snaps[i].TurnEnd, snaps[i].TurnError = w.readTurn(m, path)
@@ -866,6 +866,9 @@ type followed struct {
 	// behind holds each session that runs, or may run, under another id than
 	// its marker's, where the pass couldn't move it; other holds those ids.
 	behind, other map[string]bool
+	// certain holds the ids CurrentID was certain about this pass, each the
+	// one its session is watched by.
+	certain map[string]bool
 }
 
 // leaveBehind notes that m's session stays under its id this pass, though the
@@ -893,7 +896,7 @@ func (f *followed) unplaced(m Marker, rows []runner.Row) bool {
 // for having no row under its old id. When the marker under the new id is the
 // same dispatch's, the two become one, and what the older one kept stands.
 func (w *Watcher) followIDs(markers []Marker) followed {
-	f := followed{moved: map[string]string{}, unfinished: map[string]bool{}, behind: map[string]bool{}, other: map[string]bool{}}
+	f := followed{moved: map[string]string{}, unfinished: map[string]bool{}, behind: map[string]bool{}, other: map[string]bool{}, certain: map[string]bool{}}
 	byID := make(map[string]Marker, len(markers))
 	for _, m := range markers {
 		byID[m.SessionID] = m
@@ -909,6 +912,7 @@ func (w *Watcher) followIDs(markers []Marker) followed {
 			continue
 		}
 		ids := w.cfg.CurrentID(m)
+		f.certain[m.SessionID] = ids.Certain && ids.Running == m.SessionID
 		switch {
 		case ids.Running != "" && ids.Running != m.SessionID:
 			w.move(&f, byID, m, ids)
@@ -978,6 +982,7 @@ func (w *Watcher) move(f *followed, byID map[string]Marker, m Marker, ids Curren
 		return
 	}
 	w.finishMove(f, byID, m, next)
+	f.certain[to] = f.moved[m.SessionID] == to
 }
 
 // finishMove moves what is kept for old's session to next's id and removes
@@ -1408,14 +1413,20 @@ func sessionLine(now time.Time, id, workspace, instance string, r Reading) Sessi
 	}
 }
 
-// readJob reads a session's job state afresh: what it says about a question
+// readJob reads m's session's job state afresh: what it says about a question
 // the session asked, whether the runner holds it for a person, and how much
-// work is queued for it.
-func (w *Watcher) readJob(session string) sources.JobRecord {
-	if w.cfg.JobsDir == "" {
+// work is queued for it. A session the runner continued has its entry under
+// the first id. That entry is taken for the session's only when certain says
+// this pass's CurrentID tied the two ids together, and reads as unreadable
+// otherwise.
+func (w *Watcher) readJob(m Marker, certain bool) sources.JobRecord {
+	switch {
+	case w.cfg.JobsDir == "" || (m.continued() && !certain):
 		return sources.JobRecord{Ask: sources.AskUnreadable, Block: sources.JobBlockUnreadable}
+	case m.continued():
+		return sources.ReadResumedJobRecord(w.cfg.JobsDir, m.SessionID, m.Recorded())
 	}
-	return sources.ReadJobRecord(w.cfg.JobsDir, session)
+	return sources.ReadJobRecord(w.cfg.JobsDir, m.SessionID)
 }
 
 // beforeSecondLook runs between the exiting flag and the second look at the
