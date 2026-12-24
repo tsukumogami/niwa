@@ -50,6 +50,52 @@ func TestQuietBeyondRead(t *testing.T) {
 	}
 }
 
+// What Resolve passes over because it can't place it in time isn't taken as
+// old: a line that can't be read counts as new until a dated line after it
+// says otherwise, and so does a person's turn or answer dated ahead.
+func TestQuietBeyondReadUnplacedLines(t *testing.T) {
+	const within = 15 * time.Minute
+	stamp := func(ago time.Duration) string { return readNow.Add(-ago).Format(time.RFC3339Nano) }
+	reply := func(ago time.Duration) string {
+		return `{"type":"assistant","timestamp":"` + stamp(ago) + `"}` + "\n"
+	}
+	long := `{"type":"user","turnOrigin":"human","timestamp":"` + stamp(time.Minute) + `","x":"` + strings.Repeat("m", MaxLine) + `"}` + "\n"
+	answer := `{"type":"user","timestamp":"` + stamp(-time.Hour) + `","permissionDecision":{"source":"user_temporary"}}` + "\n"
+	for name, tc := range map[string]struct {
+		tail string
+		want bool
+	}{
+		"only old lines":                        {reply(time.Hour), true},
+		"a long line at the end":                {long, false},
+		"a long line before a new one":          {long + reply(time.Minute), false},
+		"a long line before an old one":         {long + reply(within), true},
+		"two long lines before an old one":      {long + long + reply(within), true},
+		"a long line before an undated one":     {long + `{"type":"progress"}` + "\n", false},
+		"one placed long line and one unplaced": {long + reply(within) + long, false},
+		"a line that isn't JSON":                {"{\n", false},
+		"a person's turn with no time":          {line("", "human", "human", "hi"), false},
+		"a person's turn dated ahead":           {line(stamp(-time.Hour), "human", "human", "hi"), false},
+		"another session's turn dated ahead":    {line(stamp(-time.Hour), "peer", "peer", "hi"), true},
+		"a person's answer dated ahead":         {answer, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := reply(2*time.Hour) + tc.tail
+			unread := reply(3 * time.Hour)
+			res, err := Scan(writeTranscript(t, unread+body), int64(len(body)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := Resolve(res, readNow)
+			if a.State != StateUnknown || a.Reason != ReasonBeyondRead {
+				t.Fatalf("activity = %+v, want beyond-read", a)
+			}
+			if got := QuietBeyondRead(res, a, readNow, within); got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // FirstAt is the first dated line the read reached, of any kind: a line with
 // no time, one that can't be read and one over the limit are passed over, and
 // a compaction summary, which is no turn, still sets it.

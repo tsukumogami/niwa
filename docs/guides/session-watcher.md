@@ -1828,9 +1828,14 @@ person's turn could sit further back. That turn is no newer than the first
 dated line niwa did read, so once that line is 15 minutes old the quiet
 period is over and the wake goes on, with the count left as it stands. A
 newer first line, one dated in the future or no dated line at all is still
-refused `cant-tell`. The session watcher doesn't use this rule: when it can't
-tell when a person last typed, it leaves the session alone. Just before
-the claim, the wake reads the wake limit and the quiet period once more.
+refused `cant-tell`. So is a transcript with a person's turn or answer dated
+in the future, or with a line niwa can't read, unless a later line shows the
+unreadable one is at least 15 minutes old. The session watcher doesn't use
+this rule: when it can't tell when a person last typed, it leaves the session
+alone.
+
+Just before the claim, the wake reads the wake limit and the quiet period
+once more.
 
 **niwa stop and claude stop.** `niwa stop` writes the session's stop note
 with `by: "niwa stop"`, and that's what marks a stop as a person's. The

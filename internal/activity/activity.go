@@ -71,6 +71,10 @@ type Turn struct {
 	At       time.Time
 	Human    bool
 	Readable bool
+	// By is set on an unreadable line only: the time of the next dated line,
+	// which it was written no later than. It is zero when none follows, and
+	// the line may then be as new as the read.
+	By time.Time
 }
 
 // Result is what one scan found.
@@ -161,16 +165,29 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	var (
 		buf  []byte
 		proj projector
+		// unplaced counts the unreadable lines at the end of res.Turns that
+		// no dated line has followed yet.
+		unplaced int
 	)
 	for {
 		line, tooLong, err := readLine(r, &buf)
 		if len(line) > 0 || tooLong {
-			if res.FirstAt.IsZero() && !tooLong {
-				res.FirstAt = lineTime(&proj, line)
+			if !tooLong && (res.FirstAt.IsZero() || unplaced > 0) {
+				if at := lineTime(&proj, line); !at.IsZero() {
+					if res.FirstAt.IsZero() {
+						res.FirstAt = at
+					}
+					for ; unplaced > 0; unplaced-- {
+						res.Turns[len(res.Turns)-unplaced].By = at
+					}
+				}
 			}
 			switch t, kind := turnOf(&proj, line, tooLong); kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
+				if !t.Readable {
+					unplaced++
+				}
 			case lineAnswer:
 				res.Answers = append(res.Answers, t.At)
 			}
@@ -474,9 +491,8 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 
 // QuietBeyondRead reports whether a, the activity resolved from the scan res,
 // is unknown only because its turn could sit before the part the scan read, and
-// that part is at least within old at now: whoever was active there wasn't
-// within the last within. The edge is the one a known turn has: a line dated
-// exactly within ago is old enough.
+// no such turn can be newer than within before now. The edge is the one a known
+// turn has: a line dated exactly within ago is old enough.
 //
 // It relies on a transcript's lines being in time order, so that everything
 // the scan didn't reach was written no later than the first dated line it did
@@ -484,11 +500,27 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 // line is dated after now, and for every other activity: a known one, an
 // ambiguous claim, or a transcript that couldn't be read. It says nothing of
 // when the turn was, so an activity it settles is still unknown.
+//
+// Resolve passes over what it can't place in time, and this doesn't: it is
+// also false when an unreadable line may be newer than within (Turn.By), or
+// when a person's turn or answer is dated too far ahead for Resolve to count.
 func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration) bool {
-	if a.State != StateUnknown || a.Reason != ReasonBeyondRead || res.FirstAt.IsZero() {
+	if a.State != StateUnknown || a.Reason != ReasonBeyondRead {
 		return false
 	}
-	return !now.Before(res.FirstAt.Add(within))
+	old := func(at time.Time) bool { return !at.IsZero() && !now.Before(at.Add(within)) }
+	limit := now.Add(FutureSlack)
+	for _, t := range res.Turns {
+		if !t.Readable && !old(t.By) || t.Human && t.At.After(limit) {
+			return false
+		}
+	}
+	for _, at := range res.Answers {
+		if at.After(limit) {
+			return false
+		}
+	}
+	return old(res.FirstAt)
 }
 
 // ApplyUnattributedCheckpoint is ApplyCheckpoint for the unattributed fact
