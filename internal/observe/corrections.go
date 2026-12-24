@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -108,7 +109,8 @@ func Correct(home, session string, at time.Time, class Class, note string, now t
 	}
 	var found []Stop
 	for _, s := range stopsOf(lines) {
-		if strings.HasPrefix(s.Session, session) && s.T.Equal(at) {
+		named := slices.ContainsFunc(s.under(), func(id string) bool { return strings.HasPrefix(id, session) })
+		if named && s.T.Equal(at) {
 			found = append(found, s)
 		}
 	}

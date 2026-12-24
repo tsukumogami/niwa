@@ -95,6 +95,15 @@ type Config struct {
 	// Log receives what the watcher has to say about itself (a marker it
 	// skipped, a pass it couldn't record); io.Discard when nil.
 	Log io.Writer
+	// CurrentID reads which id m's session runs under now and which one
+	// niwa's records name it by. A pass asks it about every marker before it
+	// reads the listing, and moves the marker, with everything kept for the
+	// session, to a new id it is certain of (followIDs). It asks again about a
+	// session the listing then has no row for, since the id can change in
+	// between. Package cli supplies it, since neither niwa's records nor the
+	// tie between two ids is the watcher's to read. Nil, or an answer that
+	// isn't certain, moves nothing.
+	CurrentID func(m Marker) CurrentIDs
 	// Trees reads removal's reading for every session in a pass that needs
 	// one (no row, or a row with no live process), in one call, so the pass
 	// takes at most one process listing however many sessions have stopped.
@@ -256,6 +265,18 @@ type Config struct {
 	Parent    func(m Marker) ParentFacts
 	Owner     func(m Marker, parent string, goneSince, now time.Time) OwnerAnswer
 	Ancestors func(m Marker, parent string) AncestorFacts
+}
+
+// CurrentIDs is what Config.CurrentID gives about one session. Running is the
+// id the runner has it under and Recorded the one niwa's records name; they
+// are the same for a session that was never continued. Certain says both were
+// read and tied to each other. An answer that isn't certain still gives
+// Running when the runner names another id for the session that niwa couldn't
+// tie to it, so the pass doesn't take the session for gone.
+type CurrentIDs struct {
+	Running  string
+	Recorded string
+	Certain  bool
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -468,6 +489,14 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			fmt.Fprintf(w.cfg.Log, "niwa observe: %s\n", msg)
 		}
 	}
+	// The acts that ended since the last pass are drained before anything
+	// else, so a session whose act just ended can move to a new id in this
+	// pass, and every decision reads the state they left. Their lines go on
+	// the record below, before the decisions.
+	settled, ledgerMissing := w.settleActs()
+	ids := w.followIDs(markers)
+	markers = ids.markers
+
 	// A configured route has the pass read every live session the listing
 	// shows, so it reads the listing even with no marker.
 	alerting := w.cfg.Send != nil && AlertRouteConfigured(w.cfg.Home)
@@ -482,7 +511,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			w.reportFault("session", runner.FaultKind(listErr), fmt.Sprintf("the session listing couldn't be read: %v", listErr))
 		}
 	}
-	entries := passEntries(markers, listing, alerting && listErr == nil)
+	if read && listErr == nil {
+		w.changedSince(&ids, listing)
+	}
+	entries := passEntries(markers, listing, ids.other, alerting && listErr == nil)
 
 	now := w.cfg.Now().UTC()
 	if w.started.IsZero() {
@@ -530,6 +562,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		rows := listing.Matching(m.SessionID)
 		snaps[i].Rows = rows
+		if ids.unplaced(m, rows) {
+			// Nothing read under this id says the session is gone. With no
+			// verdict asked for, it classes as can't tell.
+			continue
+		}
 		switch {
 		case NeedsTree(rows):
 			// Only a marker entry gets here: an unwatched entry is made
@@ -633,19 +670,19 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			// with a route reports the same figures as one without.
 			pass.Counts[string(r.Class)]++
 		}
-		if prev, ok := w.last[m.SessionID]; ok && prev == r {
+		// The first line under a new id is written whatever it reads, since
+		// it is what ties the two ids together on the record.
+		if prev, ok := w.last[m.SessionID]; ok && prev == r && m.PreviousID == "" {
 			pass.Unchanged = append(pass.Unchanged, shortID(m.SessionID))
 			continue
 		}
 		line := sessionLine(now, m.SessionID, m.WorkspaceRoot, m.Instance, r)
 		line.Watched = e.watched
+		line.PreviousSession = m.PreviousID
 		values = append(values, line)
 	}
-	// The acts that ended since the last pass are drained before anything is
-	// decided, so every decision reads the state they left. A delivered wake
-	// the ledger doesn't show turns acting off on the host, and acting stays
-	// off, pass after pass, until the marker is gone.
-	settled, ledgerMissing := w.settleActs(now)
+	// A delivered wake the ledger doesn't show turns acting off on the host,
+	// and acting stays off, pass after pass, until the marker is gone.
 	values = append(values, settled...)
 	if ledgerMissing {
 		w.ledgerLatch = true
@@ -690,7 +727,12 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	var host *hostHistory
 	var first []string
 	if w.cfg.PassBegin != nil {
-		first = w.cfg.PassBegin(now)
+		first = slices.Clone(w.cfg.PassBegin(now))
+		for i, id := range first {
+			if to, ok := ids.moved[id]; ok {
+				first[i] = to
+			}
+		}
 	}
 	if w.cfg.PassEnd != nil {
 		defer w.cfg.PassEnd()
@@ -790,12 +832,205 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			w.reportOnce(err.Error())
 		}
 	}
+	// The new id's first line is on the record, so the marker needn't name
+	// the old one any more, unless the move still has something left to do.
+	// A marker that can't be written keeps it, and the next pass writes such
+	// a line again.
+	for _, m := range markers {
+		if m.PreviousID == "" || ids.unfinished[m.SessionID] || slices.Contains(finished, m.SessionID) {
+			continue
+		}
+		m.PreviousID = ""
+		if err := WriteMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
+			w.reportOnce(err.Error())
+		}
+	}
 	// Alerts go out only once the pass is on the record, under their own
 	// time budget, so a route that hangs never holds a reading back.
 	if alerting {
 		w.sendAlerts(ctx, entries, readings, listErr == nil, now)
 	}
 	return nil
+}
+
+// followed is what followIDs made of a pass's markers.
+type followed struct {
+	// markers are the pass's markers, each under the id its session is
+	// watched by from here on, sorted by it.
+	markers []Marker
+	// moved gives the new id of each session this pass moved.
+	moved map[string]string
+	// unfinished holds the new ids whose move still has something to do.
+	unfinished map[string]bool
+	// behind holds each session that runs, or may run, under another id than
+	// its marker's, where the pass couldn't move it; other holds those ids.
+	behind, other map[string]bool
+}
+
+// leaveBehind notes that m's session stays under its id this pass, though the
+// runner has it under running.
+func (f *followed) leaveBehind(m Marker, running string) {
+	f.behind[m.SessionID] = true
+	f.other[running] = true
+}
+
+// unplaced reports whether m's session was left behind and the listing has no
+// row for it under its marker's id.
+func (f *followed) unplaced(m Marker, rows []runner.Row) bool {
+	return len(rows) == 0 && f.behind[m.SessionID]
+}
+
+// followIDs moves every marker whose session the runner has continued under a
+// new id to that id, with the kept state, the alert state and what the watcher
+// remembers of the session. It first finishes the moves a crash or a failed
+// write cut short.
+//
+// Nothing moves while the session has an act queued, running or not settled,
+// while the line of an earlier move isn't on the record yet, when the ids
+// aren't certain, or when a marker that isn't this dispatch's is under the new
+// id. Such a session is left behind: watched as before, and never called gone
+// for having no row under its old id. When the marker under the new id is the
+// same dispatch's, the two become one, and what the older one kept stands.
+func (w *Watcher) followIDs(markers []Marker) followed {
+	f := followed{moved: map[string]string{}, unfinished: map[string]bool{}, behind: map[string]bool{}, other: map[string]bool{}}
+	byID := make(map[string]Marker, len(markers))
+	for _, m := range markers {
+		byID[m.SessionID] = m
+	}
+	for _, m := range markers {
+		if old, ok := byID[m.PreviousID]; ok && m.sameDispatch(old) {
+			w.finishMove(&f, byID, old, m)
+		}
+	}
+	for _, seen := range markers {
+		m, ok := byID[seen.SessionID]
+		if !ok || w.cfg.CurrentID == nil || f.behind[m.SessionID] {
+			continue
+		}
+		ids := w.cfg.CurrentID(m)
+		switch {
+		case ids.Running != "" && ids.Running != m.SessionID:
+			w.move(&f, byID, m, ids)
+		case ids.Certain && ids.Recorded != m.Recorded():
+			// Only the id niwa's records use changed.
+			m = m.withRecorded(ids.Recorded)
+			if err := WriteMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
+				w.reportOnce(err.Error())
+			}
+			byID[m.SessionID] = m
+		}
+	}
+	for _, m := range byID {
+		f.markers = append(f.markers, m)
+	}
+	sort.Slice(f.markers, func(i, j int) bool { return f.markers[i].SessionID < f.markers[j].SessionID })
+	return f
+}
+
+// changedSince looks again at every marked session listing has no row for: one
+// continued after followIDs asked about it is left behind rather than taken
+// for gone, and the next pass moves it.
+func (w *Watcher) changedSince(f *followed, listing runner.Listing) {
+	if w.cfg.CurrentID == nil {
+		return
+	}
+	for _, m := range f.markers {
+		if !f.unplaced(m, nil) && len(listing.Matching(m.SessionID)) == 0 {
+			if ids := w.cfg.CurrentID(m); ids.Running != "" && ids.Running != m.SessionID {
+				f.leaveBehind(m, ids.Running)
+			}
+		}
+	}
+}
+
+// move moves m's session to ids.Running, or leaves it behind. The new marker
+// is written first, naming the old id, so a watcher that ends anywhere after
+// that finds the rest of the move in it.
+func (w *Watcher) move(f *followed, byID map[string]Marker, m Marker, ids CurrentIDs) {
+	to := ids.Running
+	if !ids.Certain || m.PreviousID != "" || w.actor.holds(m.SessionID) || w.actor.holds(to) {
+		f.leaveBehind(m, to)
+		return
+	}
+	dir := hostdir.ObserverWatchedDir(w.cfg.Home)
+	there, taken := byID[to]
+	if !taken {
+		// A marker there that couldn't be read is in the way as well.
+		_, err := os.Lstat(filepath.Join(dir, to+markerSuffix))
+		taken = !errors.Is(err, os.ErrNotExist)
+	}
+	if taken && !there.sameDispatch(m) {
+		w.reportOnce(fmt.Sprintf("session %s runs under the id %s now, but the marker under that id isn't its own dispatch's, so it is still watched under its old id", m.SessionID, to))
+		f.leaveBehind(m, to)
+		return
+	}
+	if there.PreviousID != "" {
+		f.leaveBehind(m, to)
+		return
+	}
+	next := m
+	next.SessionID, next.PreviousID = to, m.SessionID
+	next = next.withRecorded(ids.Recorded)
+	if err := WriteMarker(dir, next); err != nil {
+		w.reportOnce(err.Error())
+		f.leaveBehind(m, to)
+		return
+	}
+	w.finishMove(f, byID, m, next)
+}
+
+// finishMove moves what is kept for old's session to next's id and removes
+// old's marker, which ends the move. The kept state goes first, and the
+// session is watched under the id that state is under: until it has moved the
+// session is left behind, and once it has, a step that fails is left to the
+// next pass, which finds old's marker still there. Every step can run again.
+func (w *Watcher) finishMove(f *followed, byID map[string]Marker, old, next Marker) {
+	from, to := old.SessionID, next.SessionID
+	if err := moveUnstickState(w.cfg.Home, from, to); err != nil {
+		w.reportOnce(err.Error())
+		delete(byID, to)
+		f.leaveBehind(old, to)
+		return
+	}
+	delete(byID, from)
+	byID[to] = next
+	f.moved[from] = to
+	w.renameSession(from, to)
+	err := moveAlertState(w.cfg.Home, from, to)
+	if err == nil {
+		err = RemoveMarker(hostdir.ObserverWatchedDir(w.cfg.Home), from)
+	}
+	if err != nil {
+		w.reportOnce(err.Error())
+		f.unfinished[to] = true
+	}
+}
+
+// renameSession moves what the watcher remembers of a session to its new id.
+// The transcript size isn't among it: the new id has a transcript of its own,
+// and a size read from another file says nothing about growth.
+func (w *Watcher) renameSession(from, to string) {
+	delete(w.sizes, from)
+	if r, ok := w.last[from]; ok {
+		w.last[to] = r
+		delete(w.last, from)
+	}
+	for _, set := range []map[string]bool{w.seenLive, w.liveAtBoot, w.orphanUnreadable} {
+		if set[from] {
+			set[to] = true
+		}
+		delete(set, from)
+	}
+	if b, ok := w.stopUnkept[from]; ok {
+		w.stopUnkept[to] = b
+		delete(w.stopUnkept, from)
+	}
+	if a, ok := w.alerts[from]; ok {
+		if there, both := w.alerts[to]; !both || earlierAlert(a, there) {
+			w.alerts[to] = a
+		}
+		delete(w.alerts, from)
+	}
 }
 
 // decide makes the pass's decision for m's session and returns its decision
@@ -1317,11 +1552,18 @@ func (w *Watcher) rebooted(session string, claimed time.Time) bool {
 
 // liveBefore is the watched sessions whose last line before t shows a live
 // process. A listing-unreadable line says nothing of the session, so the one
-// before it stands.
+// before it stands, and a line that names the session's previous id, whenever
+// it was written, carries that id's answer over.
 func liveBefore(lines []recordLine, t time.Time) map[string]bool {
 	live := map[string]bool{}
 	for _, l := range lines {
 		s := l.session
+		if s != nil && s.PreviousSession != "" {
+			if was, ok := live[s.PreviousSession]; ok {
+				live[s.Session] = was
+				delete(live, s.PreviousSession)
+			}
+		}
 		if s == nil || !s.Watched || s.Reason == ReasonListingUnreadable || !s.T.Before(t) {
 			continue
 		}
@@ -1532,8 +1774,9 @@ type passEntry struct {
 // passEntries is the pass's sessions: one per marker, in marker order, then,
 // when unwatched is set, one per session with a live, usable row in listing
 // that no marker names, sorted by session id. A session with a marker is
-// never also an unwatched entry.
-func passEntries(markers []Marker, listing runner.Listing, unwatched bool) []passEntry {
+// never also an unwatched entry, and neither is an id in other, which a
+// marked session runs under but couldn't be moved to.
+func passEntries(markers []Marker, listing runner.Listing, other map[string]bool, unwatched bool) []passEntry {
 	entries := make([]passEntry, 0, len(markers))
 	marked := make(map[string]bool, len(markers))
 	for _, m := range markers {
@@ -1556,7 +1799,7 @@ func passEntries(markers []Marker, listing runner.Listing, unwatched bool) []pas
 	seen := map[string]bool{}
 	for _, row := range listing.Rows {
 		id := row.SessionID
-		if row.Unusable || !live(row) || !runner.BareName(id) || marked[id] || seen[id] {
+		if row.Unusable || !live(row) || !runner.BareName(id) || marked[id] || other[id] || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -1685,7 +1928,7 @@ func (w *Watcher) finishActs() {
 		values = append(values, UnfinishedActLine{T: now, Kind: kindUnfinished, PID: w.cfg.PID, Session: job.m.SessionID, Class: job.req.Class, Waited: waited.String()})
 	}
 	w.actCancel()
-	settled, ledgerMissing := w.settleActs(now)
+	settled, ledgerMissing := w.settleActs()
 	values = append(settled, values...)
 	if ledgerMissing {
 		if err := writeLedgerLatch(w.cfg.Home, now); err != nil {

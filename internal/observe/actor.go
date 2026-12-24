@@ -410,8 +410,13 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 // with no line, to be settled on a later pass. ledgerMissing is true when a
 // delivered wake found no observe entry in its session's ledger, or the
 // ledger couldn't be read.
-func (w *Watcher) settleActs(now time.Time) (lines []any, ledgerMissing bool) {
-	for _, o := range w.actor.drain() {
+func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
+	ended := w.actor.drain()
+	if len(ended) == 0 {
+		return nil, false
+	}
+	now := w.cfg.Now().UTC()
+	for _, o := range ended {
 		line, ledgered, ok := w.settleAct(o, now)
 		if !ok {
 			w.actor.retain(o)
