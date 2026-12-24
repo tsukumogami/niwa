@@ -1,7 +1,8 @@
-# internal/cli tests pinned to one half of the macOS unit job's split.
+# internal/cli tests pinned to one half of the split the unit suite runs in.
 #
 # scripts/ci/cli-shard.sh reads this file. Each line is "<half> <TestName>":
-# half 0 is the job "internal/cli 1 of 2" and half 1 is "internal/cli 2 of 2".
+# half 0 is "internal/cli 1 of 2" and half 1 is "internal/cli 2 of 2", which
+# are jobs on macOS and two runs in one job on Linux. The times are macOS's.
 # Every test not listed here goes by its index modulo 2 over the sorted list
 # with these names removed, so adding a small test can't move these between
 # halves. A name that no longer exists warns and is skipped.

@@ -679,12 +679,14 @@ Everything else passes: `EnterWorktree` with a `name` or with neither field,
 the other `git worktree` subcommands (`list`, `move`, `remove`, `lock`,
 `unlock`, `prune`, `repair`), and text that only mentions the words, like
 `grep "git worktree add"`. A refusal is a tool error the agent reads, not a
-permission prompt. It ends by telling the agent to report the refusal to
-whoever dispatched it rather than look for another route to the same
-checkout:
+permission prompt. The refusals for `git worktree add` and for a clone also name
+the one copy that's allowed, for a session that only needs the files (see
+[A copy for tests or a build](#a-copy-for-tests-or-a-build)). Every refusal ends
+by telling the agent to report it to whoever dispatched it rather than look for
+another route to the same checkout:
 
 ```text
-niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa. If that form doesn't fit what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout.
+niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa. If you only need a commit's files to run tests or a build, export them with git archive into a new folder in your own temporary folder; never edit, commit or push from that copy. If neither form fits what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout.
 ```
 
 At the workspace root, with no instance resolved, the same two forms are
@@ -702,8 +704,9 @@ doesn't inspect:
 - commands run through a wrapper such as `exec`, `command`, `time`, `nice` or
   `nohup`
 - a command line it can't tokenize, such as one with an unclosed quote
-- other ways to copy a repo's files out, such as `git archive` piped to `tar`
-  or `cp -r` of a clone
+- other ways to copy a repo's files out, such as `cp -r` of a clone, or
+  `git archive` piped to `tar`, which has a rule of its own (see
+  [A copy for tests or a build](#a-copy-for-tests-or-a-build))
 
 Any of those goes through. For the `EnterWorktree` route, the `WorktreeCreate`
 hook is still what makes the worktree a niwa one.
@@ -717,6 +720,38 @@ of Claude Code's 600-second default, and it fails open: input it can't read or
 parse, an internal error, a timeout, or a niwa too old to have the subcommand
 all let the call proceed, with any error on stderr. It blocks only by exiting 2,
 which Claude Code honors in every permission mode.
+
+#### A copy for tests or a build
+
+Some tests need a commit's files somewhere outside the instance, because the
+script under test refuses to run from inside one. A session may export them with
+`git archive` and unpack them in a new folder in its own temporary folder. For a
+background Claude Code session that's `$CLAUDE_JOB_DIR/tmp`, or a folder the
+session makes with `mktemp -d -p /tmp` when the script won't run from under
+`~/.claude` either. Such a copy has no `.git`, so it isn't a second checkout:
+
+```bash
+mkdir /path/to/your-temp/myrepo-copy
+git -C /path/to/instance/public/myrepo archive <commit> | tar -x -C /path/to/your-temp/myrepo-copy
+```
+
+The copy is there to read and to run, for tests or a build:
+
+- The work is never done in it. Edit, commit and push from a niwa worktree.
+- It's never turned into a repository or given the project's remote.
+- It isn't a way round a refusal. After one, export the files only when tests or
+  a build are all you need them for, never to carry on with the refused step.
+
+The guard doesn't inspect `git archive`, so nothing enforces this. The session
+has to keep to it.
+
+Delete the copy when you're done. A permission gate may refuse that when the
+repo tracks a `.claude` or `.niwa` folder or a `.mcp.json` file, since the copy
+then holds one too, and in niwa's own gate no role lifts that refusal. Leave the
+copy where it is in that case and say so in your report. Leaving them out of the
+export avoids the refusal: add
+`-- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' ':(exclude,glob)**/.mcp.json'`
+after `<commit>`. That's safe only when the tests don't read them.
 
 ### Claude Code's own isolation checks
 
