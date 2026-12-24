@@ -39,14 +39,14 @@ type showWorkspace struct {
 // dirOutsideClaude returns a new directory for t, its links followed, with no
 // .claude directory above it, and removes it when t ends.
 //
-// It is t.TempDir() unless TMPDIR lies below a .claude directory, as a Claude
-// Code background session's does. No role lifts a write to a protected file
-// that has a .claude directory above it (gate.LiftPath), and that is correct:
-// a workspace built there never shows a lift, nor which other rule would have
-// refused one. The directory is then made under /tmp. When it can't be, t
-// fails: a skip, or a directory below .claude, would hide that the test
-// checked nothing. As with t.TempDir(), the directory above it is t's own too,
-// so a test may write beside its workspace.
+// It is t.TempDir() unless that lies below a .claude directory, as it does
+// with a Claude Code background session's TMPDIR. No role lifts a write in an
+// instance below .claude (gate.LiftPath), and that is correct: a workspace
+// built there never shows such a lift, nor which other rule would have refused
+// one. The directory is then made under /tmp. When it can't be, t fails: a
+// skip, or a directory below .claude, would hide that the test checked
+// nothing. As with t.TempDir(), the directory above it is t's own too, so a
+// test may write beside its workspace.
 func dirOutsideClaude(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -58,7 +58,7 @@ func dirOutsideClaude(t *testing.T) string {
 	}
 	made, err := os.MkdirTemp("/tmp", "niwa-gate-")
 	if err != nil {
-		t.Fatalf("TMPDIR is below a .claude directory, where no role lifts a write to a protected file, and no directory can be made under /tmp instead: %v", err)
+		t.Fatalf("t.TempDir() is below a .claude directory, where no role lifts a write in an instance, and no directory can be made under /tmp instead: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := os.RemoveAll(made); err != nil {
@@ -74,7 +74,7 @@ func dirOutsideClaude(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if belowClaude(dir) {
-		t.Fatalf("/tmp leads to %s, below a .claude directory, where no role lifts a write to a protected file", dir)
+		t.Fatalf("/tmp leads to %s, below a .claude directory, where no role lifts a write in an instance", dir)
 	}
 	return dir
 }
@@ -90,7 +90,7 @@ func belowClaude(dir string) bool {
 // With TMPDIR below a .claude directory, in any letter case, a test's
 // workspace still lies outside one, two of them share neither a directory nor
 // the one above it, both are removed when the test ends, and a role's lift is
-// still seen.
+// still seen. The test sets TMPDIR itself, so an ordinary run checks this too.
 func TestDirOutsideClaude(t *testing.T) {
 	for _, name := range []string{".claude", ".Claude"} {
 		t.Run(name, func(t *testing.T) {
@@ -99,6 +99,7 @@ func TestDirOutsideClaude(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("TMPDIR", tmp)
+			t.Setenv("GOTMPDIR", "") // t.TempDir() reads it before TMPDIR
 			var parents []string
 			for _, sub := range []string{"one", "two"} {
 				t.Run(sub, func(t *testing.T) {
