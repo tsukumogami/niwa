@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A program that runs Claude Code sessions itself can put one in a niwa folder,
   but niwa doesn't know the session is the program's. Once the program closes,
@@ -16,7 +16,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -28,7 +28,7 @@ Some programs run Claude Code sessions themselves: a desktop app, an editor, a
 script with a loop. Such a program starts the process, sends the messages and
 starts the session again tomorrow. Claude Code doesn't list a session like that
 once its process has ended. So the moment the person closes the app, niwa sees a
-folder with a session nobody is running and nothing says will be back. The next
+folder with a session nobody is running and no sign that it will be back. The next
 launch anywhere in the workspace may delete that folder, with whatever the person
 left there that niwa's other checks don't cover. A `niwa resume` or a grant
 change can start the conversation a second time, beside the copy the app starts
@@ -36,8 +36,8 @@ when it opens again.
 
 niwa's rule for a session that is open in another program covers part of this. It
 sees the other program's process, so it protects a session only while that process
-runs. An app that is closed overnight has no process, and that is when cleanups
-run.
+runs. An app that is closed has no process, and a cleanup can run at any time while it's
+closed.
 
 The author of such a program has no good way around it. Keeping a process alive
 only to keep a folder is wasteful and ends with a reboot. Working outside niwa
@@ -93,7 +93,8 @@ asks the person instead of ending up with two copies.
 ### A person changes what a session may do while its program is closed
 
 An operator narrows a session's grant in the evening. The change applies at once.
-niwa says that the session hasn't been told yet, and starts nothing to tell it.
+niwa says that the session hasn't been told yet, and starts nothing to tell it. The
+session learns of the change the next time its program starts it.
 
 ## Scope Boundary
 
@@ -119,9 +120,8 @@ niwa says that the session hasn't been told yet, and starts nothing to tell it.
 - Which programs may do this, and any check that a program is what it says it is.
   niwa guards against mistakes here, not against a program that lies.
 - What authority a session registered this way may be given, how the request names
-  the session it acts for, and the permission mode of a person's own launch. The
-  owner decides these first. The feature is framed so that it holds whichever way
-  they go.
+  the session it acts for, and the permission mode of a person's own launch. niwa's
+  maintainer decides these first, and the feature holds whichever way they go.
 - Seeing that a session is open elsewhere from its process. niwa's rule for held
   sessions does that, and this feature adds to it.
 
