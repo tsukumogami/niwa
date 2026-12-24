@@ -198,6 +198,11 @@ func waitingForLock() bool {
 
 func TestLockWaitsForRelease(t *testing.T) {
 	f := newFixture(t)
+	// The limits niwa runs with are replaced below, so a cut in them shows
+	// only here.
+	if lockWait < 500*time.Millisecond || lockStale < 500*time.Millisecond {
+		t.Fatalf("the lock is waited for %v and stale after %v, want at least 500ms each", lockWait, lockStale)
+	}
 	// The release below ends the wait, however long this machine takes to get
 	// there: neither the wait nor the lock's age may end it first.
 	fastLock(t, time.Minute)
