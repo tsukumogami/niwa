@@ -265,29 +265,16 @@ func TestVetJobDirRefusesWhenClaudeRmsPathIsAnotherDirectory(t *testing.T) {
 	})
 }
 
-// caseFolds reports whether the volume holding dir resolves a name that
-// differs from an entry's only in case to that entry.
-func caseFolds(t *testing.T, dir string) bool {
-	t.Helper()
-	probe := filepath.Join(dir, "CaseProbe")
-	if err := os.WriteFile(probe, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(probe)
-	_, err := os.Lstat(filepath.Join(dir, "caseprobe"))
-	return err == nil
-}
-
 // On a volume that folds case, the macOS default, a short-id directory
 // renamed to differ from the short id only in case isn't counted by the
 // vet's name match, so it would pass a lone, empty directory under the full
 // id while claude rm, resolving the short id, removes the renamed one, here
-// holding a link. The vet keeps, naming the path claude rm acts on.
+// holding a link. The vet keeps, naming the path claude rm acts on. On a
+// case-sensitive volume the renamed directory is a different path, which
+// claude rm given the short id doesn't reach.
 func TestVetJobDirRefusesACaseOnlyRenamedShortIDDirectory(t *testing.T) {
 	f := newVetFixture(t)
-	if !caseFolds(t, f.base) {
-		t.Skipf("the temp directory %s is case-sensitive: a short-id directory differing only in case is a different path, which claude rm given the short id doesn't reach", f.base)
-	}
+	requireCaseInsensitive(t, f.base)
 	renamed := filepath.Join(f.jobs, strings.ToUpper(f.id))
 	if err := os.Rename(f.jobDir, renamed); err != nil {
 		t.Fatal(err)
