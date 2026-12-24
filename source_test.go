@@ -230,9 +230,9 @@ func f() {
 }
 
 // The setting that lets some of niwa's commands run with no terminal is for
-// those commands. In the library's code only internal/config, which defines it
-// for them, and the text of a refusal in internal/clidoc name it, so no answer
-// can take account of it.
+// those commands. Comments aside, in the library's code only internal/config,
+// which defines it for them, and the text of a refusal in internal/clidoc name
+// it, so no answer can take account of it.
 func TestTheLibraryLeavesTheUnattendedSettingAlone(t *testing.T) {
 	may := map[string]string{
 		"internal/config": "defines the setting and reads it for the commands",

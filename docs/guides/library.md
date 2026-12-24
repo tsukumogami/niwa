@@ -29,11 +29,11 @@ A program in another language runs niwa's commands instead and reads their
 
 The calls read the environment of the process that makes them, and that can be
 another one than niwa has in your terminal. A desktop app that wasn't started
-from a login shell may see no `XDG_CONFIG_HOME`, and then it reads another
-registry than your `niwa` command does. It may also lack the tokens your shell
-sets for git and for the forge, such as `GITHUB_TOKEN` or `GH_TOKEN`, so a
-verdict's pull request lookups can end differently. Set what niwa needs in your
-program's own environment before the first call.
+from a login shell may lack the `XDG_CONFIG_HOME` your shell sets, and then it
+reads another registry than your `niwa` command does. It may also lack the
+tokens your shell sets for git and for the forge, such as `GITHUB_TOKEN` or
+`GH_TOKEN`, so a verdict's pull request lookups can end differently. Set what
+niwa needs in your program's own environment before the first call.
 
 ### Which niwa release to build against
 
@@ -41,16 +41,16 @@ Build your program against a niwa release no older than the niwa that writes the
 workspace it reads. If the workspace has records of a later version, the library
 does what the commands of its own release do:
 
-- `ListSessions` still lists a session whose session-state file is of a later
-  version, with `ModeUnreadable` true.
+- `ListSessions` still lists a session niwa dispatched whose session-state file
+  is of a later version, with `ModeUnreadable` true.
 - `ReadLaunchRecords` puts a later launch record in `Unread`, with the reason
   `later-version` and `LaterNiwa` true.
-- No call changes a session-state file of a later version.
 - `SessionAuthority` takes an authority record of a later version as granting
   nothing, so `Grant` is empty.
 - No call looks for a version in a session mapping, so a later one is read as
   version 1.
-- No call reads a lineage entry.
+- `SessionAuthority` takes a lineage entry of a later version as missing, so its
+  answer can differ from that niwa's.
 
 Not every file states a version. If a later niwa changes one that doesn't, an
 older library can read it wrongly and not notice.
@@ -117,9 +117,9 @@ the registry itself, from `$XDG_CONFIG_HOME/niwa/config.toml` or
 Set `SessionsOptions.Workspace` to list one workspace, by the absolute path of
 its root. A root that isn't registered is refused, and so is a relative path.
 
-A session another program holds reads as gone: it is listed as it was once the
-process niwa launched had exited, even while the other program runs it. So don't
-take the listing as proof that nobody is using a session.
+A session another program holds reads as gone, like one whose process has
+exited: no field says that the other program runs it. So don't take the listing
+as proof that nobody is using a session.
 
 `WriteJSON` writes the listing as the document `niwa sessions --json` prints:
 
@@ -342,8 +342,7 @@ or one only the library has:
 | `failed` | anything else, an ended context included |
 
 Only the library gives `not-instance-root`, `session-id-invalid`,
-`holder-name-invalid`, `lock-other-instance` and `lock-released`. No command
-prints them.
+`holder-name-invalid`, `lock-other-instance` and `lock-released`.
 
 A workspace that is registered but can't be read isn't an error. It is in
 `Workspaces` with a `State` that says what is wrong. One whose path holds
