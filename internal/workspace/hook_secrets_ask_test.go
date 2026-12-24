@@ -125,29 +125,36 @@ func TestHookSecretsAskTimeFollowsTheLimit(t *testing.T) {
 // A very short limit still reaches the stored value, and still ends.
 //
 // Of 100ms, only 20 are left for reading the stored value, and a machine that
-// stalls that long misses them through no fault of niwa's, so a try that ends
-// without the value is made again, three in all. What a stall can't excuse gets
-// no second try: a wrong value, a wrong notice, and a call that outlasts its
-// limit by far.
+// stalls can miss them through no fault of niwa's. So a first try that ends
+// without the value is made once more, but only when the machine was measured
+// to stall for 10ms or more during it. Nothing else gets a second try: not a
+// missing value without such a stall, a wrong value, a wrong notice, or a call
+// that outlasts its limit by far.
 //
 // Don't rely on this test for the time held back for stored values: with none
 // held back, a try can still get the value, and the test then passes.
 // TestHookSecretsAskTimeFollowsTheLimit checks that time itself.
 func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 	isolateHookEnv(t)
-	const stored, limit, tries = "fake-stored-short-7b", 100 * time.Millisecond, 3
+	const stored, limit = "fake-stored-short-7b", 100 * time.Millisecond
+	const tries, excusingStall = 2, 10 * time.Millisecond
 	storeProjectValue(t, "slow", "shared-key", stored)
 	var missed []string
 	for range tries {
+		stalled := longestStall()
 		start := time.Now()
 		h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}}, limit, twoProjects, "FROM_SLOW")
 		took := time.Since(start)
+		stall := stalled()
 		if took > 2*time.Second {
 			t.Fatalf("resolution took %s with a limit of %s", took, limit)
 		}
 		got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]
 		if got == "" {
-			missed = append(missed, fmt.Sprintf("%s, missing %v (%s)", took, h.Missing, h.MissingCauses()))
+			missed = append(missed, fmt.Sprintf("took %s, longest stall %s, missing %v (%s)", took, stall, h.Missing, h.MissingCauses()))
+			if stall < excusingStall {
+				break
+			}
 			continue
 		}
 		if got != stored {
@@ -159,7 +166,27 @@ func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 		}
 		return
 	}
-	t.Errorf("the stored value wasn't used in any of %d tries within %s:\n%s", tries, limit, strings.Join(missed, "\n"))
+	t.Errorf("the stored value wasn't used within %s; tries made: %d\n%s", limit, len(missed), strings.Join(missed, "\n"))
+}
+
+// longestStall wakes every millisecond until the returned function is called,
+// which gives the longest time a wake-up came late.
+func longestStall() func() time.Duration {
+	stop, longest := make(chan struct{}), make(chan time.Duration)
+	go func() {
+		var most time.Duration
+		for last := time.Now(); ; {
+			select {
+			case <-stop:
+				longest <- max(most, time.Since(last)-time.Millisecond)
+				return
+			case <-time.After(time.Millisecond):
+				now := time.Now()
+				most, last = max(most, now.Sub(last)-time.Millisecond), now
+			}
+		}
+	}()
+	return func() time.Duration { close(stop); return <-longest }
 }
 
 // A slow provider costs only its own keys, whichever is asked for first: the
