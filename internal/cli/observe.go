@@ -141,8 +141,11 @@ Each pass prints its pass line followed by the reading of every session it
 watched, rebuilt from the record, then a decision line (kind "decision")
 for each session it found standing on a permission prompt or question
 dialog: the decision, its reason word and the attempt count. On an armed
-host an act's line also carries retask's outcome. With --session, only the passes that
-watched that session are printed, each with that session's reading alone.
+host an act's line also carries retask's outcome. A session that stopped or
+stalled gets a decision line too, when the decision, its reason or the reset
+time changed: what stopped it, and whether it would be brought back. With
+--session, only the passes that watched that session are printed, each with
+that session's reading alone.
 --since and --until keep only the passes inside that span, each end
 included; each takes an RFC 3339 time or a date, which is a UTC day.
 

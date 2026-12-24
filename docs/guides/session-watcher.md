@@ -788,9 +788,10 @@ transcript longer than the 8 MiB niwa reads, with no person's turn or
 permission answer in that part, person activity is unreadable however old the
 part is, unless niwa saved the session's activity earlier and the part reaches
 back to where it did. While it is unreadable, a session on a dialog is
-`cant-tell` with `activity-unreadable` and is left alone. The rows after `nobody-there`, the last one it checks, are written outside it:
-by the acting path, for an idle worker, or for a stopped or stalled session,
-which has an order of its own ([Stopped and stalled
+`cant-tell` with `activity-unreadable` and is left alone, unless an earlier
+row applies. The rows after `nobody-there`, the last one it checks, are
+written outside it: by the acting path, for an idle worker, or for a stopped
+or stalled session, which has an order of its own ([Stopped and stalled
 sessions](#stopped-and-stalled-sessions)). A
 `cant-tell` line after an act that didn't deliver its wake carries retask's
 own state word instead of a word listed here.
@@ -858,8 +859,8 @@ own state word instead of a word listed here.
 | `reset-unknown` | `cant-tell` | the session hit a usage limit, and its error line gives no reset time niwa can use: none, one no later than the error, or one more than 8 days after the error or after the pass |
 | `cause-unknown` | `cant-tell` | niwa can't tell what stopped the session, or the cause is one it doesn't record yet; also a session the listing holds more than one row for, such as a stopped one that is open in another program too, since niwa can't tell whether it runs |
 | `wake-owned` | `leave` | the wake pass has a wake of its own waiting for the session; no line carries it yet |
-| `gave-up` | `leave` | 3 tries in a row to bring the session back ended without a delivered wake; no line carries it yet |
-| `retry-wait` | `leave` | a try to bring the session back ended without a delivered wake less than 30 minutes ago, or found its instance locked a shorter while ago; no line carries it yet |
+| `gave-up` | `leave` | 3 tries in a row to bring the session back ended without a delivered wake; niwa makes no such try yet, so no line carries it |
+| `retry-wait` | `leave` | a try to bring the session back ended without a delivered wake less than 30 minutes ago, or found its instance locked a shorter while ago; niwa makes no such try yet, so no line carries it |
 | `before-reset` | `leave` | the session hit a usage limit, and the pass is earlier than 2 minutes after its reset time (the line's `resets`) |
 | `backing-off` | `leave` | the session's request failed on a server error, and its 5, 15 or 45 minute wait since it was first seen isn't over; no line carries it yet |
 | `no-work` | `leave` | the session stopped while idle, and nothing is queued for it; no line carries it yet |
@@ -934,8 +935,8 @@ they're checked: `cause-unknown` is last here and covers five of the checks
 above.
 
 <!-- cause-table:begin -->
-| Cause | Brought back | Meaning |
-|-------|--------------|---------|
+| Cause | Would be brought back | Meaning |
+|-------|-----------------------|---------|
 | `stopped-on-purpose` | no | somebody stopped the session with `niwa stop`, and nobody is known to have taken it up again since |
 | `retask-stopped` | no | a niwa retask stopped the session in order to wake it, and no turn is known to have come since; the command that did it has already said the wake didn't go through |
 | `handover` | no | a handoff record says the stop handed the work to a successor; nothing writes such a record yet, so no line carries this word |
@@ -2081,8 +2082,8 @@ the quiet period, for the last unattributed turn as well as a person's. Once no
 turn niwa couldn't reach can be newer than that, neither is a reason to leave
 the session down; until then the decision is `cant-tell`. niwa's own last
 prompt holds here too, so a long session is left alone for 30 minutes after
-niwa last woke it. That wait is only a delay, and it uses up none of the
-session's attempts. A typed command such as `/model` isn't counted here either,
+niwa last woke it. That wait only delays the decision: the next pass decides
+again. A typed command such as `/model` isn't counted here either,
 so a session can be decided as one nobody is in while someone has only typed
 commands.
 
@@ -2095,7 +2096,9 @@ was last active, as times and none of the text, and doesn't read that again
 while the transcript is unchanged. What it kept goes once a pass doesn't need
 it, because the session works again or has left the listing, for example. A
 read that fails isn't kept. The watcher only records its decision about such a
-session. For a dialog, when a person was last active and whether a `niwa stop`
+session, with one exception: when it stopped a session itself to clear a dialog
+and still owes it the wake, it finishes that wake, on facts read afresh. For a
+dialog, when a person was last active and whether a `niwa stop`
 stands are read afresh each time the watcher decides. The calls still waiting
 for an answer are read again only when the transcript has changed. Right
 before niwa acts it reads all of these again.

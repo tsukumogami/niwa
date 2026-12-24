@@ -66,8 +66,8 @@ func RenderDecisionMarkdown() string {
 // for the guide.
 func RenderCauseMarkdown() string {
 	var b strings.Builder
-	b.WriteString("| Cause | Brought back | Meaning |\n")
-	b.WriteString("|-------|--------------|---------|\n")
+	b.WriteString("| Cause | Would be brought back | Meaning |\n")
+	b.WriteString("|-------|-----------------------|---------|\n")
 	for _, r := range causeTable {
 		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", r.cause, r.back, r.meaning)
 	}
