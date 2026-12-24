@@ -49,10 +49,11 @@ it removes what the attempt left there. When a step after the clone fails, the
 retry takes back what niwa's own steps wrote outside the repository
 directories, removes the clone when it made the directory, and leaves the
 repository recorded as not cloned. Whatever else changed outside the repository
-directories during the run stays as it is, and standard error names it. Two
-failures take nothing back: delivering niwa's own plugin or its launch plugin
-list, and saving the instance's state. Add no files to the repository's
-directory until the retry has finished: they can be removed with its own.
+directories during the run stays as it is, and standard error names it: the
+first twenty paths and a count of the rest. Two failures take nothing back when
+no other step fails: delivering niwa's own plugin or its launch plugin list, and
+saving the instance's state. Add no files to the repository's directory until
+the retry has finished: they can be removed with its own.
 
 The retry writes no Claude Code trust and approves no MCP server, for the
 retried repository or any other, and runs no git command in another

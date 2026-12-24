@@ -77,6 +77,19 @@ func (w *retryWrites) begin(paths ...string) (done func()) {
 	}
 }
 
+// beginDir is begin for a folder the caller is about to make unless it is
+// there. One that is there isn't looked into: the caller changes nothing in
+// it, so an edit something else makes to a file below it is never niwa's.
+func (w *retryWrites) beginDir(dir string) (done func()) {
+	if w == nil {
+		return func() {}
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return func() {}
+	}
+	return w.begin(dir)
+}
+
 // beginPlan is begin for the paths a plan's entries name.
 func (w *retryWrites) beginPlan(p *agentplan.Plan) (done func()) {
 	if w == nil || p == nil {
@@ -234,27 +247,28 @@ func (e *retrySnapshotEntry) contentSum() [sha256.Size]byte {
 // undo takes back what the log records, the newest step first. A path goes
 // back to what it was just before the step only while it is still what the
 // step left; one something else has changed, replaced or deleted since is
-// left as it is, and so is one that can't be read. A directory a step made
-// goes only when nothing is in it. It returns every error it met while
+// left as it is, and so is one that can't be read. An older step leaves such a
+// path alone too, even when it now is what that step left. A directory a step
+// made goes only when nothing is in it. It returns every error it met while
 // changing something and goes on past each one.
 //
 // Each path is looked at right before it is changed. A change that lands in
 // that short gap is lost.
 func (w *retryWrites) undo() error {
 	var errs []error
+	// left holds each path a step found not to be what it left.
+	left := map[string]bool{}
 	for i := len(w.steps) - 1; i >= 0; i-- {
 		step := w.steps[i]
 		cleared := map[string]bool{}
 		for j := len(step) - 1; j >= 0; j-- {
 			c := step[j]
-			if c.after == nil || (c.before != nil && c.before.mode.Type() == c.after.mode.Type()) {
+			if left[c.path] || c.after == nil || (c.before != nil && c.before.mode.Type() == c.after.mode.Type()) {
 				continue
 			}
 			now, err := readRetryEntry(c.path)
-			if err != nil {
-				continue // left; retrySnapshot.changed names it or a directory above
-			}
-			if !now.same(c.after) || !w.reachable(c.path) {
+			if err != nil || !now.same(c.after) || !w.reachable(c.path) {
+				left[c.path] = true // retrySnapshot.changed names it or a directory above
 				continue
 			}
 			// os.Remove takes only an empty directory, so one that holds
@@ -266,12 +280,13 @@ func (w *retryWrites) undo() error {
 			}
 		}
 		for _, c := range step {
-			if c.before == nil {
+			if left[c.path] || c.before == nil {
 				continue
 			}
 			now, err := readRetryEntry(c.path)
 			if err != nil {
-				continue // left; retrySnapshot.changed names it or a directory above
+				left[c.path] = true
+				continue
 			}
 			ours := now.same(c.after)
 			if ours && now != nil && now.mode.Type() != c.before.mode.Type() {
@@ -280,6 +295,7 @@ func (w *retryWrites) undo() error {
 				continue
 			}
 			if !ours && !(now == nil && cleared[c.path]) || !w.reachable(c.path) {
+				left[c.path] = true
 				continue
 			}
 			if err := c.before.put(c.path); err != nil {

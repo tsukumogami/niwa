@@ -2060,7 +2060,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	failedNames := map[string]bool{}
 	for _, cr := range classified {
 		groupDir := filepath.Join(instanceRoot, cr.Group)
-		done := opts.writes.begin(groupDir)
+		done := opts.writes.beginDir(groupDir)
 		err := os.MkdirAll(groupDir, 0o755)
 		done()
 		if err != nil {

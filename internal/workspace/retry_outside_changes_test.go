@@ -189,9 +189,10 @@ url = "https://docs.example.com"
 // Every step that writes at the instance level runs, changing or adding its
 // files, and then the run fails at its end. All of it is undone, and with
 // nothing changed from outside, the error names no path. A step that stops
-// logging what it writes fails this test or one of the three after it, which
+// logging what it writes fails this test or one of the four after it, which
 // cover what the instance here already has, what another step has done first,
-// and the removal of what an earlier run delivered.
+// the removal of what an earlier run delivered, and an import line an older
+// niwa wrote.
 func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
 	instanceRoot := keptRetryInstance(t, h, "beta")
@@ -331,6 +332,99 @@ func TestRetryRepo_PutsBackWhatNiwaRemoved(t *testing.T) {
 			t.Errorf("the retry removed no delivered skill: %v, %v", left, err)
 		}
 	})
+}
+
+// A step that takes an older niwa's import line out of CLAUDE.md is undone.
+func TestRetryRepo_PutsBackTheImportLineNiwaTookOut(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	instanceRoot := keptRetryInstance(t, h, "beta")
+	path := filepath.Join(instanceRoot, "CLAUDE.md")
+	if err := os.WriteFile(path, []byte("# mine\n\n@workspace-context.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var cloned []string
+	cloneRetriedInto(h, &cloned)
+	failRetryLate(t, h, instanceRoot, func() {
+		if got, err := os.ReadFile(path); err != nil || strings.Contains(string(got), "@workspace-context.md") {
+			t.Errorf("the retry left the import line: %q, %v", got, err)
+		}
+	})
+}
+
+// An edit to a file in a group folder that was there before isn't niwa's, at
+// whatever moment it lands, so the folder is never looked into. One niwa makes
+// is logged.
+func TestRetryWrites_BeginDirLooksIntoNoFolderThatIsThere(t *testing.T) {
+	root := t.TempDir()
+	there, made := filepath.Join(root, "there"), filepath.Join(root, "made")
+	if err := os.Mkdir(there, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(there, "notes.md")
+	if err := os.WriteFile(notes, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writes := &retryWrites{root: root}
+	doneThere, doneMade := writes.beginDir(there), writes.beginDir(made)
+	if err := os.WriteFile(notes, []byte("a person"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(made, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doneMade()
+	doneThere()
+	if err := writes.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(notes); err != nil || string(got) != "a person" {
+		t.Errorf("notes.md holds %q, %v; want the edit", got, err)
+	}
+	if _, err := os.Lstat(made); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder niwa made is still there: %v", err)
+	}
+}
+
+// Somebody's edit or deletion stays even when it leaves a path just as one of
+// niwa's earlier steps did.
+func TestRetryWrites_UndoKeepsAnEditThatMatchesAnEarlierStep(t *testing.T) {
+	root := t.TempDir()
+	edited, deleted := filepath.Join(root, "edited"), filepath.Join(root, "deleted")
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(path string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(edited, "before")
+	put(deleted, "before")
+	writes := &retryWrites{root: root}
+	done := writes.begin(edited, deleted)
+	put(edited, "step 1")
+	remove(deleted)
+	done()
+	done = writes.begin(edited, deleted)
+	put(edited, "step 2")
+	put(deleted, "step 2")
+	done()
+	put(edited, "step 1")
+	remove(deleted)
+
+	if err := writes.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(edited); err != nil || string(got) != "step 1" {
+		t.Errorf("edited holds %q, %v; want it left as it was edited", got, err)
+	}
+	if _, err := os.Lstat(deleted); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the deleted file was written back: %v", err)
+	}
 }
 
 // Between two of niwa's own writes to one file, and after the last one,

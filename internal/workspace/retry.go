@@ -78,6 +78,10 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 	if wsRootState != nil {
 		wsDisclosedNotices = wsRootState.DisclosedNotices
 	}
+	configName, err := EffectiveConfigName(wsRootState, cfg)
+	if err != nil {
+		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
+	}
 
 	// The snapshot is taken before anything changes, so a run that fails can
 	// name what is different; one too large to take stops the retry here.
@@ -143,10 +147,6 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 	result.managedFiles = append(result.managedFiles, carriedManagedFiles(existing, result, repoDir)...)
 	a.cleanRemovedFiles(existing, result)
 
-	configName, err := EffectiveConfigName(wsRootState, cfg)
-	if err != nil {
-		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
-	}
 	overlayURL, overlayCommit := existing.OverlayURL, existing.OverlayCommit
 	if result.overlayURL != "" {
 		overlayURL, overlayCommit = result.overlayURL, result.overlayCommit
