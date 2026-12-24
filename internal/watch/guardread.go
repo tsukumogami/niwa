@@ -76,6 +76,11 @@ func GuardReadDecision(stdin io.Reader, stderr io.Writer, storeLive, storesRoot,
 		fmt.Fprintf(stderr, "niwa watch guard-read: parsing hook input: %v\n", err)
 		return 2
 	}
+	in.ToolInput.FilePath, in.ToolInput.Path, in.ToolInput.Pattern = "", "", ""
+	if err := readToolInput(data, &in.ToolInput, "file_path", "path", "pattern"); err != nil {
+		fmt.Fprintf(stderr, "niwa watch guard-read: %v; denying\n", err)
+		return 2
+	}
 	targets, err := readTargets(in)
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-read: %v; denying\n", err)

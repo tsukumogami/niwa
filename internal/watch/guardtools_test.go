@@ -3,6 +3,7 @@ package watch
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -333,6 +334,27 @@ func TestGuardsRefuseAKeyInAnotherCase(t *testing.T) {
 		in := `{"tool_name":"Skill","cwd":"` + root + `",` + input + `}`
 		if got := GuardSkillDecision(strings.NewReader(in), &out, &errOut, root, "flow"); got != 2 || out.Len() != 0 {
 			t.Errorf("%s: exit %d, printed %q, want a refusal", input, got, out.String())
+		}
+	}
+	store := testKotoStore(t)
+	denied, free := filepath.Join(store.KotoHome, "x"), filepath.Join(root, "x")
+	for _, call := range []string{
+		`"tool_name":"Read","tool_input":{"file_path":"` + denied + `","FILE_PATH":"` + free + `"}`,
+		`"tool_name":"Read","tool_input":{"file_path":"` + denied + `"},"Tool_Input":{"file_path":"` + free + `"}`,
+		`"tool_name":"Grep","tool_input":{"path":"` + denied + `","Path":"` + free + `"}`,
+		`"tool_name":"Glob","tool_input":{"path":"` + root + `","pattern":"` + denied + `","PATTERN":"*"}`,
+	} {
+		in := `{"cwd":"` + root + `",` + call + `}`
+		if got := GuardReadDecision(strings.NewReader(in), io.Discard, store.Live, store.StoresRoot, store.KotoHome); got != 2 {
+			t.Errorf("%s: exit %d, want a refusal", call, got)
+		}
+	}
+	for _, input := range []string{
+		`"tool_input":{"command":"niwa dispatch x","COMMAND":"ls"}`,
+		`"tool_input":{"command":"niwa dispatch x"},"Tool_Input":{"command":"ls"}`,
+	} {
+		if got := GuardBashDecision(strings.NewReader(`{"tool_name":"Bash",`+input+`}`), io.Discard); got != 2 {
+			t.Errorf("%s: exit %d, want a refusal", input, got)
 		}
 	}
 }
