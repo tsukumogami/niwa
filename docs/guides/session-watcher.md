@@ -2136,7 +2136,8 @@ sessions` reads the activity `ambiguous-claim`. The wake then takes the later of
 those turns as the person's: it is held `quiet-period` until 15 minutes after
 that turn, and then goes on. The session's wake count isn't started again, since
 the turn may be niwa's. So such a turn doesn't release `wake-limit` either: a
-person who answers within two minutes of the tenth wake has to type once more.
+person who answers within two minutes of the tenth wake has to type again once
+the two minutes are over.
 The removal keep and the session watcher don't use this rule.
 
 <a id="uncountable-entries"></a>
@@ -2258,7 +2259,8 @@ The session isn't woken until the file is put right:
   too. If its contents can't be saved, move the file out of its directory by
   hand, and the session is woken as one with no state file. That loses the mode
   somebody set, so the session is back in the mode it was launched in, and
-  niwa's record of its prompts, so the older ones read as a person's typing.
+  niwa's record of its prompts, so the older ones read as a person's typing: one
+  from the last 15 minutes holds the wake, and the wake count can start again.
   Look for the old mode in the damaged file first, and set it again with
   `niwa mode set` (which a `niwa watch` review doesn't take).
 
