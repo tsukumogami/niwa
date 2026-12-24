@@ -149,6 +149,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			SessionID:     watchCharSessionID,
 			ShortID:       watchCharShortID,
 			ReapKey:       watchContinueReapKey,
+			GuardPath:     watch.GuardPath(),
 			// The order fields as a stage writes them, matching the pass
 			// fixture's search listing, so a pass's prune finds nothing to
 			// refresh and a test that a pass leaves the record alone still
@@ -172,8 +173,8 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	if setup.BeforeApply != nil {
 		setup.BeforeApply(t, f.inst)
 	}
-	ask := resolveAskPosture(io.Discard, f.inst, sandbox)
-	if err := watch.ApplyReviewSettings(f.inst, sandbox, ask); err != nil {
+	seedReviewInstanceTrust(io.Discard, f.inst, sandbox)
+	if err := watch.ApplyReviewSettings(f.inst, sandbox); err != nil {
 		t.Fatalf("staging the review settings: %v", err)
 	}
 	f.stageDigest, err = watch.ReviewSettingsDigest(f.inst)

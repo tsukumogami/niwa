@@ -1667,6 +1667,17 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 	return "discard it with niwa watch discard and the handle niwa watch staged lists"
 }
 
+// discardDocumentAdvice is how a refusal tells the reader to end a document
+// session. The handle doesn't name one to niwa watch discard, which takes them
+// only by their source, and the removal rule keeps a session whose draft is
+// still in its instance.
+func discardDocumentAdvice(rec watch.StagedRecord) string {
+	return fmt.Sprintf("Read the draft in %s. Move it out of the instance if you want to keep it, or delete it. "+
+		"Then run niwa watch discard --source %s. That command discards every undecided document session that has no unsaved work, "+
+		"one that's still running included, not only this one. "+
+		"If it keeps this one, the line it prints says why", rec.InstancePath, watch.SourceDocuments)
+}
+
 // freshReviewAfterDiscard is what follows dismissReviewHint where a line
 // promises the next review.
 const freshReviewAfterDiscard = "a later pass stages a fresh review once the pull request's head moves"
@@ -1979,16 +1990,13 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 
-	// Resolve the out-of-instance-write posture for a sandboxed review. The
-	// operator-approval (ask) posture requires a trusted workspace and an instance
-	// outside the Claude config home; resolveAskPosture seeds workspace trust when it
-	// can guarantee both, and returns false (the shipped hard-deny fallback) otherwise.
-	askPosture := resolveAskPosture(cmd.ErrOrStderr(), instancePath, plan.sandbox)
+	// Mark a sandboxed review's instance trusted when it can be. The settings
+	// are the same either way.
+	seedReviewInstanceTrust(cmd.ErrOrStderr(), instancePath, plan.sandbox)
 
 	// Apply the review-session settings: always the post-guard rule, plus the OS
-	// no-egress sandbox stanza when plan.sandbox. When askPosture is on, the sandboxed
-	// session runs under a non-bypass permission mode so an out-of-instance write
-	// surfaces an operator approval instead of a hard deny. First, as a backstop
+	// no-egress sandbox stanza when plan.sandbox, with the permission mode and the
+	// tool list in both. First, as a backstop
 	// to the allowlist the instance was provisioned on, every settings env entry
 	// off that allowlist anywhere in the instance is removed: the session loads
 	// the root's into its environment and can read the rest. The session
@@ -1999,7 +2007,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName); err != nil {
 		return err
 	}
-	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, askPosture); err != nil {
+	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox); err != nil {
 		return err
 	}
 	// The digest of what Claude Code loads from the instance root, taken right
@@ -2028,7 +2036,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// nil once Claude Code backgrounds the worker.
 	// One the host's setup stopped (no claude, a launcher that crashed) is
 	// a setup failure, never a refusal (see launchSetupError).
-	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
+	if err := launchContainedSession(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
 		var setup *launchSetupError
 		if errors.As(err, &setup) {
 			return &launchSetupFailedError{err: err}
@@ -2067,6 +2075,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		ShortID:        shortID,
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
+		GuardPath:      watch.GuardPath(),
 		Source:         watch.SourceGitHub,
 		CreatedAt:      pr.CreatedAt,
 		Draft:          pr.Draft,
@@ -2091,7 +2100,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	}
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"niwa watch: staged review for %s/%s#%d (handle %s)%s\n",
-		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox, askPosture))
+		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox))
 	printOpenHint(cmd.OutOrStdout(), slug)
 	return nil
 }
@@ -2143,26 +2152,34 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) erro
 // nothing: it wakes the staged session with no flags of its own, which
 // re-applies the options this launch saved with the job (see continueReview).
 //
-// The launch carries no permission mode. A review session's mode comes from
-// its instance's settings: under the operator-approval posture
-// watch.ApplyReviewSettings writes permissions.defaultMode itself, and
-// otherwise it writes none, so the session runs in whatever those settings
-// resolve to, which may be no mode at all. Either way the session must not get
-// the mode dispatch derives from the instance's recorded permissions posture.
-// The final "" (the permission mode) handed to buildDispatchPassthrough is
-// that rule.
+// The launch names watch.ReviewPermissionMode, the mode the instance's
+// settings name too, and never the one dispatch derives from the instance's
+// recorded permissions posture. Claude Code saves the flag with the job, so a
+// continuation's wake runs in the same mode, and its saved-options check
+// refuses a job without it.
 //
 // model is the already-resolved --model value (see resolveDispatchModel), or
 // "" for none. Claude Code saves it with the job, so a continuation's wake
 // keeps it.
 func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, env launchEnvShape) launchRequest {
-	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, "")
+	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, watch.ReviewPermissionMode)
 	if sandbox {
 		// Belt-and-suspenders: reduce MCP server loading so the egress-deny hook
 		// is not the only thing standing between an MCP tool and the network.
 		passthrough = append(passthrough, "--strict-mcp-config")
 	}
 	return watchLaunchRequest(instancePath, prompt, passthrough, sandbox, env)
+}
+
+// launchContainedSession is the one way niwa watch launches a review or a
+// document session. It refuses a request whose options don't set
+// watch.ReviewPermissionMode, so a session never starts in a mode niwa didn't
+// name: buildDispatchPassthrough drops an option the agent has no flag for.
+func launchContainedSession(ctx context.Context, req launchRequest) error {
+	if err := watch.CheckSessionPermissionMode(req.Passthrough); err != nil {
+		return fmt.Errorf("niwa can't set the session's permission mode, so it wasn't started: %w", err)
+	}
+	return dispatchLaunch(ctx, req)
 }
 
 // watchDocumentLaunch builds the launch request for a staged document
@@ -2173,7 +2190,7 @@ func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, e
 // plugin directory, while a document session is never continued.
 func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, env launchEnvShape) launchRequest {
 	spec := claudeLaunchSpec()
-	passthrough := buildDispatchPassthrough(spec.Flags, slug, model, "")
+	passthrough := buildDispatchPassthrough(spec.Flags, slug, model, watch.ReviewPermissionMode)
 	passthrough = append(passthrough, "--strict-mcp-config", spec.Flags.PluginDir, pluginDir)
 	return watchLaunchRequest(instancePath, prompt, passthrough, true, env)
 }
@@ -2233,39 +2250,37 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, sandb
 	}
 }
 
-// reviewWritePosture returns a human-readable suffix naming how an out-of-instance
-// write is handled, so the operator knows whether an anomalous write surfaces an
-// approval or is hard-denied. It is empty for a non-sandboxed (trusted) review.
-func reviewWritePosture(sandbox, ask bool) string {
+// reviewWritePosture returns a human-readable suffix naming how a sandboxed
+// session's out-of-instance write is handled. It is empty without the sandbox,
+// where the session may write only its draft files.
+func reviewWritePosture(sandbox bool) string {
 	if !sandbox {
 		return ""
-	}
-	if ask {
-		return " -- out-of-instance writes surface an operator approval"
 	}
 	return " -- out-of-instance writes are hard-denied"
 }
 
 // reviewHomeDir and saveReviewState are seams so a test can drive
-// resolveAskPosture against a temporary HOME and inject a failed state save.
+// seedReviewInstanceTrust against a temporary HOME and inject a failed state save.
 var (
 	reviewHomeDir   = os.UserHomeDir
 	saveReviewState = workspace.SaveState
 )
 
-// resolveAskPosture reports whether the operator-approval (ask) posture can be used
-// for a sandboxed review instance, seeding Claude Code trust for the instance root as
-// a side effect when it can. It returns false -- the shipped hard-deny fallback --
-// when the sandbox is off, HOME cannot be resolved, CLAUDE_CONFIG_DIR is relative,
-// the instance lives under the Claude config home (a location Claude Code protects
-// independently of mode/trust/hooks), or the root doesn't end up trusted: the trust
+// seedReviewInstanceTrust seeds Claude Code trust for a sandboxed review's instance
+// root and reports whether the root is trusted. The review's settings are the
+// same either way. Trust is still seeded because Claude Code can refuse a
+// background launch in a directory it doesn't trust. No launch reads the
+// result: the tests do, to tell a seeded root from each way of not seeding one.
+// It returns false when the sandbox is off,
+// HOME cannot be resolved, CLAUDE_CONFIG_DIR is relative, the instance lives under
+// the Claude config home (a location Claude Code protects independently of mode/trust/hooks), or the root doesn't end up trusted: the trust
 // write was skipped, or its grant couldn't be saved and the write was undone. An
 // entry someone else already trusted counts as trusted and is used with no record,
-// since niwa didn't write it and won't withdraw it. The ask posture is never entered
-// without a trusted workspace, so a fallback never fails open relative to the
-// shipped deny. A relative CLAUDE_CONFIG_DIR, an instance root that can't be
-// resolved and a skipped trust write are reported on w.
-func resolveAskPosture(w io.Writer, instancePath string, sandbox bool) bool {
+// since niwa didn't write it and won't withdraw it. A relative
+// CLAUDE_CONFIG_DIR, an instance root that can't be resolved and a skipped trust
+// write are reported on w.
+func seedReviewInstanceTrust(w io.Writer, instancePath string, sandbox bool) bool {
 	if !sandbox {
 		return false
 	}
@@ -2278,7 +2293,7 @@ func resolveAskPosture(w io.Writer, instancePath string, sandbox bool) bool {
 	env := claudetrust.EnvFor(home)
 	claudeHome, err := claudetrust.ConfigHome(env)
 	if err != nil {
-		fmt.Fprintf(w, "niwa watch: warning: review instance not trusted, out-of-instance writes are hard-denied: %v\n", err)
+		fmt.Fprintf(w, "niwa watch: warning: review instance not trusted: %v\n", err)
 		return false
 	}
 	// Both sides are compared with symlinks resolved, so a config home reached
@@ -2287,7 +2302,7 @@ func resolveAskPosture(w io.Writer, instancePath string, sandbox bool) bool {
 	// the instance, so its cleaned path is enough.
 	key, err := claudetrust.Key(instancePath)
 	if err != nil {
-		fmt.Fprintf(w, "niwa watch: warning: review instance not trusted, out-of-instance writes are hard-denied: %v\n", err)
+		fmt.Fprintf(w, "niwa watch: warning: review instance not trusted: %v\n", err)
 		return false
 	}
 	if resolved, err := filepath.EvalSymlinks(claudeHome); err == nil {
@@ -2309,8 +2324,7 @@ func resolveAskPosture(w io.Writer, instancePath string, sandbox bool) bool {
 // A review takes precedence for its own instance: a workspace grant already there
 // (the instance was created with trust_instances on) is re-labeled review, so an
 // apply in the instance with the option off can't pull trust out from under the
-// review. If the state can't be saved, this call's write is undone and the posture
-// falls back to hard-deny, so trust is never left without the record that removes it.
+// review. If the state can't be saved, this call's write is undone, so trust is never left without the record that removes it.
 //
 // Only the root is trusted. Every workspace grant for a repository directory is
 // withdrawn and its record cleared (see markReviewInstance): a review instance gets
@@ -2321,7 +2335,7 @@ func resolveAskPosture(w io.Writer, instancePath string, sandbox bool) bool {
 // 2.1.296 binaries contain no such string, so there is no separate hooks-trust
 // prompt to pre-answer.
 //
-// env is the one resolveAskPosture guarded with, so the entry is written to the
+// env is the one seedReviewInstanceTrust guarded with, so the entry is written to the
 // file its config-home check was made against.
 func seedReviewTrust(w io.Writer, env claudetrust.Env, instancePath string) bool {
 	state, err := workspace.LoadState(instancePath)
@@ -2330,10 +2344,9 @@ func seedReviewTrust(w io.Writer, env claudetrust.Env, instancePath string) bool
 		return false
 	}
 	// An instance applied with [claude] leave_user_config gets no write to
-	// the Claude Code user config, trust included, so the review runs under
-	// the hard-deny posture.
+	// the Claude Code user config, trust included.
 	if state.LeaveUserConfig {
-		fmt.Fprintf(w, "niwa watch: note: review instance not trusted because [claude] leave_user_config is on; out-of-instance writes are hard-denied\n")
+		fmt.Fprintf(w, "niwa watch: note: review instance not trusted because [claude] leave_user_config is on\n")
 		return false
 	}
 	// stageReview has already withdrawn the repository grants; this repeats

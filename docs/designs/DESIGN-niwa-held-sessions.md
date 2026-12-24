@@ -321,6 +321,7 @@ type Answer struct {
     Cause     string  // why a read failed, for Unknown
     Holder    *Holder // for Held
     RecordPID int     // for Unknown, the process whose record can't be used
+    JobEntry  string  // for Unknown, the folder in JobsDir of the job entry at fault, for showing
     WorkerPID int     // a live bg process whose record names the session, whatever State is
 }
 
@@ -431,12 +432,41 @@ Today's lookup of a session's second id, `ResumedRunningID`, can't be used for t
 the first id when a read fails, when two records disagree and when the tie to the
 instance fails, and it ignores `CLAUDE_CONFIG_DIR`. The new read takes
 `resumeSessionId` from the session's own job entry under `Config.JobsDir` and asks
-about both ids. When that entry can't be read, or two entries name different second
-ids for the session, the answer is `unknown` (`job-entry-unreadable`). A job entry
-that is gone isn't a failed read: only the first id is asked about. The entries are read with
-the records, in the same `Read`. An entry that can't be read counts as the session's when
-its folder's name is the start of the session's id. So does one in such a folder that
-names another session, and one whose folder is a symlink.
+about both ids. The second id is the session's as much as the first, so its own job entry
+is read the same way, and so on until no entry names a new id. When such an entry can't be
+read, or two entries name different second ids for one id, the answer is `unknown`
+(`job-entry-unreadable`). A job entry
+that is gone isn't a failed read: only the first id is asked about. Nor is a folder with no
+state file, or an entry that goes between the listing and the read. The entries are read with
+the records, in the same `Read`. One isn't read again in case it was being written, as a
+process record is: Claude Code was seen to put a new file in its place, not to write over
+the old one.
+
+An entry counts as another session's only when something in it shows that it is. So one
+that gives no valid `sessionId` counts for every session, whatever its folder is called: one
+that isn't JSON, is too large, isn't a regular file of the user's, or whose folder is a
+symlink. An entry that names another session, one that is none of this session's ids, counts
+for that session alone, even when its second id can't be read. The exception is one whose
+folder's name is the start of one of this session's ids. It contradicts itself, and leaves
+this session undecided too.
+
+The folder's name can't set an entry aside, because a folder named for the second id would
+look like another session's, and that is the entry that ties the two ids. Nor does a good
+entry of the session's own. A session resumed as a new job could leave its old entry
+readable, while the new one, which has the second id, is damaged.
+
+The cost is that one damaged entry gives `unknown` for every session with no holder found,
+until a person clears it. That is accepted, because a missed holder loses work and a stopped
+cleanup doesn't. The answer names the entry's folder in `JobEntry`. When several are damaged
+it names one, and the next answer names another once that is cleared.
+
+Nobody has read the entry of a session that runs under a different second id. None was found
+to look at. Making one takes a real Claude Code session, on a person's account, that comes
+back under a new id, and the hand checks have no steps that bring that about. So it stays
+unmeasured (row 14 under "Facts Nobody Has Measured"). In the entries looked at, the
+folder's name is the first eight characters of `sessionId`, and `resumeSessionId` is there
+and equals it. That a different id appears in the same field is what niwa's `claudestub` and
+its other readers of the field already assume.
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -467,7 +497,12 @@ that names no session.
 `niwa-record-unusable` and `system-unsupported`. For `record-unusable`, `record_pid` names the process, so a
 person knows where to look. That number may belong to an unrelated process by now, so
 the text calls it a Claude Code process only when `callerplace.RunsClaude` says it is
-one. Otherwise it says to check what the process is before ending it. The guide says
+one. Otherwise it says to check what the process is before ending it. For
+`job-entry-unreadable`, `job_entry` is the name of the entry's folder in Claude Code's `jobs`
+folder, and the text says that the entry can't be used and that moving the folder away once
+its session is known to be finished clears it. `job_entry` is missing when nothing of the
+name is left once it is made safe to print. The text then says to look in the `jobs` folder
+for a folder whose name can't be shown. The guide says
 from the start that `source`, `cause` and the holder's `kind` can gain values, and
 that a reader decides on `state` alone. It gives readers three more rules:
 
@@ -495,8 +530,8 @@ A later source adds `"source": "registered"`. A `yes` from any source wins, then
 `unknown`, then `no`.
 
 **The library** gains `OpenElsewhere`, `OpenElsewhereReason`,
-`OpenElsewhereCause`, `OpenElsewhereSource`, `OpenElsewhereHolder` and
-`OpenElsewhereRecordPID` on `Session`.
+`OpenElsewhereCause`, `OpenElsewhereSource`, `OpenElsewhereHolder`,
+`OpenElsewhereRecordPID` and `OpenElsewhereJobEntry` on `Session`.
 Its rule already lets a struct gain fields. The projection test's filler needs a
 case for an integer, for the process id.
 
@@ -768,6 +803,7 @@ and `outside_test.go`, which compares a whole row before and after a takeover an
 | 11 | A `claude attach` process writes no record, or one under its own process id | Force refuses until that terminal is closed | D, a person |
 | 12 | A worker's parent process doesn't work in the session's folder, or isn't Claude Code | Force refuses a running session, and names that process | D |
 | 13 | A `claude attach` terminal ends when its session is stopped, and doesn't carry on the conversation | Leaving it out after a stop would miss a program that has the session open: retask keeps refusing, and the removals that stop the worker first have to as well | D, a person |
+| 14 | The job entry of a session that runs under a second id keeps the first in `sessionId` and has the second in `resumeSessionId` | niwa doesn't know the second id, and a program that has the session open under it isn't seen | none written: when such an entry turns up, a person reads its folder's name and those two fields |
 
 ### Checks by Hand
 
@@ -1020,7 +1056,7 @@ program's name, never arguments or a path. The entry point is shown only when it
 at most 64 letters, digits, dots and dashes. The program's name is the system's own
 short name for it, left out when that process started after the holder. It goes through niwa's
 existing scrubbing and is cut to 64 characters, so neither can carry terminal escape
-sequences.
+sequences. A damaged job entry's folder name goes through the same scrubbing.
 
 **Reused process ids.** A new process that got an old number isn't taken for a holder,
 because the start times differ. That test could itself hide a live holder, for example
@@ -1080,7 +1116,9 @@ lasts until the process ends or the file is moved away. Any process of the same 
 cause it. It's accepted because the other reading is a guess that deletes work, and
 because `niwa sessions` shows the same cause on every row. The refusal names the
 process, for held and for a process's record that can't be used, so a person can end it.
-For a file with another name it says what to move. A record that can't be used may carry the number
+For a file with another name it says what to move. One job entry that gives no session id
+does the same to every session, until a person moves it away, and the refusal names its
+folder. A record that can't be used may carry the number
 of a process that has nothing to do with Claude Code, so the text says to check what
 it is first, unless niwa can see that it runs Claude Code. For destroy and reset, force is another way past
 can't tell.

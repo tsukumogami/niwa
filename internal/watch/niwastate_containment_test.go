@@ -194,32 +194,30 @@ func asList(v any) []any {
 }
 
 func TestSandboxSettings1055_ReviewBashCannotWriteItsNiwaState(t *testing.T) {
-	for _, ask := range []bool{false, true} {
-		root := niwaStateFixture(t)
-		if err := ApplyReviewSettings(root, true, ask); err != nil {
-			t.Fatal(err)
+	root := niwaStateFixture(t)
+	if err := ApplyReviewSettings(root, true); err != nil {
+		t.Fatal(err)
+	}
+	settings := readSettings(t, root)
+	for _, rel := range []string{".niwa/instance.json", ".niwa/watch-handled", ".niwa/new-record.json", "state-link/instance.json"} {
+		if sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
+			t.Errorf("review: the sandbox settings let Bash write %s; a session can write .niwa/instance.json and the rest of its instance's .niwa/", rel)
 		}
-		settings := readSettings(t, root)
-		for _, rel := range []string{".niwa/instance.json", ".niwa/watch-handled", ".niwa/new-record.json", "state-link/instance.json"} {
-			if sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
-				t.Errorf("review (ask=%v): the sandbox settings let Bash write %s; a session can write .niwa/instance.json and the rest of its instance's .niwa/", ask, rel)
-			}
+	}
+	for _, rel := range []string{"draft.md", "pr-clone/.niwa/instance.json"} {
+		if !sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
+			t.Errorf("review: the sandbox settings refuse Bash a write to %s", rel)
 		}
-		for _, rel := range []string{"draft.md", "pr-clone/.niwa/instance.json"} {
-			if !sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
-				t.Errorf("review (ask=%v): the sandbox settings refuse Bash a write to %s", ask, rel)
-			}
-		}
-		if err := VerifyReviewSettings(settings, root, true, ask); err != nil {
-			t.Errorf("review (ask=%v): VerifyReviewSettings on what ApplyReviewSettings wrote: %v", ask, err)
-		}
+	}
+	if err := VerifyReviewSettings(settings, root, true); err != nil {
+		t.Errorf("review: VerifyReviewSettings on what ApplyReviewSettings wrote: %v", err)
 	}
 }
 
 func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 	root := niwaStateFixture(t)
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(root, false, store); err != nil {
+	if err := ApplyDocumentSettings(root, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	settings := readSettings(t, root)
@@ -233,7 +231,7 @@ func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 			t.Errorf("document: the sandbox settings refuse Bash a write to %s", p)
 		}
 	}
-	if err := VerifyDocumentSettings(settings, root, false, store); err != nil {
+	if err := VerifyDocumentSettings(settings, root, store); err != nil {
 		t.Errorf("VerifyDocumentSettings on what ApplyDocumentSettings wrote: %v", err)
 	}
 }
@@ -243,22 +241,22 @@ func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 // rule before 1055), and a document session's block without the entry.
 func TestSandboxSettings1055_VerifyRequiresTheNiwaDeny(t *testing.T) {
 	root := niwaStateFixture(t)
-	if err := ApplyReviewSettings(root, true, false); err != nil {
+	if err := ApplyReviewSettings(root, true); err != nil {
 		t.Fatal(err)
 	}
 	review := readSettings(t, root)
 	delete(review["sandbox"].(map[string]any), "filesystem")
-	if err := VerifyReviewSettings(review, root, true, false); err == nil {
+	if err := VerifyReviewSettings(review, root, true); err == nil {
 		t.Error("VerifyReviewSettings accepted a sandboxed review whose Bash can write .niwa/instance.json")
 	}
 	review = readSettings(t, root)
 	review["sandbox"].(map[string]any)["filesystem"].(map[string]any)["allowWrite"] = []any{t.TempDir()}
-	if err := VerifyReviewSettings(review, root, true, false); err == nil {
+	if err := VerifyReviewSettings(review, root, true); err == nil {
 		t.Error("VerifyReviewSettings accepted a review holding a write path outside its instance")
 	}
 
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(root, false, store); err != nil {
+	if err := ApplyDocumentSettings(root, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	doc := readSettings(t, root)
@@ -270,7 +268,51 @@ func TestSandboxSettings1055_VerifyRequiresTheNiwaDeny(t *testing.T) {
 		}
 	}
 	fsb["denyWrite"] = kept
-	if err := VerifyDocumentSettings(doc, root, false, store); err == nil {
+	if err := VerifyDocumentSettings(doc, root, store); err == nil {
 		t.Error("VerifyDocumentSettings accepted a document session whose Bash can write .niwa/instance.json")
+	}
+}
+
+// open trusts the guard path a staged record holds, so a session must not be
+// able to write its own record. It lies in the workspace root's .niwa/watch,
+// outside the instance.
+func TestContainment_ASessionCannotWriteItsStagedRecord(t *testing.T) {
+	ws := t.TempDir()
+	root := filepath.Join(ws, "ws+review")
+	if err := SaveStagedRecord(ws, StagedRecord{Handle: "abcd1234", InstancePath: root}); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(ws, stagedRecordsRelDir, "abcd1234.json")
+	mkdirAll(t, root)
+	if err := os.Symlink(filepath.Dir(record), filepath.Join(root, "records")); err != nil {
+		t.Fatal(err)
+	}
+	store := testKotoStore(t)
+	targets := []string{record, filepath.Join(root, "..", stagedRecordsRelDir, "abcd1234.json"), filepath.Join(root, "records", "abcd1234.json")}
+
+	for _, target := range targets {
+		for tool, payload := range guardPayloads(t, target) {
+			for _, approve := range []string{ApproveInside, ApproveDraft} {
+				var out, errOut strings.Builder
+				if code := GuardFSApprove(strings.NewReader(payload), &out, &errOut, root, store.Live, approve); code != 2 || out.Len() != 0 {
+					t.Errorf("%s of %s (approve %s): exit %d, answer %q; want refused", tool, target, approve, code, out.String())
+				}
+			}
+		}
+	}
+
+	for kind, apply := range map[string]func() error{
+		"review":   func() error { return ApplyReviewSettings(root, true) },
+		"document": func() error { return ApplyDocumentSettings(root, store, "flow") },
+	} {
+		if err := apply(); err != nil {
+			t.Fatal(err)
+		}
+		settings := readSettings(t, root)
+		for _, target := range targets {
+			if sandboxBashWrite(t, settings, root, target) {
+				t.Errorf("%s: the sandbox settings let Bash write %s", kind, target)
+			}
+		}
 	}
 }

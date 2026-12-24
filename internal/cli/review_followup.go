@@ -320,7 +320,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 // or follow-up compares against what is on disk.
 func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) error {
 	pre := snapshotReviewSettings(fu.inst)
-	_, post, err := runReviewWakeGate(fu.stderr, fu.inst, fu.rec, fu.sandbox, snap.Options, pre)
+	post, err := runReviewWakeGate(fu.stderr, fu.inst, fu.rec, fu.sandbox, snap.Options, pre)
 	if err != nil {
 		return fu.gateRefusal(err)
 	}
@@ -329,6 +329,7 @@ func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) error 
 	}
 	nr := fu.rec
 	nr.SettingsDigest = post
+	nr.GuardPath = watch.GuardPath()
 	if err := saveStagedRecordFunc(fu.root, nr); err != nil {
 		return fu.refuse(retaskStateUnknown, "the review's settings were re-applied, but its staged record couldn't record their digest, so the follow-up wasn't sent")
 	}

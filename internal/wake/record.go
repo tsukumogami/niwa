@@ -67,8 +67,9 @@ type Record struct {
 	// sent-unconfirmed and a spent wake each add one.
 	Wakes      int        `json:"wakes,omitempty"`
 	WakesSince *time.Time `json:"wakes_since,omitempty"`
-	// QuietUntil is when a wake held for a person's recent turn
-	// (quiet-period) may next be sent. Only such a hold sets it.
+	// QuietUntil is when a wake held for a person's recent turn, or an entry
+	// that may be one (quiet-period), may next be sent. Only such a hold sets
+	// it.
 	QuietUntil *time.Time `json:"quiet_until,omitempty"`
 	// Task is the label of the task item that keeps a live session from
 	// being stopped (own-task), as the waits document printed it. Only such

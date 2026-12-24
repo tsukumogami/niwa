@@ -359,6 +359,13 @@ type StagedRecord struct {
 	// loads from the instance root changed. Empty in a record written before the
 	// field existed; such a record is never continued.
 	SettingsDigest string `json:"settings_digest,omitempty"`
+	// GuardPath is the path the guard hooks in the settings SettingsDigest
+	// covers name niwa by, written whenever that digest is. An upgrade changes
+	// niwa's path: watch open and watch decide accept this one while
+	// .claude/settings.json is still the recorded file, and a wake replaces the
+	// hooks that name it. Empty in a record written before the field existed;
+	// only the running niwa's path is accepted then.
+	GuardPath string `json:"guard_path,omitempty"`
 	// LaunchOptionsDigest is LaunchOptionsDigest of the options Claude Code
 	// saved for the review's session, read right after the stage captured its
 	// ids. A follow-up through niwa retask refuses when the options saved at

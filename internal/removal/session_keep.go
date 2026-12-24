@@ -64,6 +64,12 @@ type SessionFacts struct {
 	// person's. It keeps the unit and voids a mark exactly as Activity does.
 	// Zero when there was none or it isn't known.
 	UnattributedActivity time.Time
+	// UncountedActivity is the latest time a person may have been active in
+	// an entry niwa can't count: one that can't be read, that has no usable
+	// time, or that a ledger entry claimed too long after niwa sent its
+	// prompt. It keeps the unit and voids a mark as UnattributedActivity
+	// does. Zero when there is no such entry newer than Activity.
+	UncountedActivity time.Time
 	// UnattributedUnreadable is true when the last unattributed turn sits
 	// among turns niwa can't tell apart (ambiguous-claim): a resume followed
 	// closely by another human-labelled turn. Before the resume was claimed
@@ -114,10 +120,23 @@ type KotoWait struct {
 	AskedAt time.Time
 }
 
-// LatestActivity is the later of the session's person activity and its last
-// unattributed turn: the time a mark is voided after. Zero when neither is
-// known.
+// LatestActivity is the latest of the session's person activity, its last
+// unattributed turn and its last uncounted entry: the time a mark is voided
+// after. Zero when none is known.
 func (s SessionFacts) LatestActivity() time.Time {
+	latest := s.LatestTurn()
+	if s.UncountedActivity.After(latest) {
+		latest = s.UncountedActivity
+	}
+	return latest
+}
+
+// LatestTurn is the later of the session's person activity and its last
+// unattributed turn: the time a keep record's hold ends after. The uncounted
+// entry is left out, since its time is only the latest it may have been
+// written. That is the cautious one for keeping a unit or voiding a mark, but
+// here it would end protection somebody asked for on a doubt.
+func (s SessionFacts) LatestTurn() time.Time {
 	if s.UnattributedActivity.After(s.Activity) {
 		return s.UnattributedActivity
 	}
@@ -210,11 +229,12 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 
 // sessionKeeps is the unit's keeps from its sessions' facts, by session id,
 // and for each session in the order mode, wait, activity, unattributed turn,
-// unreadable unattributed turn, unreadable records. A deleted session keeps
+// uncounted entry, unreadable unattributed turn, unreadable records. A deleted session keeps
 // nothing. A session whose mode is interactive keeps the unit, unless nobody
 // recorded the choice (set by "not-recorded"); so does one holding a wait
 // record, one a person was active in within ActivityWindow, one with an
-// unattributed turn within it, one whose unattributed turn can't be told
+// unattributed turn within it, one with an entry niwa can't count that may
+// be a person's within it, one whose unattributed turn can't be told
 // apart from the turns around it, and one whose mode or wait record can't be
 // read. When the workspace configures a mode command, its answer
 // (SessionMode.Answer) takes the place of niwa's own mode record in the same
@@ -263,6 +283,11 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		}
 		if a := s.UnattributedActivity; activityKeeps(a, p.Now) {
 			keeps = append(keeps, datedKeep(held+"an unattributed turn at "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))
+		}
+		// A turn the two lines above date, or the undated keep below covers,
+		// isn't said twice.
+		if a := s.UncountedActivity; !s.UnattributedUnreadable && a.After(s.Activity) && a.After(s.UnattributedActivity) && activityKeeps(a, p.Now) {
+			keeps = append(keeps, datedKeep(held+"an entry niwa can't count may be a person's, written by "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))
 		}
 		if s.UnattributedUnreadable {
 			keeps = append(keeps, undatedKeep(unread+"its unattributed turn can't be read"))

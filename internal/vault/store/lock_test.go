@@ -9,7 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -26,14 +30,17 @@ const (
 )
 
 // runHelper waits for the start signal, then puts its key. After reading
-// the data file it marks itself as having read and waits for every other
-// helper to do the same, up to the pause limit.
+// the data file it marks itself as having read, and what it waits for next
+// depends on the lock. A limit that runs out ends it with an error.
 //
-// With the lock, the first helper waits out the limit: the other can't read
-// until it has written. Without it, a limit that runs out ends the helper with
-// an error, and the writes are put in order: Y doesn't go on until X's update
-// has returned. Writers that overlap can also remove each other's temp files,
-// which fails an update instead of losing a key (niwa#1356).
+// With the lock, the helper that reads first goes on soon after the other is
+// seen waiting for the lock, however late that is. The other reading meanwhile
+// is an error: the lock didn't keep it out.
+//
+// Without it, each waits for the other to have read too, and the writes are
+// put in order: Y doesn't go on until X's update has returned. Writers that
+// overlap can also remove each other's temp files, which fails an update
+// instead of losing a key (niwa#1356).
 func runHelper() int {
 	key := os.Getenv(helperEnv)
 	dir := os.Getenv(helperDirEnv)
@@ -50,25 +57,44 @@ func runHelper() int {
 			os.Exit(2)
 		}
 	}
-	marked := func(pattern string, n int) bool {
+	has := func(name string) bool {
+		_, err := os.Stat(filepath.Join(syncDir, name))
+		return err == nil
+	}
+	within := func(cond func() bool) bool {
 		for deadline := time.Now().Add(pause); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if marks, _ := filepath.Glob(filepath.Join(syncDir, pattern)); len(marks) >= n {
+			if cond() {
 				return true
 			}
 		}
 		return false
 	}
+	other := map[string]string{"X": "Y", "Y": "X"}[key]
 	testHookAfterRead = func() {
+		second := has(other + ".read")
 		mark(key + ".read")
-		bothRead := marked("*.read", 2)
 		if !testHookSkipLock {
+			if second {
+				return
+			}
+			if !within(func() bool { return has(other+".waiting") || has(other+".read") }) {
+				fmt.Fprintf(os.Stderr, "helper %s: the other helper wasn't waiting for the lock after %s\n", key, pause)
+				os.Exit(2)
+			}
+			// It has been refused once. A few more tries, well inside its
+			// limit, also catch one that waits a moment and goes on.
+			time.Sleep(5 * lockPoll)
+			if has(other + ".read") {
+				fmt.Fprintf(os.Stderr, "helper %s: the other helper read the store while this one held the lock\n", key)
+				os.Exit(2)
+			}
 			return
 		}
-		if !bothRead {
+		if !within(func() bool { return has(other + ".read") }) {
 			fmt.Fprintf(os.Stderr, "helper %s: the other helper hadn't read the store after %s\n", key, pause)
 			os.Exit(2)
 		}
-		if key == "Y" && !marked("X.done", 1) {
+		if key == "Y" && !within(func() bool { return has("X.done") }) {
 			fmt.Fprintf(os.Stderr, "helper Y: X's update hadn't returned after %s\n", pause)
 			os.Exit(2)
 		}
@@ -83,6 +109,14 @@ func runHelper() int {
 			return 2
 		}
 	}
+	if !testHookSkipLock {
+		go func() {
+			for !waitingForLock() {
+				time.Sleep(time.Millisecond)
+			}
+			mark(key + ".waiting")
+		}()
+	}
 	err = Update(dir, testIdentity(), map[string]Entry{key: entry(key+"-value", time.Now(), key)}, nil, false)
 	mark(key + ".done")
 	if err != nil {
@@ -90,6 +124,25 @@ func runHelper() int {
 		return 1
 	}
 	return 0
+}
+
+// waitingForLock reports whether a goroutine is asleep in acquireLock, which
+// it is only after finding the lock held.
+//
+// It reads the goroutines' stacks because a refused try leaves no other trace:
+// a refused flock changes nothing on disk, and acquireLock has no hook. The name
+// comes from the function itself, so a rename can't leave this looking for the
+// old one; if the wait moves to another function, the callers' own limits fail
+// the test.
+func waitingForLock() bool {
+	name := runtime.FuncForPC(reflect.ValueOf(acquireLock).Pointer()).Name()
+	buf := make([]byte, 1<<20)
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "time.Sleep(") && strings.Contains(g, name+"(") {
+			return true
+		}
+	}
+	return false
 }
 
 // runWriters runs two helper processes, one putting X and one putting Y
@@ -134,10 +187,9 @@ func runWriters(t *testing.T, dir string, noLock bool, pause time.Duration) map[
 
 func TestConcurrentWritersKeepBothKeys(t *testing.T) {
 	dir := isolate(t)
-	// Each writer pauses after reading until both have read. Under the
-	// lock the second can't read until the first has written, so the
-	// first waits out its pause (well inside the second's lock wait).
-	got := runWriters(t, dir, false, 500*time.Millisecond)
+	// The first writer writes only after the second was seen waiting for its lock,
+	// so the second has to read what the first wrote.
+	got := runWriters(t, dir, false, 20*time.Second)
 	assertKeys(t, got, "X", "Y")
 }
 
@@ -180,17 +232,98 @@ func TestUpdateWaitsForTheLock(t *testing.T) {
 	id := testIdentity()
 	mustUpdate(t, dir, id, map[string]Entry{"A": entry("a", time.Now(), "1")}, nil, false)
 	release := holdLock(t, dir)
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		release()
-	}()
+	var released, readEarly atomic.Bool
+	testHookAfterRead = func() { readEarly.Store(!released.Load()) }
+	t.Cleanup(func() { testHookAfterRead = nil })
 
-	start := time.Now()
-	mustUpdate(t, dir, id, map[string]Entry{"B": entry("b", time.Now(), "2")}, nil, false)
-	if waited := time.Since(start); waited < 250*time.Millisecond {
-		t.Errorf("Update returned after %s, before the lock was released", waited)
+	done := make(chan error, 1)
+	go func() {
+		done <- Update(dir, id, map[string]Entry{"B": entry("b", time.Now(), "2")}, nil, false)
+	}()
+	for deadline := time.Now().Add(20 * time.Second); !waitingForLock(); time.Sleep(time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("Update returned with the lock held (err %v) and wasn't seen asleep in acquireLock, want a wait there", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Update hasn't returned, and no goroutine is asleep in acquireLock; if the wait for the lock moved, waitingForLock has to look there")
+		}
+	}
+	// It has been refused once. Held for longer, but well inside its limit,
+	// the lock also stops an Update that waits a moment and goes on, or gives
+	// up early.
+	select {
+	case err := <-done:
+		t.Fatalf("Update returned with the lock held (err %v), want it still waiting", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	released.Store(true)
+	release()
+	if err := <-done; err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if readEarly.Load() {
+		t.Error("Update read the store before the lock was released")
 	}
 	assertKeys(t, mustLoad(t, dir, id), "A", "B")
+}
+
+// stallAttempts caps how often inTime repeats an attempt.
+const stallAttempts = 5
+
+// inTime runs attempt, which returns how long the measured call took, and
+// fails the test when that is over limit. The one excuse is a stalled machine:
+// a clock runs beside each attempt, and when its longest stall accounts for
+// the whole overrun the attempt is repeated, at most stallAttempts times in
+// all. Any other overrun fails at once, one from a slow disk included: the
+// clock sees only that goroutines weren't run.
+func inTime(t *testing.T, limit time.Duration, attempt func() time.Duration) {
+	t.Helper()
+	var missed []string
+	for range stallAttempts {
+		stop := stallClock()
+		took := attempt()
+		stalled := stop()
+		if took <= limit {
+			return
+		}
+		missed = append(missed, fmt.Sprintf("%s (longest stall of the machine %s)", took, stalled))
+		if took-stalled > limit {
+			break
+		}
+	}
+	t.Fatalf("took longer than %s: %s", limit, strings.Join(missed, ", "))
+}
+
+// stallClock ticks until the returned function is called, which returns the
+// longest a tick came late.
+func stallClock() (stop func() time.Duration) {
+	const tick = 5 * time.Millisecond
+	quit, longest := make(chan struct{}), make(chan time.Duration, 1)
+	started := make(chan struct{})
+	go func() {
+		var most time.Duration
+		last := time.Now()
+		close(started)
+		for {
+			time.Sleep(tick)
+			now := time.Now()
+			most = max(most, now.Sub(last)-tick)
+			last = now
+			select {
+			case <-quit:
+				longest <- most
+				return
+			default:
+			}
+		}
+	}()
+	<-started
+	return func() time.Duration {
+		close(quit)
+		return <-longest
+	}
 }
 
 func TestUpdateGivesUpOnALockHeldTooLong(t *testing.T) {
@@ -200,16 +333,19 @@ func TestUpdateGivesUpOnALockHeldTooLong(t *testing.T) {
 	before, _ := os.ReadFile(dataPath(dir, id))
 	holdLock(t, dir)
 
-	start := time.Now()
-	err := Update(dir, id, map[string]Entry{"B": entry("b", time.Now(), "2")}, nil, false)
-	waited := time.Since(start)
-	if !errors.Is(err, ErrLockTimeout) {
-		t.Fatalf("err = %v, want one wrapping ErrLockTimeout", err)
-	}
 	// Scheduler slack on top of the bound plus one poll interval.
-	if limit := lockTimeout + lockPoll + 150*time.Millisecond; waited < lockTimeout || waited > limit {
-		t.Errorf("Update waited %s, want between %s and %s", waited, lockTimeout, limit)
-	}
+	inTime(t, lockTimeout+lockPoll+150*time.Millisecond, func() time.Duration {
+		start := time.Now()
+		err := Update(dir, id, map[string]Entry{"B": entry("b", time.Now(), "2")}, nil, false)
+		waited := time.Since(start)
+		if !errors.Is(err, ErrLockTimeout) {
+			t.Fatalf("err = %v, want one wrapping ErrLockTimeout", err)
+		}
+		if waited < lockTimeout {
+			t.Fatalf("Update gave up after %s, want at least %s", waited, lockTimeout)
+		}
+		return waited
+	})
 	if after, _ := os.ReadFile(dataPath(dir, id)); !bytes.Equal(before, after) {
 		t.Fatal("data file changed after a lock timeout")
 	}
@@ -221,12 +357,13 @@ func TestLoadTakesNoLock(t *testing.T) {
 	mustUpdate(t, dir, id, map[string]Entry{"A": entry("a", time.Now(), "1")}, nil, false)
 	holdLock(t, dir)
 
-	start := time.Now()
-	got := mustLoad(t, dir, id)
-	if waited := time.Since(start); waited > 200*time.Millisecond {
-		t.Errorf("Load took %s with the lock held", waited)
-	}
-	assertKeys(t, got, "A")
+	inTime(t, 200*time.Millisecond, func() time.Duration {
+		start := time.Now()
+		got := mustLoad(t, dir, id)
+		waited := time.Since(start)
+		assertKeys(t, got, "A")
+		return waited
+	})
 }
 
 func TestLoadNeverCreatesTheLockFile(t *testing.T) {

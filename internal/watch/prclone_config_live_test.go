@@ -35,8 +35,8 @@ const prCloneEnvAbsent = "clone-env=[] clone-local-env=[]"
 // to the launch's working directory, --add-dir or --setting-sources makes
 // Claude Code read them.
 //
-// It stages an instance with the operator-approval review settings
-// (ApplyReviewSettings with sandbox and ask on) and a PR clone whose settings
+// It stages an instance with a sandboxed review's settings
+// (ApplyReviewSettings with sandbox on) and a PR clone whose settings
 // files hold:
 //
 //   - permissions.deny on Bash, a tool the session then uses;
@@ -87,7 +87,7 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true, true); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)

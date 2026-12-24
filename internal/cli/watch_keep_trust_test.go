@@ -58,7 +58,7 @@ func TestWatchKeptReviewInstance_WithdrawsItsTrust(t *testing.T) {
 		stubWatchTrust(t, home, false)
 		destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
 		rec := stagedReviewInstance(t, root, "the review agent's draft\n")
-		if !resolveAskPosture(io.Discard, rec.InstancePath, true) {
+		if !seedReviewInstanceTrust(io.Discard, rec.InstancePath, true) {
 			t.Fatal("no review trust was seeded for the staged instance")
 		}
 		if g := recordedGrant(t, rec.InstancePath); g == nil || g.Source != claudetrust.SourceReview {

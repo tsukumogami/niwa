@@ -982,6 +982,22 @@ keeps the unit for any of these:
   `session <id>: its unattributed turn can't be read`, due at once. An
   unattributed turn niwa can't read for any other reason keeps nothing, as a
   person's activity it can't read keeps nothing.
+- **An entry niwa can't count.** The transcript holds an entry that may be a
+  person's, newer than the last turn niwa can count, and that may have been
+  written within the last 72 hours: a line that is over 1 MiB or can't be
+  decoded, a prompt or a person's answer with no usable time, or a turn claimed
+  as niwa's own too long after niwa sent its prompt. The 72 hours run from the
+  latest time the entry may have been written, which [the session watcher's
+  guide](session-watcher.md#uncountable-entries) explains, with what this
+  misses. Its line, `held by session <id>: an entry niwa can't count may be a
+  person's, written by <time>; look again <time>`, is left out when one of the
+  two keeps above already covers that time, or when the unattributed turn can't
+  be read. It keeps when niwa can't tell when a person was last active, too.
+  When two person-labelled turns follow one of niwa's prompts within the
+  2-minute claim window, niwa can't tell which is its own, and this keep counts
+  only the first, and only when it came more than 30 seconds after the prompt.
+  An entry a saved checkpoint covered, and that has since moved out of the last
+  8 MiB of the transcript, isn't seen and keeps nothing.
 - **A record niwa can't read.** A mode record or wait record that's there
   but can't be read keeps the unit. That keep has no date and is due at
   once. When niwa won't read the directory a wait record would be in, as
@@ -1001,12 +1017,12 @@ niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-80
 niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its koto wait can't be read (the waits command timed out after 5s); look again 2026-12-18T13:00:00Z
 ```
 
-An unattributed turn also voids a removal mark as a person's turn does:
-the mark is checked against the later of each session's two times, so a
-resumed turn after the unit was marked makes the pass ask the over command
-again rather than remove the unit on its mark. The session watcher reads
-the same fact and leaves the session alone for 30 minutes after an
-unattributed turn, as it does after a person's (`unattributed-active` in
+An unattributed turn also voids a removal mark as a person's turn does, and so
+does an entry niwa can't count: the mark is checked against the latest of each
+session's three times, so a resumed turn after the unit was marked makes the
+pass ask the over command again rather than remove the unit on its mark. The
+session watcher reads the unattributed turn too and leaves the session alone
+for 30 minutes after one, as it does after a person's (`unattributed-active` in
 [the session watcher's decision
 lines](session-watcher.md#decision-lines)).
 
@@ -1040,9 +1056,9 @@ What doesn't keep:
 - A session the session watcher flags `waiting_on_person`, on a permission
   prompt or a question dialog. The keep's "waiting on a person" means a wait
   record set with `niwa wait`, not the watcher's flag, so a prompt nobody
-  answers keeps the unit only while a person's last turn or an unattributed
-  turn is inside the 72 hours, or while the session is interactive or holds
-  a wait record.
+  answers keeps the unit only while a person's last turn, an unattributed
+  turn or an entry niwa can't count is inside the 72 hours, or while the
+  session is interactive or holds a wait record.
 - The session watcher's own marker for a session. Whatever keeps the
   watcher watching a session doesn't keep its unit.
 
@@ -1096,8 +1112,8 @@ repository's branches go unchecked. The answers last for the run only.
 
 `niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
 a person's direct request, and removes or resets the instance whatever these
-facts say; a running session still keeps it from an unforced destroy or
-reset. To let the reap take a unit kept for a wait record, clear the record
+facts say, an entry niwa can't count included; a running session still keeps
+it from an unforced destroy or reset. To let the reap take a unit kept for a wait record, clear the record
 with `niwa wait clear --session <id>`. A unit kept for its mode goes once the session's mode changes or the session is deleted. A unit
 kept for a koto wait goes once the waits command no longer reports a wait in
 effect: the wait ended in koto, or the session is deleted.
@@ -1128,9 +1144,10 @@ A record whose `protects` names `instance`, or that has neither `protects` nor
 (owner <owner>): <reason>`, the over command isn't asked about it, and
 `niwa list` prints the same line with `review due <day>` when the record has a
 review day. Past that day the hold still keeps; it's shown as due. The hold
-ends once a session mapped to the unit works after `written_at`, the same
-signal that voids a mark. An ended hold doesn't let the unit go on its own:
-a record that names no files is still a file outside every repository and
+ends once a session mapped to the unit works after `written_at`: a person's
+turn, or an unattributed one. An entry niwa can't count voids a mark but doesn't
+end a hold, since it may be older than the record. An ended hold doesn't let the
+unit go on its own: a record that names no files is still a file outside every repository and
 keeps the unit there. A record that names files doesn't keep it that way; the
 files it names go into the kept set with it (below).
 

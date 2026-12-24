@@ -200,7 +200,7 @@ func StoppedLivenessOf(workspaceRoot string, t ReapTarget, mappings []workspace.
 }
 
 // LastActivity is the latest of since and every session's activity time in
-// sessions, a person's or an unattributed turn's: the time a mark is voided
+// sessions (removal.SessionFacts.LatestActivity): the time a mark is voided
 // after.
 func LastActivity(sessions []removal.SessionFacts, since time.Time) time.Time {
 	latest := since

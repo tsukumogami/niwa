@@ -156,8 +156,7 @@ doesn't stop that install. In practice that means niwa doesn't:
 - repair dangling plugin-install records on create and apply, or prune an
   instance's records on destroy;
 - add or withdraw a trusted-folder entry, and that includes the review
-  instance `niwa watch` stages: it isn't trusted, so the review runs with
-  writes outside the instance denied outright, and watch prints a note
+  instance `niwa watch` stages: it isn't trusted, and watch prints a note
   saying why;
 - put `enabledPlugins` or `extraKnownMarketplaces` in the settings documents
   it writes into the instance.

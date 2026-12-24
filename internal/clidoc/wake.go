@@ -115,7 +115,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldReleaseUnknown, "Somebody stopped the session with niwa stop, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger can't be read or doesn't reach back to the stop. What releases stopped-on-purpose releases this hold too"},
 	{WakeHoldStopNoteUnreadable, "The session's stop note is there and can't be read, so niwa can't tell whether niwa stop stopped it; the wake is refused, nothing is held, and nothing is stopped or woken until the note can be read or is gone"},
 	{WakeHoldWakeLimit, "The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on"},
-	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
+	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes, or may have, in an entry niwa can't count; the hold ends 15 minutes after that turn, or after the latest time the entry may have been written"},
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
 	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
 	{WakeHoldHeadMoved, "The session is a niwa watch review, and its pull request's head is past the commit the review was dispatched for; niwa watch continues the review at the new head"},

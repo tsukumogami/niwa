@@ -109,6 +109,18 @@ Feature: niwa retask sends a follow-up turn to a staged review
     And the staged record of "acme/widget#7" is byte for byte what it was before the retask
 
   @critical
+  Scenario: a review is launched in niwa's permission mode, and isn't woken without it
+    Then the staged review of "acme/widget#7" was launched in the mode "dontAsk" and its settings name it
+    Given the options Claude Code saved for the staged review of "acme/widget#7" lose the permission mode
+    When I retask the staged review of "acme/widget#7" by its handle with --json and "Hello."
+    Then the exit code is 1
+    And the JSON field "reason" is "options-drift"
+    And the last command woke nothing
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the last command woke nothing
+
+  @critical
   Scenario: a follow-up refuses settings-drift once the instance settings change
     Given the settings of the staged review of "acme/widget#7" are edited
     When I retask the staged review of "acme/widget#7" by its handle with --json and "Hello."

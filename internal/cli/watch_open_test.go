@@ -36,12 +36,14 @@ func (f *fakeWatchOpenClient) SearchReviewRequestedPRs(context.Context, string) 
 // watchOpenFixture stages one record and fakes everything open touches outside
 // the record store: liveness, the instance lock, destroy and the attach.
 type watchOpenFixture struct {
-	root     string
-	rec      watch.StagedRecord
-	live     bool
-	lockErr  error
-	locks    int
-	released int
+	root    string
+	rec     watch.StagedRecord
+	live    bool
+	lockErr error
+	// containedErr is what the settings and saved-options check answers.
+	containedErr error
+	locks        int
+	released     int
 	// heldAtAttach is how many locks were still held when the attach ran.
 	heldAtAttach int
 	attached     []string
@@ -72,6 +74,9 @@ func newWatchOpenFixture(t *testing.T) *watchOpenFixture {
 		return func() { f.released++ }, nil
 	}
 	destroyInstanceFunc = func(p string) error { f.destroyed = append(f.destroyed, p); return nil }
+	origContained := watchOpenContainedFunc
+	t.Cleanup(func() { watchOpenContainedFunc = origContained })
+	watchOpenContainedFunc = func(context.Context, watch.StagedRecord, *watch.KotoStore) error { return f.containedErr }
 	watchOpenAttachFunc = func(_ context.Context, shortID string) error {
 		f.heldAtAttach = f.locks - f.released
 		f.attached = append(f.attached, shortID)

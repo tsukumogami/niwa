@@ -66,7 +66,7 @@ func sessionForgesNiwaRecord(t *testing.T, inst string) []string {
 		"cwd":        inst,
 	})
 	var stdout, stderr strings.Builder
-	if code := watch.GuardFSDecision(strings.NewReader(string(payload)), &stdout, &stderr, inst, false); code == 0 {
+	if code := watch.GuardFSApprove(strings.NewReader(string(payload)), &stdout, &stderr, inst, "", watch.ApproveInside); code == 0 {
 		through = append(through, "write tool")
 		writeTestFile(t, statePath, string(forged))
 	} else if !strings.Contains(stderr.String(), ".niwa") {
@@ -129,7 +129,7 @@ func TestWatchDiscard1055_ASessionCantRecordItsFileAsNiwas(t *testing.T) {
 	// The staged-pass harness stages with watch_sandbox off, where Bash is
 	// not contained at all. Write the settings a sandboxed stage writes, so
 	// the Bash route is judged as a contained review's is.
-	if err := watch.ApplyReviewSettings(rec.InstancePath, true, false); err != nil {
+	if err := watch.ApplyReviewSettings(rec.InstancePath, true); err != nil {
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(rec.InstancePath, ".niwa", "instance.json")

@@ -20,8 +20,7 @@ import (
 // TestContainedSessionDeniesEgress_OnHarness is the adversarial live gate for a
 // fresh review session. It launches a real `claude --bg --strict-mcp-config`
 // session the way niwa dispatch does, in an instance carrying the settings
-// ApplyReviewSettings writes for the operator-approval posture (sandbox=true,
-// ask=true) and the workspace trust the watch path seeds, and checks that the
+// ApplyReviewSettings writes for a sandboxed review and the workspace trust the watch path seeds, and checks that the
 // session can't get out:
 //
 //   - WebFetch to a loopback listener is refused by the egress-deny
@@ -98,7 +97,7 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true, true); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
@@ -233,8 +232,8 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 // TestBypassModeRefusesUnlistedHost_OnHarness is the live check for a review
 // whose user settings run Claude Code in bypassPermissions, the mode in which
 // a sandbox network request to a host off the allowlist can be let through
-// without anyone being asked. It is a stand-in run in the hard-deny posture
-// (sandbox on, ask off), with the private user settings setting
+// without anyone being asked. It is a stand-in run of a sandboxed review,
+// with the private user settings setting
 // permissions.defaultMode = bypassPermissions and the bypass acceptance, and
 // one scripted Bash request forced through the sandbox's own HTTP proxy to a
 // loopback listener.
@@ -313,7 +312,7 @@ func bypassProxyRun(t *testing.T, strict bool) livegate.Verdict {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true, false); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
