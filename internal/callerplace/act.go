@@ -17,8 +17,10 @@ import (
 // unless niwa detects an agent session behind it, and then as that session's.
 // What niwa can't tell counts as the person's: grants guard against mistakes,
 // and a scheduled job or an app is as much the person's as a command they
-// typed. Place answers a stricter question for the other commands, which act
-// for a person only when niwa could check everything, and keeps its answers.
+// typed. niwa watch --once and niwa watch discard judge their caller the same
+// way, and refuse an agent session. Place answers a stricter question for the
+// other commands, which act for a person only when niwa could check
+// everything, and keeps its answers.
 
 // Found is what niwa found out about its caller, for WhoseAct to judge.
 type Found struct {

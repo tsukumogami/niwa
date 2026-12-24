@@ -1458,12 +1458,12 @@ worktree commands release nothing for it.
 A `niwa watch` review's instance is kept because its staged record names it.
 `niwa reap`, the reap's age backstop and `niwa retire` all leave it in place
 while the record is there, whether or not a session mapping names it, and
-after its Claude Code session is deleted too. `niwa watch discard <handle>`
-is the way to remove a review. `niwa reap` prints one line for each review
-it kept:
+after its Claude Code session is deleted too. `niwa watch discard <handle>` is
+the way to remove a review, and a person runs it from a terminal. `niwa reap`
+prints one line for each review it kept:
 
 ```
-niwa: kept <instance>: it is the staged review for <owner>/<repo>#<n> (handle <handle>); niwa watch discard <handle> removes it
+niwa: kept <instance>: it is the staged review for <owner>/<repo>#<n> (handle <handle>); a person removes it with niwa watch discard <handle>, from a terminal
 ```
 
 and `niwa retire` refuses with `not-dispatched` and the same reason. `niwa

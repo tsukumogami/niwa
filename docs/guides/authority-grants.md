@@ -303,15 +303,17 @@ dispatcher is found the way the parent link is:
 #### Who is calling
 
 The ancestor walk and the caller key below are niwa's one test of who is
-calling, along with whether the caller has a controlling terminal.
-`niwa dispatch` and `niwa authority change` read them as this section
-describes. `niwa mode set`, `niwa wait`, `niwa retire` and `niwa observe arm`
-read the same three by a stricter rule (see [Placing the
-caller](#placing-the-caller)).
+calling, along with whether the caller has a controlling terminal. `niwa
+dispatch`, `niwa authority change`, `niwa watch --once` and `niwa watch
+discard` read them as this section describes. `niwa mode set`, `niwa wait`,
+`niwa retire` and `niwa observe arm` read the same three by a stricter rule
+(see [Placing the caller](#placing-the-caller)).
 
 **A launch or a grant change is yours unless niwa detects an agent's
 session behind it.** Then it's that session's, within what that session holds.
-When niwa can't tell, it's yours.
+When niwa can't tell, it's yours. `niwa watch --once` and `niwa watch discard`
+use the same test and refuse an agent's session with `person-only` (see [Who
+runs a pass and a discard](watch-reviews.md#who-runs-a-pass-and-a-discard)).
 
 Outside every instance, dispatch identifies a caller in an agent session by
 its caller key, and by nothing else. `niwa dispatch` mints a random 256-bit
@@ -1101,15 +1103,15 @@ is malformed refuses the dispatch rather than recording an empty parent.
 
 ## Placing the caller
 
-Some niwa commands record who did something, or let only a person do it:
-`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire`,
-`niwa stop` and `niwa observe arm`. Each places its caller with the walk and the caller key
-from [Who is calling](#who-is-calling), plus one more fact: whether the
-process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`,
-on macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens).
-`niwa dispatch` and `niwa authority change` don't go by this table: with no
-agent detected they take the caller as a person, whatever its terminal (see
-[Who is calling](#who-is-calling)).
+Some niwa commands record who did something, or let only a person do it: `niwa
+mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire`, `niwa stop`
+and `niwa observe arm`. Each places its caller with the walk and the caller
+key from [Who is calling](#who-is-calling), plus one more fact: whether the
+process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`, on
+macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens). `niwa
+dispatch`, `niwa authority change`, `niwa watch --once` and `niwa watch
+discard` don't go by this table: with no agent detected they take the caller
+as a person, whatever its terminal (see [Who is calling](#who-is-calling)).
 
 | Placement | When |
 |-----------|------|
@@ -1375,9 +1377,9 @@ The test catches an agent that strips its identity where it stands, and an
 honest mistake. It isn't a boundary against a process running as the same
 user that sets out to get past it. These routes stay open; this is the one
 list of them, and the other guides point here. This list is about the commands
-that place their caller. `niwa dispatch` and `niwa authority change` follow the
-rule under [Who is calling](#who-is-calling) instead: with no agent detected,
-the act is yours.
+that place their caller. `niwa dispatch`, `niwa authority change`, `niwa watch
+--once` and `niwa watch discard` follow the rule under [Who is
+calling](#who-is-calling) instead: with no agent detected, the act is yours.
 
 - **An agent can leave its process tree.** The walk reads only the caller's
   own ancestors, so a process an agent starts outside its tree has no agent

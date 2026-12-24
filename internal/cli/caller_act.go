@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 )
 
-// findCaller gathers what niwa can tell about the caller of niwa dispatch and
-// niwa authority change. Both judge it with callerplace.WhoseAct: the act is
-// the person's unless an agent session was detected behind the caller. The
-// terminal is the one a dispatch reads, which the functional suite can set.
+// findCaller gathers what niwa can tell about the caller of niwa dispatch,
+// niwa authority change, niwa watch --once and niwa watch discard. All judge
+// it with callerplace.WhoseAct: the act is the person's unless an agent
+// session was detected behind the caller. The terminal is the one a dispatch
+// reads, which the functional suite can set.
 func findCaller(root string) callerplace.Found {
 	f := callerplace.Find(root)
 	f.Terminal = callerHasTerminal()
@@ -22,6 +25,23 @@ var dispatchCaller = findCaller
 // authorityChangeCaller is findCaller for niwa authority change, a variable
 // for the same reason.
 var authorityChangeCaller = findCaller
+
+// watchCaller is findCaller for niwa watch --once and niwa watch discard, a
+// variable for the same reason.
+var watchCaller = findCaller
+
+// refuseAgentCaller refuses command to an agent session, identified or not,
+// and returns nil for anyone else, with or without a terminal. runBy says
+// where the command is run from and undone what the refusal left undone. The
+// caller isn't looked up in a workspace: which session it is changes nothing.
+func refuseAgentCaller(command, runBy, undone string) error {
+	a := callerplace.WhoseAct(watchCaller(""))
+	if a.Kind != attribution.Agent {
+		return nil
+	}
+	return waitRefuse(command, clidoc.ReasonPersonOnly,
+		"this runs in an agent session (%s), and niwa %s is run %s; %s", a.Evidence, command, runBy, undone)
+}
 
 // personActor is the person's entry in an authority record's history. A
 // change made from a terminal, with every process above it read, is recorded
