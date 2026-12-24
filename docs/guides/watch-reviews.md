@@ -368,6 +368,11 @@ there but can't be read, it prints a `draft-unreadable` line, writes
 nothing to the staged record, sends no prompt and tries again on the next
 pass.
 
+A pass that stops there, or at any point after it wrote the review's
+settings again, puts `.claude/settings.json` back as it found it. A niwa
+upgrade changes that file at the next wake, and a change the staged record
+doesn't have would read as an edit and refuse every later one.
+
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
 fresh review. If a wake ran but couldn't be confirmed, the review is

@@ -408,8 +408,10 @@ func savedOptionsReason(err error) string {
 // preWake runs under the lock, after the stop settled and before the core's
 // final re-read and wake. Its order is fixed: the instance as it stood before
 // anything is written, the head fetch, the gate, the draft's time and digest,
-// and last the pending marker. Every refusal comes before the marker.
-func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) error {
+// and last the pending marker. Every refusal comes before the marker, and puts
+// back the settings the gate re-applied, so a later pass finds the instance
+// as the record's digest has it.
+func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (err error) {
 	// Taken first, so the digest comparison sees what the review session left
 	// behind and not what the gate re-applies.
 	pre := snapshotReviewSettings(wc.inst)
@@ -438,6 +440,12 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 		return err
 	}
 
+	putBack := watch.KeepReviewSettings(wc.inst)
+	defer func() {
+		if err != nil {
+			putBackReviewSettings(wc.stderr, putBack)
+		}
+	}()
 	post, err := runReviewWakeGate(wc.stderr, wc.inst, wc.rec, wc.sandbox, snap.Options, pre)
 	if err != nil {
 		return err
@@ -537,6 +545,15 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 	return reviewSettingsSnapshot{digest: d, err: err}
 }
 
+// putBackReviewSettings runs putBack, from watch.KeepReviewSettings, after a
+// wake stopped without recording the settings it re-applied. When they can't
+// be put back it says so, since every later wake then refuses.
+func putBackReviewSettings(stderr io.Writer, putBack func() error) {
+	if err := putBack(); err != nil {
+		fmt.Fprintln(stderr, "niwa: warning: the review's .claude/settings.json couldn't be put back after its wake was stopped, so later wakes will refuse it as changed")
+	}
+}
+
 // runReviewWakeGate is the containment gate a review session passes before
 // every wake, in this order: seed the instance's trust; refuse when the
 // instance no longer matches pre at any path; re-apply the file layer
@@ -550,7 +567,8 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 //
 // Every refusal is a *watchDeferError whose reason names paths, flags and
 // state words only. It writes the instance's settings (the re-apply) and may
-// seed the instance's Claude trust, but never the staged record.
+// seed the instance's Claude trust, but never the staged record: a caller that
+// doesn't record the digest puts the settings back (watch.KeepReviewSettings).
 func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sandbox bool, opts []string, pre reviewSettingsSnapshot) (string, error) {
 	seedReviewInstanceTrust(stderr, inst, sandbox)
 

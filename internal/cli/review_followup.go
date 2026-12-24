@@ -313,9 +313,16 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 // re-apply that changed anything but .claude/settings.json; one that changed
 // that file (a new guard path after an upgrade) moves the record's settings
 // digest to match, as a continuation's marker write does, so the next wake
-// or follow-up compares against what is on disk.
-func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) error {
+// or follow-up compares against what is on disk. A refusal puts that file
+// back, as a continuation's does.
+func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) (err error) {
 	pre := snapshotReviewSettings(fu.inst)
+	putBack := watch.KeepReviewSettings(fu.inst)
+	defer func() {
+		if err != nil {
+			putBackReviewSettings(fu.stderr, putBack)
+		}
+	}()
 	post, err := runReviewWakeGate(fu.stderr, fu.inst, fu.rec, fu.sandbox, snap.Options, pre)
 	if err != nil {
 		return fu.gateRefusal(err)
@@ -327,7 +334,7 @@ func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) error 
 	nr.SettingsDigest = post
 	nr.GuardPath = watch.GuardPath()
 	if err := saveStagedRecordFunc(fu.root, nr); err != nil {
-		return fu.refuse(retaskStateUnknown, "the review's settings were re-applied, but its staged record couldn't record their digest, so the follow-up wasn't sent")
+		return fu.refuse(retaskStateUnknown, "the review's staged record can't be written, so the follow-up wasn't sent")
 	}
 	fu.rec = nr
 	fu.wrote = true
