@@ -427,6 +427,28 @@ func TestJobEntries(t *testing.T) {
 	}
 }
 
+// The entry that would name the second id is damaged, and its folder is named
+// for that id: a program that has the session open under it can't be seen.
+func TestDamagedEntryNamedForTheSecondID(t *testing.T) {
+	for name, set := range map[string]func(f *fixture){
+		"beside a good entry": func(*fixture) {},
+		"alone":               func(f *fixture) { os.RemoveAll(filepath.Join(f.c.JobsDir, sid[:8])) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			set(f)
+			f.job(second[:8], "{")
+			f.start(second, "interactive", "cli", f.two)
+			s := f.read()
+			for _, got := range []Answer{s.Of([]string{sid}, "", f.one), s.ForRemoval([]string{sid}, "", f.one)} {
+				if got.State != Unknown || got.Cause != CauseJobEntryUnreadable {
+					t.Errorf("the answer is %q (%+v), want can't tell", map[State]string{NotHeld: "not held", Held: "held", Unknown: "can't tell"}[got.State], got)
+				}
+			}
+		})
+	}
+}
+
 func TestSessionIDsNiwaCantUse(t *testing.T) {
 	f := newFixture(t)
 	s := f.read()
