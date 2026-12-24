@@ -275,7 +275,8 @@ const stallAttempts = 5
 // fails the test when that is over limit. The one excuse is a stalled machine:
 // a clock runs beside each attempt, and when its longest stall accounts for
 // the whole overrun the attempt is repeated, at most stallAttempts times in
-// all. An overrun the clock doesn't show is the code's own and fails at once.
+// all. Any other overrun fails at once, one from a slow disk included: the
+// clock sees only that goroutines weren't run.
 func inTime(t *testing.T, limit time.Duration, attempt func() time.Duration) {
 	t.Helper()
 	var missed []string
