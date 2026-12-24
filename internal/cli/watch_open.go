@@ -50,6 +50,13 @@ session. A review whose session is gone is discarded the way the prune
 discards it. Either way open exits non-zero and attaches nothing. A review
 whose continuation halted is refused too, as the prune keeps it.
 
+open also checks that the session still runs under what niwa gave it, and
+attaches nothing when its settings or saved options aren't the ones this niwa
+gives a session, when watch_sandbox was changed after it was staged, when the
+niwa its hooks run is gone, when this host's sandbox or niwa's configuration
+keeps open from checking, or, for a document session, when KOTO_HOME names
+another koto home. The refusal says what to do and discards nothing.
+
 open refuses while another niwa command (a watcher pass, a resume, a destroy
 or a reap) holds the review instance, and when GitHub can't be read: it
 never opens a review it could not check.`,
