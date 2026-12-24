@@ -8,16 +8,16 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// WriteAuthorityRecord writes the record at (8a). It is a variable so a
-// test can make the write fail and watch the rollback.
+// WriteAuthorityRecord writes a session's authority record, for a dispatch and for
+// Register. It is a variable so a test can make the write fail and watch the rollback.
 var WriteAuthorityRecord = workspace.WriteAuthorityRecord
 
-// CreateLineageEntry writes the entry at (8a). It is a variable so a test
-// can make the write fail and watch the rollback.
+// CreateLineageEntry writes the lineage entry, for both as well. It is a variable
+// so a test can make the write fail and watch the rollback.
 var CreateLineageEntry = workspace.CreateLineageEntry
 
-// WriteLaunchRecord writes the launch record at (11a). It is a variable so
-// a test can make the write fail.
+// WriteLaunchRecord writes the launch record, for both as well. It is a variable
+// so a test can make the write fail.
 var WriteLaunchRecord = workspace.WriteLaunchRecord
 
 // LineageEntry is the entry of a dispatch with no parent and no principal: its

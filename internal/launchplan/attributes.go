@@ -59,7 +59,7 @@ type AttributeInputs struct {
 	Workspace       string
 	// AuthorityLevel is the resolved level's name. AuthorityGrant is the
 	// granted authorities joined with "/" (a comma would split the list), or
-	// "none" (see grantAttribute).
+	// "none".
 	AuthorityLevel string
 	AuthorityGrant string
 	// Purpose is the purpose the dispatch's lineage entry records, "" when
@@ -100,7 +100,7 @@ func AttributeEntries(in AttributeInputs, warn io.Writer) []string {
 
 // AttributeSlug is the dispatch slug as an attribute value. The instance slug
 // separates words with '_', which the attribute alphabet leaves out, so each
-// '_' is written as '-'. The slug has no '-' of its own (sanitizeInstanceSlug
+// '_' is written as '-'. The slug has no '-' of its own (provision.Slug
 // collapses every other character to '_'), so the mapping is one-to-one.
 func AttributeSlug(slug string) string {
 	return strings.ReplaceAll(slug, "_", "-")

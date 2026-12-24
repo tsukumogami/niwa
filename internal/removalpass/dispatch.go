@@ -25,7 +25,7 @@ var DispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 //
 // This predicate relies on two invariants, both pinned by tests below:
 //
-//	(a) slugs are dash-free (sanitizeInstanceSlug collapses every dash to "_"),
+//	(a) slugs are dash-free (provision.Slug collapses every dash to "_"),
 //	    so the "-" immediately before the 8 hex is the ONLY dash after the "+";
 //	(b) `create --name` appends no trailing "-<8hex>" (its instance is just
 //	    "<config>+<slug>"), so a named-create can never present this structure.

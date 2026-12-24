@@ -25,22 +25,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// launchplan.ResumedHookSuffix, launchplan.ResumedHookEvent, launchplan.ResumedHookMatcher and
-// launchplan.ResumedHookTimeout describe the SessionStart hook every Claude Code
-// dispatch puts in its launch settings document. A background job's resume
-// re-applies the hooks of the settings document it was launched with, and
-// fires SessionStart with source "resume", so the hook runs on every resume
-// of the session: niwa's own (retask, watch continuation, observer wake,
-// resume) and anyone else's.
-//
-// The suffix sends the command's standard output to /dev/null. SessionStart
-// adds a hook's output to the session's context, and the hook resolves niwa
-// PATH-first, so a niwa on PATH that predates the subcommand would otherwise
-// print its help there. The command prints nothing anyway.
-const (
-	// resumedHookHolder names the hook in the state lock file.
-	resumedHookHolder = "niwa resumed hook"
-)
+// resumedHookHolder names the hook in the state lock file. The hook's entry in
+// a launch's settings is launchplan.ResumedHook.
+const resumedHookHolder = "niwa resumed hook"
 
 // resumedHookPayload is the part of a SessionStart payload the hook reads.
 type resumedHookPayload struct {

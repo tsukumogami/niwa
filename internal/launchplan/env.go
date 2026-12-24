@@ -44,15 +44,16 @@ type EnvShape struct {
 	// removalpass.ReapKeyPattern is not set, and an inherited value is removed either way.
 	ReapKey string
 	// DispatchID and Workspace are the values NIWA_DISPATCH_ID and
-	// NIWA_WORKSPACE get. Only dispatch fills them. One that doesn't match
-	// identityPattern is not set, and an inherited value is removed
-	// either way, so a launch that isn't a dispatch never carries one.
+	// NIWA_WORKSPACE get. Only a new session's launch fills them: a dispatch,
+	// or one a program holds. One that doesn't match identityPattern is not
+	// set, and an inherited value is removed either way, so no other launch
+	// carries one.
 	DispatchID string
 	Workspace  string
 	// Mode is the value NIWA_DISPATCH_MODE gets: config.DispatchModeInteractive
-	// or config.DispatchModeAuto. Only dispatch fills it, and it fills it on
-	// every dispatch. Any other value, "" included, sets nothing, and an
-	// inherited value is removed either way, so a launch that isn't a dispatch
+	// or config.DispatchModeAuto. Every new session's launch fills it, a
+	// dispatch's or one a program holds. Any other value, "" included, sets
+	// nothing, and an inherited value is removed either way, so another launch
 	// (a watch review or continuation, a resume's or a wake's base) never
 	// carries one from the environment niwa was started in.
 	Mode string
@@ -89,13 +90,15 @@ type EnvShape struct {
 	DispatcherPrefix string
 	// SessionStateDir is the value NIWA_SESSION_STATE_DIR gets: the
 	// workspace's session-state directory, where a program inside the session
-	// finds its own state file. Only dispatch fills it; a value that isn't an
+	// finds its own state file. A dispatch fills it, and the launch of a
+	// session a program holds; a value that isn't an
 	// absolute, clean path sets nothing, and an inherited value is removed
 	// either way. Resume and a retask's wake put it back from the launch
 	// record (resumeRecordedEnv, wakeRecordedEnv).
 	SessionStateDir string
-	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key dispatch
-	// minted for this worker (newCallerKey). Only dispatch fills it; a value
+	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key
+	// minted for this session (launchreg.NewCallerKey) by a dispatch, or by
+	// the prepare of a session a program holds. Nothing else fills it; a value
 	// that isn't a well-formed key sets nothing, and an inherited value is
 	// removed either way, so a worker never carries its dispatcher's key. It
 	// goes in both halves, as the other identity values do: a background
@@ -131,8 +134,9 @@ type EnvShape struct {
 	// KOTO_WAKE_WATCHER_ON to it, in both halves, whether or not the switch
 	// is on. An inherited value of either is removed on every launch, a
 	// passthrough declaration included, so the only values a session sees are
-	// the ones niwa sets. Every launch fills it: dispatch, a watch review,
-	// resume and a retask's wake.
+	// the ones niwa sets. Dispatch, a watch review, resume and a retask's
+	// wake fill it. The launch of a session a program holds doesn't: niwa can't
+	// wake one.
 	WakeWatcherOn string
 }
 

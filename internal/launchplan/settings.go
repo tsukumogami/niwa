@@ -8,20 +8,20 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 )
 
-// RenderSettings renders the inline settings document a dispatch passes
+// RenderSettings renders the inline settings document a launch passes
 // to the launched agent's settings flag, and reports whether there is one.
 //
 // A launch has exactly one settings slot: a repeated settings flag is
 // last-wins and silent, so a second document would quietly drop the first.
-// Every contributor therefore adds its key to one map that step (9c) of
-// runDispatch builds, and the map is rendered here once. Each contributor
+// Every contributor therefore adds its key to one map the caller builds, and
+// the map is rendered here once. Each contributor
 // decides for itself whether its key goes in; rendering says nothing about
 // which of them did, so a caller that needs to know whether its own key was
 // sent must track that from its own decision, not from this result.
 //
 // The encoding is encoding/json's, which sorts map keys, so two contributors
 // always produce the same bytes in the same order. With remote control's key
-// alone the output is byte-identical to remoteControlSettingsJSON.
+// alone the output is the document a dispatch has always passed for it.
 //
 // Contributors must pass constant keys and values only -- never workspace,
 // repository, or prompt input. The document outranks the instance's own
@@ -30,11 +30,11 @@ import (
 //
 // Four values are exceptions, and they are named here so they stay the only
 // ones. The first is the launch environment contributor's "env" key, a
-// EnvObject (dispatch_env.go) that can marshal to nothing but a JSON object of
+// EnvObject (env.go) that can marshal to nothing but a JSON object of
 // string values. Its keys come from these places and no others:
 //
-//   - OTEL_RESOURCE_ATTRIBUTES, the lineage value composed in
-//     dispatch_lineage.go from niwa's own entries, each checked against an
+//   - OTEL_RESOURCE_ATTRIBUTES, the lineage value composed from niwa's own
+//     entries (attributes.go), each checked against an
 //     alphabet that has no ',' or '=', and from attributes the developer's own
 //     settings and environment already set, each checked against the
 //     attribute parser's own rule;
@@ -69,12 +69,13 @@ import (
 // MaxMCPServers, so a hand-edited state file can't push a key-like or
 // instruction-like string into the document.
 //
-// The third exception is the hooks key (launchHooks), which two hooks share:
+// The third exception is the hooks key, which two hooks share:
 // the first-read guard's PreToolUse entry (firstReadGuardHooks), on a
 // dispatch with --first-read, and the resumed hook's SessionStart entry with
 // matcher "resume" (ResumedHook), on every Claude Code launch. The one
-// non-constant value in each is niwa's own os.Executable() path,
-// single-quoted: the guard's whole command runs that path, and the resumed
+// non-constant value in each is niwa's own path, single-quoted: the running
+// binary's for a dispatch, the workspace's link to the named niwa for a
+// session a program holds. The guard's whole command runs that path, and the resumed
 // hook's is the fallback arm of workspace.GuardedNiwaHookCommand, which runs
 // niwa from PATH first. The brief's path and line count never enter the
 // document; the dispatch records them in the instance, where the guard reads
@@ -82,7 +83,7 @@ import (
 // either: it reads the session's id and directory from the hook's own
 // payload when it runs.
 //
-// The fourth is a dispatch profile's permissions key, a profileDenyList that
+// The fourth is a dispatch profile's permissions key, a list type that
 // can marshal to nothing but {"deny":[...]}. Its names come from the
 // workspace config's [session.dispatch_profiles], which config load accepted
 // only as names passing config.ValidateProfileToolName, and the list checks
@@ -105,7 +106,7 @@ func RenderSettings(settings map[string]any) (string, bool) {
 		// encode, so this is a contributor's programming error. Returning no
 		// document would leave that contributor's record (rcInjected, for one)
 		// saying its key was sent, so it panics instead.
-		panic(fmt.Sprintf("renderLaunchSettings: encoding launch settings: %v", err))
+		panic(fmt.Sprintf("RenderSettings: encoding launch settings: %v", err))
 	}
 	return string(doc), true
 }
@@ -143,9 +144,9 @@ func DroppedNameReason(name string) string {
 }
 
 // MCPApprovalList is the launch settings document's enabledMcpjsonServers
-// value. Its one field is unexported and it marshals to a JSON array of
-// strings and nothing else, so no name can add a key or change the
-// document's shape.
+// value. It marshals to a JSON array of strings and nothing else, so no name
+// can add a key or change the document's shape. It checks no name: fill it
+// with what FilterMCPServerNames kept.
 type MCPApprovalList struct{ Names []string }
 
 // MarshalJSON renders the names as a JSON array of strings, [] when empty.

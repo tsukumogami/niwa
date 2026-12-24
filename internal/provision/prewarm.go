@@ -29,7 +29,7 @@ const prewarmCmdTimeout = 120 * time.Second
 // PrewarmDeclaredPlugins resolves an instance's workspace-declared Claude
 // marketplaces and plugins to disk so the FIRST Claude session started in the
 // instance finds them already installed when it enumerates skills. It is the
-// cli-side implementation wired onto workspace.Applier.PrewarmDeclaredPlugins (see
+// implementation wired onto workspace.Applier.PrewarmDeclaredPlugins (see
 // ConfigurePluginInstall), called from the provisioning pipeline after settings
 // are materialized -- so every entry path benefits: `niwa dispatch`, `niwa create`
 // + a manual `claude` launch, and `niwa apply`.
@@ -256,8 +256,8 @@ var LookClaude = func() (string, error) {
 
 // RunClaudePluginCmd runs `claude plugin <args...>` with the working directory set
 // to dir (so `--scope local` targets the instance). It is a package variable so
-// tests can record the issued commands without a real claude install, mirroring the
-// LookClaude/dispatchAttach seam pattern in dispatch.go. Output is folded into the
+// tests can record the issued commands without a real claude install, as
+// LookClaude is. Output is folded into the
 // returned error so a failure surfaces a useful message in the caller's warning.
 var RunClaudePluginCmd = func(ctx context.Context, dir string, args ...string) error {
 	bin, err := LookClaude()

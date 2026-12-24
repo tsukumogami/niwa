@@ -84,8 +84,8 @@ type Result struct {
 	// about each, and the healthy ones whose mirror log couldn't be written;
 	// a healthy mirror with a working log isn't listed (see
 	// Applier.MirrorResults). Like Keys they come back on success and on a
-	// Create failure. The run has already warned about each on stderr; the
-	// hook also puts their notices into the injected context, the only place
+	// Create failure. The run has already warned about each on its
+	// reporter, stderr unless Collect is set; the hook also puts their notices into the injected context, the only place
 	// a session sees them.
 	Mirrors []mirror.Result
 
@@ -153,7 +153,8 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 		return Result{}, err
 	}
 	// No result.Warnings loop here, unlike apply/create/reset: this runs from a
-	// Claude hook whose stdout is a protocol, not a terminal someone is reading.
+	// Claude hook whose stdout is a protocol, and from the library, whose
+	// caller's terminal isn't niwa's to write to.
 	cfg := result.Config
 
 	configName, err := removalpass.ResolveEffectiveWorkspaceName(opts.WorkspaceRoot, cfg)

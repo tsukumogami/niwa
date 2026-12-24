@@ -14,8 +14,7 @@ import (
 const MaxSlugRunes = 40
 
 // RandReader is the random source for the dispatch token. It is a
-// package variable so tests can swap it the way they swap dispatchLaunch and
-// provisionInstanceFunc; production reads crypto/rand.
+// package variable so tests can make the read fail or repeat; production reads crypto/rand.
 var RandReader io.Reader = rand.Reader
 
 // NewToken returns 8 lowercase hex digits built from exactly 4 bytes
@@ -55,7 +54,7 @@ func SessionName(slug, token string) string {
 // 8 lowercase hex digits, read from RandReader (crypto/rand in
 // production) for collision safety under concurrency without a lock (DESIGN
 // Decision 2). The provision path joins this to the config name with "+" (the
-// end-of-config marker for dispatch instances). runDispatch mints its token
+// end-of-config marker for dispatch instances). A dispatch mints its token
 // directly so it can share it with the session name; this wrapper serves
 // `niwa watch`'s stageReview, which needs only the instance suffix.
 //

@@ -50,7 +50,7 @@ type Environment struct {
 // the user never passed a flag for, quote Problem() instead.
 type UnusableError struct {
 	Err error
-	// prefix replaces EnvironmentErrorPrefix in Error() when set, for a
+	// Prefix replaces EnvironmentErrorPrefix in Error() when set, for a
 	// refusal of something other than the caller's --environment.
 	Prefix string
 }
@@ -467,35 +467,35 @@ type WritableArea struct {
 
 // PluginCopy is one copy to check.
 type PluginCopy struct {
-	// name is the plugin the copy must hold, by its manifest.
+	// Name is the plugin the copy must hold, by its manifest.
 	Name string
-	// root is the copy's path as the launch plugin list gives it.
+	// Root is the copy's path as the launch plugin list gives it.
 	Root string
-	// instancePath is the instance the session runs in.
+	// InstancePath is the instance the session runs in.
 	InstancePath string
-	// instanceRepos names the instance's repos; nil accepts no managed
+	// InstanceRepos names the instance's repos; nil accepts no managed
 	// copy at the workspace root (see UnderManagedMarketplace).
 	InstanceRepos map[string]bool
-	// writable is every area the session can write. A copy that resolves
-	// into one is refused, except as linkedOnly says.
+	// Writable is every area the session can write. A copy that resolves
+	// into one is refused, except as LinkedOnly says.
 	Writable []WritableArea
-	// linkedOnly limits the writable test to a copy reached through a link:
+	// LinkedOnly limits the writable test to a copy reached through a link:
 	// a copy under the instance that is a real directory at the path apply
 	// listed passes it. Dispatch sets it, so a layout that worked with no
 	// link involved keeps working; a watch document session doesn't.
 	LinkedOnly bool
-	// linkTarget, when set, is the one place a link inside the instance may
+	// LinkTarget, when set, is the one place a link inside the instance may
 	// lead: a copy under the instance reached through a link must resolve
 	// into it.
 	LinkTarget *WritableArea
-	// writer names the session in a refusal: "the session", "the worker".
+	// Writer names the session in a refusal: "the session", "the worker".
 	Writer string
-	// exempt, when set, is one resolved path a copy may resolve to even
+	// Exempt, when set, is one resolved path a copy may resolve to even
 	// inside a writable area.
 	Exempt string
-	// matchEmbedded holds the copy to the plugin tree this niwa binary
+	// MatchEmbedded holds the copy to the plugin tree this niwa binary
 	// embeds, file for file (plugin.EmbeddedTreeDifferences). It is set for
-	// niwa's own tree, the one copy exempt lets through inside the instance:
+	// niwa's own tree, the one copy Exempt lets through inside the instance:
 	// where the worker can write a copy, only what it holds can be checked,
 	// and the embed is the one reference the worker can't rewrite.
 	MatchEmbedded bool
@@ -514,11 +514,11 @@ const MaxNamedDifferences = 3
 // lie under the instance or in the workspace root's managed copy of one of
 // the instance's repos, both judged as written (UnderInstance,
 // UnderManagedMarketplace); with its links resolved it must lie in no
-// writable area, unless it is the exempt path or linkedOnly lets a real
+// writable area, unless it is the Exempt path or LinkedOnly lets a real
 // directory through; a copy under the instance reached through a link must
-// resolve into linkTarget when one is given; and the resolved directory must
+// resolve into LinkTarget when one is given; and the resolved directory must
 // be one no one else can write (CheckEnvironmentDir), with a manifest naming
-// the plugin; under matchEmbedded, it must then hold exactly the tree this
+// the plugin; under MatchEmbedded, it must then hold exactly the tree this
 // niwa embeds.
 //
 // The error completes a sentence about the plugin; the caller says which

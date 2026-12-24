@@ -68,7 +68,7 @@ type Applier struct {
 	// The unit suites build Appliers by the dozen against temp directories,
 	// and a default that resolved the real home would have each of them edit
 	// the developer's own files. Every CLI surface that constructs an Applier
-	// sets it (see cli.configureDeveloperHome), so a real create or apply
+	// sets it (see provision.ConfigureDeveloperHome), so a real create or apply
 	// delivers what a session needs.
 	DeveloperHome string
 
@@ -716,9 +716,9 @@ func worktreeSetupLocation(repo, worktreePath string) string {
 // it, or when ClaimedInstance is set and it held nothing but the claim marker.
 // Any other directory is kept, and the error is a KeptInstanceError.
 //
-// Create is CreateWith with zero-valued options; every caller but niwa
-// workspace make goes through it, so their behaviour is the pipeline's
-// default.
+// Create is CreateWith with zero-valued options; niwa create and
+// niwa reset go through it. niwa workspace make and provision.Instance (a dispatch, the
+// session hook, niwa watch and the library) call CreateWith.
 func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string) (string, error) {
 	outcome, err := a.CreateWith(ctx, cfg, configDir, workspaceRoot, instanceName, CreateOptions{})
 	return outcome.InstanceRoot, err

@@ -24,7 +24,8 @@ var (
 // LockPoll until the lock is free or LockWait has passed, then
 // returns the last try's error (a held lock, wrapping workspace.ErrLockHeld,
 // names its holder). Any error but a held lock returns at once. It is the
-// command's to call, never a helper's, for the reason the file's header gives.
+// command's to call, never a helper's, for the reason internal/instancelock
+// gives.
 func TakeLock(instancePath, command string) (func(), error) {
 	deadline := time.Now().Add(LockWait)
 	for {
