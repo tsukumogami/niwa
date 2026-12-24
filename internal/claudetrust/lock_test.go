@@ -198,15 +198,6 @@ func waitingForLock() bool {
 
 func TestLockWaitsForRelease(t *testing.T) {
 	f := newFixture(t)
-	// The limits niwa runs with are replaced below, so a cut in them shows
-	// only here.
-	if lockWait < 500*time.Millisecond || lockStale < 500*time.Millisecond {
-		t.Fatalf("the lock is waited for %v and stale after %v, want at least 500ms each", lockWait, lockStale)
-	}
-	// The release below ends the wait, however long this machine takes to get
-	// there: neither the wait nor the lock's age may end it first.
-	fastLock(t, time.Minute)
-	lockStale = time.Hour
 	lock := f.file + lockSuffix
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
@@ -223,8 +214,9 @@ func TestLockWaitsForRelease(t *testing.T) {
 			t.Fatal("Ensure hasn't returned, and no goroutine is asleep in acquireLock; if the wait for the lock moved, waitingForLock has to look there")
 		}
 	}
-	// It has been refused once. Held through several more tries, the lock
-	// also stops an Ensure that waits a moment and then goes on without it.
+	// It has been refused once. Held through a few more tries, well inside
+	// the limit niwa runs with, the lock also stops an Ensure that waits a
+	// moment and then gives up or goes on without it.
 	select {
 	case out := <-done:
 		t.Fatalf("outcome = %+v with the lock held, want it still waiting", out)

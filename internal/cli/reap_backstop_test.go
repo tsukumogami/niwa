@@ -960,25 +960,28 @@ func TestOnReap_TimeoutHonoredAndGrandchildren(t *testing.T) {
 // goes, so a grandchild in the group doesn't live on.
 //
 // The grandchild holds a pipe open for as long as it lives and answers on it
-// when asked. The test asks once the run has returned: an answer shows a
-// grandchild that outlived the run, even one killed later, and the pipe's end
-// of file shows that it was killed first, however late the test looks. A
-// timeout that ran out before the grandchild had started shows nothing, so the
-// run is repeated with a longer one.
+// when asked. The test asks once the run has returned, so a grandchild that
+// outlived the run answers, unless it is killed before it gets the chance. The
+// pipe's end of file shows that it is dead, however late the test looks.
+//
+// The run is repeated with a longer timeout when the grandchild hadn't started
+// before the timeout, which shows nothing, and when it was still alive 5 s
+// after it, which one stall of the machine can cause but a late kill causes
+// every time.
 func TestOnReap_ProcessGroupKilledOnTimeout(t *testing.T) {
-	for _, timeout := range []string{"1s", "5s", "20s"} {
+	for _, timeout := range []int{1, 5, 20} {
 		if onReapGrandchildKilled(t, timeout) {
 			return
 		}
-		t.Logf("the grandchild hadn't started after %s", timeout)
 	}
-	t.Fatal("the grandchild never started, so nothing was tested")
+	t.Fatal("no run showed a grandchild that had started and was dead 5s after the timeout")
 }
 
 // onReapGrandchildKilled runs an on-reap command that outlasts timeout with a
 // grandchild in its process group, and fails the test if the grandchild
-// outlives the run. It returns false when the grandchild never started.
-func onReapGrandchildKilled(t *testing.T, timeout string) bool {
+// outlives the run. It returns false when the run has to be repeated: the
+// grandchild never started, or was still alive 5 s after the timeout.
+func onReapGrandchildKilled(t *testing.T, timeout int) bool {
 	t.Helper()
 	root := setupHookWorkspace(t, true)
 	dir := t.TempDir()
@@ -1000,10 +1003,11 @@ func onReapGrandchildKilled(t *testing.T, timeout string) bool {
 		t.Fatal(err)
 	}
 	defer askFile.Close()
-	// The grandchild writes its process id, answers when asked, and then
-	// holds the pipe for longer than the test looks.
-	command := fmt.Sprintf("sh -c 'echo $$; read x < \"$1\"; echo outlived; exec sleep 120' sh '%s' > '%s' & sleep 120", ask, pipe)
-	appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = %q", command, timeout))
+	// The grandchild writes its process id, writes late if it lives to 5 s
+	// after the timeout, answers when asked, and then holds the pipe for
+	// longer than the test looks.
+	command := fmt.Sprintf("sh -c 'echo $$; (sleep %d; echo late) & read x < \"$1\"; echo outlived; exec sleep 120' sh '%s' > '%s' & sleep 120", timeout+5, ask, pipe)
+	appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"%ds\"", command, timeout))
 	step := newOnReapStep(root, io.Discard)
 	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
 		t.Fatal("a timed-out run did not report a failed run")
@@ -1024,12 +1028,20 @@ func onReapGrandchildKilled(t *testing.T, timeout string) bool {
 			if strings.Contains(string(wrote), "outlived") {
 				t.Fatal("a grandchild in the command's process group outlived the timeout")
 			}
-			return len(wrote) > 0
+			if strings.Contains(string(wrote), "late") {
+				t.Logf("the grandchild was still alive 5s after the %ds timeout", timeout)
+				return false
+			}
+			if len(wrote) == 0 {
+				t.Logf("the grandchild hadn't started after %ds", timeout)
+				return false
+			}
+			return true
 		case !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR):
 			t.Fatal(err)
 		}
 		pid, answer, _ := strings.Cut(string(wrote), "\n")
-		if answer != "" || time.Now().After(deadline) {
+		if strings.Contains(answer, "outlived") || time.Now().After(deadline) {
 			if pid, err := strconv.Atoi(pid); err == nil && pid > 1 {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
