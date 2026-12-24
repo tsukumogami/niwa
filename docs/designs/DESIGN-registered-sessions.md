@@ -369,8 +369,8 @@ niwa sessions unregister <session-or-instance> [--program <name> --copy <id>] [-
 }
 ```
 
-`running_cause` is there only when `running` is `unknown`, and `pid` only when the process can
-be named. `unregister` leaves out a field that a damaged hold doesn't give. Without
+`running_cause` is there only when `running` is `unknown`, and `pid` only when the process
+can be named. `unregister` leaves out a field that a damaged hold doesn't give. Without
 `--workspace` both commands use the workspace of the current folder, like niwa's other
 commands. A refusal is the usual `niwa.refusal/v1`. The first that applies gives the word:
 
@@ -393,12 +393,14 @@ A repeat, where this instance's readable hold already names the same session, pr
 copy, isn't refused for Claude Code's list or for another instance's hold. Of the
 `session-id-in-use` cases, only a mapping to another instance refuses it.
 
+For `unregister`, a session id that no hold names is `session-not-registered`. Any other target
+that isn't an instance's name is `instance-unknown`.
+
 The Go calls return the same word in the library's refusal error. An error that isn't a
-refusal, such as a failed write or a record with another dispatch id, has no word of its own.
-After a failed write, make the same call again. After a dispatch id error, don't: a person has
-to look at the record it names.
-`instance-in-use` and `session-context` exist already, and their descriptions in
-`internal/clidoc` gain this use.
+refusal, such as a failed write or a record with another dispatch id, has no word of its
+own. After a failed write, make the same call again. After a dispatch id error, don't: a
+person has to look at the record it names. `instance-in-use`, `not-in-workspace` and
+`session-context` exist already, and their descriptions in `internal/clidoc` gain this use.
 
 **The answer.** `sessionhold.Answer` gains `Registration`, and `open_elsewhere` gains it in
 JSON:
@@ -422,12 +424,12 @@ JSON:
 - A damaged hold adds `"damaged": true` and `file`, and `clear` names the instance, since the
   session id may not be readable.
 - Refusals carry the same object, and their text says the same things in a sentence.
-- A listing row carries the program and copy, so a program finds its own sessions by comparing
-  them. The library's `Session` gains `Registration`
-  beside its open-elsewhere answer, with the object's fields.
+- A listing row carries the program and copy, so a program finds its own sessions by
+  comparing them. The library's `Session` gains `Registration` beside its open-elsewhere
+  answer, with the object's fields.
 - Each `niwa list --json` record for an instance with a registration gains the same
-  `open_elsewhere` object, read from the hold when the listing runs. Its `unit` object doesn't
-  change: `unit.held` still means the keep record.
+  `open_elsewhere` object, read from the hold when the listing runs. Its `unit` object
+  doesn't change: `unit.held` still means the keep record.
 
 ### Data Flow
 
@@ -468,29 +470,37 @@ instance. That's also so after someone cleared the hold on purpose, since niwa c
 the two apart, and for a session a hook made that was never registered. The hold then starts
 at the new time.
 
-The authority record has no named authority, no role, no parent and the level `strict`. It says
-outright, with a source for each, that dispatching is withheld and that the session holds no
-tool server, because niwa reads a record that leaves them out as allowing dispatch and holding
-every declared server. That's narrower than what a review `niwa watch` starts gets by default,
-which may dispatch and holds the declared servers. A person can widen the level and the named
-authorities with `niwa authority change`, within the machine's and the workspace's limits. That
-command can't change dispatching or tool servers. The call has no
+The authority record has no named authority, no role, no parent and the level `strict`. It
+says outright, with a source for each, that dispatching is withheld and that the session
+holds no tool server, because niwa reads a record that leaves them out as allowing dispatch
+and holding every declared server. That's narrower than what a review `niwa watch` starts
+gets by default, which may dispatch and holds the declared servers. A person can widen the
+level and the named authorities with `niwa authority change`, within the machine's and the
+workspace's limits. That command can't change dispatching or tool servers. The call has no
 field to ask for more, and an existing record isn't touched, so a session that registers
 itself again gains nothing. That's why registering is open to agent sessions.
 
 The workspace's copy of the authority record is the one that decides, so niwa never fills it
 from the instance's. When the workspace's copy is missing, niwa writes a new record with
 nothing in it but the above, there first and then in the instance. It replaces an instance's
-copy with the same dispatch id. That one already counted for nothing, since the gate and `niwa
-authority check` take a record with no workspace copy as unusable. When only the instance's
-copy is missing, niwa writes it back from the workspace's.
+copy with the same dispatch id. The gate and `niwa authority check` already take a record
+with no workspace copy as unusable, and the new record gives nothing. When only the
+instance's copy is missing, niwa writes it back from the workspace's.
 
-The launch record is what `niwa resume` needs after a clear. The first registration builds it
-from what the prepare call settled. niwa reads that file only when the session has no mapping,
-isn't running and has no transcript, so before its first start. Where niwa can't tell, it
-doesn't read the file. An instance made without that call gets a record with the ids, agent and
-name only, with a warning. So does a session that has already run, and a repair of one whose
-record was lost.
+The launch record is what `niwa resume` needs after a clear. The first registration builds
+it from what the prepare call settled. niwa reads that file only when the session has no
+mapping, isn't running and has no transcript, so before its first start. Where niwa can't
+tell, it doesn't read the file. An instance made without that call gets a record with the
+ids, agent and name only, with a warning. So does a session that has already run, and a
+repair of one whose record was lost.
+
+A session's tool servers are limited by its launch settings. So every launch record that
+registering writes, a repair included, lists under `disabledMcpjsonServers` each server the
+instance approves that the authority record doesn't hold, and approves only those it does.
+This is added to what the prepare call left, and wins over it. If niwa can't read which servers
+the instance approves, or can't list one, that's an error found before the hold is written. This
+limits a start by niwa. A program that starts the session itself chooses its own settings, and
+the guide says so.
 
 **Clearing**, under the instance lock:
 
@@ -612,9 +622,11 @@ The rest of the design holds whichever way these are answered.
 
 - **Authority.** Until it's decided a registration records no named authority, the level
   `strict`, dispatching withheld and no tool servers, and the gate refuses what it refuses
-  to any session with none. An answer adds a field to the call and a check before step 4
-  that refuses a session asking for a grant for itself. Registering without the field stays
-  open to agent sessions, and registering again still changes no recorded grant.
+  to any session with none. So a newly registered session can't start workers yet. One that
+  niwa dispatched earlier keeps its record and its workers. An answer adds a field to the
+  call and a check before step 4 that refuses a session asking for a grant for itself.
+  Registering without the field stays open to agent sessions, and registering again still
+  changes no recorded grant.
 - **The session a call acts for.** A program may register a session on behalf of another one,
   which would be its parent. Until it's decided a registered session has no parent. koto
   records who launched a session only when it first opens the session's anchor, so niwa opens
