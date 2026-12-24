@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -94,7 +95,8 @@ func (r loginRunner) enable(unit string) {
 
 // installLoginItem installs the login item in home with the named driver and
 // returns every file now in home. It repeats the steps of `niwa observe
-// at-login on`, whose function is private to internal/cli.
+// at-login on` that write files, since that command's function is private to
+// internal/cli.
 func installLoginItem(t *testing.T, home, niwa string, name watch.ScheduleDriver) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -117,9 +119,18 @@ func installLoginItem(t *testing.T, home, niwa string, name watch.ScheduleDriver
 		}
 	}
 	clock := scheduler.RealClock{}
-	in := scheduler.Installer{Driver: driver, Clock: clock, ReadStatus: scheduler.LoginOutcome(ctx, driver, spec, clock)}
-	if res, err := in.Install(ctx, spec); err != nil || res.Verdict != scheduler.VerdictOK {
-		t.Fatalf("install: verdict %q, %v", res.Verdict, err)
+	in := scheduler.Installer{
+		Driver:     driver,
+		Clock:      clock,
+		ReadStatus: scheduler.LoginOutcome(ctx, driver, spec, clock),
+		// The runner answers at once, so an outcome that isn't there on the
+		// first read never comes.
+		Wait: time.Second,
+	}
+	if res, err := in.Install(ctx, spec); err != nil {
+		t.Fatalf("install: %v", err)
+	} else if res.Verdict != scheduler.VerdictOK {
+		t.Fatalf("install: the item's first run came out as %q, want %q; does loginRunner still answer as %s reads it?", res.Verdict, scheduler.VerdictOK, name)
 	}
 	var files []string
 	err = filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
@@ -317,8 +328,8 @@ func TestReviewSettings_DenyLoginItemFileWrites(t *testing.T) {
 				for _, target := range targets {
 					payload := filePayload(t, tool, target, inst)
 					var out, errOut strings.Builder
-					if code := watch.GuardFSDecision(strings.NewReader(payload), &out, &errOut, inst, false); code != 2 || out.Len() != 0 {
-						t.Errorf("the deny posture: a %s to %s exited %d, printed %q, want 2 (denied)", tool, target, code, out.String())
+					if code := watch.GuardFSDecision(strings.NewReader(payload), &out, &errOut, inst, false); code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "outside the review instance") {
+						t.Errorf("the deny posture: a %s to %s exited %d, printed %q %q, want 2 (denied as outside the instance)", tool, target, code, out.String(), errOut.String())
 					}
 					out.Reset()
 					if code := watch.GuardFSDecision(strings.NewReader(payload), &out, &errOut, inst, true); code != 2 && !strings.Contains(out.String(), `"permissionDecision":"ask"`) {
