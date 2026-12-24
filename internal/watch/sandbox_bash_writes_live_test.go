@@ -194,7 +194,7 @@ func TestReviewSandboxBashSettingsWrites_OnHarness(t *testing.T) {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatalf("inconclusive: creating the instance %s: %v", name, err)
 		}
-		if err := ApplyReviewSettings(dir, true); err != nil {
+		if err := ApplyReviewSettings(dir, true, testReadPlaces(dir)); err != nil {
 			t.Fatalf("inconclusive: applying the review settings: %v", err)
 		}
 		return dir

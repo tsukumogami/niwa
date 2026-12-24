@@ -174,7 +174,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 		setup.BeforeApply(t, f.inst)
 	}
 	seedReviewInstanceTrust(io.Discard, f.inst, sandbox)
-	if err := watch.ApplyReviewSettings(f.inst, sandbox); err != nil {
+	if err := watch.ApplyReviewSettings(f.inst, sandbox, testReadPlaces(f.inst)); err != nil {
 		t.Fatalf("staging the review settings: %v", err)
 	}
 	f.stageDigest, err = watch.ReviewSettingsDigest(f.inst)

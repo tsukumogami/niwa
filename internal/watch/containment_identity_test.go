@@ -39,7 +39,7 @@ var requiredHookIdentity = map[string]struct {
 	"egress-deny":          {"WebFetch|WebSearch", func(string, bool) string { return hookCommand(egressDenyHook()) }},
 	"auto-allow":           {"Bash|Read|Glob|Grep", func(string, bool) string { return hookCommand(autoAllowHook()) }},
 	"filesystem-guard":     {"Write|Edit|MultiEdit|NotebookEdit", func(inst string, sandbox bool) string { return fsGuardCommand(inst, sandbox, "") }},
-	"tool-list":            {"*", func(string, bool) string { return toolListCommand(false) }},
+	"tool-list":            {"*", func(string, bool) string { return toolListCommand(false, true) }},
 }
 
 // requiredHook is one hook a mode must carry, as the fixed lists above give it.
@@ -109,7 +109,7 @@ func TestReviewHooks_FixedPerModeList(t *testing.T) {
 			want := requiredHooks(t, inst, mode.sandbox)
 
 			var gotNames, wantNames []string
-			for _, h := range reviewHooks(inst, mode.sandbox) {
+			for _, h := range reviewHooks(inst, mode.sandbox, testReadPlaces(inst)) {
 				gotNames = append(gotNames, h.name)
 			}
 			for _, h := range want {
@@ -118,7 +118,7 @@ func TestReviewHooks_FixedPerModeList(t *testing.T) {
 			if strings.Join(gotNames, ",") != strings.Join(wantNames, ",") {
 				t.Fatalf("reviewHooks names:\n got  %q\n want %q", gotNames, wantNames)
 			}
-			for i, h := range reviewHooks(inst, mode.sandbox) {
+			for i, h := range reviewHooks(inst, mode.sandbox, testReadPlaces(inst)) {
 				if h.matcher != want[i].matcher || h.command != want[i].command {
 					t.Errorf("%s: reviewHooks identity (%q, %q), want (%q, %q)", h.name, h.matcher, h.command, want[i].matcher, want[i].command)
 				}
@@ -127,7 +127,7 @@ func TestReviewHooks_FixedPerModeList(t *testing.T) {
 				}
 			}
 
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			got := readSettings(t, inst)
@@ -140,11 +140,11 @@ func TestReviewHooks_FixedPerModeList(t *testing.T) {
 				}
 			}
 
-			if err := VerifyReviewSettings(fullReviewDoc(t, inst, mode.sandbox, ""), inst, mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(fullReviewDoc(t, inst, mode.sandbox, ""), inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Errorf("a document carrying every listed hook must verify: %v", err)
 			}
 			for _, h := range want {
-				err := VerifyReviewSettings(fullReviewDoc(t, inst, mode.sandbox, h.name), inst, mode.sandbox)
+				err := VerifyReviewSettings(fullReviewDoc(t, inst, mode.sandbox, h.name), inst, mode.sandbox, testReadPlaces(inst))
 				if wantErr := h.name + " PreToolUse hook"; err == nil || !strings.Contains(err.Error(), wantErr) {
 					t.Errorf("document without %s: error = %v, want one naming it", h.name, err)
 				}
@@ -168,11 +168,11 @@ func TestEgressDeny_StagedWithOldMatcher(t *testing.T) {
 			inst := t.TempDir()
 			old := commandHook(oldMatcher, hookCommand(egressDenyHook()))
 			doc := fullReviewDoc(t, inst, mode.sandbox, "egress-deny", old)
-			if err := VerifyReviewSettings(doc, inst, mode.sandbox); err == nil || !strings.Contains(err.Error(), "egress-deny") {
+			if err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst)); err == nil || !strings.Contains(err.Error(), "egress-deny") {
 				t.Fatalf("settings with only the old egress matcher: error = %v, want one naming the egress deny", err)
 			}
 			writeSettingsDoc(t, inst, doc)
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("re-apply: %v", err)
 			}
 			got := readSettings(t, inst)
@@ -182,7 +182,7 @@ func TestEgressDeny_StagedWithOldMatcher(t *testing.T) {
 			if n := countPreToolUseHook(got, "WebFetch|WebSearch", hookCommand(egressDenyHook())); n != 1 {
 				t.Errorf("re-apply must add the current egress deny once, got %d", n)
 			}
-			if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Errorf("settings must verify after the re-apply: %v", err)
 			}
 			path := filepath.Join(inst, ".claude", "settings.json")
@@ -190,7 +190,7 @@ func TestEgressDeny_StagedWithOldMatcher(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("second re-apply: %v", err)
 			}
 			if second, err := os.ReadFile(path); err != nil || !bytes.Equal(first, second) {
@@ -229,7 +229,7 @@ func impostorCases(t *testing.T, inst string, sandbox bool) []impostorCase {
 	return append(cases,
 		impostorCase{"filesystem-guard other root", "filesystem-guard", fsGuardMatcher, fsGuardCommand(inst+"-other", sandbox, "")},
 		impostorCase{"filesystem-guard other mode", "filesystem-guard", fsGuardMatcher, fsGuardCommand(inst, !sandbox, "")},
-		impostorCase{"tool-list of a document session", "tool-list", toolListMatcher, toolListCommand(true)},
+		impostorCase{"tool-list of a document session", "tool-list", toolListMatcher, toolListCommand(true, true)},
 	)
 }
 
@@ -247,7 +247,7 @@ func TestReviewHooks_ImpostorCannotStandIn(t *testing.T) {
 				impostor := commandHook(ic.matcher, command)
 				doc := fullReviewDoc(t, inst, mode.sandbox, ic.hook, impostor)
 
-				err := VerifyReviewSettings(doc, inst, mode.sandbox)
+				err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst))
 				if err == nil {
 					t.Fatal("an impostor must not satisfy verification")
 				}
@@ -256,7 +256,7 @@ func TestReviewHooks_ImpostorCannotStandIn(t *testing.T) {
 				}
 
 				writeSettingsDoc(t, inst, doc)
-				if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+				if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 					t.Fatalf("ApplyReviewSettings with an impostor present: %v", err)
 				}
 				got := readSettings(t, inst)
@@ -268,7 +268,7 @@ func TestReviewHooks_ImpostorCannotStandIn(t *testing.T) {
 						t.Errorf("%s: %d entries after apply, want 1", h.name, n)
 					}
 				}
-				if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
+				if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 					t.Errorf("settings must verify once niwa's hook is beside the impostor: %v", err)
 				}
 			})
@@ -294,7 +294,7 @@ func TestReviewHooks_ExtraHandlerKeysCannotStandIn(t *testing.T) {
 					}},
 				}
 				doc := fullReviewDoc(t, inst, mode.sandbox, h.name, variant)
-				if err := VerifyReviewSettings(doc, inst, mode.sandbox); err == nil {
+				if err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst)); err == nil {
 					t.Errorf("%s/%s: an entry carrying %q must not satisfy verification", mode.name, h.name, key)
 				}
 			}
@@ -304,13 +304,13 @@ func TestReviewHooks_ExtraHandlerKeysCannotStandIn(t *testing.T) {
 				other = commandHook("Bash|Read", h.command)
 			}
 			doc := fullReviewDoc(t, inst, mode.sandbox, h.name, other)
-			if err := VerifyReviewSettings(doc, inst, mode.sandbox); err == nil {
+			if err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst)); err == nil {
 				t.Errorf("%s/%s: niwa's command under matcher %q must not satisfy verification", mode.name, h.name, other["matcher"])
 			}
 
 			doc = fullReviewDoc(t, inst, mode.sandbox, h.name)
 			doc["hooks"].(map[string]any)["PostToolUse"] = []any{commandHook(h.matcher, h.command)}
-			if err := VerifyReviewSettings(doc, inst, mode.sandbox); err == nil {
+			if err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst)); err == nil {
 				t.Errorf("%s/%s: niwa's entry under PostToolUse must not satisfy verification", mode.name, h.name)
 			}
 		}
@@ -333,14 +333,14 @@ func TestApplyReviewSettings_ReapplyIsByteStable(t *testing.T) {
 				"env": map[string]any{"A": "1", "B": 2.5},
 			})
 			path := filepath.Join(inst, ".claude", "settings.json")
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("first apply: %v", err)
 			}
 			first, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("second apply: %v", err)
 			}
 			second, err := os.ReadFile(path)
@@ -370,13 +370,13 @@ func TestReviewSettings_RefuseDisableAllHooks(t *testing.T) {
 		for name, v := range values {
 			doc := fullReviewDoc(t, inst, mode.sandbox, "")
 			doc["disableAllHooks"] = v
-			err := VerifyReviewSettings(doc, inst, mode.sandbox)
+			err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst))
 			if err == nil || !strings.Contains(err.Error(), "disableAllHooks") {
 				t.Errorf("%s: disableAllHooks=%s: error = %v, want one naming disableAllHooks", mode.name, name, err)
 			}
 		}
 		passing := fullReviewDoc(t, inst, mode.sandbox, "")
-		if err := VerifyReviewSettings(passing, inst, mode.sandbox); err != nil {
+		if err := VerifyReviewSettings(passing, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 			t.Errorf("%s: disableAllHooks=false must pass: %v", mode.name, err)
 		}
 
@@ -392,7 +392,7 @@ func TestReviewSettings_RefuseDisableAllHooks(t *testing.T) {
 				if err := os.WriteFile(path, body, 0o644); err != nil {
 					t.Fatal(err)
 				}
-				err := ApplyReviewSettings(inst, mode.sandbox)
+				err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst))
 				if err == nil || !strings.Contains(err.Error(), "disableAllHooks") {
 					t.Fatalf("apply: error = %v, want one naming disableAllHooks", err)
 				}
@@ -414,7 +414,7 @@ func TestReviewSettings_RefuseDisableAllHooks(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Errorf("disableAllHooks=false must not refuse: %v", err)
 			}
 		})

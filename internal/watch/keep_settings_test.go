@@ -17,7 +17,7 @@ func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 	if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(inst, ".claude", "settings.json")
@@ -31,7 +31,7 @@ func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 
 	putBack := KeepReviewSettings(inst, before)
 	SetGuardBinPath("/new/niwa")
-	if err := ReapplyReviewSettings(inst, true, "/old/niwa"); err != nil {
+	if err := ReapplyReviewSettings(inst, true, testReadPlaces(inst), "/old/niwa"); err != nil {
 		t.Fatal(err)
 	}
 	if changed, _ := ReviewSettingsDigest(inst); changed == before {

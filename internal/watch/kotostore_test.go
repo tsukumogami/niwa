@@ -138,7 +138,7 @@ func TestKotoStore_RemoveLive(t *testing.T) {
 func TestApplyDocumentSettings_StoreIsTheOnlyAddedWritePath(t *testing.T) {
 	inst := t.TempDir()
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+	if err := ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))
@@ -189,19 +189,19 @@ func TestApplyDocumentSettings_StoreIsTheOnlyAddedWritePath(t *testing.T) {
 	if err := json.Unmarshal(data, &merged); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyDocumentSettings(merged, inst, store); err != nil {
+	if err := VerifyDocumentSettings(merged, inst, store, testDocumentPlaces(inst, store)); err != nil {
 		t.Errorf("VerifyDocumentSettings on what ApplyDocumentSettings wrote: %v", err)
 	}
 	// A review's check refuses the same document: a review holds no write
 	// path outside its instance.
-	if err := VerifyReviewSettings(merged, inst, true); err == nil {
+	if err := VerifyReviewSettings(merged, inst, true, testReadPlaces(inst)); err == nil {
 		t.Error("VerifyReviewSettings accepted a sandbox filesystem block")
 	}
 	// A second write path is refused.
 	sb := merged["sandbox"].(map[string]any)
 	fsb := sb["filesystem"].(map[string]any)
 	fsb["allowWrite"] = append(fsb["allowWrite"].([]any), filepath.Join(store.StoresRoot, "other"))
-	if err := VerifyDocumentSettings(merged, inst, store); err == nil {
+	if err := VerifyDocumentSettings(merged, inst, store, testDocumentPlaces(inst, store)); err == nil {
 		t.Error("VerifyDocumentSettings accepted a second write path")
 	}
 }

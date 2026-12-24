@@ -28,7 +28,7 @@ func readGuardEntries(merged map[string]any) []map[string]any {
 func TestApplyDocumentSettings_ReadGuardHook(t *testing.T) {
 	inst := t.TempDir()
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+	if err := ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 		t.Fatal(err)
 	}
 	merged := readSettings(t, inst)
@@ -58,12 +58,12 @@ func TestApplyDocumentSettings_ReadGuardHook(t *testing.T) {
 		kept = append(kept, raw)
 	}
 	hooks["PreToolUse"] = kept
-	if err := VerifyDocumentSettings(merged, inst, store); err == nil || !strings.Contains(err.Error(), "read-guard") {
+	if err := VerifyDocumentSettings(merged, inst, store, testDocumentPlaces(inst, store)); err == nil || !strings.Contains(err.Error(), "read-guard") {
 		t.Errorf("err = %v, want one naming read-guard", err)
 	}
 
 	review := t.TempDir()
-	if err := ApplyReviewSettings(review, true); err != nil {
+	if err := ApplyReviewSettings(review, true, testReadPlaces(review)); err != nil {
 		t.Fatal(err)
 	}
 	if got := readGuardEntries(readSettings(t, review)); len(got) != 0 {

@@ -3,7 +3,6 @@ package watch
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -357,14 +355,12 @@ func (s KotoStore) deniedPaths() []any {
 
 // filesystemStanza is the sandbox's filesystem block for the store: Live is
 // the one added write path, koto's trust and identity files in it and the
-// instance's own .niwa/ (instanceStateDenyWrite) are write-denied, and the
-// developer's koto home and every store but Live are read-denied.
+// instance's own .niwa/ (instanceStateDenyWrite) are write-denied. The read
+// lists are ReadPlaces.sandboxStanza's.
 func (s KotoStore) filesystemStanza(instancePath string) map[string]any {
 	return map[string]any{
 		"allowWrite": []any{s.Live},
 		"denyWrite":  append(s.deniedPaths(), instanceStateDenyWrite(instancePath)...),
-		"denyRead":   []any{s.KotoHome, s.StoresRoot},
-		"allowRead":  []any{s.Live},
 	}
 }
 
@@ -385,34 +381,9 @@ func instanceStateDenyWrite(instancePath string) []any {
 }
 
 // reviewFilesystemStanza is a sandboxed review's filesystem block: no added
-// write or read path, only the deny on the instance's .niwa/.
+// write path, only the deny on the instance's .niwa/.
 func reviewFilesystemStanza(instancePath string) map[string]any {
 	return map[string]any{"denyWrite": instanceStateDenyWrite(instancePath)}
-}
-
-// verifyFilesystemStanza checks the sandbox's filesystem block: exactly
-// reviewFilesystemStanza for a review, which holds no write path outside its
-// instance, and exactly the store's for a document session. Both deny the
-// instance's .niwa/ to Bash.
-func verifyFilesystemStanza(got any, instancePath string, store *KotoStore) error {
-	wantStanza, whose := reviewFilesystemStanza(instancePath), "a review's (only the instance's .niwa write-denied)"
-	if store != nil {
-		wantStanza, whose = store.filesystemStanza(instancePath), "the koto store's"
-	}
-	// Compare through JSON, so a document read back from disk and the one
-	// built here agree on their types.
-	want, _ := json.Marshal(wantStanza)
-	have, err := json.Marshal(got)
-	if err != nil {
-		return fmt.Errorf("review settings check: sandbox.filesystem can't be read: %w", err)
-	}
-	var w, h any
-	_ = json.Unmarshal(want, &w)
-	_ = json.Unmarshal(have, &h)
-	if !reflect.DeepEqual(w, h) {
-		return fmt.Errorf("review settings check: sandbox.filesystem isn't %s (want %s, got %s)", whose, want, have)
-	}
-	return nil
 }
 
 // isDeniedStoreName reports whether rel, a path relative to a store's live/

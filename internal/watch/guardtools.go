@@ -51,9 +51,13 @@ var documentTools = []string{"Skill"}
 var agentTools = []string{"Agent", "Task"}
 
 // SessionTools returns, sorted, the tools a review may call, or a document
-// session when document is true.
-func SessionTools(document bool) []string {
+// session when document is true. Without the sandbox nothing limits what a
+// command reads, so Bash is off the list there.
+func SessionTools(document, sandbox bool) []string {
 	tools := slices.Clone(sessionTools)
+	if !sandbox {
+		tools = slices.DeleteFunc(tools, func(t string) bool { return t == "Bash" })
+	}
 	if document {
 		tools = append(tools, documentTools...)
 	}
@@ -67,7 +71,7 @@ func SessionTools(document bool) []string {
 // refused, and so is every call an agent makes, whatever the tool: Claude Code
 // puts an agent_id in the input of those calls. Names compare exactly. It prints no decision on a pass, so a
 // listed tool is still subject to every other check.
-func GuardToolsDecision(stdin io.Reader, stderr io.Writer, document bool) int {
+func GuardToolsDecision(stdin io.Reader, stderr io.Writer, document, sandbox bool) int {
 	data, err := readHookInput(stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-tools: reading hook input: %v\n", err)
@@ -90,7 +94,7 @@ func GuardToolsDecision(stdin io.Reader, stderr io.Writer, document bool) int {
 		fmt.Fprintln(stderr, "niwa watch: an agent made this call, and no agent may use a tool in this session. Make no other call. Answer that the agent was refused, and that the session must not do the agent's part itself: it keeps what it has written, says that the work needs an agent, and stops.")
 		return 2
 	}
-	if slices.Contains(SessionTools(document), in.ToolName) {
+	if slices.Contains(SessionTools(document, sandbox), in.ToolName) {
 		return 0
 	}
 	if document && slices.Contains(agentTools, in.ToolName) {

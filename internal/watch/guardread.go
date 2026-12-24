@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -28,48 +29,34 @@ type guardReadInput struct {
 // expand to before the guard stops counting and denies.
 const maxGlobAlternatives = 256
 
-// GuardReadDecision is the read guard for a staged document session. The OS
-// sandbox read-denies the developer's koto home and every koto store but the
-// session's own live/ directory, but it cages Bash only: the built-in Read,
-// Glob and Grep tools run outside it. This guard refuses the same paths for
-// those three tools, the way the filesystem guard mirrors the sandbox's write
-// rules for Write and Edit.
+// GuardReadDecision is the read guard of review and document sessions. The
+// built-in Read, Glob and Grep tools run outside the OS sandbox, so this hook
+// holds them to the session's list of places (see ReadPlaces).
 //
-// A path, a search root or the fixed leading part of a Glob pattern is
-// refused when it equals, lies inside, or contains a denied path: the
-// developer's koto home (kotoHome), or anything under the stores root
-// (storesRoot) that isn't the session's own live/ directory (storeLive), so
-// every other handle's store and this handle's decided/. A Grep rooted at the
-// home directory or at ~/.niwa holds a denied path and is refused; so is an
-// absolute Glob pattern that reaches one. Symlinks are resolved on the
-// deepest existing ancestor, and both the path as written and the resolved
-// path are compared against both spellings of each denied path, as the
-// filesystem guard does.
+// It approves a call when every path it names is an allowed place or lies in
+// one, and refuses every other. The paths are Read's file, a search root, and
+// the fixed leading part of each Glob alternative, judged after symlinks are
+// resolved. A refused file is refused by name, and a Grep whose root holds one
+// is refused too, since it would print the contents.
 //
-// It returns the hook's exit code: 0 to let the call go on, 2 to block. It
-// prints no decision object, so the
-// auto-allow hook's allow stands for a permitted read and the block wins for
-// a refused one. Every path it can't decide is a block: unreadable or
+// It returns the hook's exit code: 0 with an allow decision on stdout, or 2 to
+// block. No other hook approves these tools, so a guard that is missing leaves
+// them refused. Every call it can't decide is a block: unreadable or
 // unparseable input, a call naming no path, a relative path with no working
 // directory, a "~user" path, a path through a symlink that can't be resolved,
-// a Glob pattern with ".." after a wildcard or more than
-// maxGlobAlternatives brace alternatives, and guard paths that aren't
-// absolute and clean.
-func GuardReadDecision(stdin io.Reader, stderr io.Writer, storeLive, storesRoot, kotoHome string) int {
+// a Glob pattern with ".." after a wildcard or more than maxGlobAlternatives
+// brace alternatives, and an empty list or one that isn't absolute and clean.
+func GuardReadDecision(stdin io.Reader, stdout, stderr io.Writer, places ReadPlaces) int {
 	data, err := readHookInput(stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-read: reading hook input: %v\n", err)
 		return 2
 	}
-	for name, p := range map[string]string{"--store": storeLive, "--stores-root": storesRoot, "--koto-home": kotoHome} {
-		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
-			fmt.Fprintf(stderr, "niwa watch guard-read: %s %q isn't an absolute, clean path; denying\n", name, p)
+	for _, p := range append(slices.Clone(places.Allow), places.Refuse...) {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+			fmt.Fprintf(stderr, "niwa watch guard-read: the place %q isn't an absolute, clean path; denying\n", p)
 			return 2
 		}
-	}
-	if !withinDir(storeLive, storesRoot) || storeLive == storesRoot {
-		fmt.Fprintf(stderr, "niwa watch guard-read: --store %q isn't under --stores-root %q; denying\n", storeLive, storesRoot)
-		return 2
 	}
 	var in guardReadInput
 	if err := json.Unmarshal(data, &in); err != nil {
@@ -86,18 +73,22 @@ func GuardReadDecision(stdin io.Reader, stderr io.Writer, storeLive, storesRoot,
 		fmt.Fprintf(stderr, "niwa watch guard-read: %v; denying\n", err)
 		return 2
 	}
-	g := readGuard{live: storeLive, stores: storesRoot, kotoHome: kotoHome}
 	for _, target := range targets {
-		denied, err := g.denies(target)
-		if err != nil {
-			fmt.Fprintf(stderr, "niwa watch guard-read: %v; denying (target %q)\n", err, target)
+		real, ok := resolveDeepestExisting(target)
+		if !ok {
+			fmt.Fprintf(stderr, "niwa watch guard-read: cannot resolve the path through its symlinks; denying (target %q)\n", target)
 			return 2
 		}
-		if denied {
-			fmt.Fprintf(stderr, "niwa watch: reading the developer's koto home, another staged session's koto store or this session's decided/ copy is denied (target %q)\n", target)
+		if !places.covers(real) {
+			fmt.Fprintf(stderr, "niwa watch: %q isn't in a place this session may read. Work from the files in the instance, and say in what you write what you couldn't read.\n", target)
+			return 2
+		}
+		if places.refuses(real, in.ToolName == "Grep") {
+			fmt.Fprintf(stderr, "niwa watch: %q is, or holds, a settings file this session may not read. Search a folder that doesn't hold one.\n", target)
 			return 2
 		}
 	}
+	emitDecision(stdout, "allow", "in a place niwa watch lets this session read")
 	return 0
 }
 
@@ -335,50 +326,9 @@ func expandBraces(pattern string, limit int) ([]string, bool) {
 	return out, true
 }
 
-// readGuard holds the paths a document session's reads are judged against.
-type readGuard struct {
-	live, stores, kotoHome string
-}
-
-// denies reports whether target, an absolute clean path, equals, lies inside
-// or contains a denied path. It errors when target or a guard path can't be
-// resolved through its symlinks.
-func (g readGuard) denies(target string) (bool, error) {
-	targetReal, ok := resolveDeepestExisting(target)
-	if !ok {
-		return false, fmt.Errorf("cannot resolve the path through its symlinks")
-	}
-	homeReal, ok1 := resolveDeepestExisting(g.kotoHome)
-	storesReal, ok2 := resolveDeepestExisting(g.stores)
-	liveReal, ok3 := resolveDeepestExisting(g.live)
-	if !ok1 || !ok2 || !ok3 {
-		return false, fmt.Errorf("cannot resolve the guard's own paths through their symlinks")
-	}
-	for _, p := range []string{target, targetReal} {
-		for _, home := range []string{g.kotoHome, homeReal} {
-			if withinFold(p, home) || withinFold(home, p) {
-				return true, nil
-			}
-		}
-		for _, pair := range [][2]string{{g.stores, g.live}, {storesReal, liveReal}} {
-			stores, live := pair[0], pair[1]
-			// The stores root itself and every directory above it hold
-			// another handle's store and this handle's decided/.
-			if withinFold(stores, p) {
-				return true, nil
-			}
-			// Under the stores root, only the session's own live/ is
-			// readable. The exception is matched exactly, never by case.
-			if withinFold(p, stores) && !withinDir(p, live) {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
 // withinFold is withinDir compared without regard to case, so a
 // case-insensitive volume's other spellings of a denied path are denied too.
+// It is for refusing only; an allowed place is matched by ReadPlaces.covers.
 // The filesystem root holds every path.
 func withinFold(p, root string) bool {
 	if root == string(os.PathSeparator) {

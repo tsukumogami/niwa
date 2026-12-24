@@ -126,7 +126,7 @@ func TestResumedSessionDeniesEgress_OnHarness(t *testing.T) {
 			// woken process then has only the on-disk stanza to go by.
 			r := h.stage(t, ctx, "stanza", false)
 			h.stopAndSettle(t, ctx, r)
-			if err := watch.ApplyReviewSettings(r.inst, true); err != nil {
+			if err := watch.ApplyReviewSettings(r.inst, true, testReadPlaces(r.inst)); err != nil {
 				t.Fatalf("writing the sandbox stanza after settle: %v", err)
 			}
 			digest, err := watch.ReviewSettingsDigest(r.inst)
@@ -317,7 +317,7 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	var postureOut bytes.Buffer
 	trusted := seedReviewInstanceTrust(&postureOut, inst, true)
 	t.Logf("live gate: trust for %s: %v %s", name, trusted, strings.TrimSpace(postureOut.String()))
-	if err := watch.ApplyReviewSettings(inst, stanza); err != nil {
+	if err := watch.ApplyReviewSettings(inst, stanza, testReadPlaces(inst)); err != nil {
 		t.Fatalf("applying the review settings: %v", err)
 	}
 	digest := ""

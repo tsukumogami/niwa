@@ -143,7 +143,7 @@ func TestSessionReachDenyHook_CommandRefuses(t *testing.T) {
 	for _, mode := range reviewModes {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			got := readSettings(t, inst)
@@ -201,7 +201,7 @@ func TestApplyReviewSettings_SessionReachDenyOnlyUnderPreToolUse(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(existing), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			got := readSettings(t, inst)
@@ -247,17 +247,17 @@ func TestApplyReviewSettings_SessionReachDenyEveryMode(t *testing.T) {
 	for _, mode := range reviewModes {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			got := readSettings(t, inst)
 			if n := countPreToolUseMatcher(t, got, sessionReachDenyMatcher); n != 1 {
 				t.Errorf("deny hook must be present exactly once, got %d", n)
 			}
-			if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("applied settings must verify: %v", err)
 			}
-			err := VerifyReviewSettings(withoutSessionReachDeny(got), inst, mode.sandbox)
+			err := VerifyReviewSettings(withoutSessionReachDeny(got), inst, mode.sandbox, testReadPlaces(inst))
 			if err == nil {
 				t.Fatal("settings without the deny hook must fail verification")
 			}
@@ -286,7 +286,7 @@ func TestSessionReachDeny_ImpostorCannotStandIn(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(existing), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings with an impostor present: %v", err)
 			}
 			got := readSettings(t, inst)
@@ -296,20 +296,20 @@ func TestSessionReachDeny_ImpostorCannotStandIn(t *testing.T) {
 			if !hasPreToolUseHook(got, sessionReachDenyMatcher, "exit 0") {
 				t.Error("the pre-existing impostor entry must be kept")
 			}
-			if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Errorf("settings with niwa's hook beside the impostor must verify: %v", err)
 			}
 
 			// Sanity: the hand-built document verifies once niwa's hook is present.
-			if err := VerifyReviewSettings(reviewDocFor(mode.sandbox, sessionReachDenyHook()), "/inst", mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(reviewDocFor(mode.sandbox, sessionReachDenyHook()), "/inst", mode.sandbox, testReadPlaces("/inst")); err != nil {
 				t.Fatalf("hand-built doc with niwa's hook must verify: %v", err)
 			}
 			impostorOnly := reviewDocFor(mode.sandbox, commandHook(sessionReachDenyMatcher, "exit 0"))
-			if err := VerifyReviewSettings(impostorOnly, "/inst", mode.sandbox); err == nil {
+			if err := VerifyReviewSettings(impostorOnly, "/inst", mode.sandbox, testReadPlaces("/inst")); err == nil {
 				t.Error("a same-matcher hook with a different command must not satisfy verification")
 			}
 			wrongMatcher := reviewDocFor(mode.sandbox, commandHook("SendMessage", sessionReachDenyCommand()))
-			if err := VerifyReviewSettings(wrongMatcher, "/inst", mode.sandbox); err == nil {
+			if err := VerifyReviewSettings(wrongMatcher, "/inst", mode.sandbox, testReadPlaces("/inst")); err == nil {
 				t.Error("niwa's command under a different matcher must not satisfy verification")
 			}
 		})
@@ -333,7 +333,7 @@ func TestSessionReachDeny_ExtraHandlerKeysCannotStandIn(t *testing.T) {
 				}},
 			}
 			for _, mode := range reviewModes {
-				if err := VerifyReviewSettings(reviewDocFor(mode.sandbox, variant), "/inst", mode.sandbox); err == nil {
+				if err := VerifyReviewSettings(reviewDocFor(mode.sandbox, variant), "/inst", mode.sandbox, testReadPlaces("/inst")); err == nil {
 					t.Errorf("%s: a deny entry carrying %q must not satisfy verification", mode.name, key)
 				}
 			}
@@ -346,7 +346,7 @@ func TestSessionReachDeny_ExtraHandlerKeysCannotStandIn(t *testing.T) {
 			writeJSON(t, filepath.Join(claudeDir, "settings.json"), map[string]any{
 				"hooks": map[string]any{"PreToolUse": []any{variant}},
 			})
-			if err := ApplyReviewSettings(inst, false); err != nil {
+			if err := ApplyReviewSettings(inst, false, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings with a %q variant present: %v", key, err)
 			}
 			if n := countPreToolUseMatcher(t, readSettings(t, inst), sessionReachDenyMatcher); n != 2 {
@@ -363,7 +363,7 @@ func TestApplyReviewSettings_SessionReachDenyDedupe(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
 			for i := 0; i < 2; i++ {
-				if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+				if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 					t.Fatalf("apply %d: %v", i+1, err)
 				}
 			}
@@ -389,11 +389,11 @@ func TestApplyReviewSettings_AddsSessionReachDenyToPreFeatureSettings(t *testing
 			if hasPreToolUseMatcher(pre, sessionReachDenyMatcher) {
 				t.Fatal("fixture must be in the pre-feature shape")
 			}
-			if err := VerifyReviewSettings(pre, "/inst", mode.sandbox); err == nil {
+			if err := VerifyReviewSettings(pre, "/inst", mode.sandbox, testReadPlaces("/inst")); err == nil {
 				t.Fatal("a pre-feature document must no longer verify")
 			}
 			writeJSON(t, filepath.Join(claudeDir, "settings.json"), pre)
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings on pre-feature settings: %v", err)
 			}
 			got := readSettings(t, inst)

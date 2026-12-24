@@ -107,7 +107,7 @@ func TestDocGateRefusalsAreNiwas(t *testing.T) {
 		StoresRoot: storesRoot,
 		KotoHome:   filepath.Join(t.TempDir(), ".koto"),
 	}
-	if err := watch.ApplyDocumentSettings(inst, store, "flow"); err != nil {
+	if err := watch.ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))

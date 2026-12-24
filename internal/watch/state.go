@@ -366,6 +366,10 @@ type StagedRecord struct {
 	// hooks that name it. Empty in a record written before the field existed;
 	// only the running niwa's path is accepted then.
 	GuardPath string `json:"guard_path,omitempty"`
+	// ReadPlaces is the list of what the session may read, as its settings and
+	// its launch were written from. Nil in a record written before the field
+	// existed; open, decide and a wake refuse such a session.
+	ReadPlaces *ReadPlaces `json:"read_places,omitempty"`
 	// LaunchOptionsDigest is LaunchOptionsDigest of the options Claude Code
 	// saved for the review's session, read right after the stage captured its
 	// ids. A follow-up through niwa retask refuses when the options saved at

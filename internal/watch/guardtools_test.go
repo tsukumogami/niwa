@@ -140,7 +140,7 @@ func TestGuardToolsRefusesEveryCallAnAgentMakes(t *testing.T) {
 func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 	for _, sandbox := range []bool{true, false} {
 		inst := t.TempDir()
-		if err := ApplyReviewSettings(inst, sandbox); err != nil {
+		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
 			t.Fatal(err)
 		}
 		got := readSettings(t, inst)
@@ -160,7 +160,7 @@ func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 // commands are spelled out here.
 func TestDocumentSessionGuardsNameTheirSession(t *testing.T) {
 	inst, store := t.TempDir(), testKotoStore(t)
-	if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+	if err := ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 		t.Fatal(err)
 	}
 	got := readSettings(t, inst)
@@ -369,11 +369,11 @@ func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
 		"no exit wrapper": func(cmd string) string { return strings.TrimSuffix(cmd, failClosedWrapper) },
 	} {
 		inst, store := t.TempDir(), testKotoStore(t)
-		if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+		if err := ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 			t.Fatal(err)
 		}
 		doc := readSettings(t, inst)
-		if err := VerifyDocumentSettings(doc, inst, store); err != nil {
+		if err := VerifyDocumentSettings(doc, inst, store, testDocumentPlaces(inst, store)); err != nil {
 			t.Fatalf("the settings as written: %v", err)
 		}
 		hooks := doc["hooks"].(map[string]any)
@@ -394,7 +394,7 @@ func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
 			kept = append(kept, raw)
 		}
 		hooks["PreToolUse"] = kept
-		if err := VerifyDocumentSettings(doc, inst, store); err == nil || !strings.Contains(err.Error(), "skill-guard") {
+		if err := VerifyDocumentSettings(doc, inst, store, testDocumentPlaces(inst, store)); err == nil || !strings.Contains(err.Error(), "skill-guard") {
 			t.Errorf("%s: err = %v, want one naming skill-guard", name, err)
 		}
 	}
@@ -405,8 +405,8 @@ func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
 func TestGuardCommandsFailClosed(t *testing.T) {
 	for name, cmd := range map[string]string{
 		"filesystem":         fsGuardCommand("/inst", true, "/store"),
-		"tool list":          toolListCommand(false),
-		"document tool list": toolListCommand(true),
+		"tool list":          toolListCommand(false, true),
+		"document tool list": toolListCommand(true, true),
 		"skill":              skillGuardCommand("/inst", "flow"),
 	} {
 		if !strings.HasSuffix(cmd, "then exit 0; else cat >/dev/null 2>&1; exit 2; fi") {

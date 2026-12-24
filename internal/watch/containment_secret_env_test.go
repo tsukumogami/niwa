@@ -30,7 +30,7 @@ func TestApplyReviewSettingsWithholdsSecretEnv(t *testing.T) {
 				"BUILD_LABEL":             "plain",
 			},
 		})
-		if err := ApplyReviewSettings(inst, sandbox); err != nil {
+		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
 			t.Fatalf("sandbox=%v: ApplyReviewSettings: %v", sandbox, err)
 		}
 		env, _ := readSettings(t, inst)["env"].(map[string]any)
@@ -184,16 +184,16 @@ func TestCheckReviewSecrets_RefusesOneBack(t *testing.T) {
 // credentials pass.
 func TestVerifyReviewSettings_RefusesSecretEnv(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
 	settings := readSettings(t, inst)
 	settings["env"] = map[string]any{"ANTHROPIC_API_KEY": "fake", "ANTHROPIC_AUTH_TOKEN": "fake", "CLAUDE_CODE_OAUTH_TOKEN": "fake"}
-	if err := VerifyReviewSettings(settings, inst, true); err != nil {
+	if err := VerifyReviewSettings(settings, inst, true, testReadPlaces(inst)); err != nil {
 		t.Errorf("model credentials refused: %v", err)
 	}
 	settings["env"] = map[string]any{"ANTHROPIC_API_KEY": "fake", "Slack_Bot_Token": "fake"}
-	err := VerifyReviewSettings(settings, inst, true)
+	err := VerifyReviewSettings(settings, inst, true, testReadPlaces(inst))
 	if err == nil || !strings.Contains(err.Error(), "Slack_Bot_Token") {
 		t.Fatalf("err = %v, want a refusal naming Slack_Bot_Token", err)
 	}
