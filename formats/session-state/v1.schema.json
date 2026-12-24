@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "What niwa records about a dispatched session after its launch, version 1. niwa writes this version while the file holds nothing that needs version 2.",
+  "description": "What niwa records about a session after its launch, version 1. niwa writes this version while the file holds nothing that needs version 2.",
   "properties": {
     "schema": {
       "type": "string",
@@ -11,11 +11,11 @@
     },
     "session_id": {
       "type": "string",
-      "description": "The session's id, a lowercase UUID. The file is named for it."
+      "description": "The session id niwa recorded, a lowercase UUID. It can be out of date. The file is named for it."
     },
     "mode": {
       "type": "object",
-      "description": "The session's current mode. Absent until someone changes the mode the session was launched with.",
+      "description": "The mode niwa recorded for the session.",
       "properties": {
         "value": {
           "type": "string",
@@ -23,7 +23,7 @@
             "interactive",
             "auto"
           ],
-          "description": "The session's mode."
+          "description": "The mode."
         },
         "set_by": {
           "type": "string",
@@ -31,7 +31,7 @@
             "person",
             "agent"
           ],
-          "description": "Who made the change."
+          "description": "Who niwa recorded as making the change."
         },
         "via": {
           "type": "string",
@@ -39,7 +39,7 @@
             "outside",
             "in-session-turn"
           ],
-          "description": "How the change arrived: from outside any session, or in a turn a person typed in the session. A person's change always has one. An agent's has none."
+          "description": "How niwa recorded the change as arriving: from outside any session, or in a turn a person typed in the session. A person's change always has one. An agent's has none."
         },
         "set_at": {
           "type": "string",
@@ -55,14 +55,14 @@
     },
     "ledger": {
       "type": "array",
-      "description": "The prompts programs put into the session's transcript, oldest first. A prompt's text is never recorded.",
+      "description": "Prompts programs recorded for the session, oldest first. An entry doesn't show that the prompt arrived. A prompt's text is never recorded.",
       "items": {
         "type": "object",
         "description": "One prompt.",
         "properties": {
           "at": {
             "type": "string",
-            "description": "When the prompt was put there, an RFC 3339 time."
+            "description": "The time recorded for the entry, an RFC 3339 time."
           },
           "kind": {
             "type": "string",
@@ -72,15 +72,15 @@
               "resume",
               "observe"
             ],
-            "description": "What put the prompt there."
+            "description": "What the entry records."
           },
           "by": {
             "type": "object",
-            "description": "Who put the prompt there, when the writer said.",
+            "description": "Who recorded the entry, when the writer said.",
             "properties": {
               "watcher": {
                 "type": "string",
-                "description": "The watcher that acted."
+                "description": "The watcher."
               },
               "armed_by_user": {
                 "type": "string",
@@ -104,11 +104,11 @@
     },
     "checkpoint": {
       "type": "object",
-      "description": "What niwa last read of the session's activity.",
+      "description": "What niwa saved of the session's activity.",
       "properties": {
         "last_person_at": {
           "type": "string",
-          "description": "When a person was last active, an RFC 3339 time. Absent when no person was found."
+          "description": "The last time niwa found a person active, an RFC 3339 time. Absent when it found none."
         },
         "scanned_size": {
           "type": "integer",

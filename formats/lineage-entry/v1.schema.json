@@ -1,0 +1,174 @@
+{
+  "type": "object",
+  "description": "What niwa recorded about a dispatch: who ran it and for whom, version 1. Any program of the same user can change the file, so nothing in it is proof. An absent member says nothing unless its own description says what that means.",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "niwa.lineage.entry/v1"
+      ],
+      "description": "The version of this file. Check it before reading anything else."
+    },
+    "dispatch_id": {
+      "type": "string",
+      "description": "The dispatch's id. The file is named for it."
+    },
+    "instance": {
+      "type": "string",
+      "description": "The name of the dispatch's instance."
+    },
+    "agent": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "codex"
+      ],
+      "description": "The coding agent the dispatch was for."
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "dispatch"
+      ],
+      "description": "What made the entry."
+    },
+    "written_at": {
+      "type": "string",
+      "description": "When the entry was made, an RFC 3339 time in UTC."
+    },
+    "session_id": {
+      "type": "string",
+      "description": "The dispatched session's id, as niwa first recorded it. It can be out of date."
+    },
+    "parent_session": {
+      "type": "object",
+      "description": "The session niwa recorded as the one that ran the dispatch.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The session's id, or empty when the source is stripped or none. It can be out of date."
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "observed",
+            "handed",
+            "keyed",
+            "unverified",
+            "stripped",
+            "none"
+          ],
+          "description": "How niwa came by the id. observed: it matched niwa's own records. handed: niwa recorded no check of it. keyed: the caller held that session's key. unverified: niwa's records name another session for the caller's instance. stripped: niwa couldn't verify the caller, so it recorded no id. none: niwa had no session to name."
+        },
+        "mapped_session_id": {
+          "type": "string",
+          "description": "A session id niwa's records held for the caller's instance."
+        }
+      },
+      "required": [
+        "id",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "parent_dispatch": {
+      "type": "object",
+      "description": "The dispatch niwa recorded as this one's parent.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The dispatch's id, or empty when the source is none."
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "observed",
+            "handed",
+            "mapped",
+            "keyed",
+            "none"
+          ],
+          "description": "How niwa came by the id. observed: from the record of the instance the caller was in. handed: from what the caller named as the parent. mapped: from a session's mapping, with no check recorded. keyed: the mapping of a session whose key the caller held names it. none: niwa recorded no dispatch."
+        }
+      },
+      "required": [
+        "id",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "principal": {
+      "type": "object",
+      "description": "The person the session acts for, as niwa recorded it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The person's name, or empty when there is none."
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "inherited",
+            "declared",
+            "none"
+          ],
+          "description": "Where the name is from. inherited: the parent dispatch's entry. declared: the niwa configuration. none: there is no name."
+        },
+        "trust": {
+          "type": "string",
+          "enum": [
+            "observed",
+            "handed",
+            "none"
+          ],
+          "description": "Whether niwa recorded the name as one it vouches for. observed: yes. handed: no. none: there is no name. It says nothing when the name is empty."
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "trust"
+      ],
+      "additionalProperties": false
+    },
+    "purpose": {
+      "type": "object",
+      "description": "What the dispatch is for.",
+      "properties": {
+        "value": {
+          "type": "string",
+          "enum": [
+            "delivery",
+            "evaluation"
+          ],
+          "description": "delivery is work that ships. evaluation tries out a skill or a workflow."
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "flag",
+            "inherited"
+          ],
+          "description": "Where the value is from: the dispatch's own flag, or the parent dispatch's entry."
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "dispatch_id",
+    "instance",
+    "agent",
+    "origin",
+    "written_at",
+    "parent_session",
+    "parent_dispatch",
+    "principal"
+  ],
+  "additionalProperties": false
+}

@@ -206,7 +206,9 @@ The session-to-instance binding is written at the workspace root under
 reaper, which joins each instance to its session by `session_id` and checks that
 session's job entry — never by cwd. (Keying on cwd would be wrong anyway: a hook's
 reported cwd is the launch root, not the instance, since the agent's `cd` moves
-only the Bash tool's directory.)
+only the Bash tool's directory.) These are the main members.
+`formats/session-mapping/v1.schema.json` defines every one, for a program that
+reads the file (see [Published formats](library.md#published-formats)).
 
 | Field | Description |
 |-------|-------------|
@@ -218,7 +220,7 @@ only the Bash tool's directory.)
 | `ephemeral` | Always `true` for a provisioned instance. The load-bearing marker that gates teardown and reaping. |
 | `label` | Optional human-friendly alias derived later from the session topic. Metadata only — never used to rename the on-disk instance. |
 | `dispatch_id` | Set by `niwa dispatch`: the dispatch's own id. It is also the session's reap key (see [The reap key and the on-reap command](#the-reap-key-and-the-on-reap-command)). |
-| `on_reap_failures` | How many on-reap runs started and failed for this session after it was removed. A run that never started (skipped for lack of time, say) doesn't count. Absent until one fails; a mapping written before the field existed reads as zero. |
+| `on_reap_failures` | The count of failed on-reap runs niwa recorded in this file. A run that never started (skipped for lack of time, say) isn't counted now, but an older niwa counted it. The count can also be too low. |
 
 `session_id` flows from untrusted hook stdin straight into a path component and
 command arguments, so it is validated against the UUID format before any path is
