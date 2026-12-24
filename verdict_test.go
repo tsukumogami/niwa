@@ -418,44 +418,56 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		}
 	}
 
+	// shared says that the other call, or the test, may hold the lock of the
+	// call's instance.
 	type call struct {
 		name string
-		do   func(s fixturews.Session, held *InstanceLock)
+		do   func(s fixturews.Session, held *InstanceLock, shared bool)
 	}
 	calls := []call{
-		{"ListSessions", func(fixturews.Session, *InstanceLock) {
+		{"ListSessions", func(fixturews.Session, *InstanceLock, bool) {
 			if got := sessions(); got != wantSessions {
 				t.Errorf("ListSessions gave\n%s\nand alone\n%s", got, wantSessions)
 			}
 		}},
-		{"LockInstance", func(s fixturews.Session, _ *InstanceLock) {
+		{"LockInstance", func(s fixturews.Session, _ *InstanceLock, shared bool) {
 			l, err := LockInstance(s.Dir, "overlap")
-			if err != nil && !errors.Is(err, ErrLockHeld) {
+			if err != nil && !(shared && errors.Is(err, ErrLockHeld)) {
 				t.Error(err)
 			}
 			l.Release()
 		}},
-		{"RemovalVerdict", func(s fixturews.Session, _ *InstanceLock) {
-			if got := verdict(s, nil); got != alone[s.Dir] && got != beside[s.Dir] {
+		{"RemovalVerdict", func(s fixturews.Session, _ *InstanceLock, shared bool) {
+			if got := verdict(s, nil); got != alone[s.Dir] && !(shared && got == beside[s.Dir]) {
 				t.Errorf("RemovalVerdict gave\n%s\nalone\n%s\nand beside a holder\n%s", got, alone[s.Dir], beside[s.Dir])
 			}
 		}},
-		{"RemovalVerdict with a lock", func(s fixturews.Session, held *InstanceLock) {
+		{"RemovalVerdict with a lock", func(s fixturews.Session, held *InstanceLock, _ bool) {
 			if got := verdict(s, held); got != alone[s.Dir] {
 				t.Errorf("RemovalVerdict with a lock gave\n%s\nand alone\n%s", got, alone[s.Dir])
 			}
 		}},
-		{"SessionAuthority", func(s fixturews.Session, _ *InstanceLock) {
+		{"SessionAuthority", func(s fixturews.Session, _ *InstanceLock, _ bool) {
 			if got := held(s); got != wantHeld[s.Dir] {
 				t.Errorf("SessionAuthority gave\n%s\nand alone\n%s", got, wantHeld[s.Dir])
 			}
 		}},
-		{"ReadLaunchRecords", func(fixturews.Session, *InstanceLock) {
+		{"ReadLaunchRecords", func(fixturews.Session, *InstanceLock, bool) {
 			at()
 			if got := launches(); got != wantLaunches {
 				t.Errorf("ReadLaunchRecords gave\n%s\nand alone\n%s", got, wantLaunches)
 			}
 		}},
+	}
+	overlapped := []string{"CallerStanding"} // TestCallerStandingBesideEveryCall
+	for _, c := range calls {
+		if c.name != calls[3].name {
+			overlapped = append(overlapped, c.name)
+		}
+	}
+	overlapsEvery(t, overlapped)
+	takesTheLock := func(c call) bool {
+		return slices.Contains([]string{"LockInstance", "RemovalVerdict", calls[3].name}, c.name)
 	}
 	for i, a := range calls {
 		for _, b := range calls[i:] {
@@ -488,8 +500,9 @@ func TestCallsAtTheSameTime(t *testing.T) {
 					}
 				}
 				var wg sync.WaitGroup
-				wg.Go(func() { a.do(w.Stopped, locked[w.Stopped.Dir]) })
-				wg.Go(func() { b.do(second, locked[second.Dir]) })
+				same := second.Dir == w.Stopped.Dir
+				wg.Go(func() { a.do(w.Stopped, locked[w.Stopped.Dir], same && takesTheLock(b)) })
+				wg.Go(func() { b.do(second, locked[second.Dir], same && takesTheLock(a)) })
 				wg.Wait()
 				if t.Failed() {
 					t.Fatalf("%s beside %s on %s failed", a.name, b.name, second.Instance)

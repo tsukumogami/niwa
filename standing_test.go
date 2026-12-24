@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +98,7 @@ func TestCallerStandingBesideEveryCall(t *testing.T) {
 		defer func() { <-lock }()
 		return asked(ctx, s, nil)
 	}
+	overlapsEvery(t, slices.Collect(maps.Keys(calls)))
 	for name, call := range calls {
 		alone := map[string]string{}
 		for _, s := range []fixturews.Session{w.Running, w.Stopped} {

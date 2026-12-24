@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa"
 )
 
 // library is the packages the library is made of, the exported one and every
@@ -38,7 +40,7 @@ func library(t *testing.T) []string {
 // neverSkip is the packages whose tests report a check that can't run
 // through checkrun and never skip.
 var neverSkip = []string{
-	".", "compat/check", "internal/authcheck", "internal/checkrun", "internal/enginebase", "internal/filelock", "internal/formatcheck", "internal/formatdef",
+	".", "compat/check", "internal/apisurface", "internal/authcheck", "internal/checkrun", "internal/enginebase", "internal/filelock", "internal/formatcheck", "internal/formatdef",
 	"internal/instancelock", "internal/modserve", "internal/removalpass", "internal/sessionlist", "internal/testutil/fixturews",
 }
 
@@ -411,6 +413,122 @@ func TestNoTestSkipsItself(t *testing.T) {
 				return true
 			})
 		}
+	}
+}
+
+// uses is what a program outside this module does with the library.
+type uses struct {
+	calls  []string // the library's functions it calls
+	breaks []string // what a release that keeps the promise could break
+}
+
+// usesOf reads the files of a program outside this module.
+func usesOf(files map[string]*ast.File) uses {
+	var found uses
+	ours := func(e ast.Expr) (string, bool) {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok {
+			return "", false
+		}
+		x, ok := sel.X.(*ast.Ident)
+		return sel.Sel.Name, ok && x.Name == path.Base(module)
+	}
+	for _, f := range files {
+		for _, i := range f.Imports {
+			p, err := strconv.Unquote(i.Path.Value)
+			if err != nil || strings.Contains(p, "/internal/") {
+				found.breaks = append(found.breaks, "imports "+i.Path.Value)
+			}
+			if p == module && i.Name != nil {
+				found.breaks = append(found.breaks, "imports the library as "+i.Name.Name)
+			}
+		}
+		// literal looks at one literal of the type typ. A list's or a map's
+		// type is also that of the literals in it that name none.
+		var literal func(l *ast.CompositeLit, typ ast.Expr)
+		literal = func(l *ast.CompositeLit, typ ast.Expr) {
+			var in ast.Expr
+			switch t := typ.(type) {
+			case *ast.ArrayType:
+				in = t.Elt
+			case *ast.MapType:
+				in = t.Value
+			}
+			if p, ok := in.(*ast.StarExpr); ok {
+				in = p.X
+			}
+			name, isOurs := ours(typ)
+			for _, e := range l.Elts {
+				pair, keyed := e.(*ast.KeyValueExpr)
+				if isOurs && !keyed {
+					found.breaks = append(found.breaks, "builds a "+name+" without field names")
+					return
+				}
+				if keyed {
+					e = pair.Value
+				}
+				if inner, ok := e.(*ast.CompositeLit); ok && inner.Type == nil && in != nil {
+					literal(inner, in)
+				}
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				if name, ok := ours(n.Fun); ok {
+					found.calls = append(found.calls, name)
+				}
+			case *ast.CompositeLit:
+				if n.Type != nil {
+					literal(n, n.Type)
+				}
+			}
+			return true
+		})
+	}
+	return found
+}
+
+// The outside program calls every function the library exports, so the
+// compatibility check builds a caller of each, and does nothing that a
+// release may break without breaking its promise.
+func TestTheOutsideProgramCallsEverything(t *testing.T) {
+	got := usesOf(parseDir(t, "compat/consumer", false))
+	for _, name := range niwa.ExportedCalls(t) {
+		if !slices.Contains(got.calls, name) {
+			t.Errorf("the outside program doesn't call %s", name)
+		}
+	}
+	for _, b := range got.breaks {
+		t.Errorf("the outside program %s", b)
+	}
+	const planted = `package main
+
+import (
+	"` + module + `"
+	_ "` + module + `/internal/x"
+	other "` + module + `"
+)
+
+var (
+	_ = niwa.A{1}
+	_ = &niwa.B{F: 1}
+	_ = []niwa.C{{F: 1}, {1}}
+	_ = map[string]*niwa.D{"": {1}}
+	_ = niwa.E{}
+	_ = niwa.Named
+)
+
+func main() { niwa.Called(local{1}) }
+`
+	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, parser.SkipObjectResolution)
+	must(t, err)
+	got = usesOf(map[string]*ast.File{"planted.go": f})
+	if !slices.Equal(got.calls, []string{"Called"}) || !slices.Equal(got.breaks, []string{
+		`imports "` + module + `/internal/x"`, "imports the library as other",
+		"builds a A without field names", "builds a C without field names", "builds a D without field names",
+	}) {
+		t.Errorf("in a program with each, the test finds %+v", got)
 	}
 }
 
