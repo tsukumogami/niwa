@@ -3,8 +3,10 @@ package gate
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -15,24 +17,37 @@ import (
 // before it.
 const patternWatchdog = 1500 * time.Millisecond
 
-// slowestLineLimit is how long the slowest line below may take in this build:
-// the watchdog, or three times it under the race detector, which every hosted
-// unit job uses. On macOS the detector made that line 6.8 times slower (446 ms
-// against 65 ms), so three times the watchdog is still the stricter limit for
-// the gate as it's installed. The watchdog itself would be too tight there:
-// the hosted runners this test went red on were 2.3 and 3.4 times slower than
-// the one those figures come from, which puts that line near 1.5 s.
+// processorTime runs work and returns the processor time this process used
+// meanwhile, user and system, the garbage collector's included. Waiting for a
+// busy processor isn't in it: beside other packages' tests on a macOS runner,
+// lines of the test below took up to 2.4 s by the clock and under 0.6 s of
+// processor time.
 //
-// The other lines keep the watchdog in every build. The two long ones took 312
-// and 327 ms there, and the short ones take less than a third of that on Linux.
-// They need the stricter limit because the detector hardly slows some work, a
-// scan of the whole text for example: a gate that lost two seconds to that
-// would still be under three times the watchdog here.
-func slowestLineLimit() time.Duration {
-	if raceDetector {
-		return 3 * patternWatchdog
+// It counts the whole process, not the calling test. So a test that uses it
+// must not call t.Parallel, and no test in this package may end with work
+// still running: either would be counted here and turn a test red that has
+// nothing wrong. A test that starts a goroutine waits for it or tells it to
+// stop before it returns. The collection first finishes what earlier tests
+// left to the garbage collector. Processes a test starts aren't counted.
+//
+// A time that can't be read fails the test. As 0 it would pass every limit.
+func processorTime(t *testing.T, work func()) time.Duration {
+	t.Helper()
+	used := func() time.Duration {
+		var ru syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+			t.Fatalf("the processor time can't be read: getrusage: %v", err)
+		}
+		return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 	}
-	return patternWatchdog
+	runtime.GC()
+	start := used()
+	work()
+	took := used() - start
+	if took <= 0 {
+		t.Fatalf("the processor time can't be read: getrusage says the work took %v", took)
+	}
+	return took
 }
 
 // repeatTo joins stmt(0), stmt(1) and so on up to size bytes at most.
@@ -83,13 +98,19 @@ func patternHasKind(r shellops.Result, k shellops.Kind) bool {
 
 // TestPatternWordsSecondReadBounded: a line that matches a planted file is
 // read twice, and the second read runs under the same limits as the first.
-// Every line reads as the operation, or as past a limit, in the time it has:
-// the watchdog's, except for the slowest line (slowestLineLimit).
+// Every line reads as the operation, or as past a limit, within the watchdog.
 //
-// One slow call says nothing about the reading, since a hosted runner can
-// stall for a second. So a line fails on time only when five tries in a row
-// are past the limit, and what the second read costs is counted in
-// allocations, which don't depend on the runner.
+// That limit is on processor time (processorTime), and holds under the race
+// detector too, which every hosted unit job uses. The most any line took on
+// macOS with the detector was 707 ms, with twice as many busy threads beside
+// it as processors, and 141 ms without. The watchdog itself runs by the clock:
+// a reading that only waits, for a lock or in a sleep, uses no processor time
+// and isn't noticed here. The reading opens a directory or two and starts
+// nothing.
+//
+// A runner can also be slower in itself for a while. So a line fails on time
+// only when five tries in a row are past the limit, and what the second read
+// costs is counted in allocations, which don't depend on the runner.
 func TestPatternWordsSecondReadBounded(t *testing.T) {
 	_, inst := protectFixture(t)
 	writeFile(t, filepath.Join(inst, "--force"), "\n")
@@ -112,8 +133,6 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		line string
-		// within is the time the whole reading has.
-		within time.Duration
 		// allocs is the most the whole reading may allocate, as a multiple
 		// of one Classify: about 2.04 when both reads run in full. 0 is a
 		// line the first read already stops on, which gets no second.
@@ -121,30 +140,28 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 		// limit is whether the reading ends at a limit, in either read.
 		limit bool
 	}{
-		{"near MaxInput", repeatTo(shellops.MaxInput, distinctPush), patternWatchdog, 0, true},
+		{"near MaxInput", repeatTo(shellops.MaxInput, distinctPush), 0, true},
 		// The first read runs in full and the second stops at MaxOperations,
 		// which makes 1.35.
-		{"second read past MaxOperations", repeatTo(96<<10, distinctPush), patternWatchdog, 1.6, true},
+		{"second read past MaxOperations", repeatTo(96<<10, distinctPush), 1.6, true},
 		// The slowest line here: much longer ones stop in the first read.
-		{"96 KiB read in full twice", repeatTo(96<<10, samePush), slowestLineLimit(), 2.5, false},
+		{"96 KiB read in full twice", repeatTo(96<<10, samePush), 2.5, false},
 		// Under MaxOperations, so neither read trips and both run in full.
-		{"under MaxOperations", under.String(), patternWatchdog, 2.5, false},
+		{"under MaxOperations", under.String(), 2.5, false},
 		// A loop whose body the walk reads many times, near the step budget.
-		{"nested loops", strings.Repeat("for a in 1 2 3 4 5 6 7 8; do ", 5) + "git push --forc^x origin HEAD:refs/heads/dev" + strings.Repeat("; done", 5), patternWatchdog, 2.5, false},
-		{"dense functions", functions.String(), patternWatchdog, 2.5, false},
+		{"nested loops", strings.Repeat("for a in 1 2 3 4 5 6 7 8; do ", 5) + "git push --forc^x origin HEAD:refs/heads/dev" + strings.Repeat("; done", 5), 2.5, false},
+		{"dense functions", functions.String(), 2.5, false},
 	} {
 		var r shellops.Result
 		var tries []time.Duration
 		for len(tries) < 5 {
-			start := time.Now()
-			r = patternLine(inst, c.line)
-			tries = append(tries, time.Since(start))
-			if tries[len(tries)-1] <= c.within {
+			tries = append(tries, processorTime(t, func() { r = patternLine(inst, c.line) }))
+			if tries[len(tries)-1] <= patternWatchdog {
 				break
 			}
 		}
-		if tries[len(tries)-1] > c.within {
-			t.Errorf("%s (%d bytes) took %v, every try past %v", c.name, len(c.line), tries, c.within)
+		if tries[len(tries)-1] > patternWatchdog {
+			t.Errorf("%s (%d bytes) took %v of processor time, every try past %v", c.name, len(c.line), tries, patternWatchdog)
 		}
 		if got := patternHasReason(r, shellops.ReasonLimit); got != c.limit {
 			t.Errorf("%s (%d bytes): limit %v, want %v", c.name, len(c.line), got, c.limit)
@@ -172,18 +189,19 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 		case ratio > c.allocs:
 			t.Errorf("%s (%d bytes): %.2f times the allocations of one read, want at most %.1f", c.name, len(c.line), ratio, c.allocs)
 		}
-		// The counts hold still from run to run. Higher ones than in a green
-		// run mean the reading does more, whatever the runner. The same ones
-		// don't clear it: a scan of the text allocates nothing.
+		// The counts hold still from run to run. Higher ones than a passing
+		// run prints with -v mean the reading does more, whatever the runner.
+		// The same ones don't clear it: a scan of the text allocates nothing.
 		t.Logf("%s (%d bytes): %v, %.0f allocations, %.0f for one read: %.2f times", c.name, len(c.line), tries, all, once, ratio)
 	}
 }
 
 // TestClassifyTimeGrowsWithLength: eight times the length takes about eight
-// times as long. On macOS it took 8.3 times under the race detector and 7.0
-// without, where quadratic work would take 64. The bound is twice the length's
-// own growth, because one length's tries differed by up to 2.3 times there.
-// Each length counts with its fastest try, and the tries alternate, so a slow
+// times the processor time (processorTime). On macOS it took 8.3 times under
+// the race detector and 7.0 without, both measured by the clock, where
+// quadratic work would take 64. The bound is twice the length's own growth,
+// because one length's tries differed by up to 2.3 times by that clock. Each
+// length counts with its fastest try, and the tries alternate, so a slow
 // stretch of the runner reaches both.
 func TestClassifyTimeGrowsWithLength(t *testing.T) {
 	o := Floor().ShellopsOptions()
@@ -193,9 +211,8 @@ func TestClassifyTimeGrowsWithLength(t *testing.T) {
 	tries := make([][]time.Duration, len(lines))
 	for range 5 {
 		for i, line := range lines {
-			start := time.Now()
-			r := shellops.Classify(line, o)
-			tries[i] = append(tries[i], time.Since(start))
+			var r shellops.Result
+			tries[i] = append(tries[i], processorTime(t, func() { r = shellops.Classify(line, o) }))
 			if patternHasReason(r, shellops.ReasonLimit) {
 				t.Fatalf("%d bytes: stopped at a limit, so its time says nothing about its length", len(line))
 			}
