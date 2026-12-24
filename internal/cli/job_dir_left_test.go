@@ -598,10 +598,10 @@ func TestDestroyWorkspaceNamesAWayOnWhenTheCleanupKeepsTheDirectoryToo(t *testin
 }
 
 // Only a session Claude Code no longer lists needs its record: a listed one's
-// directory is still led to. A listing or a record that can't be read keeps
-// the workspace.
+// directory is still led to. A listing that can't be read keeps the
+// workspace.
 func TestDestroyWorkspaceAsksWhetherTheRecordIsStillNeeded(t *testing.T) {
-	for _, tc := range []string{"listed", "no listing", "unreadable record"} {
+	for _, tc := range []string{"listed", "no listing"} {
 		t.Run(tc, func(t *testing.T) {
 			root, jobDir, fake := destroyVetSetup(t, false, false, "")
 			for _, name := range []string{"alpha", "beta"} {
@@ -609,11 +609,8 @@ func TestDestroyWorkspaceAsksWhetherTheRecordIsStillNeeded(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			switch tc {
-			case "no listing":
+			if tc == "no listing" {
 				fake.listErr = errors.New("no answer")
-			case "unreadable record":
-				writeTestFile(t, filepath.Join(root, ".niwa", "sessions", ownerSID+".json"), "{")
 			}
 			err := runDestroy(destroyCmd, nil)
 			if tc == "listed" {
@@ -632,6 +629,123 @@ func TestDestroyWorkspaceAsksWhetherTheRecordIsStillNeeded(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A damaged record doesn't keep the workspace, with instances in it or
+// without. niwa leaves the job directory of the session the record's file is
+// named by, and the last thing it prints says where that directory is, or that
+// it can't tell.
+func TestDestroyWorkspaceNamesTheJobDirectoryOfADamagedRecord(t *testing.T) {
+	const left = "left session " + ownerSID + "'s job directory "
+	for _, tc := range []struct {
+		name string
+		// arrange changes the workspace at root and the jobs root.
+		arrange func(t *testing.T, root, jobDir string)
+		// want is in the last line; empty means no line names the record.
+		want string
+	}{
+		{"the directory is there", func(*testing.T, string, string) {}, left},
+		{"no directory", func(t *testing.T, _, jobDir string) {
+			if err := os.RemoveAll(jobDir); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"the jobs root can't be read", func(t *testing.T, _, jobDir string) {
+			jobs := filepath.Dir(jobDir)
+			if err := os.Chmod(jobs, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(jobs, 0o700) })
+			if _, err := os.ReadDir(jobs); err == nil {
+				t.Skip("NOT RUN: this user lists a directory of mode 000 (root does)")
+			}
+		}, "whether session " + ownerSID + " left a job directory is unknown"},
+		{"the file name is no session id", func(t *testing.T, root, _ string) {
+			sessions := workspace.SessionsDir(root)
+			if err := os.Rename(filepath.Join(sessions, ownerSID+".json"), filepath.Join(sessions, "notes.json")); err != nil {
+				t.Fatal(err)
+			}
+		}, "session record notes.json"},
+	} {
+		for _, instances := range []bool{true, false} {
+			if instances && strings.Contains(tc.want, "is unknown") {
+				// The readable records' directories can't be looked for either,
+				// which stops the destroy before the damaged record matters.
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, instances %v", tc.name, instances), func(t *testing.T) {
+				root, jobDir, fake := destroyVetSetup(t, false, instances, "")
+				fake.rows = nil
+				if instances {
+					setDestroyFlags(t, false, true, "testws")
+				} else {
+					for _, name := range []string{"alpha", "beta"} {
+						if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				writeTestFile(t, filepath.Join(workspace.SessionsDir(root), ownerSID+".json"), "{")
+				if instances {
+					// A readable record for alpha, so the damage keeps nothing.
+					mapNamedSession(t, root, resumedRunID, filepath.Join(root, "alpha"), "again")
+					mapNamedSession(t, root, otherMappedID, filepath.Join(root, "beta"), "two")
+				}
+				tc.arrange(t, root, jobDir)
+				stderr := quietDestroyCmd()
+
+				if err := runDestroy(destroyCmd, nil); err != nil {
+					t.Fatalf("destroy: %v\n%s", err, stderr)
+				}
+				assertNothingAt(t, root, "destroy succeeded")
+				lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+				last := lines[len(lines)-1]
+				if tc.want == "" {
+					if strings.Contains(stderr.String(), ownerSID) {
+						t.Errorf("a line names a session that left nothing:\n%s", stderr)
+					}
+					return
+				}
+				if !strings.Contains(last, tc.want) || (tc.want == left && !names(last, jobDir)) {
+					t.Errorf("last line %q; want %q", last, tc.want)
+				}
+				if tc.want == left {
+					if _, err := os.Stat(filepath.Join(jobDir, "scratch", "out")); err != nil {
+						t.Errorf("the job directory was touched: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The line comes when the removal stops part way too.
+func TestDestroyWorkspaceNamesADamagedRecordsDirectoryWhenItStopsPartWay(t *testing.T) {
+	root, jobDir, fake := destroyVetSetup(t, false, true, "testws")
+	fake.rows = nil
+	writeTestFile(t, filepath.Join(workspace.SessionsDir(root), ownerSID+".json"), "{")
+	mapNamedSession(t, root, resumedRunID, filepath.Join(root, "alpha"), "again")
+	mapNamedSession(t, root, otherMappedID, filepath.Join(root, "beta"), "two")
+	fake.rows = []removalpass.ClaudeSessionRow{{ID: resumedRunID[:8], SessionID: resumedRunID}}
+	sessionJobDir(t, resumedRunID[:8])
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
+		fake.rows = nil
+		return "", errors.New("exit status 1")
+	}
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
+	stderr := quietDestroyCmd()
+
+	if err := runDestroy(destroyCmd, nil); err == nil {
+		t.Error("destroy succeeded with a session it couldn't remove")
+	}
+	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	if last := lines[len(lines)-1]; !names(last, jobDir) {
+		t.Errorf("last line %q; want %s named", last, jobDir)
+	}
+	if _, err := os.Stat(jobDir); err != nil {
+		t.Errorf("the job directory went: %v", err)
 	}
 }
 

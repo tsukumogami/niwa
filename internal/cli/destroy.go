@@ -721,6 +721,11 @@ func runDestroyPick(cmd *cobra.Command, workspaceRoot string, instances []string
 // Writes a landing path equal to the workspace's parent so the shell wrapper
 // drops the user out of the deleted directory.
 func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr error) {
+	// Deferred first, so its lines come after every other one, a removal that
+	// fails part way included. It is empty until the removal begins.
+	var damaged damagedRecords
+	defer func() { damaged.report(cmd.ErrOrStderr(), newClaudeCalls(workspaceRoot)) }()
+
 	// Removing the workspace root is a person's, settled before any lock.
 	place := unattendedPerson(cmd.ErrOrStderr(), "destroy", workspaceRoot, destroyPlace(workspaceRoot))
 	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy", place); err != nil {
@@ -799,6 +804,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
+	if !destroyKeepSession {
+		damaged = readDamagedRecords(workspaceRoot)
+	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
 	// Read before the root goes, removed after: see destroyedRegistryEntries.
@@ -874,6 +882,12 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if err != nil {
 		return removalpass.WithAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 	}
+
+	// Deferred before everything below, so its lines come after every other
+	// one, a removal that fails part way included. It is empty until the
+	// removal begins.
+	var damaged damagedRecords
+	defer func() { damaged.report(cmd.ErrOrStderr(), newClaudeCalls(workspaceRoot)) }()
 
 	// Every instance's lock is taken before anything is checked and held
 	// until the workspace is gone. The workspace goes whole or not at all, so
@@ -1121,6 +1135,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	judgment.checkWorktrees(ctx)
+	if !destroyKeepSession {
+		damaged = readDamagedRecords(workspaceRoot)
+	}
 	for _, w := range worktrees {
 		if err := w.RemoveChecked(cmd.ErrOrStderr()); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)

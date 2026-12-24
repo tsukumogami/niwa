@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -109,19 +111,16 @@ func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, ins
 // directory isn't judged or removed here; the error names the command that
 // does both, and --keep-session for a directory that command keeps too.
 // handled are the records whose directories the caller sees to
-// itself, and next is the destroy to run after the cleanup. A record, a jobs
-// root or a listing that can't be read refuses too, the listing only once a
-// directory is found.
+// itself, and next is the destroy to run after the cleanup. A session store, a
+// jobs root or a listing that can't be read refuses too, the listing only once
+// a directory is found. A single damaged record doesn't: see damagedRecords.
 func refuseRecordsLeftWithRoot(ctx context.Context, f *removalpass.JobDirFinisher, handled []workspace.SessionMapping, list removalpass.ClaudeSessionLister, next string) error {
 	unknown := func(err error) error {
 		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: whether a session record in it still leads to a job directory is unknown: %w; run %s again once that is settled, or run %s --keep-session, which removes the workspace and leaves any such directory with nothing leading to it", err, next, next), clidoc.AnswerCouldNotCheck)
 	}
-	mappings, unread, err := workspace.ReadSessionStore(f.WorkspaceRoot)
+	mappings, err := workspace.ListSessionMappings(f.WorkspaceRoot)
 	if err != nil {
 		return unknown(err)
-	}
-	if len(unread) > 0 {
-		return unknown(unread[0])
 	}
 	var rows []removalpass.ClaudeSessionRow
 	listed := false
@@ -149,6 +148,58 @@ func refuseRecordsLeftWithRoot(ctx context.Context, f *removalpass.JobDirFinishe
 		return removalpass.WithAnswer(fmt.Errorf("the workspace was kept: session %s's job directory %s is still there, and only its session record in the workspace leads to it; remove it with niwa cleanup %s, then run %s again, or run %s --keep-session, which removes the workspace and leaves the directory for you to remove by hand", m.SessionID, dir, m.SessionID, next, next), clidoc.AnswerHeld)
 	}
 	return nil
+}
+
+// damagedRecords is the session records of a workspace that couldn't be read
+// or parsed when its removal began: the reason for each, under its file's name.
+// One damaged file doesn't hold up a whole workspace, so the records go with
+// it, and niwa never removes a job directory on such a record's word. report
+// names the directories, since nothing else leads to them afterwards.
+type damagedRecords map[string]error
+
+// readDamagedRecords reads the damaged session records of the workspace at
+// root. An unread error names its record's file.
+func readDamagedRecords(root string) damagedRecords {
+	_, unread, err := workspace.ReadSessionStore(root)
+	if err != nil || len(unread) == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(workspace.SessionsDir(root))
+	if err != nil {
+		return nil
+	}
+	damaged := damagedRecords{}
+	for _, e := range entries {
+		for _, why := range unread {
+			if strings.Contains(why.Error(), " session record "+e.Name()+": ") {
+				damaged[e.Name()] = why
+			}
+		}
+	}
+	return damaged
+}
+
+// report prints one line for each record whose session's job directory is
+// still there, found by the session id the record's file is named by, and one
+// for each where niwa can't tell. A record whose session left none prints
+// nothing.
+func (d damagedRecords) report(out io.Writer, cc *removalpass.ClaudeCalls) {
+	f := &removalpass.JobDirFinisher{Calls: cc}
+	for _, file := range slices.Sorted(maps.Keys(d)) {
+		why := removal.ScrubEvidence(d[file].Error(), 400)
+		id := strings.TrimSuffix(file, ".json")
+		if !workspace.ValidSessionID(id) {
+			fmt.Fprintf(out, "niwa: whether a session left a job directory is unknown: its record's file name is no session id, and the record couldn't be read: %s\n", why)
+			continue
+		}
+		dir, err := f.Find(id)
+		switch {
+		case err != nil:
+			fmt.Fprintf(out, "niwa: whether session %s left a job directory is unknown: %s; its session record couldn't be read either: %s\n", id, removal.ScrubEvidence(err.Error(), 400), why)
+		case dir != "":
+			fmt.Fprintf(out, "niwa: left session %s's job directory %s, because its session record couldn't be read: %s\n", id, dir, why)
+		}
+	}
 }
 
 // destroySessions is the sessions destroy will pass to claude rm: every
