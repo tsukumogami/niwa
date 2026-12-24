@@ -1270,8 +1270,8 @@ uses a name a live line covers.
 `release-notes` subcommand, given the draft's text in a file, compares it
 with the ledger; a declared break missing from "Breaking changes" fails it.
 Until the follow-up pull request lands, that person runs it by hand. After
-it, `prepare-release.yml` runs it before the release job starts, and the
-release job requires the two library checks green on the release commit
+it, `prepare-release.yml` makes the same comparison before the release job
+starts, and the release job requires the two library checks green on the release commit
 before it tags.
 
 ## Implementation Approach
@@ -1566,8 +1566,8 @@ data.
   maintains.
 - Until the follow-up pull request merges, the comparisons with the last
   release and the notes check run only when a person runs them.
-- The follow-up's notes job reads a draft release, so it needs the release
-  token, and a release cut by some other route skips it.
+- The follow-up's notes job reads a draft release, so it needs a token
+  that can write, and a release cut by some other route skips it.
 
 ### Mitigations
 

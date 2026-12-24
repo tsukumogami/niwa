@@ -45,13 +45,19 @@ jobs:
 
       - name: Note the commit
         id: commit
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          # On a line of its own, so that a failure stops the job: with no
+          # commit given, the release takes the tip of ref.
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
         uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
         with:
           go-version-file: 'go.mod'
-          cache-dependency-path: go.sum
+          # The commit is the dispatcher's choice, so it leaves no cache behind.
+          cache: false
 
       - name: Compare the library with the last release
         run: go run ./compat/check compatibility
@@ -94,6 +100,7 @@ jobs:
             exit 0
           fi
           fail() { echo "::error::$1"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9A-Za-z.+-]+$ ]] || fail "The tag isn't a release tag, such as v1.2.3."
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json ||
             fail "GitHub didn't list the releases, so the notes of $TAG weren't checked. Start this workflow again."
           # jq's own errors can quote its input.
@@ -147,7 +154,7 @@ jobs:
       commit: ${{ needs.library.outputs.commit }}
       # Each must be green on the release commit. One already green there is
       # reused; a missing one (test.yml is path-filtered, so a push that
-      # changed no Go code ran nothing) is run by dispatching test.yml on
+      # changed no Go code ran nothing) is run by dispatching its workflow on
       # ref, and a failed one by re-running its failed jobs.
       # scripts/check-release-required-checks.sh holds each line to a job
       # of the workflow it names.

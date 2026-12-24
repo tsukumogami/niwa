@@ -712,7 +712,8 @@ builds nothing.
 `.github/workflows/library-checks.yml` runs three of the checks on every pull
 request into main and every push to main, whatever files changed:
 
-- The job `Library compatibility` runs the compatibility check.
+- The job `Library compatibility` runs the compatibility check, then the tests of
+  the script that reads a release's draft notes.
 - The job `Library formats` runs `formats-frozen`, then the format check.
 
 `go test ./...` runs the format check too, and the tests that compare the outside
@@ -750,8 +751,8 @@ with an older release, or gives `no-earlier-release` when no release the clone
 has holds what it compares.
 
 `compatibility` gives `tool-missing` when git or the go command isn't installed,
-and `formats-frozen` when git isn't. `release-notes` never gives a reason: it
-fails. The library's tests that run a program at a terminal give `no-pty`, as
+and `formats-frozen` when git isn't. `release-notes` and
+`declared-breaks` never give a reason: they fail. The library's tests that run a program at a terminal give `no-pty`, as
 `standing-terminal`, when `/usr/bin/script` can't get them a pseudo-terminal.
 
 Until a release holds `compat/consumer`, the compatibility check prints

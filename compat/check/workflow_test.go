@@ -11,10 +11,18 @@ import (
 
 // The release reads its draft notes in a job that can write to the repository
 // and so runs none of its code. These tests hold that job's script to the
-// check's answers.
+// check's answers. library-checks.yml runs them by the start of their names,
+// TestTheReleaseWorkflow.
 const (
 	releaseWorkflow = "../../.github/workflows/prepare-release.yml"
 	notesStep       = "      - name: Look for each declared break in the draft\n"
+
+	// notesEnv is all the step has besides its name and its script. A condition
+	// or continue-on-error there would let a release pass unread.
+	notesEnv = `        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          BREAKS: ${{ needs.library.outputs.breaks }}`
 )
 
 // draftText stands in the notes of the cases. The script never prints it. It is
@@ -33,14 +41,20 @@ func notesScript(t *testing.T) string {
 	}
 	_, step, _ := strings.Cut(string(data), notesStep)
 	step, _, _ = strings.Cut(step, "\n      - ")
-	_, block, found := strings.Cut(step, "\n        run: |\n")
+	keys, block, found := strings.Cut(step, "\n        run: |\n")
 	if !found {
 		t.Fatalf("the step %q in %s has no script", notesStep, releaseWorkflow)
+	}
+	if keys != notesEnv {
+		t.Errorf("before its script the step has\n%s\nwant only\n%s", keys, notesEnv)
 	}
 	var script strings.Builder
 	for line := range strings.Lines(block) {
 		text, inside := strings.CutPrefix(line, "          ")
 		if !inside && strings.TrimSpace(line) != "" {
+			if strings.HasPrefix(line, "        ") {
+				t.Errorf("after its script the step has %q", line)
+			}
 			break
 		}
 		script.WriteString(text)
@@ -51,17 +65,14 @@ func notesScript(t *testing.T) string {
 	return script.String()
 }
 
-// draftReader returns a function that runs the script for the tag v1.2.0, with
-// a gh that prints listing and exits with status.
-func draftReader(t *testing.T) func(breaks, listing, status string) (passed bool, printed string) {
+// draftReader returns a function that runs the script for tag, with a
+// gh that prints listing and exits with status.
+func draftReader(t *testing.T, tag string) func(breaks, listing, status string) (passed bool, printed string) {
 	t.Helper()
 	script := notesScript(t)
 	for _, program := range []string{"bash", "jq"} {
 		if _, err := exec.LookPath(program); err != nil {
-			if os.Getenv("CI") != "" {
-				t.Fatal(err)
-			}
-			t.Skip(err)
+			t.Fatal(err)
 		}
 	}
 	bin, work := t.TempDir(), t.TempDir()
@@ -78,7 +89,7 @@ func draftReader(t *testing.T) func(breaks, listing, status string) (passed bool
 		cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
 		cmd.Dir = work
 		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"GITHUB_REPOSITORY=o/r", "TAG=v1.2.0", "BREAKS="+breaks, "LISTING="+file, "STATUS="+status)
+			"GITHUB_REPOSITORY=o/r", "TAG="+tag, "BREAKS="+breaks, "LISTING="+file, "STATUS="+status)
 		out, err := cmd.CombinedOutput()
 		if strings.Contains(string(out), draftText) {
 			t.Errorf("the script prints the draft's text:\n%s", out)
@@ -107,7 +118,7 @@ func page(t *testing.T, releases ...listed) string {
 const oneBreak = `["` + answerName + `"]`
 
 func TestTheReleaseWorkflowReadsNotesAsTheCheckDoes(t *testing.T) {
-	read := draftReader(t)
+	read := draftReader(t, "v1.2.0")
 	same := func(notes string, want bool) {
 		t.Helper()
 		passed, printed := read(oneBreak, page(t, listed{"v1.2.0", true, draftText + "\n" + notes}), "0")
@@ -124,7 +135,7 @@ func TestTheReleaseWorkflowReadsNotesAsTheCheckDoes(t *testing.T) {
 }
 
 func TestTheReleaseWorkflowStopsAReleaseAndSaysWhy(t *testing.T) {
-	read := draftReader(t)
+	read := draftReader(t, "v1.2.0")
 	const two = `["example.com/lib.Answer","example.com/lib.T.F"]`
 	draft := func(notes any) listed { return listed{"v1.2.0", true, notes} }
 	other := listed{"v1.1.0", true, answerNote + fieldNote}
@@ -150,6 +161,16 @@ func TestTheReleaseWorkflowStopsAReleaseAndSaysWhy(t *testing.T) {
 	} {
 		if passed, printed := read(c.breaks, c.listing, c.status); passed != c.passes || !strings.Contains(printed, c.says) {
 			t.Errorf("with %s: the script passed: %t, want %t, and printed\n%s\nwant %q", c.when, passed, c.passes, printed, c.says)
+		}
+	}
+}
+
+// A line break in the tag would start another workflow command.
+func TestTheReleaseWorkflowTakesOnlyAReleaseTag(t *testing.T) {
+	for _, tag := range []string{"", "1.2.0", "v1.2.0\n::stop-commands::x", "v1.2.0 "} {
+		passed, printed := draftReader(t, tag)(oneBreak, page(t, listed{tag, true, answerNote}), "0")
+		if want := "::error::The tag isn't a release tag, such as v1.2.3.\n"; passed || printed != want {
+			t.Errorf("for the tag %q the script passed: %t, and printed %q, want %q", tag, passed, printed, want)
 		}
 	}
 }

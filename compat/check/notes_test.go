@@ -259,7 +259,7 @@ var aNameCountsWhole = map[string]bool{
 func TestANameCountsWhole(t *testing.T) {
 	for text, want := range aNameCountsWhole {
 		if got := names(text, answerName); got != want {
-			t.Errorf("%q holds the answerName: %t, want %t", text, got, want)
+			t.Errorf("%q holds the name: %t, want %t", text, got, want)
 		}
 	}
 }
