@@ -10,10 +10,10 @@ import (
 )
 
 // A person can switch a session's model or rename it after launch, and
-// Claude Code saves the new value in the session's options. Retask honours
-// the session's current setup: the saved --model and --name are never
-// compared with the launch record, before the stop or after the wake. The
-// permission mode, settings and plugin directories still are.
+// Claude Code may save the new value in the session's options. Retask wakes
+// the session on the saved --model and --name, whatever they are, and never
+// compares them with the launch record, before the stop or after the wake.
+// The permission mode, settings and plugin directories still are.
 
 // withSaved returns the record's saved options with flag's value replaced.
 func withSaved(rec workspace.LaunchRecord, flag, value string) []string {

@@ -74,10 +74,11 @@ prompt is passed to the resumed session.
 The recorded model isn't always the one the session last ran on: a switch made
 while it ran isn't in the record. Resume never refuses for that and doesn't
 change it: it names both models, on a "model:" line or in the --json
-document's models object. No such report means niwa can tell no difference,
-not that the two are the same: a short name such as opus counts as any version
-in its family, a suffix such as [1m] is ignored, and nothing is said when the
-record has no model or the end of the transcript names none.
+document's models object, also when it can't tell whether the two are the
+same. No such report means niwa can tell no difference, not that the two are
+the same: a short name such as opus counts as any version in its family, a
+suffix such as [1m] is ignored, and nothing is said when the record has no
+model or the end of the transcript names none.
 
 A hold the session set with niwa wait set is kept and printed: another session
 can run resume, and starting a session again says nothing about whether its

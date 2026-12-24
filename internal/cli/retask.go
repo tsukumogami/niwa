@@ -83,13 +83,14 @@ launches a worker with. It doesn't compare --model or --name: a session
 whose saved model or name changed after launch is woken with the saved ones.
 
 The wake runs on the saved --model, and Claude Code doesn't always save a
-switch made while the session ran, so a worker can come back on another model
-than the one it last ran on. Retask never refuses for that and can't change
-it: it names both models, on a "model:" line or in the --json document's
-models object. No such report means niwa can tell no difference, not that the
-two are the same: a short name such as opus counts as any version in its
-family, a suffix such as [1m] is ignored, and nothing is said when the worker
-has no saved --model or the end of its transcript names none.
+switch made while the session ran, so a worker can come back on another
+model than the one it last ran on. Retask never refuses for that and can't
+change it: it names both models, on a "model:" line or in the --json
+document's models object, also when it can't tell whether the two are the
+same. No such report means niwa can tell no difference, not that the two are
+the same: a short name such as opus counts as any version in its family, a
+suffix such as [1m] is ignored, and nothing is said when the worker has no
+saved --model or the end of its transcript names none.
 
 A worker waiting on a person isn't refused. One blocked on a permission
 prompt, with an AskUserQuestion or ExitPlanMode call still open, or whose job
@@ -310,9 +311,9 @@ const (
 	retaskCopyLeft         = "copy-left"
 	retaskWakeUnconfirmed  = "wake-unconfirmed"
 	// retaskWokeWithDrift is a wake that continued the same session but left
-	// saved options that differ from the launch record, the model above all:
-	// Claude Code writes the model a session resolved at startup into its own
-	// saved options, so a wake can come back on a model nobody launched it on.
+	// saved options that differ from the launch record. The model isn't one
+	// of the options compared: a difference there is reported, never refused
+	// (modelDifference).
 	retaskWokeWithDrift = "woke-with-drift"
 	// retaskHoldUnreadable is a session whose hold record is there but
 	// can't be read, or, for a caller whose AdmitHeld checks a held
@@ -1026,7 +1027,8 @@ type retaskRun struct {
 //     then, for every worker, read the transcript again: the calls it still
 //     holds open are what the wake declines, labelled and composed into the
 //     task ahead of the caller's prompt;
-//  6. run PreWake;
+//  6. run PreWake, then read the saved model and the one the session last ran
+//     on, which only the result reports: neither read refuses anything;
 //  7. re-read the listing and the job state, check a launch record's
 //     environment again now the worker can't write its instance
 //     (checkRecordedEnvironmentDirs), and snapshot the sessions
@@ -1316,6 +1318,17 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		}
 	}
 
+	// (6a) Both models, read after the stop and before the woken session adds
+	// its turns, and before the final re-read so nothing slow comes between
+	// that and the wake. The saved options are read again, since a switch
+	// saved while the worker stopped is the model the wake runs on; options
+	// that can't be read say nothing.
+	if opts, err := readSavedOptionsFunc(r.jobsDir, v.SessionID); err == nil {
+		if saved, _, ok := savedModel(opts); ok {
+			r.res.Models = readModelDifference(saved, r.transcript, v.Spec.KnownModels)
+		}
+	}
+
 	// (7) The final re-read. A refusal from here on tells PostCommit, so a
 	// caller can undo what PreWake wrote.
 	before, res, err := r.finalReread()
@@ -1382,15 +1395,6 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	}
 	if retaskSendsResumeLine(c.Kind) {
 		task = withResumeLine(r.res.Stopped, task)
-	}
-	// Both models are read here, after the stop and before the woken session
-	// adds its turns. The saved options are read again, since a switch saved
-	// while the worker stopped is the model the wake runs on; options that
-	// can't be read say nothing.
-	if opts, err := readSavedOptionsFunc(r.jobsDir, v.SessionID); err == nil {
-		if saved, _, ok := savedModel(opts); ok {
-			r.res.Models = readModelDifference(saved, r.transcript, v.Spec.KnownModels)
-		}
 	}
 	r.wakeOut = newWakeTail()
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)

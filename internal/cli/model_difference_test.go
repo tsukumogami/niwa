@@ -354,7 +354,7 @@ func TestModelHelp(t *testing.T) {
 		for _, want := range []string{
 			"never refuses for that",
 			"names both models",
-			"models object",
+			"models object, also when it can't tell whether the two are the same",
 			"niwa can tell no difference, not that the two are the same",
 			"a short name such as opus counts as any version in its family",
 			"a suffix such as [1m] is ignored",
