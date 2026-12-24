@@ -22,7 +22,9 @@
 // prompts "system" or "sdk". Tool results carry no labels, but the one that
 // follows a permission prompt carries permissionDecision.source, which is
 // "user_temporary" or "user_reject" when a person answered the prompt and
-// "config" or "hook" when a setting, the permission mode or a hook did.
+// "config" or "hook" when a setting, the permission mode or a hook did. A
+// compaction's summary (isCompactSummary) copies the turnOrigin of the turn
+// that was running, and is nobody's turn whatever it says.
 package activity
 
 import (
@@ -70,6 +72,10 @@ type Turn struct {
 	At       time.Time
 	Human    bool
 	Readable bool
+	// By is set on an unreadable line only: the time of the next dated line
+	// that could be decoded, which it was written no later than. It is zero
+	// when none follows, and the line may then be as new as the read.
+	By time.Time
 }
 
 // Result is what one scan found.
@@ -88,13 +94,21 @@ type Result struct {
 	// that nothing on them settles (see Doubt), in file order. Only Released
 	// reads them.
 	Doubts []Doubt
-	// FirstAt is the time of the first dated line the read reached, whatever
-	// kind of line it is; zero when none is dated.
+	// FirstAt is the time of the first dated line the scan could decode,
+	// whatever kind of line it is; zero when there is none.
 	FirstAt time.Time
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
-	// turn and an empty result means no turn exists at all.
+	// turn, unless Continued says otherwise, and an empty result means no turn
+	// exists at all.
 	Whole bool
+	// Continued is true when a compaction summary comes before the first
+	// human-labelled turn. In a whole read, that turn is then not the opening
+	// turn. It means nothing for a read that isn't whole.
+	Continued bool
+	// UndatedAnswer is true when a person's answer to a permission prompt
+	// carries no usable time, so it isn't in Answers.
+	UndatedAnswer bool
 }
 
 // entry is the projection a transcript line is decoded into. It holds the
@@ -103,11 +117,12 @@ type Result struct {
 // `message` stays out of both, since it is most of a line: holdsToolResult
 // reads its kind from the line, for the entries that need it.
 type entry struct {
-	Type         string `json:"type"`
-	IsSidechain  bool   `json:"isSidechain"`
-	TurnOrigin   string `json:"turnOrigin"`
-	PromptSource string `json:"promptSource"`
-	Origin       struct {
+	Type             string `json:"type"`
+	IsSidechain      bool   `json:"isSidechain"`
+	IsCompactSummary bool   `json:"isCompactSummary"`
+	TurnOrigin       string `json:"turnOrigin"`
+	PromptSource     string `json:"promptSource"`
+	Origin           struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
 	PermissionDecision struct {
@@ -165,16 +180,36 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	var (
 		buf  []byte
 		proj projector
+		// unplaced counts the unreadable lines at the end of res.Turns that
+		// no dated line has followed yet.
+		unplaced int
 	)
 	for {
 		line, tooLong, err := readLine(r, &buf)
 		if len(line) > 0 || tooLong {
 			e, ok := decodeLine(&proj, line, tooLong)
+			if at := lineTime(e, ok); !at.IsZero() {
+				if res.FirstAt.IsZero() {
+					res.FirstAt = at
+				}
+				for ; unplaced > 0; unplaced-- {
+					res.Turns[len(res.Turns)-unplaced].By = at
+				}
+			}
 			switch t, kind := judge(e, ok); kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
+				if !t.Readable {
+					unplaced++
+				}
 			case lineAnswer:
 				res.Answers = append(res.Answers, t.At)
+			case lineUndatedAnswer:
+				res.UndatedAnswer = true
+			case lineSummary:
+				if !slices.ContainsFunc(res.Turns, func(t Turn) bool { return t.Human }) {
+					res.Continued = true
+				}
 			}
 			res.noteDoubt(&proj, line, e, ok)
 		}
@@ -224,6 +259,19 @@ func readLine(r *bufio.Reader, buf *[]byte) (line []byte, tooLong bool, err erro
 	}
 }
 
+// lineTime is when a line of any kind was written, zero when it couldn't be
+// decoded or carries no time.
+func lineTime(e entry, ok bool) time.Time {
+	if !ok {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+	if err != nil {
+		return time.Time{}
+	}
+	return at
+}
+
 // What judge found on a line.
 const (
 	// lineOther is anything that is neither a prompt nor a person's answer.
@@ -234,6 +282,10 @@ const (
 	// lineAnswer is a main-chain entry recording a person's answer to a
 	// permission prompt; the Turn carries only its time.
 	lineAnswer
+	// lineUndatedAnswer is such an answer with no usable time.
+	lineUndatedAnswer
+	// lineSummary is a main-chain compaction summary, which is nobody's turn.
+	lineSummary
 )
 
 // decodeLine decodes one line. ok is false for a line that can't be decoded or
@@ -262,6 +314,12 @@ func judge(e entry, ok bool) (Turn, int) {
 	if e.Type != "user" || e.IsSidechain {
 		return Turn{}, lineOther
 	}
+	// Claude Code writes a compaction's summary as a user entry labelled like
+	// the turn it interrupted, so its turnOrigin says nothing about who wrote
+	// it. The interrupted turn has an entry of its own.
+	if e.IsCompactSummary {
+		return Turn{}, lineSummary
+	}
 	// A prompt carries at least one origin label; a tool result carries none,
 	// though one that follows a permission prompt says who answered it.
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
@@ -270,7 +328,7 @@ func judge(e entry, ok bool) (Turn, int) {
 		}
 		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
 		if err != nil {
-			return Turn{}, lineOther
+			return Turn{}, lineUndatedAnswer
 		}
 		return Turn{At: at, Readable: true}, lineAnswer
 	}
@@ -359,8 +417,9 @@ func ProgramEntries(times ...time.Time) []Entry {
 // isn't dated more than FutureSlack after now. The opening turn is the first
 // human-labelled turn of a transcript read from its start: in a session niwa
 // dispatched it is the dispatch prompt, which Claude Code labels exactly like
-// typing. Its line is never unreadable for length: a command-line argument is
-// capped well under MaxLine.
+// typing. A transcript with a compaction summary before that turn no longer
+// holds its opening turn (Result.Continued). The opening turn's line is never
+// unreadable for length: a command-line argument is capped well under MaxLine.
 //
 // ledger is when programs put prompts of their own into the transcript (the
 // session-state ledger's entries: niwa's retasks, watch continuations and
@@ -468,6 +527,45 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 	return checkpointFact(cp.LastPersonAt)
 }
 
+// QuietBeyondRead reports whether a, the person's activity resolved from the
+// scan res, is unknown only because the person's turn could sit before the part
+// the scan read, and any such turn is at least within old at now. A line dated
+// exactly within ago is old enough. a may also be the unattributed activity of
+// the same scan (Unattributed): what makes this false covers both.
+//
+// It relies on a transcript's lines being in time order, so that everything
+// the scan didn't reach was written no later than the first dated line it did
+// (Result.FirstAt). It is false when no line it read is dated, when that first
+// line is dated after now, and for every other activity: a known one, an
+// ambiguous claim, or a transcript that couldn't be read. It says nothing of
+// when the turn was, so an activity it settles is still unknown.
+//
+// It is also false when the part that was read holds something newer than
+// within that Resolve passed over but could be a person's: a line that can't be
+// read, unless a later line shows it is old (Turn.By); a turn or answer dated
+// ahead; and a human-labelled turn a ledger entry claimed. A claim can be
+// wrong here: when the read starts between a program's turn and a person's,
+// the entry for the first claims the second. So a program's own recent turn
+// makes it false too. An answer with no time makes it false for as long as the
+// read holds it.
+func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration) bool {
+	if a.State != StateUnknown || a.Reason != ReasonBeyondRead || res.UndatedAnswer {
+		return false
+	}
+	old := func(at time.Time) bool { return !at.IsZero() && !now.Before(at.Add(within)) }
+	for _, t := range res.Turns {
+		if !t.Readable && !old(t.By) || t.Human && !old(t.At) {
+			return false
+		}
+	}
+	for _, at := range res.Answers {
+		if !old(at) {
+			return false
+		}
+	}
+	return old(res.FirstAt)
+}
+
 // ApplyUnattributedCheckpoint is ApplyCheckpoint for the unattributed fact
 // Unattributed resolved: a beyond-read result whose tail reaches back to the
 // checkpoint's size takes the checkpoint's last unattributed turn, and any
@@ -554,12 +652,12 @@ type candidate struct {
 }
 
 // candidates are the scan's readable human-labelled turns, less the opening
-// turn of a whole read and any dated more than FutureSlack after now, in time
-// order.
+// turn of a whole read that holds it and any dated more than FutureSlack after
+// now, in time order.
 func candidates(res Result, now time.Time) []candidate {
 	limit := now.Add(FutureSlack)
 	var turns []candidate
-	opening := res.Whole
+	opening := res.Whole && !res.Continued
 	for i, t := range res.Turns {
 		if !t.Readable || !t.Human {
 			continue

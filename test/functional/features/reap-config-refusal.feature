@@ -176,6 +176,34 @@ Feature: niwa reap refuses repository configuration that names a program
     And no marker-writing script ran
 
   @critical
+  Scenario: a filter planted between the scan's configuration read and its status, and still configured after it, keeps the unit and says a program may have run
+    Given a fake claude for dispatch with session "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c713"
+    When I run "niwa dispatch config-plant-scan --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When repo "tools/myapp" of the dispatch instance selects filter x for every path and has a stat-dirty tracked file
+    And the dispatch session "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c713" is deleted from the Agent View
+    And a marker-writing filter x is planted between the scan's configuration read and its status
+    And I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output gives the dispatch instance the verdict "keep"
+    And the output contains "a program may have run during git status: repository configuration names a program: filter.x.clean"
+
+  @critical
+  Scenario: the same unit with no filter planted is judged removable
+    Given a fake claude for dispatch with session "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c714"
+    When I run "niwa dispatch config-plant-none --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When repo "tools/myapp" of the dispatch instance selects filter x for every path and has a stat-dirty tracked file
+    And the dispatch session "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c714" is deleted from the Agent View
+    And I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output gives the dispatch instance the verdict "reap"
+    And the output does not contain "a program may have run"
+    And no marker-writing script ran
+
+  @critical
   Scenario: a filter planted after the re-read's configuration read and before its status keeps the unit
     Given a fake claude for dispatch with session "c7c7c7c7-c7c7-4c7c-8c7c-c7c7c7c7c708"
     When I run "niwa dispatch config-plant-reread --detach" from the workspace root

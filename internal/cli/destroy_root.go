@@ -74,6 +74,7 @@ func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspac
 		workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
 		workspace.WithRepositoryWalk(walk),
 		workspace.WithGitCommand(scanEnv.ScanCommand),
+		workspace.WithRecheck(scanEnv.ScanRecheck),
 		workspace.WithCaseTwins(removal.DropCaseTwins),
 		workspace.WithRemoteFetch(scanEnv.ScanFetch),
 	}

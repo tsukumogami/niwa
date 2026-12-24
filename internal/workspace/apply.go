@@ -179,6 +179,11 @@ type Applier struct {
 	// instance keeps to the same rule (see MaterializeContext.ReviewEnv).
 	ReviewInstance bool
 
+	// ClaimedInstance says the caller made the instance directory for this
+	// Create, to hold its name, so a Create that fails may remove it. It is
+	// honored only while the directory holds nothing but the claim marker.
+	ClaimedInstance bool
+
 	// MachineConfig is the developer's machine config, the authority
 	// policy's machine layer for the warnings apply prints. nil means the
 	// pipeline loads it itself when it reaches that step; a config that
@@ -570,8 +575,8 @@ type pipelineResult struct {
 	// finish, in classification order. A sibling of warnings: the pipeline
 	// carries the outcome out as data rather than as an error, so that
 	// Create and Apply can attach a verdict line to their summary without
-	// the failure reaching the pipeline's error path — which on create runs
-	// os.RemoveAll over the instance root.
+	// the failure reaching the pipeline's error path — which on create
+	// removes an instance root the create made.
 	setupIncomplete  []string
 	overlayURL       string   // set when convention discovery succeeds; empty otherwise
 	overlayCommit    string   // HEAD SHA when overlayURL was set; empty otherwise
@@ -695,6 +700,10 @@ func worktreeSetupLocation(repo, worktreePath string) string {
 // also derives instanceName and the resolved agent from it, and silently
 // swapping it underneath would leave those disagreeing with what is written.
 //
+// A create that fails removes the instance directory only when this call made
+// it, or when ClaimedInstance is set and it held nothing but the claim marker.
+// Any other directory is kept, and the error is a KeptInstanceError.
+//
 // Create is CreateWith with zero-valued options; every caller but niwa
 // workspace make goes through it, so their behaviour is the pipeline's
 // default.
@@ -718,7 +727,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	}
 
 	instanceRoot := filepath.Join(workspaceRoot, instanceName)
-	if err := os.MkdirAll(instanceRoot, 0o755); err != nil {
+	folder, err := openCreateFolder(instanceRoot, a.ClaimedInstance)
+	if err != nil {
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
 
@@ -732,12 +742,10 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// perhaps an empty .niwa/ or a temp file in it), which a later create
 	// reclaims. The caller holds the instance lock for the whole create.
 	if err := MarkProvisioning(instanceRoot, now); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("recording the instance as being made: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("recording the instance as being made: %w", err))
 	}
 	if err := createStepHook(createStepMarker); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 
 	// Ensure the instance root's .gitignore covers *.local* and the
@@ -745,20 +753,17 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// because they have to sit where their agent reads them; running
 	// create twice on the same instance is a no-op after the first run.
 	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("preparing instance .gitignore: %w", err))
 	}
 	if err := createStepHook(createStepGitignore); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 	// The directory now holds the marker and the .gitignore, so it is no
 	// longer a bare claim a later create could take for a killed one's: the
 	// claim marker has done its job and goes.
 	RemoveInstanceClaimMarker(instanceRoot)
 	if err := createStepHook(createStepClaimDropped); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 
 	// Load init-time state from the workspace root. `niwa init` writes
@@ -776,8 +781,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	fetcher, _ := a.GitHubClient.(FetchClient)
 	configConverted, teamConfigRank, err := EnsureConfigSnapshotWithStatus(ctx, configDir, config.TeamConfigMarkerSet(), fetcher, a.Reporter)
 	if err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("refreshing team config: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("refreshing team config: %w", err))
 	}
 
 	// Resolve the effective workspace name early. Doing this before
@@ -787,8 +791,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// instanceNumberFromName below without being recomputed.
 	configName, err := EffectiveConfigName(initState, cfg)
 	if err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("resolving effective workspace name: %w", err))
 	}
 
 	var initOverlayURL string
@@ -819,8 +822,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		reviewEnv:            a.ReviewInstance,
 	})
 	if err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 
 	// PRD R28: emit the lazy-conversion `note:` once per workspace.
@@ -866,7 +868,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	saveWorkspaceRootDisclosures(workspaceRoot, initState, result.disclosedNotices)
 
 	// Claude trust is the last thing written, once nothing but the state save
-	// can fail: the failure path above removes the instance directory and
+	// can fail: the failure path above removes a directory this create made and
 	// saves no state, so trust written earlier would be left with no record
 	// to withdraw it. A new instance has no earlier grant, and initState is
 	// the workspace root's state, whose grant (if any) names the root's key,
@@ -911,15 +913,14 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	}
 
 	if err := createStepHook(createStepBeforeReady); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 	if err := a.saveInstanceState(instanceRoot, state); err != nil {
 		if errors.Is(err, errSimulatedKill) {
 			return CreateOutcome{}, err
 		}
 		a.undoClaudeTrust(trust.undos)
-		return CreateOutcome{}, fmt.Errorf("saving instance state: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("saving instance state: %w", err))
 	}
 	// Provisioning is done: the pipeline, the plugin pre-warm and the setup
 	// scripts have run, and nothing else has written into the instance yet.
@@ -953,8 +954,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// from the pipeline's error return: the instance is prepared and stays on
 	// disk, the record of what niwa wrote outside it is already in the state
 	// file, and the failure still reaches the user as a named error (R20).
-	// Returning it from the pipeline instead would run this path's os.RemoveAll
-	// over an instance whose only problem is outside it.
+	// Returning it from the pipeline instead would discard an instance whose
+	// only problem is outside it.
 	if result.procedureErr != nil {
 		return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, result.procedureErr
 	}

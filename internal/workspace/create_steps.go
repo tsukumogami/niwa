@@ -2,7 +2,10 @@ package workspace
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // The named points of a create where a test can stop it, to reproduce a kill
@@ -20,12 +23,151 @@ const (
 // nothing cleaned up, as a kill would. Production leaves it as it is.
 var createStepHook = func(step string) error { return nil }
 
-// discardFailedCreate removes the directory a create that failed (without
-// being killed) was building, so a failure leaves nothing behind. A simulated
-// kill leaves it, as a real one does.
-func discardFailedCreate(instanceRoot string, err error) {
-	if errors.Is(err, errSimulatedKill) {
-		return
+// createFolder is the directory a create builds in, and what the create may do
+// with it when it fails. Only a folder this create made, or one its caller
+// claimed for it that held nothing else, is the create's to remove.
+type createFolder struct {
+	path  string
+	owned bool
+	// marker is the .niwa/instance.json a found folder already held, nil when
+	// it had none.
+	marker []byte
+	// hadStateDir says a found folder already had a .niwa, a link included.
+	hadStateDir bool
+}
+
+// KeptInstanceError is a create's failure in a folder that was there before
+// the create: the folder was kept. It wraps the failure itself.
+type KeptInstanceError struct {
+	Path string
+	Err  error
+}
+
+func (e *KeptInstanceError) Error() string {
+	return e.Err.Error() + "\n" + e.Notice()
+}
+
+func (e *KeptInstanceError) Unwrap() error { return e.Err }
+
+// Notice says the folder was kept, and what in it the create may still have
+// changed.
+func (e *KeptInstanceError) Notice() string {
+	return "The folder " + e.Path + " was there before this create, so niwa kept it. " +
+		"Files niwa writes there, such as CLAUDE.md, may have been overwritten, " +
+		"and a repository folder without a .git may have been cleared."
+}
+
+// openCreateFolder makes the directory at path, or takes the one already
+// there. claimed says the caller made the directory for this create; it counts
+// only while the directory holds nothing but the claim marker.
+func openCreateFolder(path string, claimed bool) (createFolder, error) {
+	f := createFolder{path: path}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return f, err
 	}
-	_ = os.RemoveAll(instanceRoot)
+	err := os.Mkdir(path, 0o755)
+	if err == nil {
+		f.owned = true
+		return f, nil
+	}
+	if fi, statErr := os.Stat(path); statErr != nil || !fi.IsDir() {
+		return f, err
+	}
+	if claimed && holdsOnlyClaim(path) {
+		f.owned = true
+		return f, nil
+	}
+	stateDir := filepath.Join(path, StateDir)
+	if _, err := os.Lstat(stateDir); err == nil {
+		f.hadStateDir = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return f, err
+	}
+	f.marker, err = os.ReadFile(filepath.Join(stateDir, StateFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return f, err
+	}
+	return f, nil
+}
+
+// holdsOnlyClaim reports whether dir is empty or holds only the claim marker.
+// The marker may be missing: writing it is best-effort.
+func holdsOnlyClaim(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() != InstanceClaimMarker {
+			return false
+		}
+	}
+	return true
+}
+
+// discard ends a create that failed with err (without being killed) and
+// returns the error to report. A folder the create owns is removed, so a
+// failure leaves nothing behind. One it found is kept, with its instance
+// marker back as it was. A simulated kill leaves everything, as a real one
+// does.
+func (f createFolder) discard(err error) error {
+	if errors.Is(err, errSimulatedKill) {
+		return err
+	}
+	if f.owned {
+		_ = os.RemoveAll(f.path)
+		return err
+	}
+	return f.keep(err)
+}
+
+// keep puts a found folder's instance marker back and wraps err to say the
+// folder was kept. A folder that had no marker is left without one: with this
+// create's, niwa would list it as an instance and could later remove it.
+func (f createFolder) keep(err error) error {
+	stateDir := filepath.Join(f.path, StateDir)
+	marker := filepath.Join(stateDir, StateFile)
+	var markerErr error
+	if f.marker != nil {
+		markerErr = replaceMarker(marker, f.marker)
+	} else if markerErr = os.Remove(marker); errors.Is(markerErr, fs.ErrNotExist) {
+		markerErr = nil
+	}
+	if markerErr != nil {
+		err = fmt.Errorf("%w (and its instance marker couldn't be put back: %v)", err, markerErr)
+	}
+	// Remove takes an empty directory, but also a link to a full one, so only
+	// a .niwa this create made may go.
+	if !f.hadStateDir {
+		_ = os.Remove(stateDir)
+	}
+	return &KeptInstanceError{Path: f.path, Err: err}
+}
+
+// replaceMarker writes data over the instance marker at path through a rename,
+// as SaveState does, so a kill can't leave half of it. It keeps the file's
+// mode.
+func replaceMarker(path string, data []byte) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), stateTempPrefix+"*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(fi.Mode().Perm())
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }

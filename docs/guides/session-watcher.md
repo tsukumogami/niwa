@@ -2041,9 +2041,37 @@ turn newer than the count's start begins it again at zero. The person's last
 turn is read the way the removal keep's 72-hour activity window reads it
 ([ephemeral-session-instances.md](ephemeral-session-instances.md)), so the
 two never disagree on what counts as a person typing: a turn niwa sent
-doesn't. When niwa can't tell when a person last typed, the wake is refused
-`cant-tell`, nothing is held and the count is left as it stands. Just before
-the claim, the wake reads the wake limit and the quiet period once more.
+doesn't, and neither does the summary Claude Code writes when it compacts a
+conversation. When niwa can't tell when a person last typed, the wake is
+refused `cant-tell`, nothing is held and the count is left as it stands.
+
+A long transcript has one exception. niwa reads its last 8 MiB, and a
+person's turn could sit further back. That turn is no newer than the first
+dated line niwa did read, so once that line is as old as the quiet period, the
+period is over and the wake goes on, with the count left as it stands. A
+newer first line, one dated in the future or no dated line at all is still
+refused `cant-tell`. So is a wake while the part niwa read holds something
+that could be a person's and may be newer than the quiet period: a line niwa
+can't read, a permission answer dated in the future, or any turn with a
+person's label. A permission answer with no time refuses the wake for as long
+as it's in the part niwa reads.
+
+The prompts niwa sends carry a person's label too, and a read that starts
+after one of them can take the person's next turn for it. So niwa's own last
+prompt also holds a session like this: it can't be woken until a full quiet
+period after that prompt.
+
+A command a person types, such as `/model`, isn't counted yet, in a
+transcript of any length: like a tool result, its entry carries no label that
+says where it came from. So a wake can arrive while someone is in the session
+and has only typed commands
+([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
+
+The session watcher doesn't use this rule: when it can't tell when a person
+last typed, it leaves the session alone.
+
+Just before the claim, the wake reads the wake limit and the quiet period
+once more.
 
 **niwa stop and claude stop.** What releases a `niwa stop`, and what one that
 fails has done, is under [What a niwa stop holds](#what-a-niwa-stop-holds).
