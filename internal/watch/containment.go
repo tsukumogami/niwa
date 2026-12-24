@@ -107,8 +107,9 @@ const (
 	// that reuses the matcher with a different command can't stand in for niwa's.
 	// The hook has limits:
 	//
-	//   - With watch_sandbox = off, Bash has full access, so the hook is accident
-	//     prevention only, like the post-guard.
+	//   - With watch_sandbox = off, no sandbox holds the Bash commands that run
+	//     without approval, so for them the hook is accident prevention
+	//     only, like the post-guard.
 	//   - In sandbox mode it relies on noEgressSandboxStanza keeping unix sockets
 	//     disallowed, which is what keeps Bash off Claude Code's local
 	//     cross-session inbox.
