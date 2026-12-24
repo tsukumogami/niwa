@@ -166,6 +166,15 @@ func TestWakeFinalReadChecksTheStateFile(t *testing.T) {
 	}
 }
 
+// With an id no state file can be named for, the wake is refused here, not at
+// the ledger write after the stop.
+func TestStateFileThatCannotBeNamedIsRefused(t *testing.T) {
+	s := workerSnapshot{View: workerView{Root: t.TempDir(), SessionID: "../not-an-id"}}
+	if got := hookReason(t, stateFileUsable(s)); got != retaskStateUnknown {
+		t.Errorf("reason = %q, want %q", got, retaskStateUnknown)
+	}
+}
+
 // The refusal isn't read as a busy session's: nothing records it kept up.
 func TestStateFileRefusalIsNotHeldKeptUp(t *testing.T) {
 	s := newStopNoteSession(t)

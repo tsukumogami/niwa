@@ -570,7 +570,7 @@ func stateFileUsable(s workerSnapshot) error {
 	root, id := s.View.Root, s.View.running()
 	path, err := workspace.SessionStatePath(root, id)
 	if err != nil {
-		return nil // no file to name; the ledger entry's write refuses the wake
+		return wakeRefusal(retaskStateUnknown, "the session's state file can't be named: %v", err)
 	}
 	err = workspace.CheckSessionStateFile(root, id)
 	switch {
@@ -589,9 +589,10 @@ func stateFileUsable(s workerSnapshot) error {
 // that is read; a live busy session is refused running before its wait is
 // read and holds nothing. A live waiting session goes on only when its dialog
 // is one the wake may clear (clearableDialog) and its wait holds no task item
-// that hasn't ended (own-task); it then reaches the limits and the switch as a stopped one
-// does, and last the arm (not-armed). So only a stopped session, or a live
-// waiting one PreStop lets through to the stop, reaches the claim.
+// that hasn't ended (own-task); it then reaches the limits, the switch and the
+// state file as a stopped one does, and last the arm (not-armed). So only a
+// stopped session, or a live waiting one PreStop lets through to the stop,
+// reaches the claim.
 //
 // A niwa watch review's dialog is never cleared: a live waiting review is
 // refused running where a live busy session is, before its wait is read, and

@@ -2137,8 +2137,12 @@ those turns as the person's: it is held `quiet-period` until 15 minutes after
 that turn, and then goes on. The session's wake count isn't started again, since
 the turn may be niwa's. So such a turn doesn't release `wake-limit` either: a
 person who answers within two minutes of the tenth wake has to type again once
-the two minutes are over.
-The removal keep and the session watcher don't use this rule.
+the two minutes are over. The removal keep and the session watcher don't use
+this rule.
+
+When niwa can't read the session's state file, it can't tell its own prompts
+from any typed turn, so the same wait runs from the latest one. The wake is then
+refused for the file ([below](#unusable-state-file)).
 
 <a id="uncountable-entries"></a>
 **An entry niwa can't count.** The transcript can hold an entry that may be a
@@ -2266,7 +2270,8 @@ The session isn't woken until the file is put right:
 
 No alert is sent for this refusal
 ([#1821](https://github.com/tsukumogami/niwa/issues/1821)). `niwa wake log` and
-`niwa wake status` show the word alone.
+`niwa wake status` show the word alone. The word has other causes too, such as
+a session list niwa can't read; the pass's line names a file only for this one.
 
 **niwa stop and claude stop.** What releases a `niwa stop`, and what one that
 fails has done, is under [What a niwa stop holds](#what-a-niwa-stop-holds).

@@ -1254,9 +1254,12 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 	}
 }
 
-// stateFileDetail is what a hook's state-unknown refusal says, for the pass's
-// line: which state file stops the wake and why, since the word alone gives a
-// person nothing to repair. It is empty for every other refusal.
+// stateFileDetail is what stateFileUsable's refusal says, for the pass's line:
+// which state file stops the wake and why, since the word alone gives a person
+// nothing to repair. It is empty for every other refusal. That holds because
+// stateFileUsable is the one wake hook that refuses state-unknown with
+// wakeRefusal: a review's checks and retask itself refuse with a
+// workerRefusal.
 func stateFileDetail(reason string, err error) string {
 	var hr *retaskHookRefusal
 	if reason != retaskStateUnknown || !errors.As(err, &hr) || hr.Reason != reason {
