@@ -533,9 +533,14 @@ builds nothing.
 
 A check that can't do its work says so in one line,
 `<check>: did not run: <reason>`, and the reason is `no-earlier-release`,
-`release-unfetchable`, `tool-missing` or `no-pty`. No check gives the last two
-yet. With `CI` set that is a
+`release-unfetchable`, `tool-missing` or `no-pty`. With `CI` set that is a
 failure, unless `compat/did-not-run.txt` declares the check with that reason.
+
+`compatibility` gives `tool-missing` when git or the go command isn't installed,
+and `formats-frozen` when git isn't. `release-notes` never gives a reason: it
+fails. The tests of a caller's standing at a terminal give `no-pty`, as
+`standing-terminal`, when `/usr/bin/script` can't get them a pseudo-terminal.
+
 Until a release holds `compat/consumer`, the compatibility check prints
 `compat-last-release: did not run: no-earlier-release`, which is declared.
 Until one holds `formats/index.json`, the check of released definitions prints

@@ -10,10 +10,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/checkrun"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 )
@@ -32,9 +34,35 @@ type place struct {
 // terminal, and an ancestor walk that stops at the program's parent.
 const hooks = `NIWA_TEST_CALLER_TERMINAL=1 NIWA_TEST_ANCESTRY_STOP_PID=$PPID exec "$0" "$@"`
 
-// from runs a program at at and returns what it left.
-func from(t *testing.T, at place, w *fixturews.Workspace, bin string, args ...string) result {
+// script is the program that gives another a pseudo-terminal.
+var script = "/usr/bin/script"
+
+// scripted is the command that has a shell run line with a pseudo-terminal
+// as its controlling terminal.
+func scripted(line string) []string {
+	if runtime.GOOS == "darwin" {
+		return []string{script, "-q", "/dev/null", "/bin/sh", "-c", line}
+	}
+	return []string{script, "-qec", line, "/dev/null"}
+}
+
+// needsTerminal ends t when the host gives no pseudo-terminal. It is asked
+// before a program runs at one, so that a program that fails there is never
+// taken for a host without one.
+func needsTerminal(t testing.TB) {
 	t.Helper()
+	command := scripted("test -t 1")
+	if err := exec.Command(command[0], command[1:]...).Run(); err != nil {
+		checkrun.DidNotRun(t, "standing-terminal", checkrun.NoPTY)
+	}
+}
+
+// from runs a program at at and returns what it left.
+func from(t testing.TB, at place, w *fixturews.Workspace, bin string, args ...string) result {
+	t.Helper()
+	if at.terminal {
+		needsTerminal(t)
+	}
 	dir := t.TempDir()
 	file := func(name string) string { return filepath.Join(dir, name) }
 	command := append([]string{bin}, args...)
@@ -46,10 +74,8 @@ func from(t *testing.T, at place, w *fixturews.Workspace, bin string, args ...st
 	}
 	line := "'" + strings.Join(command, "' '") + "' >'" + file("stdout") + "' 2>'" + file("stderr") + "'; echo $? >'" + file("exit") + "'"
 	command = []string{"/bin/sh", "-c", line}
-	if at.terminal && runtime.GOOS == "darwin" {
-		command = append([]string{"/usr/bin/script", "-q", "/dev/null"}, command...)
-	} else if at.terminal {
-		command = []string{"/usr/bin/script", "-qec", line, "/dev/null"}
+	if at.terminal {
+		command = scripted(line)
 	}
 
 	// The shell leaves the program to a child of its own and exits, and the
@@ -77,7 +103,7 @@ func from(t *testing.T, at place, w *fixturews.Workspace, bin string, args ...st
 	}
 	status, err := os.ReadFile(file("exit"))
 	if err != nil {
-		t.Fatalf("%s didn't run (at a pseudo-terminal: %t, which needs /usr/bin/script): %v", bin, at.terminal, err)
+		t.Fatalf("%s didn't run (at a pseudo-terminal: %t): %v", bin, at.terminal, err)
 	}
 	exit, err := strconv.Atoi(strings.TrimSpace(string(status)))
 	must(t, err)
@@ -176,16 +202,22 @@ func TestOutsideProgramStandingWithNoAbsoluteRoot(t *testing.T) {
 	p.w.RecordCallerKey(t, p.w.Running)
 	key := config.CallerKeyEnv + "=" + p.w.Running.CallerKey
 	for _, dir := range []string{p.w.Root, filepath.Dir(p.w.Root)} {
-		for _, at := range []place{{terminal: true, dir: dir}, {dir: dir, env: []string{key}}, {dir: dir, env: []string{"CLAUDECODE=1"}}} {
-			want := from(t, at, p.w, p.outside, "-standing", "none")
-			if want.exit != 0 || want.stderr != "" || !strings.Contains(want.stdout, "\nsession \"\"\n") {
-				t.Errorf("in %s with %q and no root, the program gave %+v, want no session named", dir, at.env, want)
-			}
-			for _, root := range []string{".", filepath.Base(p.w.Root), filepath.Join("..", filepath.Base(p.w.Root))} {
-				if got := from(t, at, p.w, p.outside, "-workspace", root, "-standing", "none"); got != want {
-					t.Errorf("in %s with %q and the root %s, the program gave %+v, and with none %+v", dir, at.env, root, got, want)
+		for name, at := range map[string]place{
+			"at a terminal":            {terminal: true, dir: dir},
+			"in a dispatched session":  {dir: dir, env: []string{key}},
+			"with an agent's variable": {dir: dir, env: []string{"CLAUDECODE=1"}},
+		} {
+			t.Run(name+", in "+filepath.Base(dir), func(t *testing.T) {
+				want := from(t, at, p.w, p.outside, "-standing", "none")
+				if want.exit != 0 || want.stderr != "" || !strings.Contains(want.stdout, "\nsession \"\"\n") {
+					t.Errorf("in %s with %q and no root, the program gave %+v, want no session named", dir, at.env, want)
 				}
-			}
+				for _, root := range []string{".", filepath.Base(p.w.Root), filepath.Join("..", filepath.Base(p.w.Root))} {
+					if got := from(t, at, p.w, p.outside, "-workspace", root, "-standing", "none"); got != want {
+						t.Errorf("in %s with %q and the root %s, the program gave %+v, and with none %+v", dir, at.env, root, got, want)
+					}
+				}
+			})
 		}
 	}
 }
@@ -230,5 +262,50 @@ func TestNiwasTestBuildStopsItsWalk(t *testing.T) {
 	at.hooked = true
 	if r := from(t, at, p.w, p.niwa, "destroy", s.Instance, "--force"); r.exit != 0 {
 		t.Errorf("with the walk stopped below the agent, niwa destroy gave %+v", r)
+	}
+}
+
+// ending is a test that records how DidNotRun ended it.
+type ending struct {
+	testing.TB
+	skipped, failed string
+}
+
+func (e *ending) Skip(args ...any)  { e.skipped = fmt.Sprint(args...); runtime.Goexit() }
+func (e *ending) Fatal(args ...any) { e.failed = fmt.Sprint(args...); runtime.Goexit() }
+
+// Where the host gives no pseudo-terminal, a program that needs one isn't run
+// and its test says so. One that needs none runs, and one that fails at a
+// terminal is judged by what it left.
+func TestAHostWithNoTerminal(t *testing.T) {
+	w := fixturews.New(t)
+	failing := func(t testing.TB, at place) result {
+		at.dir = w.Root
+		return from(t, at, w, "/bin/sh", "-c", "echo ran; exit 3")
+	}
+	if got := failing(t, place{terminal: true}); got != (result{stdout: "ran\n", exit: 3}) {
+		t.Errorf("at a terminal, a program that fails gave %+v", got)
+	}
+
+	const line = "standing-terminal: did not run: no-pty"
+	real := script
+	t.Cleanup(func() { script = real })
+	refuses := filepath.Join(t.TempDir(), "script")
+	must(t, os.WriteFile(refuses, []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	for _, script = range []string{refuses, filepath.Join(t.TempDir(), "gone")} {
+		if got := failing(t, place{}); got != (result{stdout: "ran\n", exit: 3}) {
+			t.Errorf("with no terminal needed, the program gave %+v", got)
+		}
+		for _, ci := range []string{"true", ""} {
+			t.Setenv("CI", ci)
+			e, ran := &ending{TB: t}, false
+			var over sync.WaitGroup
+			over.Go(func() { failing(e, place{terminal: true}); ran = true })
+			over.Wait()
+			if ci == "" && (e.skipped != line || e.failed != "") ||
+				ci != "" && (e.skipped != "" || !strings.HasPrefix(e.failed, line+"\n") || !strings.Contains(e.failed, checkrun.ListFile)) || ran {
+				t.Errorf("with %s and CI=%q, the test was skipped with %q and failed with %q, and went on: %t", script, ci, e.skipped, e.failed, ran)
+			}
+		}
 	}
 }

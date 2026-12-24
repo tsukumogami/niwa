@@ -313,7 +313,7 @@ func names(doc sessionlist.Document, root string) []string {
 	return nil
 }
 
-func contents(t *testing.T, path string) []byte {
+func contents(t testing.TB, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	must(t, err)
@@ -326,7 +326,7 @@ func replace(t *testing.T, path, body string) {
 	must(t, os.WriteFile(path, []byte(body), 0o600))
 }
 
-func must(t *testing.T, err error) {
+func must(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)

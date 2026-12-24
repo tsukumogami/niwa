@@ -197,3 +197,107 @@ func TestEarlierRelease(t *testing.T) {
 		t.Errorf("in a shallow clone, earlierRelease gave %q, %q and %v", tag, why, err)
 	}
 }
+
+// installed makes the PATH hold nothing but the given programs, each this
+// host's own or, for one in broken, a program that exits with an error.
+func installed(t *testing.T, programs, broken []string) {
+	t.Helper()
+	dir := t.TempDir()
+	add := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range programs {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		add(name, "exec '"+path+"' \"$@\"")
+	}
+	for _, name := range broken {
+		add(name, "echo '"+name+" is broken' >&2; exit 1")
+	}
+	t.Setenv("PATH", dir)
+}
+
+func TestAMissingProgramIsReported(t *testing.T) {
+	undeclared := newClone(t, nil)
+	declared := newClone(t, map[string]string{checkrun.ListFile: "compatibility tool-missing\nformats-frozen tool-missing\n"})
+	for _, c := range []struct {
+		check string
+		has   []string
+	}{
+		{"compatibility", nil}, {"compatibility", []string{"go"}}, {"compatibility", []string{"git"}},
+		{"formats-frozen", nil}, {"formats-frozen", []string{"go"}},
+	} {
+		for _, k := range []struct {
+			name, root, ci string
+			status         int
+		}{
+			{"undeclared in CI", undeclared, "true", 1},
+			{"declared in CI", declared, "true", 0},
+			{"undeclared outside CI", undeclared, "", 0},
+		} {
+			t.Run(strings.Join(append([]string{c.check, "with"}, c.has...), " ")+", "+k.name, func(t *testing.T) {
+				installed(t, c.has, nil)
+				t.Setenv("CI", k.ci)
+				status, stdout, stderr := runIn(t, k.root, c.check)
+				if status != k.status || stdout != c.check+": did not run: tool-missing\n" || strings.Contains(stderr, checkrun.ListFile) != (status == 1) {
+					t.Errorf("the check exited %d and printed %q and %q, want %d", status, stdout, stderr, k.status)
+				}
+			})
+		}
+	}
+
+	root := published(t)
+	installed(t, []string{"git"}, nil)
+	if status, stdout, stderr := frozen(t, root); status != 0 || stdout != "every definition v1.1.0 holds is as it was released (2)\n" || stderr != "" {
+		t.Errorf("without the go command, formats-frozen exited %d and printed %q and %q", status, stdout, stderr)
+	}
+}
+
+// A program that is there and fails is a failure, wherever the check runs.
+func TestAProgramThatFailsIsNotMissing(t *testing.T) {
+	root := newClone(t, nil)
+	for _, c := range []struct{ check, broken, other string }{
+		{"compatibility", "git", "go"}, {"compatibility", "go", "git"}, {"formats-frozen", "git", "go"},
+	} {
+		for _, ci := range []string{"true", ""} {
+			t.Run(c.check+" with a broken "+c.broken+", CI="+ci, func(t *testing.T) {
+				installed(t, []string{c.other}, []string{c.broken})
+				t.Setenv("CI", ci)
+				if status, stdout, stderr := runIn(t, root, c.check); status != 1 || stdout != "" || !strings.Contains(stderr, c.broken+" is broken") {
+					t.Errorf("the check exited %d and printed %q and %q, want the program's own error", status, stdout, stderr)
+				}
+			})
+		}
+	}
+}
+
+// The commit descends from a release that holds the outside program and the
+// definitions, and the clone can't show it. The committed list lets neither
+// check pass in CI.
+func TestAReleaseTheCloneCantShowFailsInCI(t *testing.T) {
+	list, err := os.ReadFile(filepath.Join("..", "..", checkrun.ListFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := published(t)
+	commit(t, full, map[string]string{checkrun.ListFile: string(list)})
+	shallow := filepath.Join(t.TempDir(), "clone")
+	run(t, t.TempDir(), "clone", "-q", "--depth", "1", "file://"+full, shallow)
+	noTags := filepath.Join(t.TempDir(), "clone")
+	run(t, t.TempDir(), "clone", "-q", "--no-tags", "file://"+full, noTags)
+	for where, root := range map[string]string{"a shallow clone": shallow, "a clone with no release tag": noTags} {
+		for check, name := range map[string]string{"compatibility": lastRelease, "formats-frozen": "formats-frozen"} {
+			for ci, want := range map[string]int{"true": 1, "": 0} {
+				t.Setenv("CI", ci)
+				status, stdout, stderr := runIn(t, root, check)
+				if status != want || !strings.HasSuffix(stdout, name+": did not run: release-unfetchable\n") || strings.Contains(stderr, checkrun.ListFile) != (want == 1) {
+					t.Errorf("in %s with CI=%q, %s exited %d and printed\n%s\nand %q, want %d", where, ci, check, status, stdout, stderr, want)
+				}
+			}
+		}
+	}
+}

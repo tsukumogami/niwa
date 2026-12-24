@@ -36,8 +36,12 @@ func Conditions() []Condition {
 }
 
 // Checks are the names a check reports itself under. Each says which part of
-// a check didn't run.
-func Checks() []string { return []string{"compat-last-release", "formats-frozen"} }
+// a check didn't run: compatibility is the whole of compat/check's command of
+// that name, compat-last-release its comparison with the last release alone,
+// and standing-terminal the tests of a caller's standing at a terminal.
+func Checks() []string {
+	return []string{"compatibility", "compat-last-release", "formats-frozen", "standing-terminal"}
+}
 
 // ListFile is the list of declared pairs, relative to the checkout's root.
 // Each line is a check's name and a condition.
@@ -99,7 +103,7 @@ type TB interface {
 // rather than Skip, so none is skipped in CI undeclared.
 func DidNotRun(t TB, check string, c Condition) {
 	t.Helper()
-	root, err := moduleRoot()
+	root, err := ModuleRoot()
 	if err != nil {
 		t.Fatal(err)
 		return
@@ -112,9 +116,10 @@ func DidNotRun(t TB, check string, c Condition) {
 	t.Skip(strings.TrimSpace(line.String()))
 }
 
-// moduleRoot is the closest directory at or above the working directory that
-// holds a go.mod. A test runs in its package's directory.
-func moduleRoot() (string, error) {
+// ModuleRoot is the closest directory at or above the working directory that
+// holds a go.mod. A test runs in its package's directory, and a command finds
+// its checkout this way when git isn't there to ask.
+func ModuleRoot() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", err

@@ -22,6 +22,9 @@
 // the last release's. It fails when one that release holds was edited or
 // deleted, or its entry in the index changed in anything but its status.
 //
+// When git isn't installed, or for compatibility the go command, those two say
+// they did not run. release-notes fails.
+//
 // No command writes anything in the repository.
 package main
 
@@ -49,6 +52,9 @@ var platforms = []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/a
 // lastRelease is the name the comparison with the last release reports
 // itself under.
 const lastRelease = "compat-last-release"
+
+// releaseNotesName is the command that reads the draft notes.
+const releaseNotesName = "release-notes"
 
 // consumerDir is the outside program, relative to the checkout's root.
 const consumerDir = "compat/consumer"
@@ -80,11 +86,28 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		err = check(ctx, stdout, root)
 	}
+	// A program that is there and fails gives another error. release-notes
+	// runs just before a tag, where a line that passes would be wrong.
+	if errors.Is(err, exec.ErrNotFound) && args[0] != releaseNotesName {
+		err = toolMissing(stdout, root, args[0])
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "compat/check: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// toolMissing reports that check did not run, because a program it runs isn't
+// installed. root is the checkout's, or empty when that program is git.
+func toolMissing(out io.Writer, root, check string) error {
+	if root == "" {
+		var err error
+		if root, err = checkrun.ModuleRoot(); err != nil {
+			return err
+		}
+	}
+	return checkrun.Report(out, root, check, checkrun.ToolMissing)
 }
 
 // parse is the check args name, or nil when they name none.
@@ -95,10 +118,10 @@ func parse(args []string) func(ctx context.Context, out io.Writer, root string) 
 	if len(args) == 1 && args[0] == formatsFrozen {
 		return definitionsFrozen
 	}
-	if len(args) == 0 || args[0] != "release-notes" {
+	if len(args) == 0 || args[0] != releaseNotesName {
 		return nil
 	}
-	flags := flag.NewFlagSet("release-notes", flag.ContinueOnError)
+	flags := flag.NewFlagSet(releaseNotesName, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	notes := flags.String("notes", "", "")
 	if err := flags.Parse(args[1:]); err != nil || *notes == "" || flags.NArg() > 0 {

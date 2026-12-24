@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,5 +255,21 @@ func TestCompatibilityThroughTheCommand(t *testing.T) {
 	_, err = check(t, root)
 	if status, _, stderr := runIn(t, root, "compatibility"); err == nil || status != 1 || stderr != "compat/check: "+err.Error()+"\n" {
 		t.Errorf("the command exited %d and printed %q, want the check's %v", status, stderr, err)
+	}
+}
+
+// It runs just before a tag, so a missing program fails it in CI and outside.
+func TestReleaseNotesNeedsItsPrograms(t *testing.T) {
+	root := released(t, nil)
+	for _, has := range [][]string{nil, {"git"}, {"go"}} {
+		for _, ci := range []string{"true", ""} {
+			t.Run(fmt.Sprintf("with %q, CI=%s", has, ci), func(t *testing.T) {
+				installed(t, has, nil)
+				t.Setenv("CI", ci)
+				if status, stdout, stderr := ask(t, root, answerNote); status != 1 || stdout != "" || !strings.Contains(stderr, "executable file not found") {
+					t.Errorf("the check exited %d and printed %q and %q", status, stdout, stderr)
+				}
+			})
+		}
 	}
 }
