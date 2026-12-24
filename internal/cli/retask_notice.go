@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -96,9 +97,9 @@ func takeAuthorityNotice(root, instancePath, dispatchID string, maxLen int) (not
 		// names none, never the stored member.
 		var passable []authority.Authority
 		if policy, _, perr := loadAuthorityPolicy(root); perr == nil {
-			resolver := grantResolver{root: root, policy: policy}
-			now = authority.HeldAuthorities(resolver.grant(*rec))
-			passable = resolver.passable(dispatchID, map[string]bool{})
+			resolver := authcheck.GrantResolver{Root: root, Policy: policy}
+			now = authority.HeldAuthorities(resolver.Grant(*rec))
+			passable = resolver.Passable(dispatchID, map[string]bool{})
 		}
 		text := authority.Notice(*rec, now, passable)
 		if len(text) > maxLen {

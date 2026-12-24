@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -56,10 +57,10 @@ func (e *launchSetupFailedError) Error() string {
 // command that removes it, or, when the directory's name can't be pasted as
 // it is, a note that no command is printed.
 func keptInstanceWay(kept string) string {
-	if cmd, ok := destroyPasteCommand(filepath.Base(kept)); ok {
+	if cmd, ok := removalpass.DestroyPasteCommand(filepath.Base(kept)); ok {
 		return "run `" + cmd + "` once you no longer need it"
 	}
-	return "remove it with niwa destroy once you no longer need it; " + noCommandNote
+	return "remove it with niwa destroy once you no longer need it; " + removalpass.NoCommandNote
 }
 
 func (e *launchSetupFailedError) Unwrap() error { return e.err }

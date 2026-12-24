@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,15 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // refusing answers every request with status, the headers given in pairs and a
@@ -36,12 +34,17 @@ func refusing(status int, message string, headers ...string) http.HandlerFunc {
 
 func setVerdictLimit(t *testing.T, n int) {
 	t.Helper()
-	prev := verdictRequestLimit
-	verdictRequestLimit = n
-	t.Cleanup(func() { verdictRequestLimit = prev })
+	prev := removalpass.VerdictRequestLimit
+	removalpass.VerdictRequestLimit = n
+	t.Cleanup(func() { removalpass.VerdictRequestLimit = prev })
 }
 
-func testToken() string { return "test-token" }
+// The help names the limit the package ships.
+func TestPullLookups_TheHelpNamesTheShippedLimit(t *testing.T) {
+	if want := fmt.Sprintf("at most %d requests", removalpass.VerdictRequestLimit); !strings.Contains(reapCmd.Long, want) {
+		t.Errorf("reap's help doesn't say %q", want)
+	}
+}
 
 // A rate limit and refused credentials stop the run at the first answer,
 // however GitHub words them, and nothing is let go on it.
@@ -152,7 +155,7 @@ func TestPullLookups_TheLimitNamesTheInstancesNotChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc verdictsDoc
+	var doc removalpass.VerdictsDoc
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatal(err)
 	}
@@ -183,204 +186,6 @@ func TestPullLookups_TheLimitNamesTheInstancesNotChecked(t *testing.T) {
 	}
 }
 
-// Every request counts toward the shipped limit, refusals for one repository
-// included, and the help names the same number.
-func TestPullLookups_TheShippedLimit(t *testing.T) {
-	gh := newFakeGitHub(t, refusing(404, "Not Found"))
-	l := newPullLookups(verdictRequestLimit)
-	for i := 0; i < 400; i++ {
-		if _, err := l.forge("ws-a", testToken).HeadPR(context.Background(), "acme", fmt.Sprintf("repo%d", i), "feat-x"); err == nil {
-			t.Fatal("a refused lookup gave an answer")
-		}
-	}
-	if got := len(gh.asked()); got != 300 {
-		t.Errorf("sent %d requests, want 300", got)
-	}
-	if want := fmt.Sprintf("at most %d requests", verdictRequestLimit); !strings.Contains(reapCmd.Long, want) {
-		t.Errorf("reap's help doesn't say %q", want)
-	}
-}
-
-// Without a login GitHub's own limit of 60 an hour comes long before niwa's.
-func TestPullLookups_WithoutALoginGitHubsLimitStopsTheRun(t *testing.T) {
-	var n atomic.Int32
-	gh := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
-		if n.Add(1) > 60 {
-			refusing(403, "API rate limit exceeded for 192.0.2.1.", "X-RateLimit-Limit", "60", "X-RateLimit-Remaining", "0")(w, r)
-			return
-		}
-		noPullRequests(w, r)
-	})
-	l := newPullLookups(verdictRequestLimit)
-	answered := 0
-	for i := 0; i < 100; i++ {
-		_, err := l.forge("ws-a", func() string { return "" }).HeadPR(context.Background(), "acme", "widget", fmt.Sprintf("feat-%d", i))
-		switch {
-		case err == nil:
-			answered++
-		case !errors.Is(err, workspace.ErrForgeStopped):
-			t.Fatalf("branch %d: %v, want the stop", i, err)
-		}
-	}
-	// One of the 60 is the fork question.
-	if got := len(gh.asked()); got != 61 || answered != 59 {
-		t.Errorf("sent %d requests and answered %d branches, want 61 and 59", got, answered)
-	}
-	if s := l.stop(); s == nil || s.Reason != clidoc.LookupStopRateLimit {
-		t.Errorf("stop = %+v, want the rate limit", s)
-	}
-	gh.mu.Lock()
-	defer gh.mu.Unlock()
-	for _, a := range gh.auth {
-		if a != "" {
-			t.Fatal("a request without a login carried an Authorization header")
-		}
-	}
-}
-
-// Everyone who waits on a question in flight gets the error it ends with, and
-// one whose own time runs out stops waiting.
-func TestPullLookups_AFailureInFlightReachesEveryoneWaiting(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		answer http.HandlerFunc
-		stops  bool
-	}{
-		{"server error", refusing(502, "bad gateway"), false},
-		{"rate limit", rateLimited, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			arrived, release := make(chan struct{}), make(chan struct{})
-			var once, open sync.Once
-			t.Cleanup(func() { open.Do(func() { close(release) }) })
-			gh := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
-				once.Do(func() { close(arrived) })
-				<-release
-				tc.answer(w, r)
-			})
-			l := newPullLookups(verdictRequestLimit)
-			const waiters = 8
-			errs := make([]error, waiters+1)
-			var wg sync.WaitGroup
-			ask := func(i int) {
-				wg.Go(func() {
-					_, errs[i] = l.forge(fmt.Sprintf("ws-%d", i), testToken).HeadPR(context.Background(), "acme", "widget", "feat-x")
-				})
-			}
-			ask(0)
-			<-arrived
-			for i := 1; i <= waiters; i++ {
-				ask(i)
-			}
-			// GitHub hasn't answered, so this one can only be waiting. The
-			// name's case differs, which is the same repository.
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-			defer cancel()
-			if _, err := l.forge("ws-late", testToken).HeadPR(ctx, "Acme", "Widget", "feat-x"); !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("a waiter past its own time got %v", err)
-			}
-			open.Do(func() { close(release) })
-			wg.Wait()
-
-			for i, err := range errs {
-				if err == nil || errors.Is(err, workspace.ErrForgeStopped) != tc.stops {
-					t.Errorf("caller %d got %v; want an error that is the stop: %t", i, err, tc.stops)
-				}
-			}
-			if got := gh.asked(); len(got) != 1 {
-				t.Errorf("sent %d requests, want 1: %q", len(got), got)
-			}
-			if s := l.stop(); tc.stops && (s == nil || len(s.NotChecked) != waiters+1) {
-				t.Errorf("stop = %+v, want all %d units named", s, waiters+1)
-			}
-		})
-	}
-}
-
-// Units judged at once share one run's limit and stop without sending more.
-func TestPullLookups_ConcurrentUnitsShareTheLimit(t *testing.T) {
-	gh := newFakeGitHub(t, noPullRequests)
-	l := newPullLookups(20)
-	var wg sync.WaitGroup
-	for u := 0; u < 8; u++ {
-		wg.Go(func() {
-			fg := l.forge(fmt.Sprintf("ws-%d", u), testToken)
-			for b := 0; b < 10; b++ {
-				_, _ = fg.HeadPR(context.Background(), "acme", "widget", fmt.Sprintf("feat-%d-%d", u, b))
-			}
-		})
-	}
-	wg.Wait()
-	if got := len(gh.asked()); got != 20 {
-		t.Errorf("sent %d requests, want exactly 20", got)
-	}
-}
-
-// A lookup whose caller has no time left was never asked, so it isn't stored.
-func TestPullLookups_AnUnaskedQuestionIsNotStored(t *testing.T) {
-	gh := newFakeGitHub(t, noPullRequests)
-	l := newPullLookups(verdictRequestLimit)
-	done, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := l.forge("ws-a", testToken).HeadPR(done, "acme", "widget", "feat-x"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a caller with no time left got %v", err)
-	}
-	if _, err := l.forge("ws-b", testToken).HeadPR(context.Background(), "acme", "widget", "feat-x"); err != nil {
-		t.Fatalf("the next caller got %v", err)
-	}
-	if got := gh.asked(); len(got) != 2 {
-		t.Errorf("sent %q, want the fork question and the list", got)
-	}
-}
-
-// A unit whose time runs out while it resolves the login sends nothing, so the
-// next unit asks for itself.
-func TestPullLookups_TimeSpentBeforeSendingIsNotStored(t *testing.T) {
-	gh := newFakeGitHub(t, noPullRequests)
-	l := newPullLookups(verdictRequestLimit)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	spent := func() string { cancel(); return testToken() }
-	if _, err := l.forge("ws-a", spent).HeadPR(ctx, "acme", "widget", "feat-x"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a unit out of time got %v", err)
-	}
-	if got := gh.asked(); len(got) != 0 {
-		t.Fatalf("a unit out of time sent %q", got)
-	}
-	if _, err := l.forge("ws-b", testToken).HeadPR(context.Background(), "acme", "widget", "feat-x"); err != nil {
-		t.Errorf("the next unit got %v", err)
-	}
-}
-
-// A unit that runs out of time waiting on another's fork question never asked
-// about its own branch, so the next unit can.
-func TestPullLookups_TimeSpentWaitingIsNotStored(t *testing.T) {
-	arrived, release := make(chan struct{}), make(chan struct{})
-	var once, open sync.Once
-	t.Cleanup(func() { open.Do(func() { close(release) }) })
-	newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() { close(arrived) })
-		<-release
-		noPullRequests(w, r)
-	})
-	l := newPullLookups(verdictRequestLimit)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		_, _ = l.forge("ws-a", testToken).HeadPR(context.Background(), "acme", "widget", "feat-x")
-	})
-	<-arrived
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := l.forge("ws-b", testToken).HeadPR(ctx, "acme", "widget", "feat-y"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("a waiter past its own time got %v", err)
-	}
-	open.Do(func() { close(release) })
-	wg.Wait()
-	if _, err := l.forge("ws-c", testToken).HeadPR(context.Background(), "acme", "widget", "feat-y"); err != nil {
-		t.Errorf("the next unit got %v", err)
-	}
-}
-
 // The look before a removal asks GitHub again, whatever a run found: the
 // branch a run let go has merged since, and destroy must see that.
 func TestPullLookups_TheLastLookBeforeARemovalAsksAgain(t *testing.T) {
@@ -404,15 +209,15 @@ func TestPullLookups_TheLastLookBeforeARemovalAsksAgain(t *testing.T) {
 	// look is the scan destroy and reset make under the instance's lock, and
 	// returns what it says would be lost.
 	look := func() string {
-		env := newRemovalEnv(f.root, userHomeDir(), os.Getenv("PATH"))
+		env := removalpass.NewRemovalEnv(f.root, enginebase.HomeDir(), os.Getenv("PATH"))
 		defer env.Close()
-		worktrees := newDestroyWorktrees(context.Background(), f.root, inst, false)
-		defer worktrees.close()
-		res := runDestroyScan(context.Background(), env, f.root, inst, worktrees, release.Set{}, false)
-		if res.err != nil {
-			t.Fatal(res.err)
+		worktrees := removalpass.NewDestroyWorktrees(context.Background(), f.root, inst, false)
+		defer worktrees.Close()
+		res := removalpass.RunDestroyScan(context.Background(), env, f.root, inst, worktrees, release.Set{}, false)
+		if res.Err != nil {
+			t.Fatal(res.Err)
 		}
-		return strings.Join(res.scan.LossLines(), "\n")
+		return strings.Join(res.Scan.LossLines(), "\n")
 	}
 	const question = "/repos/acme/widget/pulls acme:feat-x"
 	if lost := look(); lost != "" {

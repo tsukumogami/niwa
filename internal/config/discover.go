@@ -33,7 +33,41 @@ const (
 // Outside every instance the innermost .niwa/workspace.toml wins, as before.
 // A directory that reaches an instance through a link the walk doesn't see
 // is refused (LinkedInstanceError).
+//
+// A config dir an interrupted refresh left aside is put back, and a line on
+// standard error says so; DiscoverReadOnly only looks.
 func Discover(startDir string) (configPath string, configDir string, err error) {
+	return discover(startDir, restoreWorkspaceConfigDir)
+}
+
+// ErrConfigAside: a refresh, running or interrupted, has moved the config dir
+// aside, and DiscoverReadOnly leaves it there.
+var ErrConfigAside = errors.New("a refresh has moved the workspace's configuration aside")
+
+// DiscoverReadOnly is Discover for a caller that may change nothing, print
+// nothing and wait for no lock. Where Discover would put a config dir back, it
+// fails with ErrConfigAside. It doesn't name the copy in .niwa.prev: the config
+// dir also holds the workspace's state, the overlay it uses among it, and a
+// reader of that state takes a missing file for nothing recorded.
+func DiscoverReadOnly(startDir string) (configPath string, configDir string, err error) {
+	return discover(startDir, func(dir string) (bool, error) {
+		if err := testfault.Maybe(discoverPrevCheckMark); err != nil {
+			return false, err
+		}
+		if _, err := os.Stat(filepath.Join(dir, ConfigDir+PrevSuffix, ConfigFile)); err == nil {
+			return false, fmt.Errorf("%s: %w", dir, ErrConfigAside)
+		}
+		// A refresh may have finished between the two looks, so .niwa is
+		// looked for again.
+		_, err := os.Stat(filepath.Join(dir, ConfigDir, ConfigFile))
+		return err == nil, nil
+	})
+}
+
+// discover is the walk of Discover and DiscoverReadOnly. aside is asked in a
+// directory where .niwa/workspace.toml wasn't found, and reports whether it is
+// there after all.
+func discover(startDir string, aside func(dir string) (bool, error)) (configPath string, configDir string, err error) {
 	dir, err := filepath.Abs(startDir)
 	if err != nil {
 		return "", "", fmt.Errorf("resolving start directory: %w", err)
@@ -52,7 +86,7 @@ func Discover(startDir string) (configPath string, configDir string, err error) 
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate, filepath.Join(dir, ConfigDir), nil
 		}
-		if found, err := restoreWorkspaceConfigDir(dir); err != nil {
+		if found, err := aside(dir); err != nil {
 			return "", "", err
 		} else if found {
 			return candidate, filepath.Join(dir, ConfigDir), nil

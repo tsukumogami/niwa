@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -274,11 +275,11 @@ func TestWorkspaceRetryRefusals(t *testing.T) {
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
 		}},
 		{name: "a held lock", args: []string{"--workspace", folder, "acme", "missing"}, reason: clidoc.ReasonInstanceLocked, setup: func(t *testing.T) {
-			orig := tryInstanceLockFunc
-			tryInstanceLockFunc = func(string, string) (func(), error) {
+			orig := instancelock.TryFunc
+			instancelock.TryFunc = func(string, string) (func(), error) {
 				return nil, fmt.Errorf("%w by niwa destroy (pid 1)", workspace.ErrLockHeld)
 			}
-			t.Cleanup(func() { tryInstanceLockFunc = orig })
+			t.Cleanup(func() { instancelock.TryFunc = orig })
 		}},
 		{name: "a half-made instance", args: []string{"--workspace", folder, "acme", "missing"}, reason: clidoc.ReasonInstanceLocked, setup: func(t *testing.T) {
 			restoreStateAfter(t, instancePath)
@@ -686,7 +687,7 @@ func TestWorkspaceRetryWaitsForAHeldLockThenRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hold, err := takeInstanceLock(instancePath, "apply")
+	hold, err := instancelock.Take(instancePath, "apply")
 	if err != nil {
 		t.Fatal(err)
 	}

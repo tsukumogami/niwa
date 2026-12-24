@@ -6,6 +6,11 @@
 // tag `make build-test` sets) does the work; its untagged twin is a no-op, so
 // a release build has no code that reads the hooks' variables or writes the
 // probe. This file holds what both builds share.
+//
+// The tag alone turns nothing on. The working half stays inert until Enable is
+// called, which only niwa's own command does, so a program that uses niwa as a
+// library gets no hook whatever tags it's built with. A hook reads its
+// variables with getenv, never os.Getenv, so none misses the switch.
 package testhook
 
 // The fault labels Fault answers. They're reached only through Fault, never

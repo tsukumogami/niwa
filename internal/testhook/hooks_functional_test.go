@@ -14,6 +14,7 @@ import (
 // Run with go test -tags niwa_functional ./internal/testhook/.
 
 func TestFunctional_FaultFiresForItsLabel(t *testing.T) {
+	enableForTest(t)
 	t.Setenv("NIWA_TEST_FAULT", "error:injected@"+LabelBorrowClone)
 	if err := Fault(LabelBorrowClone); err == nil || !strings.Contains(err.Error(), "injected") {
 		t.Fatalf("Fault(%q) = %v, want the injected error", LabelBorrowClone, err)
@@ -24,6 +25,7 @@ func TestFunctional_FaultFiresForItsLabel(t *testing.T) {
 }
 
 func TestFunctional_MirrorLockWaitShortensOnly(t *testing.T) {
+	enableForTest(t)
 	def := 5 * time.Minute
 	cases := map[string]time.Duration{
 		"":      def,
@@ -48,6 +50,7 @@ func TestFunctional_MirrorLockWaitShortensOnly(t *testing.T) {
 }
 
 func TestFunctional_ProbeGitEnvAppendsOneLinePerProcess(t *testing.T) {
+	enableForTest(t)
 	probe := filepath.Join(t.TempDir(), "probe.jsonl")
 	t.Setenv(probeEnv, probe)
 	ProbeGitEnv(KindNetwork, "clone", []string{"PATH=/bin", "GIT_SSH_COMMAND=ssh -v", "GIT_TERMINAL_PROMPT=1", "GIT_TERMINAL_PROMPT=0", "NOT_GIT=1"})
@@ -81,6 +84,7 @@ func TestFunctional_ProbeGitEnvAppendsOneLinePerProcess(t *testing.T) {
 }
 
 func TestFunctional_ProbeGitEnvWritesNothingWhenUnset(t *testing.T) {
+	enableForTest(t)
 	dir := t.TempDir()
 	t.Setenv(probeEnv, "")
 	t.Chdir(dir)

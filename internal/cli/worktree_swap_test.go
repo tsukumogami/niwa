@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The swap scenarios: a niwa worktree inside a clean unit, an outside
@@ -104,23 +105,23 @@ func assertNoWorktreeRemoval(t *testing.T, log string, forced bool) {
 // listingFake is a claude fake whose listing drops each session claude rm
 // removed, so a listing after the step shows what is left.
 type listingFake struct {
-	rows    []claudeSessionRow
+	rows    []removalpass.ClaudeSessionRow
 	removed []string
 }
 
 func installListingFake(t *testing.T, f *listingFake) {
 	t.Helper()
-	prevList, prevRemove := listClaudeSessionsFunc, removeClaudeSessionFunc
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return f.listing(), nil }
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	prevList, prevRemove := removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return f.listing(), nil }
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		f.removed = append(f.removed, id)
 		return "", nil
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc, removeClaudeSessionFunc = prevList, prevRemove })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevRemove })
 }
 
-func (f *listingFake) listing() []claudeSessionRow {
-	var out []claudeSessionRow
+func (f *listingFake) listing() []removalpass.ClaudeSessionRow {
+	var out []removalpass.ClaudeSessionRow
 	for _, r := range f.rows {
 		gone := false
 		for _, id := range f.removed {
@@ -142,7 +143,7 @@ func swapPassUnit(t *testing.T) (passFixture, *listingFake) {
 	f := newPassFixture(t)
 	lockTestHome(t)
 	deepWorktree(t, worktreeUnit(t, f))
-	fake := &listingFake{rows: []claudeSessionRow{unrelatedRow()}}
+	fake := &listingFake{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}}
 	installListingFake(t, fake)
 	return f, fake
 }
@@ -155,7 +156,7 @@ func TestWorktreeSwap_TheReapKeepsTheUnitAndDeletesNothingOutside(t *testing.T) 
 			log := gitCallLog(t)
 			out, swap := installSwap(t, target.path)
 			removed := realRemoval(t)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -242,7 +243,7 @@ func TestWorktreeSwap_ACleanUnitWithAWorktreeIsReapedWithNoClaudeRm(t *testing.T
 	f, fake := swapPassUnit(t)
 	log := gitCallLog(t)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func TestWorktreeSwap_ACleanInstanceWithAWorktreeLeavesNoSessionAfterADestroy(t 
 	root, _, wt := destroyWorktreeInstance(t)
 	inst := filepath.Join(root, "alpha")
 	mapNamedSession(t, root, ownerSID, inst, "fix-thing")
-	fake := &listingFake{rows: []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
+	fake := &listingFake{rows: []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
 	installListingFake(t, fake)
 	chdirTo(t, root)
 	quietDestroyCmd()
@@ -273,9 +274,9 @@ func TestWorktreeSwap_ACleanInstanceWithAWorktreeLeavesNoSessionAfterADestroy(t 
 	scanFileRemotes(t)
 	log := gitCallLog(t)
 	var order []string
-	prev := worktreeRemover
-	worktreeRemover = orderedRemover{order: &order, fake: fake}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = orderedRemover{order: &order, fake: fake}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
 		t.Fatalf("destroy: %v", err)
 	}
@@ -314,13 +315,13 @@ func TestPassWorktree_AChangeAfterTheReReadKeepsTheUnitBeforeItsWorktreeGoes(t *
 		t.Run(c.name, func(t *testing.T) {
 			f, fake := swapPassUnit(t)
 			wt := filepath.Join(f.inst, "wt")
-			list := listClaudeSessionsFunc
-			listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+			list := removalpass.ListClaudeSessionsFunc
+			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 				c.plant(t, wt)
 				return list(ctx)
 			}
 			removed := realRemoval(t)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -17,7 +18,7 @@ import (
 // none at all for the cost comparison.
 var renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string) string {
 	inst := authority.Instance{WorkspaceRoot: root, Path: instancePath}
-	return authority.RenderDispatchBlock(dispatchID, inst, permissionMode, newCLIBindReader())
+	return authority.RenderDispatchBlock(dispatchID, inst, permissionMode, authcheck.NewBindReader())
 }
 
 // dispatchAuthorityPrompt is the block as it heads a prompt niwa sends: the
@@ -122,9 +123,9 @@ func wakePermissionMode(v workerView) string {
 	var p authority.LaunchPermission
 	switch {
 	case v.Record != nil:
-		p = recordLaunchPermission(*v.Record)
+		p = authcheck.RecordLaunchPermission(*v.Record)
 	case wakeDispatchID(v) != "":
-		p = launchPermission(v.Root, wakeDispatchID(v))
+		p = authcheck.LaunchPermission(v.Root, wakeDispatchID(v))
 	}
 	return authority.LaunchPermissionMode(p)
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // A keep record can name an untracked file in a linked worktree. The move
@@ -69,7 +71,7 @@ func TestPass_ANamedFileInAWorktree(t *testing.T) {
 				tc.change(t, wt)
 			}
 			removed := realRemoval(t)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,9 +131,9 @@ func TestPass_ALateChangeBesideANamedFileInAWorktree(t *testing.T) {
 			named := filepath.Join(wt, "out", "results.csv")
 			writeTestFile(t, named, "1,2\n")
 			writeNamingKeep(t, f.inst, "wt/out/results.csv")
-			list := listClaudeSessionsFunc
+			list := removalpass.ListClaudeSessionsFunc
 			planted := false
-			listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 				if !planted {
 					planted = true
 					tc.plant(t, wt)
@@ -139,7 +141,7 @@ func TestPass_ALateChangeBesideANamedFileInAWorktree(t *testing.T) {
 				return list(ctx)
 			}
 			removed := realRemoval(t)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -12,8 +12,10 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -143,9 +145,9 @@ func newStopNoteSession(t *testing.T) stopNoteSession {
 	t.Helper()
 	base := canonicalTempDir(t)
 	home := filepath.Join(base, "home")
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	s := stopNoteSession{root: filepath.Join(base, "ws"), inst: filepath.Join(base, "ws", "inst-1")}
 	s.transcript = sessionattach.TranscriptPath(home, s.inst, stopNoteSID)
@@ -476,9 +478,9 @@ func TestWakeTurnIsNoPersonsTurn(t *testing.T) {
 		if err := workspace.AppendOutsideResume(t.Context(), s.root, stopNoteSID, "test", woken.Add(-2*time.Second), nil); err != nil {
 			t.Fatal(err)
 		}
-		c := newSessionCandidate(s.root, s.snapshot().View.Mapping, s.snapshot().View.Record)
+		c := sessionlist.NewCandidate(s.root, s.snapshot().View.Mapping, s.snapshot().View.Record)
 		c.SessionID, c.InstancePath = stopNoteSID, s.inst
-		if _, unattributed := lastPersonTurn(c, wakeTestNow); unattributed.State != activity.StateAt || !unattributed.At.Equal(woken) {
+		if _, unattributed := sessionlist.LastPersonTurn(c, wakeTestNow); unattributed.State != activity.StateAt || !unattributed.At.Equal(woken) {
 			t.Fatalf("unattributed turn = %+v, want the woken one at %v", unattributed, woken)
 		}
 		if err := w.preStop(t.Context(), s.snapshot()); err != nil {

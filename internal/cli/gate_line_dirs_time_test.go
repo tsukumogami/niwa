@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -73,8 +74,8 @@ func TestGateLineDirNoTimeLeft(t *testing.T) {
 	const stalled = `f() { rm -f *.o; }; f; gh pr merge 12`
 	work := trackWatchdogWork(t)
 	entered, release := make(chan struct{}, 1), make(chan struct{})
-	prev := authorityReadSessionMapping
-	authorityReadSessionMapping = func(string, string) (workspace.SessionMapping, error) {
+	prev := removalpass.AuthorityReadSessionMapping
+	removalpass.AuthorityReadSessionMapping = func(string, string) (workspace.SessionMapping, error) {
 		signalEntered(entered)
 		<-release
 		return workspace.SessionMapping{}, errors.New("released")
@@ -83,7 +84,7 @@ func TestGateLineDirNoTimeLeft(t *testing.T) {
 		<-entered
 		close(release)
 		work.wait()
-		authorityReadSessionMapping = prev
+		removalpass.AuthorityReadSessionMapping = prev
 	})
 	if doc := bash(t, inst, showSessionA, stalled, "default"); doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailureTimeout {
 		t.Errorf("%s: %+v past the watchdog, want deny with failure timeout", stalled, doc)

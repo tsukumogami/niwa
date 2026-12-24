@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -28,9 +29,9 @@ func captureWorkspace(t *testing.T) (*showWorkspace, string, string) {
 	writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
 	writeLineage(t, w.root, showDispatchA, "ws-1", "")
 	home := t.TempDir()
-	prev := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prev })
+	prev := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prev })
 	return w, inst, home
 }
 

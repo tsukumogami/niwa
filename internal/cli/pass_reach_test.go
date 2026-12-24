@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -22,8 +23,8 @@ func slowFirstEvaluation(t *testing.T) *atomic.Value {
 	t.Helper()
 	var slow atomic.Value
 	var taken atomic.Bool
-	prev := evaluateFunc
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	prev := removalpass.EvaluateFunc
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		if taken.CompareAndSwap(false, true) {
 			slow.Store(u.Name)
 			<-ctx.Done()
@@ -33,7 +34,7 @@ func slowFirstEvaluation(t *testing.T) *atomic.Value {
 		}
 		return prev(ctx, u, p)
 	}
-	t.Cleanup(func() { evaluateFunc = prev })
+	t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 	return &slow
 }
 
@@ -53,9 +54,9 @@ func TestPassVerdictOnlyJudgesUnitsAfterASlowFirstUnit(t *testing.T) {
 	f := newPassFixture(t)
 	f.addEmptyInstances(t, 4)
 	slow := slowFirstEvaluation(t)
-	prev := passDeadline
-	passDeadline = 3 * time.Second
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 3 * time.Second
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
 	res := runVerdictPass(t, f, "")
 	if len(res.Verdicts) != 5 {
@@ -86,8 +87,8 @@ func slowFirstVerdict(t *testing.T, v removal.Verdict) *atomic.Value {
 	t.Helper()
 	var slow atomic.Value
 	var taken atomic.Bool
-	prev := evaluateFunc
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	prev := removalpass.EvaluateFunc
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		if taken.CompareAndSwap(false, true) {
 			slow.Store(u.Name)
 			<-ctx.Done()
@@ -95,7 +96,7 @@ func slowFirstVerdict(t *testing.T, v removal.Verdict) *atomic.Value {
 		}
 		return prev(ctx, u, p)
 	}
-	t.Cleanup(func() { evaluateFunc = prev })
+	t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 	return &slow
 }
 
@@ -106,11 +107,11 @@ func TestPassActingKeepsASlowUnitAndJudgesTheNext(t *testing.T) {
 	f := newPassFixture(t)
 	f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
 	slow := slowFirstVerdict(t, removal.Verdict{Kind: removal.Reap})
-	prev := passDeadline
-	passDeadline = 8 * time.Second
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 8 * time.Second
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,13 +127,13 @@ func TestPassActingKeepsASlowUnitAndJudgesTheNext(t *testing.T) {
 	var sawOther bool
 	for _, o := range res.Outcomes {
 		if o.Name == slowName {
-			if o.Reach != reachCut {
+			if o.Reach != removalpass.ReachCut {
 				t.Errorf("slow unit outcome %+v; want it cut short", o)
 			}
 			continue
 		}
 		sawOther = true
-		if o.Reach == reachCut || o.Reach == reachNone {
+		if o.Reach == removalpass.ReachCut || o.Reach == removalpass.ReachNone {
 			t.Errorf("unit %s after the slow one was not judged: %+v", o.Name, o)
 		}
 	}
@@ -148,13 +149,13 @@ func TestPassVerdictOnlyWithoutAPassDeadlineJudgesEveryUnit(t *testing.T) {
 	f := newPassFixture(t)
 	f.addEmptyInstances(t, 4)
 	slow := slowFirstVerdict(t, removal.Verdict{Kind: removal.Reap, OutOfTime: removal.CheckRepository})
-	prevPass, prevUnit := passDeadline, verdictUnitDeadline
-	passDeadline, verdictUnitDeadline = 2*time.Second, 3*time.Second
-	t.Cleanup(func() { passDeadline, verdictUnitDeadline = prevPass, prevUnit })
+	prevPass, prevUnit := removalpass.PassDeadline, removalpass.VerdictUnitDeadline
+	removalpass.PassDeadline, removalpass.VerdictUnitDeadline = 2*time.Second, 3*time.Second
+	t.Cleanup(func() { removalpass.PassDeadline, removalpass.VerdictUnitDeadline = prevPass, prevUnit })
 
 	var streamed []string
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now(),
-		NoPassDeadline: true, OnVerdict: func(v unitVerdict) { streamed = append(streamed, v.Name) }})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(),
+		NoPassDeadline: true, OnVerdict: func(v removalpass.UnitVerdict) { streamed = append(streamed, v.Name) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +172,7 @@ func TestPassVerdictOnlyWithoutAPassDeadlineJudgesEveryUnit(t *testing.T) {
 				t.Errorf("slow unit %+v; want not reached, naming the repository check", v)
 			}
 			var out bytes.Buffer
-			printVerdictsText(&out, []unitVerdict{v})
+			printVerdictsText(&out, []removalpass.UnitVerdict{v})
 			if want := slowName + ": not reached: the repository check ran out of time\n"; out.String() != want {
 				t.Errorf("text %q; want %q", out.String(), want)
 			}
@@ -188,11 +189,11 @@ func TestPassVerdictOnlyWithoutAPassDeadlineJudgesEveryUnit(t *testing.T) {
 func TestPassVerdictOnlyKeepsAUnitWhoseScanWasCutThoughItsRuleFinished(t *testing.T) {
 	f := newPassFixture(t)
 	var rule atomic.Value
-	prevEval, prevScan, prevUnit := evaluateFunc, extraScanOptions, verdictUnitDeadline
+	prevEval, prevScan, prevUnit := removalpass.EvaluateFunc, removalpass.ExtraScanOptions, removalpass.VerdictUnitDeadline
 	// The unit's time ends as soon as the rule has answered.
 	ctx, endUnit := context.WithCancel(context.Background())
 	t.Cleanup(endUnit)
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		v := prevEval(ctx, u, p)
 		if ctx.Err() == nil {
 			rule.Store(v.Kind)
@@ -200,18 +201,20 @@ func TestPassVerdictOnlyKeepsAUnitWhoseScanWasCutThoughItsRuleFinished(t *testin
 		endUnit()
 		return v
 	}
-	extraScanOptions = []workspace.ScanOption{
+	removalpass.ExtraScanOptions = []workspace.ScanOption{
 		workspace.WithGitCommand(func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
 			<-ctx.Done()
 			return plainScanGit(ctx, dir, env, args...)
 		}),
 	}
 	// Only a scan that keeps the rule from starting waits this long.
-	verdictUnitDeadline = 20 * time.Second
-	t.Cleanup(func() { evaluateFunc, extraScanOptions, verdictUnitDeadline = prevEval, prevScan, prevUnit })
+	removalpass.VerdictUnitDeadline = 20 * time.Second
+	t.Cleanup(func() {
+		removalpass.EvaluateFunc, removalpass.ExtraScanOptions, removalpass.VerdictUnitDeadline = prevEval, prevScan, prevUnit
+	})
 
-	res, err := runPass(ctx, f.root, passVerdictOnly,
-		passScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
+	res, err := runPass(ctx, f.root, removalpass.PassVerdictOnly,
+		removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
 	if err != nil {
 		t.Fatal(err)
 	}

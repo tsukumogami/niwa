@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -27,8 +28,8 @@ func TestDestroyScan_UnforcedEndsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var mu sync.Mutex
 	calls, live := 0, 0
-	prev := extraScanOptions
-	extraScanOptions = []workspace.ScanOption{
+	prev := removalpass.ExtraScanOptions
+	removalpass.ExtraScanOptions = []workspace.ScanOption{
 		workspace.WithNetworkTimeout(10 * time.Second),
 		workspace.WithGitCommand(func(c context.Context, dir string, e []string, args ...string) (*exec.Cmd, error) {
 			mu.Lock()
@@ -44,13 +45,13 @@ func TestDestroyScan_UnforcedEndsWithItsContext(t *testing.T) {
 			return plainScanGit(c, dir, e, args...)
 		}),
 	}
-	t.Cleanup(func() { extraScanOptions = prev })
+	t.Cleanup(func() { removalpass.ExtraScanOptions = prev })
 
-	wt := newDestroyWorktrees(context.Background(), root, instanceDir, false)
-	defer wt.close()
-	res := runDestroyScan(ctx, env, root, instanceDir, wt, release.Set{}, false)
-	if res.judging != nil && res.judging != wt {
-		defer res.judging.close()
+	wt := removalpass.NewDestroyWorktrees(context.Background(), root, instanceDir, false)
+	defer wt.Close()
+	res := removalpass.RunDestroyScan(ctx, env, root, instanceDir, wt, release.Set{}, false)
+	if res.Judging != nil && res.Judging != wt {
+		defer res.Judging.Close()
 	}
 	if calls <= 3 {
 		t.Fatalf("the fixture's scan made only %d git calls; the test needs more", calls)
@@ -58,7 +59,7 @@ func TestDestroyScan_UnforcedEndsWithItsContext(t *testing.T) {
 	if live > 0 {
 		t.Errorf("the scan check ran out of time, yet %d git calls after that were built under a context that hadn't ended", live)
 	}
-	if res.err == nil {
+	if res.Err == nil {
 		t.Fatal("a scan whose context ended returned no error, so nothing keeps the unit")
 	}
 }

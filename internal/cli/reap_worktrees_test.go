@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -367,7 +369,7 @@ func TestRemovalGate_WorktreeSweepRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	base, err := os.ReadFile(workspaceConfigPath(f.root))
+	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(f.root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,9 +414,9 @@ func TestRemovalGate_WorktreeSweepStartFailureKeeps(t *testing.T) {
 	st := createHookWorktreeFor(t, f, "no-job", otherSessionID, idleTranscript(t, 48*time.Hour))
 	backdate(t, f, st, 48*time.Hour)
 	appendBeforeRemoveConfig(t, f.root, `command = "exit 0"`)
-	prev := onReapShell
-	onReapShell = filepath.Join(t.TempDir(), "no-such-shell")
-	t.Cleanup(func() { onReapShell = prev })
+	prev := removalpass.OnReapShell
+	removalpass.OnReapShell = filepath.Join(t.TempDir(), "no-such-shell")
+	t.Cleanup(func() { removalpass.OnReapShell = prev })
 
 	n, out := sweep(t, f, jobs)
 	if n != 0 {

@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/stagedremove"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -98,8 +99,8 @@ func TestRemovalOrder_DestroyFlipsAfterTheJudgmentAndBeforeTheFirstDeletion(t *t
 		assertPath(t, filepath.Join(root, ".niwa", "removals"), false)
 	})
 	var atWalk string
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		st, err := workspace.LoadState(instance)
 		if err != nil {
 			t.Errorf("reading the marker at the worktree walk: %v", err)
@@ -108,7 +109,7 @@ func TestRemovalOrder_DestroyFlipsAfterTheJudgmentAndBeforeTheFirstDeletion(t *t
 		}
 		return prev.RemoveWorktree(instance, workTree, adminDir)
 	})
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	if err := destroyAlpha(t, root); err != nil {
 		t.Fatalf("destroy = %v", err)
 	}
@@ -126,14 +127,14 @@ func TestRemovalOrder_DestroyFlipsAfterTheJudgmentAndBeforeTheFirstDeletion(t *t
 func TestRemovalOrder_AFailedFlipDeletesNothingAndIsCouldNotCheck(t *testing.T) {
 	root, clone, wt := destroyWorktreeInstance(t)
 	inst := filepath.Join(root, "alpha")
-	prev := markRemovingFunc
-	markRemovingFunc = func(string) (string, error) { return "", errors.New("disk is full") }
-	t.Cleanup(func() { markRemovingFunc = prev })
+	prev := removalpass.MarkRemovingFunc
+	removalpass.MarkRemovingFunc = func(string) (string, error) { return "", errors.New("disk is full") }
+	t.Cleanup(func() { removalpass.MarkRemovingFunc = prev })
 	err := destroyAlpha(t, root)
 	if err == nil {
 		t.Fatal("destroy removed an instance whose marker couldn't be written")
 	}
-	if got := refusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("answer = %q, want %q (%v)", got, clidoc.AnswerCouldNotCheck, err)
 	}
 	if strings.Contains(err.Error(), "--force") {
@@ -181,7 +182,7 @@ func TestRemovalOrder_AReReadAfterTheFlipThatFindsWorkRestoresReady(t *testing.T
 	if err == nil {
 		t.Fatal("destroy removed an instance whose worktree changed after the judgment")
 	}
-	if got := refusalAnswerOf(err); got != clidoc.AnswerHeld && got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerHeld && got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("answer = %q, want an existing kind (%v)", got, err)
 	}
 	assertMarkerReads(t, inst, workspace.LifecycleReady)
@@ -196,11 +197,11 @@ func TestRemovalOrder_AFailedRemovalRecordRestoresReady(t *testing.T) {
 	// The record is written for a released or waived item; with none, nothing
 	// is written, so this path is the restore of a worktree walk that stopped
 	// with nothing deleted.
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		return &removal.WalkStop{Path: workTree, Reason: "stopped before deleting anything: " + workTree}
 	})
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	if err := destroyAlpha(t, root); err == nil {
 		t.Fatal("destroy went on past a worktree that couldn't be removed")
 	}
@@ -218,9 +219,9 @@ func TestRemovalOrder_AFailedRemovalRecordRestoresReady(t *testing.T) {
 func TestRemovalRetry_ACloneStoppedMidDeleteIsFinishedByTheNextDestroy(t *testing.T) {
 	root, clone, wt := destroyWorktreeInstance(t)
 	inst := filepath.Join(root, "alpha")
-	prev := worktreeRemover
+	prev := removalpass.WorktreeRemover
 	first := true
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		err := prev.RemoveWorktree(instance, workTree, adminDir)
 		if first {
 			first = false
@@ -228,7 +229,7 @@ func TestRemovalRetry_ACloneStoppedMidDeleteIsFinishedByTheNextDestroy(t *testin
 		}
 		return err
 	})
-	t.Cleanup(func() { worktreeRemover = prev; unlockTree(inst) })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev; unlockTree(inst) })
 
 	err := destroyAlpha(t, root)
 	if err == nil {
@@ -249,7 +250,7 @@ func TestRemovalRetry_ACloneStoppedMidDeleteIsFinishedByTheNextDestroy(t *testin
 	if err == nil {
 		t.Fatal("the retry went on past staged remains it couldn't delete")
 	}
-	if got := refusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("answer = %q, want %q (%v)", got, clidoc.AnswerCouldNotCheck, err)
 	}
 	if strings.Contains(err.Error(), "uncommitted") || strings.Contains(err.Error(), "--force") {
@@ -284,7 +285,7 @@ func TestRemovalPrelude_SweepsTempsAlwaysAndStagingOnlyUnderRemoving(t *testing.
 	}
 
 	plant()
-	if err := removalPrelude(inst); err != nil {
+	if err := removalpass.RemovalPrelude(inst); err != nil {
 		t.Fatal(err)
 	}
 	assertPath(t, temp, false)
@@ -294,7 +295,7 @@ func TestRemovalPrelude_SweepsTempsAlwaysAndStagingOnlyUnderRemoving(t *testing.
 		t.Fatal(err)
 	}
 	plant()
-	if err := removalPrelude(inst); err != nil {
+	if err := removalpass.RemovalPrelude(inst); err != nil {
 		t.Fatal(err)
 	}
 	assertPath(t, temp, false)
@@ -344,7 +345,7 @@ func TestStagedRemains_EveryJudgmentWithoutAPreludeKeepsTheInstance(t *testing.T
 		inst := filepath.Join(root, "alpha")
 		stage(t, inst)
 		cc := newClaudeCalls(root)
-		defer cc.close()
+		defer cc.Close()
 		err := checkReset(context.Background(), io.Discard, root, inst, cc)
 		if err == nil || !strings.Contains(err.Error(), "niwa destroy alpha") {
 			t.Fatalf("err %v; want a refusal naming niwa destroy alpha", err)
@@ -358,7 +359,7 @@ func TestStagedRemains_EveryJudgmentWithoutAPreludeKeepsTheInstance(t *testing.T
 		f := newPassFixture(t)
 		lockTestHome(t)
 		stage(t, f.inst)
-		res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -422,7 +423,7 @@ func TestRemovalMarker_UnreadableOrLinkedIsCouldNotCheck(t *testing.T) {
 			if err == nil {
 				t.Fatal("an unusable marker was accepted")
 			}
-			if got := refusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+			if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
 				t.Errorf("answer = %q, want %q", got, clidoc.AnswerCouldNotCheck)
 			}
 			if !strings.Contains(err.Error(), "copy out") || strings.Contains(err.Error(), "--force") {
@@ -492,8 +493,8 @@ func TestRemovalLeftover_TheReapPassFinishesItAndLeavesTheEmptyOneAlone(t *testi
 		t.Fatal(err)
 	}
 	realRemoval(t)
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}})
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}})
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	assertPath(t, left, false)
@@ -509,11 +510,11 @@ func TestRemovalLeftover_TheReapPassFinishesItAndLeavesTheEmptyOneAlone(t *testi
 func TestRemovalReap_AStopMidCloneIsFinishedByTheNextPass(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}})
 	locked := false
 	realRemoval(t)
-	inner := removeInstanceFunc
-	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
+	inner := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		if !locked {
 			locked = true
 			lockedDirIn(t, filepath.Join(f.clone, ".git"))
@@ -522,8 +523,8 @@ func TestRemovalReap_AStopMidCloneIsFinishedByTheNextPass(t *testing.T) {
 	}
 	t.Cleanup(func() { unlockTree(f.inst) })
 
-	scope := passScope{JobsDir: f.jobsDir, Now: time.Now()}
-	res, err := runPass(context.Background(), f.root, passActAll, scope)
+	scope := removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +538,7 @@ func TestRemovalReap_AStopMidCloneIsFinishedByTheNextPass(t *testing.T) {
 	assertNoTombstone(t, f.root)
 
 	unlockTree(f.inst)
-	res, err = runPass(context.Background(), f.root, passActAll, scope)
+	res, err = runPass(context.Background(), f.root, removalpass.PassActAll, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,14 +555,14 @@ func TestRemovalReap_AStopMidCloneIsFinishedByTheNextPass(t *testing.T) {
 func TestRemovalReap_AChangeUnderNiwaBetweenTheReReadAndTheFlipKeepsTheUnit(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}})
 	realRemoval(t)
 	atFlip(t, func() {
 		if err := os.WriteFile(filepath.Join(f.inst, ".niwa", "late-record.json"), []byte("{}"), 0o644); err != nil {
 			t.Error(err)
 		}
 	})
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,13 +666,13 @@ func TestRemovalSession_AStopBeforeTheDirectoryIsGoneKeepsTheMappingAndRunsNothi
 	onReapOrderConfig(t, root, ownerSID, log, flag)
 	installFakeClaudeSessions(t, &fakeClaudeSessions{})
 	t.Cleanup(func() { unlockTree(inst) })
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		err := prev.RemoveWorktree(instance, workTree, adminDir)
 		lockedDirIn(t, filepath.Join(clone, ".git"))
 		return err
 	})
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	if err := destroyAlpha(t, root); err == nil {
 		t.Fatal("destroy finished a clone it couldn't delete")
 	}
@@ -698,7 +699,7 @@ func TestRemovalSession_ARunningSessionKeepsItsMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	onReapOrderConfig(t, root, ownerSID, log, flag)
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
 	_ = destroyAlpha(t, root)
 	if !mappingExists(t, root, ownerSID) {
 		t.Error("a running session must keep its mapping")
@@ -719,9 +720,9 @@ func TestRemovalSession_ReapRunsTheCommandAfterTheDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	onReapOrderConfig(t, f.root, passSessionID, log, flag)
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}})
 	realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -766,13 +767,13 @@ func TestRemovalCleanup_AStopNamesTheFailedStepAndIsListedHalfRemoved(t *testing
 	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
 	clone := filepath.Join(f.inst, "app")
 	t.Cleanup(func() { unlockTree(f.inst) })
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		err := prev.RemoveWorktree(instance, workTree, adminDir)
 		lockedDirIn(t, filepath.Join(clone, ".git"))
 		return err
 	})
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	_ = wt
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)

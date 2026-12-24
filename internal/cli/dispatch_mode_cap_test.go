@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -327,7 +329,7 @@ func TestDispatchModeCap_CodexWorkerNeedsABypassDispatcher(t *testing.T) {
 		t.Run(dispatcher, func(t *testing.T) {
 			dispatchHarness = "codex"
 			t.Cleanup(func() { dispatchHarness = "" })
-			spec, ok := dispatchLaunchSpec(agent.AgentCodex)
+			spec, ok := enginebase.DispatchLaunchSpec(agent.AgentCodex)
 			if !ok {
 				t.Fatal("no Codex launch spec")
 			}
@@ -507,16 +509,16 @@ func TestRecordLaunchPermission_EveryClaudeMode(t *testing.T) {
 	rec := workspace.LaunchRecord{Agent: string(agent.AgentClaude)}
 	for _, mode := range config.DispatchPermissionModes {
 		rec.PermissionMode = mode
-		if got := recordLaunchPermission(rec); got != (authority.LaunchPermission{Found: true, Mode: mode}) {
+		if got := authcheck.RecordLaunchPermission(rec); got != (authority.LaunchPermission{Found: true, Mode: mode}) {
 			t.Errorf("%s reads as %+v", mode, got)
 		}
 	}
 	rec.PermissionMode = "yolo"
-	if got := recordLaunchPermission(rec); got.Found {
+	if got := authcheck.RecordLaunchPermission(rec); got.Found {
 		t.Errorf("an unknown mode reads as %+v", got)
 	}
 	rec.Agent, rec.PermissionMode = string(agent.AgentCodex), "auto"
-	if got := recordLaunchPermission(rec); got.Found {
+	if got := authcheck.RecordLaunchPermission(rec); got.Found {
 		t.Errorf("a Claude mode on a Codex record reads as %+v", got)
 	}
 }

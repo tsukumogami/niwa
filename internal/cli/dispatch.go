@@ -10,20 +10,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/firstread"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testfault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -133,7 +133,7 @@ const (
 	// durably written. Its contents are an RFC3339 creation timestamp. The
 	// marker is now a PRECISION aid for the reaper backstop's age check (it
 	// carries the exact creation time), NOT the sole eligibility signal: the
-	// backstop keys eligibility on the instance NAME (isDispatchInstanceName,
+	// backstop keys eligibility on the instance NAME (removalpass.IsDispatchInstanceName,
 	// the purely structural "+<dash-free-slug>-<8hex>" signature) and falls back
 	// to the directory mtime when the marker is absent (the SIGKILL-before-marker
 	// case), so the orphan window is closed (DESIGN Decision 4).
@@ -210,16 +210,6 @@ const (
 // (DESIGN Decision 9).
 var lookAgentBinary = func(name string) (string, error) {
 	return exec.LookPath(name)
-}
-
-// dispatchLaunchSpec resolves an agent's launch description. It is a package
-// variable so a test can substitute a description for an agent niwa does not
-// ship, which is the only way to tell "the dispatch reads the resolved agent's
-// spec" apart from "the dispatch reads a spec". Asserting against the one real
-// agent's spec proves the second and not the first, and the difference between
-// them is the whole feature.
-var dispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
-	return agentplan.For(ag).LaunchSpec()
 }
 
 // dispatchCapture is the capture seam. Production wires it to captureSessionID;
@@ -513,7 +503,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("niwa: error: %w", err)
 	}
-	spec, hasSpec := dispatchLaunchSpec(dispatchedAgent)
+	spec, hasSpec := enginebase.DispatchLaunchSpec(dispatchedAgent)
 	if launchDecl.State != agentplan.StateImplemented || !hasSpec {
 		return fmt.Errorf("niwa: error: niwa dispatch cannot launch a background worker for the %q agent. %s %s, or open a session yourself and run the task there",
 			dispatchedAgent, launchDecl.Reason, launchableAgentsHint())
@@ -591,7 +581,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// instance rolled back from under it. So it refuses here, before anything
 	// is created or launched.
 	if spec.Runner.ModeFor(dispatchDetach) != agentplan.LaunchForeground {
-		if why := removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv); why != "" {
+		if why := removal.StoreRootUnresolved(spec.Records, enginebase.HomeDir(), os.Getenv); why != "" {
 			if removal.HomeOverrideRefused(spec.Records, os.Getenv) {
 				why += fmt.Sprintf("; set %s to an absolute path or unset it", spec.Records.HomeEnv)
 			}
@@ -734,7 +724,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// the suffix is "<slug>-<8hex>" and the name becomes "<config>+<slug>-<8hex>";
 	// with no slug the suffix is "-<8hex>" and the name is "<config>+-<8hex>".
 	// The random hex is always kept, and the mandatory "-<8hex>" is the
-	// structural signature isDispatchInstanceName (and thus the reaper
+	// structural signature removalpass.IsDispatchInstanceName (and thus the reaper
 	// backstop) keys on -- there is no "disp" literal. A failed read returns
 	// here, before anything is reaped or provisioned.
 	slug := sanitizeInstanceSlug(dispatchName)
@@ -1531,7 +1521,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		success = true
 	}
 
-	recordsRoot := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	recordsRoot := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
 	// The poll's deadline depends on what it is waiting for. Detached, the
 	// worker started moments ago and the record is about to appear, so the full
 	// timeout is the point. Foreground, the launch already waited for the turn
@@ -1708,7 +1698,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// here can fail the dispatch: the session is launched and mapped, and a
 	// watcher that didn't start costs only its record, said in one stderr
 	// line.
-	watchDispatchedSession(cmd.ErrOrStderr(), userHomeDir(), spec,
+	watchDispatchedSession(cmd.ErrOrStderr(), enginebase.HomeDir(), spec,
 		observerMarker(sessionID, dispatchID, workspaceRoot, instancePath, time.Now()))
 
 	// (12a) Say what this worker accepts from other sessions, and only now.
@@ -1752,7 +1742,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// with --detach, so no attach follows the document.
 	out := cmd.OutOrStdout()
 	if dispatchJSON {
-		if err := writeDispatchDoc(out, sessionCandidate{
+		if err := writeDispatchDoc(out, sessionlist.Candidate{
 			DispatchID:    dispatchID,
 			SessionID:     sessionID,
 			ShortID:       handle,
@@ -1881,19 +1871,6 @@ func dispatchSessionName(slug, token string) string {
 	return slug + "-" + token
 }
 
-// dispatchSessionNamePattern is the one definition of the forwarded session
-// name's shape: a 1-40 character slug (maxDispatchSlugRunes; sanitizeInstanceSlug
-// guarantees [a-z0-9_] with no leading or trailing underscore), a "-", and the
-// 8-hex token, which is the same token the instance name ends in. The first and
-// last slug characters are matched on their own, so the middle's {0,38} is
-// maxDispatchSlugRunes minus 2. niwa list shows a name recorded on a session
-// mapping only when it matches, because those files are writable by any
-// same-user process.
-const dispatchSessionNamePattern = "^[a-z0-9](?:[a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$"
-
-// dispatchSessionNameRe is dispatchSessionNamePattern compiled.
-var dispatchSessionNameRe = regexp.MustCompile(dispatchSessionNamePattern)
-
 // dispatchNameSuffix returns a unique name suffix ending in a mandatory "-" plus
 // 8 lowercase hex digits, read from dispatchRandReader (crypto/rand in
 // production) for collision safety under concurrency without a lock (DESIGN
@@ -1907,7 +1884,7 @@ var dispatchSessionNameRe = regexp.MustCompile(dispatchSessionNamePattern)
 // the dir is "<config>+<slug>-<8hex>". The "+" is added by the join, NOT here.
 // There is no longer a "disp" literal: the dispatch signature is now purely
 // structural -- a "+", an optional dash-free slug, a "-", then exactly 8 hex --
-// which isDispatchInstanceName recognizes via the regex
+// which removalpass.IsDispatchInstanceName recognizes via the regex
 // "\+[a-z0-9_]*-[0-9a-f]{8}$". The mandatory "-<8hex>" is what distinguishes a
 // dispatch instance from a `create --name` instance ("<config>+<slug>", no
 // trailing "-<8hex>"); it relies on slugs being dash-free (sanitizeInstanceSlug)
@@ -1931,7 +1908,7 @@ func dispatchNameSuffix(slug string) (string, error) {
 // The word separator is an UNDERSCORE, never a dash: even a user-typed dash
 // (e.g. "auth-layer") collapses to "_" ("auth_layer"). This dash-free invariant
 // is load-bearing: the dispatch instance name is "<config>+<slug>-<8hex>", and
-// isDispatchInstanceName keys on the "-" immediately before the 8 hex digits
+// removalpass.IsDispatchInstanceName keys on the "-" immediately before the 8 hex digits
 // being the SOLE dash after the "+". If a slug could contain a dash, that
 // structural signature would be ambiguous (and a `create --name` instance could
 // masquerade as a dispatch one). TestSanitizeInstanceSlug pins this invariant.
@@ -1958,37 +1935,6 @@ func sanitizeInstanceSlug(raw string) string {
 		slug = strings.TrimRight(string(r[:maxDispatchSlugRunes]), "_")
 	}
 	return slug
-}
-
-// dispatchInstanceNameRe matches a dispatch instance's base directory name by
-// its purely STRUCTURAL signature -- there is no "disp" literal. The shape is:
-// a "+" (the end-of-config marker), then an optional dash-free slug
-// ("[a-z0-9_]*"), then a mandatory "-", then exactly 8 lowercase hex digits at
-// the end. So it matches both "<config>+-<8hex>" (no-name dispatch; the slug is
-// empty, the "+" and "-" sit adjacent) and "<config>+<slug>-<8hex>" (named
-// dispatch). A developer instance ("<config>", "<config>-2"), a hook-created
-// instance ("<config>-<sessionhex>", no "+"), and a create instance
-// ("<config>+<slug>", no trailing "-<8hex>" -- including a hex-shaped slug like
-// "<config>+deadbeef", which has no "-" before the hex) never match.
-var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
-
-// isDispatchInstanceName reports whether name is a dispatch-created instance's
-// base directory name. The dispatch backstop uses this as its eligibility
-// signal: because provisionInstanceFunc creates the directory (and thus this
-// name) atomically, a dispatch instance is recognizable the instant it exists,
-// closing the SIGKILL-before-marker orphan window that a marker-file-only gate
-// left open.
-//
-// This predicate relies on two invariants, both pinned by tests below:
-//
-//	(a) slugs are dash-free (sanitizeInstanceSlug collapses every dash to "_"),
-//	    so the "-" immediately before the 8 hex is the ONLY dash after the "+";
-//	(b) `create --name` appends no trailing "-<8hex>" (its instance is just
-//	    "<config>+<slug>"), so a named-create can never present this structure.
-//
-// If either invariant changes, this predicate must change too.
-func isDispatchInstanceName(name string) bool {
-	return dispatchInstanceNameRe.MatchString(name)
 }
 
 // permissionSource says which rung of derivePermissionMode chose the mode a
@@ -2137,23 +2083,6 @@ func launchableAgentsHint() string {
 	}
 	return "Retry with --" + harnessFlagName + " set to one of " + strings.Join(names, ", ") +
 		", or set NIWA_DISPATCH_HARNESS to one of them for the whole shell"
-}
-
-// userHomeDir returns the developer's home directory, or "" when it cannot be
-// resolved. Every caller here treats "" as "no session records", which is the
-// same fail-safe the jobs-directory resolution has always taken: without a home
-// there is no evidence either way, and a reader with no evidence must not
-// answer.
-// It is a package variable so a test can point every record-store lookup at a
-// fixture home, which is what keeps the reaper's guards from reading -- and
-// being slowed by -- whatever the developer running the suite happens to have
-// on disk.
-var userHomeDir = func() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return home
 }
 
 // writeDispatchMarker writes the pending-marker file containing an RFC3339

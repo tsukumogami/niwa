@@ -1435,14 +1435,14 @@ than as a person's, leaves two more:
   person's. That covers a session dispatched before niwa added the hook,
   whose saved settings document carries none, and a host running a niwa
   that predates the hook.
-- **A host whose `CLAUDE_CONFIG_DIR` points elsewhere than `~/.claude`
-  never prunes.** The hook reads the transcript only under the `.claude`
-  directory of the home the account database gives, so on such a host it
-  can never prove an entry spent. Its entries build up to the 256 the hook keeps, and from
+- **A host whose `CLAUDE_CONFIG_DIR` points elsewhere than `~/.claude` never
+  prunes.** The hook reads the transcript only under the `.claude` directory
+  of the home the account database gives, so on such a host it can never prove
+  an entry spent. Its entries build up to the 256 the hook keeps, and from
   then on it rests on the recorded backstop, `hook_evicted_through`, which
-  reads every unclaimed turn up to the newest dropped entry, plus the
-  claim window, as unattributed. That holds the session for those turns,
-  a person's own among them.
+  reads every unclaimed turn up to the newest entry dropped past that bound,
+  plus the claim window, as unattributed. That holds the session for those
+  turns, a person's own among them.
 
 A process that writes the session-state file itself is outside what the hook
 answers for: that is the "writing niwa's own state" route above.
@@ -1640,10 +1640,10 @@ dispatched from it beyond the grant ceiling.
 | `schema` | `niwa.authority.record/v1` |
 | `record` | `true` for a record, `false` for the no-record answer |
 | `dispatch_id` | the dispatch's id, a UUID |
-| `parent_session_id` | the dispatching session's id, empty outside any session |
+| `parent_session_id` | the dispatching session's id, as niwa recorded it; empty when it recorded none |
 | `parent_dispatch_id`, `parent_dispatch_source` | the parent link above: the source is `cwd`, `anchor`, `keyed` or `none` |
 | `parent_session_source` | how niwa came by `parent_session_id`: `observed`, `handed`, `keyed`, `unverified`, `stripped` or `none`, as in the lineage record ([Dispatch lineage](dispatch-lineage.md#the-lineage-record)) |
-| `principal` | the person the dispatch acts for, `{"name", "source", "trust"}`, the same value its lineage entry holds |
+| `principal` | the person the dispatch acts for, as niwa recorded it, `{"name", "source", "trust"}`, the same value its lineage entry holds |
 | `level`, `level_source` | the resolved level and where it came from (`flag`, `machine`, `overlay`, `workspace`, `built-in`, `root-share`, or `dispatcher` when the dispatcher's level narrowed a child given no `--level`) |
 | `level_ceiling`, `level_ceiling_source` | the level ceiling and its source |
 | `grant_ceiling`, `grant_ceiling_source` | the grant ceiling and its source: `machine`, `overlay`, `workspace` or `none` |
@@ -2828,7 +2828,7 @@ Line by line:
 | Line | What it holds |
 |------|---------------|
 | `niwa authority (read again with: niwa authority check)` | the heading, always the first line; a reader finds the block by it |
-| `Principal:` | the person the dispatch acts for, the record's `principal` name, quoted; `none recorded` when there's none |
+| `Principal:` | the person the dispatch acts for, as niwa recorded it: the record's `principal` name, quoted; `none recorded` when there's none |
 | `Parent:` | the session that ran the dispatch, in one of four forms (see [The `Parent:` line](#the-parent-line)) |
 | `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names |
 | `Level:` | the live level, as `check` answers it; `unknown` for a value outside `autonomous`, `supervised` and `strict` |

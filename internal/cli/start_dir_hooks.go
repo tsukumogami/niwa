@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -37,17 +38,17 @@ const startHooksFileLimit = 16 << 20
 // to do about it. Nil means they are all in force.
 func checkStartDirHooks(instancePath, dir string) error {
 	root := filepath.Dir(filepath.Clean(instancePath))
-	layers, err := loadPolicyLayers(root)
+	layers, err := authcheck.LoadPolicyLayers(root)
 	if err != nil {
 		return fmt.Errorf("the workspace configuration that says which hooks it needs can't be read: %w", err)
 	}
-	cfg := layers.cfg
-	if layers.overlay != nil {
-		if cfg, err = workspace.MergeWorkspaceOverlay(cfg, layers.overlay, layers.overlayDir); err != nil {
+	cfg := layers.Config
+	if layers.Overlay != nil {
+		if cfg, err = workspace.MergeWorkspaceOverlay(cfg, layers.Overlay, layers.OverlayDir); err != nil {
 			return fmt.Errorf("the workspace configuration that says which hooks it needs can't be read: %w", err)
 		}
 	}
-	configDir := filepath.Join(layers.workspaceRoot, workspace.StateDir)
+	configDir := filepath.Join(layers.WorkspaceRoot, workspace.StateDir)
 
 	var entries []any
 	read := false

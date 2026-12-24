@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -49,7 +50,7 @@ func instanceDispatchID(root, instancePath string) string {
 	}
 	var named []workspace.SessionMapping
 	for _, m := range mappings {
-		if mappingNamesInstance(m, resolved) {
+		if removalpass.MappingNamesInstance(m, resolved) {
 			named = append(named, m)
 		}
 	}

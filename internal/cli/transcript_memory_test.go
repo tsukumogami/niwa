@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -244,7 +245,7 @@ func TestObserverJudgesAKeptReadAtThePassTime(t *testing.T) {
 	path := f.writeTranscript(t, long(now.Add(-10*time.Minute)))
 	f.appendLedger(t, workspace.LedgerKindOutsideResume, now.Add(-3*time.Hour))
 	m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}
-	cfg := observerConfig(userHomeDir(), "", io.Discard)
+	cfg := observerConfig(enginebase.HomeDir(), "", io.Discard)
 
 	first := cfg.BringBackFacts(m, now)
 	if got := first.LastPersonActivity; got.OK {
@@ -291,7 +292,7 @@ func TestObserverJudgesAKeptStopAtThePassTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}
-	cfg := observerConfig(userHomeDir(), "", io.Discard)
+	cfg := observerConfig(enginebase.HomeDir(), "", io.Discard)
 
 	if got := cfg.StopFacts(m, now).StopNote.Kind; got != observe.NoteReleaseUnknown {
 		t.Fatalf("stop note at first = %v, want %v", got, observe.NoteReleaseUnknown)
@@ -307,7 +308,7 @@ func TestObserverJudgesAKeptStopAtThePassTime(t *testing.T) {
 	if got := cfg.StopFacts(m, later).StopNote.Kind; got != observe.NoteNone {
 		t.Errorf("stop note 40 minutes later = %v, want %v", got, observe.NoteNone)
 	}
-	if got := observerStopFacts(userHomeDir(), nil)(m, later).StopNote.Kind; got != observe.NoteReleaseUnknown {
+	if got := observerStopFacts(enginebase.HomeDir(), nil)(m, later).StopNote.Kind; got != observe.NoteReleaseUnknown {
 		t.Errorf("stop note read afresh = %v, want %v", got, observe.NoteReleaseUnknown)
 	}
 }
@@ -327,7 +328,7 @@ func TestObserverKeepsTranscriptReadsForStoppedSessionsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}
-	cfg := observerConfig(userHomeDir(), "", io.Discard)
+	cfg := observerConfig(enginebase.HomeDir(), "", io.Discard)
 
 	recorded := func(when string, turn time.Time, note observe.NoteKind) {
 		t.Helper()

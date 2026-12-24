@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -379,12 +380,12 @@ func TestSessionStart_SecondStartReportsAnInstanceThatIsNotReady(t *testing.T) {
 func TestSessionStart_OverlappingStartsProvisionOnce(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
 	refused := make(chan struct{}, 1)
-	origTry, origWait := tryInstanceLockFunc, instanceLockWait
-	t.Cleanup(func() { tryInstanceLockFunc, instanceLockWait = origTry, origWait })
+	origTry, origWait := instancelock.TryFunc, instanceLockWait
+	t.Cleanup(func() { instancelock.TryFunc, instanceLockWait = origTry, origWait })
 	// The second start waits while the first provisions for real, which a slow
 	// machine can take long over.
 	instanceLockWait = time.Minute
-	tryInstanceLockFunc = func(path, holder string) (func(), error) {
+	instancelock.TryFunc = func(path, holder string) (func(), error) {
 		release, err := origTry(path, holder)
 		if errors.Is(err, workspace.ErrLockHeld) {
 			select {
@@ -459,9 +460,9 @@ func TestSessionStart_OverlappingStartsProvisionOnce(t *testing.T) {
 // A start that can't get the session's lock in time makes nothing and says so.
 func TestSessionStart_BusySessionMakesNothing(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
-	origTry, origWait := tryInstanceLockFunc, instanceLockWait
-	t.Cleanup(func() { tryInstanceLockFunc, instanceLockWait = origTry, origWait })
-	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+	origTry, origWait := instancelock.TryFunc, instanceLockWait
+	t.Cleanup(func() { instancelock.TryFunc, instanceLockWait = origTry, origWait })
+	instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
 	instanceLockWait = 0
 	failIfProvisioned(t)
 	out, stderr, err := startAtRoot(t, root, jobsDir)
@@ -476,9 +477,9 @@ func TestSessionStart_BusySessionMakesNothing(t *testing.T) {
 // A lock that fails for another reason than being held is told to the session.
 func TestSessionStart_LockFailureMakesNothing(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
-	origTry := tryInstanceLockFunc
-	t.Cleanup(func() { tryInstanceLockFunc = origTry })
-	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, errors.New("no lock directory") }
+	origTry := instancelock.TryFunc
+	t.Cleanup(func() { instancelock.TryFunc = origTry })
+	instancelock.TryFunc = func(string, string) (func(), error) { return nil, errors.New("no lock directory") }
 	failIfProvisioned(t)
 	out, stderr, err := startAtRoot(t, root, jobsDir)
 	if err != nil {
@@ -719,9 +720,9 @@ func TestSessionStart_MappingWrittenDuringTheWait(t *testing.T) {
 			m := workspace.SessionMapping{
 				SessionID: testSessionID, InstanceName: "gone", InstancePath: filepath.Join(root, "gone"), Origin: origin, Ephemeral: true,
 			}
-			origTry := tryInstanceLockFunc
-			t.Cleanup(func() { tryInstanceLockFunc = origTry })
-			tryInstanceLockFunc = func(path, holder string) (func(), error) {
+			origTry := instancelock.TryFunc
+			t.Cleanup(func() { instancelock.TryFunc = origTry })
+			instancelock.TryFunc = func(path, holder string) (func(), error) {
 				if err := workspace.WriteSessionMapping(root, m); err != nil {
 					t.Error(err)
 				}
@@ -744,10 +745,10 @@ func TestSessionStart_FolderBuiltDuringTheLockWait(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
 	dir := filepath.Join(root, "fb-cli-"+testSessionID[:sessionNamePrefixLen])
 	guidance := filepath.Join(dir, "CLAUDE.md")
-	origTry := tryInstanceLockFunc
-	t.Cleanup(func() { tryInstanceLockFunc = origTry })
+	origTry := instancelock.TryFunc
+	t.Cleanup(func() { instancelock.TryFunc = origTry })
 	built := false
-	tryInstanceLockFunc = func(path, holder string) (func(), error) {
+	instancelock.TryFunc = func(path, holder string) (func(), error) {
 		if path == dir {
 			built = true
 			mkdir(t, dir)

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -24,7 +27,7 @@ const bypassSession = "0c000000-0000-4000-8000-00000000000c"
 // ago, with a job entry so it doesn't read as deleted.
 func holdEveryFact(t *testing.T, root, inst string) {
 	t.Helper()
-	jobsDir := filepath.Join(userHomeDir(), ".claude", "jobs")
+	jobsDir := filepath.Join(enginebase.HomeDir(), ".claude", "jobs")
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
 		SessionID: bypassSession, InstanceName: filepath.Base(inst), InstancePath: inst,
 		Ephemeral: true, Origin: workspace.MappingOriginDispatch, DispatchMode: "interactive",
@@ -50,7 +53,7 @@ func holdEveryFact(t *testing.T, root, inst string) {
 
 func writeBypassTranscript(t *testing.T, inst, content string) {
 	t.Helper()
-	p := sessionattach.TranscriptPath(userHomeDir(), inst, bypassSession)
+	p := sessionattach.TranscriptPath(enginebase.HomeDir(), inst, bypassSession)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +122,7 @@ func TestBypass_APersonsTurnPastTheReadDoesNotKeep(t *testing.T) {
 
 	// The control: the same turns in a short transcript do keep.
 	writeBypassTranscript(t, f.inst, b.String())
-	if short, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now()); !read || len(short) != 1 || short[0].Activity.IsZero() {
+	if short, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard); !read || len(short) != 1 || short[0].Activity.IsZero() {
 		t.Fatalf("control: facts %+v read %v; want the turn seen in a short transcript", short, read)
 	}
 
@@ -129,7 +132,7 @@ func TestBypass_APersonsTurnPastTheReadDoesNotKeep(t *testing.T) {
 	}
 	writeBypassTranscript(t, f.inst, b.String())
 
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+	facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 {
 		t.Fatalf("facts %+v read %v; want one session", facts, read)
 	}
@@ -214,7 +217,7 @@ func TestBypass_CleanupRemovesAnInstanceItsSessionsKeep(t *testing.T) {
 	}
 
 	now := time.Now()
-	facts, ok := unitSessionFacts(context.Background(), f.root, f.inst, f.jobs, now)
+	facts, ok := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobs, now, io.Discard)
 	if !ok || len(facts) != 1 || facts[0].Deleted || !facts[0].Wait.Present || facts[0].Mode.Value != "interactive" {
 		t.Fatalf("facts %+v (read %v); want one session the rule keeps for its wait and its mode", facts, ok)
 	}

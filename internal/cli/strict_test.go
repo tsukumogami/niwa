@@ -138,7 +138,7 @@ func TestEveryProvisioningSurfaceResolvesStrictness(t *testing.T) {
 		}
 	}
 
-	for _, file := range []string{"watch.go", "reap.go"} {
+	for _, file := range []string{"watch.go", "reap.go", "../removalpass/reap.go", "../removalpass/pass.go"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("reading %s: %v", file, err)

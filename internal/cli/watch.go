@@ -20,12 +20,16 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -961,13 +965,13 @@ func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live ma
 		if rec.IsDocument() {
 			// A document session counts toward the cap under its own key and is
 			// never continued: a document's live draft already holds its handle.
-			if instanceHasLiveJob(jobsDir, rec.InstancePath) {
+			if removalpass.InstanceHasLiveJob(jobsDir, rec.InstancePath) {
 				live[documentLiveKey(h)] = true
 			}
 			continue
 		}
 		id := watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)
-		if !instanceHasLiveJob(jobsDir, rec.InstancePath) {
+		if !removalpass.InstanceHasLiveJob(jobsDir, rec.InstancePath) {
 			continue
 		}
 		live[id] = true
@@ -1000,7 +1004,7 @@ var timeNow = time.Now
 // recordContinuable reports whether a live staged record is safe to
 // context-preserving-resume: it must carry a valid captured resume id (a UUID)
 // AND a safe short id (needed to stop the prior process), pass the two-way
-// liveness cross-check (sessionLive on the id AND instanceHasLiveJob on the
+// liveness cross-check (sessionLive on the id AND removalpass.InstanceHasLiveJob on the
 // instance), and classify as detached-idle. A stopped session whose job state
 // still reads done after `claude stop` reads detached-idle too, so a review a
 // gate refusal left stopped is continued once the cause is gone; one whose
@@ -1035,10 +1039,10 @@ func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sa
 	if !sessionLive(jobsDir, rec.SessionID, now) {
 		return false
 	}
-	if !instanceHasLiveJob(jobsDir, rec.InstancePath) {
+	if !removalpass.InstanceHasLiveJob(jobsDir, rec.InstancePath) {
 		return false
 	}
-	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return rows.row(rec.SessionID) }) {
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() removalpass.ClaudeSessionRow { return rows.row(rec.SessionID) }) {
 		return false
 	}
 	// A read error is never "no options": it refuses like a bad option does.
@@ -1078,7 +1082,7 @@ func recordJobActivity(jobsDir string, rec watch.StagedRecord) watch.JobActivity
 // when there are none: every task in flight is an armed self-wake. With no
 // kinds listed, each task counts as non-cron, so a missing or unreadable kinds
 // fails closed to busy.
-func jobActivityFromState(js jobState) watch.JobActivity {
+func jobActivityFromState(js sessionlist.JobState) watch.JobActivity {
 	tasks := js.InFlight.Tasks
 	nonCron, cronOnly := tasks, false
 	if tasks > 0 && len(js.InFlight.Kinds) > 0 {
@@ -1109,7 +1113,7 @@ func jobActivityFromState(js jobState) watch.JobActivity {
 // non-fatal degrade (the record saves without ids and that PR stays Defer).
 func captureReviewSession(instancePath string) (sessionID, shortID string) {
 	records := claudeLaunchSpec().Records
-	sid, short, err := watchCapture(records, recordStoreRoot(records, userHomeDir(), os.Getenv), instancePath, watchCaptureTimeout, nil, 0)
+	sid, short, err := watchCapture(records, removal.RecordStoreRoot(records, enginebase.HomeDir(), os.Getenv), instancePath, watchCaptureTimeout, nil, 0)
 	if err != nil {
 		return "", ""
 	}
@@ -1164,7 +1168,7 @@ func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, s
 	if rec.LaunchOptionsDigest != "" || !workspace.ValidSessionID(rec.SessionID) || rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
 		return rec
 	}
-	release, err := tryInstanceLockFunc(filepath.Clean(rec.InstancePath), instanceLockHolder("watch"))
+	release, err := instancelock.TryFunc(filepath.Clean(rec.InstancePath), instancelock.Holder("watch"))
 	if err != nil {
 		return rec
 	}
@@ -1227,9 +1231,9 @@ type prFreshnessClient interface {
 	CompareCommits(ctx context.Context, owner, repo, base, head string) (github.Ancestry, error)
 }
 
-// stagedInstanceLiveFunc is a seam over instanceHasLiveJob so a test can drive the
+// stagedInstanceLiveFunc is a seam over removalpass.InstanceHasLiveJob so a test can drive the
 // prune's liveness branch without staging real Claude Code jobs.
-var stagedInstanceLiveFunc = instanceHasLiveJob
+var stagedInstanceLiveFunc = removalpass.InstanceHasLiveJob
 
 // requestedIdentities projects the poll results onto the set of PR identities that
 // are still open and still requesting the developer's review. Presence in this set
@@ -1323,8 +1327,8 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 		return
 	}
 	jobsDir := defaultJobsDir()
-	onReap := newOnReapStep(root, out)
-	gate := newRemovalGate(root, removeStepWatchDiscard, out)
+	onReap := removalpass.NewOnReapStep(root, out)
+	gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, out)
 	facts := newReviewFactsPass(ctx, root, jobsDir)
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
@@ -1361,7 +1365,7 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 // network call. A discarded record, and one kept because another command
 // holds its lock, is left as it is. A document record goes to
 // pruneStagedDocument, which judges it by its draft's state.
-func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *onReapStep, gate *removalGate, facts *reviewFactsPass) {
+func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *removalpass.OnReapStep, gate *removalpass.RemovalGate, facts *reviewFactsPass) {
 	// A document record written before its launch returned is a staging cut
 	// short; the document source settles it on its own, so prune leaves it.
 	if rec.IsDocument() && !rec.Launched {
@@ -1372,10 +1376,10 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		return
 	}
 	if rec.InstancePath != "" {
-		release, err := takeInstanceLock(rec.InstancePath, "watch")
+		release, err := instancelock.Take(rec.InstancePath, "watch")
 		if err != nil {
 			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n",
-				stagedLabel(rec), h, instanceLockReason(err))
+				stagedLabel(rec), h, instancelock.Reason(err))
 			return
 		}
 		defer release()
@@ -1466,12 +1470,12 @@ func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, sta
 //     is written, and the document's entry in documents.json stays staged,
 //     so it isn't staged again. When decided/ can't be read, nothing is
 //     removed until it can.
-func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, onReap *onReapStep, gate *removalGate) {
+func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, onReap *removalpass.OnReapStep, gate *removalpass.RemovalGate) {
 	label := stagedLabel(rec)
 	if rec.InstancePath != "" {
-		release, err := takeInstanceLock(rec.InstancePath, "watch")
+		release, err := instancelock.Take(rec.InstancePath, "watch")
 		if err != nil {
-			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, instanceLockReason(err))
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, instancelock.Reason(err))
 			return
 		}
 		defer release()
@@ -1532,7 +1536,7 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 // accepted draft's instance is kept, with its record, because the decider
 // publishes from it. Once the developer removed that instance with niwa
 // destroy, the record goes too.
-func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord, store watch.KotoStore, storeOK bool, outcome string, onReap *onReapStep, gate *removalGate) {
+func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord, store watch.KotoStore, storeOK bool, outcome string, onReap *removalpass.OnReapStep, gate *removalpass.RemovalGate) {
 	label := stagedLabel(rec)
 	if !storeOK {
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its record names koto store %s, not the one niwa names for the handle; nothing is removed\n",
@@ -1579,13 +1583,13 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 // clone; the decider has already judged that work and discarded it, through
 // niwa watch decide, which stopped the session and kept the decision. So no
 // removal record lists the leftover commits that go with it, as the guide says.
-func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate) bool {
+func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalpass.RemovalGate) bool {
 	if rec.InstancePath != "" {
 		var ids []string
 		if workspace.ValidSessionID(rec.SessionID) {
 			ids = []string{rec.SessionID}
 		}
-		if !gate.ask(rec.InstancePath, ids) {
+		if !gate.Ask(rec.InstancePath, ids) {
 			return false
 		}
 	}
@@ -1691,13 +1695,13 @@ const freshReviewAfterDiscard = "a later pass stages a fresh review once the pul
 // about and not repeated, since the record that would carry the retry is
 // already gone. A record whose session id was never captured names no session
 // and runs nothing.
-func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord) {
+func reapDiscardedReview(onReap *removalpass.OnReapStep, root string, rec watch.StagedRecord) {
 	if rec.SessionID == "" {
 		return
 	}
 	if workspace.ValidSessionID(rec.SessionID) {
 		if m, err := workspace.ReadSessionMapping(root, rec.SessionID); err == nil {
-			onReap.settle(m)
+			onReap.Settle(m)
 			return
 		}
 	}
@@ -1705,7 +1709,7 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 	if key == "" {
 		key = rec.SessionID
 	}
-	onReap.run(removedSession{SessionID: rec.SessionID, ReapKey: key, InstancePath: rec.InstancePath})
+	onReap.Run(removalpass.RemovedSession{SessionID: rec.SessionID, ReapKey: key, InstancePath: rec.InstancePath})
 }
 
 // discardStagedRecord tears down one staged review: it destroys the
@@ -1737,8 +1741,8 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // aren't ones niwa writes, the whole review is kept with a line saying why,
 // and the next pass tries again. A record with no koto session makes no
 // koto call.
-func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate) bool {
-	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
+func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalpass.RemovalGate) bool {
+	if rec.InstancePath != "" && !gate.Ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
 	if rec.KotoSession != "" && !rec.IsDocument() {

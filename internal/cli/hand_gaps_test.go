@@ -12,7 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -100,16 +102,16 @@ func TestCleanupRefusalEndsWithTheDiscardLineASessionAboveOrAPersonRuns(t *testi
 // the instance in place and writes no removal record.
 func TestRunDestroy_ForceRefusesAJobDirectoryWithALinkAndWritesNoRecord(t *testing.T) {
 	home, _, jobDir := vetHome(t, ownerSID[:8])
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	if err := os.Symlink(".", filepath.Join(jobDir, "scratch", "link")); err != nil {
 		t.Fatal(err)
 	}
 	root := destroyTestSetup(t, []string{"alpha", "beta"})
 	mapNamedSession(t, root, ownerSID, filepath.Join(root, "alpha"), "fix-thing")
 	writeTestFile(t, filepath.Join(root, "alpha", "notes.txt"), "mine\n")
-	fake := &fakeClaudeSessions{rows: []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
+	fake := &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
 	installFakeClaudeSessions(t, fake)
 	chdirTo(t, root)
 	quietDestroyCmd()
@@ -136,7 +138,7 @@ func TestCleanupDiscardRefusesAFailedJobDirectoryVetAndWritesNoRecord(t *testing
 	writeTestFile(t, filepath.Join(f.inst, "notes.txt"), "mine\n")
 	vetErr, _ := longLinkVetFailure(t)
 	f.vetErr = vetErr
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 
 	_, _, err := f.run(t, "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
 	if err == nil {
@@ -247,7 +249,7 @@ func TestRunDestroy_RunningSessionIsRefusedBeforeTheHeldItems(t *testing.T) {
 	instance := filepath.Join(root, "alpha")
 	mapNamedSession(t, root, ownerSID, instance, "fix-thing")
 	writeTestFile(t, filepath.Join(instance, "notes.txt"), "mine\n")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	stderr := quietDestroyCmd()
@@ -275,7 +277,7 @@ func TestRunDestroy_RunningSessionIsRefusedBeforeTheHeldItems(t *testing.T) {
 func TestCleanupRunningSessionIsRefusedBeforeTheHeldItems(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	writeTestFile(t, filepath.Join(f.inst, "notes.txt"), "mine\n")
 
 	_, _, err := f.run(t, tgtAlpha.sessionID)

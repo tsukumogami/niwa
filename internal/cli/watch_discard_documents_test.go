@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -40,8 +41,8 @@ func documentDiscarder(t *testing.T, f *watchDecideFixture) (*discarder, *bytes.
 		out:    &out,
 		root:   f.root,
 		src:    src,
-		gate:   newRemovalGate(f.root, removeStepWatchDiscard, &out),
-		onReap: newOnReapStep(f.root, &out),
+		gate:   removalpass.NewRemovalGate(f.root, removeStepWatchDiscard, &out),
+		onReap: removalpass.NewOnReapStep(f.root, &out),
 	}
 	return d, &out, destroyed, c
 }

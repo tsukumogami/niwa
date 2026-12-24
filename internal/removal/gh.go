@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
 // GitHubToken returns the token niwa destroy's pull request lookups use:
@@ -51,7 +53,7 @@ func (e *Env) ghCommand(ctx context.Context) (*exec.Cmd, error) {
 	}
 	cmd := exec.CommandContext(ctx, e.Gh, "auth", "token")
 	cmd.Dir = dir
-	cmd.Env = replaceEnv(os.Environ(), "PATH", e.PATH)
+	cmd.Env = replaceEnv(enginebase.ChildEnviron(), "PATH", e.PATH)
 	groupKill(cmd)
 	return cmd, nil
 }

@@ -18,8 +18,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -780,8 +782,8 @@ func TestShow_WatchdogOnAStalledRead(t *testing.T) {
 	work := trackWatchdogWork(t)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	prev := authorityReadRecord
-	authorityReadRecord = func(string) (authority.Record, bool, error) {
+	prev := authcheck.ReadRecord
+	authcheck.ReadRecord = func(string) (authority.Record, bool, error) {
 		signalEntered(entered)
 		<-release
 		return authority.Record{}, false, errors.New("released")
@@ -790,7 +792,7 @@ func TestShow_WatchdogOnAStalledRead(t *testing.T) {
 		<-entered
 		close(release)
 		work.wait()
-		authorityReadRecord = prev
+		authcheck.ReadRecord = prev
 	})
 	start := time.Now()
 	r := runAuthorityCmd(t, inst, "show", "--json").mustFail(t, 1)
@@ -1053,12 +1055,12 @@ func TestAuthorityHelpListsShowAndDecide(t *testing.T) {
 func TestShow_SessionMappingReads(t *testing.T) {
 	w, a, b := twoInstances(t)
 	reads := 0
-	prev := authorityReadSessionMapping
-	authorityReadSessionMapping = func(root, id string) (workspace.SessionMapping, error) {
+	prev := removalpass.AuthorityReadSessionMapping
+	removalpass.AuthorityReadSessionMapping = func(root, id string) (workspace.SessionMapping, error) {
 		reads++
 		return prev(root, id)
 	}
-	t.Cleanup(func() { authorityReadSessionMapping = prev })
+	t.Cleanup(func() { removalpass.AuthorityReadSessionMapping = prev })
 	for _, c := range []struct {
 		cwd  string
 		args []string

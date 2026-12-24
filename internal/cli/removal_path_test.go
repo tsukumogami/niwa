@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -68,7 +69,7 @@ func TestSpelledMapping_HoldsItsInstance(t *testing.T) {
 					recorded = filepath.Join(spelledRoot(t, f.root, how), "test-ws-pass")
 				}
 				respellMapping(t, f.root, passSessionID, recorded)
-				f.fake.rows = []claudeSessionRow{{ID: passSessionID[:8], SessionID: passSessionID, Cwd: "/", PID: 4242, Status: "busy"}}
+				f.fake.rows = []removalpass.ClaudeSessionRow{{ID: passSessionID[:8], SessionID: passSessionID, Cwd: "/", PID: 4242, Status: "busy"}}
 				askRoot := spelledRoot(t, f.root, ask)
 
 				answer, checks := askFrom(t, askRoot)
@@ -106,7 +107,7 @@ func TestUnresolvedPath_KeepsTheInstance(t *testing.T) {
 			}
 		}},
 		{"a running session's directory", "could not resolve the directory a running Claude session works in", func(t *testing.T, f markedPass) {
-			f.fake.rows = append(f.fake.rows, claudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: loopedPath(t, "test-ws-pass/tools"), PID: 7})
+			f.fake.rows = append(f.fake.rows, removalpass.ClaudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: loopedPath(t, "test-ws-pass/tools"), PID: 7})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,7 +125,7 @@ func TestUnresolvedPath_KeepsTheInstance(t *testing.T) {
 			if err == nil || !strings.Contains(stderr, tc.want) {
 				t.Errorf("destroy's refusal (%v) doesn't say why:\n%s", err, stderr)
 			}
-			if got := refusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+			if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
 				t.Errorf("destroy's answer = %q, want could-not-check", got)
 			}
 
@@ -142,7 +143,7 @@ func TestUnresolvedPath_KeepsTheInstance(t *testing.T) {
 // another instance changes nothing.
 func TestUnresolvedPath_StopsTheLastReads(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
-	tgt := reapTarget{SessionID: passSessionID, InstancePath: f.inst, Agent: "claude"}
+	tgt := removalpass.ReapTarget{SessionID: passSessionID, InstancePath: f.inst, Agent: "claude"}
 	write := func(name string) {
 		if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
 			SessionID: otherMappedID, InstancePath: loopedPath(t, name), Agent: "claude",
@@ -153,15 +154,15 @@ func TestUnresolvedPath_StopsTheLastReads(t *testing.T) {
 	gone := filepath.Join(f.root, "test-ws-gone")
 
 	write("test-ws-other")
-	if l, why := stoppedLiveness(f.root, tgt, f.jobsDir, time.Now()); l != removal.LivenessStopped {
+	if l, why := removalpass.StoppedLiveness(f.root, tgt, f.jobsDir, time.Now(), idleGraceWarning); l != removal.LivenessStopped {
 		t.Errorf("an unplaced mapping to another instance: %v (%s), want stopped", l, why)
 	}
-	if backstopMapped(f.root, gone) {
+	if removalpass.BackstopMapped(f.root, gone) {
 		t.Error("an unplaced mapping to another instance counts as naming this one")
 	}
 
 	write("test-ws-pass")
-	if l, why := stoppedLiveness(f.root, tgt, f.jobsDir, time.Now()); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
+	if l, why := removalpass.StoppedLiveness(f.root, tgt, f.jobsDir, time.Now(), idleGraceWarning); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
 		t.Errorf("stoppedLiveness = %v (%s), want unreadable", l, why)
 	}
 	// The session's own record would keep the instance before its mappings
@@ -169,11 +170,11 @@ func TestUnresolvedPath_StopsTheLastReads(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.home, ".claude", "jobs")); err != nil {
 		t.Fatal(err)
 	}
-	if l, why := rereadLiveness(f.root, tgt, t.TempDir(), time.Now()); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
+	if l, why := removalpass.RereadLiveness(f.root, tgt, t.TempDir(), time.Now(), idleGraceWarning); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
 		t.Errorf("rereadLiveness = %v (%s), want unreadable", l, why)
 	}
 	write("test-ws-gone")
-	if !backstopMapped(f.root, gone) {
+	if !removalpass.BackstopMapped(f.root, gone) {
 		t.Error("an unplaced mapping that may name the instance reads as unmapped")
 	}
 }
@@ -184,13 +185,13 @@ func TestBackstop_SparesWhatAnUnresolvedMappingMayName(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
 		SessionID: otherMappedID, InstancePath: loopedPath(t, dispInstOld), Agent: "claude", Ephemeral: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	targets, spared, err := selectBackstopTargets(root, t.TempDir(), now)
+	targets, spared, err := removalpass.SelectBackstopTargets(root, t.TempDir(), now, idleGraceWarning)
 	if err != nil || len(targets) != 0 {
 		t.Fatalf("targets = %v, %v, want none", targets, err)
 	}
@@ -208,7 +209,7 @@ func TestDestroy_AnUnreadableSessionStoreKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, store, "not a directory")
-	kept := destroyPreflight(f.root, []string{f.inst}, removeStepDestroy, func(context.Context) ([]claudeSessionRow, error) { return f.fake.rows, nil })
+	kept := destroyPreflight(f.root, []string{f.inst}, removalpass.RemoveStepDestroy, func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return f.fake.rows, nil })
 	if len(kept) != 1 || kept[0].Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(strings.Join(kept[0].Reasons, " "), "could not read the session store") {
 		t.Errorf("kept = %+v, want the instance kept for the unread store", kept)
 	}
@@ -268,8 +269,8 @@ func TestUnresolvedWorkingDirectory(t *testing.T) {
 		t.Errorf("the question: %v, output %q, want exit %d and no document\n%s", err, out, reapVerdictsNoDocumentExit, errOut)
 	}
 	_, err = destroyFrom(t, f.root)
-	if err == nil || !strings.Contains(err.Error(), "could not resolve the working directory") || refusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
-		t.Errorf("destroy: %v (%s), want a could-not-check refusal", err, refusalAnswerOf(err))
+	if err == nil || !strings.Contains(err.Error(), "could not resolve the working directory") || removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
+		t.Errorf("destroy: %v (%s), want a could-not-check refusal", err, removalpass.RefusalAnswerOf(err))
 	}
 	if _, err := sessionWorkspaceRoot(verbCleanup, cleanupWorkspaceFlag, false, ""); err == nil || !strings.Contains(err.Error(), "could not resolve the working directory") {
 		t.Errorf("cleanup and retire's root: %v, want a refusal", err)
@@ -303,7 +304,7 @@ func TestSpelledPaths_CleanupAndRetireKeep(t *testing.T) {
 				f.seed(t, tgtAlpha)
 				spelled := filepath.Join(spelledRoot(t, f.root, how), tgtAlpha.instanceName)
 				respellMapping(t, f.root, tgtAlpha.sessionID, spelled)
-				f.rows = append(f.rows, claudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: filepath.Join(spelled, "tools"), PID: 4242, Status: "busy"})
+				f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: filepath.Join(spelled, "tools"), PID: 4242, Status: "busy"})
 				_, errOut, err := runCleanupCommand(t, args(t, f.root, tgtAlpha.sessionID)...)
 				if _, serr := os.Stat(f.inst); serr != nil {
 					t.Fatalf("cleanup removed a running session's instance: %v\n%s", serr, errOut)
@@ -316,7 +317,7 @@ func TestSpelledPaths_CleanupAndRetireKeep(t *testing.T) {
 				f := newRetireFixture(t, true)
 				spelled := filepath.Join(spelledRoot(t, f.root, how), "test-ws-pass")
 				respellMapping(t, f.root, passSessionID, spelled)
-				f.fake.rows = []claudeSessionRow{{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: filepath.Join(spelled, "tools"), PID: 4242, Status: "busy"}}
+				f.fake.rows = []removalpass.ClaudeSessionRow{{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: filepath.Join(spelled, "tools"), PID: 4242, Status: "busy"}}
 				cmd := newRetireCmd()
 				var out bytes.Buffer
 				cmd.SetOut(&out)
@@ -343,13 +344,13 @@ func TestLiveJob_InAnotherSpelling(t *testing.T) {
 			jobs := t.TempDir()
 			spelled := filepath.Join(spelledRoot(t, f.root, how), "test-ws-pass")
 			writeJobStateCwd(t, jobs, "0000aa11", filepath.Join(spelled, "tools"))
-			if !instanceHasLiveJob(jobs, f.inst) || !removal.InstanceHasJobBesides(jobs, f.inst, []string{passSessionID}) {
+			if !removalpass.InstanceHasLiveJob(jobs, f.inst) || !removal.InstanceHasJobBesides(jobs, f.inst, []string{passSessionID}) {
 				t.Error("a job recorded under another spelling isn't found in the instance")
 			}
-			if !instanceHasLiveJob(jobs, spelled) {
+			if !removalpass.InstanceHasLiveJob(jobs, spelled) {
 				t.Error("the instance asked for under another spelling loses its job")
 			}
-			if instanceHasLiveJob(jobs, f.inst+"-2") {
+			if removalpass.InstanceHasLiveJob(jobs, f.inst+"-2") {
 				t.Error("a sibling counts as holding the job")
 			}
 		})

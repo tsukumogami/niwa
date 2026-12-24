@@ -11,7 +11,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -102,7 +104,7 @@ var unreadableAuthorityBlock = authority.RenderBlock(authority.CheckRecordUnusab
 
 // resolveHookAuthority answers `niwa authority check` for sessionID in the
 // instance at instanceRoot, through the lookup the command makes: the
-// instance found as check finds it, then check's own bindFound with niwa's
+// instance found as check finds it, then check's own authcheck.Bind with niwa's
 // reader, resolved now, so the two can't drift apart. It is a seam so a test
 // can make the lookup fail or panic.
 var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.CheckDoc, error) {
@@ -113,17 +115,21 @@ var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.Check
 	if !ok {
 		return authority.CheckDoc{}, fmt.Errorf("%s is in no instance of a niwa workspace", instanceRoot)
 	}
-	return bindFound(sessionID, found, nil, newCLIBindReader())
+	doc, err := authcheck.Bind(sessionID, found, nil, authcheck.NewBindReader())
+	if err != nil {
+		return authority.CheckDoc{}, readError("%v", err)
+	}
+	return doc, nil
 }
 
 // hookMappedDispatch is the dispatch sessionID's session mapping names, when
 // dispatch wrote that mapping: the mapping the check binds through, read by
 // the reader it reads with. A session with no mapping of its own is tied to
 // the dispatch of the session it resumes under a new id, through the tie the
-// check follows too (resumedTie). ok is false for a session neither names,
+// check follows too (removalpass.ResumedTie). ok is false for a session neither names,
 // a mapping a hook wrote included, and for any read that fails.
 func hookMappedDispatch(workspaceRoot, instanceRoot, sessionID string) (string, bool) {
-	m, err := authorityReadSessionMapping(workspaceRoot, sessionID)
+	m, err := removalpass.AuthorityReadSessionMapping(workspaceRoot, sessionID)
 	if err == nil {
 		if m.Origin == workspace.MappingOriginDispatch && m.DispatchID != "" {
 			return m.DispatchID, true
@@ -133,7 +139,7 @@ func hookMappedDispatch(workspaceRoot, instanceRoot, sessionID string) (string, 
 	if !errors.Is(err, fs.ErrNotExist) {
 		return "", false
 	}
-	if _, rm, ok := resumedTie(sessionID, workspace.CanonicalPath(instanceRoot), workspaceRoot); ok && rm.DispatchID != "" {
+	if _, rm, ok := removalpass.ResumedTie(sessionID, workspace.CanonicalPath(instanceRoot), workspaceRoot); ok && rm.DispatchID != "" {
 		return rm.DispatchID, true
 	}
 	return "", false

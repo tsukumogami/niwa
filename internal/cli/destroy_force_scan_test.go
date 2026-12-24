@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // niwa destroy --force is the route that always removes an instance its owner
@@ -24,13 +26,13 @@ import (
 // Every repository and wrapper here is under a temporary directory.
 
 // forcedScanFixture is workspace alpha with a clone and a linked worktree,
-// userHomeDir pointing at a temporary directory for the removal records.
+// enginebase.HomeDir pointing at a temporary directory for the removal records.
 func forcedScanFixture(t *testing.T) (root, home, clone string) {
 	t.Helper()
 	home = canonicalTempDir(t)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 
 	root = destroyTestSetup(t, []string{"alpha"})
 	clone, _ = workspaceWorktreeInstance(t, root, "alpha", "wt")
@@ -173,8 +175,9 @@ const forcedHangPassed = "the forced destroy gave up on the hung scan"
 //
 // The destroy runs in this test binary started again. The scan it gives up on
 // goes on in its goroutine and, as its last step, reads
-// destroyForceScanDeadline. Nothing tells the test when that read is over, so
-// a test that put the variable back would race with it (niwa#1660). The child
+// removalpass.DestroyForceScanDeadline. Nothing tells the test when that read
+// is over, so a test that put the variable back would race with it
+// (niwa#1660). The child
 // sets the variable before the scan starts, never puts it back, and ends
 // without running its cleanups. This process owns the directory everything is
 // made under, and stops a git that outlived the child before removing it.
@@ -221,7 +224,7 @@ func TestRunDestroy_ForceGivesUpOnAScanWhoseGitHangs(t *testing.T) {
 func forcedDestroyOfAHungScan(t *testing.T, pidDir string) {
 	root, home, _ := forcedScanFixture(t)
 	hangStatusGitWrapper(t, pidDir)
-	destroyForceScanDeadline, passDeadline = time.Second, time.Second
+	removalpass.DestroyForceScanDeadline, removalpass.PassDeadline = time.Second, time.Second
 	stderr := quietDestroyCmd()
 	setDestroyFlags(t, true, false, "")
 

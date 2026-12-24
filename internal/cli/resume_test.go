@@ -20,6 +20,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -75,7 +77,7 @@ type resumeFixture struct {
 	trust    string
 	log      string
 	bareHead string
-	sessions []claudeSessionRow
+	sessions []removalpass.ClaudeSessionRow
 	listErr  error
 }
 
@@ -100,15 +102,15 @@ func newResumeFixture(t *testing.T, extraTOML string) *resumeFixture {
 	t.Setenv("NIWA_REAP_KEY", "")
 	f.trust = filepath.Join(claudeConfig, ".claude.json")
 
-	prevHome := userHomeDir
-	userHomeDir = func() string { return f.home }
-	prevList := listClaudeSessionsFunc
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return f.sessions, f.listErr }
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return f.home }
+	prevList := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return f.sessions, f.listErr }
 	prevTimeout := resumeCaptureTimeout
 	resumeCaptureTimeout = 2 * time.Second
 	t.Cleanup(func() {
-		userHomeDir = prevHome
-		listClaudeSessionsFunc = prevList
+		enginebase.HomeDir = prevHome
+		removalpass.ListClaudeSessionsFunc = prevList
 		resumeCaptureTimeout = prevTimeout
 	})
 
@@ -566,7 +568,7 @@ func TestResumeRefusals(t *testing.T) {
 			setup: func(t *testing.T, f *resumeFixture) {
 				f.writeRecord(t, f.record())
 				f.writeTranscript(t, resumeTestSessionID)
-				f.sessions = []claudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, PID: 4242}}
+				f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, PID: 4242}}
 			},
 			want: "still running",
 		},
@@ -765,7 +767,7 @@ func TestResumeRefusesStoppedWithJobEntry(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.sessions = []claudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+	f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
 
 	_, stderr, err := runResumeCmd(t, resumeTestInstance, "BRAVO")
 	for _, c := range f.calls(t) {
@@ -792,7 +794,7 @@ func TestResumeRunningRefusalNamesRetask(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.sessions = []claudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath(), PID: 4242, Status: "idle"}}
+	f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath(), PID: 4242, Status: "idle"}}
 
 	_, _, err := runResumeCmd(t, resumeTestInstance)
 	if err == nil {

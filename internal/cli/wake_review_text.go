@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -180,39 +179,3 @@ func metNeedsCovered(waitID string, met []wake.Item, ra *reviewWakeAnswers) bool
 // errKotoNeedOpen is the read's disagreement: a met item names a need koto
 // still lists open.
 var errKotoNeedOpen = errors.New("koto lists a need of a met item open")
-
-// reviewAnswerNoteText is what niwa sessions says about rec's answer note,
-// or "" when it has none.
-func reviewAnswerNoteText(rec watch.StagedRecord) string {
-	n := rec.AnswerNote
-	if n == nil {
-		return ""
-	}
-	handle, ok := clidoc.Clean(rec.Handle)
-	if !ok || !watch.IsSafeHandle(handle) {
-		handle = "<handle>"
-	}
-	need := "A need"
-	if watch.ValidNeedIdentity(n.Need) {
-		need = "Need " + n.Need
-	}
-	cmd := "niwa retask -- " + handle + " <text>"
-	switch n.Cause {
-	case watch.AnswerCauseOwnWords:
-		return need + " was answered in a person's own words, which niwa doesn't pass on, so the review didn't get them. Send them as a follow-up: " + cmd + "."
-	case watch.AnswerCauseMismatch:
-		return need + " was answered, but its question or option isn't in the form niwa raised it, so the review didn't get the answer. Tell it in a follow-up: " + cmd + "."
-	}
-	return ""
-}
-
-// joinNoteTexts joins the non-empty notes with a space.
-func joinNoteTexts(notes ...string) string {
-	var out []string
-	for _, n := range notes {
-		if n != "" {
-			out = append(out, n)
-		}
-	}
-	return strings.Join(out, " ")
-}

@@ -248,14 +248,7 @@ func lastTurn(t *testing.T, rf *retaskFixture) string {
 // observerConfig is the only place that hands it to the watcher.
 func TestTheObserverReachesRetaskThroughOneFunction(t *testing.T) {
 	fset := token.NewFileSet()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, name := range commandSources(t) {
 		f, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatal(err)

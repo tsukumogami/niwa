@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -125,7 +128,7 @@ func TestDispatchLaunchRecord_SurvivesDestroyAndOnReap(t *testing.T) {
 	}
 	// The on-reap processing settles the session's mapping; the record is
 	// not the mapping's to take.
-	newOnReapStep(root, &bytes.Buffer{}).settle(workspace.SessionMapping{SessionID: rec.SessionID, InstancePath: f.instancePath, DispatchID: rec.DispatchID})
+	removalpass.NewOnReapStep(root, &bytes.Buffer{}).Settle(workspace.SessionMapping{SessionID: rec.SessionID, InstancePath: f.instancePath, DispatchID: rec.DispatchID})
 	if _, err := workspace.ReadLaunchRecord(root, rec.DispatchID); err != nil {
 		t.Errorf("record gone after destroy and on-reap: %v", err)
 	}
@@ -178,12 +181,12 @@ func launchRecordKept(t *testing.T, root string, rec workspace.LaunchRecord) boo
 
 func TestReapLaunchRecords(t *testing.T) {
 	now := time.Now().UTC()
-	old := now.Add(-2 * launchRecordGrace)
+	old := now.Add(-2 * removalpass.LaunchRecordGrace)
 
 	t.Run("removes a record whose transcript is gone", func(t *testing.T) {
 		root, home, rec := launchRecordFixture(t, old)
 		var w bytes.Buffer
-		if n := sweepLaunchRecords(root, home, &w, now); n != 1 || launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &w, now); n != 1 || launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d, kept %v", n, launchRecordKept(t, root, rec))
 		}
 		if w.Len() != 0 {
@@ -193,7 +196,7 @@ func TestReapLaunchRecords(t *testing.T) {
 	t.Run("keeps a record whose transcript exists", func(t *testing.T) {
 		root, home, rec := launchRecordFixture(t, old)
 		writeTranscript(t, root, home, rec)
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d", n)
 		}
 	})
@@ -210,7 +213,7 @@ func TestReapLaunchRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.Chmod(dir, 0o700) })
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d", n)
 		}
 	})
@@ -219,10 +222,10 @@ func TestReapLaunchRecords(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(home, ".claude")); err != nil {
 			t.Fatal(err)
 		}
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d", n)
 		}
-		if n := sweepLaunchRecords(root, "", &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, "", &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d with no home", n)
 		}
 	})
@@ -235,7 +238,7 @@ func TestReapLaunchRecords(t *testing.T) {
 		}
 		// A transcript under home's .claude is not where Claude Code writes
 		// with the variable set, so it doesn't keep the record.
-		stale := sessionattach.TranscriptPathIn(filepath.Join(home, ".claude"), filepath.Join(root, rec.InstanceName), rec.SessionID)
+		stale := claudeconfig.TranscriptPath(filepath.Join(home, ".claude"), filepath.Join(root, rec.InstanceName), rec.SessionID)
 		if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -246,26 +249,26 @@ func TestReapLaunchRecords(t *testing.T) {
 		if !strings.HasPrefix(path, filepath.Join(config, "projects")+string(filepath.Separator)) {
 			t.Fatalf("transcript %s is not under CLAUDE_CONFIG_DIR %s", path, config)
 		}
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Fatalf("removed %d with the transcript under CLAUDE_CONFIG_DIR", n)
 		}
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 1 || launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 1 || launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d with the transcript gone from CLAUDE_CONFIG_DIR", n)
 		}
 	})
 	t.Run("keeps every record when CLAUDE_CONFIG_DIR isn't absolute", func(t *testing.T) {
 		root, home, rec := launchRecordFixture(t, old)
 		t.Setenv("CLAUDE_CONFIG_DIR", "relative/config")
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d", n)
 		}
 	})
 	t.Run("keeps a record younger than the grace", func(t *testing.T) {
 		root, home, rec := launchRecordFixture(t, now)
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d", n)
 		}
 	})
@@ -275,7 +278,7 @@ func TestReapLaunchRecords(t *testing.T) {
 		if err := workspace.WriteLaunchRecord(root, rec); err != nil {
 			t.Fatal(err)
 		}
-		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d", n)
 		}
 	})
@@ -298,7 +301,7 @@ func TestReapLaunchRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 		var w bytes.Buffer
-		if n := sweepLaunchRecords(root, home, &w, now); n != 1 || launchRecordKept(t, root, rec) {
+		if n := removalpass.SweepLaunchRecords(root, home, &w, now); n != 1 || launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d, want the readable record removed", n)
 		}
 		out := w.String()
@@ -317,10 +320,10 @@ func TestReapLaunchRecords(t *testing.T) {
 }
 
 func TestReapWorkspace_SweepsLaunchRecords(t *testing.T) {
-	root, home, rec := launchRecordFixture(t, time.Now().Add(-2*launchRecordGrace))
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	root, home, rec := launchRecordFixture(t, time.Now().Add(-2*removalpass.LaunchRecordGrace))
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	prevStderr := reapStderr
 	reapStderr = &bytes.Buffer{}
 	t.Cleanup(func() { reapStderr = prevStderr })

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -58,7 +59,7 @@ func outsideFiles(dir string) map[string]string {
 			return relErr
 		}
 		if err != nil {
-			out[rel] = "unreadable: " + errText(err)
+			out[rel] = "unreadable: " + removalpass.ErrText(err)
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
@@ -76,7 +77,7 @@ func outsideFiles(dir string) map[string]string {
 		}
 		info, err := d.Info()
 		if err != nil {
-			out[rel] = "unreadable: " + errText(err)
+			out[rel] = "unreadable: " + removalpass.ErrText(err)
 			return nil
 		}
 		out[rel] = fmt.Sprintf("%s %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())

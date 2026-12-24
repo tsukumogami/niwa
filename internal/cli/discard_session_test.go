@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -57,7 +58,7 @@ func (f discardCmdFixture) resumeAsNewSession(t *testing.T) (jobDir string) {
 			t.Fatal(err)
 		}
 	}
-	f.fake.rows = []claudeSessionRow{{ID: laterSessionID[:8], SessionID: laterSessionID}}
+	f.fake.rows = []removalpass.ClaudeSessionRow{{ID: laterSessionID[:8], SessionID: laterSessionID}}
 	return jobDir
 }
 

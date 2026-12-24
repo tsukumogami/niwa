@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // openElsewherePID is the process of the other program's row. Nothing reads
@@ -16,20 +18,20 @@ const openElsewherePID = 424242
 // the session in the other program does.
 func openElsewhere(t *testing.T, sessionID, cwd string, first bool) (closeIt func()) {
 	t.Helper()
-	prev := listClaudeSessionsFunc
+	prev := removalpass.ListClaudeSessionsFunc
 	open := true
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		rows, err := prev(ctx)
 		if err != nil || !open {
 			return rows, err
 		}
-		other := claudeSessionRow{SessionID: sessionID, Cwd: cwd, PID: openElsewherePID, Status: "idle"}
+		other := removalpass.ClaudeSessionRow{SessionID: sessionID, Cwd: cwd, PID: openElsewherePID, Status: "idle"}
 		if first {
-			return append([]claudeSessionRow{other}, rows...), nil
+			return append([]removalpass.ClaudeSessionRow{other}, rows...), nil
 		}
-		return append(append([]claudeSessionRow{}, rows...), other), nil
+		return append(append([]removalpass.ClaudeSessionRow{}, rows...), other), nil
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
 	return func() { open = false }
 }
 

@@ -2,8 +2,6 @@
 
 package testhook
 
-import "os"
-
 // removalFileRemotesEnv admits file remotes on the removal path's git calls.
 const removalFileRemotesEnv = "NIWA_TEST_REMOVAL_FILE_REMOTES"
 
@@ -13,4 +11,4 @@ const removalFileRemotesEnv = "NIWA_TEST_REMOVAL_FILE_REMOTES"
 // reached by file URL, which a release build's git calls refuse, so a
 // scenario that needs the rule to read a clone URL turns this on, and one
 // that checks the refusal leaves it off.
-func RemovalFileRemotes() bool { return os.Getenv(removalFileRemotesEnv) == "1" }
+func RemovalFileRemotes() bool { return getenv(removalFileRemotesEnv) == "1" }

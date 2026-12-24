@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -33,12 +35,12 @@ func TestRemovalOrder_DestroyFlipsBeforeTheRemovalRecord(t *testing.T) {
 	root, _, _ := destroyReleaseFixture(t)
 	inst := filepath.Join(root, "alpha")
 	var atRecord string
-	prev := writeRemovalRecordFunc
-	writeRemovalRecordFunc = func(r string, rec release.Removal) (string, error) {
+	prev := removalpass.WriteRemovalRecordFunc
+	removalpass.WriteRemovalRecordFunc = func(r string, rec release.Removal) (string, error) {
 		atRecord = lifecycleAt(t, inst)
 		return prev(r, rec)
 	}
-	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+	t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 
 	chdirTo(t, root)
 	quietDestroyCmd()
@@ -61,12 +63,12 @@ func TestRemovalOrder_CleanupFlipsBeforeClaudeRmAndTheWalk(t *testing.T) {
 
 	var atRm, atWalk string
 	f.rmHook = func() { atRm = lifecycleAt(t, f.inst) }
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		atWalk = lifecycleAt(t, instance)
 		return prev.RemoveWorktree(instance, workTree, adminDir)
 	})
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
 		t.Fatalf("cleanup = %v", err)
@@ -85,8 +87,8 @@ func TestRemovalOrder_CleanupFlipsBeforeClaudeRmAndTheWalk(t *testing.T) {
 func TestRemovalOrder_ReapFlipsBeforeTheMarkedClaudeRm(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
 	var atRm string
-	prev := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
 		atRm = lifecycleAt(t, f.inst)
 		return prev(ctx, id)
 	}
@@ -106,11 +108,11 @@ func TestRemovalRetry_CleanupKeepsTheMarkerRemovingAfterClaudeRmRemovedTheEntry(
 	f.seed(t, tgtAlpha)
 	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
 	t.Cleanup(func() { unlockTree(f.inst) })
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, workTree, adminDir string) error {
 		return &removal.WalkStop{Path: workTree, Reason: "stopped before deleting anything: " + workTree}
 	})
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	if err == nil {
@@ -131,11 +133,11 @@ func TestRemovalRetry_CleanupKeepsTheMarkerRemovingAfterClaudeRmRemovedTheEntry(
 // removing and the unit half-removed, not ready.
 func TestRemovalRetry_ReapKeepsTheMarkerRemovingAfterAMarkedSessionWasRemoved(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
-	prev := removeInstanceFunc
-	removeInstanceFunc = func(plan *workspace.DestroyPlan, path string) error {
+	prev := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(plan *workspace.DestroyPlan, path string) error {
 		return errors.New("removing it failed before it began")
 	}
-	t.Cleanup(func() { removeInstanceFunc = prev })
+	t.Cleanup(func() { removalpass.RemoveInstanceFunc = prev })
 
 	res := f.run(t)
 	if res.Reaped != 0 {
@@ -177,7 +179,7 @@ func TestRemovalOrder_CleanupFlipsBeforeTheRemovalRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := release.Put(userHomeDir(), f.root, tgtAlpha.instanceName, created, release.Release{
+	if err := release.Put(enginebase.HomeDir(), f.root, tgtAlpha.instanceName, created, release.Release{
 		Item: release.Item{Repo: "app", Kind: release.KindDetached, Name: "app"}, Commit: head,
 		Proof: stubPriorProof, Checked: true,
 		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{}}, NiwaVersion: "dev", ReleasedAt: created,
@@ -186,12 +188,12 @@ func TestRemovalOrder_CleanupFlipsBeforeTheRemovalRecord(t *testing.T) {
 	}
 
 	var atRecord string
-	prev := writeRemovalRecordFunc
-	writeRemovalRecordFunc = func(r string, rec release.Removal) (string, error) {
+	prev := removalpass.WriteRemovalRecordFunc
+	removalpass.WriteRemovalRecordFunc = func(r string, rec release.Removal) (string, error) {
 		atRecord = lifecycleAt(t, f.inst)
 		return prev(r, rec)
 	}
-	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+	t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 
 	if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
 		t.Fatalf("cleanup = %v", err)

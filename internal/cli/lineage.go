@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -215,7 +216,7 @@ func selectLineage(root, anchor string, args []string, sel lineageSelectors) (li
 	if !ok {
 		return lineageSelection{}, errNoLineageEntry
 	}
-	rec, recFound, recErr := authorityReadRecord(found.Instance)
+	rec, recFound, recErr := authcheck.ReadRecord(found.Instance)
 	if recErr == nil && recFound {
 		return selectLineage(root, anchor, []string{rec.DispatchID}, lineageSelectors{})
 	}

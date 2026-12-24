@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -52,14 +53,14 @@ func assertWorktreeIntact(t *testing.T, f passFixture) {
 // agents listing the pass makes, then lists as before.
 func onListing(t *testing.T, hook func(call int)) {
 	t.Helper()
-	prev := listClaudeSessionsFunc
+	prev := removalpass.ListClaudeSessionsFunc
 	calls := 0
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		calls++
 		hook(calls)
 		return prev(ctx)
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
 }
 
 // onFlip calls hook right before the pass's flip to removing, the step after
@@ -138,9 +139,9 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 	})
 	t.Run("flip", func(t *testing.T) {
 		f, _, fake, log := decideFixture(t)
-		prev := markRemovingFunc
-		markRemovingFunc = func(string) (string, error) { return "", fmt.Errorf("the marker can't be written") }
-		t.Cleanup(func() { markRemovingFunc = prev })
+		prev := removalpass.MarkRemovingFunc
+		removalpass.MarkRemovingFunc = func(string) (string, error) { return "", fmt.Errorf("the marker can't be written") }
+		t.Cleanup(func() { removalpass.MarkRemovingFunc = prev })
 		keptAtActing(t, f, "its marker couldn't be written")
 		assertWorktreeIntact(t, f)
 		assertNoSessionStep(t, fake, log)
@@ -169,7 +170,7 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 			if call >= 2 {
 				row := passRow()
 				row.PID = 4242
-				fake.rows = []claudeSessionRow{row}
+				fake.rows = []removalpass.ClaudeSessionRow{row}
 			}
 		})
 		keptAtActing(t, f, "Claude session "+passSessionID[:8]+" is still running")
@@ -182,7 +183,7 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 		// listing after the final configuration read holds it, stopped.
 		onListing(t, func(call int) {
 			if call >= 2 {
-				fake.rows = []claudeSessionRow{passRow()}
+				fake.rows = []removalpass.ClaudeSessionRow{passRow()}
 			}
 		})
 		keptAtActing(t, f, "Claude session "+passSessionID[:8]+" still exists")
@@ -203,23 +204,23 @@ func TestDecideFirst_TheInPlaceWalkCallsNoGit(t *testing.T) {
 		return strings.Count(string(b), "\n")
 	}
 	start, end := -1, -1
-	prevRm := worktreeRemover
-	worktreeRemover = removerFunc(func(instance, tree, admin string) error {
+	prevRm := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(instance, tree, admin string) error {
 		if start < 0 {
 			start = lines()
 			assertMarkerReads(t, f.inst, workspace.LifecycleRemoving)
 		}
 		return prevRm.RemoveWorktree(instance, tree, admin)
 	})
-	t.Cleanup(func() { worktreeRemover = prevRm })
-	prev := removeInstanceFunc
-	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
+	t.Cleanup(func() { removalpass.WorktreeRemover = prevRm })
+	prev := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		end = lines()
 		return p.Remove(at)
 	}
-	t.Cleanup(func() { removeInstanceFunc = prev })
+	t.Cleanup(func() { removalpass.RemoveInstanceFunc = prev })
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

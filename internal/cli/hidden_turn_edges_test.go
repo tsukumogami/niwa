@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // hiddenEdges are the two transcripts hidden_newer_turn_test.go leaves out,
@@ -60,7 +62,7 @@ func TestRemovalKeepsForAHiddenTurnAtTheEdges(t *testing.T) {
 			f := newMarkedPass(t, 0, true)
 			write(t, hiddenSession{f.root, passSessionID, sessionattach.TranscriptPath(f.home, f.inst, passSessionID)}, now.Add(-removal.ActivityWindow-time.Hour))
 			keepsAt := func(now time.Time) []removal.Check {
-				facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now)
+				facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now, io.Discard)
 				if !read || len(facts) != 1 {
 					t.Fatalf("facts = %+v, read %v", facts, read)
 				}

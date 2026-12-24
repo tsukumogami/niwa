@@ -13,8 +13,11 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -45,12 +48,12 @@ func newOverFixture(t *testing.T) overFixture {
 	f.inst = f.makeInstance(t, "test-ws-over")
 	f.ledger = removal.NewLedgerStore(f.home, f.root)
 	t.Setenv("HOME", f.home)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return f.home }
-	t.Cleanup(func() { userHomeDir = prevHome })
-	prevWait := overKillWait
-	overKillWait = 300 * time.Millisecond
-	t.Cleanup(func() { overKillWait = prevWait })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return f.home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
+	prevWait := removalpass.OverKillWait
+	removalpass.OverKillWait = 300 * time.Millisecond
+	t.Cleanup(func() { removalpass.OverKillWait = prevWait })
 	return f
 }
 
@@ -71,15 +74,15 @@ func (f overFixture) makeInstance(t *testing.T, name string) string {
 }
 
 // seam is an over seam for command with a fixed branch reading.
-func (f overFixture) seam(command string) *overSeam {
-	return &overSeam{
-		workspaceRoot: f.root,
-		cfg:           config.SessionOverConfig{Command: command, Timeout: "5s"},
-		ledger:        f.ledger,
-		branches: func(context.Context, string) ([]removal.BasisBranch, error) {
+func (f overFixture) seam(command string) *removalpass.OverSeam {
+	return &removalpass.OverSeam{
+		WorkspaceRoot: f.root,
+		Cfg:           config.SessionOverConfig{Command: command, Timeout: "5s"},
+		Ledger:        f.ledger,
+		Branches: func(context.Context, string) ([]removal.BasisBranch, error) {
 			return []removal.BasisBranch{{Repo: "tools/app", Name: "main", Head: strings.Repeat("c", 40)}}, nil
 		},
-		version: "test",
+		Version: "test",
 	}
 }
 
@@ -105,8 +108,8 @@ func (f overFixture) noMark(t *testing.T) {
 
 func TestOverSeam_ExitZeroWritesTheMarkAndItsEntry(t *testing.T) {
 	f := newOverFixture(t)
-	r := f.seam("echo all merged; exit 0").act(context.Background(), f.inst, []string{overSessionID, "not an id"})
-	if r.Answer != overYes || r.Exit != 0 || !r.MarkWritten || r.Reason != "all merged" {
+	r := f.seam("echo all merged; exit 0").Act(context.Background(), f.inst, []string{overSessionID, "not an id"})
+	if r.Answer != removalpass.OverYes || r.Exit != 0 || !r.MarkWritten || r.Reason != "all merged" {
 		t.Fatalf("result = %+v", r)
 	}
 	st := f.mark()
@@ -127,8 +130,8 @@ func TestOverSeam_ExitZeroWritesTheMarkAndItsEntry(t *testing.T) {
 
 func TestOverSeam_ExitOneIsNotOverWithItsReason(t *testing.T) {
 	f := newOverFixture(t)
-	r := f.seam("echo first; echo 'pull request open'; echo; exit 1").act(context.Background(), f.inst, nil)
-	if r.Answer != overNo || r.Exit != 1 || r.Reason != "pull request open" || r.MarkWritten {
+	r := f.seam("echo first; echo 'pull request open'; echo; exit 1").Act(context.Background(), f.inst, nil)
+	if r.Answer != removalpass.OverNo || r.Exit != 1 || r.Reason != "pull request open" || r.MarkWritten {
 		t.Fatalf("result = %+v", r)
 	}
 	f.noMark(t)
@@ -136,8 +139,8 @@ func TestOverSeam_ExitOneIsNotOverWithItsReason(t *testing.T) {
 
 func TestOverSeam_ReasonIsScrubbedAndCut(t *testing.T) {
 	f := newOverFixture(t)
-	r := f.seam(`printf 'x\033[31m%0300d\n' 0; exit 1`).act(context.Background(), f.inst, nil)
-	if len(r.Reason) > maxOverReasonChars || strings.ContainsRune(r.Reason, 0x1b) {
+	r := f.seam(`printf 'x\033[31m%0300d\n' 0; exit 1`).Act(context.Background(), f.inst, nil)
+	if len(r.Reason) > removalpass.MaxOverReasonChars || strings.ContainsRune(r.Reason, 0x1b) {
 		t.Errorf("reason %q isn't scrubbed and cut", r.Reason)
 	}
 }
@@ -148,19 +151,19 @@ func TestOverSeam_OtherExitIsUnknown(t *testing.T) {
 		command string
 		exit    int
 	}{{"exit 3", 3}, {"exit 2", 2}, {"kill -9 $$", -1}} {
-		r := f.seam(tc.command).act(context.Background(), f.inst, nil)
-		if r.Answer != overUnknown || r.Exit != tc.exit || r.Note == "" || r.MarkWritten {
+		r := f.seam(tc.command).Act(context.Background(), f.inst, nil)
+		if r.Answer != removalpass.OverUnknown || r.Exit != tc.exit || r.Note == "" || r.MarkWritten {
 			t.Errorf("%s: result = %+v", tc.command, r)
 		}
 	}
 	f.noMark(t)
 
 	s := f.seam("exit 0")
-	prev := onReapShell
-	onReapShell = filepath.Join(t.TempDir(), "no-such-shell")
-	t.Cleanup(func() { onReapShell = prev })
-	r := s.act(context.Background(), f.inst, nil)
-	if r.Answer != overUnknown || !strings.Contains(r.Note, "could not start") {
+	prev := removalpass.OnReapShell
+	removalpass.OnReapShell = filepath.Join(t.TempDir(), "no-such-shell")
+	t.Cleanup(func() { removalpass.OnReapShell = prev })
+	r := s.Act(context.Background(), f.inst, nil)
+	if r.Answer != removalpass.OverUnknown || !strings.Contains(r.Note, "could not start") {
 		t.Errorf("a command that can't start: %+v", r)
 	}
 	f.noMark(t)
@@ -172,15 +175,15 @@ const selfMarkCommand = `printf '{"schema":"niwa.retire/v1","marked_at":"%s"}' "
 
 func TestOverSeam_ACommandsOwnMarkIsRemovedUnlessOver(t *testing.T) {
 	f := newOverFixture(t)
-	r := f.seam(selfMarkCommand+"; exit 1").act(context.Background(), f.inst, nil)
-	if r.Answer != overNo || !r.RemovedMark {
+	r := f.seam(selfMarkCommand+"; exit 1").Act(context.Background(), f.inst, nil)
+	if r.Answer != removalpass.OverNo || !r.RemovedMark {
 		t.Fatalf("result = %+v", r)
 	}
 	f.noMark(t)
 
 	// An earlier mark is left: only one dated since the call began goes.
 	writeTestFile(t, f.markPath(), `{"schema":"niwa.retire/v1","marked_at":"2020-01-01T00:00:00Z"}`)
-	r = f.seam("exit 1").act(context.Background(), f.inst, nil)
+	r = f.seam("exit 1").Act(context.Background(), f.inst, nil)
 	if r.RemovedMark {
 		t.Error("an earlier mark was removed")
 	}
@@ -195,7 +198,7 @@ func TestOverSeam_ACommandsOwnMarkIsRemovedUnlessOver(t *testing.T) {
 	if err := os.Remove(f.markPath()); err != nil {
 		t.Fatal(err)
 	}
-	r = f.seam(selfMarkCommand+"; exit 0").act(context.Background(), f.inst, nil)
+	r = f.seam(selfMarkCommand+"; exit 0").Act(context.Background(), f.inst, nil)
 	if !r.MarkWritten {
 		t.Fatalf("result = %+v", r)
 	}
@@ -222,10 +225,10 @@ func TestOverSeam_DeadlineKillsTheGroupAndLeavesNoMark(t *testing.T) {
 	// and a background child is left for the group kill.
 	command := fmt.Sprintf(`echo $$ > '%s'; %s; trap '' TERM; sleep 30 & sleep 30`, pidFile, selfMarkCommand)
 	s := f.seam(command)
-	s.cfg.Timeout = "300ms"
+	s.Cfg.Timeout = "300ms"
 	start := time.Now()
-	r := s.act(context.Background(), f.inst, nil)
-	if r.Answer != overUnknown || !strings.Contains(r.Note, "timed out") {
+	r := s.Act(context.Background(), f.inst, nil)
+	if r.Answer != removalpass.OverUnknown || !strings.Contains(r.Note, "timed out") {
 		t.Fatalf("result = %+v", r)
 	}
 	if took := time.Since(start); took > 5*time.Second {
@@ -245,9 +248,9 @@ func TestOverSeam_DeadlineKillsTheGroupAndLeavesNoMark(t *testing.T) {
 func TestOverSeam_DeadlineIsCappedByThePass(t *testing.T) {
 	f := newOverFixture(t)
 	s := f.seam("exit 0")
-	s.deadline = time.Now().Add(-time.Second)
-	r := s.act(context.Background(), f.inst, nil)
-	if r.Answer != overUnknown || !r.AskedAt.IsZero() || !strings.Contains(r.Note, "time ran out") {
+	s.Deadline = time.Now().Add(-time.Second)
+	r := s.Act(context.Background(), f.inst, nil)
+	if r.Answer != removalpass.OverUnknown || !r.AskedAt.IsZero() || !strings.Contains(r.Note, "time ran out") {
 		t.Errorf("result = %+v", r)
 	}
 	f.noMark(t)
@@ -262,9 +265,9 @@ func TestOverSeam_FixedEnvironmentAndEmptyStdin(t *testing.T) {
 	t.Setenv("LISTED_MARK", "listed-fake")
 	t.Setenv("UNRELATED_MARK", "unrelated-fake")
 	s := f.seam(fmt.Sprintf(`env > '%s'; pwd -P > '%s'; cat > '%s'; exit 1`, envOut, cwdOut, stdinOut))
-	s.cfg.Env = []string{"LISTED_MARK", "UNSET_LISTED_MARK"}
+	s.Cfg.Env = []string{"LISTED_MARK", "UNSET_LISTED_MARK"}
 	other := "66666666-6666-6666-6666-666666666666"
-	s.act(context.Background(), f.inst, []string{overSessionID, other})
+	s.Act(context.Background(), f.inst, []string{overSessionID, other})
 
 	data, err := os.ReadFile(envOut)
 	if err != nil {
@@ -307,8 +310,8 @@ func TestOverSeam_FixedEnvironmentAndEmptyStdin(t *testing.T) {
 // neither the mark nor its entry.
 func TestOverSeam_AskWritesNothing(t *testing.T) {
 	f := newOverFixture(t)
-	r := f.seam(selfMarkCommand+"; exit 0").ask(context.Background(), f.inst, []string{overSessionID})
-	if r.Answer != overYes || r.Mark == nil || r.MarkWritten {
+	r := f.seam(selfMarkCommand+"; exit 0").Ask(context.Background(), f.inst, []string{overSessionID})
+	if r.Answer != removalpass.OverYes || r.Mark == nil || r.MarkWritten {
 		t.Fatalf("result = %+v", r)
 	}
 	if r.Mark.Schema != removal.MarkSchema || r.Mark.MarkedBy.Writer != removal.WriterOver {
@@ -358,9 +361,9 @@ func (f overPass) asked() int {
 	return strings.Count(string(b), "\n")
 }
 
-func (f overPass) run(t *testing.T) passResult {
+func (f overPass) run(t *testing.T) removalpass.PassResult {
 	t.Helper()
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,9 +474,9 @@ func TestPassOver_HeldInstanceLockAsksNothing(t *testing.T) {
 	f.setStatus(t, 0)
 	planted := `{"schema":"niwa.retire/v1","marked_at":"` + time.Now().UTC().Add(time.Second).Format(time.RFC3339) + `"}`
 	writeTestFile(t, f.markPath(), planted)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 
 	res := f.run(t)
 	if f.asked() != 0 {
@@ -504,7 +507,7 @@ func TestPassOver_AsksOnlyStoppedUnitsAndOnlyWhenConfigured(t *testing.T) {
 		f := newOverPass(t, "done", "idle")
 		writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"test-ws\"\n")
 		res := f.run(t)
-		if f.asked() != 0 || len(res.Over) != 1 || res.Over[0].Asked || res.Over[0].Answer != overAnswerNoCommand {
+		if f.asked() != 0 || len(res.Over) != 1 || res.Over[0].Asked || res.Over[0].Answer != removalpass.OverAnswerNoCommand {
 			t.Errorf("asked %d, results %+v", f.asked(), res.Over)
 		}
 		f.noMark(t)
@@ -513,7 +516,7 @@ func TestPassOver_AsksOnlyStoppedUnitsAndOnlyWhenConfigured(t *testing.T) {
 
 func TestSelectStoppedUnits(t *testing.T) {
 	f := newOverPass(t, "done", "idle")
-	units, err := selectStoppedUnits(f.root, f.jobsDir)
+	units, err := removalpass.SelectStoppedUnits(f.root, f.jobsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +526,7 @@ func TestSelectStoppedUnits(t *testing.T) {
 	}
 	// A non-ephemeral mapping is never a stopped unit.
 	mapEphemeral(t, f.root, overSessionID, f.inst, false)
-	if units, _ := selectStoppedUnits(f.root, f.jobsDir); len(units) != 0 {
+	if units, _ := removalpass.SelectStoppedUnits(f.root, f.jobsDir); len(units) != 0 {
 		t.Errorf("a non-ephemeral instance was selected: %+v", units)
 	}
 }
@@ -532,9 +535,9 @@ func TestSelectStoppedUnits(t *testing.T) {
 func TestPass_ReapRemovesTheInstancesLedger(t *testing.T) {
 	f := newPassFixture(t)
 	home := canonicalTempDir(t)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	ledger := removal.NewLedgerStore(home, f.root)
 	st, err := workspace.LoadState(f.inst)
 	if err != nil {
@@ -552,7 +555,7 @@ func TestPass_ReapRemovesTheInstancesLedger(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.inst, ".niwa", "unit.json")); err != nil {
 		t.Fatal(err)
 	}
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil || res.Reaped != 1 {
 		t.Fatalf("reaped %d, %v\n%s", res.Reaped, err, f.stderr.String())
 	}
@@ -586,7 +589,7 @@ func TestPassOver_AGitEntryInAnotherCaseGetsNoMark(t *testing.T) {
 	}
 	f.noMark(t)
 	// niwa list's line for the unit names the entry too.
-	rec := buildUnitRecord(unitOutcome{Kind: outcomeKept, Over: &o}, nil, time.Time{}, nil, time.Now())
+	rec := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Over: &o}, nil, time.Time{}, nil, time.Now())
 	lines := unitStateLines(removal.UnitRead{Kind: removal.UnitValid, Record: &rec}, time.Now())
 	if len(lines) != 1 || !strings.HasSuffix(lines[0], "over, but not marked: "+want) {
 		t.Errorf("list lines = %q; want one ending in the note", lines)

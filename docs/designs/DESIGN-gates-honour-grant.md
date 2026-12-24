@@ -837,12 +837,12 @@ merge-exec.sh           -> niwa authority check --point merge-pr --session -C <i
 - `internal/cli/gate.go` (new): `niwa gate hook` and `niwa gate explain`.
   Both skip `rootPersistentPreRun`, run under a 1.5 s watchdog that prints
   the failure verdict as a `niwa.gate/v1` document and exits 0, and reuse the loader and binding of
-  `internal/cli/authority_check.go` in process. `hook` reads the binding only
+  `internal/authcheck` in process. `hook` reads the binding only
   when an operation needs an authority, is unresolved, or would get an ask
   (the ask rule needs to know whether the session is dispatched), so a call
-  with no operation never reads the lineage store. The binding code in
-  `authority_check.go` is moved into an exported function (in
-  `internal/authority`) that returns the `check` document without printing,
+  with no operation never reads the lineage store. The binding code is
+  an exported function (`authority.Bind`, asked through
+  `internal/authcheck`) that returns the `check` document without printing,
   so `authority check`, `gate hook` and `gate explain` share it. The
   instance is the nearest ancestor of `-C` holding `.niwa/`, as for every
   instance-scoped command.

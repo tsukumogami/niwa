@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // TestPass_JudgesEachUnitsWorktreesOnItsOwnPolicy judges two units in one
@@ -27,14 +28,14 @@ func TestPass_JudgesEachUnitsWorktreesOnItsOwnPolicy(t *testing.T) {
 
 	var mu sync.Mutex
 	seen := map[string][]string{}
-	prev := evaluateFunc
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	prev := removalpass.EvaluateFunc
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		mu.Lock()
 		seen[u.InstancePath] = p.JudgedWorktrees
 		mu.Unlock()
 		return prev(ctx, u, p)
 	}
-	t.Cleanup(func() { evaluateFunc = prev })
+	t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 
 	runVerdictPass(t, f, "")
 
@@ -55,14 +56,14 @@ func TestVerdictPass_WalksEachUnitForWorktreesOnce(t *testing.T) {
 	f := newPassFixture(t)
 	var mu sync.Mutex
 	walks := map[string]int{}
-	prev := findWorktreesFunc
-	findWorktreesFunc = func(ctx context.Context, instance string) []removal.Worktree {
+	prev := removalpass.FindWorktreesFunc
+	removalpass.FindWorktreesFunc = func(ctx context.Context, instance string) []removal.Worktree {
 		mu.Lock()
 		walks[instance]++
 		mu.Unlock()
 		return prev(ctx, instance)
 	}
-	t.Cleanup(func() { findWorktreesFunc = prev })
+	t.Cleanup(func() { removalpass.FindWorktreesFunc = prev })
 
 	runVerdictPass(t, f, "")
 

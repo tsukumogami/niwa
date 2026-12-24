@@ -1,0 +1,170 @@
+{
+  "type": "object",
+  "description": "What niwa records about a session after its launch, version 2. It holds at least one of the members version 1 has no place for: a mode's attribution, an agent's via, an outside-resume entry, a checkpoint's last_unattributed_at or hook_evicted_through.",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "niwa.session-state/v2"
+      ],
+      "description": "The version of this file. Check it before reading anything else."
+    },
+    "session_id": {
+      "type": "string",
+      "description": "The session id niwa recorded, a lowercase UUID. It can be out of date. The file is named for it."
+    },
+    "mode": {
+      "type": "object",
+      "description": "The mode niwa recorded for the session.",
+      "properties": {
+        "value": {
+          "type": "string",
+          "enum": [
+            "interactive",
+            "auto"
+          ],
+          "description": "The mode."
+        },
+        "set_by": {
+          "type": "string",
+          "enum": [
+            "person",
+            "agent"
+          ],
+          "description": "Who niwa recorded as making the change."
+        },
+        "via": {
+          "type": "string",
+          "enum": [
+            "outside",
+            "in-session-turn"
+          ],
+          "description": "How niwa recorded the change as arriving: from outside any session, or in a turn a person typed in the session. A person's change always has one. An agent's has in-session-turn or none."
+        },
+        "set_at": {
+          "type": "string",
+          "description": "When the change was made, an RFC 3339 time."
+        },
+        "attribution": {
+          "type": "object",
+          "description": "Who made the change, as niwa placed the caller. Absent on a change recorded before niwa placed callers.",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "person",
+                "agent"
+              ],
+              "description": "What niwa placed the caller as. In this file it matches set_by."
+            },
+            "session": {
+              "type": "string",
+              "description": "The id of the agent session that made the change, when niwa identified one."
+            },
+            "evidence": {
+              "type": "string",
+              "description": "A short phrase naming what placed the caller."
+            }
+          },
+          "required": [
+            "kind",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "value",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
+    "ledger": {
+      "type": "array",
+      "description": "Prompts programs recorded for the session, and resumes its start hook recorded, oldest first. An entry doesn't show that a prompt arrived. A prompt's text is never recorded.",
+      "items": {
+        "type": "object",
+        "description": "One prompt or resume.",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "The time recorded for the entry, an RFC 3339 time."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "retask",
+              "watch-continue",
+              "resume",
+              "observe",
+              "outside-resume"
+            ],
+            "description": "What the entry records."
+          },
+          "by": {
+            "type": "object",
+            "description": "Who recorded the entry, when the writer said.",
+            "properties": {
+              "watcher": {
+                "type": "string",
+                "description": "The watcher."
+              },
+              "armed_by_user": {
+                "type": "string",
+                "description": "The account that armed the host the watcher ran on."
+              },
+              "armed_by_principal": {
+                "type": "string",
+                "description": "The principal that armed it."
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "at",
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "description": "What niwa saved of the session's activity.",
+      "properties": {
+        "last_person_at": {
+          "type": "string",
+          "description": "The last time niwa found a person active, an RFC 3339 time. Absent when it found none."
+        },
+        "last_unattributed_at": {
+          "type": "string",
+          "description": "When the last turn niwa could give to neither a person nor a program was, an RFC 3339 time."
+        },
+        "scanned_size": {
+          "type": "integer",
+          "description": "The transcript's size in bytes when it was read."
+        },
+        "at": {
+          "type": "string",
+          "description": "When the checkpoint was saved, an RFC 3339 time."
+        }
+      },
+      "required": [
+        "scanned_size",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "hook_evicted_through": {
+      "type": "string",
+      "description": "The newest time of an outside-resume entry dropped because the ledger held too many of them, an RFC 3339 time. A dropped entry could have claimed a turn up to 120 seconds after its own time, the claiming window every reader of this file uses, so a turn dated no later than 120 seconds after this time that no ledger entry claims isn't known to be a person's."
+    }
+  },
+  "required": [
+    "schema",
+    "session_id"
+  ],
+  "additionalProperties": false
+}

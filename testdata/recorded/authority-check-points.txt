@@ -1,0 +1,91 @@
+niwa authority check --json --session 11111111-0000-4000-8000-000000000001 -C <base>/fixture/fixture-running --point merge-pr --point close --point cut-release --point review
+exit 0
+--- standard output
+{
+  "schema": "niwa.authority.check/v1",
+  "state": "bound",
+  "binding": "mapping",
+  "dispatch_id": "d0000000-0000-4000-8000-000000000001",
+  "session": {
+    "session_id": "11111111-0000-4000-8000-000000000001",
+    "instance": "fixture-running"
+  },
+  "grant": [
+    {
+      "authority": "merge-pr",
+      "sources": [
+        "dispatch"
+      ],
+      "reason": "",
+      "reason_source": "none",
+      "since": "2026-03-04T05:06:07Z"
+    }
+  ],
+  "level": "autonomous",
+  "level_source": "workspace",
+  "level_since": "2026-03-04T05:06:07Z",
+  "grant_ceiling_source": "workspace",
+  "dispatch": "allowed",
+  "dispatch_source": "root-share",
+  "mcp_servers": [],
+  "mcp_servers_source": "root-share",
+  "permission_mode": "default",
+  "permission_mode_source": "launch-record",
+  "points": [
+    {
+      "point": "merge-pr",
+      "decider": "session",
+      "author_exclusion": "off",
+      "source": "workspace",
+      "operations": [
+        {
+          "operation": "pr-merge",
+          "decider": "session"
+        }
+      ]
+    },
+    {
+      "point": "close",
+      "decider": "person",
+      "author_exclusion": "on",
+      "source": "holds merge-pr; needs close-issue",
+      "operations": [
+        {
+          "operation": "pr-close",
+          "decider": "person"
+        },
+        {
+          "operation": "issue-close",
+          "decider": "person"
+        }
+      ]
+    },
+    {
+      "point": "cut-release",
+      "decider": "person",
+      "author_exclusion": "on",
+      "source": "holds merge-pr; needs cut-release",
+      "operations": [
+        {
+          "operation": "release-create",
+          "decider": "person"
+        },
+        {
+          "operation": "release-workflow",
+          "decider": "person"
+        },
+        {
+          "operation": "tag-push",
+          "decider": "person"
+        }
+      ]
+    },
+    {
+      "point": "review",
+      "decider": "session",
+      "author_exclusion": "off",
+      "source": "workspace"
+    }
+  ]
+}
+--- standard error
