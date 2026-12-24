@@ -18,7 +18,7 @@ resource attributes you already set.
 | `niwa.workspace` | The `name` in the workspace's `.niwa/workspace.toml` | The name doesn't match the value pattern below. A configuration that can't be read refuses the dispatch before launch, so it never reaches this point |
 | `niwa.authority.level` | The dispatch's resolved authority level: `autonomous`, `supervised` or `strict` | Never, for a Claude worker |
 | `niwa.authority.grant` | The granted authorities in `merge-pr`, `close-issue`, `cut-release` order, joined with `/` (`merge-pr/close-issue`), or `none` | Never, for a Claude worker |
-| `niwa.dispatch.purpose` | `delivery` or `evaluation`, the dispatch's recorded purpose (see [What a dispatch is for](#what-a-dispatch-is-for)) | The dispatch has no recorded purpose |
+| `niwa.dispatch.purpose` | `delivery` or `evaluation`, the dispatch's recorded purpose (see [What a dispatch is for](#what-a-dispatch-is-for)) | No `--purpose` and no parent dispatch with one |
 
 The two authority attributes are observability only. The record dispatch
 writes into the instance before the worker starts is what anything that
@@ -181,9 +181,7 @@ nothing that tears an instance down touches it: a reap of any kind, `niwa
 destroy` with or without `--keep-session`, `niwa reset`, a failing on-reap
 command and `niwa apply` all leave entries as they were. Entries last until the
 workspace is destroyed; `niwa destroy --workspace` removes the store with it. A
-workspace that never dispatched has no store. For a program that reads an entry,
-`formats/lineage-entry/v1.schema.json` defines every member (see
-[Published formats](library.md#published-formats)).
+workspace that never dispatched has no store.
 
 An entry records the dispatcher at dispatch time and never changes after the
 worker's session id is filled in. Re-parenting a session by message, or a
@@ -200,9 +198,9 @@ by it, and the person the dispatch acts for:
 | `handed` | the dispatcher supplied it and niwa took it as given |
 | `mapped` | niwa found it through a session mapping, without checking that the dispatcher owns it |
 | `keyed` | a caller key bound the caller at the workspace root: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and its dispatch |
-| `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names one it does hold |
+| `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names the one it does hold |
 | `stripped` | the caller ran in an agent session niwa couldn't verify, or had no controlling terminal and nothing else to say who it was, so the session it named isn't recorded; the link has no id |
-| `none` | niwa recorded no parent |
+| `none` | there is no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
 `keyed` included, and so is a value this niwa doesn't know yet. Like the
@@ -455,10 +453,9 @@ outside a workspace; 2 usage.
 Each readable level is the entry exactly as stored, members this niwa doesn't
 know included. A level of a later version is `{"dispatch_id", "schema",
 "known": false}`; one that can't be read, or isn't on record, is
-`{"dispatch_id", "error"}`. `session_id` is the worker's session id as niwa
-first recorded it, so it can be missing or out of date. A `parent_session` link
-that is `unverified` also carries `mapped_session_id`. `purpose` is absent when
-none was recorded.
+`{"dispatch_id", "error"}`. `session_id` is absent until the worker's session
+is known, and a `parent_session` link that is `unverified` also carries
+`mapped_session_id`. `purpose` is absent when the dispatch has none.
 
 ### `niwa lineage list`
 

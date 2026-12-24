@@ -11,11 +11,11 @@
     },
     "session_id": {
       "type": "string",
-      "description": "The session id niwa recorded, a lowercase UUID. It can be out of date. The file is named for it."
+      "description": "The session's id, a lowercase UUID. The file is named for it."
     },
     "mode": {
       "type": "object",
-      "description": "The mode niwa recorded for the session.",
+      "description": "The session's current mode. Absent until someone changes the mode the session was launched with.",
       "properties": {
         "value": {
           "type": "string",
@@ -23,7 +23,7 @@
             "interactive",
             "auto"
           ],
-          "description": "The mode."
+          "description": "The session's mode."
         },
         "set_by": {
           "type": "string",
@@ -31,7 +31,7 @@
             "person",
             "agent"
           ],
-          "description": "Who niwa recorded as making the change."
+          "description": "Who made the change."
         },
         "via": {
           "type": "string",
@@ -39,7 +39,7 @@
             "outside",
             "in-session-turn"
           ],
-          "description": "How niwa recorded the change as arriving: from outside any session, or in a turn a person typed in the session. A person's change always has one. An agent's has in-session-turn or none."
+          "description": "How the change arrived: from outside any session, or in a turn a person typed in the session. A person's change always has one. An agent's has in-session-turn or none."
         },
         "set_at": {
           "type": "string",
@@ -82,14 +82,14 @@
     },
     "ledger": {
       "type": "array",
-      "description": "Prompts programs recorded for the session, and resumes its start hook recorded, oldest first. An entry doesn't show that a prompt arrived. A prompt's text is never recorded.",
+      "description": "The prompts programs put into the session's transcript, oldest first. A prompt's text is never recorded.",
       "items": {
         "type": "object",
-        "description": "One prompt or resume.",
+        "description": "One prompt.",
         "properties": {
           "at": {
             "type": "string",
-            "description": "The time recorded for the entry, an RFC 3339 time."
+            "description": "When the prompt was put there, an RFC 3339 time."
           },
           "kind": {
             "type": "string",
@@ -100,15 +100,15 @@
               "observe",
               "outside-resume"
             ],
-            "description": "What the entry records."
+            "description": "What put the prompt there."
           },
           "by": {
             "type": "object",
-            "description": "Who recorded the entry, when the writer said.",
+            "description": "Who put the prompt there, when the writer said.",
             "properties": {
               "watcher": {
                 "type": "string",
-                "description": "The watcher."
+                "description": "The watcher that acted."
               },
               "armed_by_user": {
                 "type": "string",
@@ -132,11 +132,11 @@
     },
     "checkpoint": {
       "type": "object",
-      "description": "What niwa saved of the session's activity.",
+      "description": "What niwa last read of the session's activity.",
       "properties": {
         "last_person_at": {
           "type": "string",
-          "description": "The last time niwa found a person active, an RFC 3339 time. Absent when it found none."
+          "description": "When a person was last active, an RFC 3339 time. Absent when no person was found."
         },
         "last_unattributed_at": {
           "type": "string",
@@ -159,7 +159,7 @@
     },
     "hook_evicted_through": {
       "type": "string",
-      "description": "The newest time of an outside-resume entry dropped because the ledger held too many of them, an RFC 3339 time. A turn at or before it that no ledger entry claims isn't known to be a person's."
+      "description": "The newest time of an outside-resume entry dropped from the ledger, an RFC 3339 time. A turn at or before it that no ledger entry claims isn't known to be a person's."
     }
   },
   "required": [

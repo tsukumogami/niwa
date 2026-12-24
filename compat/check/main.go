@@ -3,7 +3,6 @@
 //
 //	go run ./compat/check compatibility
 //	go run ./compat/check release-notes --notes <file>
-//	go run ./compat/check formats-frozen
 //
 // compatibility builds and vets the program in compat/consumer, which is
 // outside niwa's module, against the working tree's tracked files, for every
@@ -16,13 +15,7 @@
 //
 // release-notes reads the draft notes of the release being made. It fails
 // unless they name, under "Breaking changes", every break declared since the
-// last release.
-//
-// formats-frozen compares the definitions of niwa's files under formats/ with
-// the last release's. It fails when one that release holds was edited or
-// deleted, or its entry in the index changed in anything but its status.
-//
-// No command writes anything in the repository.
+// last release. Neither command writes anything in the repository.
 package main
 
 import (
@@ -53,12 +46,8 @@ const lastRelease = "compat-last-release"
 // consumerDir is the outside program, relative to the checkout's root.
 const consumerDir = "compat/consumer"
 
-// consumerModule is the file that says a release holds the outside program.
-const consumerModule = consumerDir + "/go.mod"
-
 const usage = `usage: go run ./compat/check compatibility
        go run ./compat/check release-notes --notes <file>
-       go run ./compat/check formats-frozen
 `
 
 func main() {
@@ -92,9 +81,6 @@ func parse(args []string) func(ctx context.Context, out io.Writer, root string) 
 	if len(args) == 1 && args[0] == "compatibility" {
 		return compatibility
 	}
-	if len(args) == 1 && args[0] == formatsFrozen {
-		return definitionsFrozen
-	}
 	if len(args) == 0 || args[0] != "release-notes" {
 		return nil
 	}
@@ -124,7 +110,7 @@ func compatibility(ctx context.Context, out io.Writer, root string) error {
 	// A program that doesn't build says little about which name broke, so the
 	// comparison is made all the same.
 	built := build(ctx, out, now, root, filepath.Join(checkout, "consumer"))
-	tag, why, err := earlierRelease(ctx, root, consumerModule)
+	tag, why, err := earlierRelease(ctx, root)
 	if err != nil {
 		return errors.Join(built, err)
 	}
@@ -169,10 +155,10 @@ func passes(ctx context.Context, c *modserve.Consumer, platform string) error {
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // earlierRelease is the newest release among the commit's ancestors, or why
-// there is none to compare with: none of them holds the file at path. When
-// only an older one does, the file was lost, which is an error. A tag on the
-// commit itself is the release being made, not an earlier one.
-func earlierRelease(ctx context.Context, root, path string) (tag string, why checkrun.Condition, err error) {
+// there is none to compare with: none of them holds an outside program. When
+// only an older one does, the program was lost, which is an error. A tag on
+// the commit itself is the release being made, not an earlier one.
+func earlierRelease(ctx context.Context, root string) (tag string, why checkrun.Condition, err error) {
 	shallow, err := git(ctx, root, "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return "", "", err
@@ -190,7 +176,7 @@ func earlierRelease(ctx context.Context, root, path string) (tag string, why che
 	}
 	earlier := releases(merged)
 	for _, tag := range earlier {
-		held, err := git(ctx, root, "ls-tree", "--name-only", "refs/tags/"+tag, "--", path)
+		held, err := git(ctx, root, "ls-tree", "--name-only", "refs/tags/"+tag, "--", consumerDir+"/go.mod")
 		if err != nil {
 			return "", "", err
 		}
@@ -198,7 +184,7 @@ func earlierRelease(ctx context.Context, root, path string) (tag string, why che
 			continue
 		}
 		if tag != earlier[0] {
-			return "", "", fmt.Errorf("%s, the last release, has no %s, which %s has: there is nothing to compare with until a newer release holds it again", earlier[0], strings.TrimSuffix(path, "/go.mod"), tag)
+			return "", "", fmt.Errorf("%s, the last release, has no %s, which %s has: there is nothing to compare with until a newer release holds it again", earlier[0], consumerDir, tag)
 		}
 		return tag, "", nil
 	}

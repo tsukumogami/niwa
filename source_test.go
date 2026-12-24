@@ -250,7 +250,7 @@ func TestSharedPartsHaveOneOwner(t *testing.T) {
 		}
 	}
 	if count(t, "internal/cli", "recordStoreRoot") != 0 {
-		t.Error("internal/cli defines recordStoreRoot, which internal/removal owns")
+		t.Error("internal/cli defines recordStoreRoot, which internal/sessionlist owns")
 	}
 }
 

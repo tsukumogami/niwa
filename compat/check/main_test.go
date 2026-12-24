@@ -184,7 +184,7 @@ func TestEarlierRelease(t *testing.T) {
 		for _, args := range c.git {
 			run(t, root, args...)
 		}
-		tag, why, err := earlierRelease(t.Context(), root, consumerModule)
+		tag, why, err := earlierRelease(t.Context(), root)
 		if err != nil || tag != c.tag || why != c.why {
 			t.Errorf("%s: earlierRelease gave %q, %q and %v, want %q and %q", name, tag, why, err, c.tag, c.why)
 		}
@@ -193,7 +193,7 @@ func TestEarlierRelease(t *testing.T) {
 	run(t, shallow, "clone", "-q", "--depth", "1", "file://"+newClone(t, nil), "clone")
 	shallow = filepath.Join(shallow, "clone")
 	run(t, shallow, "tag", "v1.0.0")
-	if tag, why, err := earlierRelease(t.Context(), shallow, consumerModule); err != nil || tag != "" || why != checkrun.ReleaseUnfetchable {
+	if tag, why, err := earlierRelease(t.Context(), shallow); err != nil || tag != "" || why != checkrun.ReleaseUnfetchable {
 		t.Errorf("in a shallow clone, earlierRelease gave %q, %q and %v", tag, why, err)
 	}
 }
