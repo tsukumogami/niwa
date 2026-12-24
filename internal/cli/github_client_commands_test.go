@@ -428,6 +428,25 @@ func TestCommandsThatAskGitHubNothingIgnoreTheAPIURL(t *testing.T) {
 			t.Error("the apply wrote nothing in the worktree")
 		}
 	})
+	t.Run("config set global from a file source", func(t *testing.T) {
+		isolateProvisioning(t)
+		src := filepath.Join(canonicalTempDir(t), "conf")
+		passGit(t, filepath.Dir(src), "init", "-q", "-b", "main", src)
+		writeTestFile(t, filepath.Join(src, "niwa.toml"), "# from the file source\n")
+		passGit(t, src, "add", ".")
+		passGit(t, src, "commit", "-q", "-m", "init")
+		bad(t)
+		if r := runCobra(runConfigSetGlobal, "file://"+src); r.err != nil {
+			t.Fatal(r.all())
+		}
+		dir, err := config.GlobalConfigDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "niwa.toml")); err != nil {
+			t.Error(err)
+		}
+	})
 	t.Run("init from a file source", func(t *testing.T) {
 		isolateProvisioning(t)
 		src := filepath.Join(canonicalTempDir(t), "conf")
@@ -445,6 +464,57 @@ func TestCommandsThatAskGitHubNothingIgnoreTheAPIURL(t *testing.T) {
 			t.Error(err)
 		}
 	})
+}
+
+// niwa init checks the address when its source or its overlay is on GitHub,
+// the overlay it derives from the source included.
+func TestInitFetchesFromGitHub(t *testing.T) {
+	overlay, noOverlay := initOverlay, initNoOverlay
+	t.Cleanup(func() { initOverlay, initNoOverlay = overlay, noOverlay })
+	for _, c := range []struct {
+		name, source, overlay string
+		mode                  initMode
+		noOverlay, want       bool
+	}{
+		{name: "GitHub source", mode: modeClone, source: "acme/conf", noOverlay: true, want: true},
+		{name: "source on another host", mode: modeClone, source: "https://git.example/acme/conf", want: true},
+		{name: "source on another host, no overlay", mode: modeClone, source: "https://git.example/acme/conf", noOverlay: true},
+		{name: "no source", mode: modeNamed},
+		{name: "no source, GitHub overlay", mode: modeNamed, overlay: "acme/overlay", want: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			initOverlay, initNoOverlay = c.overlay, c.noOverlay
+			if got := initFetchesFromGitHub(c.mode, c.source); got != c.want {
+				t.Errorf("initFetchesFromGitHub = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// With the variable unset, a wake pass reads a checks item from GitHub's own
+// API.
+func TestWakePassAsksGitHubWithNoAPIURL(t *testing.T) {
+	f := newChecksPassFixture(t)
+	f.turnOn(t)
+	f.items(t, answerTestSession, checksItem(checksTestPullRef, "build"))
+	t.Setenv("NIWA_GITHUB_API_URL", "")
+	useReleaseBuildAPIURLRule(t)
+	sent := &sentRequests{}
+	real := http.DefaultTransport
+	http.DefaultTransport = sent
+	t.Cleanup(func() { http.DefaultTransport = real })
+
+	if out := f.run(t); strings.Contains(out, clidoc.WakeUnknownAPIURLInvalid) {
+		t.Errorf("an unset address was refused: %q", out)
+	}
+	if len(sent.with) == 0 {
+		t.Error("GitHub was never asked")
+	}
+	for _, to := range sent.with {
+		if to != "https://api.github.com" {
+			t.Errorf("the token went to %s, want GitHub's own API", to)
+		}
+	}
 }
 
 // A wake pass with a bad address refuses only the waits that need GitHub: a

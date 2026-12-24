@@ -25,8 +25,8 @@ func useReleaseBuildAPIURLRule(t *testing.T) {
 }
 
 // uncheckedGitHubClients are the files outside github_client.go that build a
-// GitHub client themselves, each with its reason. A file that stops doing so
-// comes off the list.
+// GitHub client themselves, each in one place and with its reason. A file that
+// stops doing so comes off the list.
 var uncheckedGitHubClients = map[string]string{
 	"internal/cli/watch.go":         "niwa watch, which checks the address only in a scheduled pass; #1688 stays open for it",
 	"internal/cli/watch_open.go":    "a niwa watch command, left for #1688 with the rest of niwa watch",
@@ -40,7 +40,7 @@ var uncheckedGitHubClients = map[string]string{
 func TestGitHubClientsAreBuiltInOnePlace(t *testing.T) {
 	const githubImport = "github.com/tsukumogami/niwa/internal/github"
 	root := filepath.Join("..", "..")
-	found := map[string]string{}
+	found := map[string][]string{}
 	for _, dir := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
@@ -70,7 +70,8 @@ func TestGitHubClientsAreBuiltInOnePlace(t *testing.T) {
 				}
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == name {
 					rel, _ := filepath.Rel(root, p)
-					found[filepath.ToSlash(rel)] = fset.Position(sel.Pos()).String()
+					rel = filepath.ToSlash(rel)
+					found[rel] = append(found[rel], fset.Position(sel.Pos()).String())
 				}
 				return true
 			})
@@ -82,16 +83,19 @@ func TestGitHubClientsAreBuiltInOnePlace(t *testing.T) {
 	}
 
 	const shared = "internal/cli/github_client.go"
-	if found[shared] == "" {
+	if len(found[shared]) == 0 {
 		t.Errorf("%s doesn't build the client; if newGitHubClient moved, name its file here", shared)
 	}
 	for file, at := range found {
-		if file != shared && uncheckedGitHubClients[file] == "" {
-			t.Errorf("%s builds a GitHub client without checking NIWA_GITHUB_API_URL; use newGitHubClient", at)
+		if uncheckedGitHubClients[file] != "" {
+			at = at[1:]
+		}
+		if file != shared && len(at) != 0 {
+			t.Errorf("%s: a GitHub client is built without checking NIWA_GITHUB_API_URL; use newGitHubClient", strings.Join(at, ", "))
 		}
 	}
 	for file := range uncheckedGitHubClients {
-		if found[file] == "" {
+		if len(found[file]) == 0 {
 			t.Errorf("%s no longer builds a GitHub client; take it off uncheckedGitHubClients", file)
 		}
 	}
