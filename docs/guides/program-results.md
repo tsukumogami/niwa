@@ -84,6 +84,51 @@ error and nothing to standard output.
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
 
+A SIGINT or SIGTERM stops `niwa workspace make` and `niwa workspace retry`
+with the git commands they run, and niwa then ends by that signal, which a
+shell reads as 130 or 143. Before that it cleans up as for any other failure: a
+make takes back what it made, and a retry leaves the repository recorded not
+cloned, so the same command can run again. Under `--json` the last line is the
+`failed` refusal, and a repository whose clone was cut short has a
+`repo-started` line and no `repo-finished`.
+
+A make leaves an instance folder that something else was already using, and
+anything else it finds in the workspace folder that isn't its own, as
+[`niwa.refusal/v1`](#niwarefusalv1) describes. The same make is then refused
+until that is gone.
+
+A signal that comes once a retry has started to record its clone changes
+nothing: the retry prints its result. In the moment between the end of the work
+and the result, a signal ends niwa at once: the workspace or the clone is
+complete and stays, and no result is printed. One that comes while a run is
+cleaning up after another failure lets it finish, and niwa then ends by the
+signal or exits 1. niwa ends at once, with nothing more cleaned up or printed,
+on a second signal, on a SIGKILL, or when the run hasn't stopped and cleaned up
+10 seconds after the first signal, as when a retry is in a repository's setup
+script. A git that ignores SIGTERM can then go on running.
+
+A program that starts `niwa workspace make` or `niwa workspace retry` and stops
+it with SIGTERM should wait more than 10 seconds before it sends SIGKILL, because
+niwa can need that time to stop git and remove what it made, and ends by itself
+10 seconds after the first signal if it hasn't finished by then.
+
+A make that was cut off before it had cleaned up can leave the workspace folder,
+its `.niwa`, the registry entry and a half-made instance whose repositories are
+partly deleted. The same make is then refused with `folder-not-empty`. A person
+clears it from a terminal, in the workspace folder, with two commands:
+
+1. `niwa destroy --force <instance>` deletes the instance and everything in it.
+   The instance has the workspace's name.
+2. `niwa destroy` then deletes the workspace folder and its registry entry.
+
+If the first command doesn't find the instance, its record was already deleted:
+delete the instance's folder by hand, then run the second. If niwa no longer
+takes the folder for a workspace, delete the folder by hand.
+
+A retry that was cut off can leave the repository's directory behind, and the
+next one is then refused with `repo-path-occupied` until that directory is
+deleted. Files niwa wrote outside the repository directories can stay too.
+
 Exits 7, 8 and 9 each mean one thing because no other niwa command uses them:
 7 was the lowest free value when `niwa workspace make` and `niwa workspace
 retry` took it, 8 the next, which `niwa watch draft` took, and 9 the next,
@@ -435,7 +480,7 @@ a flag error give `usage`; an error with no word of its own gives `failed`.
 | `session` | The session object, without `held_for_person` or `current_name`: the hold is `wait` here |
 | `mode` | The mode niwa recorded for the session. `value` is `interactive` or `auto`. `set_by` is `dispatch` when the mode comes from the launch record, `person` or `agent` when it comes from a recorded change, and `not-recorded` when niwa finds no mode it knows, which reads as `interactive` with a `reason`. `via` says how niwa recorded a change as arriving: `outside` for a person's `niwa mode set --session`, and `in-session-turn` for an agent's switch of its own session in a turn a person typed (a person's fact with `in-session-turn` was written by an earlier niwa). `set_at` is when the mode was set (RFC 3339). `attribution` is who set it (see [Attribution](#attribution)): for `dispatch`, the caller the launch record names. `unverified` is `true` for a `person` fact written with no attribution, which is what every person's change recorded before attribution reads as; it's left out otherwise. When the session's state record is there but can't be read, `mode` is `{"unreadable": true}` and nothing else |
 | `wait` | `null` when the session has no hold. Otherwise the hold it set with `niwa wait set`, as `held_for_person` shows it: `reason`, `set_at` and `attribution` (left out for a hold written without one), or `unreadable` set to `true`. The wait record and the hold are one record under two names: it is `wait` here and `held_for_person` on the session object `niwa sessions`, `niwa stop`, `niwa retask` and `niwa resume` print, and `niwa wait clear` removes it from all of them |
-| `activity` | The last time niwa found a person active in the session: the latest prompt it read as typed by a person, or permission prompt a person answered. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt, which a transcript with a compaction summary before its first person-labelled turn no longer holds), messages from other sessions, task notifications, keep-alive self-wakes, the summary Claude Code writes when it compacts a conversation and turns dated more than a minute ahead don't count. Nothing here says that the transcript holds a newer [entry niwa can't count](session-watcher.md#uncountable-entries), which the wake pass and the reap do weigh. A permission answer counts when its `permissionDecision.source` begins with `user_` (`user_temporary` for an approval, `user_reject` for a refusal; Claude Code 2.1.312 to 2.1.337 write these); one decided by a setting, the permission mode, the classifier or a hook (`config`, `hook`) doesn't, nor does a subagent's. No ledger entry claims an answer, since niwa never answers a prompt, and an answer is never a turn a person typed for `niwa mode set`. `none` means niwa read the whole transcript and found no person's turn or answer, or that the activity checkpoint found none; `beyond-read` means the transcript is longer than the read, no person's turn sits in its tail, and no checkpoint saved inside the tail answers it ([the activity checkpoint](#the-session-state-file) carries a time past the read). A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. niwa records the prompts it sends itself (a retask, a watch continuation, a resume with a prompt) in the session's state ledger, and a turn a ledger entry claims doesn't count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule. Beside `state`, the object carries `last_unattributed_at`, the time (RFC 3339) of the last human-labelled turn niwa could give to neither a person nor a program. It is left out when niwa found none. When niwa can't tell, `unattributed_reason` holds one of the same four words instead: `agent-unsupported` and `no-transcript` as `reason` has them, `beyond-read` when such a turn could sit before the read and no checkpoint answers it, and `ambiguous-claim` when the latest one shares a claim window with another human-labelled turn, or when the state file can't be read and a human-labelled turn is in reach. Where it would be `beyond-read`, a ledger that holds fewer than 32 entries, none of them `outside-resume`, beside no `hook_evicted_through`, reads as no unattributed turn. Both fields are left out by niwa 0.55.0 and earlier |
+| `activity` | The last time niwa found a person active in the session: the latest prompt it read as typed by a person, or permission prompt a person answered. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt, which a transcript with a compaction summary before its first person-labelled turn no longer holds), messages from other sessions, task notifications, keep-alive self-wakes, the summary Claude Code writes when it compacts a conversation and turns dated more than a minute ahead don't count. Nothing here says that the transcript holds a newer [entry niwa can't count](session-watcher.md#uncountable-entries), which the wake pass and the reap do weigh. A permission answer counts when its `permissionDecision.source` begins with `user_` (`user_temporary` for an approval, `user_reject` for a refusal; Claude Code 2.1.312 to 2.1.337 write these); one decided by a setting, the permission mode, the classifier or a hook (`config`, `hook`) doesn't, nor does a subagent's. In an entry whose `entrypoint` starts with `sdk-` (a session a program hosts through the SDK), an answer counts when `source` is `user_temporary`, `reasonType` is absent and `grantScope` is `once`, and no other does. The rule is applied to each entry, and an entry with any other `entrypoint`, or none, goes by its `source` alone. No ledger entry claims an answer, since niwa never answers a prompt, and an answer is never a turn a person typed for `niwa mode set`. `none` means niwa read the whole transcript and found no person's turn or answer, or that the activity checkpoint found none; `beyond-read` means the transcript is longer than the read, no person's turn sits in its tail, and no checkpoint saved inside the tail answers it ([the activity checkpoint](#the-session-state-file) carries a time past the read). A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. niwa records the prompts it sends itself (a retask, a watch continuation, a resume with a prompt) in the session's state ledger, and a turn a ledger entry claims doesn't count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule. Beside `state`, the object carries `last_unattributed_at`, the time (RFC 3339) of the last human-labelled turn niwa could give to neither a person nor a program. It is left out when niwa found none. When niwa can't tell, `unattributed_reason` holds one of the same four words instead: `agent-unsupported` and `no-transcript` as `reason` has them, `beyond-read` when such a turn could sit before the read and no checkpoint answers it, and `ambiguous-claim` when the latest one shares a claim window with another human-labelled turn, or when the state file can't be read and a human-labelled turn is in reach. Where it would be `beyond-read`, a ledger that holds fewer than 32 entries, none of them `outside-resume`, beside no `hook_evicted_through`, reads as no unattributed turn. Both fields are left out by niwa 0.55.0 and earlier |
 
 `niwa sessions <target>` prints one session's facts; `--workspace` names the
 workspace, and without it the target is looked up in the workspace the
@@ -2077,10 +2122,12 @@ root, the folder itself when the run made it and nothing else is in it, and the
 registry entry. The registry gets back the bytes it held before the run when
 nothing else has written it since; otherwise only the entry comes out, and only
 while it still names the folder. Nothing else is touched: a file or folder
-something else put in the folder during the run stays, and so does the folder.
-When a folder with the instance's name was already there, or the create failed
-and kept the one the run made because something else had put a file in it first,
-that folder stays, with the clones and files the run put there. Files niwa
+something else put in the folder during the run stays, and so does the folder,
+except what is put in `.niwa` or in the instance directory once the create has
+started there, which goes with them.
+When a folder with the instance's name was already there, or something else had
+put a file in the one the run made before the create started in it, that folder
+stays, with the clones and files the run put there. Files niwa
 writes, such as `CLAUDE.md`, may have replaced ones already in it. When the
 workspace folder is no longer the directory the run claimed (moved away, or
 replaced by a symlink) nothing in it is removed. Without `--json` the same

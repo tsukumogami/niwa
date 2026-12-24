@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -106,7 +105,7 @@ func isDoubt(p *projector, line []byte, e entry, dated bool) bool {
 	}
 	switch {
 	case e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "":
-		if strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
+		if personAnswered(e) {
 			return !dated
 		}
 		return !holdsToolResult(p, line)

@@ -37,7 +37,7 @@ func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 		return Turn{}, lineSummary
 	}
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
-		if !strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
+		if !refPersonAnswered(e) {
 			return Turn{}, lineOther
 		}
 		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
@@ -51,6 +51,16 @@ func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 		return Turn{}, lineTurn
 	}
 	return Turn{At: at, Human: isHuman(e), Readable: true}, lineTurn
+}
+
+// refPersonAnswered repeats personAnswered's rule, for refTurnOf and
+// refDoubts: when the rule changes on purpose, change it here too.
+func refPersonAnswered(e entry) bool {
+	d := e.PermissionDecision
+	if strings.HasPrefix(string(e.Entrypoint), "sdk-") {
+		return d.Source == "user_temporary" && !bool(d.ReasonType) && d.GrantScope == "once"
+	}
+	return strings.HasPrefix(d.Source, "user_")
 }
 
 // wantSame fails when p reads line another way than refTurnOf does.
@@ -87,6 +97,12 @@ func projectLines() []string {
 		`{"type":"user","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"type":"user","permissionDecision":{"source":"user_reject"},"timestamp":"soon"}`,
 		`{"type":"user","permissionDecision":{"source":"config"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"sdk-ts","permissionDecision":{"source":"user_temporary","grantScope":"once"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"sdk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","Entrypoint":"\u0073dk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entry\u0070oint":"sdk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"cli","entrypoint":"sdk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"sdk-ts","permissionDecision":{"source":"user_temporary","grantScope":"once","reasonType":null},"timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"type":"user","turnOrigin":"","promptSource":"","timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"turnOrigin":"human","timestamp":"2026-12-07T11:00:00Z"}`,
 		// Labels below the top level count for nothing.
@@ -227,10 +243,10 @@ func randomLine(r *rand.Rand) []byte {
 		case n < 8:
 			return "[" + value(depth+1) + pick("", ","+value(depth+1)) + "]"
 		default:
-			return `{"` + pick("kind", "source", "body", "Kind", `\u006bind`) + `":` + value(depth+1) + "}"
+			return `{"` + pick("kind", "source", "reasonType", "grantScope", "body", "Kind", `\u006bind`) + `":` + value(depth+1) + "}"
 		}
 	}
-	names := []string{"type", "isSidechain", "turnOrigin", "promptSource", "origin", "permissionDecision", "timestamp",
+	names := []string{"type", "isSidechain", "turnOrigin", "promptSource", "origin", "entrypoint", "permissionDecision", "timestamp",
 		"Type", "TIMESTAMP", "i\u017fSidechain", `\u0074ype`, `turn\u004frigin`, "message", "uuid", "turn_origin", "typ", "\xff"}
 	var b strings.Builder
 	b.WriteString("{")
@@ -243,7 +259,7 @@ func randomLine(r *rand.Rand) []byte {
 		switch name := pick(names...); {
 		case r.Intn(2) == 0:
 			b.WriteString(pick(`"type":"user"`, `"type":"assistant"`, `"isSidechain":false`, `"turnOrigin":"human"`, `"origin":{"kind":"human"}`,
-				`"permissionDecision":{"source":"user_reject"}`, `"timestamp":"2026-12-07T11:00:00Z"`))
+				`"permissionDecision":{"source":"user_reject"}`, `"permissionDecision":{"source":"user_temporary","grantScope":"once"}`, `"entrypoint":"sdk-ts"`, `"timestamp":"2026-12-07T11:00:00Z"`))
 		default:
 			b.WriteString(`"` + name + `":` + pick("", " ") + value(0))
 		}
