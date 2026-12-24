@@ -433,7 +433,7 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 		return err
 	}
 
-	_, post, err := runReviewWakeGate(wc.stderr, wc.inst, wc.rec, wc.sandbox, snap.Options, pre)
+	post, err := runReviewWakeGate(wc.stderr, wc.inst, wc.rec, wc.sandbox, snap.Options, pre)
 	if err != nil {
 		return err
 	}
@@ -539,15 +539,15 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 // and a .claude/settings.local.json other than the one the stage recorded
 // (checkReviewSettingsFiles); compare the recorded
 // settings digest with pre, the instance as it stood before the re-apply; and
-// check the saved option argv opts. It returns whether the instance is trusted and the
-// digest after the re-apply, which the caller records with the pending marker,
-// once that digest is checked to differ from pre only in .claude/settings.json.
+// check the saved option argv opts. It returns the digest after the
+// re-apply, which the caller records with the pending marker, once that digest
+// is checked to differ from pre only in .claude/settings.json.
 //
 // Every refusal is a *watchDeferError whose reason names paths, flags and
 // state words only. It writes the instance's settings (the re-apply) and may
 // seed the instance's Claude trust, but never the staged record.
-func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sandbox bool, opts []string, pre reviewSettingsSnapshot) (bool, string, error) {
-	ask := resolveAskPosture(stderr, inst, sandbox)
+func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sandbox bool, opts []string, pre reviewSettingsSnapshot) (string, error) {
+	resolveAskPosture(stderr, inst, sandbox)
 
 	// The re-apply merges whatever .claude/settings.json holds, and the
 	// post-apply check below can't tell that file's edits from the re-apply's.
@@ -558,49 +558,49 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	if pre.err == nil {
 		before, err := watch.ReviewSettingsDigest(inst)
 		if err != nil {
-			return false, "", digestUnusable(rec, "the review instance's settings digest can't be taken before re-applying its settings", "")
+			return "", digestUnusable(rec, "the review instance's settings digest can't be taken before re-applying its settings", "")
 		}
 		window, err := watch.ReviewSettingsDigestChanges(pre.digest, before)
 		if err != nil {
-			return false, "", digestUnusable(rec, "the review instance's settings digests can't be compared", before)
+			return "", digestUnusable(rec, "the review instance's settings digests can't be compared", before)
 		}
 		if len(window) > 0 {
-			return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec, before))
+			return "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec, before))
 		}
 	}
 
 	// The errors of the re-apply and the verify can quote a settings value,
 	// so the defer line names the file and the kinds of cause instead.
 	if err := watch.ReapplyReviewSettings(inst, sandbox, rec.GuardPath); err != nil {
-		return false, "", watchDefer(watchDeferReviewSettings,
+		return "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json couldn't be re-applied; a settings file that doesn't parse, or one that sets disableAllHooks, refuses the wake")
 	}
 	merged, err := readReviewSettings(inst)
 	if err != nil || watch.VerifyReviewSettings(merged, inst, sandbox) != nil {
-		return false, "", watchDefer(watchDeferReviewSettings,
+		return "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json don't verify after re-applying them")
 	}
 	// The stage removed every secret-named settings entry in the instance; one
 	// back since then refuses the wake rather than reach the session. The
 	// refusal names files and variables, never a value.
 	if err := watch.CheckReviewSecrets(inst); err != nil {
-		return false, "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
+		return "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 
 	if err := checkReviewSettingsFiles(inst, rec, pre); err != nil {
-		return false, "", err
+		return "", err
 	}
 	if err := checkStagedDigest(rec, pre); err != nil {
-		return false, "", err
+		return "", err
 	}
 
 	if err := watch.CheckReviewSavedOptions(opts, sandbox); err != nil {
-		return false, "", watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
+		return "", watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
 	}
 
 	post, err := watch.ReviewSettingsDigest(inst)
 	if err != nil {
-		return false, "", digestUnusable(rec, "the review instance's settings digest can't be taken after re-applying its settings", "")
+		return "", digestUnusable(rec, "the review instance's settings digest can't be taken after re-applying its settings", "")
 	}
 	// post becomes the record's baseline, so it must differ from pre only by
 	// the re-apply. Anything else changed between the pre-apply digest and now
@@ -609,13 +609,13 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	// The re-apply rewrites .claude/settings.json and nothing else.
 	window, err := watch.ReviewSettingsDigestChanges(pre.digest, post)
 	if err != nil {
-		return false, "", digestUnusable(rec, "the review instance's settings digests can't be compared", post)
+		return "", digestUnusable(rec, "the review instance's settings digests can't be compared", post)
 	}
 	window = slices.DeleteFunc(window, func(p string) bool { return p == ".claude/settings.json" })
 	if len(window) > 0 {
-		return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec, post))
+		return "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec, post))
 	}
-	return ask, post, nil
+	return post, nil
 }
 
 // reviewLocalSettingsRel and reviewMCPConfigRel are the two files Claude Code

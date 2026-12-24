@@ -316,7 +316,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 // or follow-up compares against what is on disk.
 func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) error {
 	pre := snapshotReviewSettings(fu.inst)
-	_, post, err := runReviewWakeGate(fu.stderr, fu.inst, fu.rec, fu.sandbox, snap.Options, pre)
+	post, err := runReviewWakeGate(fu.stderr, fu.inst, fu.rec, fu.sandbox, snap.Options, pre)
 	if err != nil {
 		return fu.gateRefusal(err)
 	}

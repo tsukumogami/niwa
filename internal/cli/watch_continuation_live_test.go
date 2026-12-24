@@ -508,7 +508,7 @@ func (h *liveGateHarness) savedOptions(t *testing.T, r *liveGateReview) []string
 func (h *liveGateHarness) gate(t *testing.T, r *liveGateReview, opts []string) {
 	t.Helper()
 	var stderr bytes.Buffer
-	_, post, err := runReviewWakeGate(&stderr, r.inst, r.rec, true, opts, snapshotReviewSettings(r.inst))
+	post, err := runReviewWakeGate(&stderr, r.inst, r.rec, true, opts, snapshotReviewSettings(r.inst))
 	if s := strings.TrimSpace(stderr.String()); s != "" {
 		t.Logf("live gate: the pre-wake gate wrote: %s", s)
 	}

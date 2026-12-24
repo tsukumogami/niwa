@@ -185,7 +185,7 @@ func TestUnusableDigestRefusalsNameAWayOut(t *testing.T) {
 	// instance as it stands before the re-apply. The recorded digest and the
 	// current one both read, and nothing changed between them, so the advice
 	// is discard alone, with no file to delete first.
-	_, _, err = runReviewWakeGate(io.Discard, rec.InstancePath, rec, false, nil, reviewSettingsSnapshot{digest: "{"})
+	_, err = runReviewWakeGate(io.Discard, rec.InstancePath, rec, false, nil, reviewSettingsSnapshot{digest: "{"})
 	if err == nil || !strings.Contains(err.Error(), "can't be compared") {
 		t.Fatalf("want a can't-be-compared refusal, got %v", err)
 	}
