@@ -1367,8 +1367,11 @@ Deliverables:
 ### The follow-up pull request
 
 The repository's verification map reserves workflow and release-script paths
-for a check a person attends, so the wiring is a pull request of its own. It
-stays a draft until a person has done that check. It holds:
+for a check a person attends, so the wiring is kept out of the first pull
+request. It comes in two, the checks' workflow and then the release's jobs,
+which this document calls the follow-up pull request. No person does that check
+before they merge: an agent session other than the author's reviews each one,
+and each pull request says that no person has checked it. Together they hold:
 
 - a library-checks workflow that fetches full history and tags and runs
   `compatibility`, `formats-frozen` and the tests of `internal/formatcheck`,

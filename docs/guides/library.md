@@ -735,6 +735,12 @@ script that finds names by the same rules as `release-notes`. When you change
 those rules, change both. `compat/check/workflow_test.go` runs the script on the
 command's own cases.
 
+A commit from before `declared-breaks`, such as a patch release on an older line,
+stops in the first of these two jobs. Release it from a branch that still has the
+older `prepare-release.yml`: start the workflow on that branch, and give the
+branch as `ref` too. That file doesn't look at the draft notes, so
+[check them by hand](#checking-the-release-notes) first.
+
 A job also passes when its log has a declared
 [did-not-run line](#when-a-check-doesnt-run), and then it compared nothing with a
 release.
@@ -751,9 +757,10 @@ with an older release, or gives `no-earlier-release` when no release the clone
 has holds what it compares.
 
 `compatibility` gives `tool-missing` when git or the go command isn't installed,
-and `formats-frozen` when git isn't. `release-notes` and
-`declared-breaks` never give a reason: they fail. The library's tests that run a program at a terminal give `no-pty`, as
-`standing-terminal`, when `/usr/bin/script` can't get them a pseudo-terminal.
+and `formats-frozen` when git isn't. `release-notes` and `declared-breaks` never
+give a reason: they fail. The library's tests that run a program at a terminal
+give `no-pty`, as `standing-terminal`, when `/usr/bin/script` can't get them a
+pseudo-terminal.
 
 Until a release holds `compat/consumer`, the compatibility check prints
 `compat-last-release: did not run: no-earlier-release`, which is declared.
