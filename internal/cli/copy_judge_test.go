@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
 // assertKeptDocument checks a --json refusal over one kept session: the word,
@@ -229,6 +231,88 @@ func TestACopyThatStoppedByItselfIsJudgedOnceItsProcessHasExited(t *testing.T) {
 	}
 }
 
+// A session no listing shows a pid for may still be writing, and niwa can't
+// tell: it is kept, though its directory holds nothing.
+func TestASessionWhoseProcessWasNeverSeenIsKept(t *testing.T) {
+	const never = "niwa never saw its process"
+	t.Run("retask", func(t *testing.T) {
+		rf := newRetaskFixture(t, nil)
+		shortenRetaskBounds(t, 50*time.Millisecond, time.Second)
+		cp := removalpass.ClaudeSessionRow{ID: stubCopyShort, SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: rf.instancePath()}
+		scriptedList(t, []removalpass.ClaudeSessionRow{cp})
+		r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath(), Root: rf.root}, target: resumeTestInstance}
+		_, err := r.handleCopies([]removalpass.ClaudeSessionRow{cp}, map[string]bool{resumeTestSessionID: true})
+		msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept)
+		for _, want := range []string{never, "had already stopped, and retask left it in place"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("the refusal lacks %q: %s", want, msg)
+			}
+		}
+		if n := claudestub.Count(rf.stubCalls(t), "rm"); n != 0 {
+			t.Errorf("%d claude rm calls, want none", n)
+		}
+	})
+	t.Run("resume", func(t *testing.T) {
+		_, jobs, _ := unfinishableResume(t)
+		shortenRetaskBounds(t, 50*time.Millisecond, time.Second)
+		hidePIDs(t, func() bool { return true })
+		stdout, _, _ := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+		doc := decodeRefusal(t, []byte(stdout))
+		if doc.Reason != retaskCopyKept || doc.RemovalAnswer != clidoc.AnswerCouldNotCheck || !strings.Contains(stdout, never) {
+			t.Errorf("refusal %s, want copy-kept naming a process never seen", stdout)
+		}
+		if len(jobs.removed) != 0 {
+			t.Errorf("claude rm ran for %q, want no call", jobs.removed)
+		}
+	})
+}
+
+// A session still being launched is listed before it has a pid. It isn't one
+// whose process is never seen: niwa looks again, then removes it when it holds
+// nothing.
+func TestASessionListedBeforeItsPIDIsRemoved(t *testing.T) {
+	hideFirst := func(t *testing.T) {
+		n := 0
+		hidePIDs(t, func() bool { n++; return n <= 3 })
+	}
+	t.Run("retask", func(t *testing.T) {
+		rf := copyingRetask(t)
+		// The worker's own listings show its pid; only the copy's don't.
+		hideFirst(t)
+		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+		assertRefusal(t, err, resumeTestInstance, retaskCopyStarted)
+	})
+	t.Run("resume", func(t *testing.T) {
+		_, jobs, _ := unfinishableResume(t)
+		shortenRetaskBounds(t, 5*time.Second, time.Second)
+		hideFirst(t)
+		if _, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt); err == nil {
+			t.Error("the resume reported no failure")
+		}
+		if len(jobs.removed) != 1 {
+			t.Errorf("claude rm ran for %q, want the resumed job", jobs.removed)
+		}
+	})
+}
+
+// hidePIDs lists the extra sessions of both commands with no pid and no status
+// while hide, asked once per listing that holds one, says so.
+func hidePIDs(t *testing.T, hide func() bool) {
+	t.Helper()
+	prev := removalpass.ListClaudeSessionsFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := prev(ctx)
+		rows = slices.Clone(rows)
+		for i := range rows {
+			if (rows[i].ID == stubCopyShort || rows[i].ID == lifecycleNewID[:8]) && hide() {
+				rows[i].PID, rows[i].Status = 0, ""
+			}
+		}
+		return rows, err
+	}
+}
+
 // A process that never exits within the bound keeps the session: the wait
 // ends, and nothing is removed under a session that may still write.
 func TestACopyWhoseProcessStaysIsKept(t *testing.T) {
@@ -292,6 +376,11 @@ func TestRetaskNamesAKeptCopyBesideOneLeft(t *testing.T) {
 		v:      workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: inst, Root: rf.root},
 		target: resumeTestInstance,
 	}
+	// Both had a pid when the wake's listing found them, and none behind it now.
+	prevObserve := observeWorkerProcessFunc
+	observeWorkerProcessFunc = func(int) workerProcess { return workerProcess{} }
+	t.Cleanup(func() { observeWorkerProcessFunc = prevObserve })
+	kept.PID, left.PID = 4242, 4243
 	res, err := r.handleCopies([]removalpass.ClaudeSessionRow{kept, left}, map[string]bool{resumeTestSessionID: true})
 	msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
 	for _, want := range []string{"\nshort id " + left.ID, "copy with short id " + kept.ID, jobDir, "copywork", "commit and push it, or copy it somewhere else"} {

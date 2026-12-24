@@ -32,6 +32,11 @@ type fakeResumedJobs struct {
 func installFakeResumedJobs(t *testing.T, f *resumeFixture, newID string) *fakeResumedJobs {
 	t.Helper()
 	jobs := &fakeResumedJobs{}
+	// Claude Code has its jobs directory by the time it lists a job, and the
+	// check before the removal reads it.
+	if err := os.MkdirAll(testJobsRoot(), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	// The rows' pid is made up, so no process of this machine is looked at.
 	prevObserve := observeWorkerProcessFunc
 	observeWorkerProcessFunc = func(int) workerProcess { return workerProcess{} }

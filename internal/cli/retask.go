@@ -2122,7 +2122,11 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 func keptNotes(kept []*keptSession) string {
 	var b strings.Builder
 	for _, k := range kept {
-		fmt.Fprintf(&b, " retask stopped the copy with short id %s and left it in place, because %s. %s", k.short, k.why(), k.wayOut())
+		did := fmt.Sprintf("retask stopped the copy with short id %s and left it in place", k.short)
+		if k.ended {
+			did = fmt.Sprintf("the copy with short id %s had already stopped, and retask left it in place", k.short)
+		}
+		fmt.Fprintf(&b, " %s, because %s. %s", did, k.why(), k.wayOut())
 	}
 	return b.String()
 }
@@ -2232,7 +2236,7 @@ func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.Claude
 // earlier listing showed for a copy that has stopped since, left to exit. Its
 // job directory, which the removal deletes, is then judged as the other
 // removals judge one, and a copy whose directory holds unsaved work or can't
-// be checked is kept. It reports whether the copy is gone, why it was left, or
+// be checked, or whose process no listing showed, is kept. It reports whether the copy is gone, why it was left, or
 // the kept copy.
 func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[string]bool) (bool, string, *keptSession) {
 	v := r.v
@@ -2256,6 +2260,11 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	if !ok || fresh.ID != cp.ID {
 		return false, "Claude Code no longer lists it as it did", nil
 	}
+	if cp.PID == 0 {
+		if fresh, ok = sightExtraProcess(r.ctx, fresh); !ok {
+			return false, "Claude Code no longer lists it as it did", nil
+		}
+	}
 	if !rootedAt(fresh.Cwd, v.InstancePath) {
 		return false, "its working directory is outside the instance", nil
 	}
@@ -2276,6 +2285,11 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 		}
 	}
 	if listed {
+		if cp.PID == 0 && fresh.PID == 0 {
+			kept := unseenSession(r.ctx, fresh)
+			kept.ended = true
+			return false, "", kept
+		}
 		if kept := waitExtraExited(r.ctx, fresh, proc); kept != nil {
 			return false, "", kept
 		}

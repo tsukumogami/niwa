@@ -1820,6 +1820,9 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 	if row.ID != handle {
 		return fmt.Sprintf("Claude Code lists session %s under another short id than %s, so niwa didn't stop it", newID, handle), nil
 	}
+	if row, ok = sightExtraProcess(ctx, row); !ok {
+		return "", nil
+	}
 	// Read before the stop: the stopped row no longer shows the pid.
 	proc := observeWorkerProcessFunc(row.PID)
 	if err := stopSessionFunc(ctx, handle); err != nil {
@@ -1832,6 +1835,9 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 	case waitTimedOut:
 		return "its stop didn't settle", nil
 	case waitSettled:
+		if row.PID == 0 {
+			return "", unseenSession(ctx, row)
+		}
 		if kept := waitExtraExited(ctx, row, proc); kept != nil {
 			return "", kept
 		}

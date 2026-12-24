@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -28,6 +29,9 @@ type keptSession struct {
 	// and checks that couldn't run.
 	losses []clidoc.Loss
 	checks []clidoc.FailedCheck
+	// ended is set for a session that had stopped by itself, so nothing
+	// stopped it here.
+	ended bool
 }
 
 // uncheckedSession is a session kept because attempted didn't finish. Its
@@ -97,15 +101,41 @@ func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s
 // behind s has exited, and returns the kept session when it hasn't. Claude
 // Code stops listing a process that is still writing (waitWorkerExited), so a
 // check before the exit could miss what it writes. p is the process as it was
-// before the stop. When no listing showed a pid there is nothing to wait for,
-// and what such a process still writes after the check goes unseen: the vet
-// the removal runs last doesn't look for unsaved work.
+// before the stop. A session no listing showed a pid for has nothing to wait
+// on, and is kept instead (unseenSession).
 func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p workerProcess) *keptSession {
 	if waitWorkerExited(ctx, p, retaskSettleBound, retaskSettlePoll) {
 		return nil
 	}
 	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
 		fmt.Sprintf("its process (pid %d) was still running %s after Claude Code stopped it", p.pid, retaskSettleBound))
+}
+
+// sightExtraProcess lists until s shows a pid, for at most retaskSettleBound,
+// and returns the row as last listed, or false once Claude Code no longer
+// lists s under its short id. A session being launched can be listed before it
+// has a pid, and one that stopped by itself never shows one again.
+func sightExtraProcess(ctx context.Context, s removalpass.ClaudeSessionRow) (removalpass.ClaudeSessionRow, bool) {
+	deadline := time.Now().Add(retaskSettleBound)
+	for s.PID == 0 && time.Now().Before(deadline) && retaskSleep(ctx, retaskSettlePoll) == nil {
+		rows, err := removalpass.ListClaudeSessionsFunc(ctx)
+		if err != nil {
+			continue
+		}
+		row, ok := findSessionRow(rows, s.SessionID)
+		if !ok || row.ID != s.ID {
+			return s, false
+		}
+		s = row
+	}
+	return s, true
+}
+
+// unseenSession is s kept because no listing showed its process, so nothing
+// says the process has exited.
+func unseenSession(ctx context.Context, s removalpass.ClaudeSessionRow) *keptSession {
+	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
+		"niwa never saw its process, so it can't tell whether it has finished writing")
 }
 
 // held reports whether unsaved work was found, as opposed to a check that
