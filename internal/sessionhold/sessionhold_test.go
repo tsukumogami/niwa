@@ -146,6 +146,7 @@ var (
 	notHeld  = Answer{State: NotHeld}
 	unusable = func(pid int) Answer { return Answer{Cause: CauseRecordUnusable, RecordPID: pid} }
 	cant     = func(cause string) Answer { return Answer{Cause: cause} }
+	badJob   = func(name string) Answer { return Answer{Cause: CauseJobEntryUnreadable, JobEntry: name} }
 )
 
 // both checks that Of, with no short id, and ForRemoval give want.
@@ -378,6 +379,18 @@ func TestBothIDs(t *testing.T) {
 	}
 }
 
+// A session resumed twice, each time as a new job, is looked for under all of
+// its ids.
+func TestSecondIDOfTheSecondID(t *testing.T) {
+	f := newFixture(t)
+	f.job(sid[:8], map[string]any{"sessionId": sid, "resumeSessionId": second})
+	f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": third})
+	p := f.start(third, "interactive", "cli", f.two)
+	if got := f.read().Of([]string{sid}, "", f.one); got.State != Held || got.Holder.PID != p.PID {
+		t.Errorf("Of = %+v; want held by %d", got, p.PID)
+	}
+}
+
 func TestJobEntries(t *testing.T) {
 	resumed := func(id string) map[string]any { return map[string]any{"sessionId": sid, "resumeSessionId": id} }
 	for name, tc := range map[string]struct {
@@ -394,30 +407,75 @@ func TestJobEntries(t *testing.T) {
 		"no jobs folder":         {func(f *fixture) { os.RemoveAll(f.c.JobsDir) }, notHeld},
 		"same second id":         {func(f *fixture) { f.job(sid[:8], resumed(sid)) }, notHeld},
 		"two that agree":         {func(f *fixture) { f.job(sid[:8], resumed(second)); f.job(sid, resumed(second)) }, notHeld},
-		"two that disagree":      {func(f *fixture) { f.job(sid[:8], resumed(second)); f.job(sid, resumed(third)) }, cant(CauseJobEntryUnreadable)},
-		"not JSON":               {func(f *fixture) { f.job(sid[:8], "{") }, cant(CauseJobEntryUnreadable)},
-		"no session id":          {func(f *fixture) { f.job(sid[:8], "{}") }, cant(CauseJobEntryUnreadable)},
-		"a bad second id":        {func(f *fixture) { f.job(sid[:8], resumed("../x")) }, cant(CauseJobEntryUnreadable)},
+		"two that disagree":      {func(f *fixture) { f.job(sid[:8], resumed(second)); f.job(sid, resumed(third)) }, badJob(sid)},
+		"not JSON":               {func(f *fixture) { f.job(sid[:8], "{") }, badJob(sid[:8])},
+		"no session id":          {func(f *fixture) { f.job(sid[:8], "{}") }, badJob(sid[:8])},
+		"a bad second id":        {func(f *fixture) { f.job(sid[:8], resumed("../x")) }, badJob(sid[:8])},
 		"a second id that isn't text": {func(f *fixture) {
 			f.job(sid[:8], map[string]any{"sessionId": sid, "resumeSessionId": 7})
-		}, cant(CauseJobEntryUnreadable)},
+		}, badJob(sid[:8])},
 		"a symlink to a folder": {func(f *fixture) {
 			dir := filepath.Join(f.c.JobsDir, sid[:8])
 			os.Rename(dir, filepath.Join(f.one, "moved"))
 			os.Symlink(filepath.Join(f.one, "moved"), dir)
-		}, cant(CauseJobEntryUnreadable)},
+		}, badJob(sid[:8])},
 		"a symlink to a state": {func(f *fixture) {
 			state := filepath.Join(f.c.JobsDir, sid[:8], "state.json")
 			os.Rename(state, filepath.Join(f.one, "moved"))
 			os.Symlink(filepath.Join(f.one, "moved"), state)
-		}, cant(CauseJobEntryUnreadable)},
+		}, badJob(sid[:8])},
 		"over the size limit": {func(f *fixture) {
 			f.job(sid[:8], map[string]any{"sessionId": sid, "pad": strings.Repeat("x", 1<<20)})
-		}, cant(CauseJobEntryUnreadable)},
+		}, badJob(sid[:8])},
 		"names another session": {func(f *fixture) {
 			f.job(sid[:8], map[string]any{"sessionId": other, "resumeSessionId": second})
-		}, cant(CauseJobEntryUnreadable)},
-		"another session's, unreadable": {func(f *fixture) { f.job(other[:8], "{") }, notHeld},
+		}, badJob(sid[:8])},
+		// Nothing but its folder's name says that it is another session's.
+		"another session's, unreadable":     {func(f *fixture) { f.job(other[:8], "{") }, badJob(other[:8])},
+		"another session's, no session id":  {func(f *fixture) { f.job(other[:8], "{}") }, badJob(other[:8])},
+		"another session's, a bad first id": {func(f *fixture) { f.job(other[:8], map[string]any{"sessionId": 7}) }, badJob(other[:8])},
+		"another session's, a symlink": {func(f *fixture) {
+			os.Symlink(f.one, filepath.Join(f.c.JobsDir, other[:8]))
+		}, badJob(other[:8])},
+		"another session's": {func(f *fixture) {
+			f.job(other[:8], map[string]any{"sessionId": other, "resumeSessionId": third})
+		}, notHeld},
+		"another session's, a bad second id": {func(f *fixture) {
+			f.job(other[:8], map[string]any{"sessionId": other, "resumeSessionId": "../x"})
+		}, notHeld},
+		"another session's, a second id that isn't text": {func(f *fixture) {
+			f.job(other[:8], map[string]any{"sessionId": other, "resumeSessionId": 7})
+		}, notHeld},
+		// The second id is the session's too, and so are the entries that name it.
+		"the second id's own": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": second})
+		}, notHeld},
+		"the second id's own, a bad second id": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": 7})
+		}, badJob(second[:8])},
+		// Whichever of a session's ids a folder is named for, its entry is the
+		// session's.
+		"in a folder named for the second id": {func(f *fixture) {
+			f.job(second[:8], resumed(second))
+		}, notHeld},
+		"in folders named for each other's ids": {func(f *fixture) {
+			f.job(second[:8], resumed(second))
+			f.job(sid[:8], map[string]any{"sessionId": second, "resumeSessionId": second})
+		}, notHeld},
+		"another session's, in a folder named for the second id": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": other, "resumeSessionId": other})
+		}, badJob(second[:8])},
+		"ids that name each other": {func(f *fixture) {
+			f.job(sid[:8], resumed(second))
+			f.job(second[:8], map[string]any{"sessionId": second, "resumeSessionId": sid})
+		}, notHeld},
+		"another folder with no state": {func(f *fixture) { f.mkdir(filepath.Join(f.c.JobsDir, other[:8])) }, notHeld},
+		"a name with control characters": {func(f *fixture) {
+			f.job("odd\x1b[31m\nname\u202e", "{")
+		}, badJob("odd name")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -425,6 +483,87 @@ func TestJobEntries(t *testing.T) {
 			both(t, f.read(), []string{sid}, f.one, tc.want)
 		})
 	}
+}
+
+// The entry that would name the second id is damaged, and its folder is named
+// for that id: a program that has the session open under it can't be seen.
+func TestDamagedEntryNamedForTheSecondID(t *testing.T) {
+	for name, set := range map[string]func(f *fixture){
+		"beside a good entry": func(*fixture) {},
+		"alone":               func(f *fixture) { os.RemoveAll(filepath.Join(f.c.JobsDir, sid[:8])) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			set(f)
+			f.job(second[:8], "{")
+			f.start(second, "interactive", "cli", f.two)
+			s := f.read()
+			for _, got := range []Answer{s.Of([]string{sid}, "", f.one), s.ForRemoval([]string{sid}, "", f.one)} {
+				if got.State != Unknown || got.Cause != CauseJobEntryUnreadable {
+					t.Errorf("the answer is %q (%+v), want can't tell", map[State]string{NotHeld: "not held", Held: "held", Unknown: "can't tell"}[got.State], got)
+				}
+			}
+		})
+	}
+}
+
+// A damaged entry leaves undecided only what nothing else decides, and it isn't
+// named beside another cause.
+func TestDamagedEntryBesideOtherAnswers(t *testing.T) {
+	f := newFixture(t)
+	f.job(other[:8], "{")
+	path := f.record(os.Getpid(), with(mine(t, sid, "interactive"), "kind", nil))
+	both(t, f.read(), []string{sid}, f.one, unusable(os.Getpid()))
+	os.Remove(path)
+
+	worker := f.start(sid, "bg", "cli", f.two)
+	s := f.read()
+	if got, want := s.Of([]string{sid}, "", f.one), (Answer{State: NotHeld, WorkerPID: worker.PID}); got != want {
+		t.Errorf("Of = %+v, want %+v", got, want)
+	}
+	want := badJob(other[:8])
+	want.WorkerPID = worker.PID
+	if got := s.ForRemoval([]string{sid}, "", f.one); got != want {
+		t.Errorf("ForRemoval = %+v, want %+v", got, want)
+	}
+
+	p := f.start(sid, "interactive", "cli", f.two)
+	if got := f.read().ForRemoval([]string{sid}, "", f.one); got.State != Held || got.Holder.PID != p.PID || got.JobEntry != "" {
+		t.Errorf("ForRemoval = %+v; want held by %d", got, p.PID)
+	}
+}
+
+// An entry can go between the listing and the read, because its session is being
+// removed. That one isn't damaged.
+func TestJobEntryThatGoesAway(t *testing.T) {
+	f := newFixture(t)
+	f.job(other[:8], "{")
+	f.job(third[:8], "{")
+	dirs, err := os.ReadDir(f.c.JobsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(f.c.JobsDir, other[:8], "state.json"))
+	os.RemoveAll(filepath.Join(f.c.JobsDir, third[:8]))
+	jobs := readJobs(f.c.JobsDir, dirs)
+	if len(jobs) != 1 || jobs[0].session != sid {
+		t.Errorf("the entries read are %+v, want only %s's", jobs, sid)
+	}
+}
+
+// A file another user owns is never used, whatever it says.
+func TestFilesOfAnotherUser(t *testing.T) {
+	was := getuid
+	t.Cleanup(func() { getuid = was })
+	getuid = func() int { return was() + 1 }
+
+	f := newFixture(t)
+	both(t, f.read(), []string{sid}, f.one, badJob(sid[:8]))
+
+	os.RemoveAll(filepath.Join(f.c.JobsDir, sid[:8]))
+	both(t, f.read(), []string{sid}, f.one, notHeld)
+	f.record(os.Getpid(), mine(t, sid, "interactive"))
+	both(t, f.read(), []string{sid}, f.one, unusable(os.Getpid()))
 }
 
 func TestSessionIDsNiwaCantUse(t *testing.T) {
