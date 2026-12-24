@@ -1363,7 +1363,10 @@ getting past it (see [What placement leaves open](#what-placement-leaves-open)).
 The test catches an agent that strips its identity where it stands, and an
 honest mistake. It isn't a boundary against a process running as the same
 user that sets out to get past it. These routes stay open; this is the one
-list of them, and the other guides point here.
+list of them, and the other guides point here. This list is about the commands
+that place their caller. `niwa dispatch` and `niwa authority change` follow the
+rule under [Who is calling](#who-is-calling) instead: with no agent detected,
+the act is yours.
 
 - **An agent can leave its process tree.** The walk reads only the caller's
   own ancestors, so a process an agent starts outside its tree has no agent
