@@ -1175,11 +1175,11 @@ func liveGateSeamTripwires(t *testing.T) {
 		return nil
 	}
 	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
-		t.Error("the gate listed through listClaudeSessionsFunc")
+		t.Error("the gate listed through removalpass.ListClaudeSessionsFunc")
 		return nil, nil
 	}
 	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
-		t.Error("the gate removed through removeClaudeSessionFunc")
+		t.Error("the gate removed through removalpass.RemoveClaudeSessionFunc")
 		return "", nil
 	}
 }

@@ -150,7 +150,7 @@ var notRunByTheLibrary = func() map[string]string {
 		"internal/workspace/materialize.go stderr: os.Stderr (2)":                           fallback,
 		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":                fallback,
 		"internal/workspace/materialize.go var: NIWA_BIN":                                   "the name apply writes niwa's path under in a settings document; it isn't read",
-		"internal/watch/containment.go reviewSettingsEnvKept: NiwaBinEnv":                   "the name a review's settings may keep; only niwa watch runs this",
+		"internal/watch/containment.go reviewSettingsEnvKept: NiwaBinEnv":                   "the name a review's settings may keep; only niwa's commands that stage or wake a review run this, which the library doesn't call",
 		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read, by " + apply,
 		"internal/workspace/materialize.go var: niwaBinEnv":                                 "the constant that holds the name",
 		"internal/workspace/materialize.go var: niwaBinEnv (2)":                             "the value of the exported constant",
@@ -230,8 +230,9 @@ func f() {
 }
 
 // The setting that lets some of niwa's commands run with no terminal is for
-// those commands. No package of the library reads it, so no answer can take
-// account of it.
+// those commands. No package but internal/config, which defines it for them,
+// names it, apart from the refusal text in internal/clidoc, so no answer can
+// take account of it.
 func TestTheLibraryLeavesTheUnattendedSettingAlone(t *testing.T) {
 	may := map[string]string{
 		"internal/config": "defines the setting and reads it for the commands",
@@ -244,7 +245,7 @@ func TestTheLibraryLeavesTheUnattendedSettingAlone(t *testing.T) {
 		}
 		for path, f := range parseDir(t, dir, false) {
 			if names := unattended(f); len(names) != 0 {
-				t.Errorf("%s names niwa's setting for unattended commands: %q", path, names)
+				t.Errorf("%s names niwa's setting for unattended commands: %q; the library's answers must not depend on it, so read it in internal/cli", path, names)
 			}
 		}
 	}
@@ -284,9 +285,10 @@ func unattended(f *ast.File) []string {
 // parts are the functions, methods and variables one package owns, for niwa's
 // commands and the library to share.
 type parts struct {
-	// names is every one the package exports, and a few it doesn't. .Name is a
-	// method no type of the command package may have. Where another type there
-	// has one of that name, Type.Name says that only such a type's counts.
+	// names is every one the package exports but those in left, and a few it
+	// doesn't. .Name is a method no type of the command package may have.
+	// Where another type there has one of that name, Type.Name says that only
+	// such a type's counts.
 	names string
 	// was is the name a part had in the command package, when that was another.
 	was map[string]string
@@ -382,6 +384,9 @@ var sharedParts = map[string]parts{
 		left: map[string]string{
 			"NewAnswerGate": "internal/cli's newAnswerGate calls it, with the commands' own warnings and facts",
 		},
+		was: map[string]string{
+			"VerdictPassFunc": "runPassFunc",
+		},
 	},
 	"internal/sessionlist": {
 		names: `
@@ -399,6 +404,7 @@ var sharedParts = map[string]parts{
 			"JoinCandidates": "joinSessionCandidates",
 			"NewCandidate":   "newSessionCandidate",
 			"Identity":       "sessionIdentity",
+			"List":           "listSessions",
 			"ModeFact":       "sessionModeFact",
 			"Hold":           "sessionHold",
 			"WakeFact":       "sessionWakeFact",
@@ -417,7 +423,7 @@ func (p parts) faults(owner, commands []string) []string {
 			name = typ
 		}
 		if ast.IsExported(name) && !slices.Contains(names, d) && !(method && slices.Contains(names, "."+name)) && p.left[d] == "" {
-			found = append(found, "it exports "+d+", which its list in sharedParts lacks")
+			found = append(found, "it exports "+d+", which its list in sharedParts lacks: add it to names, or to left with the reason")
 		}
 	}
 	for _, name := range names {
@@ -427,8 +433,18 @@ func (p parts) faults(owner, commands []string) []string {
 		}
 		for _, d := range commands {
 			if is(d) || d == p.was[name] {
-				found = append(found, "internal/cli defines "+d+", and this package owns "+name)
+				found = append(found, "internal/cli defines "+d+", and this package owns "+name+"; if it is another thing, write the entry as Type.Name")
 			}
+		}
+	}
+	for name := range p.left {
+		if !slices.Contains(owner, name) {
+			found = append(found, "left has "+name+", which it doesn't export")
+		}
+	}
+	for name := range p.was {
+		if !slices.Contains(names, name) {
+			found = append(found, "was has "+name+", which names lacks")
 		}
 	}
 	return found
@@ -474,6 +490,12 @@ func TestSharedPartsHaveOneOwner(t *testing.T) {
 		if got := short.faults(owns, commands); len(got) != 1 || !strings.Contains(got[0], "exports "+defined+",") {
 			t.Errorf("with %s off the list, the test finds %q", listed, got)
 		}
+	}
+	stale := p
+	stale.left = map[string]string{"NewAnswerGate": p.left["NewAnswerGate"], "Gone": "a reason that outlived its export"}
+	stale.was = map[string]string{"VerdictPassFunc": "runPassFunc", "VerdictPasFunc": "mistyped"}
+	if got := stale.faults(owns, commands); !slices.Equal(got, []string{"left has Gone, which it doesn't export", "was has VerdictPasFunc, which names lacks"}) {
+		t.Errorf("with a stale entry of left and a mistyped key of was, the test finds %q", got)
 	}
 }
 

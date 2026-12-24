@@ -145,10 +145,6 @@ func TestOutsideProgramStanding(t *testing.T) {
 	c, tagged := prepared(t), filepath.Join(t.TempDir(), "tagged")
 	_, err := c.Go(t.Context(), nil, "build", "-tags", "niwa_functional", "-o", tagged, ".")
 	must(t, err)
-	unattended := func(t *testing.T) {
-		registry := string(contents(t, p.w.RegistryPath()))
-		replace(t, p.w.RegistryPath(), "[global]\nunattended_person_commands = [\"destroy\", \"reset\", \"dispatch\"]\n\n"+registry)
-	}
 
 	session := answers(aSession, p.w.Running.ID, "caller key", false)
 	inEnv := answers(anAgent, "", "CLAUDECODE is set", false)
@@ -156,24 +152,19 @@ func TestOutsideProgramStanding(t *testing.T) {
 	person := answers(aPerson, "", "controlling terminal, no agent ancestor", false)
 	nobody := answers(anUnknown, "", noTerminal, false)
 	for _, c := range []struct {
-		name  string
-		at    place
-		setUp func(*testing.T)
+		name string
+		at   place
 		// What a claim of none or person, of agent, and of unknown gives.
 		person, agent, unknown string
 	}{
-		{"at a terminal", place{terminal: true}, nil, person, narrowed(anAgent), narrowed(anUnknown)},
-		{"in a dispatched session", place{env: []string{key}}, nil, session, session, narrowed(anUnknown)},
-		{"in a dispatched session, at a terminal", place{terminal: true, env: []string{key}}, nil, session, session, narrowed(anUnknown)},
-		{"with an agent's variable", place{terminal: true, env: []string{"CLAUDECODE=1"}}, nil, inEnv, inEnv, narrowed(anUnknown)},
-		{"under an agent, its variables removed", place{terminal: true, agent: standIn(t), env: []string{"CLAUDECODE=1", key}}, nil, above, above, narrowed(anUnknown)},
-		{"with no terminal", place{}, nil, nobody, nobody, nobody},
-		{"with no terminal, where some commands may run so", place{}, unattended, nobody, nobody, nobody},
+		{"at a terminal", place{terminal: true}, person, narrowed(anAgent), narrowed(anUnknown)},
+		{"in a dispatched session", place{env: []string{key}}, session, session, narrowed(anUnknown)},
+		{"in a dispatched session, at a terminal", place{terminal: true, env: []string{key}}, session, session, narrowed(anUnknown)},
+		{"with an agent's variable", place{terminal: true, env: []string{"CLAUDECODE=1"}}, inEnv, inEnv, narrowed(anUnknown)},
+		{"under an agent, its variables removed", place{terminal: true, agent: standIn(t), env: []string{"CLAUDECODE=1", key}}, above, above, narrowed(anUnknown)},
+		{"with no terminal", place{}, nobody, nobody, nobody},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if c.setUp != nil {
-				c.setUp(t)
-			}
 			c.at.dir = filepath.Dir(p.w.Root)
 			for claim, want := range map[string]string{
 				"none": c.person, "person": c.person, "agent": c.agent, "unknown": c.unknown, "operator": c.unknown,
@@ -201,13 +192,13 @@ func TestOutsideProgramStandingWithNoAbsoluteRoot(t *testing.T) {
 	p := judged(t)
 	p.w.RecordCallerKey(t, p.w.Running)
 	key := config.CallerKeyEnv + "=" + p.w.Running.CallerKey
-	for _, dir := range []string{p.w.Root, filepath.Dir(p.w.Root)} {
+	for where, dir := range map[string]string{"in the workspace's root": p.w.Root, "in the folder above it": filepath.Dir(p.w.Root)} {
 		for name, at := range map[string]place{
 			"at a terminal":            {terminal: true, dir: dir},
 			"in a dispatched session":  {dir: dir, env: []string{key}},
 			"with an agent's variable": {dir: dir, env: []string{"CLAUDECODE=1"}},
 		} {
-			t.Run(name+", in "+filepath.Base(dir), func(t *testing.T) {
+			t.Run(name+", "+where, func(t *testing.T) {
 				want := from(t, at, p.w, p.outside, "-standing", "none")
 				if want.exit != 0 || want.stderr != "" || !strings.Contains(want.stdout, "\nsession \"\"\n") {
 					t.Errorf("in %s with %q and no root, the program gave %+v, want no session named", dir, at.env, want)

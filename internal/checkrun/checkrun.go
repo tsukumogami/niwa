@@ -118,7 +118,8 @@ func DidNotRun(t TB, check string, c Condition) {
 
 // ModuleRoot is the closest directory at or above the working directory that
 // holds a go.mod. A test runs in its package's directory, and a command finds
-// its checkout this way when git isn't there to ask.
+// its checkout this way when git isn't there to ask. Inside compat/consumer, a
+// module of its own, that is the consumer's folder and not the checkout's root.
 func ModuleRoot() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {

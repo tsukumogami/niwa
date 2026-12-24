@@ -24,7 +24,6 @@ import (
 type fakeGitHub struct {
 	mu       sync.Mutex
 	requests []string
-	auth     []string
 }
 
 func newFakeGitHub(t *testing.T, answer http.HandlerFunc) *fakeGitHub {
@@ -33,7 +32,6 @@ func newFakeGitHub(t *testing.T, answer http.HandlerFunc) *fakeGitHub {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		g.requests = append(g.requests, r.URL.Path+" "+r.URL.Query().Get("head"))
-		g.auth = append(g.auth, r.Header.Get("Authorization"))
 		g.mu.Unlock()
 		answer(w, r)
 	}))

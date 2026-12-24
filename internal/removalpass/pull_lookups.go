@@ -37,7 +37,8 @@ var VerdictRequestLimit = 300
 const LookupsOff = "off"
 
 // AskBudget is what one run may still ask GitHub. It is safe for concurrent
-// use, and once stopped it stays stopped.
+// use, and once stopped it stays stopped. Set Limit and Stop only before the
+// budget is shared; afterwards read the stop through Stopped.
 type AskBudget struct {
 	Limit int
 

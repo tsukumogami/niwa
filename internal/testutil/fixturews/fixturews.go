@@ -231,12 +231,17 @@ func (w *Workspace) Env() []string {
 
 // Use makes Env the whole environment of the test's own process until t ends,
 // for a test that calls niwa's code itself: no sign-in, token or agent of
-// whoever runs the test is in reach.
+// whoever runs the test is in reach. CI stays as it is, since
+// checkrun reads it: without it, a check that didn't run would skip where it has
+// to fail.
 func (w *Workspace) Use(t testing.TB) {
 	t.Helper()
 	env := w.Env()
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
+		if name == "CI" {
+			continue
+		}
 		// Setenv puts the variable back when the test ends.
 		t.Setenv(name, "")
 		must(t, os.Unsetenv(name))

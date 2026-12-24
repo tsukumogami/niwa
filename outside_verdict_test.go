@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -292,14 +291,12 @@ const exitHeld = 3
 // to files, so they stay apart.
 func atTerminal(t *testing.T, w *fixturews.Workspace, bin string, args ...string) result {
 	t.Helper()
+	needsTerminal(t)
 	dir := t.TempDir()
 	out, errs := filepath.Join(dir, "stdout"), filepath.Join(dir, "stderr")
 	line := "exec '" + strings.Join(append([]string{bin}, args...), "' '") + "' >'" + out + "' 2>'" + errs + "'"
-	script := []string{"-q", "/dev/null", "/bin/sh", "-c", line}
-	if runtime.GOOS != "darwin" {
-		script = []string{"-qec", line, "/dev/null"}
-	}
-	r := run(t, w.Root, niwaEnv(w), "/usr/bin/script", script...)
+	command := scripted(line)
+	r := run(t, w.Root, niwaEnv(w), command[0], command[1:]...)
 	return result{stdout: string(contents(t, out)), stderr: string(contents(t, errs)), exit: r.exit}
 }
 
