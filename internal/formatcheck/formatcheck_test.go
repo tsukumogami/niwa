@@ -184,17 +184,22 @@ func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
 	w, files := produced(t)
 	for _, e := range readIndex(t).Entries {
 		member := required[e.Format]
-		object, inner, _ := strings.Cut(closed[e.Format], ".")
-		for change, c := range map[string]struct {
+		object, inner, nested := strings.Cut(closed[e.Format], ".")
+		type alteration struct {
 			alter func(doc map[string]any)
 			want  string
-		}{
+		}
+		changes := map[string]alteration{
 			"a renamed member":             {func(doc map[string]any) { doc["renamed"] = doc[member]; delete(doc, member) }, member},
 			"an added member":              {func(doc map[string]any) { doc["added"] = "x" }, "added"},
 			"a missing member":             {func(doc map[string]any) { delete(doc, member) }, member},
 			"a changed type":               {func(doc map[string]any) { doc[member] = 1 }, member},
 			"a value outside a closed set": {func(doc map[string]any) { set(doc, object, inner, "outside") }, closed[e.Format]},
-		} {
+		}
+		if nested {
+			changes["a missing nested member"] = alteration{func(doc map[string]any) { delete(asObject(doc[object]), inner) }, closed[e.Format]}
+		}
+		for change, c := range changes {
 			b := newBench(t, w, files)
 			// The altered file has to hold the closed member.
 			i := slices.IndexFunc(b.files, func(f file) bool {
