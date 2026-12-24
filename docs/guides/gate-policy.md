@@ -2075,9 +2075,14 @@ This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied where
 `rm -rf *.json` outside the function is, at the instance root for one, and so
 is `for d in a b; do cd "$d"; rm -f *.json; cd ..; done`. In place of the `cd`,
 write the folder in front of the path: `rm -f /path/repo/src/**/*.json`, or
-`for d in a b; do rm -f "/path/repo/$d"/*.json; done`. In a worktree a plain
-name can be refused too, as in `for d in a b; do cd "$d"; rm -f out.o; cd ..;
-done`; write `(cd "$d" && rm -f out.o)` or `rm -f "$d/out.o"` in the loop.
+`for d in a b; do rm -f "/path/repo/$d"/*.json; done`. In a worktree, a line
+with a `cd` known only at run time and a `cd ..` may end up in the `.niwa`
+directory the worktree is in. A plain name is refused there when its first part
+is in that directory, in any letter case, when it is `authority.json` or
+`workspace.toml`, when the directory can't be read, and when the line names
+`.niwa` or a directory in it: `for d in a b; do cd "$d"; rm -f instance.json;
+cd ..; done` is denied. Write `(cd "$d" && rm -f instance.json)` or
+`rm -f "$d/instance.json"` in the loop.
 Where the path is `.`, write the folder instead of it: `gofmt -w "$root"`, not
 `cd "$root" && gofmt -w .`. For a pattern in a folder known only at run time,
 write `tmp=$(mktemp -d); rm -rf "${tmp:?}"/*`; the `:?` stops the command when
@@ -2085,6 +2090,9 @@ the name is empty. A pattern can be refused for taking more than 10,000
 directory entries to read, so name a smaller folder in it. A line with more
 than 256 moves, 64 directories to judge from or 2,048 judgments can have each
 relative write of this kind refused; a full path on it is checked as usual.
+For a line or a pattern past those bounds the reason says there are too many
+directories or entries to check. This second reading has a short time limit;
+when it runs out, the line keeps the answer of the first reading.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any
