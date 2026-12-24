@@ -308,9 +308,10 @@ decided.
   nothing for an instance a mapping or a good record names. A document staging cut short
   before its session started is still cleared by the next `niwa watch` pass. `niwa watch
   discard` still removes a review whose record has no session id once no session is listed
-  in its folder, no process works there, and no other session recorded for the folder is
-  held, undecided or still listed by Claude Code. It says before it removes anything that it
-  can't tell whether the review is open elsewhere. On an
+  in its folder, no process works there, no other session recorded for the folder is held
+  or undecided, and Claude Code lists no other session that a session mapping names for it.
+  It says before it removes anything that it can't tell whether the review is open
+  elsewhere. On an
   instance only a damaged session mapping could name, `niwa destroy --force` refuses
   while any process works there, and otherwise says what it can't tell and goes ahead. In
   an instance with one running session, and one held by a process working outside it,

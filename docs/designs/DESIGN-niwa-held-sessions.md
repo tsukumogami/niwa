@@ -365,8 +365,8 @@ as "none runs". When the records couldn't be read at all, `NotOurs` is true for 
 process.
 
 An id that isn't a session id, or no id at all, gives `unknown` with the cause
-`niwa-record-unusable`, unless Claude Code has no records and no jobs at all, which gives
-`no`. A hold under a good id beside a bad one is still a `yes`.
+`niwa-record-unusable`, unless Claude Code's job folder is there and empty and its records
+folder is missing, which gives `no`. A hold under a good id beside a bad one is still a `yes`.
 
 Every removal asks `ForRemoval`, and everything else asks `Of`. They differ in the first of
 these, and share the second:
@@ -757,21 +757,22 @@ Some of these need care.
   records one for it, so it refuses before it starts.
 - **`niwa workspace retry` doesn't ask.** It clones one missing repository into a folder that
   is missing or empty. It stops no session, ends no process, and removes no instance, session
-  record or job entry. When the clone fails, it clears what it left in that repository's
-  folder. When a later step fails, or the run is cancelled, it also puts the files outside
-  the repositories back as they were before the run. That can undo a change someone made
-  meanwhile. Asking would cover only a session open elsewhere, and an editor or niwa's own
-  session loses a change the same way, so that belongs in retry itself:
-  tsukumogami/niwa#1796.
+  record or job entry. When the clone or a later step fails, or the run is cancelled, it
+  clears that repository's folder, with anything added there meanwhile. Unless only the
+  clone failed, it also puts the files outside the repositories back as they were before the
+  run, and deletes any added since. That can undo a change someone made meanwhile. Asking
+  would cover only a session open elsewhere, and an editor or niwa's own session loses a
+  change the same way, so that belongs in retry itself: tsukumogami/niwa#1796.
 - **The rollbacks of `niwa create`, `niwa init` and `niwa workspace make` don't ask.** Each
   removes only a folder, worktree or branch that its own run made or claimed, before any
   session is recorded there. A file someone adds to that folder meanwhile goes with it, held
   or not. Create leaves a folder it found there, except one that holds only what a create
-  that died left while claiming it. Init removes a workspace folder it made if it fails
-  before the configuration is written. With `--bootstrap`, a later failure keeps that folder
-  and removes only the instance folder of a failed create, or the worktree and branch it had
-  just made. Make works in a folder that was missing or empty when it claimed it. The pass that `niwa create` runs first is the one
-  before a launch, and that asks.
+  that died left while claiming it. Init removes a workspace folder it made. With
+  `--bootstrap`, a failure after the configuration is written keeps that folder and removes
+  only the instance folder of a failed create, or the worktree and branch it had just made.
+  Make works in a folder that was missing or empty when it claimed it, and removes the
+  instance folder and what it wrote itself. Anything else someone put beside them stays. The
+  pass that `niwa create` runs first is the one before a launch, and that asks.
 - **`niwa kept clear`, `niwa wait` and `niwa release` don't ask.** Kept clear removes only
   files that a removal has already moved out of an instance. Wait and release write or clear
   niwa's own records. They end no process and remove none of a session's files. The hold that
