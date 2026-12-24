@@ -133,15 +133,79 @@ Step 1 left these to build on. `internal/enginebase` owns the home directory, th
 
 ### Step 3: a session's authority and the workspace's launch records come back through the library as the commands answer them
 
-The outside program prints a session's authority, equal to `niwa authority check --json` pointed at the same instance's root for the same session and points, with the same `not-instance-root` refusal as the verdict and the lock and `session-id-invalid` for a session id that isn't a lowercase UUID, and the launch records, with no field carrying the caller key and unreadable records listed beside them. A relative workspace root, and an absolute one that holds no workspace, are refused with `workspace-unknown`; only a workspace that has launched nothing gives an empty list. The authority call's documentation says that a session named from an agent's own session record is weaker evidence than one named by caller key, and that the standing's evidence shows which. All three read commands print what they printed before on the fixture, and the modules the outside program compiles equal the committed list. The race-detector test from step 2 gains both calls, each overlapped with itself and with every earlier call, on one instance and on two.
+**Goal**: The outside program names an instance by its root path and a session by its id, and prints the authority that session holds, equal to what `niwa authority check --json` prints when its `-C` is that root. It also reads a workspace's launch records, with no field that could carry a caller key and with the files it couldn't read listed beside them.
+
+The authority check's assembly moves once from `internal/cli` to a new `internal/authcheck`: `checkSessionIn`, `addRoleFacts`, `addPassOn`, `addGateOperations`, `rootSessionFact`, `checkDispatchMarker`, `cliBindReader` and `grantResolver`, with what they reach. `niwa authority check`, the gate, the observer, the instance context, the retask notice, the watch review, dispatch's caps and the worktree commands all use some of these today and call them there. The binding rule stays in `internal/authority`. The command keeps its flags, its usage errors, its refusal wording, `-C`'s "any directory in the instance" reading, the text output and its own two-second limit (`runUnderWatchdog`). A moved function keeps its body as close to today's as the move allows. `recordLaunchPermission` moves too, with `takesPermissionMode` and `takesClaudeModes` from `internal/cli/dispatch_mode_cap.go`, which it calls and which dispatch's mode cap then calls where they went; the cap itself stays with dispatch.
+
+Step 2 left these to build on. `workspace.InstanceRoot` is the one function that turns a path into an instance for the library's calls, and refuses with `not-instance-root`. `internal/enginebase` owns the reason values and the cleaning of text that reaches a caller (`Refuse`, `Reason`, `Message`, `Text`). `internal/removalpass` exports the record reads the check shares with the removal pass: `CallerRecordsRoot`, `ReadSessionRecordDoc`, `ResumedRunningID`, `ResumedTie`, `AuthorityReadSessionMapping` and `MappingNamesInstance`. What a call needs goes in through its own scope, never a package variable. `source_test.go` checks every package the library compiles, and `verdict_test.go` holds the projection test and the overlap test. `lock_test.go` and `verdict_test.go` run the calls inside the test process on the fixture workspace. Launch records are read today by `workspace.ListLaunchRecords`, whose errors are sentences that can quote the file, so the library maps them to fixed words.
+
+Step 4 is built at the same time and changes some of the same files, so this step keeps its additions apart: the overlap test's new calls go in `TestCallsAtTheSameTime`, the outside program's part goes in a file of its own under `compat/consumer/` with its flags and cases in `main.go`, and the guide's sections go directly after "The verdict".
+
+**Acceptance Criteria**:
+
+- [ ] For the fixture's running session and for its stopped one, with no point asked and with several, the document the outside program writes is byte for byte what `niwa authority check --json --session <id> -C <root>` prints with the same `--point` values and the same environment. The same holds for a session id the workspace doesn't hold, for a session niwa didn't dispatch, and for a session resumed under a new id.
+- [ ] The authority call refuses a relative path, a directory inside an instance, a workspace root and a path where no instance is with the reason `not-instance-root`, before any file of the workspace is read beyond finding the instance. It refuses a session id that isn't a lowercase UUID with `session-id-invalid`, before the id is used in a path. A point name the command refuses gives an error and no answer.
+- [ ] With a session mapping, a session-state file, a lineage entry and an authority record each holding, in turn, text that isn't JSON, `null` and a truncated document, the library's outcome equals the command's: an equal document where the command answers, and an error with no answer where the command refuses. Nothing panics, and no error message holds text from the file that the command's message doesn't.
+- [ ] `Authority` has the fields the design names. A projection test fails when a member of the command's document is neither projected to a field nor on a "document only" list with its reason.
+- [ ] `Authority` has `PermissionMode` and `PermissionModeSource`, holding what the command's document gives as `permission_mode` and `permission_mode_source`, and each is empty where the document leaves its member out. One test compares both with the command's JSON, for a session launched in the `auto` or `dontAsk` mode and for a session id the workspace doesn't hold. The doc comment and the guide say that the two describe the session's launch and grant nothing, and that empty means "not known", never "no limit".
+- [ ] A test puts a marker value in place of the check's one entry point, through a seam in niwa's internal packages, runs `niwa authority check --json` and finds the marker in its output.
+- [ ] Reading launch records returns exactly one record per dispatch in the fixture workspace, with the dispatch id, instance, agent and session the fixture was dispatched with. A workspace that has launched nothing gives an empty list and no error.
+- [ ] A relative workspace root, and an absolute path that holds no workspace, are refused with the reason `workspace-unknown` and no list. A launch store that fails niwa's own check of it (a symlink, another mode) gives an error and no list, never an empty one.
+- [ ] With added launch record files holding text that isn't JSON, `null`, a schema one higher than this release writes, and more than one mebibyte, and with one that is a symlink, the fixture's own records still come back with no error. The unread list names each added file with a reason from a fixed set of words, and only the one with the later schema is marked as from a later niwa. No reason holds text from a file.
+- [ ] A walk over every string and byte value reachable from the returned launch records, and over their encoded JSON, finds neither session's caller key. The fixture's launch records hold no key today, so the step gives them one in their launch environment, and the test checks first that the file on disk holds it.
+- [ ] A listing of every path under the fixture workspace and the home directory, with size, modification time and content hash, is the same before and after the program lists sessions, reads launch records and reads both sessions' authority.
+- [ ] A context that has ended, and one that ends during the read, make each call return the context's error and no answer. The library sets no time limit of its own.
+- [ ] For each fixture instance and session, `niwa sessions --json`, `niwa reap --verdict-only --json` and `niwa authority check --json` print the output recorded before this step with the same exit status. The existing tests of the authority commands, the gate and dispatch's caps pass with no expected output changed.
+- [ ] The outside program still builds with `CGO_ENABLED=0`, and the modules its build compiles packages from are exactly those on the committed list. niwa's command package is not compiled. The source tests cover `internal/authcheck` and each other package this step brings in.
+- [ ] Each function the check shares with the gate, dispatch and the observer has one definition after the move, held by the source test. Every test of the command package that reads source files and covered code this step moves reads the package it moved to.
+- [ ] Under `go test -race`, the overlap test gains `SessionAuthority` and `ReadLaunchRecords`, each overlapped with itself and with `ListSessions`, `LockInstance` with `Release`, and `RemovalVerdict`, on one instance and on two. No race is reported and every answer is one the call gives alone. One `*Authority` and one `*LaunchRecords` are read, and the first written out, by several goroutines at once.
+- [ ] The authority call's documentation says that a session named from an agent's own session record is weaker evidence than one named by caller key, and that the standing's evidence shows which. It also names the environment the answer reads, `CLAUDE_PROJECT_DIR` and niwa's dispatch-mode variable among them.
+
+**Check**: On the fixture workspace only, with the outside program and `niwa` built from the checkout: for one session, run the outside program's authority output and `niwa authority check --json --session <id> -C <root>`, each into its own file, and `cmp` the two files, which reports no difference. Then add a launch record file holding text that isn't JSON and run the outside program's launch records output: it exits zero, prints one record per dispatch and names the added file as unread.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/authcheck/`, `internal/cli/`, `internal/workspace/`, `internal/enginebase/`, `internal/removalpass/`, `authority.go`, `launch.go`, `errors.go`, `doc.go`, `outside_test.go`, `recorded_test.go`, `source_test.go`, `verdict_test.go`, `compat/consumer/`, `internal/testutil/fixturews/`, `docs/guides/library.md`, `docs/designs/DESIGN-niwa-session-export.md`
 
 ### Step 4: a caller's claim to be a person can only narrow the standing the library works out
 
-Run from inside an agent session and told its caller is a person, the library answers with the session's standing. The placement is `callerplace.PlaceWithSessionRecord`, the one the stop and removal commands use, and a claim the library doesn't recognize narrows to unknown. A standing a claim narrowed carries one evidence value used for nothing else and names no session, and a test over every standing that function can return and every claim, an unrecognized one included, shows the rule that lets a listed command run with no terminal never turns a narrowed one into a person. The code that places the caller drops its build-tagged test hook here, so no tag or environment variable a host sets changes the answer. With every call now in the outside program, the modules it compiles equal the committed list. The standing call joins the race-detector test, which then overlaps every exported call with itself and with every other.
+**Goal**: The outside program asks the library who is running it, and may claim to be a person, an agent or unknown. It gets what niwa's stop and removal commands would work out for the same process, or something narrower. No claim, build tag or environment variable of a host program makes the answer wider.
+
+The placement is `callerplace.PlaceWithSessionRecord`, the one `niwa stop`, `retire`, `destroy`, `reset`, `cleanup` and `dispatch` use, unchanged. A new `callerplace.Narrow` takes what it worked out and the claim, in the order person, agent, unknown. When the claim changes the kind, the session is cleared and the evidence is the new constant `callerplace.EvidenceNarrowedByClaim`, which no placement records. When it doesn't, the worked-out value comes back untouched. A claim the library doesn't recognize counts as unknown. `CallerStanding` returns no error: a workspace root that isn't absolute counts as no root, so the answer gives a kind and names no session. `unattendedPerson` in `internal/cli` stays as it is and matches `EvidenceNoTerminal` exactly; the library doesn't call it.
+
+`internal/callerplace` stops importing `internal/testhook`. `walkReader` reads `testhook.AncestryStopPID` today; the stop becomes an unexported value set by one install function, whose only caller is the file in `internal/cli` built under `niwa_functional` that calls `testhook.Enable`. `recorded_test.go` and the functional suite set the variable that hook reads for niwa's own functional binary, which must still honor it.
+
+Step 3 is built at the same time and changes some of the same files, so this step keeps its additions apart: the outside program's part goes in `compat/consumer/standing.go` with one flag and one case in `main.go`, the overlap test is a function of its own in `standing_test.go`, and the guide's section goes directly before "Published formats".
+
+**Acceptance Criteria**:
+
+- [ ] Run with a pseudo-terminal as its controlling terminal, no agent above it and no claim, the outside program gets a person.
+- [ ] Run from inside a session niwa dispatched, with no claim, with a claim of person and with a claim of agent, it gets that session's standing, naming that session. With a claim of unknown it gets unknown, names no session and says the claim narrowed the answer.
+- [ ] Run with an agent's environment variable set, no caller key and no agent session record that names a session niwa dispatched, it gets an agent niwa can't identify, with no claim and with a claim of person.
+- [ ] Run at a pseudo-terminal with no agent above it, a claim of agent gives an agent niwa can't identify and a claim of unknown gives unknown.
+- [ ] Run with no terminal and no agent above it, it gets unknown with no claim, with a claim of person and with a claim of agent, and gets the same with the account's configuration listing a command to run with no terminal.
+- [ ] In each of these places a claim the library doesn't recognize gives what a claim of unknown gives.
+- [ ] Run as a child of an agent's process at a pseudo-terminal, with every agent environment variable and the caller key removed from its own environment, its standing isn't a person. The agent in this test is a stand-in program, never a real one.
+- [ ] A test takes every standing `PlaceWithSessionRecord` can return, one identified by the agent's own session record among them, with every claim, an unrecognized one included, and passes each narrowed answer to `unattendedPerson` with a configuration that lists the command. A standing a claim changed never comes back as a person, has `EvidenceNarrowedByClaim` as its evidence and names no session; one it didn't change comes back untouched.
+- [ ] Built with the `niwa_functional` tag and run with `NIWA_TEST_CALLER_TERMINAL=1` and `NIWA_TEST_ANCESTRY_STOP_PID` set to its parent's process id, the outside program gets the same answers inside a dispatched session, and with no terminal and no agent above it, as it gets without the tag and the variables. niwa's own functional build still honors both variables.
+- [ ] A source test fails when a file of `internal/callerplace` carries a build constraint other than operating system or architecture, or imports `internal/testhook`, and when a file outside the command package's functional-build one calls the install function.
+- [ ] A test over the exported names fails when `CallerStanding` has a parameter other than the workspace root and the claim, and when a covered package exports a package variable whose type isn't `error`.
+- [ ] A relative workspace root gives the kind the same call gives for no root, and names no session.
+- [ ] The outside program's standard output and standard error hold only what it wrote itself, and its exit status is the one its `main` returns.
+- [ ] The outside program still builds with `CGO_ENABLED=0`, the modules its build compiles packages from are on the committed list, and niwa's command package isn't compiled. The source tests cover each package this step brings in.
+- [ ] Under `go test -race`, `CallerStanding` overlaps itself, `ListSessions`, `LockInstance` with `Release`, and `RemovalVerdict`, on one instance and on two. No race is reported and every answer is one the call gives alone.
+- [ ] The existing tests of the caller's placement and of the stop, retire, destroy, reset, cleanup and dispatch commands pass with no expected output changed.
+- [ ] The doc comment of `ClaimPerson` says it is the widest claim and never changes an answer. The guide's section says what each kind means, how a claim narrows, what `Narrowed` tells, and that a session named from an agent's own session record is weaker evidence than one named by caller key.
+
+**Check**: With the outside program built from the checkout and the fixture workspace's root: run it at a pseudo-terminal with no claim, which prints a person, then with a claim of unknown, which prints unknown and that the claim narrowed the answer. Then run it with an agent's environment variable set and a claim of person: it prints an agent it can't identify, not a person.
+
+**Dependencies**: Step 1
+
+**Files**: `standing.go`, `standing_test.go`, `internal/callerplace/`, `internal/cli/testhook_functional.go`, `internal/cli/`, `source_test.go`, `compat/consumer/standing.go`, `compat/consumer/main.go`, `docs/guides/library.md`
 
 ### Step 5: renaming an exported function fails the compatibility check by name unless the change is declared breaking
 
-With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, and passes once the ledger declares it. A declaration is live until a release holds that exact line, one naming a type covers its fields and methods, breaking the name again needs a new sentence, and shipped lines can be deleted freely. When the last release's outside program no longer compiles, that is passed over only if the program, type-checked against that release, uses a name a live line covers; the exported-name comparison still fails on any undeclared break. A changed value of an exported constant is a break like a removed name. An added struct field or function, a raised Go version, a raised dependency and anything under `test/` never fail the check. The tests build throwaway repositories with release tags of their own.
+With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, and passes once the ledger declares it. A declaration is live until a release holds that exact line, one naming a type covers its fields and methods, breaking the name again needs a new sentence, and shipped lines can be deleted freely. When the last release's outside program no longer compiles, that is passed over only if the program, type-checked against that release, uses a name a live line covers; the exported-name comparison still fails on any undeclared break. A changed value of an exported constant is a break like a removed name. An added struct field or function, a raised Go version, a raised dependency and anything under `test/` never fail the check. The tests build throwaway repositories with release tags of their own. Two checks that need every call in one tree are part of this step too. They were step 4's, and moved here whole because steps 3 and 4 are built side by side, so neither has the other's calls; this step can't end without them. With every call now in the outside program, the modules it compiles equal the committed list. The standing call joins the race-detector test, which then overlaps every exported call with itself and with every other.
 
 ### Step 6: the release-notes check refuses draft notes that leave out a declared break
 
@@ -163,7 +227,7 @@ A reader of niwa's guides finds the one covered package, what a compatible chang
 
 The steps run in order in one pull request. Steps 2 and 4 each need only
 step 1 and touch different packages; step 3 follows 2, whose instance-path
-rule it uses, step 7 follows 2, 3 and 4, since it shows that every library
+rule it uses, and is built side by side with step 4, step 7 follows 2, 3 and 4, since it shows that every library
 call that reads the workspace leaves a later-version file alone, step 5 follows 3 and 4, so the promise it enforces covers all
 six answers, step 6 follows 5, step 8 waits for 4, 5 and 7, and step 9 comes
 last.
@@ -188,7 +252,7 @@ the follow-up pull request below.
 | Criterion | Met by step | What lands there |
 |-----------|-------------|------------------|
 | AC1 | 1 | The outside program builds on every release platform, served as a module version |
-| AC2 | 1, 2, 3, 4 | Every call made with no niwa binary on `PATH`, complete with the standing call |
+| AC2 | 1, 2, 3, 4, 5 | Every call made with no niwa binary on `PATH`, complete once every call is in one tree |
 | AC3 | 1 | The sessions document for the registry and for one workspace |
 | AC4 | 3 | One launch record per dispatch, unreadable ones listed |
 | AC5 | 3 | No caller key in a launch record |
@@ -219,7 +283,7 @@ the follow-up pull request below.
 | AC25 | 4 | The standing call's parameters, and no exported variable but errors |
 | AC26 | 1, 2, 3, 4 | The program's own streams and exit status, for each call as it lands |
 | AC27 | 1, 2, 3, 4 | The source test, over each package as it joins the library |
-| AC28 | 4 | The outside program calls all six answers |
+| AC28 | 5 | The outside program calls all six answers |
 | AC29 | 5 | A rename fails even with the program edited to match |
 | AC30 | 5 | Each kind of break fails by name |
 | AC30a | 5 | Compatible changes pass |
@@ -249,9 +313,9 @@ the follow-up pull request below.
 | AC54 | 8 | An unreachable last release |
 | AC55 | 8 | The first-release case and its expiry |
 | AC56 | 8, follow-up | No other way to skip a test, then no conditional workflow step |
-| AC57 | 1, 2, 3, 4 | No C compiler, and the committed module list, complete with the last call |
+| AC57 | 1, 2, 3, 4, 5 | No C compiler, and the committed module list, complete once every call is in one tree |
 | AC58 | 9 | Nothing private in the program, the definitions or the guide |
-| AC59 | 2, 3, 4 | Overlapping calls under the race detector: the listing, the lock and the verdict, then authority and launch records, then the standing |
+| AC59 | 2, 3, 4, 5 | Overlapping calls under the race detector: the listing, the lock and the verdict, then authority and launch records, the standing, and every call with every other |
 
 ## Follow-up Pull Request
 
