@@ -392,6 +392,21 @@ func TestAtLogin_BesideAWatchSchedule(t *testing.T) {
 			if !strings.Contains(out, "Schedule "+id) || strings.Contains(out, "at-login") || strings.Contains(out, "Orphan") {
 				t.Errorf("schedule status: %s", out)
 			}
+
+			// Pause, resume and discard ask no scheduler anything.
+			calls := len(e.fake.calls)
+			mustPause(t)
+			mustResume(t)
+			cmd, discarded, _ := newWatchCharCmd()
+			err := (&discardRun{cmd: cmd, out: discarded, yes: true}).source(watch.SourceNames()[0])
+			if err != nil || !strings.Contains(discarded.String(), "nothing staged from") {
+				t.Errorf("discard = %v: %s", err, discarded)
+			}
+			if made := e.fake.calls[calls:]; len(made) != 0 {
+				t.Errorf("pause, resume or discard asked the scheduler: %v", made)
+			}
+			loginStays("pausing, resuming and discarding")
+
 			schedule(runScheduleRemove)
 			loginStays("removing the watch schedule")
 
