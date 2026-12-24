@@ -15,7 +15,7 @@
     },
     "mode": {
       "type": "object",
-      "description": "The session's current mode. Absent until someone changes the mode the session was launched with.",
+      "description": "The session's current mode.",
       "properties": {
         "value": {
           "type": "string",
