@@ -30,8 +30,11 @@ func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 	if err := json.Unmarshal(line, &e); err != nil {
 		return Turn{}, lineTurn
 	}
-	if e.Type != "user" || e.IsSidechain || e.IsCompactSummary {
+	if e.Type != "user" || e.IsSidechain {
 		return Turn{}, lineOther
+	}
+	if e.IsCompactSummary {
+		return Turn{}, lineSummary
 	}
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
 		if !strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
@@ -39,7 +42,7 @@ func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 		}
 		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
 		if err != nil {
-			return Turn{}, lineOther
+			return Turn{}, lineUndatedAnswer
 		}
 		return Turn{At: at, Readable: true}, lineAnswer
 	}

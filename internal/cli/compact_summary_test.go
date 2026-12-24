@@ -39,6 +39,7 @@ func TestRemovalIgnoresCompactSummary(t *testing.T) {
 		"a summary alone":          {opening + compactSummary(start.Add(time.Hour)), 0},
 		"after a person's turn":    {opening + typed + compactSummary(start.Add(time.Hour)), 1},
 		"before a person's turn":   {opening + compactSummary(start.Add(time.Minute)) + typed, 1},
+		"first in the transcript":  {compactSummary(start) + typed, 1},
 		"no summary and no person": {opening, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -86,17 +87,21 @@ func TestWakeIgnoresCompactSummary(t *testing.T) {
 
 // A long-running worker whose read tail holds no person's turn but a
 // compaction summary can still be woken, with and without a checkpoint that
-// covers what the read didn't reach.
+// covers what the read didn't reach. The summary is newer than the quiet
+// period, so counting it would hold the wake.
 func TestWakeLongTranscriptWithCompactSummary(t *testing.T) {
 	typed := wakeTestNow.Add(-5 * time.Hour)
 	head := transcriptTurn(wakeTestNow.Add(-6*time.Hour).Format(time.RFC3339Nano), "human", "go") +
 		transcriptTurn(typed.Format(time.RFC3339Nano), "human", "hi")
 	size := int(activity.MaxRead)
-	for name, checkpoint := range map[string]bool{"with a checkpoint": true, "without one": false} {
+	for name, want := range map[string]activity.Activity{
+		"with a checkpoint": {State: activity.StateAt, At: typed},
+		"without one":       {State: activity.StateNone},
+	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStopNoteSession(t)
 			body := head + fillerAt(size/2, wakeTestNow.Add(-4*time.Hour))
-			if checkpoint {
+			if want.State == activity.StateAt {
 				err := workspace.RefreshCheckpoint(t.Context(), s.root, stopNoteSID, "test", func(workspace.SessionState) (workspace.Checkpoint, bool) {
 					return workspace.Checkpoint{LastPersonAt: &typed, ScannedSize: int64(len(body)), At: wakeTestNow}, true
 				})
@@ -104,11 +109,47 @@ func TestWakeLongTranscriptWithCompactSummary(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s.writeRaw(t, body+fillerAt(size*3/4, wakeTestNow.Add(-3*time.Hour))+compactSummary(wakeTestNow.Add(-time.Hour)))
+			s.writeRaw(t, body+fillerAt(size*3/4, wakeTestNow.Add(-3*time.Hour))+compactSummary(wakeTestNow.Add(-10*time.Minute)))
+			if got := wakePersonTurnOf(s.snapshot(), wakeTestNow); got.State != want.State || !got.At.Equal(want.At) {
+				t.Errorf("activity = %+v, want %+v", got, want)
+			}
 			w, _ := wakeTestRun(t)
 			w.person = wakePersonTurnOf
 			if err := w.preStop(t.Context(), s.snapshot()); err != nil {
 				t.Fatalf("preStop = %v, want it to pass", err)
+			}
+		})
+	}
+}
+
+// A read that starts between niwa's own prompt and a person's gives the
+// prompt's ledger entry the person's turn to claim. The person still holds the
+// wake, as they do when the whole transcript is read.
+func TestWakeLongTranscriptHidesProgramTurn(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return wakeTestNow.Add(-d) }
+	turn := func(d time.Duration) string { return transcriptTurn(ago(d).Format(time.RFC3339Nano), "human", "x") }
+	const (
+		sent  = wakeQuietPeriod + 20*time.Second
+		typed = wakeQuietPeriod - 90*time.Second
+	)
+	for name, size := range map[string]int{"long": int(activity.MaxRead) - 13000, "short": 1000} {
+		t.Run(name, func(t *testing.T) {
+			s := newStopNoteSession(t)
+			if err := workspace.AppendSessionLedger(t.Context(), s.root, stopNoteSID, "test", workspace.LedgerKindRetask, ago(sent+3*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			// The long transcript's read starts in the filler between the two.
+			head := turn(3*time.Hour) + turn(sent)
+			between := fillerAt(40000, ago(wakeQuietPeriod+5*time.Second))
+			after := turn(typed) + fillerAt(size, ago(typed-time.Second))
+			s.writeRaw(t, head+between+after)
+			if cut := len(head+between+after) - int(activity.MaxRead); name == "long" && (cut <= len(head) || cut >= len(head+between)) {
+				t.Fatalf("the read starts at %d, outside the filler", cut)
+			}
+			w, _ := wakeTestRun(t)
+			w.person = wakePersonTurnOf
+			if got := hookReason(t, w.preStop(t.Context(), s.snapshot())); got != wakeReasonCantTell {
+				t.Fatalf("reason = %q, want %q", got, wakeReasonCantTell)
 			}
 		})
 	}

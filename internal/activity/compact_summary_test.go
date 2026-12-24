@@ -38,6 +38,12 @@ func TestCompactSummaryIsNoTurn(t *testing.T) {
 		{"in another session's turn", first + line(before, "peer", "peer", "hi") + summary(at, "peer"), "", 2, false},
 		{"after a person's turn", first + line(before, "human", "human", "hi") + summary(at, "human"), before, 2, true},
 		{"before a person's turn", first + summary(at, "human") + line(after, "human", "human", "hi"), after, 2, true},
+		// The summary covers the opening turn, so the first turn after it is
+		// a person's and not the dispatch prompt.
+		{"first in the transcript", summary(before, "human") + line(at, "human", "human", "hi"), at, 1, true},
+		{"first, in another session's turn", summary(before, "peer") + line(at, "human", "human", "hi"), at, 1, true},
+		{"first, without a label", summary(before, "") + line(at, "human", "human", "hi"), at, 1, true},
+		{"after another session's opening turn", line(opening, "peer", "peer", "hi") + summary(before, "peer") + line(at, "human", "human", "hi"), at, 2, true},
 		{"a person's turn that reads like one", first + line(at, "human", "human", text), at, 2, true},
 		{"the flag set to false", first + strings.Replace(summary(at, "human"), `Summary":true`, `Summary":false`, 1), at, 2, true},
 	}

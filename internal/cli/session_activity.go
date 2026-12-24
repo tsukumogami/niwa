@@ -47,24 +47,27 @@ func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 	return activityDoc(lastPersonTurn(c, now))
 }
 
-// lastPersonTurn is the one read of when a person last typed in session c,
-// or answered a permission prompt there, at now, with the latest
-// unattributed turn the same read found beside it. sessionActivity, the
-// removal keep's activity window and the wake pass's quiet period and wake
-// limit all read it, so none of them can disagree with another on what
-// counts as a person typing. A turn the session-state ledger claims, a wake
-// or a retask among them, is never a person's.
-//
-// An agent other than Claude reads unknown with agent-unsupported; a
-// transcript that isn't there or can't be read, unknown with no-transcript;
-// both for the unattributed turn too.
+// lastPersonTurn is scanPersonTurn without the scan, for callers that need
+// only the times. sessionActivity and the removal keep's activity window read
+// it.
 func lastPersonTurn(c sessionCandidate, now time.Time) (person, unattributed activity.Activity) {
 	person, unattributed, _ = scanPersonTurn(c, now)
 	return person, unattributed
 }
 
-// scanPersonTurn is lastPersonTurn with the scan it judged, which is empty
-// when there was no transcript to read.
+// scanPersonTurn is the one read of when a person last typed in session c,
+// or answered a permission prompt there, at now, with the latest
+// unattributed turn the same read found beside it and the scan it judged,
+// which is empty when there was no transcript to read. The callers of
+// lastPersonTurn and the wake pass's quiet period and wake limit all go
+// through it, so none of them can disagree with another on what counts as a
+// person typing. The wake pass also takes a beyond-read answer as none when
+// activity.QuietBeyondRead settles it. A turn the session-state ledger claims,
+// a wake or a retask among them, is never a person's.
+//
+// An agent other than Claude reads unknown with agent-unsupported; a
+// transcript that isn't there or can't be read, unknown with no-transcript;
+// both for the unattributed turn too.
 func scanPersonTurn(c sessionCandidate, now time.Time) (person, unattributed activity.Activity, res activity.Result) {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
 		u := activity.Activity{State: activity.StateUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
@@ -131,7 +134,9 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 // an entry.
 func resolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
 	if !known {
-		typed := activity.Resolve(activity.Result{Turns: res.Turns, Whole: res.Whole, Start: res.Start, Size: res.Size}, now)
+		turnsOnly := res
+		turnsOnly.Answers = nil
+		typed := activity.Resolve(turnsOnly, now)
 		answered := activity.Resolve(activity.Result{Answers: res.Answers, Whole: true}, now)
 		unattributed = typed
 		if typed.State == activity.StateAt {

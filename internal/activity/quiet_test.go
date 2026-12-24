@@ -50,10 +50,11 @@ func TestQuietBeyondRead(t *testing.T) {
 	}
 }
 
-// What Resolve passes over because it can't place it in time isn't taken as
-// old: a line that can't be read counts as new until a dated line after it
-// says otherwise, and so does a person's turn or answer dated ahead.
-func TestQuietBeyondReadUnplacedLines(t *testing.T) {
+// What Resolve passes over isn't taken as old when it could be a person's: a
+// line that can't be read counts as new until a dated line after it says
+// otherwise, and so do a person's turn or answer dated ahead, an answer with no
+// time and a recent turn a ledger entry claims.
+func TestQuietBeyondReadPassedOver(t *testing.T) {
 	const within = 15 * time.Minute
 	stamp := func(ago time.Duration) string { return readNow.Add(-ago).Format(time.RFC3339Nano) }
 	reply := func(ago time.Duration) string {
@@ -61,22 +62,33 @@ func TestQuietBeyondReadUnplacedLines(t *testing.T) {
 	}
 	long := `{"type":"user","turnOrigin":"human","timestamp":"` + stamp(time.Minute) + `","x":"` + strings.Repeat("m", MaxLine) + `"}` + "\n"
 	answer := `{"type":"user","timestamp":"` + stamp(-time.Hour) + `","permissionDecision":{"source":"user_temporary"}}` + "\n"
+	undated := `{"type":"user","permissionDecision":{"source":"user_temporary"}}` + "\n"
+	typed := func(ago time.Duration) string { return line(stamp(ago), "human", "human", "hi") }
+	// claims is a ledger entry whose window opens just before a turn that old.
+	claims := func(ago time.Duration, outside bool) []Entry {
+		return []Entry{{At: readNow.Add(-ago - 3*time.Second), OutsideResume: outside}}
+	}
 	for name, tc := range map[string]struct {
-		tail string
-		want bool
+		tail   string
+		want   bool
+		ledger []Entry
 	}{
-		"only old lines":                        {reply(time.Hour), true},
-		"a long line at the end":                {long, false},
-		"a long line before a new one":          {long + reply(time.Minute), false},
-		"a long line before an old one":         {long + reply(within), true},
-		"two long lines before an old one":      {long + long + reply(within), true},
-		"a long line before an undated one":     {long + `{"type":"progress"}` + "\n", false},
-		"one placed long line and one unplaced": {long + reply(within) + long, false},
-		"a line that isn't JSON":                {"{\n", false},
-		"a person's turn with no time":          {line("", "human", "human", "hi"), false},
-		"a person's turn dated ahead":           {line(stamp(-time.Hour), "human", "human", "hi"), false},
-		"another session's turn dated ahead":    {line(stamp(-time.Hour), "peer", "peer", "hi"), true},
-		"a person's answer dated ahead":         {answer, false},
+		"only old lines":                        {tail: reply(time.Hour), want: true},
+		"a long line at the end":                {tail: long},
+		"a long line before a new one":          {tail: long + reply(time.Minute)},
+		"a long line before an old one":         {tail: long + reply(within), want: true},
+		"two long lines before an old one":      {tail: long + long + reply(within), want: true},
+		"a long line before an undated one":     {tail: long + `{"type":"progress"}` + "\n"},
+		"one placed long line and one unplaced": {tail: long + reply(within) + long},
+		"a line that isn't JSON":                {tail: "{\n"},
+		"a person's turn with no time":          {tail: line("", "human", "human", "hi")},
+		"a person's turn dated ahead":           {tail: typed(-time.Hour)},
+		"another session's turn dated ahead":    {tail: line(stamp(-time.Hour), "peer", "peer", "hi"), want: true},
+		"a person's answer dated ahead":         {tail: answer},
+		"a person's answer with no time":        {tail: undated},
+		"a new turn a program's entry claims":   {tail: typed(time.Minute), ledger: claims(time.Minute, false)},
+		"a new turn an outside resume claims":   {tail: typed(time.Minute), ledger: claims(time.Minute, true)},
+		"an old turn a program's entry claims":  {tail: typed(within), ledger: claims(within, false), want: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := reply(2*time.Hour) + tc.tail
@@ -85,7 +97,7 @@ func TestQuietBeyondReadUnplacedLines(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a := Resolve(res, readNow)
+			a := Resolve(res, readNow, tc.ledger...)
 			if a.State != StateUnknown || a.Reason != ReasonBeyondRead {
 				t.Fatalf("activity = %+v, want beyond-read", a)
 			}
