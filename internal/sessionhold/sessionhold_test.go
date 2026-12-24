@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -165,7 +166,8 @@ func TestZeroAnswerIsCantTell(t *testing.T) {
 	}
 	var s *Snapshot
 	both(t, s, []string{sid}, "", Answer{})
-	if !s.NotOurs(1, nil) {
+	both(t, &Snapshot{}, []string{sid}, "", Answer{})
+	if !s.NotOurs(1, nil) || !(&Snapshot{}).NotOurs(1, nil) {
 		t.Error("with no read, a process is taken for niwa's own")
 	}
 }
@@ -399,6 +401,17 @@ func TestJobEntries(t *testing.T) {
 			os.Rename(dir, filepath.Join(f.one, "moved"))
 			os.Symlink(filepath.Join(f.one, "moved"), dir)
 		}, cant(CauseJobEntryUnreadable)},
+		"a symlink to a state": {func(f *fixture) {
+			state := filepath.Join(f.c.JobsDir, sid[:8], "state.json")
+			os.Rename(state, filepath.Join(f.one, "moved"))
+			os.Symlink(filepath.Join(f.one, "moved"), state)
+		}, cant(CauseJobEntryUnreadable)},
+		"over the size limit": {func(f *fixture) {
+			f.job(sid[:8], map[string]any{"sessionId": sid, "pad": strings.Repeat("x", 1<<20)})
+		}, cant(CauseJobEntryUnreadable)},
+		"names another session": {func(f *fixture) {
+			f.job(sid[:8], map[string]any{"sessionId": other, "resumeSessionId": second})
+		}, cant(CauseJobEntryUnreadable)},
 		"another session's, unreadable": {func(f *fixture) { f.job(other[:8], "{") }, notHeld},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -511,6 +524,11 @@ func TestUnusableRecordNamingNone(t *testing.T) {
 		},
 		"over 64 KiB": func(f *fixture) {
 			f.record(pid, with(mine(t, sid, "interactive"), "pad", strings.Repeat("x", 64<<10)))
+		},
+		"a pipe": func(f *fixture) {
+			if err := syscall.Mkfifo(filepath.Join(f.c.SessionsDir, fmt.Sprintf("%d.json", pid)), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		},
 		"a folder": func(f *fixture) { f.mkdir(filepath.Join(f.c.SessionsDir, fmt.Sprintf("%d.json", pid))) },
 	} {

@@ -21,7 +21,8 @@ type jobEntry struct {
 }
 
 // readJobs reads the job entries among dirs. A folder with no state in it
-// isn't an entry.
+// isn't an entry, and one that is a symlink is an entry that can't be read,
+// as in jobstate.ReadChecked.
 func readJobs(jobsDir string, dirs []os.DirEntry) []jobEntry {
 	var jobs []jobEntry
 	for _, d := range dirs {
@@ -61,17 +62,20 @@ func decodeJob(data []byte) (session, second string, unreadable bool) {
 }
 
 // secondID is the second id the job entries name for the session id, or "".
-// ok is false when an entry that is or may be the session's can't be read, or
-// two of them name different ids.
+// ok is false when an entry that is or may be the session's can't be read, when
+// one in a folder named for the session names another, or when two name
+// different ids.
 func secondID(jobs []jobEntry, id string) (second string, ok bool) {
 	ok = true
 	for _, j := range jobs {
 		switch {
-		case j.unreadable:
-			if j.session == id || j.session == "" && strings.HasPrefix(id, j.name) {
+		case j.session != id:
+			if strings.HasPrefix(id, j.name) {
 				ok = false
 			}
-		case j.session != id || j.second == "":
+		case j.unreadable:
+			ok = false
+		case j.second == "":
 		case second != "" && second != j.second:
 			return "", false
 		default:

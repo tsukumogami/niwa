@@ -83,7 +83,9 @@ func pidOf(stem string) int {
 }
 
 // judge reads the record at path, which is the process pid's, or nobody's when
-// pid is 0. ok is false when it says nothing about any session.
+// pid is 0. ok is false when it says nothing about any session. A process that
+// has ended counts as live until its parent has collected it, which errs toward
+// a hold.
 func judge(path string, pid int) (r record, ok bool) {
 	r = record{pid: pid}
 	var info callerplace.ProcInfo

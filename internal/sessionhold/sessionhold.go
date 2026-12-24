@@ -137,8 +137,11 @@ type Config struct {
 	Attached func(pid int, short string) bool
 }
 
-// Snapshot is one read of the machine's records.
+// Snapshot is one read of the machine's records. Only Read makes one: the zero
+// Snapshot can't tell about any session.
 type Snapshot struct {
+	// taken is set by Read.
+	taken    bool
 	attached func(pid int, short string) bool
 	// cause is set when nothing can be said about any session.
 	cause string
@@ -153,7 +156,7 @@ var readProc = callerplace.ReadProc
 
 // Read reads the process records and job entries once.
 func Read(c Config) *Snapshot {
-	s := &Snapshot{attached: c.Attached}
+	s := &Snapshot{taken: true, attached: c.Attached}
 	jobs, jobsErr := listDir(c.JobsDir)
 	noJobs := jobsErr == nil && len(jobs) == 0
 
@@ -227,7 +230,7 @@ func (s *Snapshot) ForRemoval(ids []string, short, instance string) Answer {
 
 func (s *Snapshot) answer(ids []string, short, instance string) Answer {
 	switch {
-	case s == nil:
+	case s == nil || !s.taken:
 		return Answer{}
 	case s.idle:
 		return Answer{State: NotHeld}
@@ -273,10 +276,11 @@ func (s *Snapshot) answer(ids []string, short, instance string) Answer {
 // NotOurs reports whether the process pid has a live record that isn't one of
 // niwa's workers for the sessions ids: one that can't be used, isn't in the
 // background, or is for another session. ids are those of every session in
-// the folder. When the records couldn't be read at all it is true, so nobody
+// the folder. It is false for a process with no record, so false alone doesn't
+// make a process niwa's worker. When the records couldn't be read at all it is true, so nobody
 // takes the process for niwa's own.
 func (s *Snapshot) NotOurs(pid int, ids []string) bool {
-	if s == nil || s.cause != "" {
+	if s == nil || !s.taken || s.cause != "" {
 		return true
 	}
 	all, _ := s.sessionIDs(ids)

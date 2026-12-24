@@ -435,7 +435,8 @@ about both ids. When that entry can't be read, or two entries name different sec
 ids for the session, the answer is `unknown` (`job-entry-unreadable`). A job entry
 that is gone isn't a failed read: only the first id is asked about. The entries are read with
 the records, in the same `Read`. An entry that can't be read counts as the session's when
-its folder's name is the start of the session's id.
+its folder's name is the start of the session's id. So does one in such a folder that
+names another session, and one whose folder is a symlink.
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -883,8 +884,10 @@ for each instance left. Do steps 1 to 3 of Check A with the new niwa, then:
    jq '{sessionId, kind, entrypoint}' FILE
    ```
 
-   **Pass:** one file is named, and its `kind` is `bg`. If no file is named, or one has
-   another `kind`, write down what you saw and go to step 4: the check has no result.
+   Do the second line for each file, if there are several. **Pass:** one of them has the
+   `kind` `bg`. If none has, write down what you saw and go to step 4: the check has no
+   result. Write down any other file's `kind` too, since the attached terminal may have a
+   record of its own, and go on.
 
    `--force` skips niwa's checks for unsaved work. It deletes the instance's folder with
    any change in it that isn't committed and pushed, so check that the name is the one from
@@ -895,9 +898,11 @@ for each instance left. Do steps 1 to 3 of Check A with the new niwa, then:
 5. Repeat steps 1 and 2 with the name `hold-attach`, and `hold.attach` in the `jq` line.
    Leave the second terminal open and, in the first, run `niwa stop <session id>`. It must
    say the session is stopped. Wait ten seconds, look at the second terminal without typing
-   in it, and run the `grep` line from step 3 with this session's id. **Pass:** the second
-   terminal is back at its shell prompt, and no file is named. **Fail:** it still shows the
-   conversation, or a file is named. Report which, with the `kind` in that file.
+   in it, and run the `grep` line from step 3 with this session's id. For each file it
+   names, run `ps -p PID` with the number in the file's name. **Pass:** the second terminal
+   is back at its shell prompt, and no such process is there. A file alone doesn't matter,
+   since an ended process can leave one. **Fail:** the terminal still shows the conversation,
+   or a process is there. Report which, with the `kind` in that file.
 6. Close the second terminal and run `niwa destroy <instance name>` with this session's
    instance name.
 
@@ -971,9 +976,10 @@ wiring in each waits for it to merge.
 - Phase 2: its edits to the destroy, reset, cleanup and retire files.
 - Phase 3: its edits to `stop.go`.
 
-What can go to main first is the read itself: `internal/procinfo` with the aliases in
-`internal/callerplace`, `internal/sessionhold`, and the test stand-in for a holder.
-Nobody would notice it there, so it isn't a phase of its own.
+What can go to main first is the read itself: `internal/sessionhold`, the two errors and
+the comparison it needs from `internal/callerplace`, and the test stand-in for a holder.
+Nobody would notice it there, so it isn't a phase of its own. The move to
+`internal/procinfo` comes with the wiring.
 
 **tsukumogami/niwa#1696.** Its fix is on main. Phase 1 replaces what feeds its function, and
 starts from a branch that has it.
@@ -1001,7 +1007,8 @@ delete the folder itself. A forged live `bg` record doesn't free a session for r
 can make other commands take the session for running. On this point niwa is no weaker than it is today.
 
 **Reading them safely.** Each file is opened without following a symlink or blocking
-on a pipe, must be a regular file owned by the user, and is read up to 64 KiB. The
+on a pipe, must be a regular file owned by the user, and is read up to 64 KiB. Job entries are read the same
+way, up to the 1 MiB `internal/jobstate` allows, for their two session ids only. The
 name of a process's record is a number followed by `.json`; any other `.json` entry
 is unusable and makes sessions undecided, never free. A folder stuffed with files costs one
 process lookup for each.
