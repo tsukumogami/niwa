@@ -193,8 +193,8 @@ func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && id.Name == "resolveGitHubToken" {
-				t.Errorf("%s uses resolveGitHubToken at %s", name, fset.Position(id.Pos()))
+			if sel, ok := n.(*ast.SelectorExpr); ok && isSelector(sel, "provision", "GitHubToken") {
+				t.Errorf("%s uses provision.GitHubToken at %s", name, fset.Position(sel.Pos()))
 			}
 			return true
 		})
