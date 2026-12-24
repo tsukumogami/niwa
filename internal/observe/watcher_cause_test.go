@@ -994,6 +994,29 @@ func TestAStopThePassHadNoTimeForKeepsItsLine(t *testing.T) {
 	}
 }
 
+// TestANegativeAttemptCountIsUnreadable keeps a session down when its kept
+// state counts fewer than no bring-backs for a cause. The same state with a
+// count of zero is read, so it's the count that keeps it down.
+func TestANegativeAttemptCountIsUnreadable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		count int
+		want  string
+	}{
+		"below zero": {-1, "usage-limit/cant-tell/attempts-unreadable"},
+		"zero":       {0, beforeReset},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t)
+			st := UnstickState{BringBack: &BringBackState{Attempts: map[Cause]int{CauseUsageLimit: tc.count}}}
+			if err := WriteUnstickState(r.home, sessA, st); err != nil {
+				t.Fatal(err)
+			}
+			r.at(limitAt.Add(10 * time.Minute))
+			r.want(tc.want)
+		})
+	}
+}
+
 // TestANeedAloneIsNoOwedAnswer reads a need the runner states with nothing
 // asked. Once the last turn was read as ended it counts as an answer owed;
 // while that turn can't be read it doesn't, since the runner states one for a
