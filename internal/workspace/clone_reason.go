@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 )
 
@@ -80,7 +81,7 @@ func classifyCloneFailure(err error) (reason, detail string) {
 	if err == nil {
 		return clidoc.CloneReasonOther, ""
 	}
-	text := err.Error()
+	text := childoutput.Text(err)
 	var occupied *occupiedTargetError
 	if errors.As(err, &occupied) {
 		// niwa's own message: the path in it could hold any marker's text.

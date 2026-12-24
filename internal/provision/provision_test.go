@@ -4,12 +4,14 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Nothing that provisions through Instance tells a setup script that a
 // terminal is there, whatever the process's own descriptors are.
 func TestNewApplier_NeverSignalsTerminal(t *testing.T) {
-	a := newApplier(nil, io.Discard)
+	a := newApplier(nil, io.Discard, workspace.NewReporter(io.Discard))
 	if a.SetupTerminal {
 		t.Error("newApplier set SetupTerminal; provisioning must leave it false")
 	}

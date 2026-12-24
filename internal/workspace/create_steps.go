@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // The named points of a create where a test can stop it, to reproduce a kill
@@ -28,4 +30,28 @@ func discardFailedCreate(instanceRoot string, err error) {
 		return
 	}
 	_ = os.RemoveAll(instanceRoot)
+}
+
+// removeFailedCreate is what CreateOptions.RemoveOnFailure adds once a create
+// has failed with err. delivered says that the instance was finished and only
+// a delivery outside it failed: then the Claude Code trust it was given is
+// withdrawn with it. The caller still holds the instance's lock. The returned
+// error is err, or err with the directory niwa couldn't remove.
+func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, delivered bool, err error) error {
+	if errors.Is(err, errSimulatedKill) {
+		return err
+	}
+	var removeErr error
+	if delivered {
+		removeErr = DestroyInstance(workspaceRoot, instanceRoot, WithDestroyReporter(a.Reporter))
+	} else {
+		removeErr = os.RemoveAll(instanceRoot)
+	}
+	if removeErr != nil {
+		return fmt.Errorf("%w; niwa couldn't remove the folder %s it had made: %w", err, instanceRoot, removeErr)
+	}
+	if linkErr := removeHookNiwa(workspaceRoot, filepath.Base(instanceRoot)); linkErr != nil {
+		return fmt.Errorf("%w; niwa couldn't remove the link it had made for the instance: %w", err, linkErr)
+	}
+	return err
 }

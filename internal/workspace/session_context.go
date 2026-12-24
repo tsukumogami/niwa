@@ -19,6 +19,15 @@ func rootContextNiwaPath() string {
 	return p
 }
 
+// niwaPath is the niwa a run's documents name: the one its caller passed, else
+// the running one.
+func (ctx *MaterializeContext) niwaPath() string {
+	if ctx.NiwaPath != "" {
+		return ctx.NiwaPath
+	}
+	return rootContextNiwaPath()
+}
+
 // maxContextRepos caps how many repos the session-start context lists, so an
 // unusually large instance can't crowd out the rest of the session's context.
 const maxContextRepos = 50

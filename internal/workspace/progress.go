@@ -51,6 +51,20 @@ type CreateOptions struct {
 	// skips it. The instance is kept and the outcome's Failed names it. Any
 	// failure that isn't a clone still ends the run and removes the instance.
 	KeepGoing bool
+	// NiwaPath is the niwa the instance's hooks run and its NIWA_BIN leads to.
+	// With it set, the create makes the instance's hook-niwa link to it, before
+	// any hook is written, and every hook and NIWA_BIN name the link
+	// (HookNiwaLink). Empty: they name the running executable.
+	NiwaPath string
+	// PendingMarker, when set, is called with the instance's directory once
+	// the instance is marked as being made and before anything else is
+	// written into it. An error from it fails the create.
+	PendingMarker func(instanceRoot string) error
+	// RemoveOnFailure makes a create that fails leave no directory in the two
+	// cases where one otherwise stays: a failed save of the instance's state
+	// and a failed delivery outside the instance. For a caller that gives
+	// nobody the directory until the create has succeeded.
+	RemoveOnFailure bool
 }
 
 // RepoFailure is one repository whose clone failed in a KeepGoing run.

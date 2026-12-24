@@ -73,6 +73,10 @@ type DiscoveredEnv struct {
 // MaterializeContext holds the state needed by materializers when installing
 // configuration into a repository directory.
 type MaterializeContext struct {
+	// NiwaPath is the niwa the written hooks and NIWA_BIN name. Empty means
+	// the running executable (niwaPath).
+	NiwaPath string
+
 	Config         *config.WorkspaceConfig
 	Effective      EffectiveConfig
 	RepoName       string
@@ -1637,7 +1641,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 		Settings:           settings,
 		InstalledHooks:     hooks,
 		ResolvedEnvVars:    resolvedEnv,
-		NiwaBin:            rootContextNiwaPath(),
+		NiwaBin:            ctx.niwaPath(),
 		Plugins:            plugins,
 		Marketplaces:       marketplaces,
 		RepoIndex:          ctx.RepoIndex,

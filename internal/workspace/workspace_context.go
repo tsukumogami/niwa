@@ -448,7 +448,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		Settings:               effective.Claude.Settings,
 		InstalledHooks:         installedHooks,
 		ResolvedEnvVars:        envResult,
-		NiwaBin:                rootContextNiwaPath(),
+		NiwaBin:                ctx.niwaPath(),
 		Plugins:                effective.Plugins,
 		Marketplaces:           effective.Claude.Marketplaces,
 		RepoIndex:              repoIndex,
@@ -465,7 +465,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		Context:            ctx.Context,
 		// The layout context goes to every instance root, opted out or not;
 		// BuildRootContext leaves the worktree sentence out when it is.
-		RootContextNiwaPath: rootContextNiwaPath(),
+		RootContextNiwaPath: ctx.niwaPath(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("building workspace root settings: %w", err)

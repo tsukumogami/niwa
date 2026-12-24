@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/gitexclude"
@@ -189,6 +190,12 @@ type Applier struct {
 	// replace it (e.g., with NewReporterWithTTY) before calling Apply or Create.
 	Reporter *Reporter
 
+	// Stderr takes what a create or an apply writes past the Reporter: the
+	// reports on the instance root's settings document, and the fallback
+	// notices of an applier with neither a collector nor a Reporter. nil means
+	// the process's standard error.
+	Stderr io.Writer
+
 	// SetupTerminal tells setup scripts a terminal is available by exporting
 	// SetupTerminalEnv=1 to them. Only `niwa apply` and `niwa create` set it,
 	// and only when their stdin and stderr are both terminals. Every
@@ -310,7 +317,7 @@ func (aw *applierWriter) Write(p []byte) (int, error) {
 	if len(s) > 0 && s[len(s)-1] == '\n' {
 		s = s[:len(s)-1]
 	}
-	if s != "" {
+	if s != "" && !aw.a.Reporter.collect("%s", s) {
 		aw.a.Reporter.Log("%s", s)
 	}
 	return len(p), nil
@@ -433,7 +440,7 @@ func isPermanentCloneError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(childoutput.Text(err))
 	for _, marker := range permanentCloneErrorMarkers {
 		if strings.Contains(msg, marker) {
 			return true
@@ -534,6 +541,9 @@ type pipelineOpts struct {
 	// Applier.ReviewInstance on create, the state's review marker on apply
 	// and retry. It sets MaterializeContext.ReviewEnv for every resolution.
 	reviewEnv bool
+	// niwaPath is the niwa the written hooks and NIWA_BIN name; empty for the
+	// running executable (CreateOptions.NiwaPath).
+	niwaPath string
 }
 
 // pipelineResult holds the outputs of the shared pipeline.
@@ -703,7 +713,15 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 // outcome's InstanceRoot is set where Create returns the instance path: on
 // success, and on a procedure-routed delivery failure that leaves the
 // instance on disk.
-func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (CreateOutcome, error) {
+func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (outcome CreateOutcome, failed error) {
+	if opts.RemoveOnFailure {
+		defer func() {
+			if failed != nil {
+				failed = a.removeFailedCreate(workspaceRoot, filepath.Join(workspaceRoot, instanceName), outcome.InstanceRoot != "", failed)
+				outcome = CreateOutcome{}
+			}
+		}()
+	}
 	now := time.Now()
 
 	// The clone step covers the snapshot refresh and the pipeline's reading
@@ -729,6 +747,21 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	if err := MarkProvisioning(instanceRoot, now); err != nil {
 		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, fmt.Errorf("recording the instance as being made: %w", err)
+	}
+	if opts.PendingMarker != nil {
+		if err := opts.PendingMarker(instanceRoot); err != nil {
+			discardFailedCreate(instanceRoot, err)
+			return CreateOutcome{}, fmt.Errorf("marking the instance as not yet registered: %w", err)
+		}
+	}
+	var niwaLink string
+	if opts.NiwaPath != "" {
+		link, err := WriteHookNiwa(workspaceRoot, instanceName, opts.NiwaPath, now)
+		if err != nil {
+			discardFailedCreate(instanceRoot, err)
+			return CreateOutcome{}, err
+		}
+		niwaLink = link
 	}
 	if err := createStepHook(createStepMarker); err != nil {
 		discardFailedCreate(instanceRoot, err)
@@ -808,6 +841,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		noWorktreeDelegation: initNoWorktreeDelegation,
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     initDisclosedNotices,
+		niwaPath:             niwaLink,
 		progress:             opts.Progress,
 		withholdTrust:        opts.WithholdTrust,
 		keepGoing:            opts.KeepGoing,
@@ -1222,7 +1256,11 @@ func (a *Applier) renderUnwiredNotices(c *fallbacknotice.Collector) {
 		fmt.Fprint(a.Reporter.Writer(), text)
 		return
 	}
-	fmt.Fprint(os.Stderr, text)
+	w := a.Stderr
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprint(w, text)
 }
 
 // runPipeline executes the shared pipeline steps: discover repos, classify,
@@ -2367,7 +2405,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			harness = &probed
 		}
 		var niwaPathErr error
-		worktreeDelegation, niwaPathErr = WorktreeDelegationFor(*harness)
+		worktreeDelegation, niwaPathErr = worktreeDelegationAt(*harness, opts.niwaPath)
 		if niwaPathErr != nil {
 			a.Reporter.DeferWarn("could not resolve niwa binary path for worktree hooks (%v); installing deny fallback", niwaPathErr)
 		}
@@ -2391,6 +2429,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 
 	rootSettings := &RootSettingsMaterializer{}
 	rootSettingsFiles, err := rootSettings.Materialize(&MaterializeContext{
+		NiwaPath:           opts.niwaPath,
+		Stderr:             a.Stderr,
 		Config:             effectiveCfg,
 		ConfigDir:          configDir,
 		RepoDir:            instanceRoot,
@@ -2680,6 +2720,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	for _, cr := range repoSteps {
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		files, envOutputs, err := runRepoMaterializers(a.Materializers, repoMaterializeInputs{
+			NiwaPath:              opts.niwaPath,
 			Cfg:                   effectiveCfg,
 			ConfigDir:             configDir,
 			RepoName:              cr.Repo.Name,
@@ -2811,7 +2852,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// The instance-root anchor goes to clone scripts too, so a script can
 		// stop deriving it by walking up from its working directory. Doing this
 		// only in worktrees would leave the fragile idiom load-bearing here.
-		result := RunSetupScripts(repoDir, setupDir, a.Reporter, redactor,
+		result := runSetupScripts(ctx, repoDir, setupDir, a.Reporter, redactor,
 			cloneSetupEnv(instanceRoot, a.SetupTerminal)...)
 
 		if result.Disabled || result.Skipped {

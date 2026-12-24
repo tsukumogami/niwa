@@ -1,0 +1,228 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/config"
+)
+
+// createWith runs CreateWith for the named instance.
+func (f *trustFixture) createWith(t *testing.T, cfg *config.WorkspaceConfig, name string, opts CreateOptions) (CreateOutcome, error) {
+	t.Helper()
+	f.instance(t, name)
+	f.freshOutput()
+	return f.applier.CreateWith(context.Background(), cfg, f.niwaDir, f.workspaceRoot, name, opts)
+}
+
+// A create given a niwa path writes the pending marker and the link before any
+// hook, and every hook and NIWA_BIN name the link. A create given none names
+// the running executable and makes no link.
+func TestCreateWith_NiwaPathAndPendingMarker(t *testing.T) {
+	f := newTrustFixture(t)
+	f.applier.Harness = &HarnessSupport{WorktreeHooks: true}
+	cfg := f.writeConfig(t, trustOn)
+	niwa := filepath.Join(t.TempDir(), "niwa")
+	if err := os.WriteFile(niwa, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	link := HookNiwaLink(f.workspaceRoot, "prepared")
+	marked := false
+	_, err := f.createWith(t, cfg, "prepared", CreateOptions{
+		NiwaPath: niwa,
+		PendingMarker: func(root string) error {
+			marked = true
+			if st, err := LoadState(root); err != nil || st.Lifecycle != LifecycleProvisioning {
+				t.Errorf("at the pending marker the state is %+v, %v; want it provisioning", st, err)
+			}
+			assertNoFile(t, filepath.Join(root, ".claude"))
+			assertNoFile(t, link)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !marked {
+		t.Error("the pending marker wasn't written")
+	}
+	if target, err := os.Readlink(link); err != nil || target != niwa {
+		t.Errorf("the link leads to %q, %v; want %s", target, err, niwa)
+	}
+	if got, err := PreparedHookNiwa(f.instance(t, "prepared")); err != nil || got != link {
+		t.Errorf("PreparedHookNiwa = %q, %v; want %s", got, err, link)
+	}
+	if _, err := f.createWith(t, cfg, "plain", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PreparedHookNiwa(f.instance(t, "plain")); err != nil || got != "" {
+		t.Errorf("PreparedHookNiwa of a plain instance = %q, %v; want none", got, err)
+	}
+
+	self := rootContextNiwaPath()
+	for _, rel := range []string{".claude/settings.json", "default/app/.claude/settings.local.json"} {
+		prepared := string(mustRead(t, filepath.Join(f.workspaceRoot, "prepared", rel)))
+		plain := string(mustRead(t, filepath.Join(f.workspaceRoot, "plain", rel)))
+		if !strings.Contains(prepared, link) || strings.Contains(prepared, self) || strings.Contains(prepared, niwa+"'") {
+			t.Errorf("%s names something other than the link:\n%s", rel, prepared)
+		}
+		if strings.Count(prepared, link) != strings.Count(plain, self) || strings.Count(plain, self) < 2 {
+			t.Errorf("%s names the link %d times and a plain instance's its niwa %d times", rel, strings.Count(prepared, link), strings.Count(plain, self))
+		}
+		if strings.ReplaceAll(strings.ReplaceAll(prepared, link, self), "/prepared/", "/plain/") != plain {
+			t.Errorf("%s differs in more than the niwa path:\n%s\n%s", rel, prepared, plain)
+		}
+	}
+}
+
+// The link's folder counts only for the instance it was made for.
+func TestPreparedHookNiwa_LaterInstanceOfTheSameName(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "ws+a")
+	created := time.Now()
+	if err := MarkProvisioning(dir, created); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteHookNiwa(root, "ws+a", "/opt/niwa", created); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PreparedHookNiwa(dir); err != nil || got != HookNiwaLink(root, "ws+a") {
+		t.Errorf("PreparedHookNiwa = %q, %v; want the link", got, err)
+	}
+	if err := MarkProvisioning(dir, created.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PreparedHookNiwa(dir); err != nil || got != "" {
+		t.Errorf("PreparedHookNiwa of a later instance = %q, %v; want none", got, err)
+	}
+	if _, err := WriteHookNiwa(root, "../elsewhere", "/opt/niwa", created); err == nil {
+		t.Error("WriteHookNiwa took a name that leads out of its folder")
+	}
+}
+
+// A folder of the store that's a link is refused, and nothing is written
+// through it.
+func TestWriteHookNiwa_RefusesALink(t *testing.T) {
+	root, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(LaunchDir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(LaunchDir(root), HookNiwaDirName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteHookNiwa(root, "ws+a", "/opt/niwa", time.Now()); !errors.Is(err, ErrLaunchStoreRefused) {
+		t.Errorf("WriteHookNiwa through a link = %v, want a refusal", err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("something was written through the link: %v", entries)
+	}
+}
+
+// With RemoveOnFailure neither a failed state save nor a failed delivery
+// outside the instance leaves a folder, a link or a Claude Code trust entry.
+// Without it both leave the folder, as they always have.
+func TestCreateWith_RemoveOnFailure(t *testing.T) {
+	// The delivery is niwa's own plugin, whose place in the instance is taken.
+	taken := func(root string) error {
+		return os.WriteFile(niwaPluginContentRoot(root), []byte("a file\n"), 0o644)
+	}
+	for name, marker := range map[string]func(string) error{"state save": nil, "delivery": taken} {
+		for _, remove := range []bool{true, false} {
+			t.Run(name, func(t *testing.T) {
+				f := newTrustFixture(t)
+				if marker == nil {
+					f.applier.saveState = func(string, *InstanceState) error { return errors.New("injected save failure") }
+				}
+				_, err := f.createWith(t, f.writeConfig(t, trustOn), "posture-ws", CreateOptions{NiwaPath: "/opt/niwa", PendingMarker: marker, RemoveOnFailure: remove})
+				if err == nil || (marker != nil) != strings.Contains(err.Error(), "niwa plugin") {
+					t.Fatalf("the create gave %v", err)
+				}
+				_, dirErr := os.Lstat(f.instanceRoot)
+				_, linkErr := os.Lstat(HookNiwaLink(f.workspaceRoot, "posture-ws"))
+				if gone := os.IsNotExist(dirErr); gone != remove {
+					t.Errorf("RemoveOnFailure %v: the folder is gone: %v", remove, gone)
+				}
+				if gone := os.IsNotExist(linkErr); gone != remove {
+					t.Errorf("RemoveOnFailure %v: the link is gone: %v", remove, gone)
+				}
+				if _, statErr := os.Stat(f.claudeJSON); statErr == nil && remove {
+					if text := string(mustRead(t, f.claudeJSON)); strings.Contains(text, f.instanceRoot) {
+						t.Errorf("a trust entry is left:\n%s", text)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A setup script that fails under Apart is a warning and a failure whose
+// output is in neither; without the mark its output is printed as always.
+func TestRunSetupScripts_OutputApart(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "scripts", "setup")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "01-run.sh"), []byte("#!/bin/sh\necho planted-output\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := NewCollectingReporter()
+	res := runSetupScripts(childoutput.Apart(context.Background()), repo, "scripts/setup", r, nil)
+	if len(res.Scripts) != 1 || res.Scripts[0].Error == nil {
+		t.Fatalf("scripts = %+v, want one that failed", res.Scripts)
+	}
+	r.DeferWarn("setup script failed: %v", res.Scripts[0].Error)
+	kept := r.Collected()
+	if len(kept.Warnings) != 1 || strings.Contains(kept.Warnings[0], "planted-output") {
+		t.Errorf("warnings = %q", kept.Warnings)
+	}
+	if len(kept.Failures) != 1 {
+		t.Fatalf("failures = %v, want one", kept.Failures)
+	}
+	if f := kept.Failures[0]; f.Program != "scripts/setup/01-run.sh" || f.ExitStatus != 3 || !strings.Contains(f.Output(), "planted-output") {
+		t.Errorf("failure = %v with output %q", f, f.Output())
+	}
+
+	out := &syncBuffer{}
+	RunSetupScripts(repo, "scripts/setup", NewReporterWithTTY(out, false), nil)
+	if !strings.Contains(out.String(), "planted-output") {
+		t.Errorf("without the mark the script's output isn't printed:\n%s", out.String())
+	}
+}
+
+// What git says about a clone it couldn't make is in the message of a marked
+// run's error nowhere, and still decides whether niwa tries again.
+func TestCloneWith_OutputApart(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "planted-name")
+	clone := func(ctx context.Context) error {
+		_, err := (&Cloner{}).CloneWith(ctx, "file://"+missing, filepath.Join(t.TempDir(), "x"), CloneOptions{}, NewCollectingReporter())
+		return err
+	}
+	today := clone(context.Background())
+	apart := clone(childoutput.Apart(context.Background()))
+	if today == nil || apart == nil {
+		t.Fatalf("clones of nothing: %v, %v", today, apart)
+	}
+	if !strings.Contains(today.Error(), "fatal:") || strings.Contains(apart.Error(), "fatal:") {
+		t.Errorf("messages: today %q, apart %q", today, apart)
+	}
+	var f *childoutput.Failure
+	if !errors.As(apart, &f) || !strings.Contains(f.Output(), "fatal:") || f.ExitStatus != 128 {
+		t.Errorf("the failure is %v", f)
+	}
+	if isPermanentCloneError(today) != isPermanentCloneError(apart) || !isPermanentCloneError(apart) {
+		t.Errorf("permanent: today %v, apart %v, want both", isPermanentCloneError(today), isPermanentCloneError(apart))
+	}
+	r1, _ := classifyCloneFailure(today)
+	r2, _ := classifyCloneFailure(apart)
+	if r1 != r2 {
+		t.Errorf("reasons: today %q, apart %q", r1, r2)
+	}
+}

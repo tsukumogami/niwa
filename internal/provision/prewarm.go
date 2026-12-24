@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -198,7 +199,7 @@ var declaredSourceConflictPhrases = []string{
 // marketplace name. It keys on the CLI's wording, so a future rewording degrades
 // the report to the generic "pin not applied" form rather than hiding it.
 func isDeclaredSourceConflict(err error) bool {
-	msg := err.Error()
+	msg := childoutput.Text(err)
 	for _, phrase := range declaredSourceConflictPhrases {
 		if strings.Contains(msg, phrase) {
 			return true
@@ -274,10 +275,13 @@ var RunClaudePluginCmd = func(ctx context.Context, dir string, args ...string) e
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		today := err
 		if trimmed := strings.TrimSpace(string(out)); trimmed != "" {
-			return fmt.Errorf("%w: %s", err, trimmed)
+			today = fmt.Errorf("%w: %s", err, trimmed)
 		}
-		return err
+		return childoutput.Error(ctx, childoutput.Child{
+			Step: childoutput.StepPlugins, Program: "claude", Err: err, Output: string(out),
+		}, today)
 	}
 	return nil
 }
