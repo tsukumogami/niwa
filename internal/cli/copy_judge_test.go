@@ -188,8 +188,10 @@ func TestACopyWhoseProcessStaysIsKept(t *testing.T) {
 		slowExit(t, stubCopyShort, forever, nil)
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept)
-		if !strings.Contains(msg, "still running") {
-			t.Errorf("the refusal doesn't say the process is still running: %s", msg)
+		for _, want := range []string{"still running", filepath.Join(testJobsRoot(), stubCopyShort)} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("the refusal lacks %q: %s", want, msg)
+			}
 		}
 		if _, rms, _ := actionCount(rf.stubCalls(t)); rms != 0 {
 			t.Errorf("%d claude rm calls, want none", rms)
@@ -266,7 +268,7 @@ func TestRetaskNamesAKeptCopyBesideOneLeft(t *testing.T) {
 
 // The unchecked reason reaches a document cleaned, whatever it held.
 func TestUncheckedSessionCleansItsReason(t *testing.T) {
-	k := uncheckedSession(stubCopyShort, removal.CheckOutside, "read it", "")
+	k := uncheckedSession(context.Background(), stubCopyShort, removal.CheckOutside, "read it", "")
 	if len(k.checks) != 1 || k.checks[0].Reason != clidoc.UnprintableCheckValue {
 		t.Errorf("checks = %+v, want the stand-in for a reason with nothing to print", k.checks)
 	}

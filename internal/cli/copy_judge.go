@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -19,7 +20,7 @@ import (
 type keptSession struct {
 	// short is the session's short id, which passed safeRetaskHandle.
 	short string
-	// dir is the job directory, empty when the check ended before finding it.
+	// dir is the job directory, empty when the jobs root isn't known.
 	dir string
 	// found is what kept it, or why it couldn't be checked, one text each.
 	found []string
@@ -29,14 +30,19 @@ type keptSession struct {
 	checks []clidoc.FailedCheck
 }
 
-// uncheckedSession is a session kept because attempted didn't finish.
-func uncheckedSession(short string, check removal.CheckName, attempted, reason string) *keptSession {
+// uncheckedSession is a session kept because attempted didn't finish. Its
+// directory is the one its short id names, which is what claude rm deletes.
+func uncheckedSession(ctx context.Context, short string, check removal.CheckName, attempted, reason string) *keptSession {
 	reason = removal.ScrubEvidence(reason, 400)
 	docReason, ok := clidoc.Clean(reason)
 	if !ok || docReason == "" {
 		docReason = clidoc.UnprintableCheckValue
 	}
-	return &keptSession{short: short, found: []string{reason},
+	dir := ""
+	if cc := removalpass.ClaudeCallsFrom(ctx); cc != nil && cc.JobsErr == nil {
+		dir = filepath.Join(cc.JobsRoot, short)
+	}
+	return &keptSession{short: short, dir: dir, found: []string{reason},
 		checks: []clidoc.FailedCheck{{Check: string(check), Attempted: attempted, Reason: docReason}}}
 }
 
@@ -61,13 +67,13 @@ func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s
 	// The rule reads only a directory that passed its vet.
 	if err := cc.Vet(ctx, s.SessionID, s.ID); err != nil {
 		if removal.VetClass(err) == removal.KeepCouldNotCheck {
-			return uncheckedSession(s.ID, removal.CheckOutside, "check who could have written into the job directory", err.Error()), nil
+			return uncheckedSession(ctx, s.ID, removal.CheckOutside, "check who could have written into the job directory", err.Error()), nil
 		}
 		return nil, err
 	}
 	jobs, err := vettedJobDirs(cc, []removalpass.ClaudeSessionRow{s})
 	if err != nil {
-		return uncheckedSession(s.ID, removal.CheckOutside, "find the session's job directory", err.Error()), nil
+		return uncheckedSession(ctx, s.ID, removal.CheckOutside, "find the session's job directory", err.Error()), nil
 	}
 	if len(jobs) == 0 {
 		return nil, nil
@@ -96,7 +102,7 @@ func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p work
 	if waitWorkerExited(ctx, p, retaskSettleBound, retaskSettlePoll) {
 		return nil
 	}
-	return uncheckedSession(s.ID, removal.CheckSession, "wait for the session's process to exit",
+	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
 		fmt.Sprintf("its process (pid %d) was still running %s after Claude Code's stop", s.PID, retaskSettleBound))
 }
 

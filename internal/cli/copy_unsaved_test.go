@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -116,7 +118,7 @@ func TestRetaskKeepsACopyWhoseJobDirectoryHoldsUnsavedWork(t *testing.T) {
 				t.Fatal("retask reported a wake that started a copy as delivered")
 			}
 			if _, serr := os.Lstat(filepath.Join(clone, w.kept)); serr != nil {
-				t.Errorf("retask removed the copy and lost %s: %v\nit said: %v", w.kept, serr, err)
+				t.Errorf("that work goes with the directory: retask removed the copy and lost %s: %v\nit said: %v", w.kept, serr, err)
 			}
 			if _, rms, _ := actionCount(rf.stubCalls(t)); rms != 0 {
 				t.Errorf("%d claude rm calls, want none", rms)
@@ -185,7 +187,7 @@ func TestResumeKeepsAJobWhoseDirectoryHoldsUnsavedWork(t *testing.T) {
 				t.Fatal("a resume whose state move failed succeeded")
 			}
 			if _, serr := os.Lstat(filepath.Join(clone, w.kept)); serr != nil {
-				t.Errorf("resume removed the job and lost %s: %v\nit said: %v", w.kept, serr, err)
+				t.Errorf("that work goes with the directory: resume removed the job and lost %s: %v\nit said: %v", w.kept, serr, err)
 			}
 			if len(jobs.removed) != 0 {
 				t.Errorf("claude rm ran for %q, want no call", jobs.removed)
@@ -227,13 +229,25 @@ func lockedDir(t *testing.T, jobDir string) func() {
 	}
 }
 
+// assertUnsavedWorkNamed fails when a refusal over a directory niwa couldn't
+// read doesn't say that work may be there. The removal's own check already
+// refuses such a directory, so the work would be lost by the person who then
+// removes the session by hand, as the refusal tells them to.
+func assertUnsavedWorkNamed(t *testing.T, err error) {
+	t.Helper()
+	if !strings.Contains(err.Error(), "unsaved work") {
+		t.Errorf("the refusal doesn't say unsaved work may be there: %v", err)
+	}
+}
+
 func TestRetaskKeepsACopyWhoseJobDirectoryCantBeRead(t *testing.T) {
 	rf := copyingRetask(t)
-	jobDir := filepath.Join(testJobsRoot(), stubCopyShort)
-	beforeStopOf(t, stubCopyShort, lockedDir(t, jobDir))
-	if _, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err == nil {
+	beforeStopOf(t, stubCopyShort, lockedDir(t, filepath.Join(testJobsRoot(), stubCopyShort)))
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil {
 		t.Fatal("retask reported a wake that started a copy as delivered")
 	}
+	assertUnsavedWorkNamed(t, err)
 	if _, rms, _ := actionCount(rf.stubCalls(t)); rms != 0 {
 		t.Errorf("%d claude rm calls over a directory niwa can't read, want none", rms)
 	}
@@ -241,10 +255,23 @@ func TestRetaskKeepsACopyWhoseJobDirectoryCantBeRead(t *testing.T) {
 
 func TestResumeKeepsAJobWhoseDirectoryCantBeRead(t *testing.T) {
 	_, jobs, jobDir := unfinishableResume(t)
-	beforeStopOf(t, lifecycleNewID[:8], lockedDir(t, jobDir))
-	if _, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt); err == nil {
+	short := lifecycleNewID[:8]
+	beforeStopOf(t, short, lockedDir(t, jobDir))
+	// The stand-in claude rm runs behind the removal's own check, as the
+	// real one does.
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		if err := removalpass.ClaudeCallsFrom(ctx).Vet(ctx, removalpass.RemovalSessionFrom(ctx), id); err != nil {
+			return "", err
+		}
+		return prev(ctx, id)
+	}
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
+	_, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil {
 		t.Fatal("a resume whose state move failed succeeded")
 	}
+	assertUnsavedWorkNamed(t, err)
 	if len(jobs.removed) != 0 {
 		t.Errorf("claude rm ran for %q over a directory niwa can't read, want no call", jobs.removed)
 	}

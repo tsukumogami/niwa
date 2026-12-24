@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": Claude Code resumed session 11111111-2222-4333-8444-555555555555 as 44444444-4444-4444-8444-444444444444, and its state couldn't be moved to the new id (session 44444444-4444-4444-8444-444444444444 already has a state file, so session 11111111-2222-4333-8444-555555555555's wasn't moved onto it); the resumed job was stopped and left in place, because removing it would delete its job directory ($HOME/claude-config/jobs/44444444), which holds work niwa didn't find anywhere else: job:tmp/copywork: untracked files: notes.txt. First save what is worth keeping there: commit and push it, or copy it somewhere else. Then a person removes the session in Claude Code (short id 44444444); no niwa command reaches it, since it has no session record. Remove that job before resuming again. The session stays resumable under 11111111-2222-4333-8444-555555555555
