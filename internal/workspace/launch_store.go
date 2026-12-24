@@ -163,10 +163,14 @@ func uncheckedError(err error) error { return markedError{err, ErrLaunchRecordUn
 // laterLaunchSchema reports whether schema is LaunchRecordSchema with a
 // higher version.
 func laterLaunchSchema(schema string) bool {
-	name, _, _ := strings.Cut(LaunchRecordSchema, "/v")
+	name, own, _ := strings.Cut(LaunchRecordSchema, "/v")
+	ours, err := strconv.Atoi(own)
+	if err != nil {
+		return false
+	}
 	version, ok := strings.CutPrefix(schema, name+"/v")
 	n, err := strconv.Atoi(version)
-	return ok && err == nil && n > 1 && strconv.Itoa(n) == version
+	return ok && err == nil && n > ours && strconv.Itoa(n) == version
 }
 
 func launchRecordPath(root, dispatchID string) (string, error) {
