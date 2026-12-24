@@ -4,7 +4,11 @@ import (
 	"context"
 	"os"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -45,13 +49,13 @@ var wakeKeptUpRead = readWakeKeptUp
 // stays refused busy, as before.
 func readWakeKeptUp(ctx context.Context, v workerView) bool {
 	cc := newClaudeCalls(v.Root)
-	defer cc.close()
-	rows, err := listClaudeSessionsFunc(withClaudeCalls(ctx, cc))
+	defer cc.Close()
+	rows, err := removalpass.ListClaudeSessionsFunc(removalpass.WithClaudeCalls(ctx, cc))
 	if err != nil {
 		return false
 	}
-	home := userHomeDir()
-	jobsDir := recordStoreRoot(v.Spec.Records, home, os.Getenv)
+	home := enginebase.HomeDir()
+	jobsDir := removal.RecordStoreRoot(v.Spec.Records, home, os.Getenv)
 	if jobsDir == "" {
 		return false
 	}
@@ -77,7 +81,7 @@ func readWakeKeptUp(ctx context.Context, v workerView) bool {
 }
 
 // keptUpObserved is the listing and job state half of readWakeKeptUp.
-func keptUpObserved(obs workerObservation, js jobState) bool {
+func keptUpObserved(obs workerObservation, js sessionlist.JobState) bool {
 	if !obs.Listed || !obs.ShortIDMatches || obs.SharedShortID || !obs.LiveProcess {
 		return false
 	}

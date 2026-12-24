@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/stagedremove"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -74,7 +75,7 @@ func TestStagedRemainsReason_PastesTheNameOrNoCommand(t *testing.T) {
 		if err := workspace.SaveState(dir, &workspace.InstanceState{Lifecycle: workspace.LifecycleRemoving}); err != nil {
 			t.Fatal(err)
 		}
-		reason := stagedRemainsReason(dir)
+		reason := removalpass.StagedRemainsReason(dir)
 		if reason == "" {
 			t.Fatalf("name %q: no reason for a half-removed instance with staging", c.name)
 		}

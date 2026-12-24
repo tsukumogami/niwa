@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -179,11 +181,11 @@ func TestWatchDiscard_ARuleThatCantBeAskedKeepsTheWholeReview(t *testing.T) {
 		},
 		"session facts": {
 			arrange: func(t *testing.T, _ *discardEnv) {
-				prev := unitSessionFactsFunc
-				unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+				prev := removalpass.UnitSessionFactsFunc
+				removalpass.UnitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 					return nil, false
 				}
-				t.Cleanup(func() { unitSessionFactsFunc = prev })
+				t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 			},
 			want: "the removal rule couldn't be asked: its sessions' facts could not be read",
 		},
@@ -239,8 +241,8 @@ func TestWatchDiscard_AnInstanceRemovedMeanwhileKeepsTheJobDirectory(t *testing.
 	var out bytes.Buffer
 	disc := &discarder{
 		ctx: context.Background(), out: &out, root: d.root, src: src,
-		gate:   newRemovalGate(d.root, removeStepWatchDiscard, &out),
-		onReap: newOnReapStep(d.root, &out),
+		gate:   removalpass.NewRemovalGate(d.root, removeStepWatchDiscard, &out),
+		onReap: removalpass.NewOnReapStep(d.root, &out),
 	}
 
 	why := disc.discardWhy(discardRow{handle: rec.Handle, rec: rec})

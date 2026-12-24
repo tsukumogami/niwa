@@ -16,9 +16,11 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -183,7 +185,7 @@ func resolveDiscardTarget(root, arg string) (discardTarget, error) {
 	if err != nil {
 		return discardTarget{}, fmt.Errorf("niwa: cannot discard for %s: the workspace's session records can't be read: %w", t.name, err)
 	}
-	if m, ok := firstEphemeral(mappingsByInstance(mappings)[filepath.Clean(dir)]); ok {
+	if m, ok := removalpass.FirstEphemeral(removalpass.MappingsByInstance(mappings)[filepath.Clean(dir)]); ok {
 		jobsDir, err := oneUnitJobsRoot()
 		if err != nil {
 			return discardTarget{}, fmt.Errorf("niwa: cannot discard for %s: the jobs root can't be resolved: %w", t.name, err)
@@ -234,7 +236,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 		return err
 	}
 
-	show, err := discardNotice(t, paths, rec, patchSize, time.Now().Add(keptRestoreWindow()))
+	show, err := discardNotice(t, paths, rec, patchSize, time.Now().Add(removalpass.KeptRestoreWindow()))
 	if err != nil {
 		return refuse("%w", err)
 	}
@@ -256,7 +258,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 
 	// A record already there that doesn't count confirmed nothing, so its
 	// paths aren't carried over.
-	ledger := removal.NewLedgerStore(userHomeDir(), root)
+	ledger := removal.NewLedgerStore(enginebase.HomeDir(), root)
 	now := time.Now()
 	var next removal.DiscardRecord
 	if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
@@ -308,9 +310,9 @@ func confirmDiscard(t discardTarget, show string) (release func(), err error) {
 	}
 	discardConfirmed()
 
-	release, err = takeInstanceLock(t.base.Instance, verbDiscard)
+	release, err = instancelock.Take(t.base.Instance, verbDiscard)
 	if err != nil {
-		return nil, t.refuse("%s; try again once it is done", instanceLockReason(err))
+		return nil, t.refuse("%s; try again once it is done", instancelock.Reason(err))
 	}
 	if created, err := removal.InstanceCreated(t.base.Instance); err != nil || !created.Equal(t.created) {
 		release()
@@ -338,9 +340,9 @@ func discardCommit(ctx context.Context, out io.Writer, root, target, repo, commi
 		return t.refuse("%s is too short for a commit; give at least %d characters of its id", keptScrub(commit), discardCommitMin)
 	}
 	repo = filepath.ToSlash(filepath.Clean(repo))
-	env := newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
-	releases := release.Load(userHomeDir(), root, t.name, t.created)
+	releases := release.Load(enginebase.HomeDir(), root, t.name, t.created)
 	verdict := handVerdict(ctx, env, root, t.base.Instance, t.created, releases, nil, nil)
 	named := func(c removal.LostCommit) bool {
 		return c.Repo == repo && strings.HasPrefix(c.Commit, strings.ToLower(commit))
@@ -368,7 +370,7 @@ func discardCommit(ctx context.Context, out io.Writer, root, target, repo, commi
 		return t.refuse("more than one lost commit starts with %s; give more of its id", keptScrub(commit))
 	}
 	c := found[0]
-	ledger := removal.NewLedgerStore(userHomeDir(), root)
+	ledger := removal.NewLedgerStore(enginebase.HomeDir(), root)
 	next := func(now time.Time) removal.DiscardRecord {
 		var r removal.DiscardRecord
 		if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
@@ -478,23 +480,4 @@ unchanged tracked files, is deleted with the instance.
 		b.WriteString("The patch is the exception: if it changes, the instance is kept.\n")
 	}
 	return b.String(), nil
-}
-
-// discardPolicy is what lets the rule release a unit's discarded paths. Only
-// a pass that moves them into the kept set before it removes the instance
-// sets it on its policy.
-func discardPolicy(workspaceRoot string, cfg *config.WorkspaceConfig) *removal.DiscardPolicy {
-	return &removal.DiscardPolicy{
-		Ledger: removal.NewLedgerStore(userHomeDir(), workspaceRoot),
-		PatchHeld: func(u removal.Unit, patch removal.DiscardPatch) bool {
-			created, err := removal.InstanceCreated(u.InstancePath)
-			if err != nil {
-				return false
-			}
-			entry, err := workspaceKeptSet(workspaceRoot, cfg, "reap").HeldDiscard(filepath.Base(u.InstancePath), created, func(f removal.KeptEntryFile) bool {
-				return f.Path == patch.Path && strings.EqualFold(f.SHA256, patch.SHA256)
-			})
-			return err == nil && entry != ""
-		},
-	}
 }

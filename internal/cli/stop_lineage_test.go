@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -176,8 +177,8 @@ func stopLineageFixture(t *testing.T) *stopFixture {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
 	seedLineageWorker(t, f.root, tgtAlpha, lineageManagerA, lineageManagerADispatch, linksource.Observed)
 	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
@@ -248,9 +249,9 @@ func TestStopAKeylessManagersWorkerIsLeftFinished(t *testing.T) {
 	if err != nil || js.State != "stopped" {
 		t.Fatalf("job state after the stop = %+v, %v; want stopped", js, err)
 	}
-	rows, _ := listClaudeSessionsFunc(context.Background())
+	rows, _ := removalpass.ListClaudeSessionsFunc(context.Background())
 	for _, r := range rows {
-		if r.SessionID == tgtAlpha.sessionID && r.running() {
+		if r.SessionID == tgtAlpha.sessionID && r.Running() {
 			t.Fatalf("listing row %+v still shows a process", r)
 		}
 	}
@@ -326,8 +327,8 @@ func TestStopAKeyedManagerStopsItsSubtree(t *testing.T) {
 	tgtSeed(t, f.root, tgtBeta)
 	seedLineageWorker(t, f.root, tgtBeta, lineageManagerB, lineageManagerBDispatch, linksource.Keyed)
 	f.job(t, tgtBeta.sessionID, stopJob(tgtBeta.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtBeta)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtBeta)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtBeta)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtBeta)}
 	withoutAgentVariables(t)
 	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
 	out, err := f.run(t, "--json", tgtBeta.sessionID)
@@ -366,8 +367,8 @@ func unlinkedLineageFixture(t *testing.T) *stopFixture {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
 	seedUnlinkedWorker(t, f.root, tgtAlpha)
 	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
@@ -423,8 +424,8 @@ func recordLineageFixture(t *testing.T, recordParent string) *stopFixture {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
 	seedRecordLinkedWorker(t, f.root, tgtAlpha, recordParent)
 	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
@@ -490,8 +491,8 @@ func TestStopAPreFixWorkerIsNotAcceptedOnAProcessIDMatch(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
 	seedUnlinkedWorker(t, f.root, tgtAlpha)
 	if err := workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{

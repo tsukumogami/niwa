@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -252,12 +253,12 @@ type lockedReview struct {
 // names no pull request, or may not be for the commit under review.
 func (t draftReview) lock(verb, name string) (lockedReview, error) {
 	m := t.match
-	release, err := takeInstanceLock(t.instance, verb)
+	release, err := instancelock.Take(t.instance, verb)
 	if errors.Is(err, workspace.ErrLockHeld) {
-		return lockedReview{}, refuseReview(clidoc.ReasonInstanceLocked, "the instance of %s is busy: %s; try again once it finishes", m.Record.Handle, instanceLockReason(err))
+		return lockedReview{}, refuseReview(clidoc.ReasonInstanceLocked, "the instance of %s is busy: %s; try again once it finishes", m.Record.Handle, instancelock.Reason(err))
 	}
 	if err != nil {
-		return lockedReview{}, fmt.Errorf("niwa: error: cannot lock the instance of %s: %s", m.Record.Handle, instanceLockReason(err))
+		return lockedReview{}, fmt.Errorf("niwa: error: cannot lock the instance of %s: %s", m.Record.Handle, instancelock.Reason(err))
 	}
 	fail := func(err error) (lockedReview, error) {
 		release()

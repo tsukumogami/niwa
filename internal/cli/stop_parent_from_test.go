@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -91,8 +92,8 @@ func parentFromStopFixture(t *testing.T, entryParent, recordParent string) *stop
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	seedParentFromRecords(t, f.root, tgtAlpha, entryParent, recordParent)
 	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 	return f

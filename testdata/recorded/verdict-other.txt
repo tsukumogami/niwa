@@ -1,0 +1,51 @@
+niwa reap --verdict-only --json other-stopped
+exit 0
+--- standard output
+{
+  "schema": "niwa.verdicts/v1",
+  "judgment": [
+    "scan",
+    "hand",
+    "gate",
+    "session",
+    "liveness"
+  ],
+  "units": [
+    {
+      "instance": "other-stopped",
+      "verdict": "keep",
+      "reached": true,
+      "checks": [
+        {
+          "check": "liveness",
+          "paths": [],
+          "evidence": "its session is stopped and it carries no retire mark",
+          "answer": "held",
+          "due": false
+        }
+      ],
+      "paths": [
+        {
+          "path": ".niwa/",
+          "class": "generated",
+          "notice": ""
+        },
+        {
+          "path": "job:state.json",
+          "class": "generated",
+          "notice": ""
+        }
+      ],
+      "trim": [],
+      "trim_kept": [],
+      "over": {
+        "state": "no-command",
+        "answer": "no_command",
+        "note": "the workspace has no [session.over] command",
+        "mark": null
+      },
+      "removal_answer": "held"
+    }
+  ]
+}
+--- standard error

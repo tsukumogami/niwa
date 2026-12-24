@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // These tests pin the answer each kind of keep gives: held for something
@@ -28,45 +29,45 @@ func assertNoHeldWords(t *testing.T, text string) {
 }
 
 func TestClassRows_ConfigReReadAnswer(t *testing.T) {
-	if got := configAnswer("core.fsmonitor"); got != clidoc.AnswerHeld {
+	if got := removalpass.ConfigAnswer("core.fsmonitor"); got != clidoc.AnswerHeld {
 		t.Errorf("a key found: %q, want held", got)
 	}
-	if got := configAnswer(""); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.ConfigAnswer(""); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a read that failed: %q, want could-not-check", got)
 	}
 }
 
 func TestClassRows_RemovalStepAnswer(t *testing.T) {
 	found := fmt.Errorf("wrapped: %w", &removal.WalkStop{Path: "/x", Reason: "holds a repository"})
-	if got := removeStepAnswer(found); got != clidoc.AnswerHeld {
+	if got := removalpass.RemoveStepAnswer(found); got != clidoc.AnswerHeld {
 		t.Errorf("a walk stop on something found: %q, want held", got)
 	}
 	failed := &removal.WalkStop{Path: "/x", Reason: "read failed", Changed: true}
-	if got := removeStepAnswer(failed); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RemoveStepAnswer(failed); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a walk stop on a failed read: %q, want could-not-check", got)
 	}
-	if got := removeStepAnswer(errors.New("rename failed")); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RemoveStepAnswer(errors.New("rename failed")); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a plain failure: %q, want could-not-check", got)
 	}
 }
 
 func TestClassRows_AnswerOrKeepsAnExistingAnswer(t *testing.T) {
-	held := withAnswer(errors.New("found"), clidoc.AnswerHeld)
-	if got := refusalAnswerOf(answerOr(held, clidoc.AnswerCouldNotCheck)); got != clidoc.AnswerHeld {
+	held := removalpass.WithAnswer(errors.New("found"), clidoc.AnswerHeld)
+	if got := removalpass.RefusalAnswerOf(answerOr(held, clidoc.AnswerCouldNotCheck)); got != clidoc.AnswerHeld {
 		t.Errorf("an answered error: %q, want held kept", got)
 	}
-	if got := refusalAnswerOf(answerOr(errors.New("read"), clidoc.AnswerCouldNotCheck)); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RefusalAnswerOf(answerOr(errors.New("read"), clidoc.AnswerCouldNotCheck)); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a bare error: %q, want could-not-check", got)
 	}
 }
 
 func TestClassRows_GuardStopKeepsTheGuardsAnswer(t *testing.T) {
-	err := guardStop(withAnswer(errors.New("a directory appeared"), clidoc.AnswerHeld), "nothing")
-	if got := refusalAnswerOf(err); got != clidoc.AnswerHeld {
+	err := guardStop(removalpass.WithAnswer(errors.New("a directory appeared"), clidoc.AnswerHeld), "nothing")
+	if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerHeld {
 		t.Errorf("appeared: %q, want held", got)
 	}
 	err = guardStop(errors.New("reading the root failed"), "nothing")
-	if got := refusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("read failed: %q, want could-not-check", got)
 	}
 	assertNoHeldWords(t, err.Error())
@@ -74,11 +75,11 @@ func TestClassRows_GuardStopKeepsTheGuardsAnswer(t *testing.T) {
 
 func TestClassRows_WorkspaceRemovalAnswer(t *testing.T) {
 	held := workspaceRemovalAnswer(errors.New("kept the workspace root: instance a appeared"))
-	if got := refusalAnswerOf(held); got != clidoc.AnswerHeld {
+	if got := removalpass.RefusalAnswerOf(held); got != clidoc.AnswerHeld {
 		t.Errorf("an instance found in the root: %q, want held", got)
 	}
 	failed := workspaceRemovalAnswer(errors.New("removing the root: permission denied"))
-	if got := refusalAnswerOf(failed); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RefusalAnswerOf(failed); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a removal that failed: %q, want could-not-check", got)
 	}
 	if workspaceRemovalAnswer(nil) != nil {
@@ -87,31 +88,31 @@ func TestClassRows_WorkspaceRemovalAnswer(t *testing.T) {
 }
 
 func TestClassRows_RecordedSessionAnswer(t *testing.T) {
-	if got := recordedSessionAnswer("its agent never removes a session's record"); got != clidoc.AnswerHeld {
+	if got := removalpass.RecordedSessionAnswer("its agent never removes a session's record"); got != clidoc.AnswerHeld {
 		t.Errorf("a record found: %q, want held", got)
 	}
-	if got := recordedSessionAnswer("the session store couldn't be read"); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.RecordedSessionAnswer("the session store couldn't be read"); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a store that couldn't be read: %q, want could-not-check", got)
 	}
 }
 
 func TestClassRows_KeptUnitAnswerAndWord(t *testing.T) {
-	if got := (keptUnit{Reason: "x"}).answer(); got != clidoc.AnswerHeld {
+	if got := (removalpass.KeptUnit{Reason: "x"}).Answer(); got != clidoc.AnswerHeld {
 		t.Errorf("a reason: %q, want held", got)
 	}
-	if got := (keptUnit{Reason: "x", Class: clidoc.AnswerCouldNotCheck}).answer(); got != clidoc.AnswerCouldNotCheck {
+	if got := (removalpass.KeptUnit{Reason: "x", Class: clidoc.AnswerCouldNotCheck}).Answer(); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a failed step: %q, want could-not-check", got)
 	}
-	if keptWord(clidoc.AnswerCouldNotCheck) != "could not check" || keptWord(clidoc.AnswerHeld) != "held" {
+	if removalpass.KeptWord(clidoc.AnswerCouldNotCheck) != "could not check" || removalpass.KeptWord(clidoc.AnswerHeld) != "held" {
 		t.Error("keptWord does not map the two answers")
 	}
 }
 
 func TestClassRows_ChangeKeepUnreadMark(t *testing.T) {
-	if got := changeKeep([]string{"mark could not be read"}, []string{"mark could not be read"}).Answer; got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.ChangeKeep([]string{"mark could not be read"}, []string{"mark could not be read"}).Answer; got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("only an unread diff: %q, want could-not-check", got)
 	}
-	if got := changeKeep([]string{"a", "b"}, []string{"b"}).Answer; got != clidoc.AnswerHeld {
+	if got := removalpass.ChangeKeep([]string{"a", "b"}, []string{"b"}).Answer; got != clidoc.AnswerHeld {
 		t.Errorf("a found change: %q, want held", got)
 	}
 }
@@ -154,10 +155,10 @@ func TestClassRows_CleanupInstanceOnDisk(t *testing.T) {
 }
 
 func TestClassRows_HeldAndFailedWhy(t *testing.T) {
-	if got := heldWhy("r").Answer; got != clidoc.AnswerHeld {
+	if got := removalpass.HeldWhy("r").Answer; got != clidoc.AnswerHeld {
 		t.Errorf("heldWhy: %q", got)
 	}
-	f := failedWhy("could not read it")
+	f := removalpass.FailedWhy("could not read it")
 	if f.Answer != clidoc.AnswerCouldNotCheck {
 		t.Errorf("failedWhy: %q", f.Answer)
 	}
@@ -165,11 +166,11 @@ func TestClassRows_HeldAndFailedWhy(t *testing.T) {
 }
 
 func TestClassRows_VerdictAndRecordAnswers(t *testing.T) {
-	if got := verdictAnswer(removal.Verdict{Kind: removal.Reap}); got != clidoc.AnswerRemoved {
+	if got := removalpass.VerdictAnswer(removal.Verdict{Kind: removal.Reap}); got != clidoc.AnswerRemoved {
 		t.Errorf("a reap verdict: %q, want removed", got)
 	}
 	// A keep with no check to class it is held: something kept it.
-	if got := verdictAnswer(removal.Verdict{Kind: removal.Keep}); got != clidoc.AnswerHeld {
+	if got := removalpass.VerdictAnswer(removal.Verdict{Kind: removal.Keep}); got != clidoc.AnswerHeld {
 		t.Errorf("a keep without checks: %q, want held", got)
 	}
 	if got := recordAnswer(&removal.UnitRecord{}); got != "" {
@@ -191,13 +192,13 @@ func TestClassRows_VerdictAndRecordAnswers(t *testing.T) {
 
 func TestClassRows_WatchDiscardKeepAnswers(t *testing.T) {
 	// A stop that failed can't tell what the session holds.
-	if got := failedWhy("claude stop abc failed: exit status 1"); got.Answer != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.FailedWhy("claude stop abc failed: exit status 1"); got.Answer != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a failed stop: %q", got.Answer)
 	} else {
 		assertNoHeldWords(t, got.Reason)
 	}
 	// A refusal that names a reason is something found.
-	if got := heldWhy("claude rm refused it: x"); got.Answer != clidoc.AnswerHeld {
+	if got := removalpass.HeldWhy("claude rm refused it: x"); got.Answer != clidoc.AnswerHeld {
 		t.Errorf("a refusal with a reason: %q", got.Answer)
 	}
 }
@@ -205,7 +206,7 @@ func TestClassRows_WatchDiscardKeepAnswers(t *testing.T) {
 // A keep whose every check couldn't run answers could-not-check.
 func TestClassRows_VerdictOfFailedChecksIsCouldNotCheck(t *testing.T) {
 	v := removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{{Class: removal.KeepCouldNotCheck, Evidence: "x"}}}
-	if got := verdictAnswer(v); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.VerdictAnswer(v); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("a keep of failed checks: %q, want could-not-check", got)
 	}
 }
@@ -214,8 +215,8 @@ func TestClassRows_VerdictOfFailedChecksIsCouldNotCheck(t *testing.T) {
 // unpushed.
 func TestClassRows_ScanErrorDetailNeverSaysUnpushed(t *testing.T) {
 	for _, bad := range []string{"unpushed", "--force", "discard"} {
-		if strings.Contains(cleanupScanErrorDetail, bad) {
-			t.Errorf("scan-error detail %q says %q", cleanupScanErrorDetail, bad)
+		if strings.Contains(removalpass.CleanupScanErrorDetail, bad) {
+			t.Errorf("scan-error detail %q says %q", removalpass.CleanupScanErrorDetail, bad)
 		}
 	}
 }

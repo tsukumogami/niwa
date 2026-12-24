@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -23,7 +24,6 @@ import (
 type fakeGitHub struct {
 	mu       sync.Mutex
 	requests []string
-	auth     []string
 }
 
 func newFakeGitHub(t *testing.T, answer http.HandlerFunc) *fakeGitHub {
@@ -32,7 +32,6 @@ func newFakeGitHub(t *testing.T, answer http.HandlerFunc) *fakeGitHub {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		g.requests = append(g.requests, r.URL.Path+" "+r.URL.Query().Get("head"))
-		g.auth = append(g.auth, r.Header.Get("Authorization"))
 		g.mu.Unlock()
 		answer(w, r)
 	}))
@@ -90,15 +89,15 @@ func newForgeFixture(t *testing.T) *forgeFixture {
 	t.Helper()
 	f := &forgeFixture{passFixture: newPassFixture(t)}
 	t.Setenv("HOME", filepath.Dir(f.jobsDir))
-	prevEval, prevScan := evaluateFunc, extraScanOptions
-	evaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
+	prevEval, prevScan := removalpass.EvaluateFunc, removalpass.ExtraScanOptions
+	removalpass.EvaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
 		return removal.Verdict{Kind: removal.Reap}
 	}
-	extraScanOptions = []workspace.ScanOption{
+	removalpass.ExtraScanOptions = []workspace.ScanOption{
 		workspace.WithGitCommand(plainScanGit),
 		workspace.WithRemoteFetch(plainScanFetch(t)),
 	}
-	t.Cleanup(func() { evaluateFunc, extraScanOptions = prevEval, prevScan })
+	t.Cleanup(func() { removalpass.EvaluateFunc, removalpass.ExtraScanOptions = prevEval, prevScan })
 	return f
 }
 
@@ -138,10 +137,10 @@ func (f *forgeFixture) addInstance(t *testing.T, name, repo string, branches ...
 }
 
 // judge runs the pass niwa reap --verdict-only runs.
-func (f *forgeFixture) judge(t *testing.T) passResult {
+func (f *forgeFixture) judge(t *testing.T) removalpass.PassResult {
 	t.Helper()
-	res, err := runPass(context.Background(), f.root, passVerdictOnly,
-		passScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly,
+		removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +159,12 @@ func remoteHasBranch(bare, branch string) bool {
 
 // keptUnchecked fails unless the unit was judged and kept only because a
 // check couldn't run.
-func keptUnchecked(t *testing.T, res passResult, name string) {
+func keptUnchecked(t *testing.T, res removalpass.PassResult, name string) {
 	t.Helper()
 	u := verdictByName(t, res.Verdicts, name)
-	if !u.Reached || u.Verdict.Kind != removal.Keep || verdictAnswer(u.Verdict) != "could-not-check" {
+	if !u.Reached || u.Verdict.Kind != removal.Keep || removalpass.VerdictAnswer(u.Verdict) != "could-not-check" {
 		t.Errorf("%s: reached %t, %v, answer %s (%s); want a keep that could not check",
-			name, u.Reached, u.Verdict.Kind, verdictAnswer(u.Verdict), describeItems(u.Verdict.Checks))
+			name, u.Reached, u.Verdict.Kind, removalpass.VerdictAnswer(u.Verdict), describeItems(u.Verdict.Checks))
 	}
 }
 
@@ -224,7 +223,7 @@ func TestForgeLimit_AFailedLookupIsNotAskedAgain(t *testing.T) {
 	f := newForgeFixture(t)
 	f.addInstance(t, "test-ws-a", "widget", "feat-x")
 	f.addInstance(t, "test-ws-b", "widget", "feat-x")
-	extraScanOptions = append(extraScanOptions, workspace.WithNetworkTimeout(3*time.Second))
+	removalpass.ExtraScanOptions = append(removalpass.ExtraScanOptions, workspace.WithNetworkTimeout(3*time.Second))
 	release := make(chan struct{})
 	gh := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/pulls") {

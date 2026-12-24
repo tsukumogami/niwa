@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The unpushed-work scan checks a repository's configuration and then starts
@@ -93,11 +94,11 @@ func TestVerdictPass_AProgramAddedAfterTheScansCheckAndStillConfiguredKeepsAndSa
 			t.Run(fmt.Sprintf("%s, planted %t", tc.name, planted), func(t *testing.T) {
 				f := newPassFixture(t)
 				// The rule finds nothing, so only the scan can keep.
-				prev := evaluateFunc
-				evaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
+				prev := removalpass.EvaluateFunc
+				removalpass.EvaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
 					return removal.Verdict{Kind: removal.Reap}
 				}
-				t.Cleanup(func() { evaluateFunc = prev })
+				t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 				clone := f.clone
 				remote := filepath.Join(filepath.Dir(f.root), "remote", "app.git")
 				passGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -150,11 +151,11 @@ func TestVerdictPass_AScanWhoseSecondReadFailsKeepsAndSaysAProgramMayHaveRun(t *
 	for _, broken := range []bool{true, false} {
 		t.Run(fmt.Sprintf("broken %t", broken), func(t *testing.T) {
 			f := newPassFixture(t)
-			prev := evaluateFunc
-			evaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
+			prev := removalpass.EvaluateFunc
+			removalpass.EvaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
 				return removal.Verdict{Kind: removal.Reap}
 			}
-			t.Cleanup(func() { evaluateFunc = prev })
+			t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 			after := ":"
 			if broken {
 				after = fmt.Sprintf("echo '[broken' >> '%s'", filepath.Join(f.clone, ".git", "config"))

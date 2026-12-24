@@ -28,6 +28,8 @@ const modulePath = "github.com/tsukumogami/niwa"
 // under one.
 var forbiddenPackages = []string{
 	"internal/cli",           // every command: dispatch, resume, retask, destroy, reap
+	"internal/removalpass",   // the removal pass, which reaps instances
+	"internal/instancelock",  // takes an instance's lock
 	"internal/workspace",     // creates, applies and destroys instances
 	"internal/worktree",      // creates and removes worktrees
 	"internal/watch",         // the review watcher, which launches sessions

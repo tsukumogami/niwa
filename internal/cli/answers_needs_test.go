@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // needsWaitDoc is a needs document whose wait is in effect for session, with
@@ -65,7 +66,7 @@ func TestReadNeeds(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, why := readNeeds(&capBuffer{buf: []byte(c.doc)}, sid)
+			got, why := removalpass.ReadNeeds(&removalpass.CapBuffer{Buf: []byte(c.doc)}, sid)
 			if why != c.why {
 				t.Fatalf("why = %q, want %q", why, c.why)
 			}
@@ -80,7 +81,7 @@ func TestReadNeeds(t *testing.T) {
 			}
 		})
 	}
-	if _, why := readNeeds(&capBuffer{buf: []byte("{}"), over: true}, sid); why != "the needs document is over 64 KiB" {
+	if _, why := removalpass.ReadNeeds(&removalpass.CapBuffer{Buf: []byte("{}"), Over: true}, sid); why != "the needs document is over 64 KiB" {
 		t.Errorf("an over-long document: %q", why)
 	}
 }
@@ -245,21 +246,21 @@ func TestNeedsReadFailuresCantTell(t *testing.T) {
 // on.
 func TestNeedsConfiguredGate(t *testing.T) {
 	f := newAnswerFixture(t, "")
-	g := newAnswerGate(f.home, answerActBudget)
-	if g.needsConnected(f.root) {
+	g := newAnswerGate(f.home, removalpass.AnswerActBudget)
+	if g.NeedsConnected(f.root) {
 		t.Fatal("a workspace with no needs table reads connected")
 	}
-	if n := g.needs(observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root}); n.Configured {
+	if n := g.Needs(observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root}); n.Configured {
 		t.Fatalf("no needs table gave %+v", n)
 	}
 	f.writeConfig(t, answersTable("needs", ".niwa/answers/needs.sh"))
-	g = newAnswerGate(f.home, answerActBudget)
-	if !g.needsConnected(f.root) {
+	g = newAnswerGate(f.home, removalpass.AnswerActBudget)
+	if !g.NeedsConnected(f.root) {
 		t.Fatal("a needs table doesn't read connected")
 	}
 	f.writeConfig(t, "[session.answers.needs\n")
-	g = newAnswerGate(f.home, answerActBudget)
-	if g.needsConnected(f.root) {
+	g = newAnswerGate(f.home, removalpass.AnswerActBudget)
+	if g.NeedsConnected(f.root) {
 		t.Fatal("an unreadable configuration reads connected")
 	}
 }

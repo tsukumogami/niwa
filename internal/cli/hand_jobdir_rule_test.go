@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -21,7 +23,7 @@ import (
 func secondJobSession(t *testing.T, root, jobDir string, fake *fakeClaudeSessions) string {
 	t.Helper()
 	writeTestMapping(t, root, otherSID, filepath.Join(root, "alpha"), "")
-	fake.rows = append(fake.rows, claudeSessionRow{ID: otherSID[:8], SessionID: otherSID})
+	fake.rows = append(fake.rows, removalpass.ClaudeSessionRow{ID: otherSID[:8], SessionID: otherSID})
 	second := filepath.Join(filepath.Dir(jobDir), otherSID[:8])
 	if err := os.MkdirAll(filepath.Join(second, "tmp"), 0o700); err != nil {
 		t.Fatal(err)
@@ -54,7 +56,7 @@ func assertDestroyKept(t *testing.T, root string, fake *fakeClaudeSessions, err 
 // waivedRecords is every waived item in the workspace's removal records.
 func waivedRecords(t *testing.T, root string) []release.Waived {
 	t.Helper()
-	recs, err := release.Removals(userHomeDir(), root, time.Now(), "")
+	recs, err := release.Removals(enginebase.HomeDir(), root, time.Now(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,14 +342,14 @@ func TestDestroyWorkspaceJudgesEveryInstanceWhenTheRecordsStopReading(t *testing
 	// alpha's directory is looked up first: beta's record stops reading then,
 	// after the sessions to remove were chosen.
 	lookups := 0
-	prevList := listJobsRoot
-	listJobsRoot = func(dir string) ([]os.DirEntry, error) {
+	prevList := removalpass.ListJobsRoot
+	removalpass.ListJobsRoot = func(dir string) ([]os.DirEntry, error) {
 		if lookups++; lookups == 1 {
 			mode(0)
 		}
 		return prevList(dir)
 	}
-	t.Cleanup(func() { listJobsRoot = prevList })
+	t.Cleanup(func() { removalpass.ListJobsRoot = prevList })
 	prevAfter := afterDestroyJudgment
 	afterDestroyJudgment = func(string) { mode(0o600) }
 	t.Cleanup(func() { afterDestroyJudgment = prevAfter })
@@ -435,7 +437,7 @@ func TestAnUnreadableJobDirectoryKeepsEverything(t *testing.T) {
 	for _, name := range []string{"the jobs root", "a directory in the job directory"} {
 		t.Run("cleanup, "+name, func(t *testing.T) {
 			f := newCleanupFixture(t)
-			cleanupVetFunc = vetBeforeRemoval
+			cleanupVetFunc = removalpass.VetBeforeRemoval
 			f.seed(t, tgtAlpha)
 			scratch := filepath.Join(f.jobs, tgtAlpha.sessionID[:8], "tmp")
 			if err := os.MkdirAll(scratch, 0o700); err != nil {
@@ -462,12 +464,12 @@ func TestAnUnreadableJobDirectoryKeepsEverything(t *testing.T) {
 func failJobsRootListing(t *testing.T) *int {
 	t.Helper()
 	calls := 0
-	prev := listJobsRoot
-	listJobsRoot = func(root string) ([]os.DirEntry, error) {
+	prev := removalpass.ListJobsRoot
+	removalpass.ListJobsRoot = func(root string) ([]os.DirEntry, error) {
 		calls++
 		return nil, &os.PathError{Op: "open", Path: root, Err: os.ErrPermission}
 	}
-	t.Cleanup(func() { listJobsRoot = prev })
+	t.Cleanup(func() { removalpass.ListJobsRoot = prev })
 	return &calls
 }
 
@@ -516,7 +518,7 @@ func TestAJobsRootUnlistedAfterTheVetKeepsEverything(t *testing.T) {
 			assertCleanupKeptAll(t, f, tgtAlpha)
 		})
 	}
-	if got := vetAnswer(&jobsRootUnlistedError{err: os.ErrPermission}); got != clidoc.AnswerCouldNotCheck {
+	if got := removalpass.VetAnswer(&removalpass.JobsRootUnlistedError{Err: os.ErrPermission}); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("answer = %q, want %q", got, clidoc.AnswerCouldNotCheck)
 	}
 }
@@ -655,12 +657,12 @@ func TestDestroyKeepsEverythingWhenTheSessionsChange(t *testing.T) {
 			writeTestMapping(t, root, otherSID, filepath.Join(root, "alpha"), "")
 		},
 		"a session listed since": func(t *testing.T, root string, fake *fakeClaudeSessions) {
-			fake.rows = append([]claudeSessionRow(nil), fake.rows...)
-			fake.rows = append(fake.rows, claudeSessionRow{ID: "33333333", SessionID: "33333333-3333-4333-8333-333333333333"})
+			fake.rows = append([]removalpass.ClaudeSessionRow(nil), fake.rows...)
+			fake.rows = append(fake.rows, removalpass.ClaudeSessionRow{ID: "33333333", SessionID: "33333333-3333-4333-8333-333333333333"})
 			writeTestMapping(t, root, "33333333-3333-4333-8333-333333333333", filepath.Join(root, "alpha"), "")
 		},
 		"a session running again": func(t *testing.T, root string, fake *fakeClaudeSessions) {
-			fake.rows = []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID, PID: 7}, {ID: otherSID[:8], SessionID: otherSID}}
+			fake.rows = []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID, PID: 7}, {ID: otherSID[:8], SessionID: otherSID}}
 		},
 		"a listing that fails": func(t *testing.T, root string, fake *fakeClaudeSessions) {
 			fake.listErr = context.DeadlineExceeded
@@ -674,15 +676,15 @@ func TestDestroyKeepsEverythingWhenTheSessionsChange(t *testing.T) {
 					confirm, args = "testws", nil
 				}
 				root, _, fake := destroyVetSetup(t, !whole, whole, confirm)
-				fake.rows = append(fake.rows, claudeSessionRow{ID: otherSID[:8], SessionID: otherSID})
+				fake.rows = append(fake.rows, removalpass.ClaudeSessionRow{ID: otherSID[:8], SessionID: otherSID})
 				if whole {
 					prev := afterDestroyJudgment
 					afterDestroyJudgment = func(string) { change(t, root, fake) }
 					t.Cleanup(func() { afterDestroyJudgment = prev })
 				} else {
-					prev := atFlipFunc
-					atFlipFunc = func(string) { change(t, root, fake) }
-					t.Cleanup(func() { atFlipFunc = prev })
+					prev := removalpass.AtFlipFunc
+					removalpass.AtFlipFunc = func(string) { change(t, root, fake) }
+					t.Cleanup(func() { removalpass.AtFlipFunc = prev })
 				}
 				err := runDestroy(destroyCmd, args)
 				assertDestroyKept(t, root, fake, err, ownerSID)
@@ -698,13 +700,13 @@ func TestDestroyKeepsEverythingWhenTheSessionsChange(t *testing.T) {
 // removal: the guarded call lists again and refuses a row that changed, so a
 // session that came back since keeps everything.
 func TestCleanupsClaudeRmRefusesASessionThatChanged(t *testing.T) {
-	for name, row := range map[string]claudeSessionRow{
+	for name, row := range map[string]removalpass.ClaudeSessionRow{
 		"running again":    {ID: ownerSID[:8], SessionID: ownerSID, PID: 7},
 		"another short id": {ID: "33333333", SessionID: ownerSID},
 		"another session":  {ID: ownerSID[:8], SessionID: otherSID},
 	} {
-		installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{row}})
-		if _, err := stoppedSessionRow(withRemovalSession(context.Background(), ownerSID), ownerSID[:8]); err == nil {
+		installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{row}})
+		if _, err := removalpass.StoppedSessionRow(removalpass.WithRemovalSession(context.Background(), ownerSID), ownerSID[:8]); err == nil {
 			t.Errorf("%s: the guarded claude rm would go ahead", name)
 		}
 	}

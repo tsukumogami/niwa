@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // reapScrubToken is a GitHub token shape ScrubEvidence knows by its own
@@ -25,8 +26,8 @@ func TestRemovalGate_SpareLineScrubsTheNameAndTheReason(t *testing.T) {
 	inst := filepath.Join(root, "test-ws-"+reapScrubToken)
 
 	var out bytes.Buffer
-	gate := newRemovalGate(root, removeStepReap, &out)
-	if gate.ask(inst, nil) {
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &out)
+	if gate.Ask(inst, nil) {
 		t.Fatal("ask allowed a path the command refused")
 	}
 	want := `niwa: kept test-ws-[redacted]: reason from before_remove: "password=[redacted] red"` + "\n"
@@ -42,8 +43,8 @@ func TestOnReap_WarningAndOutputAreScrubbed(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	appendOnReapConfig(t, root, `command = "printf 'closed token=hunter2\\n'; printf 'bad Authorization: Bearer abc.def\\n' >&2; exit 1"`)
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
-	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
+	step := removalpass.NewOnReapStep(root, &buf)
+	if step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != removalpass.OnReapFailed {
 		t.Fatal("a failed run did not report a failed run")
 	}
 	want := "niwa: on-reap for session " + reapDeadSessionID + ": closed token=[redacted]\n" +
@@ -53,7 +54,7 @@ func TestOnReap_WarningAndOutputAreScrubbed(t *testing.T) {
 	}
 
 	buf.Reset()
-	step.warn("id-"+reapScrubToken, "\x1b]0;title\x07reason")
+	step.Warn("id-"+reapScrubToken, "\x1b]0;title\x07reason")
 	if want := "niwa: warning: on-reap for session id-[redacted]: reason\n"; buf.String() != want {
 		t.Fatalf("warning %q; want %q", buf.String(), want)
 	}
@@ -64,7 +65,7 @@ func TestOnReap_WarningAndOutputAreScrubbed(t *testing.T) {
 // removes share a line.
 func TestReportSparedInstances_ScrubsNamesAndReasons(t *testing.T) {
 	var buf bytes.Buffer
-	reportSparedInstances(&buf, []sparedInstance{
+	removalpass.ReportSparedInstances(&buf, []removalpass.SparedInstance{
 		{Name: "a-" + reapScrubToken, Reason: "held by token=one"},
 		{Name: "b", Reason: "held by token=two"},
 	})

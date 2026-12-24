@@ -53,7 +53,7 @@ func TryFileLock(path, holder string) (func(), error) {
 	if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
 		defer f.Close()
 		if errors.Is(lockErr, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%w by %s", ErrLockHeld, readLockHolder(f))
+			return nil, heldError(f)
 		}
 		return nil, fmt.Errorf("locking %s: %w", path, lockErr)
 	}
@@ -80,7 +80,7 @@ func TryFileLockShared(path string) (func(), error) {
 	if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); lockErr != nil {
 		defer f.Close()
 		if errors.Is(lockErr, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%w by %s", ErrLockHeld, readLockHolder(f))
+			return nil, heldError(f)
 		}
 		return nil, fmt.Errorf("locking %s: %w", path, lockErr)
 	}
@@ -129,7 +129,7 @@ func ProbeFileLock(path string) (held bool, holder string, err error) {
 	}
 	if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); lockErr != nil {
 		if errors.Is(lockErr, syscall.EWOULDBLOCK) {
-			return true, readLockHolder(f), nil
+			return true, heldError(f).Holder, nil
 		}
 		return false, "", fmt.Errorf("locking %s: %w", path, lockErr)
 	}
@@ -159,7 +159,7 @@ func WaitFileLock(ctx context.Context, path, holder string, timeout time.Duratio
 		}
 		if !time.Now().Before(deadline) {
 			defer f.Close()
-			return nil, fmt.Errorf("%w by %s after waiting %s", ErrLockHeld, readLockHolder(f), timeout)
+			return nil, fmt.Errorf("%w after waiting %s", heldError(f), timeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -277,21 +277,22 @@ func writeLockHolder(f *os.File, holder string) error {
 	return err
 }
 
-// readLockHolder returns the holder line a refused taker reports. Anyone who
-// can write the lock directory can write that line, so every control character
-// is removed before it reaches an error or a terminal. An empty line means the
-// winner has not written yet.
-func readLockHolder(f *os.File) string {
+// heldError is the refusal of a taker that found f locked. Anyone who can
+// write the lock directory can write the holder line, so every control
+// character is removed from Holder before it reaches an error or a terminal.
+// An empty line means the winner has not written yet.
+func heldError(f *os.File) *HeldError {
 	buf := make([]byte, lockHolderMax)
 	n, _ := f.ReadAt(buf, 0)
 	line := string(buf[:n])
 	if i := strings.IndexByte(line, '\n'); i >= 0 {
 		line = line[:i]
 	}
-	if line = sanitizeLockHolder(line); line == "" {
-		return "another niwa command"
+	e := &HeldError{Holder: sanitizeLockHolder(line), Line: line}
+	if e.Holder == "" {
+		e.Holder = "another niwa command"
 	}
-	return line
+	return e
 }
 
 // sanitizeLockHolder drops invalid UTF-8, every control character (C0, DEL

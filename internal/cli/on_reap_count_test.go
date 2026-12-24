@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -46,7 +47,7 @@ func TestReap_AFailedMappingWriteStillReachesTheLimit(t *testing.T) {
 	stderr := captureReapStderr(t)
 	logPath := filepath.Join(t.TempDir(), "runs.log")
 	appendOnReapConfig(t, root, `command = "echo run >> '`+logPath+`'; exit 1"`)
-	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 2})
+	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: removalpass.OnReapFailureLimit - 2})
 	dir := readOnlySessionsDir(t, root)
 	jobsDir := emptyJobsRoot(t)
 
@@ -133,7 +134,7 @@ func TestReap_AFreshMappingIgnoresAnOldHeldCount(t *testing.T) {
 	captureReapStderr(t)
 	logPath := filepath.Join(t.TempDir(), "runs.log")
 	appendOnReapConfig(t, root, `command = "echo run >> '`+logPath+`'; exit 1"`)
-	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 1})
+	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: removalpass.OnReapFailureLimit - 1})
 	dir := readOnlySessionsDir(t, root)
 	jobsDir := emptyJobsRoot(t)
 

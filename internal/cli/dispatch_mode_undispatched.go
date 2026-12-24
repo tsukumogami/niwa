@@ -16,7 +16,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -153,7 +155,7 @@ func placeCodexCaller(root string) callerOrigin {
 	if why != "" {
 		return callerOrigin{unknown: why}
 	}
-	spec, ok := dispatchLaunchSpec(agent.AgentCodex)
+	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentCodex)
 	child, err := modeCapProc(os.Getpid())
 	if !ok || err != nil {
 		return callerOrigin{unknown: unreadAncestor}
@@ -277,7 +279,7 @@ func agentMarks() (names, others map[string]bool) {
 	names = map[string]bool{config.CallerKeyEnv: true, config.DispatchModeEnv: true}
 	others = map[string]bool{}
 	for _, ag := range agent.All() {
-		spec, ok := dispatchLaunchSpec(ag)
+		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if !ok {
 			continue
 		}
@@ -364,7 +366,7 @@ func dispatchedTrace(roots []string, s claudeRecord) string {
 	if in {
 		_, recorded, err := workspace.ReadAuthorityRecord(found.Instance)
 		_, mapped, mapErr := dispatchMappingNaming(found.WorkspaceRoot, found.Instance)
-		if err != nil || recorded || mapErr != nil || mapped || isDispatchInstanceName(filepath.Base(found.Instance)) {
+		if err != nil || recorded || mapErr != nil || mapped || removalpass.IsDispatchInstanceName(filepath.Base(found.Instance)) {
 			return "it runs in an instance niwa dispatch made"
 		}
 		if !slices.Contains(roots, found.WorkspaceRoot) {

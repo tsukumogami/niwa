@@ -17,7 +17,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -125,7 +127,7 @@ func TestStopStanding(t *testing.T) {
 	t.Run("a session under a new id", func(t *testing.T) {
 		s := newStopNoteSession(t)
 		s.note(t, workspace.StopNoteByNiwaStop, note)
-		s.transcript = sessionattach.TranscriptPath(userHomeDir(), s.inst, newID)
+		s.transcript = sessionattach.TranscriptPath(enginebase.HomeDir(), s.inst, newID)
 		s.turns(t, before)
 		v := s.snapshot().View
 		v.RunningID = newID
@@ -266,16 +268,16 @@ func TestCoreChecksTheStopAgainRightBeforeTheWake(t *testing.T) {
 func TestCoreNeverReplacesAStandingNote(t *testing.T) {
 	rf := newRetaskFixture(t, permissionPrompt)
 	rf.writeTranscriptLines(t, promptLines()...)
-	list := listClaudeSessionsFunc
+	list := removalpass.ListClaudeSessionsFunc
 	lists := 0
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		// The second listing is the read right before the stop.
 		if lists++; lists == 2 {
 			rf.writeStopNote(t, workspace.StopNote{SessionID: resumeTestSessionID, PriorClass: stopPriorBusy, By: workspace.StopNoteByNiwaStop})
 		}
 		return list(ctx)
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc = list })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = list })
 	res, err := retaskCore(context.Background(), observeView(t, rf), observeCaller())
 	if err == nil || res.Stopped || !stopStands(res.Reason) {
 		t.Fatalf("result = %+v, %v; want a refusal for the stop, with nothing stopped", res, err)
@@ -497,10 +499,10 @@ func TestStopNoteIsNewerThanTheStoppedProcess(t *testing.T) {
 			f := newStopFixture(t)
 			tgtSeed(t, f.root, tgtAlpha)
 			f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-			f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-			f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+			f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 			inst := filepath.Join(f.root, tgtAlpha.instanceName)
-			p := sessionattach.TranscriptPath(userHomeDir(), inst, tgtAlpha.sessionID)
+			p := sessionattach.TranscriptPath(enginebase.HomeDir(), inst, tgtAlpha.sessionID)
 			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -540,8 +542,8 @@ func TestStopSaysWhenTheSecondNoteFails(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	saved := writeStopNoteFunc
 	t.Cleanup(func() { writeStopNoteFunc = saved })
 	writes := 0
@@ -579,7 +581,7 @@ func TestStopNotesASessionAlreadyDown(t *testing.T) {
 			f := newStopFixture(t)
 			tgtSeed(t, f.root, tgtAlpha)
 			f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, fields))
-			f.before = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+			f.before = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 			// niwa's own stop left a note, which stands for nothing.
 			if err := workspace.WriteStopNote(f.root, workspace.StopNote{SessionID: tgtAlpha.sessionID, PendingCallIDs: []string{"toolu_old"}, PriorClass: stopPriorIdle, By: retaskCallerObserve}); err != nil {
 				t.Fatal(err)
@@ -611,8 +613,8 @@ func TestStopRefusedByAnActSaysToRunItAgain(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	f.lockErr = fmt.Errorf("%w: niwa observe (pid 4242)", workspace.ErrLockHeld)
 	out, err := f.run(t, "--json", tgtAlpha.instanceName)
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.instanceName, retaskConcurrency)
@@ -678,7 +680,7 @@ func TestResumeAndTheStopNote(t *testing.T) {
 			})
 			t.Run("refused", func(t *testing.T) {
 				f := newStoppedResumeFixture(t)
-				f.sessions = []claudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+				f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
 				before := noteBytes(t, f)
 				if _, _, err := runResumeCmd(t, args...); err == nil {
 					t.Fatal("resume succeeded with the job entry still listed")
@@ -771,7 +773,7 @@ func TestTheWakePassLeavesAStoppedSessionDown(t *testing.T) {
 	f := newWakePassFixture(t)
 	f.turnOn(t)
 	wakeStanding = wakeStandingOf
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	p := sessionattach.TranscriptPath(home, f.inst, answerTestSession)
 	now := time.Now().UTC()
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -839,7 +841,7 @@ func TestStopNotesASessionStillEndingBeforeItWaits(t *testing.T) {
 		f := newStopFixture(t)
 		tgtSeed(t, f.root, tgtAlpha)
 		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
-		f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+		f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 		retaskSettleBound = 0
 		return f
 	}
@@ -891,14 +893,14 @@ func TestStopNotesASessionStillEndingBeforeItWaits(t *testing.T) {
 		retaskSettleBound = 5 * time.Second
 		var first workspace.StopNote
 		calls := 0
-		listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+		removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 			if calls++; calls == 1 {
-				return []claudeSessionRow{stopLiveRow(tgtAlpha)}, nil
+				return []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}, nil
 			}
 			if calls == 2 {
 				first = niwaStopNote(t, f.root, tgtAlpha.sessionID)
 			}
-			return []claudeSessionRow{stopDoneRow(tgtAlpha)}, nil
+			return []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}, nil
 		}
 		if _, err := f.run(t, tgtAlpha.instanceName); err != nil {
 			t.Fatalf("stop: %v", err)

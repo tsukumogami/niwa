@@ -1,0 +1,22 @@
+niwa authority check --json --session 99999999-0000-4000-8000-000000000009 -C <base>/fixture/fixture-running --point merge-pr
+exit 0
+--- standard output
+{
+  "schema": "niwa.authority.check/v1",
+  "state": "not-dispatched",
+  "reason": "no-mapping",
+  "session": {
+    "session_id": "99999999-0000-4000-8000-000000000009",
+    "instance": "fixture-running"
+  },
+  "grant": [],
+  "points": [
+    {
+      "point": "merge-pr",
+      "decider": "session",
+      "author_exclusion": "off",
+      "source": "built-in (no dispatch record)"
+    }
+  ]
+}
+--- standard error

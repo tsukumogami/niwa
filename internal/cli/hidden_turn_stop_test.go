@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -25,9 +26,9 @@ func TestWakeSentAfterTheStopRestartsTheQuietPeriod(t *testing.T) {
 	f := newWakePassFixture(t)
 	f.turnOn(t)
 	withWakeArmed(t, true)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return f.home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return f.home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	// No plugin directory, so no PermissionRequest hook owns the dialog.
 	if err := workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{

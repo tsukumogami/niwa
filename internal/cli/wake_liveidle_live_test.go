@@ -52,6 +52,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -359,7 +360,7 @@ func (p *liCountProbe) read(j *liCountJob, label string) (liCountRead, error) {
 // guard is the class the wake gives j and what the stop guard answers on the
 // same read: wakeStopIdleRefusal, run with the switch on under the current
 // terms, so the class and the counts alone decide it.
-func (p *liCountProbe) guard(j *liCountJob, rows []claudeSessionRow) (class, answer string) {
+func (p *liCountProbe) guard(j *liCountJob, rows []removalpass.ClaudeSessionRow) (class, answer string) {
 	run := &retaskRun{
 		ctx:     context.Background(),
 		v:       workerView{SessionID: j.session, ShortID: j.short, InstancePath: j.dir, Root: p.root},
@@ -972,9 +973,9 @@ func liPass(t *testing.T, p *dcProbe, workers []*liWorker, n int, before func(sh
 	// for the real listing (claude_vet_test.go's init), and the pass runs
 	// in this process, so it asks: without it every worker reads unlisted
 	// with its job state present, which retask refuses state-unknown.
-	keepList := listClaudeSessionsFunc
-	listClaudeSessionsFunc = realListClaudeSessions
-	defer func() { listClaudeSessionsFunc = keepList }()
+	keepList := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = removalpass.RealListClaudeSessions
+	defer func() { removalpass.ListClaudeSessionsFunc = keepList }()
 	// Likewise the attach check, which the package's tests answer "not
 	// attached" (wake_attached_test.go's init): the probe reads the real
 	// status records and process table.

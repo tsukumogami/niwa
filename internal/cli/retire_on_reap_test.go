@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -160,7 +161,7 @@ func TestEndRetiredSessions_AWorkingSessionGetsNoRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ends := endRetiredSessions(f.root, reapTarget{SessionID: passSessionID, InstancePath: f.inst, Agent: m.Agent, Mapping: m}, f.jobsDir)
+	ends := endRetiredSessions(f.root, removalpass.ReapTarget{SessionID: passSessionID, InstancePath: f.inst, Agent: m.Agent, Mapping: m}, f.jobsDir)
 	if len(ends) != 1 || ends[0].Ran || !strings.HasPrefix(ends[0].Reason, "not run: ") {
 		t.Fatalf("ends %+v; want one not run", ends)
 	}

@@ -137,7 +137,7 @@ func TestListLaunchRecordsChecksEachFile(t *testing.T) {
 		other := os.Getuid() + 1
 		currentUID = func() int { return other }
 		t.Cleanup(func() { currentUID = os.Getuid })
-		entries, err := listCheckedStore(root)
+		entries, err := listCheckedStore(t.Context(), root)
 		if err != nil || len(entries) != 1 || entries[0].Name != name {
 			t.Fatalf("listed %+v, %v", entries, err)
 		}

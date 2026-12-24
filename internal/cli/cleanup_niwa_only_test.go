@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -44,7 +45,7 @@ func readOnlyJobScratch(t *testing.T, f *cleanupFixture, sessionID string) strin
 // on a job directory holding a read-only directory: it fails, naming the
 // path, while dir isn't writable by its owner, and succeeds once it is.
 func writableClaudeRm(f *cleanupFixture, dir string) {
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		f.rms = append(f.rms, id)
 		info, err := os.Lstat(dir)
 		if err != nil {
@@ -97,7 +98,7 @@ func TestCleanupFailedRemovalNamesTheCauseAndNiwaCommands(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	readOnlyJobScratch(t, f, tgtAlpha.sessionID)
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		f.rms = append(f.rms, id)
 		return "Error: something else keeps it", fmt.Errorf("claude rm %s: something else keeps it", id)
 	}
@@ -305,7 +306,7 @@ func TestCleanupDoesNotRetryWhenTheJobDirectoryFailsItsVet(t *testing.T) {
 func TestCleanupDoesNotRetryWhenNothingWasMadeWritable(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		f.rms = append(f.rms, id)
 		return "Error: something else keeps it", fmt.Errorf("claude rm %s: something else keeps it", id)
 	}
@@ -413,9 +414,9 @@ func TestCleanupRmCauseNamesTheCauseInNiwasWords(t *testing.T) {
 	}
 }
 
-// claudeRemovalRefused is the refusal stoppedSessionRow gives for kind, with
+// claudeRemovalRefused is the refusal removalpass.StoppedSessionRow gives for kind, with
 // the cause as its message too.
 func claudeRemovalRefused(id, kind string) error {
-	cause := claudeRemovalCause(id, kind)
-	return &claudeRemovalRefusal{msg: cause, cause: cause}
+	cause := removalpass.ClaudeRemovalCause(id, kind)
+	return &removalpass.ClaudeRemovalRefusal{Msg: cause, Cause: cause}
 }

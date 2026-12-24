@@ -26,9 +26,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -268,7 +273,7 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 	if class.WorkspaceRoot == "" {
 		// The text is the one these commands always printed; under --json
 		// the reason is not-in-workspace, the word stop and cleanup give.
-		return workerTarget{}, workspaceRefuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace", verb)
+		return workerTarget{}, enginebase.Refuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace", verb)
 	}
 	root := class.WorkspaceRoot
 
@@ -358,7 +363,7 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 			DocDetail: fmt.Sprintf("launch record %s: it names an agent niwa doesn't know", rec.DispatchID),
 		}
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	switch verb {
 	case verbRetask:
 		if !ok || spec.RetaskDelivery == agentplan.RetaskNone || len(spec.ResumeLaunchArgs) == 0 {
@@ -488,7 +493,7 @@ func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID, jobID
 	if err != nil {
 		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
 	}
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	if home == "" {
 		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
 	}
@@ -544,9 +549,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// the instance between resume finding the session not running and
 	// launching into it. A restore that fails later is rolled back under this
 	// same hold, which is why the lock is never taken inside the destroy seam.
-	release, err := takeInstanceLock(instancePath, "resume")
+	release, err := instancelock.Take(instancePath, "resume")
 	if err != nil {
-		return refuse(resumeRefusal(verbResume, arg, "%s", instanceLockReason(err)))
+		return refuse(resumeRefusal(verbResume, arg, "%s", instancelock.Reason(err)))
 	}
 	defer release()
 
@@ -557,15 +562,15 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// Claude Code finds a session from the directory its transcript belongs
 	// to: the instance root, or the worktree its transcript was moved to.
 	launchDir := transcript.Dir
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 
-	rows, err := listClaudeSessionsFunc(cmd.Context())
+	rows, err := removalpass.ListClaudeSessionsFunc(cmd.Context())
 	if err != nil {
 		return refuse(resumeRefusal(verbResume, arg, "could not list Claude Code's sessions to check whether session %s is running (%v)", rec.SessionID, err))
 	}
 	// A session its agent resumed under a new id is listed under that id, and
 	// a row under either is this session's.
-	running := resumedRunningID(rec.SessionID, instancePath, root)
+	running := removalpass.ResumedRunningID(rec.SessionID, instancePath, root)
 	jobID := ""
 	if m, err := workspace.ReadSessionMapping(root, rec.SessionID); err == nil {
 		jobID = m.Handle
@@ -579,9 +584,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 		if r.SessionID != rec.SessionID && r.SessionID != running {
 			continue
 		}
-		if r.running() {
+		if r.Running() {
 			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or read what it said last with niwa sessions %s --last-message",
-				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
+				removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
@@ -881,7 +886,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// report the previous session record's handle, which the relaunch made
 	// stale.
 	shortID := ""
-	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
+	recordsRoot := removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
@@ -991,10 +996,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// the hold ends only when the session or a person lifts it. It is read
 	// under the id the resumed session ended up with, where a re-key moved
 	// it, or under the recorded id when that move failed.
-	hold := sessionHold(root, sessionID)
+	hold := sessionlist.Hold(root, sessionID)
 	holdID := sessionID
 	if hold == nil && recordedID != sessionID {
-		hold = sessionHold(root, recordedID)
+		hold = sessionlist.Hold(root, recordedID)
 		holdID = recordedID
 	}
 	// The checkpoint is saved where the ledger is. A state move that failed
@@ -1023,7 +1028,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			Schema: clidoc.KindResume,
 			// Built from the record's fields and the capture alone, never
 			// from the recorded environment or settings document.
-			Session: sessionIdentity(sessionCandidate{
+			Session: sessionlist.Identity(sessionlist.Candidate{
 				DispatchID:    rec.DispatchID,
 				SessionID:     sessionID,
 				ShortID:       shortID,
@@ -1143,13 +1148,13 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 		header := fmt.Sprintf("%d launch records match it:", len(matches))
 		var b strings.Builder
 		b.WriteString(header)
-		checked := make([]sessionCandidate, 0, len(matches))
+		checked := make([]sessionlist.Candidate, 0, len(matches))
 		for _, m := range matches {
 			fmt.Fprintf(&b, "\n  dispatch %s: instance %s, session %s", m.DispatchID, m.InstanceName, m.SessionID)
 			if m.SessionName != "" {
 				fmt.Fprintf(&b, ", session name %s", m.SessionName)
 			}
-			checked = append(checked, sessionCandidate{
+			checked = append(checked, sessionlist.Candidate{
 				SessionID:    m.SessionID,
 				DispatchID:   m.DispatchID,
 				SessionName:  m.SessionName,
@@ -1292,7 +1297,7 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 	if !workspace.ValidSessionID(rec.SessionID) {
 		return recordFieldError("session id", fmt.Errorf("session id %q is not a session id", rec.SessionID))
 	}
-	if !validInstanceName(rec.InstanceName) || !isDispatchInstanceName(rec.InstanceName) {
+	if !enginebase.ValidInstanceName(rec.InstanceName) || !removalpass.IsDispatchInstanceName(rec.InstanceName) {
 		return recordFieldError("instance name", fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName))
 	}
 	if rec.PermissionMode != "" && !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
@@ -1799,9 +1804,9 @@ func withdrawResumedJob(ctx context.Context, root, newID, handle string) string 
 		return "Claude Code reported it under an id niwa won't pass to a command"
 	}
 	cc := newClaudeCalls(root)
-	defer cc.close()
-	ctx = withClaudeCalls(ctx, cc)
-	rows, err := listClaudeSessionsFunc(ctx)
+	defer cc.Close()
+	ctx = removalpass.WithClaudeCalls(ctx, cc)
+	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return "Claude Code's sessions could not be listed before the stop"
 	}
@@ -1815,16 +1820,18 @@ func withdrawResumedJob(ctx context.Context, root, newID, handle string) string 
 	if err := stopSessionFunc(ctx, handle); err != nil {
 		return "Claude Code's stop failed on it"
 	}
-	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
+	list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		return removalpass.ListClaudeSessionsFunc(ctx)
+	}
 	switch waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll) {
 	case waitTimedOut:
 		return "its stop didn't settle"
 	case waitSettled:
-		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
+		if _, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, newID), handle); err != nil {
 			return claudeRemovalFailed(err)
 		}
 	}
-	rows, err = listClaudeSessionsFunc(ctx)
+	rows, err = removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return "Claude Code's sessions could not be listed after its removal"
 	}

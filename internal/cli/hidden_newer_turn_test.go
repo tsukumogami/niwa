@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -193,7 +195,7 @@ func TestRemovalKeepsForAHiddenNewerTurn(t *testing.T) {
 				write(t, s, now.Add(-removal.ActivityWindow-time.Hour), h.lines, now)
 				s.sent(t, h.sent)
 				read := func(now time.Time) removal.SessionFacts {
-					facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now)
+					facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now, io.Discard)
 					if !read || len(facts) != 1 {
 						t.Fatalf("facts = %+v, read %v", facts, read)
 					}

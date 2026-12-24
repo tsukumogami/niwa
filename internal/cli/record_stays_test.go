@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -21,9 +23,9 @@ import (
 // claudeRmFails makes every claude rm run and fail with err.
 func claudeRmFails(t *testing.T, err error) {
 	t.Helper()
-	prev := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(context.Context, string) (string, error) { return "", err }
-	t.Cleanup(func() { removeClaudeSessionFunc = prev })
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) { return "", err }
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
 }
 
 var claudeRmCases = []struct {
@@ -33,7 +35,7 @@ var claudeRmCases = []struct {
 }{
 	{"it ran", errors.New("exit status 1"), true},
 	{"niwa's check refused to start it", &removal.VetError{}, false},
-	{"niwa found the session running", &claudeRemovalRefusal{msg: "still running"}, false},
+	{"niwa found the session running", &removalpass.ClaudeRemovalRefusal{Msg: "still running"}, false},
 }
 
 func TestPassMarked_TheRecordStaysOnceClaudeRmRan(t *testing.T) {
@@ -76,14 +78,14 @@ func TestDestroy_TheRecordStaysOnceClaudeRmRan(t *testing.T) {
 	alpha := filepath.Join(root, "alpha")
 	old := pushedAmendLeftover(t, cloneAt(t, root, alpha, "tools"))
 	// The instance stops being one, so its removal is refused before it begins.
-	prev := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
 		if err := os.RemoveAll(filepath.Join(alpha, workspace.StateDir)); err != nil {
 			t.Error(err)
 		}
 		return prev(ctx, id)
 	}
-	t.Cleanup(func() { removeClaudeSessionFunc = prev })
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
 	if err := runDestroy(destroyCmd, []string{"alpha"}); err == nil {
 		t.Fatal("destroy went ahead")
 	}
@@ -266,8 +268,8 @@ func TestDestroyWorkspace_WorkInALaterInstanceKeepsIt(t *testing.T) {
 				passGit(t, root, "clone", "-q", "file://"+root+"-app.git", filepath.Join(root, "loose", "app"))
 			}
 			left := 2
-			prev := worktreeRemover
-			worktreeRemover = afterWorktrees{left: &left, then: func() {
+			prev := removalpass.WorktreeRemover
+			removalpass.WorktreeRemover = afterWorktrees{left: &left, then: func() {
 				if tc.loose {
 					found, _ := filepath.Glob(filepath.Join(root, workspace.HoldingPrefix+"*", "app"))
 					if len(found) != 1 {
@@ -279,7 +281,7 @@ func TestDestroyWorkspace_WorkInALaterInstanceKeepsIt(t *testing.T) {
 					tc.work(t, clone)
 				}
 			}}
-			t.Cleanup(func() { worktreeRemover = prev })
+			t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 			err, stderr := runWorkspaceDestroy(t, root)
 			if left != 0 {
@@ -338,7 +340,7 @@ func TestPassJobDirs_ALeftoverAddedWhileTheGateRunsKeepsTheUnit(t *testing.T) {
 
 	res := f.run(t)
 	f.kept(t, res, "a commit was left behind in it")
-	if recs, err := release.Removals(userHomeDir(), f.root, time.Now(), ""); err != nil || len(recs) != 0 {
+	if recs, err := release.Removals(enginebase.HomeDir(), f.root, time.Now(), ""); err != nil || len(recs) != 0 {
 		t.Errorf("removal records %+v, %v; want none", recs, err)
 	}
 }

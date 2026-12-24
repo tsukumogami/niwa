@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // sessionOpenElsewhere reports whether a program other than Claude Code's own
@@ -19,7 +21,7 @@ import (
 // except discard once its stop took the job off the listing, where the
 // instance's own removal checks decide. One running row alone with no short id
 // is open elsewhere, since a job always has one.
-func sessionOpenElsewhere(rows []claudeSessionRow, sessionID, shortID string) bool {
+func sessionOpenElsewhere(rows []removalpass.ClaudeSessionRow, sessionID, shortID string) bool {
 	if sessionID == "" {
 		return false
 	}
@@ -27,7 +29,7 @@ func sessionOpenElsewhere(rows []claudeSessionRow, sessionID, shortID string) bo
 	for _, r := range rows {
 		switch {
 		case r.SessionID != sessionID:
-		case !r.running():
+		case !r.Running():
 			stopped = true
 		case shortID != "" && r.ID == shortID:
 			return false
@@ -42,16 +44,16 @@ func sessionOpenElsewhere(rows []claudeSessionRow, sessionID, shortID string) bo
 // runsBesideJob reports whether the session sessionID has a running row that
 // isn't the job shortID's. While the job runs too, the listing doesn't say
 // whether that row is another program or the job's own process.
-func runsBesideJob(rows []claudeSessionRow, sessionID, shortID string) bool {
-	return slices.ContainsFunc(rows, func(r claudeSessionRow) bool {
-		return r.SessionID == sessionID && r.running() && r.ID != shortID
+func runsBesideJob(rows []removalpass.ClaudeSessionRow, sessionID, shortID string) bool {
+	return slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool {
+		return r.SessionID == sessionID && r.Running() && r.ID != shortID
 	})
 }
 
 // jobListed reports whether the listing has the job shortID's own row for the
 // session sessionID, running or not.
-func jobListed(rows []claudeSessionRow, sessionID, shortID string) bool {
-	return slices.ContainsFunc(rows, func(r claudeSessionRow) bool {
+func jobListed(rows []removalpass.ClaudeSessionRow, sessionID, shortID string) bool {
+	return slices.ContainsFunc(rows, func(r removalpass.ClaudeSessionRow) bool {
 		return r.SessionID == sessionID && r.ID == shortID
 	})
 }
@@ -65,15 +67,15 @@ func openElsewhereReason(sessionID string) string {
 // listJobRow is the listing with, for the session sessionID, only the row of
 // its job shortID when that is listed. A wait for the job to stop reads one
 // row for the session, and another program's row could come first.
-func listJobRow(sessionID, shortID string) func(context.Context) ([]claudeSessionRow, error) {
-	return func(ctx context.Context) ([]claudeSessionRow, error) {
-		rows, err := listClaudeSessionsFunc(ctx)
+func listJobRow(sessionID, shortID string) func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+	return func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for _, r := range rows {
 			if r.SessionID == sessionID && r.ID == shortID {
-				return []claudeSessionRow{r}, nil
+				return []removalpass.ClaudeSessionRow{r}, nil
 			}
 		}
 		return rows, nil
@@ -87,7 +89,7 @@ func (r *retaskRun) refuseBesideJob() (retaskResult, error) {
 
 // refuseOpenElsewhere refuses a worker another program has open. After a stop
 // it says so, so nobody takes the refusal for nothing having happened.
-func (r *retaskRun) refuseOpenElsewhere(rows []claudeSessionRow) (retaskResult, error) {
+func (r *retaskRun) refuseOpenElsewhere(rows []removalpass.ClaudeSessionRow) (retaskResult, error) {
 	id := r.v.running()
 	if !sessionOpenElsewhere(rows, id, r.v.ShortID) {
 		return r.res, nil

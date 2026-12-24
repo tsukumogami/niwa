@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -80,7 +81,7 @@ func TestPassHelper_ARegisteredHelperDoesNotKeepAStoppedUnit(t *testing.T) {
 	if res.Reaped != 1 || len(*f.removed) != 1 {
 		t.Fatalf("reaped %d, removed %v; want the unit reaped with its helper alive\nstderr:\n%s", res.Reaped, *f.removed, f.stderr.String())
 	}
-	if o := f.outcome(t, res); o.Kind != outcomeReapedOnMark {
+	if o := f.outcome(t, res); o.Kind != removalpass.OutcomeReapedOnMark {
 		t.Fatalf("outcome %+v; want reaped on its mark", o)
 	}
 	h.stillRunning(t)
@@ -135,8 +136,8 @@ func lateHelperListing(t *testing.T, start func(), hide map[int]bool) *int {
 	t.Helper()
 	calls := 0
 	var pid int
-	prev := listProcessesFunc
-	listProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
 		calls++
 		l := env.ListProcesses(ctx)
 		if calls == 1 {
@@ -153,7 +154,7 @@ func lateHelperListing(t *testing.T, start func(), hide map[int]bool) *int {
 		}
 		return l
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 	return &pid
 }
 
@@ -196,7 +197,7 @@ func TestPassHelper_TheReReadAndTheTombstoneApplyTheRecords(t *testing.T) {
 				}
 			}, tc.hide)
 
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}

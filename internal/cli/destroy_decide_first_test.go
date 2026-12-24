@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // niwa destroy reads every worktree again (its configuration and a fresh
@@ -101,9 +102,9 @@ func TestDestroyDecideFirst_EveryWorktreeIsReadBeforeTheFirstGoes(t *testing.T) 
 		t.Helper()
 		var removed []string
 		var calls []int
-		prev := worktreeRemover
-		worktreeRemover = countingRemover{log: log, removed: &removed, calls: &calls}
-		t.Cleanup(func() { worktreeRemover = prev })
+		prev := removalpass.WorktreeRemover
+		removalpass.WorktreeRemover = countingRemover{log: log, removed: &removed, calls: &calls}
+		t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 		return &removed, &calls
 	}
 

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -85,7 +87,7 @@ func TestReapKeepsAnInstanceWhoseJobRecordCantBeRead(t *testing.T) {
 			inst := makeReapInstance(t, root, "test-ws-damaged")
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
 
-			_, spared, err := selectReapTargets(root, jobs, time.Now())
+			_, spared, err := removalpass.SelectReapTargets(root, jobs, time.Now(), idleGraceWarning)
 			if err != nil {
 				t.Fatalf("selectReapTargets: %v", err)
 			}
@@ -139,7 +141,7 @@ func TestReapLeavesAStoredRecordWhoseJobRecordCantBeRead(t *testing.T) {
 			jobs := tc.jobs(t)
 			mapEphemeral(t, root, reapDeadSessionID, filepath.Join(root, "test-ws-gone"), true)
 
-			targets, err := selectStoredMappingTargets(root, jobs, time.Now())
+			targets, err := removalpass.SelectStoredMappingTargets(root, jobs, time.Now(), idleGraceWarning)
 			if err != nil {
 				t.Fatalf("selectStoredMappingTargets: %v", err)
 			}
@@ -159,7 +161,7 @@ func TestReapLeavesAStoredRecordWhoseJobRecordCantBeRead(t *testing.T) {
 	// The same record with no job entry under a root niwa trusts is settled.
 	root := setupHookWorkspace(t, true)
 	mapEphemeral(t, root, reapDeadSessionID, filepath.Join(root, "test-ws-gone"), true)
-	targets, err := selectStoredMappingTargets(root, emptyJobsRoot(t), time.Now())
+	targets, err := removalpass.SelectStoredMappingTargets(root, emptyJobsRoot(t), time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectStoredMappingTargets: %v", err)
 	}
@@ -178,15 +180,15 @@ func TestDestroyByNameRemovesAnInstanceReapKeepsForAMissingJobsRoot(t *testing.T
 
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
-	savedHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = savedHome })
+	savedHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = savedHome })
 	jobs := filepath.Join(home, ".claude", "jobs")
 	if _, err := os.Lstat(jobs); !os.IsNotExist(err) {
 		t.Fatalf("the jobs directory should be missing: %v", err)
 	}
 
-	_, spared, err := selectReapTargets(root, jobs, time.Now())
+	_, spared, err := removalpass.SelectReapTargets(root, jobs, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -261,7 +263,7 @@ func TestCleanupRefusesAListedSessionRecordedForTheInstance(t *testing.T) {
 			beta := tgtBeta
 			beta.instanceName = tgtAlpha.instanceName
 			tgtSeed(t, f.root, beta)
-			f.rows = append(f.rows, claudeSessionRow{ID: beta.handle, SessionID: beta.sessionID, Cwd: cwd})
+			f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: beta.handle, SessionID: beta.sessionID, Cwd: cwd})
 
 			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupInstanceShared)

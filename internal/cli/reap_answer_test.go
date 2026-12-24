@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // reapGateCount runs one reap pass with the before_remove settings given and
@@ -19,7 +20,7 @@ func reapGateCount(t *testing.T, settings string) ([]string, string) {
 	stubDestroyAll(t)
 	out := captureReapStderr(t)
 	appendBeforeRemoveConfig(t, root, settings)
-	res, err := runPass(context.Background(), root, passActAll, passScope{JobsDir: emptyJobsRoot(t), Now: time.Now()})
+	res, err := runPass(context.Background(), root, removalpass.PassActAll, removalpass.PassScope{JobsDir: emptyJobsRoot(t), Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestReapAnswer_GateTimeoutIsCouldNotCheckAndCounted(t *testing.T) {
 // The count line counts each unit once and lets held win over could not
 // check.
 func TestReapAnswer_CountSplitsByUnitAnswer(t *testing.T) {
-	res := passResult{Kept: []keptUnit{
+	res := removalpass.PassResult{Kept: []removalpass.KeptUnit{
 		{Name: "a", Reason: "x", Class: clidoc.AnswerCouldNotCheck},
 		{Name: "a", Reason: "y", Class: clidoc.AnswerHeld},
 		{Name: "b", Reason: "z", Class: clidoc.AnswerCouldNotCheck},

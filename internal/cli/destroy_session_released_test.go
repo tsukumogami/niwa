@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 )
 
@@ -22,7 +23,7 @@ func TestWorktreeDestroyBySession_SaysWhichReleaseLetTheBranchGo(t *testing.T) {
 	tip := strings.TrimSpace(passGitOut(t, st.WorktreePath, "rev-parse", "HEAD"))
 	branch := st.EffectiveBranchName()
 	const proof = "https://github.com/acme/myrepo/pull/7"
-	if err := release.Put(userHomeDir(), f.ws, "inst", created, release.Release{
+	if err := release.Put(enginebase.HomeDir(), f.ws, "inst", created, release.Release{
 		Item: release.Item{Repo: "public/myrepo", Kind: release.KindBranch, Name: branch}, Commit: tip,
 		Proof: proof, Checked: true,
 		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{"test"}}, NiwaVersion: "dev", ReleasedAt: created,
@@ -53,7 +54,7 @@ func TestWorktreeDestroyBySession_KeptBranchSaysNoRelease(t *testing.T) {
 	passGit(t, st.WorktreePath, "commit", "-q", "--allow-empty", "-m", "work")
 	tip := strings.TrimSpace(passGitOut(t, st.WorktreePath, "rev-parse", "HEAD"))
 	branch := st.EffectiveBranchName()
-	if err := release.Put(userHomeDir(), f.ws, "inst", created, release.Release{
+	if err := release.Put(enginebase.HomeDir(), f.ws, "inst", created, release.Release{
 		Item: release.Item{Repo: "public/myrepo", Kind: release.KindBranch, Name: branch}, Commit: tip,
 		Proof: "https://github.com/acme/myrepo/pull/7", Checked: true,
 		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{"test"}}, NiwaVersion: "dev", ReleasedAt: created,

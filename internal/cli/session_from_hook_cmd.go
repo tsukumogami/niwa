@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -290,7 +291,7 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 	}
 	name := worktreeKeptName(instanceRoot, state.WorktreePath)
 	kept := func(reason string) error {
-		reportKeptUnit(stderr, keptUnit{Name: name, Reason: reason})
+		reportKeptUnit(stderr, removalpass.KeptUnit{Name: name, Reason: reason})
 		return fmt.Errorf("%w (the worktree was kept: %s)", base, removal.ScrubEvidence(reason, 400))
 	}
 

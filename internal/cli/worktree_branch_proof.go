@@ -11,10 +11,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/remoteurl"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -149,7 +152,7 @@ func newWorktreeBranchProver(ctx context.Context, instanceRoot, repo string) (*w
 	if !ok {
 		return p, func() {}
 	}
-	cfg, err := loadWorkspaceConfig(root)
+	cfg, err := sessionlist.LoadWorkspaceConfig(root)
 	if err != nil {
 		cfg = nil
 	}
@@ -159,14 +162,14 @@ func newWorktreeBranchProver(ctx context.Context, instanceRoot, repo string) (*w
 			p.recorded = cfg.Workspace.DefaultBranch
 		}
 	}
-	p.cloneURL, _ = cloneURLsFromConfig(cfg)(repo)
-	home := userHomeDir()
+	p.cloneURL, _ = removalpass.CloneURLsFromConfig(cfg)(repo)
+	home := enginebase.HomeDir()
 	p.root = root
 	if created, err := removal.InstanceCreated(instanceRoot); err == nil {
 		p.created = created
 		p.releases = release.Load(home, root, filepath.Base(instanceRoot), created)
 	}
-	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 	p.env = env
 	p.token = func() string { return env.GitHubToken(ctx) }
 	p.forge = worktreeProofForge(p.token)
@@ -250,7 +253,7 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 		if ctx.Err() != nil {
 			return false, fmt.Sprintf("branch %s was not deleted: the proof that its commits are merged ran out of time", branch)
 		}
-		name, err := writeRemovalRecord(p.root, release.Removal{
+		name, err := removalpass.WriteRemovalRecord(p.root, release.Removal{
 			Instance:      filepath.Base(p.instanceRoot),
 			Created:       p.created,
 			WorkspaceRoot: p.root,
@@ -258,7 +261,7 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 			Released:      []release.Release{rel},
 		}, p.instanceRoot)
 		if err != nil {
-			return false, fmt.Sprintf("branch %s was not deleted: %s: the removal record of its release couldn't be written: %s", branch, removalRecordUnwritten, proofLine(err.Error()))
+			return false, fmt.Sprintf("branch %s was not deleted: %s: the removal record of its release couldn't be written: %s", branch, removalpass.RemovalRecordUnwritten, proofLine(err.Error()))
 		}
 		p.record, p.released = name, []release.Release{rel}
 		return true, ""
