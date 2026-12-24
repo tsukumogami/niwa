@@ -45,8 +45,7 @@ only the simplest call, a first registration on an instance niwa has no session 
 harder cases can't go wrong quietly while they aren't built.
 
 Step 2 makes every other command and pass respect the hold. Step 3 is what happens when a call
-is repeated, interrupted or mistaken. Step 4 guards the clear, step 5 gives programs the same
-two calls in Go, and step 6 proves the promise for an older niwa and finishes the guide.
+is repeated, interrupted or mistaken. Step 4 guards the clear, step 5 gives programs the same two calls in Go and adds the mode report to both, and step 6 proves the promise for an older niwa and finishes the guide.
 
 It's one pull request. A niwa that can write a hold and doesn't respect it everywhere would
 break its promise, so nothing here is safe to release before step 4, and nothing is of use to a
@@ -86,7 +85,7 @@ Tests and guide text go in the step whose behavior they cover.
 
 **Dependencies**: None
 
-**Files**: `internal/hold`, `internal/registration`, `internal/sessionhold`, `internal/sessionlist`, `internal/clidoc`, `internal/removal/hold.go`, `internal/removalpass`, `internal/workspace`, `internal/cli/sessions_register.go`, `internal/cli/resume.go`, `internal/cli/retask.go`, `internal/cli/dispatch.go`, `internal/cli/pass_trim.go`, `internal/cli/pass_over.go`, `internal/cli/verdict_over.go`, `docs/guides/registered-sessions.md`, `docs/guides/program-results.md`, `CLAUDE.md`
+**Files**: `internal/hold`, `internal/registration`, `internal/sessionhold`, `internal/sessionlist`, `internal/clidoc`, `internal/removal/hold.go`, `internal/removalpass`, `internal/workspace`, `internal/callerplace`, `internal/attribution`, `internal/modecap`, `internal/cli/sessions_register.go`, `internal/cli/sessions_cmd.go`, `internal/cli/list.go`, `internal/cli/resume.go`, `internal/cli/retask.go`, `internal/cli/dispatch.go`, `internal/cli/pass_trim.go`, `internal/cli/pass_over.go`, `internal/cli/verdict_over.go`, `docs/guides/registered-sessions.md`, `docs/guides/program-results.md`, `CLAUDE.md`
 
 ### Step 2: every command and pass leaves a registered session alone, force included, running or not
 
@@ -115,7 +114,7 @@ Tests and guide text go in the step whose behavior they cover.
 
 ### Step 3: a registration that was cut short, repeated or mistaken never loses a folder or a grant
 
-Repeating a call finishes one that stopped after any write and keeps the dispatch id and any changed grant. Each case in the design's word table is refused without changing a record. Of two calls that register one session in two instances at once, one is refused and writes nothing. A session that Claude Code's background worker runs answers yes. A session dispatched with `--no-dispatch` that lost its workspace record still can't dispatch, and one dispatched with `--no-mcp-server` that lost its launch record still resumes with its servers disabled. A registration that can't read the instance's approved servers is an error that writes no hold. A call can name a grant: with no agent detected it's held to the machine's and the workspace's limits, with an agent's session detected to what that session may give, and an agent niwa can't match is refused one. A repeat leaves a recorded grant as it is, and one that finishes a call cut short before the grant was written records the grant it names. A session that names a grant for itself, from its shell or a hook, is refused, and one that names none gains nothing. A dispatch id in the instance's own files, or in the records of an earlier session whose instance had the same name, is never used. Records of the session that disagree on the id, another session's mapping that has it, and a record with it that can't be read or is from a later version are each an error that writes no hold. The file the prepare call leaves becomes the launch record when the pending marker is beside it, and one that can't be read or has the wrong mode or owner is an error that writes no hold (AC1's file, AC2, AC3, AC4, AC5, AC7, AC16, AC19, AC20, AC22, AC23, AC25, AC26, AC30, AC31). The tests write that file and marker themselves, in the design's format, so this step doesn't wait for tsukumogami/niwa#1711, whose prepare call will write them.
+Repeating a call finishes one that stopped after any write and keeps the dispatch id and any changed grant. Each case in the design's word table is refused without changing a record. Of two calls that register one session in two instances at once, one is refused and writes nothing. A session that Claude Code's background worker runs answers yes. A session dispatched with `--no-dispatch` that lost its workspace record still can't dispatch, and one dispatched with `--no-mcp-server` that lost its launch record still resumes with its servers disabled. A registration that can't read the instance's approved servers is an error that writes no hold. A call can name a grant: with no agent detected it's held to the machine's and the workspace's limits, with an agent's session detected to what that session may give, and an agent niwa can't match is refused one. A repeat leaves a recorded grant as it is, and one that finishes a call cut short before the grant was written records the grant it names, held to the recorded parent's too. The caller key in the prepare call's file lets the session's workers get what it may give, and without the file the answer says they get nothing. A session that names a grant for itself, from its shell or a hook, is refused, and one that names none gains nothing. A dispatch id in the instance's own files, or in the records of an earlier session whose instance had the same name, is never used. Records of the session that disagree on the id, another session's mapping that has it, and a record with it that can't be read or is from a later version are each an error that writes no hold. The file the prepare call leaves becomes the launch record when the pending marker is beside it, and one that can't be read or has the wrong mode or owner is an error that writes no hold (AC1's file, AC2, AC3, AC4, AC5, AC7, AC16, AC19, AC20, AC22, AC23, AC25, AC26, AC30, AC31, AC32). The tests write that file and marker themselves, in the design's format, so this step doesn't wait for tsukumogami/niwa#1711, whose prepare call will write them.
 
 ### Step 4: a hold is cleared by its program, the session that launched it or a person, never by another session or under a running one
 
@@ -123,11 +122,11 @@ Repeating a call finishes one that stopped after any write and keeps the dispatc
 
 ### Step 5: a Go program registers its sessions, reports their permission mode and clears them, with the shell command's answers
 
-`RegisterSession` and `UnregisterSession` leave the same records and give the same answers and reason words as the shell commands, the grant and the caller rule included. Clearing differs: it needs both names, has no `--unverified`, and works from any agent's shell but the held session's own. The library's session listing carries the program and copy (AC1, and AC6, AC17, AC18, AC25, AC30, AC31 and AC32 for the Go call). The comment on `Running` says what `no` doesn't cover. `ReportSessionMode` and `niwa sessions report-mode` record a mode the program is about to use, and change nothing but the launch record's mode. `niwa authority check`, the gate, the limit on the session's workers and `niwa resume` follow it. A report from the held session, from an agent niwa can't match, for another program or copy, for a session with no registration, of `auto` or `dontAsk`, or of a mode wider than a limiting dispatch allows is refused and leaves the record as it was (AC33).
+`RegisterSession` and `UnregisterSession` leave the same records and give the same answers and reason words as the shell commands, the grant and the caller rule included. Clearing differs: it needs both names, has no `--unverified`, and works from any agent's shell but the held session's own and that of an agent niwa can't match. The library's session listing carries the program and copy (AC1, and AC6, AC17, AC18, AC25, AC30, AC31 and AC32 for the Go call). The comment on `Running` says what `no` doesn't cover. `ReportSessionMode` and `niwa sessions report-mode` record a mode the program is about to use, and change nothing but the launch record's mode. `niwa authority check`, the gate, the limit on the session's workers and `niwa resume` follow it. A report from the held session, from an agent niwa can't match, for another program or copy, for a session with no registration, of `auto` or `dontAsk`, or of a mode wider than a limiting dispatch allows is refused and leaves the record as it was (AC33).
 
 ### Step 6: a niwa from v0.67.15 on keeps a registered folder and tells a person what to do about it
 
-A test runs the released binaries of v0.67.15 and of the last release before this one, their checksums checked, over a registered folder and its twin for reap, the pass before a dispatch and the unforced removals. The guide says what a program does on yes, no and can't tell, that no means only that no live record on this machine names the session now, that a program saves a note before each start, looks for its leftover process before every later one, has only one running program for each copy id and ends its own process before it clears a hold, when a first start needs no answer and until when, what fixes each cause, which facts about Claude Code nobody has checked, what to do about `/clear`, which variables a program drops, that a program opened from an agent's shell counts as that agent's for as long as it runs, that a program starts its session in the instance's top folder, without `--bare` and with project settings loaded, or niwa's gate hook doesn't run, that it reports a permission mode before it changes to it and what niwa's record means when it doesn't, what v0.67.15 can still remove and what earlier releases do (AC21, AC28).
+A test runs the released binaries of v0.67.15 and of the last release before this one, their checksums checked, over a registered folder and its twin for reap, the pass before a dispatch and the unforced removals. The guide says whose act a call is and where registering differs from `niwa dispatch`, what a program does on yes, no and can't tell, that no means only that no live record on this machine names the session now, that a program saves a note before each start, looks for its leftover process before every later one, has only one running program for each copy id and ends its own process before it clears a hold, when a first start needs no answer and until when, what fixes each cause, which facts about Claude Code nobody has checked, what to do about `/clear`, which variables a program drops, that a program opened from an agent's shell counts as that agent's for as long as it runs, that a program starts its session in the instance's top folder, without `--bare` and with project settings loaded, or niwa's gate hook doesn't run, that it reports a permission mode before it changes to it and what niwa's record means when it doesn't, what v0.67.15 can still remove and what earlier releases do (AC21, AC28). The whole feature's tests pass with no API key and no real Claude Code (AC34).
 
 ## Implementation Sequence
 
@@ -160,26 +159,26 @@ Each requirement's result, and where it's met. The requirements also list
 
 | Result | Requirement | Criteria | Step |
 |---|---|---|---|
-| One call registers a session, from Go or the shell | R1, R2 | AC1, AC2 | 1, 3, 5 |
+| One call registers a session, from Go or the shell | R1, R2 | AC1, AC2, AC5 | 1, 3, 5 |
 | A crash or a repeated call loses nothing | R3, R4 | AC2, AC3, AC19, AC23 | 3 |
 | A program learns whether its session runs, and what that answer doesn't cover | R25 | AC3, AC28 | 1, 3, 4, 6 |
-| A mistaken call is refused and changes nothing | R5, R6 | AC4, AC5, AC16 | 1, 3 |
-| A registration carries a grant within what its caller may give, and a session can't widen its own | R7 | AC22, AC25, AC30 | 1, 3, 5 |
-| A call is the person's unless niwa detects an agent's session, which is then the parent | R29 | AC6, AC31 | 1, 3, 4, 5 |
-| niwa knows the session's permission mode, and only its program reports a change | R30 | AC32, AC33 | 1, 5 |
-| The record says how a registration came about | R31 | AC31 | 1, 5 |
-| What a registration leaves out is said | R8 | AC1, AC7 | 1, 3 |
+| A mistaken call is refused and changes nothing | R5, R6 | AC2, AC3, AC4, AC5, AC16 | 1, 3 |
+| A registration carries a grant within what its caller may give, and a session can't widen its own | R7 | AC22, AC23, AC25, AC28, AC30 | 1, 3, 5, 6 |
+| A call is the person's unless niwa detects an agent's session, which is then the parent | R29 | AC6, AC25, AC28, AC31 | 1, 3, 4, 5, 6 |
+| niwa knows the session's permission mode, and only its program reports a change | R30 | AC18, AC28, AC32, AC33 | 1, 3, 5, 6 |
+| The record says how a registration came about | R31 | AC31 | 1, 3, 5 |
+| What a registration leaves out is said | R8 | AC1, AC7, AC30 | 1, 3, 5 |
 | A person's own folder is never a pass's to remove | R28 | AC29 | 1 |
 | Held with or without a process, and shown with its program | R9, R10 | AC8, AC27 | 1, 2 |
 | Every command and pass keeps the folder | R11 | AC8, AC9, AC10, AC11, AC13, AC14 | 1, 2 |
 | Force never deletes a registered folder | R12 | AC12 | 2 |
-| A damaged hold still holds | R13 | AC15, AC16 | 1, 2 |
-| One command clears a hold, with its checks | R14, R15, R16 | AC6, AC17, AC18, AC24 | 1, 4, 5 |
+| A damaged hold still holds | R13 | AC5, AC15, AC16 | 1, 2, 3 |
+| One command clears a hold, with its checks | R14, R15, R16 | AC6, AC17, AC18, AC24, AC29 | 1, 4, 5 |
 | Nothing else clears it | R17 | AC8, AC9, AC19 | 1, 3 |
-| One dispatch id for the session, across a resume too | R18 | AC20, AC22 | 1, 3 |
+| One dispatch id for the session, across a resume too | R18 | AC2, AC20, AC22 | 1, 3 |
 | An older niwa keeps the folder and says why | R19, R24 | AC21, AC28 | 1, 6 |
 | A later niwa can find the program | R20 | AC8, AC15 | 1, 2 |
 | A grant change applies and its notice waits | R26 | AC11 | 2 |
 | Registering, clearing and removing never cross | R27 | AC26 | 1, 2, 3 |
-| Tests are paired and need no key | R21, R22 | AC9, AC12, AC13, AC14, AC21 | every step |
+| Tests are paired and need no key | R21, R22 | AC9, AC12, AC13, AC14, AC21, AC34 | every step |
 | Neither name is a secret | R23 | AC28 | 1, 6 |
