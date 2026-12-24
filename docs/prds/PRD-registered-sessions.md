@@ -74,6 +74,11 @@ niwa, without its setup, its command gate and its record of who may do what.
 - **Running**: Claude Code has a live process with the session open, found by the
   process records held sessions reads, under either of the session's ids if it has two.
   Claude Code's own background worker counts.
+- **Instance**: a workspace folder niwa made, with its own clones. A session runs in one.
+- **The prepare call**: a call another piece of work adds to niwa, which makes an
+  instance for a program and settles how its session starts.
+- **Session mapping**: niwa's record of which instance a session is in.
+- **koto anchor**: the record koto, the workflow engine, ties a session's workflows to.
 
 ## Goals
 
@@ -119,22 +124,23 @@ niwa, without its setup, its command gate and its record of who may do what.
   program.
 - **R4. Registering again.** The same call for the same session, instance, program and
   copy succeeds. It writes what is missing, changes nothing that is there apart from
-  completing a record that doesn't count yet, and keeps the session's dispatch id.
-  When the session was known and had no hold, the answer says the hold was missing and
-  has been put back, starting now. It says so after a deliberate clear too, since niwa
-  can't tell the two apart. With no hold on it, a finished session can be registered
-  by any program, and keeps its dispatch id and grant.
+  completing a session mapping that niwa's hook wrote, and keeps the session's dispatch
+  id. When the session was known and had no hold, the answer says the hold was missing
+  and has been put back, starting now. It says so after a deliberate clear too, since
+  niwa can't tell the two apart. With no hold on it, a finished session can be
+  registered by any program, and keeps its dispatch id and grant.
 - **R25. Whether it runs.** Every answer says whether the session is running: yes, no or
   can't tell, with one of held sessions' fixed cause words and the process whose record
-  is bad, if there is one. On yes it gives the process id and when that process started.
-  *No* means that no live record on this machine names the session now. It reserves
-  nothing. The guide tells a program to start or resume the session only on no and after
-  it has looked for a process it left behind itself, every time, and to run once for
-  each copy id. A first start needs no such answer when this very call created the
-  registration and the program has just made the session id. The guide says what fixes
-  each cause. niwa never turns can't tell into no: after a clear with `--unverified`,
-  registering again still answers can't tell while the cause is there. Registering a
-  session that already runs in the program succeeds and says yes.
+  is bad, if there is one. On yes it gives the process id and when that process started,
+  if niwa can name the process. *No* means that no live record on this machine names the
+  session now. It reserves nothing. The guide tells a program to start or resume the
+  session only on no and after it has looked for a process it left behind itself, every
+  time, and to have only one running program for each copy id. A first start needs
+  neither when this very call created the registration and the program has just made the
+  session id. The guide says what fixes each cause. niwa never turns can't tell into no:
+  after a clear with `--unverified`, registering again still answers can't tell while
+  the cause is there. Registering a session that already runs in the program succeeds
+  and says yes.
 - **R5. Another program's session.** A registration that names a different program
   or copy from the hold's is refused. The refusal names the program and copy that
   have it.
@@ -149,7 +155,7 @@ niwa, without its setup, its command gate and its record of who may do what.
 | No such workspace | `workspace-unknown` |
 | The shell command names no workspace and isn't run in one | `not-in-workspace` |
 | The instance's folder isn't there, or no instance has the name given | `instance-gone` |
-| The folder is there, no other niwa command has it, and it isn't a finished instance of this workspace | `instance-unknown` |
+| The folder is there, no other niwa command has it, and it isn't a fully created instance of this workspace | `instance-unknown` |
 | Another niwa command has the instance, a removal included, or is registering this session | `instance-locked` |
 | The session is held in another instance or mapped to one, or Claude Code lists it as a background session | `session-id-in-use` |
 | Otherwise, niwa can't read what would tell whether the session is in use, or whether the instance has another session: that list, this session's mapping or job entry, any other mapping when no readable one names the instance, or which session another instance's damaged hold is for. The text names the file | `state-unknown` |
@@ -327,8 +333,9 @@ criteria test that. The other requirements hold whichever way they go.
 - **W3. The permission mode of a person's own launch.** Which mode niwa records for a
   session a person starts in a program, and how the program reports a change. Until then
   a registration records no mode, there is no call for reporting one, and `niwa resume`
-  after a clear starts the session in Claude Code's default mode. What stays either way:
-  a session can't report its own mode, and the call refuses one that tries.
+  after a clear starts the session in Claude Code's default mode, or in the machine's if
+  that's stricter. What stays either way: a session can't report its own mode, and the
+  call refuses one that tries.
 - **W4. Force once nothing runs.** Whether `--force` may delete a registered folder
   when its session isn't running. Until then it doesn't, since not running is a
   registered session's normal state between two uses of its program, and a careless
@@ -342,7 +349,7 @@ one of the decisions above.
 
 | Result | What happens now | What delivers it |
 |---|---|---|
-| A registered session is given a named grant, and the gate allows what it covers | it has none (W1) | the decision on the grant |
+| A registered session is given a named grant, and the gate allows what it covers | it has none, and can't dispatch workers (W1) | the decision on the grant |
 | A session that registers itself with a wider grant is refused, from the command, a hook or Go | the call has no field for a grant, so it succeeds and gives nothing (R7) | the decision on the grant, if it adds the field |
 | A registration names the session it's made for as the parent, and opens a koto anchor with it | no parent and no anchor, and the answer says so (W2) | the decision on the session a call acts for |
 | The session that launched a held one clears its hold | refused, like every agent session (R15) | the same decision |
@@ -362,7 +369,9 @@ stands in for the session's process, as held sessions' tests do.
 
 - [ ] **AC1.** The Go call and the shell command, each on its own instance with the
   prepare call's file and marker in it, leave the same records and give the same answer,
-  apart from ids and times. (R1)
+  apart from ids and times. The launch record has the file's settings. Without the
+  marker the file isn't used, and the answer says the launch record has no launch
+  settings. (R1, R8)
 - [ ] **AC2.** With the call stopped after each of R2's five writes in turn, or with any
   write after the first failing, the folder is kept by `niwa reap` and listed by `niwa
   sessions` with its program and copy. Stopped before the first write, or with it
@@ -375,11 +384,11 @@ stands in for the session's process, as held sessions' tests do.
   yes too when the process's parent has ended, when it's Claude Code's background
   worker, and when that worker runs under the session's second id. With the process
   records unreadable it answers can't tell with the cause and the process whose record
-  is bad, and never no, also after a clear with `--unverified`. With neither, it answers
-  no. A first registration of a session already running in a program succeeds and
-  answers yes. A first registration succeeds on a machine without Claude Code's list of
-  background sessions, and on one that has no process records either, where the answer
-  is can't tell. (R4, R6, R25)
+  is bad, and never no, also after a clear with `--unverified`. With readable records
+  and no live process, it answers no. A first registration of a session already running
+  in a program succeeds and answers yes. A first registration succeeds on a machine
+  without Claude Code's list of background sessions, and on one that has no process
+  records either, where the answer is can't tell. (R4, R6, R25)
 - [ ] **AC23.** After the hold's file is deleted, registering again succeeds, says the
   hold was missing, and puts it back with the same dispatch id. After a clear, another
   program can register the finished session, which keeps its dispatch id and a changed
@@ -448,7 +457,8 @@ stands in for the session's process, as held sessions' tests do.
   `close-issue` to a registered session and moves its level to `autonomous`. It
   succeeds, starts and signals no process, and reports its notice as pending. The next
   `gh issue close` is allowed. After `close-issue` is removed, the next one is denied.
-  `niwa mode set` records the mode as it does today. (R11, R26)
+  `niwa mode set` records the mode as it does today. `niwa apply` and `niwa discard`
+  work as they do today, and `niwa destroy` still refuses afterwards. (R11, R26)
 - [ ] **AC12.** `destroy --force`, `reset --force` and `cleanup --discard-unpushed`
   refuse a registered session's folder, running and not running, and go ahead on an
   unregistered twin with nothing running. A running process is still alive after. Once
@@ -491,7 +501,9 @@ stands in for the session's process, as held sessions' tests do.
   it is decided)
 - [ ] **AC29.** A session in an instance from `niwa create` is registered and cleared.
   The clear doesn't say that a pass may remove the folder. `niwa resume` starts the
-  session, it finishes, and `niwa reap` leaves the folder. (R16, R28)
+  session, it finishes, and `niwa reap` leaves the folder, with its work pushed and past
+  the age a reap removes at. The same reap removes a twin that has the prepare call's
+  marker when it's registered. (R16, R28)
 - [ ] **AC19.** For each stop in AC2 that left a hold, without registering again and with
   the clock a year on, `niwa reap` and the pass before a dispatch still keep the folder.
   (R17)
@@ -499,8 +511,9 @@ stands in for the session's process, as held sessions' tests do.
 ### Records and older releases
 
 - [ ] **AC20.** The dispatch id in the registration's answer is the one in `niwa list
-  --json` and `niwa lineage list --json`. After a clear, a `niwa resume` and another
-  registration it's the same id, and there is still one lineage entry. (R18)
+  --json` and `niwa lineage list --json`. After a clear, a `niwa resume`, and another
+  registration once that session has finished and left Claude Code's list, it's the same
+  id, and there is still one lineage entry. (R18)
 - [ ] **AC21.** With the released v0.67.15 binary, and with that of the last release
   before this feature, reap, the pass before a dispatch, and unforced destroy, cleanup,
   reset and retire keep a registered folder and remove or remake an unregistered twin.
@@ -519,12 +532,13 @@ stands in for the session's process, as held sessions' tests do.
 - [ ] **AC28.** The guide says what a program does on each of yes, no and can't tell,
   and what fixes each cause, a machine where Claude Code never ran included. It says
   that no reserves nothing and covers only this machine, that a program saves a note
-  before each start, looks for its leftover process before every later one and runs once
-  for each copy id, and when a first start needs no answer. It lists the facts about
-  Claude Code that nobody has checked, `/clear` among them, and the variables a program
-  drops when it starts a session, and a test checks that the list has every name `niwa
-  dispatch` always drops. It says that after a clear a program that wants to keep the session registers it again at
-  once. It says what v0.67.15 can still remove inside a held folder, what earlier
+  before each start, looks for its leftover process before every later one, has only one
+  running program for each copy id and ends its own process before it clears a hold, and
+  when a first start needs no answer. It lists the facts about Claude Code that nobody
+  has checked, `/clear` among them, and the variables a program drops when it starts a
+  session, and a test checks that the list has every name `niwa dispatch` always drops.
+  It says that after a clear a program that wants to keep the session registers it again
+  at once. It says what v0.67.15 can still remove inside a held folder, what earlier
   releases do, that niwa's limit on tool servers covers only a start by niwa, and that
   neither name may be a credential. (R19, R23, R25)
 
@@ -562,8 +576,8 @@ stands in for the session's process, as held sessions' tests do.
 - A program could start its session in the moment between `unregister`'s check and the
   clearing. The hold is then gone while the session runs, and held sessions' own rule
   protects the folder until the process ends.
-- A program that loses its copy id can't take its sessions back. A person clears the
-  hold, and the program registers again. Nothing holds the folder in between.
+- A program that loses its copy id can't tell its sessions from another copy's. A person
+  clears the hold, and the program registers again. Nothing holds the folder in between.
 - A folder whose program was uninstalled stays until someone clears it.
 - Releases since v0.67.15 but before this feature keep the folder and no more. They can
   still delete its idle build trees and its hook-made worktrees, list the session as
