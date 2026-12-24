@@ -225,9 +225,9 @@ func unseenSession(ctx context.Context, s removalpass.ClaudeSessionRow) *keptSes
 // was judged, since the refusal goes on to ask a person to remove it.
 const lookFirst = "; look in its job directory for unsaved work before removing it, since niwa didn't"
 
-// held reports whether unsaved work was found, as opposed to a check that
+// holdsWork reports whether unsaved work was found, as opposed to a check that
 // couldn't run.
-func (k *keptSession) held() bool { return len(k.losses) > 0 }
+func (k *keptSession) holdsWork() bool { return len(k.losses) > 0 }
 
 // why says why the session was left in place.
 func (k *keptSession) why() string {
@@ -236,7 +236,7 @@ func (k *keptSession) why() string {
 		dir += " (" + safeText(k.dir) + ")"
 	}
 	found := strings.TrimSuffix(strings.Join(k.found, "; "), ".")
-	if k.held() {
+	if k.holdsWork() {
 		return fmt.Sprintf("removing it would delete %s, which holds work niwa didn't find anywhere else: %s", dir, found)
 	}
 	return fmt.Sprintf("removing it would delete %s, which niwa couldn't check for unsaved work: %s", dir, found)

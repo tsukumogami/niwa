@@ -266,7 +266,7 @@ func TestACopyThatStoppedByItselfIsJudgedOnceItsProcessHasExited(t *testing.T) {
 		target: resumeTestInstance,
 	}
 	gone, why, kept := r.removeCopy(seen, map[string]bool{resumeTestSessionID: true})
-	if gone || kept == nil || !kept.held() {
+	if gone || kept == nil || !kept.holdsWork() {
 		t.Fatalf("gone %v, left because %q, kept %+v, want the copy kept for its work", gone, why, kept)
 	}
 	if !kept.ended {
