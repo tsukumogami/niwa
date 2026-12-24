@@ -19,6 +19,19 @@ Six calls exist so far:
 
 Several goroutines may make any of these calls at once.
 
+## The compatibility promise
+
+A program that builds against one release of niwa builds against the next, as
+long as it names the fields when it writes a struct literal and doesn't compare
+results with `==`. A release keeps every name the root package exports, with
+the same signature, type or value, on every platform niwa releases for. It may
+add a function, a type, a field or a constant.
+
+When a name does have to change, the change declares it in
+`compat/breaking.txt`, and the [compatibility check](#running-the-checks-by-hand)
+fails until it does. The promise covers the root package only: the packages
+under `internal/` can't be imported, and the rest of the module isn't a library.
+
 ## The sessions listing
 
 ```go
@@ -278,8 +291,9 @@ and terminal escapes removed and are cut to a fixed length. Paths and ids come
 back as they are, and so does everything in the documents `WriteJSON`
 writes, which have to equal the commands'.
 
-A later release may add a field to any exported struct. Don't compare results
-with `==`, and name the fields when you write a struct literal.
+A later release may add a field to any exported struct, which is why
+[the promise](#the-compatibility-promise) asks you to name the fields when you
+write a struct literal and not to compare results with `==`.
 
 ## Who is running your program
 
@@ -377,6 +391,43 @@ Go workspace file. It then builds and vets that program with cgo off for
 `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`, and exits with
 an error when that fails. A new file counts once you `git add` it.
 
+Then it compares the library with the last release, the newest one among the
+commit's ancestors. It takes that release's files out of its tag and does two
+things for each of the four platforms:
+
+- It lists what the root package exported then and exports now. A name that is
+  gone, or that has another signature, type or value, fails the check. A struct's
+  fields and a type's methods count one by one. An interface counts as a whole,
+  so adding a method to one is a break too.
+- It builds and vets that release's own copy of `compat/consumer` against this
+  checkout, with only its `go.mod` and `go.sum` changed. Editing the program in
+  the checkout to match a rename doesn't help.
+
+The error names each broken name with its import path, the platforms it broke on,
+and what it was and is now. If the newest release has no `compat/consumer` and an
+older one has, the check fails rather than compare with the older one.
+
+### Declaring a break
+
+Add a line to `compat/breaking.txt` for each broken name, as the check's error
+writes it, with a sentence for the release notes:
+
+```text
+github.com/tsukumogami/niwa.OldName: renamed to NewName.
+github.com/tsukumogami/niwa.SomeType.Field: removed; read Other instead.
+```
+
+One line covers the name on every platform. A line for a type covers its fields
+and methods, and a line for a field or a method covers that one alone. A name has
+one line. The check prints each declared break it passes over. When a declared
+name is one the last release's program uses, that program may fail to build, and
+the check says that too.
+
+A line that covers no break fails the check, so take it out when you undo the
+change. Once a release holds a line, the line has done its work: it covers no
+later break and it can be deleted. Breaking the same name again needs a line with
+a new sentence.
+
 The format check is a Go test:
 
 ```bash
@@ -400,10 +451,9 @@ exist yet: that a definition is unchanged since the last release.
 
 ### What the checks don't cover yet
 
-- The compatibility check builds this checkout's outside program only. It
-  doesn't build the last release's, doesn't compare the exported names with
-  the last release's, and has no way to declare a break. Once a release holds
-  the outside program, the check fails until that comparison exists.
+- The compatibility check compares what a caller compiles against. It can't tell
+  when a call does something else than it did, or gives a value it didn't.
+- Nothing holds a release's notes to the breaks `compat/breaking.txt` declares.
 - The format check covers the session-state file. The session mapping and the
   lineage entry aren't defined yet. It doesn't show that niwa's files between
   them use every member and value a definition lists, that niwa's reader takes
@@ -421,6 +471,10 @@ exist yet: that a definition is unchanged since the last release.
   and `verdictOnlyInDocument` in `verdict_test.go` do the same for the verdict, and
   `TestEveryAuthorityMemberIsProjectedOrListed` and `authorityOnlyInDocument` in
   `authority_test.go` for a session's authority.
+- A new exported function fails `TestTheOutsideProgramCallsEverything` until
+  `compat/consumer` calls it, and `TestCallsAtTheSameTime` and
+  `TestCallerStandingBesideEveryCall` until each overlaps it with every other
+  call.
 - A new module in the library's build fails `TestOutsideProgramModules`, which
   names it. Add it to `compat/consumer/modules.txt` only when the library can't
   do without it: every caller compiles it.
