@@ -46,18 +46,18 @@ func LaunchdPlistPath(home, id string) string {
 
 func (d Launchd) domain() string { return "gui/" + strconv.Itoa(d.UID) }
 
-func (d Launchd) target(id string) string { return d.domain() + "/" + LaunchdLabel(id) }
+func (d Launchd) target(spec Spec) string { return d.domain() + "/" + spec.launchdLabel() }
 
 func (d Launchd) bootstrap(spec Spec) Command {
-	return Command{Name: "launchctl", Args: []string{"bootstrap", d.domain(), LaunchdPlistPath(spec.Home, spec.ID)}}
+	return Command{Name: "launchctl", Args: []string{"bootstrap", d.domain(), spec.launchdPlist()}}
 }
 
-func (d Launchd) bootout(id string) Command {
-	return Command{Name: "launchctl", Args: []string{"bootout", d.target(id)}}
+func (d Launchd) bootout(spec Spec) Command {
+	return Command{Name: "launchctl", Args: []string{"bootout", d.target(spec)}}
 }
 
-func (d Launchd) print(id string) Command {
-	return Command{Name: "launchctl", Args: []string{"print", d.target(id)}}
+func (d Launchd) print(spec Spec) Command {
+	return Command{Name: "launchctl", Args: []string{"print", d.target(spec)}}
 }
 
 // Render implements Driver.
@@ -65,41 +65,21 @@ func (d Launchd) Render(spec Spec) (Rendered, error) {
 	if err := checkSpec(spec); err != nil {
 		return Rendered{}, err
 	}
-	log := LogPath(spec.Home, spec.Key)
-	var b bytes.Buffer
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	b.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n")
-	b.WriteString("<!-- " + xmlComment(strings.TrimPrefix(unitComment(spec), "# ")) + " -->\n")
-	b.WriteString("<!-- Written by niwa watch schedule install; niwa watch schedule remove deletes it. -->\n")
-	b.WriteString(`<plist version="1.0">` + "\n<dict>\n")
-	plistKey(&b, "Label")
-	plistString(&b, "\t", LaunchdLabel(spec.ID))
-	plistKey(&b, "ProgramArguments")
-	b.WriteString("\t<array>\n")
-	for _, a := range []string{spec.NiwaPath, "watch", "--once", "--scheduled"} {
-		plistString(&b, "\t\t", a)
+	if spec.atLogin() {
+		return d.renderLogin(spec), nil
 	}
-	b.WriteString("\t</array>\n")
+	log := spec.logPath()
+	var b bytes.Buffer
+	plistHead(&b, strings.TrimPrefix(unitComment(spec), "# "),
+		"Written by niwa watch schedule install; niwa watch schedule remove deletes it.")
+	plistJob(&b, LaunchdLabel(spec.ID), spec.NiwaPath, "watch", "--once", "--scheduled")
 	plistKey(&b, "WorkingDirectory")
 	plistString(&b, "\t", spec.Root)
 	plistKey(&b, "StartInterval")
 	fmt.Fprintf(&b, "\t<integer>%d</integer>\n", int64(spec.Interval.Seconds()))
 	plistKey(&b, "RunAtLoad")
 	b.WriteString("\t<true/>\n")
-	if len(spec.Env) > 0 {
-		plistKey(&b, "EnvironmentVariables")
-		b.WriteString("\t<dict>\n")
-		for _, e := range spec.Env {
-			b.WriteString("\t\t<key>" + xmlText(e.Name) + "</key>\n")
-			plistString(&b, "\t\t", e.Value)
-		}
-		b.WriteString("\t</dict>\n")
-	}
-	plistKey(&b, "StandardOutPath")
-	plistString(&b, "\t", log)
-	plistKey(&b, "StandardErrorPath")
-	plistString(&b, "\t", log)
-	b.WriteString("</dict>\n</plist>\n")
+	plistTail(&b, spec.Env, log)
 
 	return Rendered{
 		Files: []File{
@@ -109,6 +89,47 @@ func (d Launchd) Render(spec Spec) (Rendered, error) {
 		LogPath:  log,
 		LogHint:  d.LogHint(spec),
 	}, nil
+}
+
+// plistHead writes a plist's opening, with a comment saying what the agent is
+// and one saying what wrote it.
+func plistHead(b *bytes.Buffer, what, writtenBy string) {
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
+	b.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n")
+	b.WriteString("<!-- " + xmlComment(what) + " -->\n")
+	b.WriteString("<!-- " + writtenBy + " -->\n")
+	b.WriteString(`<plist version="1.0">` + "\n<dict>\n")
+}
+
+// plistJob writes the agent's label and the command it runs.
+func plistJob(b *bytes.Buffer, label string, argv ...string) {
+	plistKey(b, "Label")
+	plistString(b, "\t", label)
+	plistKey(b, "ProgramArguments")
+	b.WriteString("\t<array>\n")
+	for _, a := range argv {
+		plistString(b, "\t\t", a)
+	}
+	b.WriteString("\t</array>\n")
+}
+
+// plistTail writes the captured environment and the log, and closes the
+// plist.
+func plistTail(b *bytes.Buffer, env []EnvVar, log string) {
+	if len(env) > 0 {
+		plistKey(b, "EnvironmentVariables")
+		b.WriteString("\t<dict>\n")
+		for _, e := range env {
+			b.WriteString("\t\t<key>" + xmlText(e.Name) + "</key>\n")
+			plistString(b, "\t\t", e.Value)
+		}
+		b.WriteString("\t</dict>\n")
+	}
+	plistKey(b, "StandardOutPath")
+	plistString(b, "\t", log)
+	plistKey(b, "StandardErrorPath")
+	plistString(b, "\t", log)
+	b.WriteString("</dict>\n</plist>\n")
 }
 
 func plistKey(b *bytes.Buffer, k string) { b.WriteString("\t<key>" + k + "</key>\n") }
@@ -143,20 +164,20 @@ func xmlComment(s string) string {
 	return b.String()
 }
 
-// LogHint implements Driver: the pass's output is in watch.log.
-func (Launchd) LogHint(spec Spec) string { return LogPath(spec.Home, spec.Key) }
+// LogHint implements Driver: the job's output is in its log.
+func (Launchd) LogHint(spec Spec) string { return spec.logPath() }
 
-// Load implements Driver: create watch.log at 0600, so launchd's
+// Load implements Driver: create the job's log at 0600, so launchd's
 // StandardOutPath opens a private file that already exists, write the plist
-// at 0644, then bootstrap the agent. RunAtLoad makes launchd start the proof
-// pass right away, and the agent's interval counts from it: on launchd Load
-// arms.
+// at 0644, then bootstrap the agent. RunAtLoad makes launchd start the job's
+// first run right away, and a watch schedule's interval counts from it: on
+// launchd Load arms.
 func (d Launchd) Load(ctx context.Context, spec Spec) error {
 	r, err := d.Render(spec)
 	if err != nil {
 		return err
 	}
-	if err := EnsureLog(spec.Home, spec.Key); err != nil {
+	if err := spec.ensureLog(); err != nil {
 		return err
 	}
 	if err := makeUnitDir(LaunchdAgentDir(spec.Home)); err != nil {
@@ -170,9 +191,9 @@ func (d Launchd) Load(ctx context.Context, spec Spec) error {
 	return runChecked(ctx, d.Runner, d.bootstrap(spec))
 }
 
-// Prove implements Driver. The bootstrap in Load already started the proof
-// pass, so there is nothing to start: install only waits for its outcome
-// record.
+// Prove implements Driver. The bootstrap in Load already started the first
+// run, so there is nothing to start: install only waits for how it went, a
+// watch pass's outcome record or the login item's exit code.
 func (Launchd) Prove(context.Context, Spec) error { return nil }
 
 // Arm implements Driver. The agent has been armed since Load.
@@ -182,30 +203,31 @@ func (Launchd) Arm(context.Context, Spec) error { return nil }
 // launchd has the agent loaded.
 func (d Launchd) State(ctx context.Context, spec Spec) (State, error) {
 	var st State
-	if !ValidID(spec.ID) {
+	if !spec.atLogin() && !ValidID(spec.ID) {
 		st.Detail = "schedule id is not one install writes"
 		return st, nil
 	}
-	if info, err := os.Lstat(LaunchdPlistPath(spec.Home, spec.ID)); err == nil && info.Mode().IsRegular() {
+	if info, err := os.Lstat(spec.launchdPlist()); err == nil && info.Mode().IsRegular() {
 		st.Installed = true
 	}
-	loaded, detail := d.loaded(ctx, spec.ID)
+	loaded, detail, err := d.loaded(ctx, spec)
 	st.Armed = loaded
+	st.Unasked = err != nil
 	st.Detail = detail
 	return st, nil
 }
 
 // loaded asks launchd whether the agent is loaded. A launchctl that couldn't
-// run counts as not loaded, with the reason in detail.
-func (d Launchd) loaded(ctx context.Context, id string) (bool, string) {
-	res, err := d.Runner.Run(ctx, d.print(id))
+// run counts as not loaded, with the reason in detail and its error.
+func (d Launchd) loaded(ctx context.Context, spec Spec) (bool, string, error) {
+	res, err := d.Runner.Run(ctx, d.print(spec))
 	switch {
 	case err != nil:
-		return false, "launchctl couldn't be asked: " + watch.SanitizeErrorLine(err.Error())
+		return false, "launchctl couldn't be asked: " + watch.SanitizeErrorLine(err.Error()), err
 	case res.ExitCode == 0:
-		return true, "agent " + LaunchdLabel(id) + " loaded"
+		return true, "agent " + spec.launchdLabel() + " loaded", nil
 	default:
-		return false, "agent " + LaunchdLabel(id) + " not loaded"
+		return false, "agent " + spec.launchdLabel() + " not loaded", nil
 	}
 }
 
@@ -218,16 +240,16 @@ func (Launchd) Disarm(context.Context, Spec) error { return nil }
 // launchd has it loaded, then delete the plist at the path the id names,
 // only when it is a regular file.
 func (d Launchd) Unload(ctx context.Context, spec Spec) error {
-	if !ValidID(spec.ID) {
+	if !spec.atLogin() && !ValidID(spec.ID) {
 		return fmt.Errorf("schedule id %q is not 1 to %d characters of a-z, 0-9 and -", spec.ID, MaxIDLen)
 	}
 	var errs []error
-	if loaded, _ := d.loaded(ctx, spec.ID); loaded {
-		if err := runChecked(ctx, d.Runner, d.bootout(spec.ID)); err != nil {
+	if loaded, _, _ := d.loaded(ctx, spec); loaded {
+		if err := runChecked(ctx, d.Runner, d.bootout(spec)); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if _, err := RemoveRegular(LaunchdPlistPath(spec.Home, spec.ID)); err != nil {
+	if _, err := RemoveRegular(spec.launchdPlist()); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
