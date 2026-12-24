@@ -143,8 +143,8 @@ var (
 // definitions and the page may hold. A made-up one goes here, never a real one.
 var allowedIDs []string
 
-// nobodys is the accounts that name no person, so their names, ordinary words,
-// aren't searched for.
+// nobodys are accounts that name no person. Their names are ordinary words, so
+// they aren't searched for.
 var nobodys = []string{"root", "runner"}
 
 // private lists each line of text, the file named path, that holds a home
@@ -169,8 +169,9 @@ func private(path, text, account string, allowed []string) []string {
 	return found
 }
 
-// What is published with the library holds nothing of a real machine: no home
-// path, no account name and no session id.
+// The outside program, the definitions and the page hold no path in a home
+// directory and no id but those in allowedIDs. Nor do they name the account
+// that runs this test, unless it is one of nobodys.
 func TestNothingPrivateIsPublished(t *testing.T) {
 	me, err := user.Current()
 	must(t, err)

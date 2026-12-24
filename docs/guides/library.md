@@ -46,6 +46,11 @@ does what the commands of its own release do:
 - `ReadLaunchRecords` puts a later launch record in `Unread`, with the reason
   `later-version` and `LaterNiwa` true.
 - No call changes a session-state file of a later version.
+- `SessionAuthority` takes an authority record of a later version as granting
+  nothing, so `Grant` is empty.
+- No call looks for a version in a session mapping, so a later one is read as
+  version 1.
+- No call reads a lineage entry.
 
 Not every file states a version. If a later niwa changes one that doesn't, an
 older library can read it wrongly and not notice.
@@ -346,7 +351,7 @@ a control character, invalid UTF-8 or a character that changes the direction of
 text is left out, as the command leaves it out.
 
 The library never writes to your program's standard output or standard error.
-It never ends the process either, with one exception: a configuration file
+It never ends the process either, with one known exception: a configuration file
 nested too deeply for niwa's TOML parser ends it, and your program can't recover
 from that ([niwa#1790](https://github.com/tsukumogami/niwa/issues/1790)). If
 your program has to survive any file it finds, make the calls in a process of
@@ -579,7 +584,8 @@ niwa has stopped writing is marked `read` in the index and needs a sample of it,
 committed as `formats/<format>/samples/v<version>/<name>.json`. The check reads
 the sample in place of a file niwa writes. It doesn't check that the samples hold
 every member of the version, so commit one that does. A sample holds no real path,
-and only session ids that are on the `allowedIDs` list in `library_page_test.go`.
+and no UUID, of a session or a dispatch, that isn't on the `allowedIDs` list in
+`library_page_test.go`.
 
 When niwa's code keeps a member that only the retired version has,
 `TestEveryMemberNiwaCanWriteIsDefined` fails: give the member a line in the
@@ -613,7 +619,7 @@ has holds what it compares.
 
 `compatibility` gives `tool-missing` when git or the go command isn't installed,
 and `formats-frozen` when git isn't. `release-notes` never gives a reason: it
-fails. The tests of a caller's standing at a terminal give `no-pty`, as
+fails. The library's tests that run a program at a terminal give `no-pty`, as
 `standing-terminal`, when `/usr/bin/script` can't get them a pseudo-terminal.
 
 Until a release holds `compat/consumer`, the compatibility check prints
@@ -661,7 +667,7 @@ Until one holds `formats/index.json`, the check of released definitions prints
   in its comment what it holds and what its zero value means, and set it where
   the call builds its answer. Its type has to be Go's own or the root package's:
   `TestTheExportedSurfaceCanGrow` fails for one from `internal/`.
-- A changed constant value is a break, though every caller still compiles: a
+- A changed constant value is a break, even when every caller still compiles: a
   program has the old value built in and compares answers with it.
   [Declare it](#declaring-a-break) as you would a removed name.
 - A new module in the library's build fails `TestOutsideProgramModules`, which
@@ -674,7 +680,8 @@ Until one holds `formats/index.json`, the check of released definitions prints
   `source_test.go` with its reason.
 - To change what niwa writes in a published format, add a version. Don't edit
   the definition of one a release has shipped. List the new version in
-  `formats/index.json`, and add a scenario that writes it to
+  `formats/index.json` and in the table under
+  [Published formats](#published-formats), and add a scenario that writes it to
   `internal/formatcheck/scenarios_test.go`. A new member of the session mapping
   makes a version 2, with a `schema` member. For the session-state file, raise
   `const later` in `later_version_test.go` too: it names the version after the

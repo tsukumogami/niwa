@@ -230,9 +230,9 @@ func f() {
 }
 
 // The setting that lets some of niwa's commands run with no terminal is for
-// those commands. No package but internal/config, which defines it for them,
-// names it, apart from the refusal text in internal/clidoc, so no answer can
-// take account of it.
+// those commands. In the library's code only internal/config, which defines it
+// for them, and the text of a refusal in internal/clidoc name it, so no answer
+// can take account of it.
 func TestTheLibraryLeavesTheUnattendedSettingAlone(t *testing.T) {
 	may := map[string]string{
 		"internal/config": "defines the setting and reads it for the commands",
@@ -291,6 +291,7 @@ type parts struct {
 	// such a type's counts.
 	names string
 	// was is the name a part had in the command package, when that was another.
+	// Each key is spelled as in names.
 	was map[string]string
 	// left is what the package exports and the command package isn't searched
 	// for, each with the reason.
@@ -433,7 +434,7 @@ func (p parts) faults(owner, commands []string) []string {
 		}
 		for _, d := range commands {
 			if is(d) || d == p.was[name] {
-				found = append(found, "internal/cli defines "+d+", and this package owns "+name+"; if it is another thing, write the entry as Type.Name")
+				found = append(found, "internal/cli defines "+d+", and this package owns "+name+"; if it is a method of another type, write the entry as Type.Name")
 			}
 		}
 	}

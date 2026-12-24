@@ -19,8 +19,9 @@ var written = map[string]reflect.Type{
 	sessionState:   reflect.TypeFor[workspace.SessionState](),
 }
 
-// unwritten are members a type has and no file does. The two parent links
-// share a type, and only the parent session's says which session is mapped.
+// unwritten are members a type has and no file niwa writes does. The two
+// parent links share a type, and only the parent session's says which session
+// is mapped.
 var unwritten = map[string][]string{lineageEntry: {"parent_dispatch.mapped_session_id"}}
 
 // An optional member no scenario sets is in no file the writers produce here,
@@ -37,7 +38,7 @@ func TestEveryMemberNiwaCanWriteIsDefined(t *testing.T) {
 			}
 		}
 		if got := undefined(written[format], definitions, ""); !slices.Equal(got, unwritten[format]) {
-			t.Errorf("%s, the newest version niwa writes: niwa's type has the members %q that neither it nor an earlier written version defines, want %q: define a member in a version niwa writes, or take it out of the type", last, got, unwritten[format])
+			t.Errorf("%s, the newest version niwa writes: niwa's type has the members %q that neither it nor an earlier written version defines, want %q: define a member in a version niwa writes, take it out of the type, or list it in unwritten when niwa writes it in no file", last, got, unwritten[format])
 		}
 
 		outer, inner, _ := strings.Cut(closed[format], ".")
