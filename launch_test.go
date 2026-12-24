@@ -7,19 +7,24 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
@@ -76,9 +81,17 @@ func (w *launchFixture) prepare(t *testing.T) *niwa.PreparedInstance {
 func (w *launchFixture) pass(t *testing.T, after time.Duration) string {
 	t.Helper()
 	setEnviron(t, w.env)
+	jobs := filepath.Join(w.home, ".claude", "jobs")
+	must(t, os.MkdirAll(jobs, 0o700))
+	// The fixture's repositories are on this disk.
+	newEnv := removalpass.NewRemovalEnv
+	defer func() { removalpass.NewRemovalEnv = newEnv }()
+	removalpass.NewRemovalEnv = func(root, home, path string) *removal.Env {
+		return removal.NewEnv(root, home, path, removal.WithFileRemotes())
+	}
 	var out bytes.Buffer
 	_, err := removalpass.Run(t.Context(), w.root, removalpass.PassActAll, removalpass.PassScope{
-		JobsDir: filepath.Join(w.home, ".claude", "jobs"), Now: time.Now().Add(after),
+		JobsDir: jobs, Now: time.Now().Add(after),
 		Out: &out, Grace: &sessionlist.GraceWarning{Out: &out},
 	})
 	must(t, err)
@@ -115,7 +128,9 @@ func reasonOf(t *testing.T, call string, err error) string {
 // documentedReasons is the words of the reason list in a call's documentation.
 func documentedReasons(t *testing.T, call string) []string {
 	t.Helper()
-	for _, f := range parseDir(t, ".", false) {
+	for path := range parseDir(t, ".", false) {
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments|parser.SkipObjectResolution)
+		must(t, err)
 		for _, d := range f.Decls {
 			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == call {
 				_, reasons, ok := strings.Cut(fn.Doc.Text(), "reasons of its error are")
@@ -349,7 +364,9 @@ func TestPrepareFailures(t *testing.T) {
 			w.setup(t, "i="+instance+"; rm \"$i/.niwa/instance.json\" && mkdir -p \"$i/.niwa/instance.json/full\"\n")
 		}, false},
 		{"delivering niwa's plugin", func(t *testing.T, w *launchFixture) {
-			w.setup(t, "i="+instance+"; rm -rf \"$i/.niwa/plugin\"; echo taken > \"$i/.niwa/plugin\"\n")
+			w.write(t, "work/.niwa/taken.txt", "a file where the skills folder goes\n", 0o644)
+			config := string(contents(t, filepath.Join(w.root, ".niwa", "workspace.toml")))
+			w.write(t, "work/.niwa/workspace.toml", config+"\n[instance.files]\n\"taken.txt\" = \".codex/skills\"\n", 0o644)
 		}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -432,7 +449,9 @@ func TestPrepareFailures(t *testing.T) {
 }
 
 // leavesOut fails when v shows any of the planted texts in a form a program
-// might print, encode or log it in, on its own or inside another value.
+// might print, encode or log it in, on its own or inside another value. %p, and
+// %w with something that isn't an error, are left out: fmt prints those without
+// asking the value how, and the guide says so.
 func leavesOut(t *testing.T, v any, planted ...string) {
 	t.Helper()
 	for i, held := range []any{v, []any{v}, map[string]any{"k": v}, struct{ V any }{v}, &struct{ V any }{v}} {
@@ -440,7 +459,7 @@ func leavesOut(t *testing.T, v any, planted ...string) {
 			"Sprint": fmt.Sprint(held), "Sprintln": fmt.Sprintln(held),
 			"Errorf": fmt.Errorf("%w %v", errors.New("it"), held).Error(),
 		}
-		for _, verb := range "vTtbcdoOqxXUeEfFgGsw" {
+		for _, verb := range "vTtbcdoOqxXUeEfFgGs" {
 			for _, flags := range []string{"", "+", "#", "-", " ", "0", "20", ".3", "+#"} {
 				format := "%" + flags + string(verb)
 				shown[format] = fmt.Sprintf(format, held)
@@ -625,8 +644,10 @@ func TestAnUnregisteredInstanceIsTakenBack(t *testing.T) {
 
 	// With the hold ended and the conversation over, the settings file is no
 	// reason to keep the folder.
-	must(t, os.Remove(filepath.Join(w.root, ".niwa-launch", "holders", heldSession+".json")))
-	must(t, os.RemoveAll(held.Path))
+	must(t, os.Remove(filepath.Join(held.Path, ".niwa", "dispatch-retain")))
+	if said = w.pass(t, 25*time.Hour); isThere(held.Path) {
+		t.Errorf("a pass left the folder of a session that's over and no longer held:\n%s", said)
+	}
 	_, err = niwa.ComposeLaunch(t.Context(), reg)
 	if reason := reasonOf(t, "ComposeLaunch", err); reason != "instance-gone" {
 		t.Errorf("composing for a folder that's gone gave %v", err)
@@ -646,7 +667,7 @@ func TestAnUnregisteredInstanceIsTakenBack(t *testing.T) {
 // session holds no authority whatever the workspace's root holds.
 func TestComposeLaunch(t *testing.T) {
 	w := launchHere(t, recordedKind{name: "skips"})
-	config := strings.Replace(w.workspace(), "[authority.roles.closer]", "[authority.root]\nauthorities = [\"close-issue\"]\nlevel = \"autonomous\"\n\n[authority.roles.closer]", 1)
+	config := strings.Replace(w.workspace(), "[authority.roles.closer]", "[authority.root]\ngrant = [\"close-issue\"]\nlevel = \"autonomous\"\n\n[authority.roles.closer]", 1)
 	w.write(t, "work/.niwa/workspace.toml", config, 0o644)
 	inst := w.prepare(t)
 	reg, err := niwa.RegisterSession(t.Context(), inst, niwa.RegisterOptions{SessionID: heldSession, Holder: example})
@@ -663,12 +684,13 @@ func TestComposeLaunch(t *testing.T) {
 	}
 
 	env := append(slices.Clone(one.Env), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID="+heldSession, "CLAUDE_CODE_ENTRYPOINT=cli")
-	check := run(t, one.Dir, env, w.niwa, "authority", "check", "--json")
+	check := run(t, one.Dir, env, w.niwa, "authority", "check", "--json", "--session", heldSession, "-C", one.Dir)
 	var answer struct {
-		Level       string            `json:"level"`
-		Authorities []json.RawMessage `json:"authorities"`
+		State string   `json:"state"`
+		Level string   `json:"level"`
+		Grant []string `json:"grant"`
 	}
-	if err := json.Unmarshal([]byte(check.stdout), &answer); err != nil || answer.Level != "strict" || strings.Contains(check.stdout, `"granted": true`) {
+	if err := json.Unmarshal([]byte(check.stdout), &answer); err != nil || answer.State != "bound" || answer.Level != "strict" || len(answer.Grant) > 0 {
 		t.Errorf("the session's authority check exits %d and says\n%s%s", check.exit, check.stdout, check.stderr)
 	}
 	t.Logf("the authority check:\n%s", check.stdout)
@@ -678,4 +700,91 @@ func TestComposeLaunch(t *testing.T) {
 		t.Errorf("dispatching from the session exits %d:\n%s%s", child.exit, child.stdout, child.stderr)
 	}
 	t.Logf("dispatching from the session: %s", child.stderr)
+}
+
+// A prepare killed part of the way leaves its folder, and a pass inside the
+// wait leaves it alone. One past the wait takes it, unless a file is in it that
+// niwa doesn't generate.
+func TestAKilledPrepareIsTakenBack(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, w *launchFixture)
+	}{
+		// What git leaves when it's killed while it fetches: a repository with
+		// no commit and part of a pack.
+		{"while cloning", func(t *testing.T, w *launchFixture) {
+			w.write(t, "bin/git", `#!/bin/sh
+for last; do :; done
+case " $* " in
+*" clone "*)
+	case "$last" in "$BASE"/work/work+*)
+		/usr/bin/git init --quiet "$last" && printf PACK > "$last/.git/objects/pack/tmp_pack_x"
+		: > "$BASE/reached"
+		exec sleep 600 ;;
+	esac ;;
+esac
+exec /usr/bin/git "$@"
+`, 0o755)
+		}},
+		{"after niwa's files were written", func(t *testing.T, w *launchFixture) {
+			w.setup(t, ": > "+w.base+"/reached\nexec sleep 600\n")
+		}},
+	} {
+		for _, foreign := range []bool{false, true} {
+			name := c.name
+			if foreign {
+				name += ", with a file of someone's"
+			}
+			t.Run(name, func(t *testing.T) {
+				p := outsideProgram(t)
+				w := launchHere(t, recordedKind{name: "skips"})
+				w.env = append(w.env, "BASE="+w.base)
+				c.setup(t, w)
+				in, err := json.Marshal(map[string]any{
+					"Workspace": w.root, "Niwa": w.niwa, "Shell": theShell, "SessionID": heldSession, "Task": w.task,
+					"LeaveOut": []string{"OTEL_RESOURCE_ATTRIBUTES"}, "Request": map[string]any{}, "Holder": example,
+				})
+				must(t, err)
+				cmd := exec.Command(p.outside, "-launch")
+				cmd.Dir, cmd.Env, cmd.Stdin = w.base, w.env, bytes.NewReader(in)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				must(t, cmd.Start())
+				kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+				defer kill()
+				for deadline := time.Now().Add(time.Minute); !isThere(filepath.Join(w.base, "reached")); time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("prepare never got to where it is killed")
+					}
+				}
+				kill()
+				_ = cmd.Wait()
+				_ = os.Remove(filepath.Join(w.bin, "git"))
+
+				left := w.instances(t)
+				if len(left) != 1 {
+					t.Fatalf("the killed prepare left %q", left)
+				}
+				for path := range w.files(t) {
+					if strings.HasPrefix(path, "work/work+") && !strings.Contains(path, "/.git/") {
+						t.Logf("left behind: %s", path)
+					}
+				}
+				if foreign {
+					must(t, os.WriteFile(filepath.Join(left[0], "notes.txt"), []byte("someone's\n"), 0o644))
+				}
+				said := w.pass(t, removalpass.DispatchBackstopTTL-time.Minute)
+				if !isThere(left[0]) {
+					t.Fatalf("a pass inside the wait took it:\n%s", said)
+				}
+				said = w.pass(t, removalpass.DispatchBackstopTTL+time.Minute)
+				if isThere(left[0]) != foreign {
+					t.Errorf("after a pass past the wait the folder is there: %v, want %v:\n%s", !foreign, foreign, said)
+				}
+				t.Logf("the pass said:\n%s", said)
+				if foreign && !isThere(filepath.Join(left[0], "notes.txt")) {
+					t.Error("the file is gone")
+				}
+			})
+		}
+	}
 }

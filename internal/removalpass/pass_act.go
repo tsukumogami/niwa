@@ -1407,7 +1407,7 @@ func (a *PassActor) unitPolicy(instance string) removal.Policy {
 	p := a.Policy
 	p.JudgedWorktrees = JudgedWorktreePaths(FindWorktreesFunc(a.Ctx, instance))
 	if a.CfgErr == nil && a.Cfg != nil && prepareCutShort(a.Root, instance, a.Now) {
-		p.ProvisionedNames, p.CreateCutShort = ProvisionedNamesFromConfig(a.Cfg), true
+		p.ProvisionedNames, p.CreateCutShort = cutShortNames(a.Cfg), true
 	}
 	return p
 }

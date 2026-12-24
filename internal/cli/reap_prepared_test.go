@@ -63,6 +63,18 @@ func TestReapPreparedLeftover(t *testing.T) {
 		{"a file of a person's under .claude", func(t *testing.T, root, inst string) {
 			writeUnder(t, inst, map[string]string{".claude/commands/mine.md": "mine\n"})
 		}, false},
+		{"a tool servers' file, with servers declared", func(t *testing.T, root, inst string) {
+			path := filepath.Join(root, ".niwa", "workspace.toml")
+			config, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUnder(t, root, map[string]string{".niwa/workspace.toml": string(config) + "\n[mcp.servers.one]\ncommand = \"one\"\n"})
+			writeUnder(t, inst, map[string]string{".mcp.json": "{}\n"})
+		}, true},
+		{"a tool servers' file, with none declared", func(t *testing.T, root, inst string) {
+			writeUnder(t, inst, map[string]string{".mcp.json": "{}\n"})
+		}, false},
 		{"a dispatch's leftover", func(t *testing.T, root, inst string) {
 			writeDispatchMarkerAt(t, inst, now.Add(-wait-time.Minute))
 		}, false},

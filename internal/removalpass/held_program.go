@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -44,6 +45,18 @@ func prepareCutShort(root, instance string, now time.Time) bool {
 		}
 	}
 	return true
+}
+
+// cutShortNames is the names niwa generates in an instance for cfg, for one a
+// killed prepare left: those of a directory with no record, and the tool
+// servers' file where cfg declares any. That file isn't on the common list,
+// which also judges a workspace root, where a person may have written one.
+func cutShortNames(cfg *config.WorkspaceConfig) []string {
+	names := ProvisionedNamesFromConfig(cfg)
+	if len(cfg.MCP.Servers) > 0 {
+		names = append(names, ".mcp.json")
+	}
+	return names
 }
 
 // heldByProgram reports whether a launch record is of a session a program
