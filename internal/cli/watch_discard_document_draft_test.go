@@ -87,8 +87,8 @@ func (f *docDraftEnv) left(t *testing.T) (instance, record, store bool) {
 }
 
 // The advice for a document session that has to be discarded, followed to its
-// end. What the session wrote keeps it whole; once that is moved out or
-// deleted, the same command discards the instance, the record and the store.
+// end. What the session wrote keeps it whole; once that is moved out, deleted
+// or pushed, the same command discards the instance, the record and the store.
 func TestDiscardDocument_TheDraftKeepsItUntilItIsMoved(t *testing.T) {
 	for name, tc := range map[string]struct {
 		write, clear func(t *testing.T, f *docDraftEnv)
@@ -117,11 +117,22 @@ func TestDiscardDocument_TheDraftKeepsItUntilItIsMoved(t *testing.T) {
 				passGit(t, f.clone, "add", ".")
 				passGit(t, f.clone, "commit", "-q", "-m", "draft")
 			},
-			clear: func(t *testing.T, f *docDraftEnv) {
+			clear:  func(t *testing.T, f *docDraftEnv) { passGit(t, f.clone, "push", "-q", "origin", "docs/alpha") },
+			reason: "branch docs/alpha (isn't pushed)",
+		},
+		"a draft committed on a branch that was deleted": {
+			write: func(t *testing.T, f *docDraftEnv) {
+				writeTestFile(t, f.draft, docDraftText)
+				passGit(t, f.clone, "checkout", "-q", "-b", "docs/alpha")
+				passGit(t, f.clone, "add", ".")
+				passGit(t, f.clone, "commit", "-q", "-m", "draft")
 				passGit(t, f.clone, "checkout", "-q", "main")
 				passGit(t, f.clone, "branch", "-q", "-D", "docs/alpha")
 			},
-			reason: "branch docs/alpha (isn't pushed)",
+			clear: func(t *testing.T, f *docDraftEnv) {
+				passGit(t, f.clone, "push", "-q", "origin", "HEAD@{1}:refs/heads/draft")
+			},
+			reason: "is on no branch, tag, stash or remote",
 		},
 		"a note at the instance root": {
 			write: func(t *testing.T, f *docDraftEnv) {
