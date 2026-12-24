@@ -142,6 +142,58 @@ On passing the guard, the SessionStart branch:
    instance's guidance without a re-root), and an explicit instruction to `cd`
    into the instance before any work.
 
+When the create fails, the folder it made is removed, so nothing is left
+behind. An empty folder that was already there under that name is kept, with
+whatever the create wrote into it, and the error says so. The hook makes nothing
+over a folder that holds anything: see the next section.
+
+### A session's second start
+
+A session can start at the workspace root more than once; a resume does. When
+its mapping names a folder that's still there, directly under the workspace
+root, the hook makes nothing: it clones nothing, changes nothing in the folder
+and leaves the mapping as it is. The session is told again where its instance
+is, with the instance's `CLAUDE.md` and the `cd` instruction. What the first
+start said about making the instance isn't repeated: the missing keys, the
+fallback notices and the low-disk warning.
+
+When the instance's marker says it's half-made or half-removed, or can't be
+read, the session is told that instead, and not to work there. For the first
+two a person should copy out anything changed there since, stop the session and
+run `niwa destroy --keep-session <name>`; the session's next start then makes a
+new instance. Without `--keep-session`, destroy removes the session too. When
+the marker is missing, can't be read or is reached through a link, see
+[Removing one by hand](half-made-and-half-removed.md#removing-one-by-hand). A
+state this niwa doesn't know is for a person to look at, with a newer niwa if
+one made it.
+
+If that folder is gone, or the mapping names a path anywhere else, the hook
+goes on as it does on a first start. A mapping that's there but can't be read,
+or whose instance path can't be resolved, may name an instance with work in it.
+The hook then makes nothing, leaves the record alone and tells the session which
+file it is (see
+[When a session record is damaged](#when-a-session-record-is-damaged)).
+
+The hook makes an instance only where nothing stands in the way. A session's
+folder has the same name at every start, so it can be there with no usable
+mapping: the first start was killed before it wrote one, the record was
+removed, or the record names no instance. An empty folder is used. Anything
+else there, a link or a file included, is left as it is: the hook makes nothing,
+and tells the session what it found, not to work there, and what a person should
+do. For a folder a killed start left half-made, that's `niwa destroy <name>`;
+the next start doesn't finish it by itself. For a whole instance a person looks
+first, then restores or rewrites the session's record, or moves the folder out
+of the workspace root. Under another name inside the root, niwa would still take
+it for an instance, one no session owns.
+
+When two starts of one session overlap, the later one waits up to 20 seconds
+for the earlier one, then finds its instance, or makes one if the earlier one
+failed and left nothing. If the earlier one still isn't done, the later one
+makes nothing and tells the session so. A start that can't take the session's
+lock for another reason, or the lock on the mapping store, does the same.
+
+### Why the context is injected
+
 The injection is needed because a mid-session `cd` moves only the Bash tool's
 working directory and does not reload `CLAUDE.md`. Injecting the instance's
 guidance plus the cd instruction is how the agent enters and operates inside its
@@ -210,7 +262,10 @@ record without one reads as Claude's.
 
 Remove the file only once you've checked that no session still uses the
 instance it might have named. With the file gone, that instance reads as one no
-session owns, and the next command removes it if nothing else keeps it.
+session owns, and the next command removes it if nothing else keeps it. For a
+session the start hook serves, removing the file isn't enough to get a new
+instance: while the session's folder is still in the workspace root, the hook
+makes nothing. Look at what's in the folder and move it out of the root first.
 
 An instance can have several records. When a readable one names it and that
 session is gone, niwa removes the instance even if a damaged record belongs to
@@ -225,7 +280,8 @@ the workspace's config with a newer copy, whichever command does it: only
 regular files are carried over. niwa writes no record as a link.
 
 A record that parses but holds no `instance_path` isn't damaged in this sense.
-It names no instance, and keeps none.
+It names no instance, and keeps none. The start hook still makes nothing over
+the session's folder when that's there.
 
 ## Teardown
 
@@ -498,10 +554,14 @@ What a reap decides depends on files outside the instance it's judging, and on
 programs those files name. A workspace whose agents could write them should
 deny that; [What to deny the agent writes to](#what-to-deny-the-agent-writes-to)
 lists each place and why it matters. A repository's own configuration and
-hooks inside the instance can't make a reap run a program: every git call the
-reap, `niwa destroy` and `niwa reset` make goes through the removal pass's git,
-which keeps (or refuses) on a key that names a program and sets hooks aside.
-That isn't true of every git call niwa makes in an instance. The worktree
+hooks inside the instance can't make a reap run a program, with one exception:
+every git call the reap, `niwa destroy` and `niwa reset` make goes through the
+removal pass's git, which keeps (or refuses) on a key that names a program and
+sets hooks aside. The exception is a key added between that check and the git
+call after it, which can run a program; the entry on what the reap's worktree
+sweep, `niwa destroy` and `niwa reset` read, in
+[What to deny the agent writes to](#what-to-deny-the-agent-writes-to), says
+what is kept then. That isn't true of every git call niwa makes in an instance. The worktree
 hook's teardowns, `niwa worktree destroy` and `niwa apply`'s check that a clone
 registers a worktree still run bare `git`, with the repository's own
 configuration and hooks.
@@ -725,6 +785,8 @@ keeps the unit for any of these:
   ends with the window and is never shown due. The transcript read is
   bounded: a person's turn earlier than the last 8 MiB of the transcript
   isn't seen, unless a writing command saved a checkpoint the read reaches.
+  The summary Claude Code writes when it compacts a conversation isn't a
+  person's turn, though it carries the label of the turn it interrupted.
 - **An unattributed turn.** The session had an unattributed turn within the
   last 72 hours: a human-labelled turn a resume carried, which niwa can't
   tell from a person's (see [the resumed-turn
@@ -1785,6 +1847,17 @@ Bash gets past it.
   The sweep and the scan destroy and reset share make every git call
   through the removal pass's git: the filtered `PATH`, no global or system configuration, the overrides for keys that name a
   program, hooks set aside, and the configuration check before git runs.
+  The unpushed-work scan can run a filter program added to a repository's
+  configuration between the scan's check and its `git status`. The instance is
+  kept if that filter is still in the configuration when the scan reads it
+  again. Only someone who can already write to that repository's
+  configuration can add one. The scan reads the configuration once more after
+  its `git status`, and after each `git merge-tree`, which can run a merge
+  driver the same way. It skips that read only when the call failed because
+  the scan's time ran out. When the read finds such a change, or fails, the
+  reason says a program may have run; the read can't undo what the program
+  did. The removal rule's own `git status` has the same gap, and the same read
+  after a status that succeeds.
   Before the sweep makes a git call at a worktree, it checks that the path
   the session record names is inside the instance. The check is textual,
   apart from resolving links at the record path itself, and follows no link

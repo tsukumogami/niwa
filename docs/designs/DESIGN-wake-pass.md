@@ -350,9 +350,13 @@ arm.
 
 The 15-minute quiet period reads the same "a person's turn" fact the removal
 keep's activity window already reads from the transcript, with a 15-minute
-window instead of 72 hours. That read moves into one shared function taking
-the window, `lastPersonTurn`, used by both, so the two can't disagree about
-what counts as a person typing.
+window instead of 72 hours. That read moves into one shared function,
+`scanPersonTurn`, used by both, so the two can't disagree about what counts
+as a person typing. They differ on one unknown. When the person's turn could
+only sit before the part of a long transcript that was read, the wake pass
+takes the quiet period as over once everything it read that could be a
+person's, and the first dated line, are as old as the quiet period
+(`activity.QuietBeyondRead`).
 
 #### Alternatives Considered
 

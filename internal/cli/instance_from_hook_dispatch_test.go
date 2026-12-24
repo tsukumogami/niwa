@@ -56,8 +56,8 @@ func TestSessionStart_DispatchMapping_NoOp(t *testing.T) {
 	}
 }
 
-// TestSessionStart_HookMapping_StillProvisions: only a dispatch mapping stops
-// the hook; a mapping a hook wrote earlier for the same id doesn't.
+// TestSessionStart_HookMapping_StillProvisions: a mapping a hook wrote earlier
+// for the same id doesn't stop the hook when the folder it names is gone.
 func TestSessionStart_HookMapping_StillProvisions(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	jobsDir := t.TempDir()

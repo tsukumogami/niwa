@@ -43,6 +43,7 @@ const maxProjectDepth = 64
 var trackedNames = [][]byte{
 	[]byte("type"),
 	[]byte("isSidechain"),
+	[]byte("isCompactSummary"),
 	[]byte("turnOrigin"),
 	[]byte("promptSource"),
 	[]byte("origin"),
