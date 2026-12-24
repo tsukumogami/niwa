@@ -2390,6 +2390,14 @@ long as a background process its session started outlives it, such as a
 watch, a dev server or a keep-alive loop. `niwa helper` registers such a
 process so the reap leaves it out of that check.
 
+On Linux, a process counts as live while any of its threads runs, even when its
+first thread has ended. One limit: a process niwa isn't allowed to read isn't
+seen by this check and doesn't keep the unit, whether it belongs to another
+user or, as some key agents and browsers do on Linux, refuses to have its
+working directory read. While niwa can't tell whether a process still runs, the
+reap removes no instance, not even one that process has nothing to do with, and
+names that process.
+
 Run it from inside the instance, right after starting the process, from the
 program that started it:
 
