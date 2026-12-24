@@ -527,8 +527,14 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
 	dirs := a.PlaceJobDirs(t, &unit)
-	if !a.verdictOnly && dirs.own.Dir != "" {
-		dirs.ownBefore = JudgeJobDir(a.Ctx, unit, a.Policy, dirs.own).Checks
+	if own := dirs.own; !a.verdictOnly {
+		if own.Dir == "" && t.SessionID != "" {
+			// An unmarked unit's, left behind by Claude Code.
+			own = DoomedJobDir{Session: MappedSessionRow(t.SessionID), Dir: unit.JobDir}
+		}
+		if own.Dir != "" {
+			dirs.ownBefore = JudgeJobDir(a.Ctx, unit, a.Policy, own).Checks
+		}
 	}
 	var verdict removal.Verdict
 	if a.verdictOnly {
@@ -729,6 +735,11 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 	} else if why := a.SessionStep(t); why.Reason != "" {
 		return keepFor(why)
 	}
+	finisher := a.jobDirFinisher(unit, dirs, v.LetGo)
+	left, why := a.leftJobDirs(t, unit, finisher)
+	if why.Reason != "" {
+		return keepFor(why)
+	}
 
 	// The worktrees inside the instance, read on its own path with nothing
 	// removed. They are removed in place, after the flip.
@@ -890,7 +901,7 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 	// takeBack).
 	sessionsGone := 0
 	if marked {
-		gone, ran, d := a.removeMarkedSessions(chosen)
+		gone, ran, answer, d := a.removeMarkedSessions(finisher, chosen)
 		sessionsGone, rmRan = gone, ran
 		if d != nil {
 			// With a worktree or a session already removed, the removal
@@ -898,9 +909,25 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 			if len(worktrees) == 0 && gone == 0 {
 				restoreMarker()
 			}
-			r := keepAs(clidoc.AnswerCouldNotCheck, takeBack(DisagreementReason(*d)))
+			r := keepAs(answer, takeBack(DisagreementReason(*d)))
 			r.Outcome.Disagreement = a.recordDisagreement(t.InstancePath, *d)
 			return r
+		}
+	}
+
+	// The job directories Claude Code left of sessions it no longer lists go
+	// last before the instance, which with its session record is what leads
+	// to them.
+	if len(left) > 0 {
+		began, why := a.removeLeftJobDirs(finisher, left)
+		if began {
+			sessionsGone, rmRan = sessionsGone+1, true
+		}
+		if why.Reason != "" {
+			if !removedAny && sessionsGone == 0 {
+				restoreMarker()
+			}
+			return keepAs(why.Answer, takeBack(why.Reason))
 		}
 	}
 

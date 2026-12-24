@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -124,6 +125,10 @@ type JobDirFinisher struct {
 	// behind. One the rule lets go of that isn't among them keeps the
 	// directory.
 	LetGo []release.LetGo
+	// Known is what the rule keeps a directory for when it judges it alone,
+	// as read before it judged the same directory with its instance and let
+	// both go. Such a check doesn't keep the directory here.
+	Known []removal.Check
 }
 
 // Find returns the job directory of the session with full id sessionID, empty
@@ -237,6 +242,9 @@ func (f *JobDirFinisher) judge(ctx context.Context, s ClaudeSessionRow, dir stri
 	}
 	job := DoomedJobDir{Session: s, Dir: dir}
 	v := JudgeJobDir(ctx, f.Unit, f.Policy, job)
+	v.Checks = slices.DeleteFunc(v.Checks, func(c removal.Check) bool {
+		return slices.ContainsFunc(f.Known, func(k removal.Check) bool { return reflect.DeepEqual(k, c) })
+	})
 	if len(v.Checks) > 0 {
 		// The label JudgeJobDir puts first is what this error starts with.
 		return f.kept(s, dir, strings.TrimPrefix(v.Checks[0].Evidence, job.Label()), VerdictAnswer(v))
