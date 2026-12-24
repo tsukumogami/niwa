@@ -3958,7 +3958,8 @@ those sessions is `--permission-mode` on the developer's own launch, for
 example `claude --permission-mode bypassPermissions`. Workers launched by
 `niwa dispatch` are covered separately: niwa records the declared posture in
 each instance's state, and dispatch passes `--permission-mode bypassPermissions`
-to the worker when the workspace declared `bypass`.
+to the worker when the workspace declared `bypass`, unless the [dispatcher's own
+mode](dispatch-permission-mode.md#held-within-the-dispatchers-mode) is stricter.
 
 ### Workspace plugins and skills at the root
 
