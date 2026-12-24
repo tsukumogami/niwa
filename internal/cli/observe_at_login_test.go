@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/watch/scheduler"
 )
@@ -37,8 +38,17 @@ type loginFake struct {
 	*schedFake
 	enabled, loaded bool
 	runs            int
-	// runExit is the exit status of the login item's own run.
+	// runExit is the exit status of the login item's own run; job, when
+	// set, is that run and gives its status.
 	runExit int
+	job     func() int
+}
+
+func (f *loginFake) runJob() {
+	f.runs++
+	if f.job != nil {
+		f.runExit = f.job()
+	}
 }
 
 func (f *loginFake) Run(ctx context.Context, c scheduler.Command) (scheduler.Result, error) {
@@ -46,13 +56,13 @@ func (f *loginFake) Run(ctx context.Context, c scheduler.Command) (scheduler.Res
 	switch {
 	case c.Name == "env":
 		f.calls = append(f.calls, line)
-		f.runs++
+		f.runJob()
 		return scheduler.Result{ExitCode: f.runExit}, nil
 	case c.Name == "systemctl" && strings.HasSuffix(line, loginUnit):
 		f.calls = append(f.calls, line)
 		switch c.Args[1] {
 		case "start":
-			f.runs++
+			f.runJob()
 			if f.runExit != 0 {
 				return scheduler.Result{ExitCode: 1, Stderr: []byte("Job for " + loginUnit + " failed.\n")}, nil
 			}
@@ -71,7 +81,7 @@ func (f *loginFake) Run(ctx context.Context, c scheduler.Command) (scheduler.Res
 		switch c.Args[0] {
 		case "bootstrap":
 			f.loaded = true
-			f.runs++
+			f.runJob()
 		case "bootout":
 			f.loaded = false
 		case "print":
@@ -201,6 +211,73 @@ func TestAtLogin_OnTwiceStatusOffOnEveryDriver(t *testing.T) {
 				t.Errorf("a second off: %s", out)
 			}
 		})
+	}
+}
+
+// An item left on another scheduler goes when on installs on this one.
+func TestAtLogin_OnMovesAnItemFromAnotherDriver(t *testing.T) {
+	e := newLoginTestEnv(t, watch.DriverCron)
+	mustAtLogin(t, observeAtLoginOnCmd)
+	e.fake.systemd = true
+	mustAtLogin(t, observeAtLoginOnCmd)
+	if items := e.items(); !slices.Equal(items, []string{"systemd"}) {
+		t.Errorf("login items %v, want the systemd one only", items)
+	}
+}
+
+// The item's run makes the start itself, so a watcher that can't start fails
+// on: neither the root's hook nor a command just before it may have tried
+// first and left the run nothing to do.
+func TestAtLogin_OnFailsWhenTheWatcherCannotStart(t *testing.T) {
+	for _, triedBefore := range []bool{false, true} {
+		e := newLoginTestEnv(t, watch.DriverSystemd)
+		if err := hostdir.EnsureObserverTree(e.home); err != nil {
+			t.Fatal(err)
+		}
+		m := observerMarker(dispatchTestSessionID, "d-1", "/ws", "/ws/inst", time.Now())
+		if err := observe.WriteMarker(hostdir.ObserverWatchedDir(e.home), m); err != nil {
+			t.Fatal(err)
+		}
+		prev := spawnObserver
+		spawnObserver = func(string) error { return errors.New("no process for you") }
+		t.Cleanup(func() { spawnObserver = prev })
+		e.fake.job = func() int {
+			if _, err := runEnsure(t, false); err != nil {
+				return 1
+			}
+			return 0
+		}
+		if triedBefore {
+			if out := runRootHook(t, observeLogCmd); !strings.Contains(out, "no process for you") {
+				t.Fatalf("the earlier command printed %q", out)
+			}
+		}
+		if out := runRootHook(t, observeAtLoginOnCmd); out != "" {
+			t.Errorf("the hook for on printed %q", out)
+		}
+		if _, _, err := atLogin(t, observeAtLoginOnCmd); err == nil || !strings.Contains(err.Error(), "isn't installed") {
+			t.Errorf("tried before %v: on = %v, want a failure", triedBefore, err)
+		}
+		e.wantOff(t)
+	}
+}
+
+// A scheduler that can't be asked is said to be that, not taken for no item.
+func TestAtLogin_SaysWhenItCannotTell(t *testing.T) {
+	e := newLoginTestEnv(t, watch.DriverCron)
+	mustAtLogin(t, observeAtLoginOnCmd)
+	e.fake.cronFail = true
+	if out := mustAtLogin(t, observeAtLoginStatusCmd); !strings.Contains(out, "can't be told") || strings.Contains(out, "isn't in place") {
+		t.Errorf("status with a record: %s", out)
+	}
+	if err := os.Remove(scheduler.LoginRecordPath(e.home)); err != nil {
+		t.Fatal(err)
+	}
+	if out := mustAtLogin(t, observeAtLoginStatusCmd); !strings.Contains(out, "could be in the crontab") || strings.Contains(out, "is off") {
+		t.Errorf("status without a record: %s", out)
+	}
+	if _, _, err := atLogin(t, observeAtLoginOffCmd); err == nil || !strings.Contains(err.Error(), "can't tell") {
+		t.Errorf("off = %v, want it to say it can't tell", err)
 	}
 }
 

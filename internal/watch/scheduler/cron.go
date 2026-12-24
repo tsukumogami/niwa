@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strings"
 
@@ -151,7 +152,7 @@ func (d Cron) Arm(ctx context.Context, spec Spec) error {
 func (d Cron) State(ctx context.Context, spec Spec) (State, error) {
 	content, err := ReadCrontab(ctx, d.Runner)
 	if err != nil {
-		return State{Detail: watch.SanitizeErrorLine(err.Error())}, nil
+		return State{Unasked: true, Detail: watch.SanitizeErrorLine(err.Error())}, nil
 	}
 	begin, end := spec.cronMarkers()
 	b, err := findBlockBetween(content, begin, end)
@@ -211,6 +212,9 @@ var ErrCrontabUnreadable = errors.New("crontab -l failed")
 // for an empty crontab.
 func ReadCrontab(ctx context.Context, r Runner) (string, error) {
 	res, err := r.Run(ctx, Command{Name: "crontab", Args: []string{"-l"}})
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", fmt.Errorf("%w: %w; nothing was changed", ErrCrontabUnreadable, err)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %s; nothing was changed", ErrCrontabUnreadable, watch.SanitizeErrorLine(err.Error()))
 	}

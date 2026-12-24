@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/watch/scheduler"
 )
@@ -25,12 +26,15 @@ import (
 // schedule`; so do the seams (scheduleRunner and the rest).
 
 // loginProofWait is how long `on` waits for the first run's exit code where
-// the scheduler doesn't hand it over at once (launchd).
+// the scheduler doesn't hand it over at once (launchd). It is shorter than
+// the wait for a watch pass, since the run is one check that asks no network.
 const loginProofWait = 30 * time.Second
 
-// loginEnvNames are the variables the login item keeps: the ones the watcher
-// reads that a login may not set (observerEnvKeys), less those every
-// scheduler sets itself.
+// loginEnvNames are the variables the login item keeps, out of the ones the
+// watcher is given (observerEnvKeys). HOME, USER and LOGNAME come from the
+// scheduler. TMPDIR is left out because a directory made for one login may be
+// gone after a restart, and LC_ALL and LC_CTYPE because LANG is enough for a
+// watcher whose output goes to a log.
 var loginEnvNames = []string{"PATH", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "LANG"}
 
 var observeEnsureAtLogin bool
@@ -142,8 +146,8 @@ PATH entries others can write. It writes ~/.niwa/observer/at-login.json
            ~/.niwa/observer/at-login.log.
 
 The item is run once before it is kept, which starts the watcher when a
-session is watched. When that run fails, everything on wrote is removed and
-it exits 1. An item already installed is removed before the new one goes in.
+session is watched and none is running. When that run fails, everything on
+wrote is removed and it exits 1. An item already installed is removed before the new one goes in.
 
 An agent session can't run it: what starts at login is a person's decision.`,
 	Args: cobra.NoArgs,
@@ -192,7 +196,8 @@ func atLoginRefusalFor(a attribution.Attribution, verb string) error {
 	return fmt.Errorf("niwa observe at-login %s: what starts at login is a person's decision, and this runs in an agent session (%s); ask a person to run it; nothing was changed", verb, a.Evidence)
 }
 
-// atLoginRefusal is a refusal on makes before it changes anything.
+// atLoginRefusal is a refusal on makes before it installs or removes
+// anything.
 func atLoginRefusal(format string, a ...any) error {
 	return fmt.Errorf("niwa observe at-login on: "+format+"; nothing was installed", a...)
 }
@@ -231,8 +236,19 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 		return atLoginRefusal("%v", err)
 	}
 
-	if _, err := removeLoginItem(ctx, home); err != nil {
+	// So the item's run makes the start itself, and its exit code says how
+	// that went, whatever an earlier command tried in the last minute.
+	if err := observe.ForgetStart(home, time.Now()); err != nil {
+		return atLoginRefusal("%v", err)
+	}
+	// The old item goes first, as a watch schedule's does: the new one takes
+	// its names, and one left on another scheduler would run beside it.
+	_, unread, err := removeLoginItem(ctx, home)
+	if err != nil {
 		return fmt.Errorf("niwa observe at-login on: removing the login item already here: %w", err)
+	}
+	if unread != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login on: a login item in the crontab would be left there: %v\n", unread)
 	}
 	rec := scheduler.LoginRecord{
 		Schema:      scheduler.LoginRecordSchema,
@@ -245,12 +261,15 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 	if driver.Name() == watch.DriverCron {
 		rec.EnvValues = env
 	}
+	failed := func(err error) error {
+		return fmt.Errorf("niwa observe at-login on: %v; the login item isn't installed. Fix it and run it again", err)
+	}
 	if err := scheduler.SaveLoginRecord(home, rec); err != nil {
-		return atLoginRefusal("%v", err)
+		return failed(err)
 	}
 	if rendered.LogPath != "" {
 		if err := scheduler.EnsureLoginLog(home); err != nil {
-			return atLoginRefusal("%v", errors.Join(err, scheduler.RemoveLoginRecordFiles(home)))
+			return failed(errors.Join(err, scheduler.RemoveLoginRecordFiles(home)))
 		}
 	}
 	in := scheduler.Installer{
@@ -261,7 +280,7 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 	}
 	res, err := in.Install(ctx, spec)
 	if err != nil {
-		return fmt.Errorf("niwa observe at-login on: %v; the login item isn't installed. Fix it and run it again", err)
+		return failed(err)
 	}
 	fmt.Fprintf(out, "The login item is on (%s): %s.\n", driver.Name(), whenLoginItemRuns(driver.Name()))
 	fmt.Fprintf(out, "  niwa:     %s\n", watch.ShowPath(spec.NiwaPath))
@@ -277,10 +296,14 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 
 // whenLoginItemRuns says when a driver's item starts the watcher.
 func whenLoginItemRuns(d watch.ScheduleDriver) string {
-	if d == watch.DriverCron {
+	switch d {
+	case watch.DriverCron:
 		return "cron checks for the session watcher when this host starts"
+	case watch.DriverSystemd:
+		return "the session watcher is checked for at your first login, or when this host starts if you have lingering on"
+	default:
+		return "the session watcher is checked for each time you log in"
 	}
-	return "the session watcher is checked for each time you log in"
 }
 
 // captureLoginEnv reads the variables the login item keeps that are set and
@@ -308,9 +331,10 @@ func captureLoginEnv(stderr io.Writer) (map[string]string, []watch.DroppedEntry,
 
 // removeLoginItem takes the login item out of every scheduler that has it,
 // and of the one its record names, then deletes the record and the log. It
-// returns the drivers it removed one from, none when there was nothing.
-func removeLoginItem(ctx context.Context, home string) ([]watch.ScheduleDriver, error) {
-	drivers := scheduler.FindLogin(ctx, home, scheduleGOOS, scheduleRunner)
+// returns the drivers it removed one from, none when there was nothing, and
+// apart from its own error, why the search for items is incomplete.
+func removeLoginItem(ctx context.Context, home string) (drivers []watch.ScheduleDriver, unread, err error) {
+	drivers, unread = scheduler.FindLogin(ctx, home, scheduleGOOS, scheduleRunner)
 	rec, err := scheduler.LoadLoginRecord(home)
 	switch {
 	case err == nil:
@@ -321,7 +345,7 @@ func removeLoginItem(ctx context.Context, home string) ([]watch.ScheduleDriver, 
 	case len(drivers) == 0:
 		// A record that can't be read, with no item anywhere: only the
 		// files are left to delete.
-		return nil, scheduler.RemoveLoginRecordFiles(home)
+		return nil, unread, scheduler.RemoveLoginRecordFiles(home)
 	}
 	spec := scheduler.LoginSpec(home, "", nil, "")
 	var errs []error
@@ -334,7 +358,7 @@ func removeLoginItem(ctx context.Context, home string) ([]watch.ScheduleDriver, 
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
-	return drivers, errors.Join(errs...)
+	return drivers, unread, errors.Join(errs...)
 }
 
 func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
@@ -346,9 +370,15 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	_, statErr := os.Lstat(scheduler.LoginRecordPath(home))
-	removed, err := removeLoginItem(commandContext(cmd), home)
+	removed, unread, err := removeLoginItem(commandContext(cmd), home)
 	if err != nil {
 		return fmt.Errorf("niwa observe at-login off: %w", err)
+	}
+	if unread != nil && len(removed) == 0 {
+		return fmt.Errorf("niwa observe at-login off: can't tell whether there is a login item in the crontab: %w", unread)
+	}
+	if unread != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login off: a login item in the crontab would be left there: %v\n", unread)
 	}
 	if len(removed) == 0 && statErr != nil {
 		fmt.Fprintln(cmd.OutOrStdout(), "The login item is already off: there is none on this host.")
@@ -364,9 +394,12 @@ func runObserveAtLoginStatus(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	found := scheduler.FindLogin(ctx, home, scheduleGOOS, scheduleRunner)
+	found, unread := scheduler.FindLogin(ctx, home, scheduleGOOS, scheduleRunner)
 	rec, err := scheduler.LoadLoginRecord(home)
 	switch {
+	case errors.Is(err, scheduler.ErrNoLoginRecord) && len(found) == 0 && unread != nil:
+		fmt.Fprintf(out, "No login item was found, but one could be in the crontab: %v\n", unread)
+		return nil
 	case errors.Is(err, scheduler.ErrNoLoginRecord) && len(found) == 0:
 		fmt.Fprintln(out, "The login item is off. Turn it on with `niwa observe at-login on`.")
 		return nil
@@ -391,9 +424,12 @@ func runObserveAtLoginStatus(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("niwa observe at-login status: %w", err)
 	}
-	if st.Installed && st.Armed {
+	switch {
+	case st.Installed && st.Armed:
 		fmt.Fprintf(out, "The login item is on (%s): %s.\n", rec.Driver, whenLoginItemRuns(rec.Driver))
-	} else {
+	case st.Unasked:
+		fmt.Fprintf(out, "The login item is recorded (%s), but whether it is in place can't be told from here.\n", rec.Driver)
+	default:
 		fmt.Fprintf(out, "The login item is recorded (%s) but isn't in place, so nothing starts at login. `niwa observe at-login on` installs it again; `off` clears the record.\n", rec.Driver)
 	}
 	if st.Detail != "" {

@@ -203,8 +203,8 @@ log out for the last time, and the next login starts it again.
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
 entry others can write, which it names. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
-when a session is watched. When that run fails, it removes everything it
-wrote and exits 1. An item installed earlier is removed before the new one
+when a session is watched and none is running. When that run fails, it
+removes everything it wrote and exits 1. An item installed earlier is removed before the new one
 goes in, so after a failed `on` there is none.
 
 The install record is `~/.niwa/observer/at-login.json`, readable by its owner

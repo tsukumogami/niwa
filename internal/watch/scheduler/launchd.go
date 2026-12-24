@@ -210,23 +210,24 @@ func (d Launchd) State(ctx context.Context, spec Spec) (State, error) {
 	if info, err := os.Lstat(spec.launchdPlist()); err == nil && info.Mode().IsRegular() {
 		st.Installed = true
 	}
-	loaded, detail := d.loaded(ctx, spec)
+	loaded, detail, err := d.loaded(ctx, spec)
 	st.Armed = loaded
+	st.Unasked = err != nil
 	st.Detail = detail
 	return st, nil
 }
 
 // loaded asks launchd whether the agent is loaded. A launchctl that couldn't
-// run counts as not loaded, with the reason in detail.
-func (d Launchd) loaded(ctx context.Context, spec Spec) (bool, string) {
+// run counts as not loaded, with the reason in detail and its error.
+func (d Launchd) loaded(ctx context.Context, spec Spec) (bool, string, error) {
 	res, err := d.Runner.Run(ctx, d.print(spec))
 	switch {
 	case err != nil:
-		return false, "launchctl couldn't be asked: " + watch.SanitizeErrorLine(err.Error())
+		return false, "launchctl couldn't be asked: " + watch.SanitizeErrorLine(err.Error()), err
 	case res.ExitCode == 0:
-		return true, "agent " + spec.launchdLabel() + " loaded"
+		return true, "agent " + spec.launchdLabel() + " loaded", nil
 	default:
-		return false, "agent " + spec.launchdLabel() + " not loaded"
+		return false, "agent " + spec.launchdLabel() + " not loaded", nil
 	}
 }
 
@@ -243,7 +244,7 @@ func (d Launchd) Unload(ctx context.Context, spec Spec) error {
 		return fmt.Errorf("schedule id %q is not 1 to %d characters of a-z, 0-9 and -", spec.ID, MaxIDLen)
 	}
 	var errs []error
-	if loaded, _ := d.loaded(ctx, spec); loaded {
+	if loaded, _, _ := d.loaded(ctx, spec); loaded {
 		if err := runChecked(ctx, d.Runner, d.bootout(spec)); err != nil {
 			errs = append(errs, err)
 		}

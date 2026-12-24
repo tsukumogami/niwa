@@ -69,16 +69,12 @@ type Installer struct {
 // rolled back.
 type ProofFailedError struct {
 	Status *watch.PassStatus
-	// run is what the job calls its proof; "" is the watch pass's.
+	// run is what the job calls its proof.
 	run string
 }
 
 func (e *ProofFailedError) Error() string {
-	run := e.run
-	if run == "" {
-		run = Spec{}.firstRun()
-	}
-	msg := "the " + run + " failed"
+	msg := "the " + e.run + " failed"
 	if e.Status != nil && e.Status.Error != "" {
 		msg += ": " + watch.SanitizeErrorLine(e.Status.Error)
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -128,7 +129,8 @@ type loginHost struct {
 	runExit int
 	runLog  string
 	runs    int
-	// fail answers a command holding this text with a failure.
+	// fail answers a command holding this text with a failure; a "$" in it
+	// is the command's end.
 	fail string
 }
 
@@ -150,7 +152,7 @@ func (h *loginHost) run() int {
 }
 
 func (h *loginHost) handle(c Command) (Result, error) {
-	if h.fail != "" && strings.Contains(c.String(), h.fail) {
+	if h.fail != "" && strings.Contains(c.String()+"$", h.fail) {
 		return Result{ExitCode: 1, Stderr: []byte("refused by the test\n")}, nil
 	}
 	last := c.Args[len(c.Args)-1]
@@ -295,7 +297,7 @@ func TestLoginInstallRollsBack(t *testing.T) {
 		steps  []string
 	}{
 		{watch.DriverSystemd, []string{"daemon-reload", failedRun, " enable "}},
-		{watch.DriverCron, []string{failedRun, "crontab -"}},
+		{watch.DriverCron, []string{failedRun, "crontab -l", "crontab -$"}},
 		{watch.DriverLaunchd, []string{"bootstrap", failedRun}},
 	} {
 		for _, step := range tc.steps {
@@ -377,7 +379,13 @@ func TestLoginItemAndWatchScheduleStayApart(t *testing.T) {
 				}
 				return ids
 			}
-			logins := func() []watch.ScheduleDriver { return FindLogin(ctx, watchSpec.Home, goos, r) }
+			logins := func() []watch.ScheduleDriver {
+				got, err := FindLogin(ctx, watchSpec.Home, goos, r)
+				if err != nil {
+					t.Error(err)
+				}
+				return got
+			}
 
 			// The login item alone is no watch schedule.
 			if err := installLogin(t, d, login); err != nil {
@@ -438,8 +446,8 @@ func TestFindLogin_BrokenBlock(t *testing.T) {
 	spec := testLoginSpec(t)
 	h, r := newLoginHost(t, spec.Home)
 	h.cron.content, h.cron.exists = loginCronBegin+"\n@reboot x\n", true
-	if got := FindLogin(context.Background(), spec.Home, "linux", r); !slices.Equal(got, []watch.ScheduleDriver{watch.DriverCron}) {
-		t.Fatalf("FindLogin = %v, want cron", got)
+	if got, err := FindLogin(context.Background(), spec.Home, "linux", r); err != nil || !slices.Equal(got, []watch.ScheduleDriver{watch.DriverCron}) {
+		t.Fatalf("FindLogin = %v, %v, want cron", got, err)
 	}
 	err := Cron{Runner: r}.Unload(context.Background(), spec)
 	if err == nil || !strings.Contains(err.Error(), "crontab -e") {
@@ -447,6 +455,23 @@ func TestFindLogin_BrokenBlock(t *testing.T) {
 	}
 	if h.cron.writes != 0 {
 		t.Error("rewrote a crontab it couldn't read")
+	}
+}
+
+// A crontab that can't be read is said, since it may hold the block. A host
+// with no crontab command has no block to miss.
+func TestFindLogin_NoCrontabToRead(t *testing.T) {
+	spec := testLoginSpec(t)
+	h, r := newLoginHost(t, spec.Home)
+	h.fail = "crontab -l"
+	if got, err := FindLogin(context.Background(), spec.Home, "linux", r); !errors.Is(err, ErrCrontabUnreadable) || len(got) != 0 {
+		t.Errorf("an unreadable crontab: %v, %v", got, err)
+	}
+	none := &fakeRunner{t: t, handler: func(c Command) (Result, error) {
+		return Result{}, &exec.Error{Name: c.Name, Err: exec.ErrNotFound}
+	}}
+	if got, err := FindLogin(context.Background(), spec.Home, "linux", none); err != nil || len(got) != 0 {
+		t.Errorf("no crontab command: %v, %v", got, err)
 	}
 }
 

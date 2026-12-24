@@ -3,8 +3,10 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -302,25 +304,32 @@ func loginFailure(home, fallback string) string {
 // a record says so: the service file, the agent's plist or, on macOS, an
 // agent still loaded after its plist went, and on Linux the crontab block. A
 // crontab holding only one of the block's markers counts, so removal reports
-// it instead of calling the item gone.
-func FindLogin(ctx context.Context, home, goos string, r Runner) []watch.ScheduleDriver {
+// it instead of calling the item gone. The error is a crontab that couldn't
+// be read, which may hold a block the list lacks; a host with no crontab
+// command has none.
+func FindLogin(ctx context.Context, home, goos string, r Runner) ([]watch.ScheduleDriver, error) {
 	var out []watch.ScheduleDriver
 	if lexists(LoginSystemdPath(home)) {
 		out = append(out, watch.DriverSystemd)
 	}
 	inPlace := lexists(LoginPlistPath(home))
 	if !inPlace && goos == "darwin" {
-		inPlace, _ = Launchd{Runner: r, UID: os.Getuid()}.loaded(ctx, LoginSpec(home, "", nil, ""))
+		inPlace, _, _ = Launchd{Runner: r, UID: os.Getuid()}.loaded(ctx, LoginSpec(home, "", nil, ""))
 	}
 	if inPlace {
 		out = append(out, watch.DriverLaunchd)
 	}
 	if goos == "linux" {
-		if content, err := ReadCrontab(ctx, r); err == nil {
-			if b, err := findBlockBetween(content, loginCronBegin, loginCronEnd); err != nil || b.found {
-				out = append(out, watch.DriverCron)
-			}
+		content, err := ReadCrontab(ctx, r)
+		if errors.Is(err, exec.ErrNotFound) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if b, err := findBlockBetween(content, loginCronBegin, loginCronEnd); err != nil || b.found {
+			out = append(out, watch.DriverCron)
 		}
 	}
-	return out
+	return out, nil
 }

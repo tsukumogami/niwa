@@ -93,6 +93,9 @@ type State struct {
 	Installed bool
 	// Armed is true when the scheduler will start passes on its own.
 	Armed bool
+	// Unasked is true when the scheduler couldn't be asked, so Armed false
+	// says nothing.
+	Unasked bool
 	// Detail is the scheduler's own words, or why it couldn't be asked.
 	Detail string
 }

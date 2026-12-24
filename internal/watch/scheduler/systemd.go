@@ -170,10 +170,12 @@ func (d Systemd) State(ctx context.Context, spec Spec) (State, error) {
 	unit, _ := spec.systemdArming()
 	res, err := d.Runner.Run(ctx, d.systemctl("show", "--property=LoadState,ActiveState,UnitFileState", unit))
 	if err != nil {
+		st.Unasked = true
 		st.Detail = "systemctl couldn't be asked: " + watch.SanitizeErrorLine(err.Error())
 		return st, nil
 	}
 	if res.ExitCode != 0 {
+		st.Unasked = true
 		st.Detail = "systemctl couldn't be asked: " + commandError(res)
 		return st, nil
 	}

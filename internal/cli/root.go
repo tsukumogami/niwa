@@ -88,7 +88,12 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	}
 	noColor = os.Getenv("NO_COLOR") != ""
 	home := userHomeDir()
-	restartWatcher(cmd.ErrOrStderr(), home)
+	// observe at-login on proves its item by the item's own check. Made here
+	// first, the check would start the watcher, or fail and hold off the next
+	// one, and the item's run would pass having done nothing.
+	if cmd != observeAtLoginOnCmd {
+		restartWatcher(cmd.ErrOrStderr(), home)
+	}
 	// After the observe run return, like the restart check: the watcher must
 	// neither read the watch records nor print into its own log.
 	if cwd, err := watchNoticeCwd(); err == nil {
