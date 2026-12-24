@@ -114,7 +114,11 @@ var (
 	linkDefPattern = regexp.MustCompile(`^(?:[\s>]|[-*+]\s|[0-9]{1,9}[.)]\s)*\[[^\]]+\]:\s*<?([^\s>]+)`)
 	// A URL GitHub links on its own: any scheme://, or www.
 	bareURLPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]{0,31}://[^\s<>"'` + "`" + `]+|\bwww\.[^\s<>"'` + "`" + `]+`)
-	schemePattern  = regexp.MustCompile(`^(?i)([a-z][a-z0-9+.-]{0,31}):`)
+	// A CommonMark autolink, <scheme:dest>. It needs no "//", and whether a
+	// browser follows <https:host> to host or reads it as a path depends on
+	// the page it's on, so it is listed with the host it names.
+	autolinkPattern = regexp.MustCompile(`(?i)<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*)>`)
+	schemePattern   = regexp.MustCompile(`^(?i)([a-z][a-z0-9+.-]{0,31}):`)
 
 	mentionPattern  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_` + "`" + `/.-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))(?:/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}))?`)
 	repoRefPattern  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.-])([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})#([0-9]{1,10})\b`)
@@ -171,11 +175,12 @@ func (c *Check) add(where, text string) {
 }
 
 // addLinks lists every link and image destination on line once: markdown
-// destinations, HTML attributes and link definitions first, then the bare
-// URLs. A bare URL inside a destination already listed is skipped when the
-// destination was read as the same host or as another site's host; one
-// read as relative, unreadable or a bare scheme never hides a host the
-// bare pass finds. Each candidate of a srcset is a destination of its own.
+// destinations, HTML attributes and link definitions first, then autolinks
+// and the bare URLs. An autolink or a bare URL inside a destination already
+// listed is skipped when the destination was read as the same host or as
+// another site's host; one read as relative, unreadable or a bare scheme
+// never hides a host those passes find. Each candidate of a srcset is a
+// destination of its own.
 func (c *Check) addLinks(at CheckPlace, line string) {
 	type span struct {
 		start, end int
@@ -223,18 +228,21 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 	if m := linkDefPattern.FindStringSubmatchIndex(line); m != nil {
 		take(LinkKindLink, html.UnescapeString(mdUnescape(line[m[2]:m[3]])), m[2], m[3])
 	}
-	for _, m := range bareURLPattern.FindAllStringIndex(line, -1) {
-		host := linkHost(line[m[0]:m[1]])
-		listed := false
+	// takeNew lists a link unless a destination it lies in already does.
+	takeNew := func(dest string, start, end int) {
+		host := linkHost(dest)
 		for _, s := range covered {
-			if m[0] >= s.start && m[0] < s.end && (s.host == host || offSite(s.host)) {
-				listed = true
-				break
+			if start >= s.start && start < s.end && (s.host == host || offSite(s.host)) {
+				return
 			}
 		}
-		if !listed {
-			take(LinkKindLink, line[m[0]:m[1]], m[0], m[1])
-		}
+		take(LinkKindLink, dest, start, end)
+	}
+	for _, m := range autolinkPattern.FindAllStringSubmatchIndex(line, -1) {
+		takeNew(html.UnescapeString(line[m[2]:m[3]]), m[2], m[3])
+	}
+	for _, m := range bareURLPattern.FindAllStringIndex(line, -1) {
+		takeNew(line[m[0]:m[1]], m[0], m[1])
 	}
 }
 
