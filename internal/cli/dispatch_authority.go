@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -309,7 +310,7 @@ func passOnDispatcher(root string, policy authority.Policy, cap *authority.Dispa
 		held = cap.Held
 		who = "the dispatcher"
 		if cap.DispatchID != "" {
-			if e, ok := readLineage(root, cap.DispatchID); ok && e.DispatchID == cap.DispatchID && e.SessionID != "" {
+			if e, ok := authcheck.ReadLineage(root, cap.DispatchID); ok && e.DispatchID == cap.DispatchID && e.SessionID != "" {
 				who += " session " + e.SessionID
 			}
 			who += fmt.Sprintf(" (dispatch %s)", cap.DispatchID)

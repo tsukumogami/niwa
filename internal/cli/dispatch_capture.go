@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
@@ -46,7 +47,7 @@ func captureSessionID(records agentplan.SessionRecords, root, instanceDir string
 	deadline := now().Add(timeout)
 
 	for {
-		rec, ambiguous, err := matchRecordByCwd(root, records, targetDir)
+		rec, ambiguous, err := authcheck.MatchRecordByCwd(root, records, targetDir)
 		if err != nil {
 			return "", "", fmt.Errorf("dispatch: %w", err)
 		}

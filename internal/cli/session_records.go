@@ -7,8 +7,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/removalpass"
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // This file is package cli's door to the session-record reader, the record an
@@ -48,49 +46,9 @@ func recordActivityLive(r agentplan.SessionRecords, rec sessionRecord, home stri
 	return removal.RecordActivityLive(r, rec, home, lookupEnv, now, grace)
 }
 
-// scanSessionRecords decodes every record of a store; see
-// removal.ScanSessionRecords.
-func scanSessionRecords(root string, r agentplan.SessionRecords) ([]sessionRecord, error) {
-	return removal.ScanSessionRecords(root, r)
-}
-
 // withHandle fills in a record's user-facing handle; see removal.WithHandle.
 func withHandle(rec sessionRecord, dir string, r agentplan.SessionRecords) sessionRecord {
 	return removal.WithHandle(rec, dir, r)
-}
-
-// matchRecordByCwd does a single pass over a store and returns the record whose
-// recorded working directory is targetDir, already normalized by the caller.
-//
-// It reports ambiguous when more than one record claims targetDir. That is not
-// a case to resolve: the caller hands over a freshly created, unique directory,
-// so two sessions claiming it means something happened that niwa's model does
-// not cover, and picking one would be a guess presented as a fact.
-//
-// A record that matches the directory but whose id has not been written yet is
-// counted toward ambiguity and not returned as a match, so a caller polling for
-// a launch keeps polling rather than concluding the session does not exist.
-func matchRecordByCwd(root string, r agentplan.SessionRecords, targetDir string) (rec sessionRecord, ambiguous bool, err error) {
-	records, err := scanSessionRecords(root, r)
-	if err != nil {
-		return sessionRecord{}, false, err
-	}
-
-	var found sessionRecord
-	matches := 0
-	for _, candidate := range records {
-		if removalpass.NormalizePath(candidate.Cwd) != targetDir {
-			continue
-		}
-		matches++
-		if matches > 1 {
-			return sessionRecord{}, true, nil
-		}
-		if workspace.ValidSessionID(candidate.ID) {
-			found = candidate
-		}
-	}
-	return found, false, nil
 }
 
 // recordForInstance finds the record belonging to sessionID, confirming it was

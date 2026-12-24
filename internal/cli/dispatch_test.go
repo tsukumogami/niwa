@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -985,8 +986,8 @@ func TestDispatch_Name_SlugInInstanceAndSession(t *testing.T) {
 	if forwarded != wantForwarded {
 		t.Errorf("launcher passthrough %v should contain \"--name %s\" (the instance's token)", gotPass, wantForwarded)
 	}
-	if !dispatchSessionNameRe.MatchString(forwarded) {
-		t.Errorf("forwarded name %q does not match %s", forwarded, dispatchSessionNamePattern)
+	if !authcheck.SessionNameRe.MatchString(forwarded) {
+		t.Errorf("forwarded name %q does not match %s", forwarded, authcheck.SessionNamePattern)
 	}
 }
 

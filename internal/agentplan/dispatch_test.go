@@ -243,7 +243,7 @@ func TestEveryLaunchSpecFieldIsRead(t *testing.T) {
 	}
 
 	var files []*ast.File
-	for _, dir := range []string{leafDir, "../cli", "../removal", "../removalpass"} {
+	for _, dir := range []string{leafDir, "../authcheck", "../cli", "../removal", "../removalpass"} {
 		for _, pf := range parsePackageFiles(t, dir) {
 			files = append(files, pf.file)
 		}

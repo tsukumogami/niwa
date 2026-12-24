@@ -50,6 +50,7 @@ var dispatchPathFiles = []string{
 	"dispatch_settings.go",
 	"dispatch_spill.go",
 	"session_records.go",
+	"../authcheck/records.go",
 	"../removalpass/dispatch.go",
 	"../removalpass/dispatch_env.go",
 	"../removalpass/dispatch_lineage.go",

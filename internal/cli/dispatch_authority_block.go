@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -122,9 +123,9 @@ func wakePermissionMode(v workerView) string {
 	var p authority.LaunchPermission
 	switch {
 	case v.Record != nil:
-		p = recordLaunchPermission(*v.Record)
+		p = authcheck.RecordLaunchPermission(*v.Record)
 	case wakeDispatchID(v) != "":
-		p = launchPermission(v.Root, wakeDispatchID(v))
+		p = authcheck.LaunchPermission(v.Root, wakeDispatchID(v))
 	}
 	return authority.LaunchPermissionMode(p)
 }

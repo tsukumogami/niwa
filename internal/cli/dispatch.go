@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -1864,19 +1863,6 @@ func dispatchSessionName(slug, token string) string {
 	}
 	return slug + "-" + token
 }
-
-// dispatchSessionNamePattern is the one definition of the forwarded session
-// name's shape: a 1-40 character slug (maxDispatchSlugRunes; sanitizeInstanceSlug
-// guarantees [a-z0-9_] with no leading or trailing underscore), a "-", and the
-// 8-hex token, which is the same token the instance name ends in. The first and
-// last slug characters are matched on their own, so the middle's {0,38} is
-// maxDispatchSlugRunes minus 2. niwa list shows a name recorded on a session
-// mapping only when it matches, because those files are writable by any
-// same-user process.
-const dispatchSessionNamePattern = "^[a-z0-9](?:[a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$"
-
-// dispatchSessionNameRe is dispatchSessionNamePattern compiled.
-var dispatchSessionNameRe = regexp.MustCompile(dispatchSessionNamePattern)
 
 // dispatchNameSuffix returns a unique name suffix ending in a mandatory "-" plus
 // 8 lowercase hex digits, read from dispatchRandReader (crypto/rand in

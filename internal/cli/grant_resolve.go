@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -72,7 +73,7 @@ func (r grantResolver) dispatchersCap(id string, rec *authority.Record, seen map
 	}
 	path[id] = true
 
-	entry, ok := readLineage(r.root, id)
+	entry, ok := authcheck.ReadLineage(r.root, id)
 	if !ok || entry.DispatchID != id {
 		return nil, false
 	}
@@ -142,7 +143,7 @@ func (r grantResolver) passable(id string, seen map[string]bool) []authority.Aut
 	if err != nil || !present || rec.DispatchID != id || rec.NewerVersion != "" || len(rec.PassOn) == 0 {
 		return nil
 	}
-	entry, ok := readLineage(r.root, id)
+	entry, ok := authcheck.ReadLineage(r.root, id)
 	if !ok || entry.DispatchID != id || entry.Instance == "." || entry.Instance == ".." || filepath.Base(entry.Instance) != entry.Instance {
 		return nil
 	}
@@ -196,7 +197,7 @@ func (r grantResolver) passable(id string, seen map[string]bool) []authority.Aut
 // copy its session can reach; and what its own dispatchers allow when the
 // instance is gone with no copy.
 func (r grantResolver) held(id string, seen map[string]bool) (*authority.DispatcherCap, bool) {
-	entry, ok := readLineage(r.root, id)
+	entry, ok := authcheck.ReadLineage(r.root, id)
 	if !ok || entry.DispatchID != id || entry.Instance == "." || entry.Instance == ".." || filepath.Base(entry.Instance) != entry.Instance {
 		return nil, false
 	}
@@ -331,7 +332,7 @@ func (r grantResolver) changerShare(sessionID, dispatchID string, target authori
 	}
 	share := authority.ShareBound{Held: cap.Held, Derived: cap.Derived, Level: r.levelOf(dispatchID), Who: who}
 	if len(cap.PassOn) > 0 {
-		if entry, ok := readLineage(r.root, target.DispatchID); ok && entry.DispatchID == target.DispatchID && r.parentLinkNames(target.DispatchID, entry, dispatchID) {
+		if entry, ok := authcheck.ReadLineage(r.root, target.DispatchID); ok && entry.DispatchID == target.DispatchID && r.parentLinkNames(target.DispatchID, entry, dispatchID) {
 			share.PassOn = cap.PassOn
 		}
 	}
@@ -364,7 +365,7 @@ func (r grantResolver) targetDispatcherShare(rec authority.Record, withPassOn bo
 		// could read it; the parent's own lineage entry records the
 		// session it started.
 		session := rec.ParentSessionID
-		if pe, ok := readLineage(r.root, rec.ParentDispatchID); ok && pe.DispatchID == rec.ParentDispatchID && pe.SessionID != "" {
+		if pe, ok := authcheck.ReadLineage(r.root, rec.ParentDispatchID); ok && pe.DispatchID == rec.ParentDispatchID && pe.SessionID != "" {
 			session = pe.SessionID
 		}
 		if session != "" {
@@ -373,7 +374,7 @@ func (r grantResolver) targetDispatcherShare(rec authority.Record, withPassOn bo
 		who += fmt.Sprintf(" (dispatch %s)", rec.ParentDispatchID)
 	}
 	none := authority.ShareBound{Held: []authority.Authority{}, Level: authority.Strict, Who: who + ", which niwa can't read, so it holds none"}
-	entry, ok := readLineage(r.root, rec.DispatchID)
+	entry, ok := authcheck.ReadLineage(r.root, rec.DispatchID)
 	if !ok || entry.DispatchID != rec.DispatchID {
 		return none
 	}

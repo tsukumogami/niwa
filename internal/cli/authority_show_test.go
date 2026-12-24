@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -690,8 +691,8 @@ func TestShow_WatchdogOnAStalledRead(t *testing.T) {
 	work := trackWatchdogWork(t)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	prev := authorityReadRecord
-	authorityReadRecord = func(string) (authority.Record, bool, error) {
+	prev := authcheck.ReadRecord
+	authcheck.ReadRecord = func(string) (authority.Record, bool, error) {
 		signalEntered(entered)
 		<-release
 		return authority.Record{}, false, errors.New("released")
@@ -700,7 +701,7 @@ func TestShow_WatchdogOnAStalledRead(t *testing.T) {
 		<-entered
 		close(release)
 		work.wait()
-		authorityReadRecord = prev
+		authcheck.ReadRecord = prev
 	})
 	start := time.Now()
 	r := runAuthorityCmd(t, inst, "show", "--json").mustFail(t, 1)

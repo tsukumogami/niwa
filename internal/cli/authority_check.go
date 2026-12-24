@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -335,11 +336,11 @@ func addPassOn(doc *authority.CheckDoc, root string, r cliBindReader) {
 // (newGateContext): the three config layers found from the instance, built
 // by config.GatePolicy.
 func checkGatePolicy(instance string) (gate.Policy, error) {
-	layers, err := loadPolicyLayers(instance)
+	layers, err := authcheck.LoadPolicyLayers(instance)
 	if err != nil {
 		return gate.Policy{}, err
 	}
-	p, _, err := config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+	p, _, err := config.GatePolicy(layers.Config, layers.Overlay, layers.Global)
 	return p, err
 }
 
@@ -473,11 +474,11 @@ func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority
 }
 
 func (cliBindReader) Record(instance string) (authority.Record, bool, error) {
-	return authorityReadRecord(instance)
+	return authcheck.ReadRecord(instance)
 }
 
 func (cliBindReader) RootRecord(root, dispatchID string) (authority.Record, bool, error) {
-	return authorityReadCopy(root, dispatchID)
+	return authcheck.ReadCopy(root, dispatchID)
 }
 
 func (cliBindReader) CapturePending(instance string) (authority.BindPending, bool) {
@@ -489,7 +490,7 @@ func (cliBindReader) CapturePending(instance string) (authority.BindPending, boo
 }
 
 func (cliBindReader) Lineage(root, dispatchID string) (authority.BindLineage, bool) {
-	e, ok := readLineage(root, dispatchID)
+	e, ok := authcheck.ReadLineage(root, dispatchID)
 	if !ok {
 		return authority.BindLineage{}, false
 	}
@@ -497,7 +498,7 @@ func (cliBindReader) Lineage(root, dispatchID string) (authority.BindLineage, bo
 }
 
 func (cliBindReader) ScanLineage(root string, match func(authority.BindLineage) bool) (string, bool) {
-	return scanLineageFor(root, func(e lineage.Entry) bool {
+	return authcheck.ScanLineageFor(root, func(e lineage.Entry) bool {
 		return match(authority.BindLineage{Instance: e.Instance, SessionID: e.SessionID})
 	})
 }
@@ -532,7 +533,7 @@ func (r cliBindReader) Grant(root string, rec authority.Record) ([]authority.Gra
 }
 
 func (cliBindReader) LaunchPermission(root, dispatchID string) authority.LaunchPermission {
-	return launchPermission(root, dispatchID)
+	return authcheck.LaunchPermission(root, dispatchID)
 }
 
 func (cliBindReader) Parent(root string, rec authority.Record) *authority.CheckParent {
@@ -585,7 +586,7 @@ func recordsMatch(sessionID, instance, agentName string) bool {
 		return false
 	}
 	root := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
-	match, ambiguous, err := matchRecordByCwd(root, spec.Records, removalpass.NormalizePath(instance))
+	match, ambiguous, err := authcheck.MatchRecordByCwd(root, spec.Records, removalpass.NormalizePath(instance))
 	return err == nil && !ambiguous && match.ID == sessionID
 }
 
@@ -601,76 +602,6 @@ func captureProcessRunning(p workspace.CapturePending) bool {
 	}
 	started, err := worktree.PIDStartedAt(p.PID)
 	return err == nil && !started.After(p.LaunchedAt)
-}
-
-// readLineage reads one dispatch's lineage entry. An entry that is missing,
-// unreadable or in a later version is no evidence.
-func readLineage(root, dispatchID string) (lineage.Entry, bool) {
-	stored, found, err := workspace.ReadLineageEntry(root, dispatchID)
-	if err != nil || !found || stored.Parsed.LaterVersion {
-		return lineage.Entry{}, false
-	}
-	return stored.Parsed.Entry, true
-}
-
-// scanLineageFor returns the dispatch id of the first entry in the store that
-// match accepts, in the store's file-name order.
-func scanLineageFor(root string, match func(lineage.Entry) bool) (string, bool) {
-	results, err := workspace.ListLineageEntries(root)
-	if err != nil {
-		return "", false
-	}
-	for _, r := range results {
-		if r.Err != nil || r.Entry.Parsed.LaterVersion {
-			continue
-		}
-		if match(r.Entry.Parsed.Entry) {
-			return r.DispatchID, true
-		}
-	}
-	return "", false
-}
-
-// launchPermission reads the permission mode dispatchID's worker was last
-// launched with from its launch record, the record resume relaunches from.
-// The store and the file are read the way resume reads them, so a record
-// planted through a symlink or by another user gives no mode. A record that
-// is missing, fails those checks, names another dispatch, or holds a mode
-// its agent doesn't take reads as not found: the mode is then reported
-// unrecorded, never as the agent's default.
-func launchPermission(root, dispatchID string) authority.LaunchPermission {
-	if err := workspace.CheckLaunchStore(root); err != nil {
-		return authority.LaunchPermission{}
-	}
-	rec, err := authorityReadLaunchRecord(root, dispatchID)
-	if err != nil {
-		return authority.LaunchPermission{}
-	}
-	perm := recordLaunchPermission(rec)
-	// The record's written_at is the dispatch time: resume rewrites the
-	// record but keeps it. It dates a since-when answer whatever the mode
-	// reads as.
-	perm.DispatchedAt = rec.WrittenAt
-	return perm
-}
-
-// recordLaunchPermission is the permission mode check reports for a launch
-// record already read: none when it holds no mode, the mode when the record's
-// agent takes it, and no record found (unknown) otherwise, so a mode the
-// agent doesn't take never reads as the one it runs with.
-func recordLaunchPermission(rec workspace.LaunchRecord) authority.LaunchPermission {
-	if rec.PermissionMode == "" {
-		return authority.LaunchPermission{Found: true}
-	}
-	ag, err := agent.ParseAgent(rec.Agent)
-	if err != nil {
-		return authority.LaunchPermission{}
-	}
-	spec, ok := enginebase.DispatchLaunchSpec(ag)
-	if !ok || !takesPermissionMode(spec, rec.PermissionMode) {
-		return authority.LaunchPermission{}
-	}
-	return authority.LaunchPermission{Found: true, Mode: rec.PermissionMode}
 }
 
 // checkParent describes the dispatcher seat above a bound session whenever a
@@ -695,7 +626,7 @@ func recordLaunchPermission(rec workspace.LaunchRecord) authority.LaunchPermissi
 func checkParent(root string, rec authority.Record) *authority.CheckParent {
 	parent := &authority.CheckParent{DispatchID: rec.ParentDispatchID, SessionID: rec.ParentSessionID}
 	stripped := false
-	if e, ok := readLineage(root, rec.DispatchID); ok {
+	if e, ok := authcheck.ReadLineage(root, rec.DispatchID); ok {
 		parent = &authority.CheckParent{}
 		if e.ParentDispatch.ID != "" {
 			parent.DispatchID, parent.DispatchSource = e.ParentDispatch.ID, e.ParentDispatch.Source
@@ -717,7 +648,7 @@ func checkParent(root string, rec authority.Record) *authority.CheckParent {
 	if parent.DispatchID != "" {
 		// A later-version entry is read for its dispatch id alone, so it has
 		// no instance to give.
-		if entry, ok := readLineage(root, parent.DispatchID); ok {
+		if entry, ok := authcheck.ReadLineage(root, parent.DispatchID); ok {
 			parent.Instance = entry.Instance
 		}
 	}
@@ -730,7 +661,7 @@ func checkParent(root string, rec authority.Record) *authority.CheckParent {
 // accepting session messages. It keeps them only when the mapping is the
 // dispatcher's own: written by a dispatch, for that very session id, for the
 // parent dispatch id the seat carries, with a name of the shape
-// dispatch forwards (dispatchSessionNameRe, the check `niwa list` applies).
+// dispatch forwards (authcheck.SessionNameRe, the check `niwa list` applies).
 // Anything else (a root dispatcher, which has no parent dispatch id; an id of
 // another shape; a missing or unreadable mapping; a hook's; one for another
 // dispatch; a name of another shape) returns no name and no flag, and fails
@@ -749,7 +680,7 @@ func parentAddress(root, parentDispatchID, parentSessionID string) (string, *boo
 		m.Origin != workspace.MappingOriginDispatch ||
 		m.SessionID != parentSessionID ||
 		m.DispatchID != parentDispatchID ||
-		!dispatchSessionNameRe.MatchString(m.SessionName) {
+		!authcheck.SessionNameRe.MatchString(m.SessionName) {
 		return "", nil
 	}
 	accepts := m.AcceptsSessionMessages

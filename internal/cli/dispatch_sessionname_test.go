@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -218,8 +219,8 @@ func TestDispatchSessionName_TwoDispatchesDiffer(t *testing.T) {
 		t.Errorf("two dispatches with --name review forwarded the same name %q", first)
 	}
 	for _, name := range []string{first, second} {
-		if !dispatchSessionNameRe.MatchString(name) {
-			t.Errorf("forwarded name %q does not match %s", name, dispatchSessionNamePattern)
+		if !authcheck.SessionNameRe.MatchString(name) {
+			t.Errorf("forwarded name %q does not match %s", name, authcheck.SessionNamePattern)
 		}
 	}
 }
@@ -254,8 +255,8 @@ func TestDispatchSessionName_ConcurrentUnique(t *testing.T) {
 		t.Errorf("%d goroutines minted %d distinct names", n, len(names))
 	}
 	for name := range names {
-		if !dispatchSessionNameRe.MatchString(name) {
-			t.Errorf("minted name %q does not match %s", name, dispatchSessionNamePattern)
+		if !authcheck.SessionNameRe.MatchString(name) {
+			t.Errorf("minted name %q does not match %s", name, authcheck.SessionNamePattern)
 		}
 	}
 }
@@ -323,8 +324,8 @@ func TestDispatchSessionName_SlugShapes(t *testing.T) {
 			if i := strings.LastIndex(got, "-"); i < 0 || got[:i] != slug {
 				t.Errorf("cutting %q at its last dash does not give the slug %q", got, slug)
 			}
-			if !dispatchSessionNameRe.MatchString(got) {
-				t.Errorf("forwarded %q does not match %s", got, dispatchSessionNamePattern)
+			if !authcheck.SessionNameRe.MatchString(got) {
+				t.Errorf("forwarded %q does not match %s", got, authcheck.SessionNamePattern)
 			}
 		})
 	}

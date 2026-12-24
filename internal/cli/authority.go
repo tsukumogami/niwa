@@ -3,13 +3,10 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/removalpass"
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 func init() {
@@ -80,58 +77,14 @@ Exit codes: 0 printed, 1 a config error or outside a workspace, 2 usage.`,
 	RunE: runAuthorityPolicy,
 }
 
-// loadAuthorityPolicy finds the workspace containing dir and builds its
-// authority policy from the base config, the overlay provisioning would use
-// and the machine config. Every failure is an exit-1 error.
+// loadAuthorityPolicy is authcheck.LoadPolicy with every failure an exit-1
+// error.
 func loadAuthorityPolicy(dir string) (authority.Policy, []string, error) {
-	layers, err := loadPolicyLayers(dir)
-	if err != nil {
-		return authority.Policy{}, nil, &exitCodeError{code: 1, err: err}
-	}
-	p, warnings, err := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
+	p, warnings, err := authcheck.LoadPolicy(dir)
 	if err != nil {
 		return p, warnings, &exitCodeError{code: 1, err: err}
 	}
 	return p, warnings, nil
-}
-
-// policyLayers are the three config layers a policy is built from, the
-// workspace root they were found under and the directory the overlay was read
-// from, empty without one.
-type policyLayers struct {
-	cfg           *config.WorkspaceConfig
-	overlay       *config.WorkspaceOverlay
-	global        *config.GlobalConfig
-	workspaceRoot string
-	overlayDir    string
-}
-
-// loadPolicyLayers finds the workspace containing dir and loads its base
-// config, the overlay provisioning would use and the machine config: one
-// load that both the authority policy and the gate policy are built from.
-func loadPolicyLayers(dir string) (policyLayers, error) {
-	configPath, configDir, err := config.Discover(dir)
-	if err != nil {
-		return policyLayers{}, fmt.Errorf("not inside a niwa workspace: %w", err)
-	}
-	result, err := config.LoadForPolicy(configPath)
-	if err != nil {
-		return policyLayers{}, fmt.Errorf("loading %s: %w", configPath, err)
-	}
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return policyLayers{}, fmt.Errorf("loading global config: %w", err)
-	}
-	workspaceRoot := filepath.Dir(configDir)
-	sourceURL, err := removalpass.RegisteredConfigSourceURL(workspaceRoot, result.Config, globalCfg)
-	if err != nil {
-		return policyLayers{}, err
-	}
-	overlay, overlayDir, err := workspace.ResolveOverlayDir(workspaceRoot, sourceURL)
-	if err != nil {
-		return policyLayers{}, err
-	}
-	return policyLayers{cfg: result.Config, overlay: overlay, global: globalCfg, workspaceRoot: workspaceRoot, overlayDir: overlayDir}, nil
 }
 
 func runAuthorityPolicy(cmd *cobra.Command, args []string) error {

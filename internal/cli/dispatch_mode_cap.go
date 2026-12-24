@@ -11,8 +11,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -58,21 +58,6 @@ func modeWithin(child, dispatcher string) bool {
 	}
 	c, d := slices.Index(orderedModes, child), slices.Index(orderedModes, dispatcher)
 	return c >= 0 && d >= 0 && c <= d
-}
-
-// takesClaudeModes reports whether flags' permission flag is Claude Code's
-// own, so its values are the modes this cap compares.
-func takesClaudeModes(flags agentplan.LaunchFlags) bool {
-	return flags.PermissionMode == "--permission-mode"
-}
-
-// takesPermissionMode reports whether mode is one the agent spec describes
-// can have been launched with. The spec's own list is the set resume can put
-// in order, which leaves out auto and dontAsk; dispatch launches Claude Code
-// in those too, and a record of one is as good as any other.
-func takesPermissionMode(spec agentplan.LaunchSpec, mode string) bool {
-	return slices.Contains(spec.PermissionModes, mode) ||
-		takesClaudeModes(spec.Flags) && slices.Contains(config.DispatchPermissionModes, mode)
 }
 
 // dispatcherMode is the permission mode of one dispatcher this dispatch is
@@ -184,7 +169,7 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 	if c == nil || len(c.dispatchers) == 0 {
 		return nil
 	}
-	if !takesClaudeModes(flags) {
+	if !authcheck.TakesClaudeModes(flags) {
 		if c.permits(modeBypass) {
 			return nil
 		}
@@ -212,7 +197,7 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
 		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.unplaced)
 	}
-	if c == nil || !takesClaudeModes(flags) {
+	if c == nil || !authcheck.TakesClaudeModes(flags) {
 		return mode, source
 	}
 	if c.permits(mode) {
@@ -298,7 +283,7 @@ func launchedMode(root, dispatchID string) dispatcherMode {
 		d.unknown = "the workspace's launch records can't be read"
 		return d
 	}
-	rec, err := authorityReadLaunchRecord(root, dispatchID)
+	rec, err := authcheck.ReadLaunchRecord(root, dispatchID)
 	if err != nil {
 		d.unknown = "its launch record is missing or fails its checks"
 		return d
@@ -308,11 +293,11 @@ func launchedMode(root, dispatchID string) dispatcherMode {
 		d.unknown = "its launch record names an agent niwa doesn't know"
 		return d
 	}
-	if spec, ok := enginebase.DispatchLaunchSpec(ag); !ok || !takesClaudeModes(spec.Flags) {
+	if spec, ok := enginebase.DispatchLaunchSpec(ag); !ok || !authcheck.TakesClaudeModes(spec.Flags) {
 		d.unknown = fmt.Sprintf("it is a %s session, which has no permission mode", ag)
 		return d
 	}
-	perm := recordLaunchPermission(rec)
+	perm := authcheck.RecordLaunchPermission(rec)
 	if !perm.Found {
 		d.unknown = "its launch record holds a mode its agent doesn't have"
 		return d

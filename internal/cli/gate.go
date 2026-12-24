@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -626,7 +627,7 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.root = g.found.WorkspaceRoot
 	}
 	env := os.Getenv(harnessEnvName)
-	layers, err := loadPolicyLayers(policyDir)
+	layers, err := authcheck.LoadPolicyLayers(policyDir)
 	if err != nil {
 		g.policyErr = err
 		g.auth = &loadedAuthorityPolicy{err: err}
@@ -645,19 +646,19 @@ func newGateContext(dir, sessionID string) *gateContext {
 		}
 	} else {
 		if g.root == "" {
-			g.root = layers.workspaceRoot
+			g.root = layers.WorkspaceRoot
 		}
-		g.policy, _, g.policyErr = config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+		g.policy, _, g.policyErr = config.GatePolicy(layers.Config, layers.Overlay, layers.Global)
 		g.failureMode = gate.PolicyFailureReads
-		if layers.global != nil {
-			g.failureMode = gate.PolicyFailureMode(layers.global.Global.OnGatePolicyFailure)
+		if layers.Global != nil {
+			g.failureMode = gate.PolicyFailureMode(layers.Global.Global.OnGatePolicyFailure)
 		}
 		// The layers read a dangling symlink at the machine config path as
 		// a missing file; it isn't one, and it may point at "closed".
 		if path, perr := config.GlobalConfigPath(); perr == nil && machineConfigDangling(path) {
 			g.failureMode = gate.PolicyFailureClosed
 		}
-		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
+		ap, warnings, aerr := config.AuthorityPolicy(layers.Config, layers.Overlay, layers.Global)
 		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
 		g.defaultHarness = gateDefaultHarness(env, layers)
 	}
@@ -700,14 +701,14 @@ const harnessEnvName = "NIWA_DISPATCH_HARNESS"
 // launch, by dispatch's own precedence after the flag: the variable, the
 // workspace's default_agent, the machine's default_dispatch_harness. ""
 // reads as claude.
-func gateDefaultHarness(env string, layers policyLayers) string {
+func gateDefaultHarness(env string, layers authcheck.PolicyLayers) string {
 	if env != "" {
 		return env
 	}
-	if layers.cfg != nil && layers.cfg.Workspace.DefaultAgent != "" {
-		return layers.cfg.Workspace.DefaultAgent
+	if layers.Config != nil && layers.Config.Workspace.DefaultAgent != "" {
+		return layers.Config.Workspace.DefaultAgent
 	}
-	return layers.global.DefaultDispatchHarness()
+	return layers.Global.DefaultDispatchHarness()
 }
 
 func (g *gateContext) instanceName() string {

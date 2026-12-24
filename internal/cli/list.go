@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -279,7 +280,7 @@ func markBeingMade(records []workspace.InstanceRecord) {
 //
 // It also fills each record's SessionName from the mapping with the latest
 // Created time for that instance. The value is checked against
-// dispatchSessionNamePattern before it is used, because mapping files are
+// authcheck.SessionNamePattern before it is used, because mapping files are
 // writable by any same-user process and the name reaches a terminal; a value
 // that fails the check counts as absent. There is no fallback to an older
 // mapping's name: the newest mapping is the session currently backing the
@@ -322,7 +323,7 @@ func annotateFromSessionMappings(records []workspace.InstanceRecord, workspaceRo
 		if accepting[records[i].Path] {
 			records[i].AcceptsSessionMessages = true
 		}
-		if m, ok := newest[records[i].Path]; ok && dispatchSessionNameRe.MatchString(m.SessionName) {
+		if m, ok := newest[records[i].Path]; ok && authcheck.SessionNameRe.MatchString(m.SessionName) {
 			records[i].SessionName = m.SessionName
 		}
 		// The dispatch identity and caller come from the same newest mapping,
