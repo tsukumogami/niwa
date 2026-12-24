@@ -40,8 +40,8 @@ case "$*" in
     if [ -e "$FAKE/more-tests" ]; then cat "$FAKE/more-tests"; fi
     printf '%s\n' "ok  	$cli	0.01s"
     ;;
-  "test -race -timeout 20m -json ./internal/cli -tests-from=/"*)
-    names=$(cat "${7#-tests-from=}")
+  "test -race -timeout 20m -json ./internal/cli -test.tests-from=/"*)
+    names=$(cat "${7#-test.tests-from=}")
     echo "${*:1:6}" $names >> "$FAKE/runs"
     if [ -e "$FAKE/ran" ]; then names=$(cat "$FAKE/ran"); fi
     result=ok

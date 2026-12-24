@@ -17,7 +17,7 @@
 # in exactly one part. Nothing else would notice a test that no run picked.
 #
 # Each half gets its test names in a file, through internal/cli's own test flag
-# -tests-from (internal/cli/tests_from_test.go): in one -run argument they'd
+# -test.tests-from (internal/cli/tests_from_test.go): in one -run argument they'd
 # outgrow what Linux lets an argument hold. After a half that passed, the tests
 # that finished are compared with that file, and a difference fails the half.
 #
@@ -118,7 +118,7 @@ for half in 1 2; do
   echo "== $run"
   start=$SECONDS
   fault=""
-  go test -race -timeout "${limit_minutes}m" -json ./internal/cli -tests-from="$work/tests-$half" > "$work/json" || fault="exit $?"
+  go test -race -timeout "${limit_minutes}m" -json ./internal/cli -test.tests-from="$work/tests-$half" > "$work/json" || fault="exit $?"
   # 1 means the report printed the stream raw; past that it printed nothing.
   report=0
   scripts/ci/go-test-report.sh "$work/json" 25 > "$work/log" || report=$?

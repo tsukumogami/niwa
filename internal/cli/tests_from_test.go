@@ -10,28 +10,33 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
-// -tests-from=<file> runs the tests the file names, one on each line, and no
+// -test.tests-from=<file> runs the tests the file names, one on each line, and no
 // others:
 //
-//	go test ./internal/cli -tests-from=/path/to/names
+//	go test ./internal/cli -test.tests-from=/path/to/names
 //
 // scripts/ci/unit-suite.sh picks each half of this package's tests with it.
 // Their names in one -run argument would outgrow what Linux lets an argument
 // hold. The path is read from this package's directory, so give a full one.
 //
 // It's an argument and not a variable, so a test that starts this program
-// again doesn't hand it on.
+// again doesn't hand it on. Its name starts with "test." like the testing
+// package's own, because a command that a test runs without arguments reads
+// this program's, and passes over only those. Write it with the "=": a path on
+// its own would reach that command.
 func init() {
-	flag.Func("tests-from", "run the tests this `file` names, one on each line, instead of -run", func(path string) error {
+	flag.Func("test.tests-from", "run the tests this `file` names, one on each line, instead of -run", func(path string) error {
 		// Of two flags that pick the tests, the later would win without a word.
 		files := 0
 		for _, arg := range os.Args[1:] {
 			switch name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); name {
 			case "test.run":
 				return errors.New("-run is given too, and only one of them can pick the tests")
-			case "tests-from":
+			case "test.tests-from":
 				files++
 			}
 		}
@@ -171,7 +176,7 @@ func TestTestsPatternRefuses(t *testing.T) {
 }
 
 func TestTestsFromRunsOnlyTheNamedTests(t *testing.T) {
-	out, ok := startSelf(t, "-test.v", "-tests-from="+namesFile(t, "TestTestsPattern"))
+	out, ok := startSelf(t, "-test.v", "-test.tests-from="+namesFile(t, "TestTestsPattern"))
 	if got := started(out); !ok || len(got) != 1 || got[0] != "TestTestsPattern" {
 		t.Errorf("exit 0 %v, started %q, want TestTestsPattern alone:\n%s", ok, got, out)
 	}
@@ -188,9 +193,25 @@ func TestTestsFromTakesMoreThanOneArgumentHolds(t *testing.T) {
 	if size := len(strings.Join(names, "|")); size <= argMax {
 		t.Fatalf("the names take %d bytes, want more than %d", size, argMax)
 	}
-	out, ok := startSelf(t, "-test.v", "-tests-from="+namesFile(t, names...))
+	out, ok := startSelf(t, "-test.v", "-test.tests-from="+namesFile(t, names...))
 	if got := started(out); !ok || len(got) != 1 || got[0] != "TestTestsPattern" {
 		t.Errorf("exit 0 %v, started %q, want TestTestsPattern alone; the output starts with:\n%s", ok, got, out[:min(len(out), 1000)])
+	}
+}
+
+// The next test starts this one. Many tests run a command this way, and it then
+// reads the arguments this program was started with.
+func TestCommandWithoutArguments(t *testing.T) {
+	cmd := &cobra.Command{Use: "bare", Args: cobra.NoArgs, SilenceUsage: true, Run: func(*cobra.Command, []string) {}}
+	if err := cmd.Execute(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTestsFromIsNoCommandArgument(t *testing.T) {
+	out, ok := startSelf(t, "-test.v", "-test.tests-from="+namesFile(t, "TestCommandWithoutArguments"))
+	if got := started(out); !ok || len(got) != 1 || got[0] != "TestCommandWithoutArguments" {
+		t.Errorf("exit 0 %v, started %q, want TestCommandWithoutArguments alone to pass:\n%s", ok, got, out)
 	}
 }
 
@@ -202,12 +223,12 @@ func TestTestsFromRefuses(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"a missing file", []string{"-tests-from=" + missing}, []string{missing, "no such file"}},
-		{"an empty file", []string{"-tests-from=" + empty}, []string{empty, "names no test"}},
-		{"a file whose names don't exist", []string{"-tests-from=" + unknown}, []string{unknown, "TestGone"}},
-		{"-run before it", []string{"-test.run=^TestTestsPattern$", "-tests-from=" + good}, []string{good, "-run is given too"}},
-		{"-run after it", []string{"-tests-from=" + good, "-test.run", "^TestTestsPattern$"}, []string{good, "-run is given too"}},
-		{"two files", []string{"-tests-from=" + good, "-tests-from=" + good}, []string{good, "more than once"}},
+		{"a missing file", []string{"-test.tests-from=" + missing}, []string{missing, "no such file"}},
+		{"an empty file", []string{"-test.tests-from=" + empty}, []string{empty, "names no test"}},
+		{"a file whose names don't exist", []string{"-test.tests-from=" + unknown}, []string{unknown, "TestGone"}},
+		{"-run before it", []string{"-test.run=^TestTestsPattern$", "-test.tests-from=" + good}, []string{good, "-run is given too"}},
+		{"-run after it", []string{"-test.tests-from=" + good, "-test.run", "^TestTestsPattern$"}, []string{good, "-run is given too"}},
+		{"two files", []string{"-test.tests-from=" + good, "-test.tests-from=" + good}, []string{good, "more than once"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, ok := startSelf(t, append([]string{"-test.v"}, tc.args...)...)

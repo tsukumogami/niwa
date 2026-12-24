@@ -98,9 +98,9 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // comments. go-test-report.sh isn't here: it only prints, and unit-suite.sh
 // keeps go test's own status. Nor is the list of pinned tests, which can move
 // a test from one half to the other but not out of both, nor internal/cli's
-// flag -tests-from: unit-suite.sh compares what a half ran with its names.
+// flag -test.tests-from: unit-suite.sh compares what a half ran with its names.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "a249987a8740a253f45e2b095fb3db3b14e669a3555577615b9294cb1b5f522a",
+	"scripts/ci/unit-suite.sh":  "ced87293cc3b1ac6ea79d18082583c35fff794cdebda2ecbcaffa700fca27e04",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
 	"scripts/ci/cli-shard.sh":   "640695dd379094c0bf598d3046c9aeb7846bb1a27bf58bf4e2f3e3c1b2145952",
 }
