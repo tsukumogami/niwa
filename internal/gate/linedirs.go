@@ -9,9 +9,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// Bounds on judging a line's relative writes whose directory isn't known,
-// counted so the answer doesn't depend on the host's speed. Past any of them
-// such a write is a gate-write, as a glob past its own bounds is.
+// Bounds on judging a line's relative writes whose directory isn't known.
+// They are counts; LineDirWrites has a time limit of its own. Past any of
+// them such a write is a gate-write, as a glob past its own bounds is.
 const (
 	// maxLineMoves bounds the directory changes read from one line.
 	maxLineMoves = 256
@@ -161,8 +161,9 @@ func newLineDirs(cmds []shellops.Command, env PathEnv, stop *atomic.Bool) *lineD
 }
 
 // lineMoves returns the directory changes cmds make: each directory the line
-// reader placed a command in, and the operand of each cd, chdir and pushd. An
-// operand known only at run time is left out, since it says nothing.
+// reader placed a command in, the operand of each cd, chdir and pushd, and the
+// directory env, sudo and git are told to run in. One known only at run time
+// is left out.
 func lineMoves(cmds []shellops.Command, env PathEnv) []lineMove {
 	var out []lineMove
 	seen := map[lineMove]bool{}
@@ -179,8 +180,13 @@ func lineMoves(cmds []shellops.Command, env PathEnv) []lineMove {
 		if len(c.Argv) == 0 {
 			continue
 		}
-		switch c.Argv[0] {
+		switch prog := filepath.Base(c.Argv[0]); prog {
 		case "cd", "chdir", "pushd":
+		case "env", "sudo", "git":
+			for _, d := range dirOptions(prog, c.Argv) {
+				add(lineMove{dir: d})
+			}
+			continue
 		default:
 			continue
 		}
@@ -196,6 +202,49 @@ func lineMoves(cmds []shellops.Command, env PathEnv) []lineMove {
 			if p, known := ExpandTilde(c.Patterns[last], env); known {
 				add(lineMove{dir: closeBrackets(p), glob: true})
 			}
+		}
+	}
+	return out
+}
+
+// dirOptions returns the directories the options of argv, an env, sudo or git
+// command, name for it to run in, in the spellings shellops reads.
+func dirOptions(prog string, argv []string) []string {
+	// The letter that names a directory, the letters that take no value, the
+	// shortest prefix of --chdir, and the long options that take the next word.
+	dir, none, long, values := "C", "i0v", "--c", " --unset "
+	if prog == "sudo" {
+		dir, none, long = "D", "AbEHiKknPSsB", "--ch"
+		values = " --user --group --close-from --host --prompt --role --type --other-user --command-timeout "
+	}
+	var out []string
+	for i := 1; i < len(argv); i++ {
+		w, d, isNext, skip := argv[i], "", false, false
+		name, val, eq := strings.Cut(w, "=")
+		rest := strings.TrimLeft(strings.TrimPrefix(w, "-"), none)
+		switch {
+		case eq && !strings.HasPrefix(w, "-") && prog != "git": // a variable
+		case !strings.HasPrefix(w, "-") || w == "--":
+			return out
+		case prog == "git":
+			isNext, skip = w == "-C", gitValueOptions[w]
+		case strings.HasPrefix(name, long) && strings.HasPrefix("--chdir", name):
+			isNext, d = !eq, val
+		case strings.HasPrefix(w, "--"):
+			skip = strings.Contains(values, " "+w+" ")
+		case strings.HasPrefix(rest, dir) && rest != dir:
+			d = rest[1:]
+		default:
+			isNext, skip = rest == dir, len(rest) == 1
+		}
+		if isNext || skip {
+			i++
+		}
+		if isNext && i < len(argv) {
+			d = argv[i]
+		}
+		if d != "" && !strings.Contains(d, shellops.NonLiteral) {
+			out = append(out, d)
 		}
 	}
 	return out

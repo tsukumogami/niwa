@@ -2057,7 +2057,8 @@ counts as each protected name it matches, so `f() { rm -f .claude/set*; }; f`
 is denied as `rm -f .claude/set*` is. The other is by place: the path is
 judged from the directory the line starts in and from each one the line's
 own `cd`s lead to, in any order, so `f() { cd .claude; rm -f settings.json;
-}; f` is denied. The rule is `gate-write`, the reason says the gate can't
+}; f` is denied. The directory `env -C`, `sudo -D` or `git -C` names counts
+as a `cd` does here. The rule is `gate-write`, the reason says the gate can't
 tell the directory, and no role lifts it.
 
 This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied, as
@@ -2065,8 +2066,8 @@ This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied, as
 "$d"; rm -rf tmp*; cd ..; done`, since `cd ..` may lead above the instance.
 Write the full path (`rm -rf /path/to/build/*`), or run the `cd` as its own
 call first. A line with more than 256 moves, 64 directories to judge from or
-2,048 judgments has each relative write of this kind refused; a full path on
-it is checked as usual.
+2,048 judgments can have each relative write of this kind refused; a full
+path on it is checked as usual.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any

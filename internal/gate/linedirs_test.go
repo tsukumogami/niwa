@@ -304,6 +304,16 @@ func TestLineDirectoryOrdinaryWritesAllowed(t *testing.T) {
 			`cd .niwa/worktrees/repo-x; cp x main.go`,
 			`cd repo; rm -f build/*`,
 			`f() { cp x a.txt; }; f; cd .niwa/worktrees/repo-x`,
+			`for r in a b; do git -C "$r" status; done`,
+			`for r in a b; do git -C "$r" rm file; done`,
+			`f() { git -C "$1" rm -f *.o; }; f a`,
+			`f() { git -C sub checkout -- x; }; f`,
+			`cd "$X"; git -C sub checkout -- x`,
+			`f() { git -C repo add -A; rm -f *.o; }; f`,
+			`f() { git -C repo rm -rf build/*; }; f`,
+			`f() { env -C repo rm -rf build/*; }; f`,
+			`f() { sudo -D /nowhere/tmp rm -rf build; }; f`,
+			`f() { env A=b cp x a.txt; }; f`,
 		} {
 			if _, v := decideLineDirs(t, cmd, shell, inst, env, b); v.Verdict != VerdictNone {
 				t.Errorf("%s: %q gives %q (%s: %s), want none", shell, cmd, v.Verdict, v.Rule, v.Reason)
@@ -365,6 +375,112 @@ func TestLineDirectoryUnparsedLine(t *testing.T) {
 				}
 				if both.Verdict != first.Verdict || both.Rule != first.Rule || both.Reason != first.Reason {
 					t.Errorf("%s, %s: %q gives %q (%s) with the second reading, was %q (%s)", shell, s.name, cmd, both.Verdict, both.Rule, first.Verdict, first.Rule)
+				}
+			}
+		}
+	}
+}
+
+// The directory env, sudo and git are told to run in counts as a cd does, in
+// the spellings that are followed on a line whose directory is known, and in
+// no other.
+func TestLineDirectoryOptionsFollowed(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, w := range []string{
+			`env -C .claude rm -f settings.json`,
+			`env -C .claude rm -f set*`,
+			`env -C.claude rm -f set*`,
+			`env -iC .claude rm -f set*`,
+			`env -u X -C .claude rm -f set*`,
+			`env --unset X --chdir .claude rm -f set*`,
+			`env --chdir=.claude rm -f set*`,
+			`env --ch .claude rm -f set*`,
+			`env -C . env -C .claude rm -f set*`,
+			`sudo -D .claude rm -f settings.json`,
+			`sudo -nD .claude rm -f set*`,
+			`sudo -u root -D.claude rm -f set*`,
+			`sudo --user root --chdir=.claude rm -f set*`,
+			`sudo --chd .claude rm -f set*`,
+			`git -C .claude rm -f settings.json`,
+			`git -c a.b=c -C .claude rm -f settings.json`,
+			`git --no-pager -C . -C .claude rm -f settings.json`,
+		} {
+			sameAsPlain(t, `f() { `+w+`; }; f`, w, shell, inst, env)
+			sameAsPlain(t, `f() { :; }; f; `+w, w, shell, inst, env)
+			sameAsPlain(t, `cd "$X"; `+w, w, shell, inst, env)
+		}
+	}
+	for _, shell := range sedWriteShells {
+		for _, w := range []string{
+			`env -C .claud* rm -f settings.json`,
+			`env -C.claud* rm -f settings.json`,
+			`git -C .claud* rm -f settings.json`,
+			`env -u -C rm -f settings.json`,
+			`sudo -u -D rm -f settings.json`,
+			`sudo -uD rm -f settings.json`,
+			`git -c -C rm -f settings.json`,
+		} {
+			for _, cmd := range []string{w, `f() { ` + w + `; }; f`, `cd "$X"; ` + w} {
+				if _, v := decideLineDirs(t, cmd, shell, inst, env, bound(authority.Autonomous, authority.PermissionModeNone)); v.Verdict != VerdictNone {
+					t.Errorf("%s: %q gives %q (%s), want none", shell, cmd, v.Verdict, v.Reason)
+				}
+			}
+		}
+	}
+	// A word that isn't the program's own option names no directory.
+	for _, argv := range [][]string{
+		{"env", "A=-C", "make", "-C", ".claude"}, {"env", "-u", "-C", "ls"}, {"env", "--", "-C", ".claude"},
+		{"sudo", "-u", "-D", "ls"}, {"sudo", "--user", "-D", "ls"}, {"sudo", "-uD", "ls"}, {"sudo", "-D"},
+		{"git", "log", "-C", ".claude"}, {"git", "-c", "-C", "log"}, {"git"}, {"env"},
+		{"make", "-C", ".claude"}, {"env", "-C", shellops.NonLiteral, "ls"},
+	} {
+		if m := lineMoves([]shellops.Command{{Argv: argv}}, env); len(m) != 0 {
+			t.Errorf("%q moves to %v, want nowhere", argv, m)
+		}
+	}
+}
+
+// A re-run beside a write of the second reading is judged at least as strictly
+// as without that write, whatever the lookup says. The line reader keeps a
+// lookup target only for a gh command on its own, so the re-run is added here.
+func TestLineDirectoryWithRunLookup(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	env.Cwd = inst
+	const cmd = `f() { rm -f .claude/set*; }; f`
+	releaseDenied := Floor()
+	releaseDenied.Operations[shellops.ReleaseWorkflow] = Deny
+	lookups := map[string]RunLookup{
+		"CI":      func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{Path: ".github/workflows/test.yml"}, true },
+		"release": func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{Path: ".github/workflows/release.yml"}, true },
+		"failed":  func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{}, false },
+	}
+	for _, shell := range sedWriteShells {
+		for pn, p := range map[string]Policy{"floor": Floor(), "release denied": releaseDenied} {
+			o := p.ShellopsOptions()
+			o.Cwd, o.Shell, o.Home, o.HomeOf = inst, shell, env.Home, LookupHome
+			r := shellops.Classify(cmd, o)
+			ops := append([]shellops.Operation{{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
+				Reason: shellops.ReasonUnlistedWorkflow, Run: &shellops.RunTarget{ID: "123", Repo: "o/r"}}}, r.Operations...)
+			added := LineDirWrites(r, append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...), env, time.Minute)
+			if len(added) == 0 {
+				t.Fatalf("%s, %s: the second reading adds nothing to %q", shell, pn, cmd)
+			}
+			for _, s := range sedWriteSessions() {
+				for ln, lookup := range lookups {
+					decide := func(ops []shellops.Operation) Verdict {
+						in := Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}
+						_, v := DecideRuns(in, p, binder(s.b), "default", func() RunLookup { return lookup })
+						return v
+					}
+					first := decide(ops)
+					both := decide(append(append([]shellops.Operation{}, ops...), added...))
+					if verdictRank(both.Verdict) < verdictRank(first.Verdict) {
+						t.Errorf("%s, %s, %s, lookup %s: %q with the added write, %q without", shell, pn, s.name, ln, both.Verdict, first.Verdict)
+					}
+					if both.Verdict != VerdictDeny {
+						t.Errorf("%s, %s, %s, lookup %s: %q, want deny", shell, pn, s.name, ln, both.Verdict)
+					}
 				}
 			}
 		}
@@ -457,8 +573,8 @@ func TestLineDirWritesGivesUp(t *testing.T) {
 	}
 }
 
-// A line past the bounds has its open relative writes refused, whatever the
-// host's speed; its full paths are judged as usual.
+// A line past the bounds has its open relative writes refused; its full paths
+// are judged as usual.
 func TestLineDirectoryPastBounds(t *testing.T) {
 	env, inst := lineDirectoryFixture(t)
 	b := bound(authority.Autonomous, authority.PermissionModeNone)
