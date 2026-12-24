@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // setOverCommand replaces the marked pass fixture's [session.over] table
@@ -42,9 +43,9 @@ func (f markedPass) setOverCommand(t *testing.T, command, timeout string) {
 }
 
 // preview runs a verdict-only pass over the fixture's workspace.
-func (f markedPass) preview(t *testing.T, instance string) passResult {
+func (f markedPass) preview(t *testing.T, instance string) removalpass.PassResult {
 	t.Helper()
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: instance})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: instance})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func assertSnapshotUnchanged(t *testing.T, before, after map[string]string) {
 }
 
 // onlyVerdict is the one unit verdict a preview returned.
-func onlyVerdict(t *testing.T, res passResult) unitVerdict {
+func onlyVerdict(t *testing.T, res removalpass.PassResult) removalpass.UnitVerdict {
 	t.Helper()
 	if len(res.Verdicts) != 1 {
 		t.Fatalf("verdicts %+v; want one", res.Verdicts)
@@ -285,7 +286,7 @@ func TestVerdictOver_TheCommandsTextIsScrubbed(t *testing.T) {
 	var text bytes.Buffer
 	printVerdictsText(&text, res.Verdicts)
 	var doc bytes.Buffer
-	if err := printVerdictsJSON(&doc, res.Verdicts); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&doc, res.Verdicts); err != nil {
 		t.Fatal(err)
 	}
 	for name, out := range map[string]string{"text": text.String(), "json": doc.String()} {
@@ -304,7 +305,7 @@ func TestVerdictOver_TheJSONFormDecodesStrictly(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
 	res := f.preview(t, "")
 	var buf bytes.Buffer
-	if err := printVerdictsJSON(&buf, res.Verdicts); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&buf, res.Verdicts); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {

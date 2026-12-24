@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -136,7 +137,7 @@ func TestWatchDiscardRule_ADiscardGivenNoLivenessReadsItAndKeepsALiveReview(t *t
 	t.Cleanup(func() { stagedInstanceLiveFunc = origLive })
 
 	var out bytes.Buffer
-	discarded := discardStagedRecord(&out, root, rec.Handle, rec, "stale", newRemovalGate(root, removeStepWatchDiscard, &out))
+	discarded := discardStagedRecord(&out, root, rec.Handle, rec, "stale", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out))
 
 	if len(liveCalls) != 1 || liveCalls[0] != rec.InstancePath {
 		t.Errorf("stagedInstanceLiveFunc read for %q; want one read for %s", liveCalls, rec.InstancePath)

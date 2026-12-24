@@ -11,17 +11,18 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 func TestPass_PrintsALivenessKeepThatNamesAProcess(t *testing.T) {
 	f := newPassFixture(t)
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{{PID: 777, Cwd: f.clone}}}
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,13 +36,13 @@ func TestPass_PrintsALivenessKeepThatNamesAProcess(t *testing.T) {
 
 func TestPass_KeepsEveryUnitWhenTheProcessListingFails(t *testing.T) {
 	f := newPassFixture(t)
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Err: errors.New("lsof failed")}
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestPass_InvalidRemovalSettingsRemoveNothing(t *testing.T) {
 			}
 			writeTestFile(t, cfgPath, string(body)+extra)
 			// The unit holds nothing unique: only the settings stop it.
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,16 +106,16 @@ func TestPass_HonorsDeclaredBuildTreesAndWorkspacePatterns(t *testing.T) {
 func TestJobDirFor(t *testing.T) {
 	jobs := emptyJobsRoot(t)
 	id := "abcdef12-3456-7890-abcd-ef1234567890"
-	if got := jobDirFor(jobs, id); got != "" {
+	if got := removalpass.JobDirFor(jobs, id); got != "" {
 		t.Fatalf("jobDirFor with no directory = %q", got)
 	}
 	if err := os.Mkdir(filepath.Join(jobs, "abcdef12"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := jobDirFor(jobs, id); got != filepath.Join(jobs, "abcdef12") {
+	if got := removalpass.JobDirFor(jobs, id); got != filepath.Join(jobs, "abcdef12") {
 		t.Fatalf("jobDirFor = %q; want the prefix directory", got)
 	}
-	if got := jobDirFor(jobs, "../x"); got != "" {
+	if got := removalpass.JobDirFor(jobs, "../x"); got != "" {
 		t.Fatalf("jobDirFor with a path in the id = %q", got)
 	}
 }

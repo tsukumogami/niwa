@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -57,7 +58,7 @@ func TestRunList_RendersCreateStates(t *testing.T) {
 	setLifecycle(t, held, workspace.LifecycleProvisioning)
 	setLifecycle(t, made, workspace.LifecycleReady)
 
-	hold, err := takeInstanceLock(held, "create")
+	hold, err := instancelock.Take(held, "create")
 	if err != nil {
 		t.Fatal(err)
 	}

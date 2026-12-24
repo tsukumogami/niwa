@@ -12,8 +12,12 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -276,14 +280,14 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 		now:    time.Now,
 		readSw: wake.ReadSwitch,
 		asks: func(m observe.Marker) wake.Answer {
-			a := newAnswerGate(home, answerActBudget).waits(m)
+			a := newAnswerGate(home, removalpass.AnswerActBudget).Waits(m)
 			checks.applyCached(m.WorkspaceRoot, &a)
 			return a
 		},
 		person:   wakePersonTurn,
 		unitOver: wakeUnitOver,
 		standing: wakeStanding,
-		needs:    newAnswerGate(home, answerActBudget).needs,
+		needs:    newAnswerGate(home, removalpass.AnswerActBudget).Needs,
 		owner:    observerPromptOwner,
 	}
 }
@@ -748,7 +752,7 @@ var needTagPattern = regexp.MustCompile(`\[need ([^\]\s]+)\]`)
 // needs PreStop read are checked again; any call still pending is checked as
 // in PreStop.
 func (w *wakeRun) clearableDialog(s workerSnapshot, prior []string) ([]string, error) {
-	path := sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
+	path := sessionlist.TranscriptPath(enginebase.HomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
 	calls, err := readPendingCallsFunc(path)
 	if err != nil {
 		return nil, wakeRefusal(wakeReasonCantTell, "the session's open dialog can't be read from its transcript (%v)", err)
@@ -909,7 +913,7 @@ func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error
 	default:
 		return
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return
 	}
@@ -974,7 +978,7 @@ func settleClearedReviewWait(ctx context.Context, home string, c wakeCandidate, 
 	if !deadClaim && !unsent {
 		return
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return
 	}
@@ -1036,7 +1040,7 @@ func reviewUncontinuable(ctx context.Context, rec watch.StagedRecord) bool {
 		return false
 	}
 	jobsDir := defaultJobsDir()
-	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return claudeSessionRow{} }) {
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() removalpass.ClaudeSessionRow { return removalpass.ClaudeSessionRow{} }) {
 		return false
 	}
 	return !recordContinuable(jobsDir, rec, timeNow(), plan.sandbox, nil)
@@ -1057,7 +1061,7 @@ func (w *wakeRun) settleKeptUp(ctx context.Context, v workerView, reason string)
 	if reason != retaskBusy && reason != retaskStateUnknown {
 		return ""
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return ""
 	}
@@ -1447,7 +1451,7 @@ func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
 	if blockFailed {
 		w.slots.haltStops()
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return errors.Join(berr, err)
 	}
@@ -1520,7 +1524,7 @@ func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
 }
 
 // wakePersonTurnOf is the person's last turn in the session s names, at now,
-// by scanPersonTurn: the read the removal keep's activity window uses. The
+// by sessionlist.ScanPersonTurn: the read the removal keep's activity window uses. The
 // transcript and the ledger read are the ones under the id the session runs
 // under now, where a person's turn and the wake's ledger entry land.
 //
@@ -1531,9 +1535,9 @@ func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
 // Otherwise a long session nobody types in could never be woken.
 func wakePersonTurnOf(s workerSnapshot, now time.Time) activity.Activity {
 	v := s.View
-	c := newSessionCandidate(workspace.CanonicalPath(v.Root), v.Mapping, v.Record)
+	c := sessionlist.NewCandidate(workspace.CanonicalPath(v.Root), v.Mapping, v.Record)
 	c.SessionID, c.InstancePath = v.running(), v.InstancePath
-	person, _, res := scanPersonTurn(c, now)
+	person, _, res := sessionlist.ScanPersonTurn(c, now)
 	if activity.QuietBeyondRead(res, person, now, wakeQuietPeriod) {
 		return activity.Activity{State: activity.StateNone}
 	}
@@ -1548,7 +1552,7 @@ func wakeUnitOverOf(s workerSnapshot, now time.Time) bool {
 	if v.InstancePath == "" || v.Root == "" {
 		return false
 	}
-	return removal.ReadMark(removal.NewLedgerStore(userHomeDir(), v.Root), v.InstancePath, now, nil).Kind == removal.MarkValid
+	return removal.ReadMark(removal.NewLedgerStore(enginebase.HomeDir(), v.Root), v.InstancePath, now, nil).Kind == removal.MarkValid
 }
 
 // wakeStandingOf is stopStanding for the session s names: the check retask's

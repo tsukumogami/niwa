@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -53,7 +54,7 @@ func roleFilterJSON(t *testing.T, args ...string) ([]string, map[string]string) 
 	if err != nil {
 		t.Fatalf("sessions %v: %v", args, err)
 	}
-	var doc sessionListDoc
+	var doc sessionlist.Document
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatalf("document: %v\n%s", err, out)
 	}
@@ -63,7 +64,7 @@ func roleFilterJSON(t *testing.T, args ...string) ([]string, map[string]string) 
 	ids := []string{}
 	roles := map[string]string{}
 	for _, r := range doc.Sessions {
-		id := firstNonEmpty(r.Session.ShortID, r.Session.SessionID)
+		id := sessionlist.FirstNonEmpty(r.Session.ShortID, r.Session.SessionID)
 		ids = append(ids, id)
 		roles[id] = r.SessionRole
 	}
@@ -185,13 +186,13 @@ func TestSessionsHelpNamesSessionRole(t *testing.T) {
 // A session dispatched with no role reads a dash in ROLE.
 func TestListRoleCell(t *testing.T) {
 	for _, c := range []struct {
-		row  sessionListRow
+		row  sessionlist.Row
 		want string
 	}{
-		{sessionListRow{SessionRole: clidoc.SessionRolePRReviewer, DispatchRole: clidoc.DispatchRoleNone}, clidoc.SessionRolePRReviewer},
-		{sessionListRow{SessionRole: clidoc.SessionRoleNone, DispatchRole: clidoc.DispatchRoleWorker}, clidoc.DispatchRoleWorker},
-		{sessionListRow{SessionRole: clidoc.SessionRoleNone, DispatchRole: clidoc.DispatchRoleNone}, "-"},
-		{sessionListRow{SessionRole: clidoc.SessionRoleNone}, "-"},
+		{sessionlist.Row{SessionRole: clidoc.SessionRolePRReviewer, DispatchRole: clidoc.DispatchRoleNone}, clidoc.SessionRolePRReviewer},
+		{sessionlist.Row{SessionRole: clidoc.SessionRoleNone, DispatchRole: clidoc.DispatchRoleWorker}, clidoc.DispatchRoleWorker},
+		{sessionlist.Row{SessionRole: clidoc.SessionRoleNone, DispatchRole: clidoc.DispatchRoleNone}, "-"},
+		{sessionlist.Row{SessionRole: clidoc.SessionRoleNone}, "-"},
 	} {
 		if got := listRoleCell(c.row); got != c.want {
 			t.Errorf("listRoleCell(%+v) = %q, want %q", c.row, got, c.want)

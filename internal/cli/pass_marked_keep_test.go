@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -102,7 +103,7 @@ func TestPassMarked_TheFourStoppedClaudeUnits(t *testing.T) {
 				if _, err := os.Lstat(f.inst); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("the instance is still there: %v", err)
 				}
-				if o := f.outcome(t, res); o.Kind != outcomeReapedOnMark {
+				if o := f.outcome(t, res); o.Kind != removalpass.OutcomeReapedOnMark {
 					t.Fatalf("outcome %+v; want reaped on its mark", o)
 				}
 				return

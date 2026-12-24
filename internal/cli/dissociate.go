@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -77,10 +78,10 @@ func runDissociate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	release, err := takeInstanceLock(instanceDir, "dissociate")
+	release, err := instancelock.Take(instanceDir, "dissociate")
 	if err != nil {
 		return fmt.Errorf("nothing was changed: instance %s was kept: %s; run niwa dissociate again once it is done",
-			filepath.Base(instanceDir), instanceLockReason(err))
+			filepath.Base(instanceDir), instancelock.Reason(err))
 	}
 	defer release()
 

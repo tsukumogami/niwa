@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -135,11 +137,11 @@ func standingFrom(read stopNoteRead, v workerView, now time.Time) standingStop {
 			return standingStop{}
 		}
 	}
-	res, err := v.transcripts.scan(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
+	res, err := v.transcripts.scan(sessionlist.TranscriptPath(enginebase.HomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if err != nil {
 		return unknown(fmt.Sprintf("its transcript can't be read (%v)", err))
 	}
-	switch activity.Released(res, note.WrittenAt, now, activityLedger(st)...) {
+	switch activity.Released(res, note.WrittenAt, now, sessionlist.ActivityLedger(st)...) {
 	case activity.WasReleased:
 		return standingStop{}
 	case activity.CantTell:

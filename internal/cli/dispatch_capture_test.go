@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 // The capture suite runs every assertion against three differently-shaped
@@ -295,18 +296,18 @@ func TestRecordStoreRoot(t *testing.T) {
 	claude := claudeLaunchSpec().Records
 	nested := nestedStore().records
 
-	if got, want := recordStoreRoot(claude, "/home/dev", func(string) string { return "" }), filepath.Join("/home/dev", ".claude", "jobs"); got != want {
+	if got, want := removal.RecordStoreRoot(claude, "/home/dev", func(string) string { return "" }), filepath.Join("/home/dev", ".claude", "jobs"); got != want {
 		t.Errorf("root under home = %q, want %q", got, want)
 	}
 	// A store with no environment override ignores one that happens to be set.
 	plain := claude
 	plain.HomeEnv = ""
-	if got, want := recordStoreRoot(plain, "/home/dev", func(string) string { return "/elsewhere" }), filepath.Join("/home/dev", ".claude", "jobs"); got != want {
+	if got, want := removal.RecordStoreRoot(plain, "/home/dev", func(string) string { return "/elsewhere" }), filepath.Join("/home/dev", ".claude", "jobs"); got != want {
 		t.Errorf("root with an irrelevant override = %q, want %q", got, want)
 	}
 	// Claude's store declares CLAUDE_CONFIG_DIR (niwa#791), where Claude Code
 	// keeps its jobs when the variable is set.
-	if got, want := recordStoreRoot(claude, "/home/dev", func(name string) string {
+	if got, want := removal.RecordStoreRoot(claude, "/home/dev", func(name string) string {
 		if name == "CLAUDE_CONFIG_DIR" {
 			return "/elsewhere"
 		}
@@ -322,12 +323,12 @@ func TestRecordStoreRoot(t *testing.T) {
 		}
 		return ""
 	}
-	if got, want := recordStoreRoot(nested, "/home/dev", env), filepath.Join("/opt/fixture", "sessions"); got != want {
+	if got, want := removal.RecordStoreRoot(nested, "/home/dev", env), filepath.Join("/opt/fixture", "sessions"); got != want {
 		t.Errorf("root under the override = %q, want %q", got, want)
 	}
 	// No home and no override is no evidence, not a guess at the filesystem
 	// root.
-	if got := recordStoreRoot(claude, "", nil); got != "" {
+	if got := removal.RecordStoreRoot(claude, "", nil); got != "" {
 		t.Errorf("root with no home = %q, want empty", got)
 	}
 }

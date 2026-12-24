@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -691,12 +692,12 @@ func TestLaunchPermission_AutoAndDontAskReachTheGate(t *testing.T) {
 	root, _ := authorityWorkspace(t, r8aExample, "")
 	for _, mode := range []string{"auto", "dontAsk"} {
 		recordLaunchMode(t, root, parentDispatchID, mode)
-		if got := launchPermission(root, parentDispatchID); !got.Found || got.Mode != mode {
+		if got := authcheck.LaunchPermission(root, parentDispatchID); !got.Found || got.Mode != mode {
 			t.Errorf("%s reads as %+v", mode, got)
 		}
 	}
 	recordLaunchMode(t, root, parentDispatchID, "yolo")
-	if got := launchPermission(root, parentDispatchID); got != (authority.LaunchPermission{DispatchedAt: got.DispatchedAt}) {
+	if got := authcheck.LaunchPermission(root, parentDispatchID); got != (authority.LaunchPermission{DispatchedAt: got.DispatchedAt}) {
 		t.Errorf("an unknown mode reads as %+v", got)
 	}
 }

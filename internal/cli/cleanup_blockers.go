@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -146,7 +147,7 @@ func (b *cleanupBlockers) refuse(state, format string, args ...any) {
 
 // refuseAnswered is refuse with the removal answer the blocker gives.
 func (b *cleanupBlockers) refuseAnswered(answer, state, format string, args ...any) {
-	b.add(withAnswer(workerRefuse(verbCleanup, b.target, state, format, args...), answer))
+	b.add(removalpass.WithAnswer(workerRefuse(verbCleanup, b.target, state, format, args...), answer))
 }
 
 // skip records that checks weren't made, and why.
@@ -161,7 +162,7 @@ func (b *cleanupBlockers) blocked() bool { return len(b.found) > 0 }
 
 // namesSession records that a blocker names the session row lists, or its
 // own when it is running.
-func (b *cleanupBlockers) namesSession(row claudeSessionRow) {
+func (b *cleanupBlockers) namesSession(row removalpass.ClaudeSessionRow) {
 	if row.SessionID != "" {
 		b.named[row.SessionID] = true
 	}
@@ -282,12 +283,12 @@ func (b *cleanupBlockers) refusal() error {
 			e.losses = append(e.losses, ex.RefusalLosses()...)
 			e.records = append(e.records, ex.RefusalRecords()...)
 		}
-		var an refusalAnswerer
+		var an removalpass.RefusalAnswerer
 		if errors.As(f.err, &an) {
 			e.checks = append(e.checks, an.RefusalChecks()...)
 		}
 	}
-	e.answer = combineAnswers(answers...)
+	e.answer = removalpass.CombineAnswers(answers...)
 	if len(b.found) == 1 && len(b.skipped) == 0 {
 		return e
 	}

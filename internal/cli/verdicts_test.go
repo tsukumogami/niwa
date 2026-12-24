@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 func pathLines(pcs []removal.PathClass) []string {
@@ -109,7 +110,7 @@ func TestCollapsePaths(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := pathLines(collapsePaths(tc.in))
+			got := pathLines(removalpass.CollapsePaths(tc.in))
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("collapsePaths =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
 			}
@@ -119,8 +120,8 @@ func TestCollapsePaths(t *testing.T) {
 
 // verdictPrinterUnits is a kept unit with two checks, a reaped unit and a
 // unit the pass didn't reach.
-func verdictPrinterUnits() []unitVerdict {
-	return []unitVerdict{
+func verdictPrinterUnits() []removalpass.UnitVerdict {
+	return []removalpass.UnitVerdict{
 		{
 			Name:    "test-ws-kept",
 			Reached: true,
@@ -150,7 +151,7 @@ func verdictPrinterUnits() []unitVerdict {
 				},
 			},
 		},
-		{Name: "test-ws-late", OutOfTime: outOfTimePass},
+		{Name: "test-ws-late", OutOfTime: removalpass.OutOfTimePass},
 	}
 }
 
@@ -182,8 +183,8 @@ func TestPrintVerdictsText(t *testing.T) {
 
 // secretUnit carries a secret in its name, a check's evidence, a check's
 // path and a path class, and a terminal escape in its evidence.
-func secretUnit() unitVerdict {
-	return unitVerdict{
+func secretUnit() removalpass.UnitVerdict {
+	return removalpass.UnitVerdict{
 		Name:    "ws-ghp_" + strings.Repeat("A1b2", 9),
 		Reached: true,
 		Verdict: removal.Verdict{
@@ -204,7 +205,7 @@ var unitSecrets = []string{"ghp_", "AKIAIOSFODNN7EXAMPLE", "hunter2", "user:", "
 
 func TestPrintVerdictsTextScrubsEveryUnitString(t *testing.T) {
 	var out bytes.Buffer
-	printVerdictsText(&out, []unitVerdict{secretUnit()})
+	printVerdictsText(&out, []removalpass.UnitVerdict{secretUnit()})
 	for _, s := range unitSecrets {
 		if strings.Contains(out.String(), s) {
 			t.Errorf("text output carries %q:\n%s", s, out.String())
@@ -270,7 +271,7 @@ func decodeVerdictsStrictly(t *testing.T, r io.Reader) verdictsDocMirror {
 
 func TestPrintVerdictsJSONDecodesStrictly(t *testing.T) {
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, append(verdictPrinterUnits(), secretUnit())); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, append(verdictPrinterUnits(), secretUnit())); err != nil {
 		t.Fatal(err)
 	}
 	raw := out.String()
@@ -329,7 +330,7 @@ func TestPrintVerdictsJSONDecodesStrictly(t *testing.T) {
 // check with no review time leaves the key out but still carries due.
 func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
 	review := time.Date(2026, 12, 25, 9, 30, 0, 0, time.FixedZone("x", 3600))
-	u := unitVerdict{Name: "test-ws-held", Reached: true, Verdict: removal.Verdict{
+	u := removalpass.UnitVerdict{Name: "test-ws-held", Reached: true, Verdict: removal.Verdict{
 		Kind: removal.Keep,
 		Checks: []removal.Check{
 			{Name: removal.CheckHold, Evidence: "held by session a", Review: review},
@@ -337,7 +338,7 @@ func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
 		},
 	}}
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, []unitVerdict{u}); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, []removalpass.UnitVerdict{u}); err != nil {
 		t.Fatal(err)
 	}
 	doc := decodeVerdictsStrictly(t, bytes.NewReader(out.Bytes()))
@@ -418,8 +419,8 @@ func programResultsCheckFields(t *testing.T) map[string]bool {
 
 // trimUnitVerdict is a unit kept by its liveness with one idle build tree the trim
 // would remove and one it leaves, the reason carrying a secret.
-func trimUnitVerdict() unitVerdict {
-	return unitVerdict{Name: "test-ws-trim", Reached: true, Verdict: removal.Verdict{
+func trimUnitVerdict() removalpass.UnitVerdict {
+	return removalpass.UnitVerdict{Name: "test-ws-trim", Reached: true, Verdict: removal.Verdict{
 		Kind:   removal.KeepAndTrim,
 		Checks: []removal.Check{{Name: removal.CheckLiveness, Evidence: "session stopped"}},
 		Trim:   []string{"tools/app/target/"},
@@ -432,7 +433,7 @@ func trimUnitVerdict() unitVerdict {
 
 func TestPrintVerdictsShowTheTrim(t *testing.T) {
 	var text bytes.Buffer
-	printVerdictsText(&text, []unitVerdict{trimUnitVerdict()})
+	printVerdictsText(&text, []removalpass.UnitVerdict{trimUnitVerdict()})
 	for _, want := range []string{
 		"test-ws-trim: keep\n",
 		"  trim: tools/app/target/ (idle build tree)\n",
@@ -443,7 +444,7 @@ func TestPrintVerdictsShowTheTrim(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, []unitVerdict{trimUnitVerdict()}); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, []removalpass.UnitVerdict{trimUnitVerdict()}); err != nil {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{text.String(), out.String()} {
@@ -463,7 +464,7 @@ func TestPrintVerdictsShowTheTrim(t *testing.T) {
 
 	// A unit with nothing to trim carries both lists, empty.
 	out.Reset()
-	if err := printVerdictsJSON(&out, verdictPrinterUnits()); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, verdictPrinterUnits()); err != nil {
 		t.Fatal(err)
 	}
 	for i, u := range decodeVerdictsStrictly(t, bytes.NewReader(out.Bytes())).Units {
@@ -475,7 +476,7 @@ func TestPrintVerdictsShowTheTrim(t *testing.T) {
 
 func TestPrintVerdictsJSONWithNoUnits(t *testing.T) {
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, nil); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, nil); err != nil {
 		t.Fatal(err)
 	}
 	if doc := decodeVerdictsStrictly(t, &out); doc.Units == nil || len(doc.Units) != 0 {

@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 const verbWatchReviewEdit = "watch review edit"
@@ -222,9 +223,9 @@ func loadCapturedForEdit(home, root, handle string) (reviewdraft.Captured, error
 }
 
 // readEditedDraft reads and parses a niwa.review-draft/v1 document of at most
-// reviewDraftReadLimit bytes from r.
+// sessionlist.ReviewDraftReadLimit bytes from r.
 func readEditedDraft(r io.Reader, handle string) (reviewdraft.Draft, error) {
-	data, err := io.ReadAll(io.LimitReader(r, reviewDraftReadLimit+1))
+	data, err := io.ReadAll(io.LimitReader(r, sessionlist.ReviewDraftReadLimit+1))
 	if err != nil {
 		return reviewdraft.Draft{}, fmt.Errorf("niwa: error: the edited draft of %s can't be read from standard input: %w", handle, err)
 	}
@@ -232,8 +233,8 @@ func readEditedDraft(r io.Reader, handle string) (reviewdraft.Draft, error) {
 }
 
 func parseEditedDraft(data []byte, handle string) (reviewdraft.Draft, error) {
-	if len(data) > reviewDraftReadLimit {
-		return reviewdraft.Draft{}, refuseReview(clidoc.ReasonDraftInvalid, "the edited draft of %s can't be used: draft: it is larger than %d MiB; nothing was written", handle, reviewDraftReadLimit>>20)
+	if len(data) > sessionlist.ReviewDraftReadLimit {
+		return reviewdraft.Draft{}, refuseReview(clidoc.ReasonDraftInvalid, "the edited draft of %s can't be used: draft: it is larger than %d MiB; nothing was written", handle, sessionlist.ReviewDraftReadLimit>>20)
 	}
 	d, err := reviewdraft.Parse(data)
 	if err != nil {
@@ -246,7 +247,7 @@ func parseEditedDraft(data []byte, handle string) (reviewdraft.Draft, error) {
 // under the host store, outside every instance, runs $EDITOR on it, and
 // reads back what the editor saved. The directory is removed either way.
 // The saved file is read without following a link, and only when it is a
-// regular file of the user's with one link, at most reviewDraftReadLimit
+// regular file of the user's with one link, at most sessionlist.ReviewDraftReadLimit
 // bytes, judged on the open handle.
 func editCapturedText(home, root string, c reviewdraft.Captured, req reviewEdit) (reviewdraft.Draft, error) {
 	fail := func(err error) (reviewdraft.Draft, error) { return reviewdraft.Draft{}, err }
@@ -314,7 +315,7 @@ func readEditorFile(path, handle string) ([]byte, error) {
 	if unsafe != "" {
 		return nil, refuseReview(clidoc.ReasonDraftUnsafePath, "the edited draft of %s %s; nothing was written", handle, unsafe)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, reviewDraftReadLimit+1))
+	data, err := io.ReadAll(io.LimitReader(f, sessionlist.ReviewDraftReadLimit+1))
 	if err != nil {
 		return nil, fmt.Errorf("niwa: error: the edited draft of %s can't be read: %w", handle, err)
 	}

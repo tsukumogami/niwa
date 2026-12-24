@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -17,10 +19,10 @@ import (
 func goneIsolatedHome(t *testing.T) {
 	t.Helper()
 	home := canonicalTempDir(t)
-	prevHome, prevEnv := userHomeDir, newRemovalEnv
-	userHomeDir = func() string { return home }
-	newRemovalEnv = func(r, _, pathEnv string) *removal.Env { return removal.NewEnv(r, home, pathEnv) }
-	t.Cleanup(func() { userHomeDir, newRemovalEnv = prevHome, prevEnv })
+	prevHome, prevEnv := enginebase.HomeDir, removalpass.NewRemovalEnv
+	enginebase.HomeDir = func() string { return home }
+	removalpass.NewRemovalEnv = func(r, _, pathEnv string) *removal.Env { return removal.NewEnv(r, home, pathEnv) }
+	t.Cleanup(func() { enginebase.HomeDir, removalpass.NewRemovalEnv = prevHome, prevEnv })
 }
 
 // Red-first tests for a session whose worktree directory is already gone

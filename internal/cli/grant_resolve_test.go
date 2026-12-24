@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -329,7 +330,7 @@ func capUnder(t *testing.T, w *showWorkspace, dir, sessionVar string) (*authorit
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatcherCap(grantResolver{root: w.root, policy: policy}, sessionVar, parent, cwdInstance, cwdInInstance), policy
+	return dispatcherCap(authcheck.GrantResolver{Root: w.root, Policy: policy}, sessionVar, parent, cwdInstance, cwdInInstance), policy
 }
 
 func TestReapedCoordinatorChainTakesAWidenedRole(t *testing.T) {
@@ -484,11 +485,11 @@ func TestPassableIsEmptyWhenTheCarriersDispatcherIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := grantResolver{root: w.root, policy: policy}
-	if _, ok := r.held(dispatchA, map[string]bool{}); !ok {
+	r := authcheck.GrantResolver{Root: w.root, Policy: policy}
+	if _, ok := r.Held(dispatchA, map[string]bool{}); !ok {
 		t.Skip("held no longer reads a gone dispatcher as found")
 	}
-	if got := r.passable(dispatchB, map[string]bool{}); len(got) != 0 {
+	if got := r.Passable(dispatchB, map[string]bool{}); len(got) != 0 {
 		t.Errorf("passable = %v, want nothing while the dispatcher's share can't be read", got)
 	}
 }
@@ -528,20 +529,20 @@ func passOnDispatch(t *testing.T, w *showWorkspace, id, inst, parent string, src
 	return rec
 }
 
-func passOnResolver(t *testing.T, w *showWorkspace) grantResolver {
+func passOnResolver(t *testing.T, w *showWorkspace) authcheck.GrantResolver {
 	t.Helper()
 	policy, _, err := loadAuthorityPolicy(w.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return grantResolver{root: w.root, policy: policy}
+	return authcheck.GrantResolver{Root: w.root, Policy: policy}
 }
 
 // grantSources is what the resolver says rec's dispatch holds, as
 // "authority(source,source)" items.
-func grantSources(r grantResolver, rec authority.Record) []string {
+func grantSources(r authcheck.GrantResolver, rec authority.Record) []string {
 	var out []string
-	for _, g := range r.grant(rec) {
+	for _, g := range r.Grant(rec) {
 		s := string(g.Authority) + "("
 		for i, src := range g.Sources {
 			if i > 0 {
@@ -582,10 +583,10 @@ func TestPassedAuthorityReachesTheGrandchildThroughTheLineage(t *testing.T) {
 	if got, want := grantSources(r, grandchild), []string{"merge-pr(pass-on:lineage)"}; !sameStrings(got, want) {
 		t.Errorf("the grandchild holds %v, want %v", got, want)
 	}
-	if got := r.passable(dispatchW, map[string]bool{}); len(got) != 0 {
+	if got := r.Passable(dispatchW, map[string]bool{}); len(got) != 0 {
 		t.Errorf("the worker may pass on %v, want nothing: the right is one hop", got)
 	}
-	share, ok := r.childShare(dispatchW, map[string]bool{})
+	share, ok := r.ChildShare(dispatchW, map[string]bool{})
 	if !ok || share == nil || len(share.PassOn) != 0 || !sameStrings(authorityStrings(share.Derived), []string{"merge-pr"}) {
 		t.Errorf("the worker's share for its child is %+v (ok %v), want merge-pr held as derived and nothing passed on", share, ok)
 	}
@@ -639,7 +640,7 @@ func TestTwoDispatchersHoldingAndPassingOnAllowTheAuthority(t *testing.T) {
 			if got := grantSources(r, rec); !sameStrings(got, tc.want) {
 				t.Errorf("the child holds %v, want %v", got, tc.want)
 			}
-			cap, ok := r.dispatchersCap(dispatchC, &rec, map[string]bool{})
+			cap, ok := r.DispatchersCap(dispatchC, &rec, map[string]bool{})
 			if !ok || cap == nil {
 				t.Fatalf("dispatchersCap = %+v, %v", cap, ok)
 			}
@@ -662,15 +663,15 @@ func TestChangeBoundsCountWhatTheDispatcherPassesOn(t *testing.T) {
 	worker := passOnDispatch(t, w, dispatchW, "ws-w", dispatchK, authority.SourceDispatch, nil)
 	r := passOnResolver(t, w)
 
-	d := r.dispatcherShare(worker)
+	d := r.DispatcherShare(worker)
 	if len(d.Held) != 0 || !sameStrings(authorityStrings(d.PassOn), []string{"merge-pr"}) {
 		t.Errorf("dispatcherShare = held %v, passes on %v; want nothing held and merge-pr passed on", d.Held, d.PassOn)
 	}
-	right := r.rightDispatcherShare(worker)
+	right := r.RightDispatcherShare(worker)
 	if len(right.Held) != 0 || len(right.PassOn) != 0 {
 		t.Errorf("rightDispatcherShare = held %v, passes on %v; want nothing: the right never bounds itself", right.Held, right.PassOn)
 	}
-	c := r.changerShare("k-session", dispatchK, worker)
+	c := r.ChangerShare("k-session", dispatchK, worker)
 	if len(c.Held) != 0 || !sameStrings(authorityStrings(c.PassOn), []string{"merge-pr"}) {
 		t.Errorf("changerShare = held %v, passes on %v; want merge-pr passed on", c.Held, c.PassOn)
 	}
@@ -682,7 +683,7 @@ func TestChangeBoundsCountWhatTheDispatcherPassesOn(t *testing.T) {
 	other := worker
 	other.DispatchID = dispatchG
 	other.ParentDispatchID = dispatchH
-	if c := r.changerShare("k-session", dispatchK, other); len(c.PassOn) != 0 {
+	if c := r.ChangerShare("k-session", dispatchK, other); len(c.PassOn) != 0 {
 		t.Errorf("changerShare for a session K didn't dispatch passes on %v, want nothing", c.PassOn)
 	}
 }

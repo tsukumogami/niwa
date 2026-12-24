@@ -17,42 +17,6 @@ var (
 	pasteCommand = paste.Command
 )
 
-// noCommandNote is what a line says in place of a command one of whose
-// words, from a record or a directory name, can't be pasted as it is.
-const noCommandNote = "no command is printed, because its name doesn't show as it is in a terminal"
-
-// destroyPasteCommand is `niwa destroy [flags] <name>` for the instance
-// directory name, or false when the name can't be pasted as it is. A name
-// starting with a dash, which destroy would read as one of its flags, gets
-// -- before it. flags are niwa's own fixed words.
-func destroyPasteCommand(name string, flags ...string) (string, bool) {
-	return instancePasteCommand("niwa destroy", name, flags...)
-}
-
-// instancePasteCommand is destroyPasteCommand for command, any niwa command
-// that takes an instance's directory name.
-func instancePasteCommand(command, name string, flags ...string) (string, bool) {
-	q, ok := paste.Word(name)
-	if !ok {
-		return "", false
-	}
-	words := append([]string{command}, flags...)
-	if strings.HasPrefix(name, "-") {
-		words = append(words, "--")
-	}
-	return strings.Join(append(words, q), " "), true
-}
-
-// destroyWay is how a refusal ends that sends a person to `niwa destroy`:
-// the command, or, when the name can't be pasted as it is, the subcommand
-// and a note that no command is printed.
-func destroyWay(name string) string {
-	if cmd, ok := destroyPasteCommand(name); ok {
-		return cmd
-	}
-	return "niwa destroy, naming the instance; " + noCommandNote
-}
-
 // pasteHint is what a kept-branch line ends with: lead and the command, or,
 // when a word of it can't be pasted as it is, a note that no command is
 // printed, with the branch's name in Go's escaped form (escapedName) so a

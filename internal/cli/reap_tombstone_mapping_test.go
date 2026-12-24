@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -20,7 +21,7 @@ const (
 	lateTombstoneSID = "66666666-6666-4666-8666-666666666666"
 )
 
-// claudeOwners keeps only the mappings that name the instance's own path:
+// removalpass.ClaudeOwners keeps only the mappings that name the instance's own path:
 // one naming the instance's tombstone is ignored.
 func TestTombstoneMapping_ClaudeOwnersIgnoresAMappingNamingATombstone(t *testing.T) {
 	root := canonicalTempDir(t)
@@ -30,7 +31,7 @@ func TestTombstoneMapping_ClaudeOwnersIgnoresAMappingNamingATombstone(t *testing
 		{SessionID: lateTombstoneSID, InstancePath: tomb},
 		{SessionID: passSessionID, InstancePath: inst},
 	}
-	owners := claudeOwners(mappings, []string{inst})
+	owners := removalpass.ClaudeOwners(mappings, []string{inst})
 	if len(owners) != 1 || owners[0].SessionID != passSessionID {
 		t.Fatalf("owners %+v; want only the mapping naming %s", owners, inst)
 	}
@@ -45,23 +46,23 @@ func TestTombstoneMapping_ClaudeOwnersIgnoresAMappingNamingATombstone(t *testing
 func TestTombstoneMapping_AMappingWrittenWhileTheUnitIsBeingRemovedIsLeftAlone(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	fake := &listingFake{rows: []claudeSessionRow{
+	fake := &listingFake{rows: []removalpass.ClaudeSessionRow{
 		{ID: lateOriginalSID[:8], SessionID: lateOriginalSID},
 	}}
 	installListingFake(t, fake)
 	destroyed := realRemoval(t)
 	var written bool
-	prevRemove := removeInstanceFunc
-	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
+	prevRemove := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		if !written {
 			written = true
 			mapEphemeral(t, f.root, lateOriginalSID, f.inst, true)
 		}
 		return prevRemove(p, at)
 	}
-	t.Cleanup(func() { removeInstanceFunc = prevRemove })
+	t.Cleanup(func() { removalpass.RemoveInstanceFunc = prevRemove })
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

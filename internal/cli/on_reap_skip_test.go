@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -24,13 +26,13 @@ func TestPass_SkipForTimeIsNeverAFailedRun(t *testing.T) {
 		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"touch "+marker+"\"\n")
 	const goneID = "66666666-6666-6666-6666-666666666666"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
-	prev := passDeadline
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
-	passDeadline = 0
+	removalpass.PassDeadline = 0
 	counted := false
-	for pass := 1; pass <= onReapFailureLimit+2; pass++ {
-		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	for pass := 1; pass <= removalpass.OnReapFailureLimit+2; pass++ {
+		if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		m, err := workspace.ReadSessionMapping(f.root, goneID)
@@ -48,8 +50,8 @@ func TestPass_SkipForTimeIsNeverAFailedRun(t *testing.T) {
 		t.Fatal("a pass with no time left ran the on-reap command")
 	}
 
-	passDeadline = prev
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	removalpass.PassDeadline = prev
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -70,19 +72,19 @@ func TestPass_StoredMappingsRunBeforeTheUnitsFillThePass(t *testing.T) {
 	appendOnReapConfig(t, f.root, "command = \"touch "+marker+"\"")
 	const goneID = "88888888-8888-8888-8888-888888888888"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
-	prev := passDeadline
-	passDeadline = 2 * time.Second
-	t.Cleanup(func() { passDeadline = prev })
-	prevFacts := unitSessionFactsFunc
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 2 * time.Second
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
+	prevFacts := removalpass.UnitSessionFactsFunc
 	filled := false
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+	removalpass.UnitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		<-ctx.Done()
 		filled = true
 		return nil, false
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prevFacts })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prevFacts })
 
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if !filled {
@@ -106,20 +108,20 @@ func TestSettleStoredMappings_SkipsPastTheirShare(t *testing.T) {
 		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"touch "+marker+"\"\n")
 	const goneID = "99999999-9999-9999-9999-999999999999"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
-	stored, err := selectStoredMappingTargets(f.root, f.jobsDir, time.Now())
+	stored, err := removalpass.SelectStoredMappingTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(stored) != 1 {
 		t.Fatalf("selected %d stored mappings, want 1", len(stored))
 	}
-	prev := passDeadline
-	passDeadline = 0
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 0
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
-	settleStoredMappings(ctx, f.root, f.jobsDir, stored)
+	removalpass.SettleStoredMappings(ctx, f.root, f.jobsDir, stored, reapStderr, idleGraceWarning)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("a stored mapping ran past its share of the pass")
 	}
@@ -127,7 +129,7 @@ func TestSettleStoredMappings_SkipsPastTheirShare(t *testing.T) {
 	if err != nil || m.OnReapFailures != 0 {
 		t.Fatalf("mapping = %+v, %v; want it kept with no failed run", m, err)
 	}
-	if !strings.Contains(f.stderr.String(), storedShareRanOut) {
+	if !strings.Contains(f.stderr.String(), removalpass.StoredShareRanOut) {
 		t.Errorf("output %q does not name the stored records' share", f.stderr.String())
 	}
 }
@@ -141,7 +143,7 @@ func TestOrderStoredMappings(t *testing.T) {
 		{SessionID: "a", OnReapFailures: 0, Created: t0},
 		{SessionID: "d", OnReapFailures: 1, Created: t0.Add(2 * time.Hour)},
 	}
-	orderStoredMappings(stored)
+	removalpass.OrderStoredMappings(stored)
 	var got []string
 	for _, m := range stored {
 		got = append(got, m.SessionID)
@@ -164,17 +166,17 @@ func TestPass_CutShortByThePassIsNeverAFailedRun(t *testing.T) {
 		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"touch "+started+"; exec sleep 5\"\ntimeout = \"10s\"\n")
 	const goneID = "5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
-	prev := passDeadline
+	prev := removalpass.PassDeadline
 	// The stored records' share is a third of this, far under the command's
 	// 10s timeout, so every run starts and is cut short by the share.
-	passDeadline = 900 * time.Millisecond
-	t.Cleanup(func() { passDeadline = prev })
+	removalpass.PassDeadline = 900 * time.Millisecond
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
-	for pass := 1; pass <= onReapFailureLimit+1; pass++ {
+	for pass := 1; pass <= removalpass.OnReapFailureLimit+1; pass++ {
 		if err := os.Remove(started); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+		if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(started); err != nil {
@@ -189,8 +191,8 @@ func TestPass_CutShortByThePassIsNeverAFailedRun(t *testing.T) {
 		}
 	}
 	out := f.stderr.String()
-	if n := strings.Count(out, "on-reap for session "+goneID+": cut short"); n != onReapFailureLimit+1 {
-		t.Errorf("%d cut-short lines, want one per pass (%d):\n%s", n, onReapFailureLimit+1, out)
+	if n := strings.Count(out, "on-reap for session "+goneID+": cut short"); n != removalpass.OnReapFailureLimit+1 {
+		t.Errorf("%d cut-short lines, want one per pass (%d):\n%s", n, removalpass.OnReapFailureLimit+1, out)
 	}
 	if !strings.Contains(out, "a later reap runs it again") {
 		t.Errorf("the cut-short warning does not promise a later run:\n%s", out)
@@ -209,27 +211,27 @@ func TestPass_TenFullTimeoutsStillDropTheRecord(t *testing.T) {
 	const goneID = "4b4b4b4b-4b4b-4b4b-8b4b-4b4b4b4b4b4b"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
 
-	for pass := 1; pass < onReapFailureLimit; pass++ {
-		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	for pass := 1; pass < removalpass.OnReapFailureLimit; pass++ {
+		if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		m, err := workspace.ReadSessionMapping(f.root, goneID)
 		if err != nil {
-			t.Fatalf("after %d full timeouts the record is gone (%v), want it kept until %d", pass, err, onReapFailureLimit)
+			t.Fatalf("after %d full timeouts the record is gone (%v), want it kept until %d", pass, err, removalpass.OnReapFailureLimit)
 		}
 		if m.OnReapFailures != pass {
 			t.Fatalf("after %d full timeouts the count is %d\n%s", pass, m.OnReapFailures, f.stderr.String())
 		}
 	}
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := workspace.ReadSessionMapping(f.root, goneID); err == nil {
-		t.Fatalf("after %d full timeouts the record is still there\n%s", onReapFailureLimit, f.stderr.String())
+		t.Fatalf("after %d full timeouts the record is still there\n%s", removalpass.OnReapFailureLimit, f.stderr.String())
 	}
 	out := f.stderr.String()
-	if n := strings.Count(out, "on-reap for session "+goneID+": timed out after 200ms"); n != onReapFailureLimit {
-		t.Errorf("%d full-timeout lines, want %d:\n%s", n, onReapFailureLimit, out)
+	if n := strings.Count(out, "on-reap for session "+goneID+": timed out after 200ms"); n != removalpass.OnReapFailureLimit {
+		t.Errorf("%d full-timeout lines, want %d:\n%s", n, removalpass.OnReapFailureLimit, out)
 	}
 	if strings.Contains(out, "cut short") {
 		t.Errorf("a run killed at its own full timeout was reported as cut short:\n%s", out)
@@ -245,22 +247,22 @@ func TestPass_TenFailedRunsStillDropTheRecord(t *testing.T) {
 	const goneID = "77777777-7777-7777-7777-777777777777"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
 
-	for pass := 1; pass < onReapFailureLimit; pass++ {
-		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	for pass := 1; pass < removalpass.OnReapFailureLimit; pass++ {
+		if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		m, err := workspace.ReadSessionMapping(f.root, goneID)
 		if err != nil {
-			t.Fatalf("after %d failed runs the record is gone (%v), want it kept until %d", pass, err, onReapFailureLimit)
+			t.Fatalf("after %d failed runs the record is gone (%v), want it kept until %d", pass, err, removalpass.OnReapFailureLimit)
 		}
 		if m.OnReapFailures != pass {
 			t.Fatalf("after %d failed runs the count is %d", pass, m.OnReapFailures)
 		}
 	}
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := workspace.ReadSessionMapping(f.root, goneID); err == nil {
-		t.Fatalf("after %d failed runs the record is still there\n%s", onReapFailureLimit, f.stderr.String())
+		t.Fatalf("after %d failed runs the record is still there\n%s", removalpass.OnReapFailureLimit, f.stderr.String())
 	}
 }

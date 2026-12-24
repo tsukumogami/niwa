@@ -1,0 +1,102 @@
+niwa reap --verdict-only --json
+exit 0
+--- standard output
+{
+  "schema": "niwa.verdicts/v1",
+  "judgment": [
+    "scan",
+    "hand",
+    "gate",
+    "session",
+    "liveness"
+  ],
+  "units": [
+    {
+      "instance": "fixture-running",
+      "verdict": "keep",
+      "reached": true,
+      "checks": [
+        {
+          "check": "liveness",
+          "paths": [],
+          "evidence": "its session is still there",
+          "answer": "held",
+          "due": false
+        },
+        {
+          "check": "session",
+          "paths": [],
+          "evidence": "Claude session 11111111 (fixture-running-name) is still running",
+          "sessions": [
+            "11111111-0000-4000-8000-000000000001"
+          ],
+          "answer": "held",
+          "due": false
+        }
+      ],
+      "paths": [
+        {
+          "path": ".niwa/",
+          "class": "generated",
+          "notice": ""
+        },
+        {
+          "path": "job:state.json",
+          "class": "generated",
+          "notice": ""
+        }
+      ],
+      "trim": [],
+      "trim_kept": [],
+      "over": {
+        "state": "working",
+        "mark": null
+      },
+      "removal_answer": "held"
+    },
+    {
+      "instance": "fixture-stopped",
+      "verdict": "reap",
+      "reached": true,
+      "checks": [],
+      "paths": [
+        {
+          "path": ".niwa/",
+          "class": "generated",
+          "notice": ""
+        },
+        {
+          "path": "job:state.json",
+          "class": "generated",
+          "notice": ""
+        }
+      ],
+      "trim": [],
+      "trim_kept": [],
+      "over": {
+        "state": "asked",
+        "answer": "over",
+        "exit": 0,
+        "reason": "the work landed",
+        "mark": {
+          "schema": "niwa.retire/v1",
+          "instance_name": "fixture-stopped",
+          "instance_created": "2026-03-04T05:06:07Z",
+          "marked_at": "<time>",
+          "marked_by": {
+            "niwa": "<version>",
+            "writer": "over"
+          },
+          "basis": {
+            "sessions": [
+              "22222222-0000-4000-8000-000000000002"
+            ],
+            "branches": []
+          }
+        }
+      },
+      "removal_answer": "removed"
+    }
+  ]
+}
+--- standard error

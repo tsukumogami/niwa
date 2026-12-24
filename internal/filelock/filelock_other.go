@@ -7,10 +7,9 @@ import (
 	"time"
 )
 
-// TryFileLock has no lock to take here. It reports ErrLockUnsupported so the
-// caller decides, rather than proceeding as if it held the lock.
-func TryFileLock(string, string) (func(), error) {
-	return nil, ErrLockUnsupported
+// TryFileLock has no lock to take here; see Unsupported.
+func TryFileLock(path, holder string) (func(), error) {
+	return Unsupported(path, holder)
 }
 
 // TryFileLockShared has no shared lock to take here either; see TryFileLock.

@@ -17,13 +17,17 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Canonical dispatch-shaped instance names: "<config>+-<8hex>" (no-name
 // dispatch, where "+" is the end-of-config marker and the suffix is the
 // mandatory "-<8hex>"). The backstop keys eligibility on this NAME's purely
-// structural signature (isDispatchInstanceName, "\+[a-z0-9_]*-[0-9a-f]{8}$" --
+// structural signature (removalpass.IsDispatchInstanceName, "\+[a-z0-9_]*-[0-9a-f]{8}$" --
 // no "disp" literal), so the fixtures must use the real shape dispatch produces.
 const (
 	dispInstOld    = "test-ws+-0000aa11" // marked/aged old -> reapable
@@ -82,7 +86,7 @@ func TestBackstop_MarkedUnmappedOld_Reclaimed(t *testing.T) {
 
 	inst := makeReapInstance(t, root, dispInstOld)
 	// No mapping written (unmapped). Marker older than the TTL.
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 
 	destroyed := stubDestroyAll(t)
 
@@ -110,7 +114,7 @@ func TestBackstop_DispNamedUnmappedOldNoMarker_ReclaimedViaMtime(t *testing.T) {
 
 	inst := makeReapInstance(t, root, dispInstNoMark)
 	// No marker, no mapping. Age it by stamping the directory mtime past the TTL.
-	touchInstanceMtime(t, inst, now.Add(-2*dispatchBackstopTTL))
+	touchInstanceMtime(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 
 	destroyed := stubDestroyAll(t)
 
@@ -162,7 +166,7 @@ func TestBackstop_MappedInstance_NotTouched(t *testing.T) {
 	mapEphemeral(t, root, reapLiveSessionID, inst, true)
 	// A stale marker past the TTL that was never cleaned up: the backstop must
 	// still ignore it because the instance is mapped.
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 
 	destroyed := stubDestroyAll(t)
 
@@ -194,8 +198,8 @@ func TestBackstop_NonDispatchName_NeverTouched(t *testing.T) {
 	hook := makeReapInstance(t, root, hookInstName) // <config>-<sessionhex>, no "+"
 	// Age both past the TTL via mtime and even drop a marker on one: still must
 	// not be touched, because the NAME does not match.
-	touchInstanceMtime(t, dev, now.Add(-2*dispatchBackstopTTL))
-	writeDispatchMarkerAt(t, hook, now.Add(-2*dispatchBackstopTTL))
+	touchInstanceMtime(t, dev, now.Add(-2*removalpass.DispatchBackstopTTL))
+	writeDispatchMarkerAt(t, hook, now.Add(-2*removalpass.DispatchBackstopTTL))
 
 	destroyed := stubDestroyAll(t)
 
@@ -222,7 +226,7 @@ func TestBackstop_MalformedMarker_FallsBackToMtime(t *testing.T) {
 	// Malformed marker but an OLD directory mtime: reaped via the mtime fallback.
 	oldInst := makeReapInstance(t, root, dispInstBad)
 	writeRawDispatchMarker(t, oldInst, "not-a-timestamp\n")
-	touchInstanceMtime(t, oldInst, now.Add(-2*dispatchBackstopTTL))
+	touchInstanceMtime(t, oldInst, now.Add(-2*removalpass.DispatchBackstopTTL))
 
 	// Malformed marker but a YOUNG directory mtime: spared via the mtime fallback.
 	youngInst := makeReapInstance(t, root, "test-ws+-00009977")
@@ -256,7 +260,7 @@ func TestBackstop_RunsViaReapWorkspace(t *testing.T) {
 	mapEphemeral(t, root, reapDeadSessionID, dead, true)
 
 	orphan := makeReapInstance(t, root, dispInstOrphan)
-	writeDispatchMarkerAt(t, orphan, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, orphan, now.Add(-2*removalpass.DispatchBackstopTTL))
 
 	destroyed := stubDestroyAll(t)
 
@@ -304,17 +308,17 @@ func TestSelectBackstopTargets_Matrix(t *testing.T) {
 	dev := makeReapInstance(t, root, devInstName)       // non-disp name, old -> spared
 	hook := makeReapInstance(t, root, hookInstName)     // hook name, marked old -> spared
 
-	writeDispatchMarkerAt(t, old, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, old, now.Add(-2*removalpass.DispatchBackstopTTL))
 	writeDispatchMarkerAt(t, young, now.Add(-1*time.Minute))
-	writeDispatchMarkerAt(t, mapped, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, mapped, now.Add(-2*removalpass.DispatchBackstopTTL))
 	mapEphemeral(t, root, reapLiveSessionID, mapped, true)
-	touchInstanceMtime(t, noMark, now.Add(-2*dispatchBackstopTTL))
+	touchInstanceMtime(t, noMark, now.Add(-2*removalpass.DispatchBackstopTTL))
 	writeRawDispatchMarker(t, bad, "garbage")
-	touchInstanceMtime(t, bad, now.Add(-2*dispatchBackstopTTL))
-	touchInstanceMtime(t, dev, now.Add(-2*dispatchBackstopTTL))
-	writeDispatchMarkerAt(t, hook, now.Add(-2*dispatchBackstopTTL))
+	touchInstanceMtime(t, bad, now.Add(-2*removalpass.DispatchBackstopTTL))
+	touchInstanceMtime(t, dev, now.Add(-2*removalpass.DispatchBackstopTTL))
+	writeDispatchMarkerAt(t, hook, now.Add(-2*removalpass.DispatchBackstopTTL))
 
-	targets, _, err := selectBackstopTargets(root, t.TempDir(), now)
+	targets, _, err := removalpass.SelectBackstopTargets(root, t.TempDir(), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectBackstopTargets error: %v", err)
 	}
@@ -338,7 +342,7 @@ func TestSelectBackstopTargets_Matrix(t *testing.T) {
 // whose recorded cwd is cwd. It models a live Claude Code worker rooted in an
 // instance directory (a dispatched worker launches with cmd.Dir == its
 // instance, so its job-state cwd is that instance path). The reaper's
-// mapping-independent liveness guard (instanceHasLiveJob) keys on this cwd.
+// mapping-independent liveness guard (removalpass.InstanceHasLiveJob) keys on this cwd.
 func writeJobStateCwd(t *testing.T, jobsDir, dirName, cwd string) {
 	t.Helper()
 	dir := filepath.Join(jobsDir, dirName)
@@ -366,7 +370,7 @@ func TestBackstop_LiveWorkerRooted_Spared(t *testing.T) {
 	inst := makeReapInstance(t, root, dispInstOld)
 	// Unmapped and well past the TTL -- the exact shape the backstop would
 	// otherwise reclaim.
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	// But a live worker is rooted in it: its job-state cwd is the instance dir.
 	writeJobStateCwd(t, jobsDir, "0000aa11", inst)
 
@@ -407,7 +411,7 @@ func TestBackstop_RetainedInstance_Spared(t *testing.T) {
 	inst := makeReapInstance(t, root, dispInstOld)
 	// Old enough to be reaped on every other count, and unmapped, which is the
 	// state the keep path leaves behind.
-	touchInstanceMtime(t, inst, now.Add(-2*dispatchBackstopTTL))
+	touchInstanceMtime(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	const reason = "a codex turn finished here but no session record was found, so niwa could not identify the session"
 	if err := writeDispatchRetainMarker(inst, reason); err != nil {
 		t.Fatalf("writing the retain marker: %v", err)
@@ -475,12 +479,12 @@ func TestBackstop_LiveWorkerOfEveryAgent_Spared(t *testing.T) {
 			// Every record store resolves under a fixture home, so this reads
 			// nothing the developer running the suite happens to have on disk.
 			home := t.TempDir()
-			prevHome := userHomeDir
-			userHomeDir = func() string { return home }
-			t.Cleanup(func() { userHomeDir = prevHome })
+			prevHome := enginebase.HomeDir
+			enginebase.HomeDir = func() string { return home }
+			t.Cleanup(func() { enginebase.HomeDir = prevHome })
 
 			inst := makeReapInstance(t, root, dispInstOld)
-			writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+			writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 			writeSessionRecordFor(t, spec.Records, home, inst)
 
 			destroyed := stubDestroyAll(t)
@@ -523,7 +527,7 @@ func TestBackstop_LiveWorkerOfEveryAgent_Spared(t *testing.T) {
 			// Only an agent that offers no readable signal at all is spared
 			// forever, and that developer has to be told in words that their
 			// disk is not going to get emptier on its own.
-			_, spared, err := selectBackstopTargets(root, defaultJobsDir(), now)
+			_, spared, err := removalpass.SelectBackstopTargets(root, defaultJobsDir(), now, idleGraceWarning)
 			if err != nil {
 				t.Fatalf("selectBackstopTargets error: %v", err)
 			}
@@ -557,7 +561,7 @@ func TestBackstop_LiveWorkerOfEveryAgent_Spared(t *testing.T) {
 // rather than restating one agent's layout.
 func writeSessionRecordFor(t *testing.T, r agentplan.SessionRecords, home, cwd string) {
 	t.Helper()
-	root := recordStoreRoot(r, home, func(string) string { return "" })
+	root := removal.RecordStoreRoot(r, home, func(string) string { return "" })
 	if root == "" {
 		t.Fatal("the session records resolve to no root under the fixture home")
 	}
@@ -621,7 +625,7 @@ func TestBackstop_LiveWorkerInWorktree_Spared(t *testing.T) {
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	writeJobStateCwd(t, jobsDir, "0000aa11", filepath.Join(inst, "public", "tsuku"))
 
 	destroyed := stubDestroyAll(t)
@@ -650,7 +654,7 @@ func TestBackstop_DeadWorkerSiblingCwd_StillReaped(t *testing.T) {
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	// A live job, but rooted in a SIBLING directory that shares the instance's
 	// path as a string prefix without the separator boundary. It must not spare
 	// the instance.
@@ -676,24 +680,24 @@ func TestInstanceHasLiveJob(t *testing.T) {
 	jobsDir := emptyJobsRoot(t)
 	inst := "/ws/test-ws+-0000aa11"
 
-	if instanceHasLiveJob(jobsDir, inst) {
+	if removalpass.InstanceHasLiveJob(jobsDir, inst) {
 		t.Fatal("empty jobs dir must report no live job")
 	}
-	if instanceHasLiveJob("", inst) {
+	if removalpass.InstanceHasLiveJob("", inst) {
 		t.Fatal("empty jobsDir must report no live job (fail safe)")
 	}
 
 	writeJobStateCwd(t, jobsDir, "0000aa11", inst)
-	if !instanceHasLiveJob(jobsDir, inst) {
+	if !removalpass.InstanceHasLiveJob(jobsDir, inst) {
 		t.Fatal("a job whose cwd is the instance must count as live")
 	}
-	if !instanceHasLiveJob(jobsDir, inst+"/") {
+	if !removalpass.InstanceHasLiveJob(jobsDir, inst+"/") {
 		t.Fatal("a trailing separator on instancePath must still match (cleaned)")
 	}
-	if instanceHasLiveJob(jobsDir, inst+"-other") {
+	if removalpass.InstanceHasLiveJob(jobsDir, inst+"-other") {
 		t.Fatal("a sibling path sharing a prefix must not match")
 	}
-	if instanceHasLiveJob(jobsDir, "/ws/test-ws+-0000bb22") {
+	if removalpass.InstanceHasLiveJob(jobsDir, "/ws/test-ws+-0000bb22") {
 		t.Fatal("an unrelated instance must not match")
 	}
 }
@@ -716,7 +720,7 @@ const (
 // under root. body is the table's lines.
 func appendOnReapConfig(t *testing.T, root, body string) {
 	t.Helper()
-	path := workspaceConfigPath(root)
+	path := sessionlist.WorkspaceConfigPath(root)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
@@ -776,11 +780,11 @@ func stubDestroyRemoving(t *testing.T) {
 	t.Helper()
 	prev := destroyInstanceFunc
 	destroyInstanceFunc = func(path string) error { return os.RemoveAll(path) }
-	prevTomb := removeInstanceFunc
-	removeInstanceFunc = func(_ *workspace.DestroyPlan, tomb string) error { return os.RemoveAll(tomb) }
+	prevTomb := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(_ *workspace.DestroyPlan, tomb string) error { return os.RemoveAll(tomb) }
 	t.Cleanup(func() {
 		destroyInstanceFunc = prev
-		removeInstanceFunc = prevTomb
+		removalpass.RemoveInstanceFunc = prevTomb
 	})
 }
 
@@ -794,7 +798,7 @@ func TestOnReap_FixedEnvironment(t *testing.T) {
 	cwdOut := filepath.Join(t.TempDir(), "cwd.txt")
 	appendOnReapConfig(t, root, fmt.Sprintf(`command = "env > '%s'; pwd -P > '%s'"
 env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, out, cwdOut))
-	if f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+	if f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		fmt.Fprintf(f, "\n[session.dispatch_env]\npassthrough = [\"PASS_ONLY_MARK\"]\n")
 		f.Close()
 	}
@@ -805,9 +809,9 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, out, cwdOut))
 	t.Setenv("UNRELATED_MARK", "unrelated-fake")
 
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
+	step := removalpass.NewOnReapStep(root, &buf)
 	inst := filepath.Join(root, "gone-instance")
-	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: onReapDispatchID, InstancePath: inst}) != onReapSucceeded {
+	if step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: onReapDispatchID, InstancePath: inst}) != removalpass.OnReapSucceeded {
 		t.Fatalf("run failed: %s", buf.String())
 	}
 	data, err := os.ReadFile(out)
@@ -825,7 +829,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, out, cwdOut))
 		got[k] = v
 	}
 	want := map[string]string{
-		"PATH":               configuredCommandPATH(root),
+		"PATH":               removalpass.ConfiguredCommandPATH(root),
 		"HOME":               os.Getenv("HOME"),
 		"NIWA_REAP_KEY":      onReapDispatchID,
 		"NIWA_SESSION_ID":    reapDeadSessionID,
@@ -880,9 +884,9 @@ func TestOnReap_FailuresPrintOneLine(t *testing.T) {
 			root := setupHookWorkspace(t, true)
 			appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"1s\"", tc.command))
 			var buf bytes.Buffer
-			step := newOnReapStep(root, &buf)
+			step := removalpass.NewOnReapStep(root, &buf)
 			start := time.Now()
-			ok := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == onReapSucceeded
+			ok := step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == removalpass.OnReapSucceeded
 			if elapsed := time.Since(start); elapsed > 2*time.Second {
 				t.Errorf("run took %s, want within the timeout plus one second", elapsed)
 			}
@@ -939,9 +943,9 @@ func TestOnReap_TimeoutHonoredAndGrandchildren(t *testing.T) {
 			// A buffer, not a file, so the command's stdout is a pipe the
 			// grandchild can hold.
 			var buf bytes.Buffer
-			step := newOnReapStep(root, &buf)
+			step := removalpass.NewOnReapStep(root, &buf)
 			start := time.Now()
-			ok := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == onReapSucceeded
+			ok := step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == removalpass.OnReapSucceeded
 			elapsed := time.Since(start)
 			if elapsed > tc.limit {
 				t.Errorf("run took %s, want at most %s", elapsed, tc.limit)
@@ -1008,8 +1012,8 @@ func onReapGrandchildKilled(t *testing.T, timeout int) bool {
 	// longer than the test looks.
 	command := fmt.Sprintf("sh -c 'echo $$; (sleep %d; echo late) & read x < \"$1\"; echo outlived; exec sleep 120' sh '%s' > '%s' & sleep 120", timeout+5, ask, pipe)
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"%ds\"", command, timeout))
-	step := newOnReapStep(root, io.Discard)
-	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
+	step := removalpass.NewOnReapStep(root, io.Discard)
+	if step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != removalpass.OnReapFailed {
 		t.Fatal("a timed-out run did not report a failed run")
 	}
 	if _, err := askFile.WriteString("alive?\n"); err != nil {
@@ -1057,7 +1061,7 @@ func TestOnReap_WarningReasonIsSanitized(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	appendOnReapConfig(t, root, `command = "printf 'bad\\033[31mred\\tx%0500d\\n' 0 >&2; exit 1"`)
 	var buf bytes.Buffer
-	newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+	removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
 	out := buf.String()
 	if strings.Count(out, "\n") != 1 {
 		t.Fatalf("output = %q, want one line", out)
@@ -1069,8 +1073,8 @@ func TestOnReap_WarningReasonIsSanitized(t *testing.T) {
 		t.Errorf("a long reason was not truncated: %q", out)
 	}
 	prefix := "niwa: warning: on-reap for session " + reapDeadSessionID + ": "
-	if len(out)-len(prefix)-1 > maxOnReapReasonBytes {
-		t.Errorf("reason is %d bytes, want at most %d", len(out)-len(prefix)-1, maxOnReapReasonBytes)
+	if len(out)-len(prefix)-1 > removalpass.MaxOnReapReasonBytes {
+		t.Errorf("reason is %d bytes, want at most %d", len(out)-len(prefix)-1, removalpass.MaxOnReapReasonBytes)
 	}
 }
 
@@ -1186,14 +1190,14 @@ func TestReap_TenFailedRunsDropTheMapping(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	stderr := captureReapStderr(t)
 	appendOnReapConfig(t, root, `command = "exit 1"`)
-	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 2})
+	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: removalpass.OnReapFailureLimit - 2})
 	jobsDir := emptyJobsRoot(t)
 
 	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	m, err := workspace.ReadSessionMapping(root, reapDeadSessionID)
-	if err != nil || m.OnReapFailures != onReapFailureLimit-1 {
+	if err != nil || m.OnReapFailures != removalpass.OnReapFailureLimit-1 {
 		t.Fatalf("after nine failures: %+v, %v", m, err)
 	}
 	stderr.Reset()
@@ -1243,7 +1247,7 @@ func TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone(t *testing.T) {
 	// Kept because its session was still running when destroy ran.
 	alpha := filepath.Join(root, "alpha")
 	writeTestMapping(t, root, ownerSID, alpha, "")
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 42}}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 42}}})
 	var destroyOut bytes.Buffer
 	removeOwningSessions(workspace.NewReporterWithTTY(&destroyOut, false), root, []string{alpha})
 	if !mappingExists(t, root, ownerSID) {
@@ -1392,13 +1396,13 @@ func TestReap_StepBudget(t *testing.T) {
 }
 
 // keepStoredShareOffTheBudget widens the pass so the stored mappings' share of
-// it (passDeadline / storedMappingShareDivisor) is the whole on-reap step
+// it (removalpass.PassDeadline / removalpass.StoredMappingShareDivisor) is the whole on-reap step
 // budget: a test about that budget then sees the budget, not the share.
 func keepStoredShareOffTheBudget(t *testing.T) {
 	t.Helper()
-	prev := passDeadline
-	passDeadline = onReapStepBudget * storedMappingShareDivisor
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = removalpass.OnReapStepBudget * removalpass.StoredMappingShareDivisor
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 }
 
 // TestReap_TwoSecondTimeoutFiveSessions is the criterion as written: five
@@ -1448,9 +1452,9 @@ func TestReap_TwoSecondTimeoutFiveSessions(t *testing.T) {
 // are skipped. The third starts with a little under 1s of budget left, so it
 // may be cut short by the budget rather than time out on its own.
 func TestReap_StepBudgetScaled(t *testing.T) {
-	prev := onReapStepBudget
-	onReapStepBudget = 3 * time.Second
-	t.Cleanup(func() { onReapStepBudget = prev })
+	prev := removalpass.OnReapStepBudget
+	removalpass.OnReapStepBudget = 3 * time.Second
+	t.Cleanup(func() { removalpass.OnReapStepBudget = prev })
 	root := setupHookWorkspace(t, true)
 	stderr := captureReapStderr(t)
 	appendOnReapConfig(t, root, "command = \"sleep 10\"\ntimeout = \"1s\"")
@@ -1490,7 +1494,7 @@ func TestReap_ConfigurationReadability(t *testing.T) {
 	t.Run("no configuration file", func(t *testing.T) {
 		root := setupHookWorkspace(t, true)
 		stderr := captureReapStderr(t)
-		if err := os.Remove(workspaceConfigPath(root)); err != nil {
+		if err := os.Remove(sessionlist.WorkspaceConfigPath(root)); err != nil {
 			t.Fatal(err)
 		}
 		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
@@ -1507,7 +1511,7 @@ func TestReap_ConfigurationReadability(t *testing.T) {
 	t.Run("unparsable configuration file", func(t *testing.T) {
 		root := setupHookWorkspace(t, true)
 		stderr := captureReapStderr(t)
-		if err := os.WriteFile(workspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
+		if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
@@ -1535,7 +1539,7 @@ func TestReap_NoCommandForUnmappedInstance(t *testing.T) {
 	command, logPath := onReapLogCommand(t)
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q", command))
 	orphan := makeReapInstance(t, root, dispInstOrphan)
-	writeDispatchMarkerAt(t, orphan, time.Now().Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, orphan, time.Now().Add(-2*removalpass.DispatchBackstopTTL))
 
 	n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 	if err != nil || n != 1 {
@@ -1557,7 +1561,7 @@ func TestOnReap_CallSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"newOnReapStep(", "reapWorkspace(", "reapWorkspacePass(", "reapOpportunistically(", "reapBeforeDispatch(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
+	for _, path := range []string{"NewOnReapStep(", "removalpass.Run(", "reapWorkspace(", "reapWorkspacePass(", "reapOpportunistically(", "reapBeforeDispatch(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
 		if strings.Contains(string(reset), path) {
 			t.Errorf("reset.go calls %s, which can run the on-reap command", path)
 		}
@@ -1570,21 +1574,13 @@ func TestOnReap_CallSites(t *testing.T) {
 	// the command for it as the prune would. retire.go runs it for the
 	// stopped sessions of a unit it marked over and a check kept, without
 	// settling their mappings.
-	want := map[string]bool{"retire.go": true, "on_reap.go": true, "pass.go": true, "pass_marked.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true, "watch_discard.go": true}
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	want := map[string]bool{"retire.go": true, "../removalpass/on_reap.go": true, "../removalpass/pass.go": true, "pass_marked.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true, "watch_discard.go": true}
+	for _, name := range commandSources(t) {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		uses := strings.Contains(string(data), "newOnReapStep(")
+		uses := strings.Contains(string(data), "NewOnReapStep(")
 		if uses != want[name] {
 			t.Errorf("%s: reaches the on-reap runner = %v, want %v", name, uses, want[name])
 		}

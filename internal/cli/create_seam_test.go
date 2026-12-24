@@ -4,28 +4,19 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"sort"
-	"strings"
 	"testing"
 )
 
-// applierCallers maps each function in the package's non-test files that
+// applierCallers maps each function in the non-test files of the package and its engines that
 // calls applier.<method> to the file it is in.
 func applierCallers(t *testing.T, method string) map[string]string {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	callers := map[string]string{}
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), e.Name(), nil, 0)
+	for _, name := range commandSources(t) {
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
 		if err != nil {
-			t.Fatalf("parsing %s: %v", e.Name(), err)
+			t.Fatalf("parsing %s: %v", name, err)
 		}
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
@@ -42,7 +33,7 @@ func applierCallers(t *testing.T, method string) map[string]string {
 					return true
 				}
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "applier" {
-					callers[fn.Name.Name] = e.Name()
+					callers[fn.Name.Name] = name
 				}
 				return true
 			})

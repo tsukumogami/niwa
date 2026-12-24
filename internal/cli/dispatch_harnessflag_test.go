@@ -9,6 +9,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
 // setDispatchWorkspaceDefaultAgent rewrites the workspace config at root so its
@@ -43,7 +44,7 @@ func recordPreflightedBinary(t *testing.T, into *[]string) {
 // tests pinned to the table instead of to a name this file chose.
 func binaryFor(t *testing.T, ag agent.Agent) string {
 	t.Helper()
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok {
 		t.Skipf("no launch spec declared for %q, so there is nothing to select", ag)
 	}
@@ -216,7 +217,7 @@ func TestDispatchHelpNamesNoSingleAgent(t *testing.T) {
 	var banned []string
 	for _, ag := range agent.All() {
 		banned = append(banned, string(ag))
-		if spec, ok := dispatchLaunchSpec(ag); ok && spec.Binary != "" {
+		if spec, ok := enginebase.DispatchLaunchSpec(ag); ok && spec.Binary != "" {
 			banned = append(banned, spec.Binary)
 		}
 	}

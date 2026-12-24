@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // deliverer hands a worker the core classified its next task. Accepts can only
@@ -230,7 +231,7 @@ func resumeWakeArgs(spec agentplan.LaunchSpec, sessionID, workdir, prompt string
 // that is where Claude Code says why it started a copy. The output could echo
 // the saved options, so whatever shows it scrubs it first (wakeTail).
 func realRetaskWake(ctx context.Context, bin string, args []string, dir string, env []string, stderr io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, claudeRemoveTimeout)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.ClaudeRemoveTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
@@ -263,11 +264,11 @@ const wakeStderrWaitDelay = 2 * time.Second
 // background, so this started a copy as ..."). Writes are locked, since one
 // can still arrive after a WaitDelay expiry.
 type wakeTail struct {
-	tailBuffer
+	removalpass.TailBuffer
 }
 
 func newWakeTail() *wakeTail {
-	return &wakeTail{tailBuffer{max: wakeTailBytes}}
+	return &wakeTail{removalpass.TailBuffer{Max: wakeTailBytes}}
 }
 
 // longHexRun is a run of 32 or more hex digits, a token shape ScrubEvidence
@@ -291,7 +292,7 @@ func (w *wakeTail) note() string {
 			raw = raw[i+1:]
 		}
 	}
-	text := strings.TrimSpace(scrubGateText(raw, wakeTailBytes))
+	text := strings.TrimSpace(removalpass.ScrubGateText(raw, wakeTailBytes))
 	text = longHexRun.ReplaceAllString(text, "[redacted]")
 	if text == "" {
 		return ""

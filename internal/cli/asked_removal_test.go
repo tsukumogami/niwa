@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -234,12 +235,12 @@ func (f askedRemoval) recordPath(id string) string {
 }
 
 // listRows makes Claude Code list rows.
-func (f askedRemoval) listRows(rows ...claudeSessionRow) { f.fake.rows = rows }
+func (f askedRemoval) listRows(rows ...removalpass.ClaudeSessionRow) { f.fake.rows = rows }
 
 // listProcesses makes the process listing answer listing.
 func listProcesses(t *testing.T, listing removal.Listing) {
 	t.Helper()
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &listing }
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &listing }
 }
 
 // A damaged session record changes nothing when no run needs the instance: the
@@ -301,7 +302,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 		{
 			name: "its session runs under a new id",
 			setup: func(t *testing.T, f askedRemoval) {
-				f.listRows(passRow(), claudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: f.clone, PID: 4242, Status: "busy"})
+				f.listRows(passRow(), removalpass.ClaudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: f.clone, PID: 4242, Status: "busy"})
 			},
 			wantOf: map[string]string{"cleanup": "lists session " + resumedRunID + " working in instance", "retire": resumedRunID[:8], "destroy": resumedRunID[:8]},
 		},
@@ -309,7 +310,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 			name: "its session runs under a new id, listed through a symlink",
 			setup: func(t *testing.T, f askedRemoval) {
 				cwd := filepath.Join(spelledRoot(t, f.root, "symlink"), "test-ws-pass", "tools", "app")
-				f.listRows(passRow(), claudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: cwd, PID: 4242, Status: "busy"})
+				f.listRows(passRow(), removalpass.ClaudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: cwd, PID: 4242, Status: "busy"})
 			},
 			wantOf: map[string]string{"cleanup": "lists session " + resumedRunID + " working in instance", "retire": resumedRunID[:8], "destroy": resumedRunID[:8]},
 		},

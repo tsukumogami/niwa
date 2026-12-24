@@ -10,8 +10,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -150,7 +153,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	// The unit records the removal pass leaves, each matched against the
 	// instance's ledger on the machine, so a record niwa didn't write is
 	// never read as a state.
-	ledger := removal.NewLedgerStore(userHomeDir(), class.WorkspaceRoot)
+	ledger := removal.NewLedgerStore(enginebase.HomeDir(), class.WorkspaceRoot)
 
 	if listJSON {
 		// Always emit a JSON array (never null) so consumers can iterate
@@ -240,7 +243,7 @@ func markBeingMade(records []workspace.InstanceRecord) {
 		if records[i].State != workspace.ListStateHalfMade {
 			continue
 		}
-		release, err := tryInstanceLockFunc(records[i].Path, instanceLockHolder("list"))
+		release, err := instancelock.TryFunc(records[i].Path, instancelock.Holder("list"))
 		if err == nil {
 			if release != nil {
 				release()
@@ -277,7 +280,7 @@ func markBeingMade(records []workspace.InstanceRecord) {
 //
 // It also fills each record's SessionName from the mapping with the latest
 // Created time for that instance. The value is checked against
-// dispatchSessionNamePattern before it is used, because mapping files are
+// authcheck.SessionNamePattern before it is used, because mapping files are
 // writable by any same-user process and the name reaches a terminal; a value
 // that fails the check counts as absent. There is no fallback to an older
 // mapping's name: the newest mapping is the session currently backing the
@@ -320,7 +323,7 @@ func annotateFromSessionMappings(records []workspace.InstanceRecord, workspaceRo
 		if accepting[records[i].Path] {
 			records[i].AcceptsSessionMessages = true
 		}
-		if m, ok := newest[records[i].Path]; ok && dispatchSessionNameRe.MatchString(m.SessionName) {
+		if m, ok := newest[records[i].Path]; ok && authcheck.SessionNameRe.MatchString(m.SessionName) {
 			records[i].SessionName = m.SessionName
 		}
 		// The dispatch identity and caller come from the same newest mapping,
@@ -357,7 +360,7 @@ func sessionResumeNote(m workspace.SessionMapping) string {
 	if err != nil {
 		return ""
 	}
-	if spec, ok := dispatchLaunchSpec(ag); ok && spec.NiwaReaches {
+	if spec, ok := enginebase.DispatchLaunchSpec(ag); ok && spec.NiwaReaches {
 		return listPersonNote
 	}
 	return ""
@@ -375,7 +378,7 @@ func sessionResumeCommand(m workspace.SessionMapping) string {
 	if err != nil {
 		return ""
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok {
 		return ""
 	}

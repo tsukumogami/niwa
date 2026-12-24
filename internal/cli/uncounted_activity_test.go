@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -73,7 +74,7 @@ func TestUnknownActivityCarriesTheUncountedTime(t *testing.T) {
 			Possible: []activity.Possible{{Turn: 0, At: typed}, {Turn: 1, By: at}},
 		}, false},
 	} {
-		person, _ := resolveActivity(tc.res, wakeTestNow, workspace.SessionState{}, tc.known)
+		person, _ := sessionlist.ResolveActivity(tc.res, wakeTestNow, workspace.SessionState{}, tc.known)
 		if person.State != activity.StateUnknown || !person.MaybeAt.Equal(at) {
 			t.Errorf("%s: activity = %+v, want unknown with %v", name, person, at)
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -84,7 +85,7 @@ exit 1
 func TestAnswerSecretsLoad(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	f.writeConfig(t, answersTable("mode", "m", `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
-	cfg, err := loadWorkspaceConfig(f.root)
+	cfg, err := sessionlist.LoadWorkspaceConfig(f.root)
 	if err != nil {
 		t.Fatalf("a declared secret refused: %v", err)
 	}
@@ -92,7 +93,7 @@ func TestAnswerSecretsLoad(t *testing.T) {
 		t.Errorf("secrets = %v", got)
 	}
 	f.writeConfig(t, answersTable("leave_standing", "l", `secrets = ["NOT_DECLARED"]`)+answerSecretDecls)
-	if _, err := loadWorkspaceConfig(f.root); err == nil || !strings.Contains(err.Error(), "session.answers.leave_standing.secrets") {
+	if _, err := sessionlist.LoadWorkspaceConfig(f.root); err == nil || !strings.Contains(err.Error(), "session.answers.leave_standing.secrets") {
 		t.Errorf("an undeclared name: err = %v, want a refusal naming the key", err)
 	}
 }

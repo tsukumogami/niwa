@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -146,9 +148,9 @@ func TestReleaseDetachedRefusedInsideAnInstance(t *testing.T) {
 func destroyReleaseFixture(t *testing.T) (root, home string, created time.Time) {
 	t.Helper()
 	home = lockTestHome(t)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 
 	root, clone := destroyScanInstance(t, nil)
 	scanFileRemotes(t)
@@ -199,17 +201,17 @@ func TestRunDestroy_HonoursAReleaseAndWritesTheRecordFirst(t *testing.T) {
 // removal-record-unwritten and leaves no record.
 func TestRunDestroy_KeepsTheInstanceWhenTheRecordCantBeWritten(t *testing.T) {
 	root, home, _ := destroyReleaseFixture(t)
-	prev := writeRemovalRecordFunc
-	writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
-	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+	prev := removalpass.WriteRemovalRecordFunc
+	removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+	t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 
 	cmd := destroyCmd
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	err := runDestroy(cmd, []string{"alpha"})
 	var rr refusalReasoner
-	if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten {
-		t.Fatalf("runDestroy = %v; want %s", err, removalRecordUnwritten)
+	if !errors.As(err, &rr) || rr.RefusalReason() != removalpass.RemovalRecordUnwritten {
+		t.Fatalf("runDestroy = %v; want %s", err, removalpass.RemovalRecordUnwritten)
 	}
 	if _, err := os.Stat(filepath.Join(root, "alpha", "app", "work.txt")); err != nil {
 		t.Fatalf("the instance wasn't kept whole: %v", err)
@@ -246,7 +248,7 @@ func goneReleaseFixture(t *testing.T, name string) (*createFlowFixture, worktree
 	if err != nil || class.WorkspaceRoot == "" {
 		t.Fatalf("classify %s: %+v, %v", f.root, class, err)
 	}
-	if err := release.Put(userHomeDir(), class.WorkspaceRoot, filepath.Base(f.root), created, release.Release{
+	if err := release.Put(enginebase.HomeDir(), class.WorkspaceRoot, filepath.Base(f.root), created, release.Release{
 		Item: release.Item{Repo: f.group + "/" + f.repo, Kind: release.KindBranch, Name: branch}, Commit: commit,
 		Proof: stubPriorProof, Checked: true,
 		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{}}, NiwaVersion: "dev", ReleasedAt: created,
@@ -271,7 +273,7 @@ func TestWorktreeDestroyGone_HonoursAReleaseAndWritesTheRecord(t *testing.T) {
 	if !strings.Contains(stderr, "released branch "+branch) {
 		t.Errorf("stderr doesn't name the release:\n%s", stderr)
 	}
-	recs, err := release.Removals(userHomeDir(), wsRoot, time.Now(), "")
+	recs, err := release.Removals(enginebase.HomeDir(), wsRoot, time.Now(), "")
 	if err != nil || len(recs) != 1 || len(recs[0].Released) != 1 || recs[0].Released[0].Item.Name != branch {
 		t.Fatalf("removal records %+v, %v; want one naming branch %s", recs, err, branch)
 	}
@@ -284,16 +286,16 @@ func TestWorktreeDestroyGone_HonoursAReleaseAndWritesTheRecord(t *testing.T) {
 func TestWorktreeDestroyGone_KeepsWhenTheRecordCantBeWritten(t *testing.T) {
 	t.Run("record write fails", func(t *testing.T) {
 		f, st, wsRoot, branch := goneReleaseFixture(t, "gone-unwritten")
-		prev := writeRemovalRecordFunc
-		writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
-		t.Cleanup(func() { writeRemovalRecordFunc = prev })
+		prev := removalpass.WriteRemovalRecordFunc
+		removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+		t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 
 		_, stderr, err := goneForcedDestroy(t, f, st, false)
 		if code := goneExitCode(err); code != 1 {
 			t.Errorf("destroyOneWorktree --force = %v; want exit 1", err)
 		}
-		if !strings.Contains(stderr, removalRecordUnwritten) {
-			t.Errorf("stderr doesn't say %s:\n%s", removalRecordUnwritten, stderr)
+		if !strings.Contains(stderr, removalpass.RemovalRecordUnwritten) {
+			t.Errorf("stderr doesn't say %s:\n%s", removalpass.RemovalRecordUnwritten, stderr)
 		}
 		if listed := gitIn(t, f.repoPath, "branch", "--list", branch); listed == "" {
 			t.Errorf("branch %s was deleted with no removal record", branch)
@@ -301,7 +303,7 @@ func TestWorktreeDestroyGone_KeepsWhenTheRecordCantBeWritten(t *testing.T) {
 		if status := goneRecordStatus(t, f, st); status != worktree.SessionStatusActive {
 			t.Errorf("record is %q, want active", status)
 		}
-		if recs, err := release.Removals(userHomeDir(), wsRoot, time.Now(), ""); err != nil || len(recs) != 0 {
+		if recs, err := release.Removals(enginebase.HomeDir(), wsRoot, time.Now(), ""); err != nil || len(recs) != 0 {
 			t.Fatalf("removal records %+v, %v; want none", recs, err)
 		}
 	})
@@ -315,7 +317,7 @@ func TestWorktreeDestroyGone_KeepsWhenTheRecordCantBeWritten(t *testing.T) {
 		if listed := gitIn(t, f.repoPath, "branch", "--list", branch); listed == "" {
 			t.Errorf("branch %s is gone though its delete failed", branch)
 		}
-		if recs, err := release.Removals(userHomeDir(), wsRoot, time.Now(), ""); err != nil || len(recs) != 0 {
+		if recs, err := release.Removals(enginebase.HomeDir(), wsRoot, time.Now(), ""); err != nil || len(recs) != 0 {
 			t.Fatalf("removal records %+v, %v; want the record taken back", recs, err)
 		}
 	})
@@ -350,7 +352,7 @@ func TestRemovalRecordStaysOnceTheWalkMayHaveTakenADetachedHead(t *testing.T) {
 		{"no walk, claude rm ran, branch", false, true, []release.Release{branch}, nil, true},
 	}
 	for _, c := range cases {
-		if got := removalRecordStays(c.walked, c.rmRan, c.released, c.letGo); got != c.want {
+		if got := removalpass.RemovalRecordStays(c.walked, c.rmRan, c.released, c.letGo); got != c.want {
 			t.Errorf("%s: removalRecordStays = %v, want %v", c.name, got, c.want)
 		}
 	}

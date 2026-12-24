@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -163,7 +164,7 @@ func TestReapRemovesTheSessionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	(&onReapStep{workspaceRoot: f.root, out: &out}).deleteMapping(modeTestSession)
+	(&removalpass.OnReapStep{WorkspaceRoot: f.root, Out: &out}).DeleteMapping(modeTestSession)
 	if out.Len() != 0 {
 		t.Errorf("the removal warned: %s", out.String())
 	}

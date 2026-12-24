@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // TestDefaultJobsDirHonorsClaudeConfigDir is niwa#791: capture, liveness and
@@ -54,18 +57,18 @@ func TestObserverJobsDirHonorsClaudeConfigDir(t *testing.T) {
 // TestClaudeRecordStoreHonorsClaudeConfigDir covers the capture path's record
 // store for Claude, which read only ~/.claude/jobs before niwa#791.
 func TestClaudeRecordStoreHonorsClaudeConfigDir(t *testing.T) {
-	spec, ok := dispatchLaunchSpec(agent.AgentClaude)
+	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
 	if !ok {
 		t.Fatal("no launch spec for claude")
 	}
 	home := t.TempDir()
 	config := filepath.Join(t.TempDir(), "claude-config")
 	env := map[string]string{"CLAUDE_CONFIG_DIR": config}
-	if got, want := recordStoreRoot(spec.Records, home, func(k string) string { return env[k] }), filepath.Join(config, "jobs"); got != want {
-		t.Errorf("set: recordStoreRoot = %q, want %q", got, want)
+	if got, want := removal.RecordStoreRoot(spec.Records, home, func(k string) string { return env[k] }), filepath.Join(config, "jobs"); got != want {
+		t.Errorf("set: removal.RecordStoreRoot = %q, want %q", got, want)
 	}
-	if got, want := recordStoreRoot(spec.Records, home, func(string) string { return "" }), filepath.Join(home, ".claude", "jobs"); got != want {
-		t.Errorf("unset: recordStoreRoot = %q, want %q", got, want)
+	if got, want := removal.RecordStoreRoot(spec.Records, home, func(string) string { return "" }), filepath.Join(home, ".claude", "jobs"); got != want {
+		t.Errorf("unset: removal.RecordStoreRoot = %q, want %q", got, want)
 	}
 
 	// A job written under the configured directory is found there.
@@ -84,7 +87,7 @@ func TestClaudeRecordStoreHonorsClaudeConfigDir(t *testing.T) {
 	if !ok || st.Cwd != "/w/inst" {
 		t.Fatalf("the job under CLAUDE_CONFIG_DIR wasn't found: %+v, %v", st, ok)
 	}
-	if !instanceHasLiveJob(defaultJobsDir(), "/w/inst") {
+	if !removalpass.InstanceHasLiveJob(defaultJobsDir(), "/w/inst") {
 		t.Error("liveness doesn't see the job under CLAUDE_CONFIG_DIR")
 	}
 }

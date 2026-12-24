@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -36,12 +37,12 @@ func handleGoneActive(w io.Writer, instanceRoot string, st worktree.SessionLifec
 	}
 	name := worktreeKeptName(instanceRoot, st.WorktreePath)
 	if !errors.Is(err, fs.ErrNotExist) {
-		reportKeptUnit(w, keptUnit{Name: name, Reason: "the worktree directory can't be read: " + err.Error()})
+		reportKeptUnit(w, removalpass.KeptUnit{Name: name, Reason: "the worktree directory can't be read: " + err.Error()})
 		return goneKept
 	}
 	st.Status = worktree.SessionStatusEnded
 	if werr := worktree.WriteSessionLifecycleState(filepath.Join(instanceRoot, ".niwa", "sessions"), st); werr != nil {
-		reportKeptUnit(w, keptUnit{Name: name, Reason: "the worktree is gone but its record can't be written: " + werr.Error()})
+		reportKeptUnit(w, removalpass.KeptUnit{Name: name, Reason: "the worktree is gone but its record can't be written: " + werr.Error()})
 		return goneKept
 	}
 	return goneEnded

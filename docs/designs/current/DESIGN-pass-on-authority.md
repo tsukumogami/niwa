@@ -58,9 +58,9 @@ reads under its lock and writes first. The record's `grant` member lists the
 named authorities the session was given, each with its sources (`dispatch`,
 `root-share:<origin>`, `role:<name>`).
 
-What a session holds is never read from its record alone. `grantResolver` in
-`internal/cli/grant_resolve.go` walks the lineage store up through each
-dispatcher, reads the dispatcher's record, resolves its held set the same way,
+What a session holds is never read from its record alone.
+`authcheck.GrantResolver` in `internal/authcheck/grant.go` walks the lineage
+store up through each dispatcher, reads the dispatcher's record, resolves its held set the same way,
 and intersects the results into a `DispatcherCap`. `authority.CurrentGrant`
 then keeps only the grant entries inside the live ceiling and inside that cap.
 The same resolver feeds the gate and `check` (through `authority.Bind`),
@@ -504,18 +504,18 @@ niwa authority change    │                │      held: unchanged path
   `cap.Held`, both inside the ceiling. `RecordedHeld` drops both. An entry
   left with no kept source is not held. A helper, `DerivedAuthorities`, names
   the authorities a resolved grant holds only through `pass-on:` sources.
-- **`internal/cli/grant_resolve.go`**: new `passable(id, seen)` and
-  `childShare(id, seen)`. `passable` reads the root copy only, returns nothing
+- **`internal/authcheck/grant.go`**: new `Passable(id, seen)` and
+  `ChildShare(id, seen)`. `Passable` reads the root copy only, returns nothing
   on a read error, a malformed member, or once `id`'s instance is gone (a
   retired carrier), and is used for a child's `pass-on:` source only when the
   child's root-copy parent link and its lineage entry both name `id`.
-  `childShare` returns `Held` (as `held` does today), `PassOn` (`passable`,
+  `ChildShare` returns `Held` (as the method `Held` does today), `PassOn` (`Passable`,
   whether or not `id` holds it) and `Derived` (`DerivedAuthorities` of the
   resolved grant).
-  `dispatchersCap` calls `childShare` instead of `held`, and `intersectCaps`
+  `DispatchersCap` calls `ChildShare` instead of `Held`, and `intersectCaps`
   combines shares by what each dispatcher allows (Decision 2).
-  `changerShare` and `dispatcherShare` build grant-addition bounds from
-  `childShare`; `levelOf` and the new right bound read `held`.
+  `ChangerShare` and `DispatcherShare` build grant-addition bounds from
+  `ChildShare`; `levelOf` and the new right bound read `Held`.
 - **`internal/cli/dispatch_authority.go`** and **`internal/cli/dispatch.go`**:
   the `--pass-on` flag; placement through `dispatchPlace`; `person-only` for
   a non-person caller; the ceiling and dispatcher-or-root-share bounds on the
@@ -662,7 +662,7 @@ retired carrier. A table test runs each resolver caller against a carrier with
 the right and no grant and pins whether it reads `held` or `childShare`.
 
 Deliverables:
-- `internal/cli/grant_resolve.go`
+- `internal/authcheck/grant.go`
 - resolver tests
 
 ### Phase 3: Read-back

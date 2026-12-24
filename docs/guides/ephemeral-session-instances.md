@@ -206,19 +206,21 @@ The session-to-instance binding is written at the workspace root under
 reaper, which joins each instance to its session by `session_id` and checks that
 session's job entry — never by cwd. (Keying on cwd would be wrong anyway: a hook's
 reported cwd is the launch root, not the instance, since the agent's `cd` moves
-only the Bash tool's directory.)
+only the Bash tool's directory.) These are the main members.
+`formats/session-mapping/v1.schema.json` defines every one, for a program that
+reads the file (see [Published formats](library.md#published-formats)).
 
 | Field | Description |
 |-------|-------------|
-| `session_id` | The Claude session UUID. Validated against the canonical UUID format before use as a path component. |
+| `session_id` | The session id niwa recorded for the session, a lowercase UUID. It can be out of date. Validated against the canonical UUID format before use as a path component. |
 | `instance_name` | The provisioned instance's directory name. |
 | `instance_path` | Absolute path to the instance directory. |
-| `transcript_path` | The session's transcript path from the hook payload. |
-| `created` | RFC3339 creation timestamp (UTC). |
-| `ephemeral` | Always `true` for a provisioned instance. The load-bearing marker that gates teardown and reaping. |
+| `transcript_path` | The path of the session's transcript as niwa recorded it, or empty. |
+| `created` | When niwa made or remade the mapping, RFC 3339. |
+| `ephemeral` | Whether this mapping lets a reap remove the instance. |
 | `label` | Optional human-friendly alias derived later from the session topic. Metadata only — never used to rename the on-disk instance. |
 | `dispatch_id` | Set by `niwa dispatch`: the dispatch's own id. It is also the session's reap key (see [The reap key and the on-reap command](#the-reap-key-and-the-on-reap-command)). |
-| `on_reap_failures` | How many on-reap runs started and failed for this session after it was removed. A run that never started (skipped for lack of time, say) doesn't count. Absent until one fails; a mapping written before the field existed reads as zero. |
+| `on_reap_failures` | The count of failed on-reap runs niwa recorded in this file. A run that never started (skipped for lack of time, say) isn't counted now, but an older niwa counted it. The count can also be too low. |
 
 `session_id` flows from untrusted hook stdin straight into a path component and
 command arguments, so it is validated against the UUID format before any path is
@@ -965,21 +967,21 @@ keeps the unit for any of these:
   The summary Claude Code writes when it compacts a conversation isn't a
   person's turn, though it carries the label of the turn it interrupted.
 - **An unattributed turn.** The session had an unattributed turn within the
-  last 72 hours: a human-labelled turn a resume carried, which niwa can't
-  tell from a person's (see [the resumed-turn
-  hook](program-results.md#the-resumed-turn-hook)). It keeps the unit
-  exactly as a person's turn does, and ends with the window. Its line,
-  `held by session <id>: an unattributed turn at <time>; look again
-  <time>`, comes after the person's when both apply. niwa's own retask,
-  resume or the observer's wake of the session reads this way too, since
-  the hook fires on every resume. One unreadable case keeps as well: when a resume is followed
-  within the 2-minute claim window by a second human-labelled turn, niwa
-  can't tell which one the resume carried (`ambiguous-claim`), and the same
-  holds when the session's state file can't be read and a human-labelled
-  turn is in reach. The unit is then kept with the undated line `session <id>: its unattributed turn
-  can't be read`, due at once. An unattributed turn
-  niwa can't read for any other reason keeps nothing, as a person's
-  activity it can't read keeps nothing.
+  last 72 hours: a human-labelled turn niwa can give to neither a person nor a
+  program (see [the resumed-turn
+  hook](program-results.md#the-resumed-turn-hook)). It keeps the unit exactly
+  as a person's turn does, and ends with the window. Its line, `held by
+  session <id>: an unattributed turn at <time>; look again <time>`, comes
+  after the person's when both apply. niwa's own retask, resume or the
+  observer's wake of the session reads this way too, since the hook fires on
+  every resume. One unreadable case keeps as well: when a resume is followed
+  within the 2-minute claim window by a second human-labelled turn, niwa can't
+  tell which one the resume carried (`ambiguous-claim`), and the same holds
+  when the session's state file can't be read and a human-labelled turn is in
+  reach. The unit is then kept with the undated line
+  `session <id>: its unattributed turn can't be read`, due at once. An
+  unattributed turn niwa can't read for any other reason keeps nothing, as a
+  person's activity it can't read keeps nothing.
 - **An entry niwa can't count.** The transcript holds an entry that may be a
   person's, newer than the last turn niwa can count, and that may have been
   written within the last 72 hours: a line that is over 1 MiB or can't be
@@ -1957,20 +1959,20 @@ Bash gets past it.
   instance to one, but a later pass still recovers a tombstone an older niwa's
   interrupted pass left. An agent that can create or swap one controls what
   that recovery finds.
-- **The workspace root's `.niwa-launch/session-state/`.** It holds one state
-  file per dispatched session: its mode and the ledger of turns niwa itself
-  put into its transcript ([The session-state
-  file](program-results.md#the-session-state-file)). The session watcher's
-  decisions read both, through the session-facts document: an agent that can
-  write its own file can turn itself from interactive to auto, or claim a
-  person's turn as niwa's so the person's activity no longer holds the
+- **The workspace root's `.niwa-launch/session-state/`.** It holds sessions'
+  state files: the mode niwa recorded for a session, and the ledger of prompts
+  programs recorded for it and resumes its start hook recorded ([The
+  session-state file](program-results.md#the-session-state-file)). The session
+  watcher's decisions read both, through the session-facts document: an agent
+  that can write its own file can turn itself from interactive to auto, or
+  claim a person's turn as niwa's so the person's activity no longer holds the
   watcher back. It also holds the marker a Claude retask wake leaves for the
   next resume ([A retask wake and the
-  hook](authority-grants.md#a-retask-wake-and-the-hook)): an agent that
-  writes its own marker within two minutes of a resume keeps that resume's
-  authority block out of its context. Deny it by name even where a rule covers the root's other
-  entries, since the directory sits beside the instances rather than inside
-  `.niwa/`.
+  hook](authority-grants.md#a-retask-wake-and-the-hook)): an agent that writes
+  its own marker within two minutes of a resume keeps that resume's authority
+  block out of its context. Deny it by name even where a rule covers the
+  root's other entries, since the directory sits beside the instances rather
+  than inside `.niwa/`.
 - **The workspace root's `.niwa-lineage-authority/` and `.niwa-lineage/`.**
   The first holds the root copy of every dispatched session's authority
   record, the copy `niwa authority check`, the gate and the grant resolver
@@ -4225,11 +4227,11 @@ root, and the root config installs again.
 - The mapping store lives in `internal/workspace/session_map.go`. `session_id`
   is validated against the UUID pattern on every path construction; don't relax
   that check — it guards path traversal from untrusted hook input.
-- The job-state read is shared by three consumers
-  (`internal/cli/job_state.go`): the SessionStart guard keys on
-  `template == "bg"`; the reaper's mapping-keyed liveness rule (`sessionLive`)
+- The job-state read (`internal/jobstate/state.go`) is shared by three
+  consumers (`job_state.go` in `internal/cli` and in `internal/removalpass`):
+  the SessionStart guard keys on `template == "bg"`; the reaper's mapping-keyed liveness rule (`sessionLive`)
   keys on the job entry being present (live) vs gone (deleted); and the reaper's
-  mapping-independent guard (`instanceHasLiveJob`) keys on any present job's
+  mapping-independent guard (`InstanceHasLiveJob`) keys on any present job's
   `cwd` resolving inside the instance, sparing an instance a live session is
   rooted in even when it has no usable mapping (the backstop's case). `state.json`
   is an undocumented Claude Code file, so absent fields decode to zero. Not
@@ -4241,7 +4243,7 @@ root, and the root config installs again.
   SessionStart hook use, still reads a missing entry, one that won't decode and one that
   names another session alike as not live, and `instanceHasLiveJob` skips an
   entry that won't decode, so it spares nothing on that entry's account; the
-  removal rule's own checks still run after it. `jobEntryGone`, the worktree sweep's read, does fail toward
+  removal rule's own checks still run after it. `JobEntryGone`, the worktree sweep's read, does fail toward
   keeping: an unset or unreadable jobs directory, or an entry that won't
   decode, is never gone.
 - `niwa reap` doesn't remove through `niwa destroy --force`: each unit goes

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -112,7 +113,7 @@ func TestResumedSession_HoldsItsInstance(t *testing.T) {
 			if err := os.MkdirAll(cwd, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			f.fake.rows = []claudeSessionRow{{ID: tc.runID[:8], SessionID: tc.runID, Cwd: cwd, PID: 4242, Status: "busy"}}
+			f.fake.rows = []removalpass.ClaudeSessionRow{{ID: tc.runID[:8], SessionID: tc.runID, Cwd: cwd, PID: 4242, Status: "busy"}}
 			askRoot := spelledRoot(t, f.root, tc.askRoot)
 
 			answer, checks := askFrom(t, askRoot)
@@ -169,7 +170,7 @@ func TestResumedSession_AnUnreadableListingKeeps(t *testing.T) {
 	}
 }
 
-// runningSessionsIn reads a running session from the listing alone: the mapped
+// removalpass.RunningSessionsIn reads a running session from the listing alone: the mapped
 // one wherever it works, any other only inside the instance, and none once the
 // session has stopped.
 func TestRunningSessionsIn(t *testing.T) {
@@ -180,30 +181,30 @@ func TestRunningSessionsIn(t *testing.T) {
 	mapped := []workspace.SessionMapping{{SessionID: passSessionID, SessionName: "worker", InstancePath: inst}}
 	for _, tc := range []struct {
 		name string
-		rows []claudeSessionRow
+		rows []removalpass.ClaudeSessionRow
 		want []string
 	}{
-		{"the mapped session, working elsewhere", []claudeSessionRow{{SessionID: passSessionID, Cwd: "/", PID: 1}}, []string{passSessionID}},
-		{"the mapped session, stopped", []claudeSessionRow{{SessionID: passSessionID, Cwd: inst}}, nil},
-		{"another session in the instance", []claudeSessionRow{{SessionID: resumedRunID, Cwd: inst + "/tools/app", Status: "busy"}}, []string{resumedRunID}},
-		{"another session there, stopped", []claudeSessionRow{{SessionID: resumedRunID, Cwd: inst}}, nil},
-		{"another session in a sibling", []claudeSessionRow{{SessionID: resumedRunID, Cwd: inst + "-2", PID: 1}}, nil},
-		{"both, each once", []claudeSessionRow{
+		{"the mapped session, working elsewhere", []removalpass.ClaudeSessionRow{{SessionID: passSessionID, Cwd: "/", PID: 1}}, []string{passSessionID}},
+		{"the mapped session, stopped", []removalpass.ClaudeSessionRow{{SessionID: passSessionID, Cwd: inst}}, nil},
+		{"another session in the instance", []removalpass.ClaudeSessionRow{{SessionID: resumedRunID, Cwd: inst + "/tools/app", Status: "busy"}}, []string{resumedRunID}},
+		{"another session there, stopped", []removalpass.ClaudeSessionRow{{SessionID: resumedRunID, Cwd: inst}}, nil},
+		{"another session in a sibling", []removalpass.ClaudeSessionRow{{SessionID: resumedRunID, Cwd: inst + "-2", PID: 1}}, nil},
+		{"both, each once", []removalpass.ClaudeSessionRow{
 			{SessionID: resumedRunID, Cwd: inst, PID: 2},
 			{SessionID: passSessionID, Cwd: inst, PID: 1},
 		}, []string{passSessionID, resumedRunID}},
-		{"one session listed twice", []claudeSessionRow{
+		{"one session listed twice", []removalpass.ClaudeSessionRow{
 			{SessionID: resumedRunID, Cwd: inst, PID: 2},
 			{SessionID: resumedRunID, Cwd: inst, PID: 3},
 		}, []string{resumedRunID}},
-		{"two rows with no session id", []claudeSessionRow{
+		{"two rows with no session id", []removalpass.ClaudeSessionRow{
 			{ID: "aaaaaaaa", Cwd: inst, PID: 2},
 			{ID: "bbbbbbbb", Cwd: inst, PID: 3},
 		}, []string{"", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string
-			for _, r := range runningSessionsIn(tc.rows, inst, mapped) {
+			for _, r := range removalpass.RunningSessionsIn(tc.rows, inst, mapped) {
 				got = append(got, r.Row.SessionID)
 				if r.Mapping.SessionID != r.Row.SessionID {
 					t.Errorf("mapping %+v doesn't carry the id of row %+v", r.Mapping, r.Row)
@@ -218,7 +219,7 @@ func TestRunningSessionsIn(t *testing.T) {
 
 // A running row with no id niwa can print still gives a reason.
 func TestRunningSessionReason_NoUsableID(t *testing.T) {
-	if got := runningSessionReason(claudeSessionRow{ID: "a b;c", SessionID: "x\x1b[2J"}, workspace.SessionMapping{SessionID: "x\x1b[2J"}); got != "a Claude session with no usable id is still running" {
+	if got := removalpass.RunningSessionReason(removalpass.ClaudeSessionRow{ID: "a b;c", SessionID: "x\x1b[2J"}, workspace.SessionMapping{SessionID: "x\x1b[2J"}); got != "a Claude session with no usable id is still running" {
 		t.Errorf("a row with no usable id reads %q", got)
 	}
 }

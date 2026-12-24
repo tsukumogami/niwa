@@ -14,7 +14,10 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -67,11 +70,11 @@ func newPassFixture(t *testing.T) passFixture {
 	passGit(t, base, "clone", "-q", "file://"+remote, clone)
 	mapEphemeral(t, root, passSessionID, inst, true)
 
-	prevEnv := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	prevEnv := removalpass.NewRemovalEnv
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { newRemovalEnv = prevEnv })
+	t.Cleanup(func() { removalpass.NewRemovalEnv = prevEnv })
 	var stderr bytes.Buffer
 	prevStderr := reapStderr
 	reapStderr = &stderr
@@ -97,7 +100,7 @@ func TestPass_KeepsADeletedSessionsInstanceHoldingAnUnpushedCommit(t *testing.T)
 	f := newPassFixture(t)
 	f.commitUnpushed(t, "never-pushed")
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,11 +137,11 @@ func TestPass_ReapsTheSameUnitWithNothingUnpushed(t *testing.T) {
 
 func TestPass_LeavesUnitsPastTheDeadlineInPlace(t *testing.T) {
 	f := newPassFixture(t)
-	prev := passDeadline
-	passDeadline = 0
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 0
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +159,11 @@ func TestPass_RunsNoOnReapCommandPastTheDeadline(t *testing.T) {
 	// settles by running the on-reap command for it.
 	const goneID = "55555555-5555-5555-5555-555555555555"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
-	prev := passDeadline
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
-	passDeadline = 0
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	removalpass.PassDeadline = 0
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -173,8 +176,8 @@ func TestPass_RunsNoOnReapCommandPastTheDeadline(t *testing.T) {
 		t.Errorf("reap output %q does not say the pass's time ran out", f.stderr.String())
 	}
 
-	passDeadline = prev
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	removalpass.PassDeadline = prev
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -190,9 +193,9 @@ func TestRemovalGate_GetsNoTimePastThePassDeadline(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile),
 		"[workspace]\nname = \"test-ws\"\n\n[session.before_remove]\ncommand = \"exit 0\"\n")
 	var out bytes.Buffer
-	gate := newRemovalGate(root, removeStepReap, &out)
-	gate.deadline = time.Now().Add(-time.Second)
-	allowed, reason := gate.check(filepath.Join(root, "test-ws-1"), nil)
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &out)
+	gate.Deadline = time.Now().Add(-time.Second)
+	allowed, reason := gate.Check(filepath.Join(root, "test-ws-1"), nil)
 	if allowed || !strings.Contains(reason, "the pass's time ran out") {
 		t.Fatalf("check past the pass deadline = %v, %q; want kept because the pass's time ran out", allowed, reason)
 	}
@@ -204,9 +207,9 @@ func TestOnReap_GetsNoTimePastThePassDeadline(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile),
 		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"touch "+marker+"\"\n")
 	var out bytes.Buffer
-	step := newOnReapStep(root, &out)
-	step.deadline = time.Now().Add(-time.Second)
-	if step.run(removedSession{SessionID: passSessionID, ReapKey: "k1"}) != onReapNotStarted {
+	step := removalpass.NewOnReapStep(root, &out)
+	step.Deadline = time.Now().Add(-time.Second)
+	if step.Run(removalpass.RemovedSession{SessionID: passSessionID, ReapKey: "k1"}) != removalpass.OnReapNotStarted {
 		t.Fatal("the on-reap step did not report a run it never started past the pass deadline")
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -279,7 +282,7 @@ func TestPass_LeavesNoProcessRunning(t *testing.T) {
 	// a detached fake worker the launcher released. Only a child that
 	// wasn't there before the pass is one the pass left behind.
 	before := childPIDs(t)
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	for pid := range childPIDs(t) {
@@ -309,7 +312,7 @@ func TestCloneURLsFromConfig(t *testing.T) {
 		Sources: []config.SourceConfig{{Org: "acme", Repos: []string{"api"}}, {Org: "beta"}},
 		Repos:   map[string]config.RepoOverride{"web": {URL: "https://example.com/web.git"}},
 	}
-	urls := cloneURLsFromConfig(cfg)
+	urls := removalpass.CloneURLsFromConfig(cfg)
 	cases := map[string]string{
 		"web":  "https://example.com/web.git",
 		"api":  "git@github.com:acme/api.git",
@@ -320,7 +323,7 @@ func TestCloneURLsFromConfig(t *testing.T) {
 			t.Errorf("clone URL of %s = %q, %v; want %q", name, got, ok, want)
 		}
 	}
-	two := cloneURLsFromConfig(&config.WorkspaceConfig{Sources: []config.SourceConfig{{Org: "a"}, {Org: "b"}}})
+	two := removalpass.CloneURLsFromConfig(&config.WorkspaceConfig{Sources: []config.SourceConfig{{Org: "a"}, {Org: "b"}}})
 	if got, ok := two("tool"); ok {
 		t.Errorf("two discovering sources gave %q; want no URL", got)
 	}
@@ -356,7 +359,7 @@ func (f passFixture) appendConfig(t *testing.T, body string) {
 	writeTestFile(t, cfgPath, string(prev)+body)
 }
 
-func verdictByName(t *testing.T, vs []unitVerdict, name string) unitVerdict {
+func verdictByName(t *testing.T, vs []removalpass.UnitVerdict, name string) removalpass.UnitVerdict {
 	t.Helper()
 	for _, v := range vs {
 		if v.Name == name {
@@ -364,12 +367,12 @@ func verdictByName(t *testing.T, vs []unitVerdict, name string) unitVerdict {
 		}
 	}
 	t.Fatalf("no verdict for %s in %+v", name, vs)
-	return unitVerdict{}
+	return removalpass.UnitVerdict{}
 }
 
-func runVerdictPass(t *testing.T, f passFixture, instance string) passResult {
+func runVerdictPass(t *testing.T, f passFixture, instance string) removalpass.PassResult {
 	t.Helper()
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: instance})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: instance})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,9 +434,9 @@ func TestPassVerdictOnlyEvaluatesOnlyTheNamedUnit(t *testing.T) {
 func TestPassVerdictOnlyMarksUnitsPastTheDeadlineNotReached(t *testing.T) {
 	f := newPassFixture(t)
 	f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
-	prev := passDeadline
-	passDeadline = 0
-	t.Cleanup(func() { passDeadline = prev })
+	prev := removalpass.PassDeadline
+	removalpass.PassDeadline = 0
+	t.Cleanup(func() { removalpass.PassDeadline = prev })
 
 	res := runVerdictPass(t, f, "")
 	if len(res.Verdicts) != 2 || res.Unreached != 2 {
@@ -454,7 +457,7 @@ func TestPassVerdictOnlyMarksUnitsPastTheDeadlineNotReached(t *testing.T) {
 func TestPassVerdictOnlyReadsAHeldLockAsACheckThatCouldNotRun(t *testing.T) {
 	f := newPassFixture(t)
 	t.Setenv("HOME", t.TempDir())
-	release, err := takeInstanceLock(f.inst, "other")
+	release, err := instancelock.Take(f.inst, "other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,12 +477,12 @@ func TestPassVerdictOnlyNeverTakesTheLock(t *testing.T) {
 	f := newPassFixture(t)
 	t.Setenv("HOME", t.TempDir())
 	var holders []string
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(_ string, holder string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(_ string, holder string) (func(), error) {
 		holders = append(holders, holder)
 		return func() {}, nil
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 
 	runVerdictPass(t, f, "")
 	if len(holders) != 0 {
@@ -535,9 +538,9 @@ func TestPassVerdictOnlySkipsStoredMappingsLaunchRecordsAndBackstop(t *testing.T
 	f := newPassFixture(t)
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -554,14 +557,14 @@ func TestPassVerdictOnlySkipsStoredMappingsLaunchRecordsAndBackstop(t *testing.T
 		SessionID:    dispatchTestSessionID,
 		Agent:        "claude",
 		InstanceName: "test-ws+fix-0123abcd",
-		WrittenAt:    time.Now().Add(-2 * launchRecordGrace),
+		WrittenAt:    time.Now().Add(-2 * removalpass.LaunchRecordGrace),
 	}
 	if err := workspace.WriteLaunchRecord(f.root, rec); err != nil {
 		t.Fatal(err)
 	}
 	// An unmapped dispatch instance past the TTL, which the backstop removes.
 	orphan := makeReapInstance(t, f.root, dispInstOld)
-	writeDispatchMarkerAt(t, orphan, time.Now().Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, orphan, time.Now().Add(-2*removalpass.DispatchBackstopTTL))
 
 	res := runVerdictPass(t, f, "")
 	if len(*f.destroyed) != 0 || res.Reaped != 0 {
@@ -582,7 +585,7 @@ func TestPassVerdictOnlySkipsStoredMappingsLaunchRecordsAndBackstop(t *testing.T
 
 	// The same workspace under an acting pass does all three, so the
 	// fixture is one they apply to.
-	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+	if _, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := workspace.ReadSessionMapping(f.root, goneID); err == nil {
@@ -602,7 +605,7 @@ func TestPassVerdictOnlySkipsStoredMappingsLaunchRecordsAndBackstop(t *testing.T
 
 func TestReportKeptUnitScrubsACredentialHelperURL(t *testing.T) {
 	var out bytes.Buffer
-	reportKeptUnit(&out, keptUnit{Name: "test-ws-pass", Check: removal.Check{
+	reportKeptUnit(&out, removalpass.KeptUnit{Name: "test-ws-pass", Check: removal.Check{
 		Name:     removal.CheckRepository,
 		Evidence: "tools/app: repository configuration names a program: credential.https://user:tok@example.com.helper",
 	}})
@@ -619,7 +622,7 @@ func TestPass_KeptLineCarriesNoCredentialHelperUserinfo(t *testing.T) {
 	f := newPassFixture(t)
 	passGit(t, f.clone, "config", "credential.https://user:tok@example.com.helper", "store")
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,14 +640,14 @@ func TestPass_KeptLineCarriesNoCredentialHelperUserinfo(t *testing.T) {
 
 func TestPass_ReclaimedAndReapingWarningLinesAreScrubbed(t *testing.T) {
 	f := newPassFixture(t)
-	prev := removeInstanceFunc
-	removeInstanceFunc = func(*workspace.DestroyPlan, string) error {
+	prev := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(*workspace.DestroyPlan, string) error {
 		return errors.New("rm failed for https://user:hunter2@example.com/x \x1b[31m")
 	}
-	t.Cleanup(func() { removeInstanceFunc = prev })
+	t.Cleanup(func() { removalpass.RemoveInstanceFunc = prev })
 	var err error
 	stderr := captureOSStderr(t, func() {
-		_, err = runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		_, err = runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -662,7 +665,7 @@ func TestPass_ReclaimedAndReapingWarningLinesAreScrubbed(t *testing.T) {
 
 func TestReportSparedInstancesScrubsNamesAndReasons(t *testing.T) {
 	var out bytes.Buffer
-	reportSparedInstances(&out, []sparedInstance{{
+	removalpass.ReportSparedInstances(&out, []removalpass.SparedInstance{{
 		Name:   "test-ws+-0000aa11",
 		Reason: "it is marked to be kept: token=abc123 \x1b]0;title\x07 see https://u:p@example.com/x",
 	}})
@@ -827,8 +830,8 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 		errors.New("open /home/u/.niwa/locks/0a1b2c3d.lock: permission denied"),
 	} {
 		var out bytes.Buffer
-		reportInstanceLockKept(&out, "/ws/test-ws-held", err)
-		want := "niwa: kept " + sanitizeRemovalGateText("test-ws-held", 80) + ": could not check: " + instanceLockReason(err) + "\n"
+		removalpass.ReportInstanceLockKept(&out, "/ws/test-ws-held", err)
+		want := "niwa: kept " + removalpass.SanitizeRemovalGateText("test-ws-held", 80) + ": could not check: " + instancelock.Reason(err) + "\n"
 		if out.String() != want {
 			t.Errorf("kept line %q, want %q", out.String(), want)
 		}
@@ -836,7 +839,7 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 
 	token := "ghp_" + strings.Repeat("A1b2", 9)
 	var out bytes.Buffer
-	reportInstanceLockKept(&out, "/ws/test-ws-token=abc123\x1b[31m",
+	removalpass.ReportInstanceLockKept(&out, "/ws/test-ws-token=abc123\x1b[31m",
 		heldBy("niwa retask (pid 4242) password=hunter2 "+token+" https://u:pa55@example.com/x \x1b]0;title\x07"))
 	line := out.String()
 	if leaks := scrubLeaks(line, "abc123", "hunter2", token, "u:pa55", "\x1b", "title"); len(leaks) > 0 {
@@ -858,7 +861,7 @@ func TestSettleStoredMappingScrubsTheChangedRecordLine(t *testing.T) {
 	// The record on disk is no longer the one selection read.
 	m.DispatchID = "d2d2d2d2-0000-4000-8000-000000000002"
 
-	settleStoredMapping(root, t.TempDir(), m, nil)
+	removalpass.SettleStoredMapping(root, t.TempDir(), m, nil, reapStderr, idleGraceWarning)
 	out := stderr.String()
 	if leaks := scrubLeaks(out, "abc123", "\x1b"); len(leaks) > 0 {
 		t.Fatalf("output %q carries %q", out, leaks)
@@ -871,7 +874,7 @@ func TestSettleStoredMappingScrubsTheChangedRecordLine(t *testing.T) {
 func TestPass_RemovedNothingLineIsScrubbed(t *testing.T) {
 	f := newPassFixture(t)
 	f.appendConfig(t, "build_trees = [\"token=hunter2\"]\n")
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +57,44 @@ func TestDiscover_RestoresConfigDirLeftAsPrev(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "restored "+configDir) {
 		t.Errorf("expected a notice, got %q", buf.String())
+	}
+}
+
+// TestDiscoverReadOnly_LeavesPrevInPlace: where a refresh left the config
+// aside, the read-only walk fails, puts nothing back, makes no lock file and
+// prints nothing. With the config in place it finds what Discover does.
+func TestDiscoverReadOnly_LeavesPrevInPlace(t *testing.T) {
+	buf := captureRestoreNotice(t)
+	root := t.TempDir()
+	configDir := filepath.Join(root, ConfigDir)
+	prev := configDir + PrevSuffix
+	writeFile(t, filepath.Join(prev, ConfigFile), "name = ws")
+	sub := filepath.Join(root, "inst-1")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	path, dir, err := DiscoverReadOnly(sub)
+	if !errors.Is(err, ErrConfigAside) || path != "" || dir != "" {
+		t.Errorf("DiscoverReadOnly = %q, %q, %v", path, dir, err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Name() != ConfigDir+PrevSuffix || entries[1].Name() != "inst-1" {
+		t.Errorf("the walk left %v", entries)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("the walk printed %q", buf)
+	}
+
+	if err := os.Rename(prev, configDir); err != nil {
+		t.Fatal(err)
+	}
+	path, dir, err = DiscoverReadOnly(sub)
+	if err != nil || path != filepath.Join(configDir, ConfigFile) || dir != configDir {
+		t.Errorf("with the config in place, DiscoverReadOnly = %q, %q, %v", path, dir, err)
 	}
 }
 

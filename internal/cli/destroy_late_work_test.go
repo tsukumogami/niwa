@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -81,13 +82,13 @@ func TestDestroyWorkspace_WorkWhileTheFirstWorktreeGoesKeepsTheRest(t *testing.T
 				}
 			}
 			left := 1
-			prev := worktreeRemover
-			worktreeRemover = afterWorktrees{left: &left, then: func() {
+			prev := removalpass.WorktreeRemover
+			removalpass.WorktreeRemover = afterWorktrees{left: &left, then: func() {
 				if tc.work != nil {
 					tc.work(t, root, clone, wt)
 				}
 			}}
-			t.Cleanup(func() { worktreeRemover = prev })
+			t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 			err, stderr := runWorkspaceDestroy(t, root)
 			if tc.work == nil {
@@ -156,7 +157,7 @@ func TestDestroyWorkspace_WorkDuringTheOnReapCommandKeepsTheRoot(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha"})
 	unlistedClone(t, root, "loose")
 	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
 	sessionJobDir(t, "11111111")
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q", "cd "+workspace.HoldingPrefix+"*/app && echo mine > late.txt"))
 
@@ -190,7 +191,7 @@ func TestDestroyWorkspace_AnOnReapCommandAtTheInstancesPath(t *testing.T) {
 			root := destroyTestSetup(t, []string{"alpha"})
 			cloneAt(t, root, root, "alpha")
 			writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
-			installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
+			installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
 			sessionJobDir(t, "11111111")
 			ran := filepath.Join(t.TempDir(), "ran")
 			appendOnReapConfig(t, root, fmt.Sprintf("command = %q", "echo ran > '"+ran+"'; "+tc.command))
@@ -224,7 +225,7 @@ func TestDestroyWorkspace_AFileAtARemovedInstancesPathKeepsTheRoot(t *testing.T)
 			lockTestHome(t)
 			root := destroyTestSetup(t, []string{"alpha", "beta"})
 			writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
-			installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
+			installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
 			sessionJobDir(t, "11111111")
 			if command != "" {
 				appendOnReapConfig(t, root, fmt.Sprintf("command = %q", command))
@@ -270,18 +271,18 @@ func TestDestroyWorkspace_ALaterRecordThatFailsTakesTheEarlierOnesBack(t *testin
 	amendLeftover(t, inst)
 	passGit(t, inst, "push", "-q", "origin", "HEAD:main")
 
-	prev, calls := writeRemovalRecordFunc, 0
-	writeRemovalRecordFunc = func(r string, rec release.Removal) (string, error) {
+	prev, calls := removalpass.WriteRemovalRecordFunc, 0
+	removalpass.WriteRemovalRecordFunc = func(r string, rec release.Removal) (string, error) {
 		if calls++; calls > 1 {
 			return "", os.ErrPermission
 		}
 		return prev(r, rec)
 	}
-	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+	t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 	err, stderr := runWorkspaceDestroy(t, root)
 	var rr refusalReasoner
-	if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten || calls != 2 {
-		t.Fatalf("destroy --workspace = %v after %d records; want %s at the second\n%s", err, calls, removalRecordUnwritten, stderr)
+	if !errors.As(err, &rr) || rr.RefusalReason() != removalpass.RemovalRecordUnwritten || calls != 2 {
+		t.Fatalf("destroy --workspace = %v after %d records; want %s at the second\n%s", err, calls, removalpass.RemovalRecordUnwritten, stderr)
 	}
 	if recs := leftoverRecords(t, root); len(recs) != 0 {
 		t.Errorf("removal records %+v; want none", recs)
@@ -303,9 +304,9 @@ func TestDestroy_TheLeftoversRecordStaysOnceAWorktreeWasTried(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha"})
 	clone, _ := workspaceRuledWorktreeInstance(t, root, "alpha", "wt")
 	old := pushedAmendLeftover(t, clone)
-	prev := worktreeRemover
-	worktreeRemover = removerFunc(func(string, string, string) error { return errors.New("device busy") })
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = removerFunc(func(string, string, string) error { return errors.New("device busy") })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	chdirTo(t, root)
 	setDestroyFlags(t, false, false, "")
 	quietDestroyCmd()

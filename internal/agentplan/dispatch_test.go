@@ -243,7 +243,7 @@ func TestEveryLaunchSpecFieldIsRead(t *testing.T) {
 	}
 
 	var files []*ast.File
-	for _, dir := range []string{leafDir, "../cli", "../removal"} {
+	for _, dir := range []string{leafDir, "../authcheck", "../cli", "../removal", "../removalpass"} {
 		for _, pf := range parsePackageFiles(t, dir) {
 			files = append(files, pf.file)
 		}
@@ -253,7 +253,7 @@ func TestEveryLaunchSpecFieldIsRead(t *testing.T) {
 		collectLaunchDescriptionProducers(f, producers)
 	}
 	if len(producers) == 0 {
-		t.Fatal("nothing in these two packages declares a launch description; the scan would report every field unread")
+		t.Fatal("nothing in these packages declares a launch description; the scan would report every field unread")
 	}
 	for _, f := range files {
 		markLaunchDescriptionReads(f, producers, fields)
