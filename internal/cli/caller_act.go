@@ -39,8 +39,14 @@ func refuseAgentCaller(command, runBy, undone string) error {
 	if a.Kind != attribution.Agent {
 		return nil
 	}
+	evidence := a.Evidence
+	if evidence == callerplace.EvidenceUnmatchedKey {
+		// No workspace was asked, so "identifies no session" would be a claim
+		// nobody checked.
+		evidence = callerplace.EvidenceCallerKey
+	}
 	return waitRefuse(command, clidoc.ReasonPersonOnly,
-		"this runs in an agent session (%s), and niwa %s is run %s; %s", a.Evidence, command, runBy, undone)
+		"this runs in an agent session (%s), and niwa %s is run %s; %s", evidence, command, runBy, undone)
 }
 
 // personActor is the person's entry in an authority record's history. A

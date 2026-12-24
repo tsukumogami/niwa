@@ -279,7 +279,11 @@ it looks like this, where `<log>` stands for the absolute path of
 Before every rewrite it saves the crontab it read to
 `~/.niwa/w-<key>/crontab.bak` (mode 0600). For the proof pass it runs the
 block's own command under `env -i`, as cron would, before it adds the block.
-Remove deletes only the lines between the block's own markers.
+Run install from a plain terminal: on cron the proof pass is a process install
+starts itself, so when an agent session runs install, that pass is refused with
+`person-only`, and install waits its 90 seconds and then arms the schedule
+unproven. Remove deletes only the lines between the block's own
+markers.
 
 Output is appended to `~/.niwa/w-<key>/watch.log` (mode 0600). A scheduled
 pass that finds it over 1 MiB renames it to `watch.log.1`, replacing an
@@ -487,7 +491,7 @@ functional test only, and its row below says so.
 
 A recurring task inside a Claude Code session can't run passes: `niwa watch
 --once` refuses an agent session and stages nothing. Install a schedule
-instead. If you had such a task, remove it.
+from a plain terminal instead. If you had such a task, remove it.
 
 ## macOS
 

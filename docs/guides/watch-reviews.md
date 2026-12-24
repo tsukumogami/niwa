@@ -499,8 +499,8 @@ part.
 
 ### Dismissing a review
 
-When you no longer need a review, run `niwa watch discard <handle>`, which
-removes its session, its instance and its record at once; see
+When you no longer need a review, run `niwa watch discard <handle>` from a
+terminal. It removes its session, its instance and its record at once; see
 [Discarding staged reviews](#discarding-staged-reviews), also for every
 review of a source. Removing its session in Claude Code's agent view works
 too: the next pass cleans up after it. Doing it that way deletes the session's job directory, `~/.claude/jobs/<short id>/`,
@@ -1082,7 +1082,7 @@ A review staged by an older niwa can't be continued when its saved options
 aren't the ones this niwa gives a review, as when they don't set the `dontAsk`
 mode, or when a sandboxed review's lack that setting. Its pass defers it with the `saved-options`
 reason every time the PR moves. Discard it with
-`niwa watch discard <handle>`; a pass after the head next moves stages a
+`niwa watch discard <handle>` from a terminal; a pass after the head next moves stages a
 fresh one under the new settings.
 
 Changing `watch_sandbox` affects the reviews already staged. One staged with
@@ -1165,8 +1165,8 @@ finishing the draft. `niwa watch decide` can't settle it, since decide needs one
 question.
 
 Read the draft. Move it out of the instance if you want to keep it, or delete
-it. Then run `niwa watch discard <handle>`. If it keeps the session, the line it
-prints says why.
+it. Then run `niwa watch discard <handle>` from a terminal. If it keeps the
+session, the line it prints says why.
 [Pausing and discarding document sessions](#pausing-and-discarding-document-sessions)
 says what counts as unsaved work.
 
@@ -1800,20 +1800,20 @@ decide` refuses a document session as `staged-earlier`. A session that's running
 discard it too.
 
 For a review, read or copy the draft first (`niwa watch draft <handle>` prints
-it), then run `niwa watch discard <handle>`. A later pass stages a fresh review
-once the pull request's head moves.
+it), then run `niwa watch discard <handle>` from a terminal. A later pass stages
+a fresh review once the pull request's head moves.
 
 For a document session, read the draft. Move it out of the instance if you want
-to keep it, or delete it. Then run `niwa watch discard <handle>`. If it keeps
-the session, the line it prints says why. A document is staged again only if it leaves Accepted
+to keep it, or delete it. Then run `niwa watch discard <handle>` from a
+terminal. If it keeps the session, the line it prints says why. A document is staged again only if it leaves Accepted
 and is accepted again in a new commit.
 
 Decide any waiting document sessions before upgrading to the release that
 write-denies an instance's `.niwa/` to its session. A document session
 staged before the upgrade is refused at `niwa watch decide` as
 `staged-earlier`, because its settings have no deny for `.niwa/`, and the
-refusal leaves its session running. `niwa watch discard <handle>`
-clears it, but no later pass stages that document again unless it leaves
+refusal leaves its session running. `niwa watch discard <handle>`, run from a
+terminal, clears it, but no later pass stages that document again unless it leaves
 Accepted and is accepted again in a new commit. A review staged before the
 upgrade has to be discarded too, as the note above says.
 

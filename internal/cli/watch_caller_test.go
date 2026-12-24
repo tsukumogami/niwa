@@ -197,7 +197,9 @@ func TestWatchCallers_DiscardJSONRefusal(t *testing.T) {
 				t.Errorf("request %v, want %v", doc.Request, tc.request)
 			}
 		}
-		if !strings.Contains(doc.Detail, "from a plain terminal") {
+		// The key was looked up in no workspace, so the refusal doesn't say it
+		// matches none.
+		if !strings.Contains(doc.Detail, "agent session (caller key), ") || !strings.Contains(doc.Detail, "from a plain terminal") {
 			t.Errorf("detail %q", doc.Detail)
 		}
 	}

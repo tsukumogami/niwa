@@ -48,7 +48,7 @@ func ReadReviewKeeps(root string, mappings []workspace.SessionMapping) ReviewKee
 	if err != nil {
 		// The error goes last: the printed reason is cut at 200 characters,
 		// and a path in it mustn't push out what the line asks of a person.
-		k.Unreadable = fmt.Sprintf("the staged review records can't be listed, so niwa can't tell which instances they name; a person removes a review with niwa watch discard, from a terminal (%v)", err)
+		k.Unreadable = fmt.Sprintf("the staged review records can't be listed, so niwa can't tell which review instances they name; a person runs niwa watch discard from a terminal (%v)", err)
 		handles = nil
 	}
 	recorded := map[string]bool{}
@@ -56,7 +56,7 @@ func ReadReviewKeeps(root string, mappings []workspace.SessionMapping) ReviewKee
 		rec, err := watch.LoadStagedRecord(root, h)
 		if err != nil {
 			if k.Unreadable == "" {
-				k.Unreadable = fmt.Sprintf("staged review record %s can't be read, so niwa can't tell which instance it names; a person removes a review with niwa watch discard, from a terminal (%v)", h, err)
+				k.Unreadable = fmt.Sprintf("staged review record %s can't be read, so niwa can't tell which review instance it names; a person runs niwa watch discard from a terminal (%v)", h, err)
 			}
 			continue
 		}
@@ -68,7 +68,7 @@ func ReadReviewKeeps(root string, mappings []workspace.SessionMapping) ReviewKee
 		// its session counts as unrecorded so its watch mapping keeps too.
 		if rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
 			if k.Unreadable == "" {
-				k.Unreadable = fmt.Sprintf("staged review record %s names no absolute instance path, so niwa can't tell which instance it names; a person removes a review with niwa watch discard, from a terminal", h)
+				k.Unreadable = fmt.Sprintf("staged review record %s names no absolute instance path, so niwa can't tell which review instance it names; a person runs niwa watch discard from a terminal", h)
 			}
 			continue
 		}
@@ -77,7 +77,7 @@ func ReadReviewKeeps(root string, mappings []workspace.SessionMapping) ReviewKee
 		path, err := workspace.PathUnderRoot(root, rec.InstancePath)
 		if err != nil {
 			if k.Unreadable == "" {
-				k.Unreadable = fmt.Sprintf("the instance path staged review record %s names can't be resolved, so niwa can't tell which instance it names; a person removes a review with niwa watch discard, from a terminal (%v)", h, err)
+				k.Unreadable = fmt.Sprintf("the instance path staged review record %s names can't be resolved, so niwa can't tell which review instance it names; a person runs niwa watch discard from a terminal (%v)", h, err)
 			}
 			continue
 		}
