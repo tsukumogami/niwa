@@ -190,7 +190,8 @@ url = "https://docs.example.com"
 // files, and then the run fails at its end. All of it is undone, and with
 // nothing changed from outside, the error names no path. A step that stops
 // logging what it writes fails this test or one of the three after it, which
-// cover what the instance here already has or another step has done first.
+// cover what the instance here already has, what another step has done first,
+// and the removal of what an earlier run delivered.
 func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
 	instanceRoot := keptRetryInstance(t, h, "beta")
