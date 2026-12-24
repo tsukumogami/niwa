@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -122,9 +123,8 @@ func (r callerRow) become(t *testing.T) {
 	t.Cleanup(func() { authorityChangeCaller = prevChange })
 }
 
-// TestCallers has every kind of caller run both commands. Nobody gets less
-// than before, and a caller with a sign of an agent session gets exactly
-// what it did. The answer each command gave before is computed too, from the
+// TestCallers has each caller in callerRows run both commands. One with a sign
+// of an agent session gets exactly what it did. The answer each command gave before is computed too, from the
 // code that still decides it for niwa watch decide and niwa mode set.
 func TestCallers(t *testing.T) {
 	for _, r := range callerRows() {
@@ -234,6 +234,90 @@ func (r callerRow) change(t *testing.T, before bool) string {
 	}
 	t.Fatalf("authority change: %v\n%s", err, stderr)
 	return ""
+}
+
+// Codex's thread variable is one of the signs of an agent session both
+// commands look at.
+func TestCallers_CodexVariable(t *testing.T) {
+	codex := map[string]string{callerplace.CodexThreadEnv: callerSessionID}
+	for _, r := range []callerRow{
+		{name: "set, a terminal", env: codex, above: noAgentAbove, terminal: true, dispatchIs: getsNothing, changeIs: getsNothing},
+		{name: "set, no terminal", env: codex, above: noAgentAbove, dispatchIs: getsNothing, changeIs: getsNothing},
+		{name: "set, a process above unread", env: codex, above: unreadAbove, terminal: true, dispatchIs: getsNothing, changeIs: getsNothing},
+		{name: "set but empty", env: map[string]string{callerplace.CodexThreadEnv: ""}, above: noAgentAbove, terminal: true, dispatchIs: getsPerson, changeIs: getsPerson},
+		{name: "set, codex above", env: codex, above: callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "process 5 is codex"}, terminal: true, dispatchIs: getsNothing, changeIs: getsNothing},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			t.Run("dispatch", func(t *testing.T) {
+				if got := r.dispatch(t, false); got != r.dispatchIs {
+					t.Errorf("dispatch gives it %s, want %s", got, r.dispatchIs)
+				}
+			})
+			t.Run("authority change", func(t *testing.T) {
+				if got := r.change(t, false); got != r.changeIs {
+					t.Errorf("authority change gives it %s, want %s", got, r.changeIs)
+				}
+			})
+		})
+	}
+}
+
+// What a dispatch may ask for from a terminal, and what is refused where
+// Codex's thread variable is set. A dispatch that asks for nothing launches
+// there, and its worker holds nothing and starts in default.
+func TestCallers_CodexVariableAsks(t *testing.T) {
+	const servers = "\n[mcp.servers.s1]\ncommand = \"s1-mcp\"\n"
+	for _, ask := range []struct {
+		name    string
+		set     func()
+		refused bool
+	}{
+		{"nothing", func() {}, false},
+		{"the level strict", func() { dispatchLevel, dispatchLevelSet = "strict", true }, false},
+		{"the mode default", func() { dispatchPermissionMode = "default" }, false},
+		{"an authority", func() { dispatchGrants = []string{"close-issue"} }, true},
+		{"a role", func() { dispatchRoles = []string{"coordinator"} }, true},
+		{"a tool server", func() { dispatchMCPServers = []string{"s1"} }, true},
+		{"the pass-on right", func() { dispatchPassOn = []string{"close-issue"} }, true},
+		{"the level supervised", func() { dispatchLevel, dispatchLevelSet = "supervised", true }, true},
+		{"a wider mode", func() { dispatchPermissionMode = "acceptEdits" }, true},
+	} {
+		for _, codex := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, variable set %v", ask.name, codex), func(t *testing.T) {
+				resetParentFrom(t)
+				_, f := authorityWorkspace(t, r8aExample+servers, hostModeTOML("bypassPermissions"))
+				r := callerRow{above: noAgentAbove, terminal: true}
+				if codex {
+					r.env = map[string]string{callerplace.CodexThreadEnv: callerSessionID}
+				}
+				r.become(t)
+				ask.set()
+				var pass []string
+				captureLaunchPassthrough(f, &pass)
+				_, stderr, err := runDispatchCmd(t, "do a thing")
+				if codex && ask.refused {
+					if err == nil || f.provisionCalled != 0 || f.launchCalled != 0 {
+						t.Fatalf("err %v, %d instances, %d launches; want a refusal before either", err, f.provisionCalled, f.launchCalled)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("dispatch: %v\n%s", err, stderr)
+				}
+				if !codex {
+					return
+				}
+				requireAll(t, stderr, "this runs in an agent session (CODEX_THREAD_ID is set) and no caller key is set, so niwa can't verify which session is calling; ")
+				rec := readRecord(t, f)
+				if rec.Level != authority.Strict || len(rec.Grant) != 0 || len(rec.PassOn) != 0 || len(rec.MCPServers) != 0 {
+					t.Errorf("the worker holds level %s, grant %v, pass-on %v, servers %v", rec.Level, rec.Grant, rec.PassOn, rec.MCPServers)
+				}
+				if mode := argvMode(t, pass); mode != "default" {
+					t.Errorf("the worker starts in %q, want default", mode)
+				}
+			})
+		}
+	}
 }
 
 // The same callers get from niwa destroy, niwa reset, niwa mode set, niwa

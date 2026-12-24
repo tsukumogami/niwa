@@ -43,6 +43,10 @@ func TestWhoseAct(t *testing.T) {
 		{"empty variables, an agent above", map[string]string{"CLAUDECODE": "", config.CallerKeyEnv: ""}, agentUp, true, attribution.Attribution{Kind: attribution.Agent, Evidence: "process 5 is claude"}},
 		{"an agent above", nil, agentUp, true, attribution.Attribution{Kind: attribution.Agent, Evidence: "process 5 is claude"}},
 		{"an agent variable", map[string]string{"CLAUDECODE": "1"}, none, true, attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}},
+		{"Codex's variable, no terminal", map[string]string{CodexThreadEnv: "t"}, none, false, attribution.Attribution{Kind: attribution.Agent, Evidence: "CODEX_THREAD_ID is set"}},
+		{"Codex's variable, a process unread", map[string]string{CodexThreadEnv: "t"}, verdict(AncestryUnknown, unread), true, attribution.Attribution{Kind: attribution.Agent, Evidence: "CODEX_THREAD_ID is set"}},
+		{"Codex's variable, codex above", map[string]string{CodexThreadEnv: "t"}, verdict(AncestryAgent, "process 5 is codex"), true, attribution.Attribution{Kind: attribution.Agent, Evidence: "process 5 is codex"}},
+		{"Codex's variable, empty", map[string]string{CodexThreadEnv: ""}, none, true, attribution.Attribution{Kind: attribution.Person, Evidence: EvidenceTerminalNoAgent}},
 		{"a caller key of one session", map[string]string{config.CallerKeyEnv: key}, none, false, attribution.Attribution{Kind: attribution.Agent, Session: placeSession, Evidence: EvidenceCallerKey}},
 		{"a caller key of none", map[string]string{config.CallerKeyEnv: "nope"}, none, true, attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}},
 	} {

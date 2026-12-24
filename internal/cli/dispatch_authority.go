@@ -934,14 +934,18 @@ func (c callerSession) asPerson() callerSession {
 }
 
 // asAgent is c as the caller of a dispatch niwa detected an agent session
-// behind. With none of the agent's variables set, act names the ancestor that
-// is one, and the share rests on that same read, as the launch record does.
-// Otherwise atRoot finds which session it is. A caller with only the session
-// variable set, at a terminal with no agent above it, isn't held as an agent
-// session: that session's dispatch caps it when one made it.
+// behind. With none of Claude Code's variables and no caller key set, act names
+// the ancestor that is an agent, or Codex's variable, and the share rests on
+// that same read, as the launch record does. Otherwise atRoot finds which
+// session it is. A caller with only the session variable set, at a terminal
+// with no agent above it, isn't held as an agent session: that session's
+// dispatch caps it when one made it.
 func (c callerSession) asAgent(root string, act attribution.Attribution) callerSession {
 	if c.Marker == "" && c.Key == "" && c.Var == "" {
 		c.rooted, c.RootAgent, c.RootReason = true, true, agentAboveReason(act.Evidence)
+		if act.Evidence == callerplace.EvidenceCodexThread {
+			c.RootReason = fmt.Sprintf("this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", act.Evidence, callerWayOut)
+		}
 		return c
 	}
 	return c.atRoot(root)

@@ -37,10 +37,17 @@ type Found struct {
 	Unread string
 }
 
+// CodexThreadEnv names the thread a Codex session gives the commands it runs.
+const CodexThreadEnv = "CODEX_THREAD_ID"
+
+// EvidenceCodexThread is the evidence of an agent only CodexThreadEnv shows.
+const EvidenceCodexThread = CodexThreadEnv + evidenceOwnVariableIsSet
+
 // Find gathers what WhoseAct judges, for the workspace at root. An agent is
 // detected by a caller key or an agent variable in the caller's own
 // environment, or by an ancestor process. A variable that is set but empty
-// counts as not set.
+// counts as not set. Codex's thread variable is read last, so that a codex
+// process above the caller is the one named.
 func Find(root string) Found {
 	f := Found{Terminal: Terminal(), Asker: asker()}
 	set := func(name string) (string, bool) {
@@ -56,6 +63,9 @@ func Find(root string) Found {
 		f.Agent = attribution.Attribution{Kind: attribution.Agent, Evidence: anc.Detail}
 	case AncestryUnknown:
 		f.Unread = anc.Detail
+	}
+	if _, ok := set(CodexThreadEnv); ok && f.Agent.Kind != attribution.Agent {
+		f.Agent = attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceCodexThread}
 	}
 	return f
 }

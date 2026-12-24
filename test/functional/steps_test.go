@@ -123,6 +123,7 @@ func (s *testState) buildEnv() []string {
 			// commands: with them and no session id, dispatch reads the
 			// suite as a stripped agent session.
 			strings.HasPrefix(kv, "CLAUDECODE=") ||
+			strings.HasPrefix(kv, "CODEX_THREAD_ID=") ||
 			strings.HasPrefix(kv, "CLAUDE_CODE_ENTRYPOINT=") ||
 			strings.HasPrefix(kv, "CLAUDE_JOB_DIR=") ||
 			// The key a dispatched session's dispatch minted for it.

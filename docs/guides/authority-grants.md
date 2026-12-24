@@ -337,7 +337,8 @@ A caller is in an agent session when any of these holds:
 
 An agent variable that is set but empty in the caller's own environment counts
 as not set. A program the session left running in the background is still in
-that session when either sign holds.
+that session when either sign holds. Codex's thread variable counts as an agent
+variable here.
 
 `CLAUDE_CODE_SESSION_ID`, the variable that holds a session's id, counts as one
 of the variables for `niwa authority change`. `niwa dispatch` at a terminal
@@ -371,8 +372,7 @@ why. None of these gives a caller another session's authority:
   holding a record that names a mapped session;
 - unsetting every agent variable, which still leaves the agent's shell, and
   the agent itself, among its ancestors;
-- a Codex chat at the root, which sets no agent variable but runs under the
-  `codex` process.
+- a Codex chat at the root, which runs under the `codex` process.
 
 **With no agent detected, the act is the person's.** That covers cron, a
 launchd job, a systemd unit, a CI runner and a desktop app: a dispatch from one
@@ -407,6 +407,14 @@ niwa dispatch: warning: the calling session isn't verified, so the parent sessio
 
 After upgrading, restart every live session that dispatches (a coordinator,
 say) by dispatching it again, so it carries a key.
+
+One case is newly refused: a terminal opened from inside Codex that still
+carries its thread variable counts as an agent's session. There,
+`niwa authority change` is refused, and so is a `niwa dispatch` that asks for an
+authority, a role, a tool server, the pass-on right, a level above `strict` or
+a permission mode wider than `default`. A dispatch that asks for none of these
+still launches; its worker gets none of them and starts in `default`, even when
+your settings name a wider mode. Run the command from a terminal of your own.
 
 **A resumed session is still the same session.** When Claude Code resumes a
 background job, the session runs under a new id: `CLAUDE_CODE_SESSION_ID`
