@@ -14,6 +14,7 @@ import (
 
 	"github.com/cucumber/godog"
 
+	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 )
 
@@ -67,8 +68,21 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	processSandboxRoot = root
+	// Nothing the suite starts may reach the developer's gh or their token;
+	// see gh_stub_test.go.
+	ghStubDir = filepath.Join(root, "gh-stub")
+	if ghCalls, err = ghstub.Install(ghStubDir); err != nil {
+		fmt.Fprintf(os.Stderr, "putting the gh stand-in on PATH: %v\n", err)
+		_ = os.RemoveAll(root)
+		os.Exit(1)
+	}
 
 	code := m.Run()
+
+	if calls := ghCalls(); calls != "" {
+		fmt.Fprintf(os.Stderr, "FAIL: the suite reached a gh it didn't expect:\n%s%s\n", calls, ghAdvice)
+		code = 1
+	}
 
 	if os.Getenv("NIWA_TEST_KEEP_SANDBOX") != "" {
 		fmt.Fprintf(os.Stderr, "NIWA_TEST_KEEP_SANDBOX set; sandbox kept at %s\n", root)
@@ -505,7 +519,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 			_ = os.Chmod(dir, 0o755)
 		}
 		s.restoreOnCleanup = nil
-		return ctx, nil
+		return ctx, newGhCalls()
 	})
 
 	// Environment
