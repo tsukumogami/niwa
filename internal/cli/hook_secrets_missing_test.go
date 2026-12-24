@@ -279,3 +279,27 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
 		})
 	}
 }
+
+// The reason holds fixed words only, so what resolving ran into, such as a file
+// that couldn't be read, is on a warning line of its own, once.
+func TestRemovalGateWarnsWhatResolvingRanInto(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	prev := resolveHookSecrets
+	resolveHookSecrets = func(workspace.HookSecretsRequest) *workspace.HookSecrets {
+		return &workspace.HookSecrets{Missing: []string{"STORE_ACCESS_KEY", "STORE_SECRET_KEY"}, Problem: "the personal config could not be parsed (line 3)"}
+	}
+	t.Cleanup(func() { resolveHookSecrets = prev })
+	body, _ := lengthsGate(t)
+	appendConfigText(t, root, failingVaultDecls)
+	appendBeforeRemoveConfig(t, root, body)
+
+	var buf bytes.Buffer
+	gate := newRemovalGate(root, "reap", &buf)
+	for range 2 {
+		_, reason := gate.check(filepath.Join(root, "test-ws-1"), nil)
+		assertMissingReason(t, reason, workspace.CauseSecretOther)
+	}
+	if got, want := buf.String(), "niwa: warning: before_remove: the personal config could not be parsed (line 3)\n"; got != want {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+}

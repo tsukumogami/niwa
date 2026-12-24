@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -34,14 +34,14 @@ type MissingSecretCause string
 
 const (
 	// CauseSecretLoggedOut: the provider said its sign-in is missing or
-	// expired, and no value was stored.
-	CauseSecretLoggedOut MissingSecretCause = "the vault sign-in is missing or expired and no earlier value is stored; run `infisical login`"
+	// expired, and no stored value could be used in its place.
+	CauseSecretLoggedOut MissingSecretCause = "the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`"
 	// CauseSecretTimedOut: the provider hadn't answered when its time ended.
 	// niwa can't know why, so the words say only what it can look like and
 	// which command shows it.
-	CauseSecretTimedOut MissingSecretCause = "the vault didn't answer in time and no earlier value is stored; an expired sign-in can look like this, and `niwa status --check-vault` in an instance shows it"
+	CauseSecretTimedOut MissingSecretCause = "the vault didn't answer in time and niwa has no stored value it can use; an expired sign-in can look like this, and `niwa status --check-vault` in an instance shows it"
 	// CauseSecretUnreachable: the provider could not be reached.
-	CauseSecretUnreachable MissingSecretCause = "the vault can't be reached and no earlier value is stored"
+	CauseSecretUnreachable MissingSecretCause = "the vault can't be reached and niwa has no stored value it can use"
 	// CauseSecretNotFound: the provider answered that it has no such key.
 	CauseSecretNotFound MissingSecretCause = "the vault has no such key"
 	// CauseSecretRefused: the provider answered with a refusal.
@@ -56,6 +56,9 @@ const (
 	// CauseSecretUnusable: the value holds a NUL byte, which no process
 	// environment can carry.
 	CauseSecretUnusable MissingSecretCause = "its value can't be put in an environment"
+	// CauseSecretStopped: the name's own reference may be fine, but another
+	// key's failure ended the reading of the layer that holds it.
+	CauseSecretStopped MissingSecretCause = "niwa stopped reading its configuration layer when another key failed"
 	// CauseSecretOther: anything else.
 	CauseSecretOther MissingSecretCause = "it could not be resolved"
 )
@@ -89,15 +92,23 @@ func missingCauseOf(err error) MissingSecretCause {
 	return CauseSecretOther
 }
 
-// hookProviders wraps the providers of one resolution so that each call ends
-// by a deadline earlier than the resolution's own, and remembers why a call
-// failed. It sits under the store fallback, which then sees a call that ran
-// out of time as the timed-out failure it is and decides what to serve by the
-// rules apply and dispatch use.
+// hookProviders asks the providers of one resolution, all at once and each
+// until the same moment, earlier than the resolution's own end. One slow vault
+// then costs only its own keys, never the time to ask the next. The layers are
+// still walked one after the other, by the shared resolver: its calls get the
+// answers from here.
+//
+// It sits under the store fallback, which sees a call that ran out of time as
+// the timed-out failure it is and decides what to serve by the rules apply and
+// dispatch use.
 type hookProviders struct {
-	deadline time.Time
+	// ctx ends when the providers' time does.
+	ctx context.Context
 
-	mu     sync.Mutex
+	// calls holds every call started. It is filled before the walk begins and
+	// only read after.
+	calls map[hookSecretRef]*hookCall
+	// causes says why a call the walk asked for gave no value.
 	causes map[hookSecretRef]MissingSecretCause
 }
 
@@ -108,6 +119,66 @@ type hookSecretRef struct {
 
 func hookRef(layer string, ref vault.Ref) hookSecretRef {
 	return hookSecretRef{layer: layer, provider: ref.ProviderName, path: ref.Path, key: ref.Key}
+}
+
+// hookCall is one call to a provider. The other fields are set before done
+// closes.
+type hookCall struct {
+	done  chan struct{}
+	ref   vault.Ref
+	val   secret.Value
+	token vault.VersionToken
+	err   error
+	// late is set when the answer came after the providers' time had ended.
+	late bool
+}
+
+func newHookProviders(ctx context.Context) *hookProviders {
+	return &hookProviders{
+		ctx:    ctx,
+		calls:  map[hookSecretRef]*hookCall{},
+		causes: map[hookSecretRef]MissingSecretCause{},
+	}
+}
+
+// start asks b's providers for every reference in layer's tables. Each
+// provider answers its own keys one at a time, in a fixed order, since a
+// backend remembers what its first call found.
+func (h *hookProviders) start(b *vault.Bundle, layer hookSecretLayer) {
+	mode := vault.ParseAnonymous
+	if b.HasNamedProviders() {
+		mode = vault.ParseNamed
+	}
+	queues := map[string][]*hookCall{}
+	for _, t := range layer.tables {
+		for _, name := range slices.Sorted(maps.Keys(t.Values)) {
+			ref, err := vault.ParseRef(t.Values[name].Plain, mode)
+			if err != nil {
+				continue // Not a reference, or one the walk reports.
+			}
+			key := hookRef(layer.label, ref)
+			if h.calls[key] == nil {
+				h.calls[key] = &hookCall{done: make(chan struct{}), ref: ref}
+				queues[ref.ProviderName] = append(queues[ref.ProviderName], h.calls[key])
+			}
+		}
+	}
+	for name, queue := range queues {
+		p, err := b.Get(name)
+		if err != nil {
+			continue // Undeclared; parsing the configuration refuses that.
+		}
+		go func() {
+			for _, c := range queue {
+				if h.ctx.Err() != nil {
+					return
+				}
+				c.val, c.token, c.err = p.Resolve(h.ctx, c.ref)
+				c.late = h.ctx.Err() != nil
+				close(c.done)
+			}
+		}()
+	}
 }
 
 // wrap returns the function a layer's bundle wraps its providers with.
@@ -121,16 +192,7 @@ func (h *hookProviders) wrap(layer string) func(vault.Provider) vault.Provider {
 	}
 }
 
-func (h *hookProviders) note(ref hookSecretRef, err error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.causes == nil {
-		h.causes = map[hookSecretRef]MissingSecretCause{}
-	}
-	h.causes[ref] = missingCauseOf(err)
-}
-
-// boundedProvider is a provider whose calls end at the deadline.
+// boundedProvider is a provider that answers from the calls already started.
 type boundedProvider struct {
 	vault.Provider
 	layer string
@@ -145,49 +207,45 @@ type boundedIdentifier struct {
 	vault.StoreIdentifier
 }
 
-// Resolve asks the provider and stops waiting at the deadline. A call cut off
-// there is classified unreachable and timed out, as a backend classifies its
-// own time limit: a backend can't do that for a caller that left. An answer
-// that is in, a missing key or a refusal among them, is returned untouched.
-func (b *boundedProvider) Resolve(ctx context.Context, ref vault.Ref) (secret.Value, vault.VersionToken, error) {
-	val, token, err := b.ask(ctx, ref)
+// Resolve waits for the call's answer, until the providers' time ends. A call
+// with no answer by then is classified unreachable and timed out, as a backend
+// classifies its own time limit: a backend can't do that for a caller that
+// left. An answer that is in, a missing key or a refusal among them, is
+// returned untouched.
+func (b *boundedProvider) Resolve(_ context.Context, ref vault.Ref) (secret.Value, vault.VersionToken, error) {
+	key := hookRef(b.layer, ref)
+	val, token, err := b.h.answer(b.Name(), b.h.calls[key])
 	if err != nil {
-		b.h.note(hookRef(b.layer, ref), err)
+		b.h.causes[key] = missingCauseOf(err)
 	}
 	return val, token, err
 }
 
-func (b *boundedProvider) ask(ctx context.Context, ref vault.Ref) (secret.Value, vault.VersionToken, error) {
-	ctx, cancel := context.WithDeadline(ctx, b.h.deadline)
-	defer cancel()
-	timedOut := func() (secret.Value, vault.VersionToken, error) {
-		err := fmt.Errorf("provider %q did not answer in time: %w", b.Name(), vault.ErrProviderUnreachable)
-		return secret.Value{}, vault.VersionToken{}, vault.Classify(err, vault.FailureClass{Class: vault.ClassUnreachable, Reason: vault.ReasonTimedOut})
+// answer waits for c's answer, until the providers' time ends.
+func (h *hookProviders) answer(provider string, c *hookCall) (secret.Value, vault.VersionToken, error) {
+	if c == nil {
+		return secret.Value{}, vault.VersionToken{}, fmt.Errorf("provider %q was asked for a key no secrets table names", provider)
 	}
-	if ctx.Err() != nil {
-		return timedOut()
-	}
-	type answer struct {
-		val   secret.Value
-		token vault.VersionToken
-		err   error
-	}
-	// Buffered, so a provider that ignores its context can still finish
-	// after nobody is waiting; what it returns then is dropped.
-	done := make(chan answer, 1)
-	go func() {
-		val, token, err := b.Provider.Resolve(ctx, ref)
-		done <- answer{val, token, err}
-	}()
 	select {
-	case a := <-done:
-		if ctx.Err() != nil && cutOff(a.err) {
-			return timedOut()
+	case <-c.done:
+	case <-h.ctx.Done():
+		// The walk may get here long after an answer came in, so an answer
+		// that is there still counts.
+		select {
+		case <-c.done:
+		default:
+			return timedOut(provider)
 		}
-		return a.val, a.token, a.err
-	case <-ctx.Done():
-		return timedOut()
 	}
+	if c.late && cutOff(c.err) {
+		return timedOut(provider)
+	}
+	return c.val, c.token, c.err
+}
+
+func timedOut(provider string) (secret.Value, vault.VersionToken, error) {
+	err := fmt.Errorf("provider %q did not answer in time: %w", provider, vault.ErrProviderUnreachable)
+	return secret.Value{}, vault.VersionToken{}, vault.Classify(err, vault.FailureClass{Class: vault.ClassUnreachable, Reason: vault.ReasonTimedOut})
 }
 
 // cutOff reports whether err, returned after the time ended, says only that
@@ -209,8 +267,6 @@ type hookSecretLayer struct {
 // the order the layers are given (highest precedence first), else what stopped
 // that layer (failed, by label) before it reached the name.
 func (h *hookProviders) cause(name string, layers []hookSecretLayer, failed map[string]MissingSecretCause) MissingSecretCause {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	found := CauseSecretNoValue
 	for _, l := range layers {
 		for _, t := range l.tables {
@@ -222,8 +278,14 @@ func (h *hookProviders) cause(name string, layers []hookSecretLayer, failed map[
 			// so at most one of the two readings was asked.
 			for _, mode := range []vault.ParseMode{vault.ParseNamed, vault.ParseAnonymous} {
 				if ref, err := vault.ParseRef(ms.Plain, mode); err == nil {
-					if c, ok := h.causes[hookRef(l.label, ref)]; ok {
+					key := hookRef(l.label, ref)
+					if c, ok := h.causes[key]; ok {
 						return c
+					}
+					if failed[l.label] != "" {
+						if c, ok := h.unread(key); ok {
+							return c
+						}
 					}
 				}
 			}
@@ -236,6 +298,34 @@ func (h *hookProviders) cause(name string, layers []hookSecretLayer, failed map[
 		}
 	}
 	return found
+}
+
+// unread is the cause for a call the walk never got to, when its own answer is
+// one no stored value could stand in for: the user has that key to fix too.
+func (h *hookProviders) unread(key hookSecretRef) (MissingSecretCause, bool) {
+	c := h.calls[key]
+	if c == nil {
+		return "", false
+	}
+	if _, _, err := h.answer(key.provider, c); err != nil {
+		switch cause := missingCauseOf(err); cause {
+		case CauseSecretRefused, CauseSecretNotFound, CauseSecretNoClient, CauseSecretOther:
+			return cause, true
+		}
+	}
+	return "", false
+}
+
+// stopped is the cause for the names a failed walk of layer took with it. Only
+// a refusal or a failure the resolver doesn't know ends a walk; with neither
+// among the layer's calls, something else did, and no other key is to blame.
+func (h *hookProviders) stopped(layer string) MissingSecretCause {
+	for ref, c := range h.causes {
+		if ref.layer == layer && (c == CauseSecretRefused || c == CauseSecretOther) {
+			return CauseSecretStopped
+		}
+	}
+	return CauseSecretOther
 }
 
 // MissingCauses is why the missing secrets have no value, for text that has

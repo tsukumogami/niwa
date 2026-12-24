@@ -2834,8 +2834,9 @@ below. It may take at most half of the time
 the step has left, and never more than 5 seconds; that time comes out of the
 step's budget, not out of the command's own `timeout`. The providers get four
 fifths of it (4 of the 5 seconds), and the rest is for reading the stored
-values. A provider that hasn't answered by then counts as timed out, however
-long its own limits are.
+values. They are all asked at once, so a slow vault takes no time from another.
+A provider that hasn't answered by then counts as timed out, however long its
+own limits are.
 
 **A name with no value.** The two commands differ here, because one runs before
 the removal and the other after it.
@@ -2847,7 +2848,7 @@ its failure would read as a decision to keep the path. The path is kept as
 the same reason:
 
 ```
-niwa: kept <instance>: [session.before_remove] was not started: its secrets list names keys with no value: MY_TOOL_ACCESS_KEY (the vault sign-in is missing or expired and no earlier value is stored; run `infisical login`). Either store a value (`niwa apply` does once the vault gives one) or take the key off that list
+niwa: kept <instance>: [session.before_remove] was not started: its secrets list names keys with no value: MY_TOOL_ACCESS_KEY (the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`). Either store a value (`niwa apply` does once the vault gives one) or take the key off that list
 ```
 
 There are two ways out. Store a value: sign in and run `niwa apply`, which
@@ -2857,9 +2858,13 @@ layer. Or, when the command can answer without the key, take it off
 
 The reason tells these apart: the sign-in is missing or expired, the vault
 didn't answer in time, it can't be reached, it has no such key, it refused
-access, its client isn't installed, and no configuration layer gives the key a
-value. niwa can't tell why a vault stayed silent. An expired sign-in can look
-like that, and `niwa status --check-vault`, run in an instance, asks the vault
+access, its client isn't installed, no configuration layer gives the key a
+value, and niwa stopped reading the key's layer because another key in it was
+refused. When niwa ran into something else, such as a configuration file it
+couldn't read, a warning line before the reason says what.
+
+niwa can't tell why a vault stayed silent. An expired sign-in can look like
+that, and `niwa status --check-vault`, run in an instance, asks the vault
 without niwa's short limit and shows what it says.
 
 `on_reap` still runs, without the missing name. The session it is about is

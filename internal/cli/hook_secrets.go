@@ -55,7 +55,8 @@ func hookSecretsBound(left time.Duration) time.Duration {
 type stepSecrets struct {
 	// required says the command isn't started without every listed value. The
 	// caller then reports what is missing itself (missingReason), and get
-	// prints no line saying the command runs without it.
+	// prints only what went wrong, if anything did, and no line saying the
+	// command runs without it.
 	required bool
 	done     bool
 	secrets  *workspace.HookSecrets
@@ -84,6 +85,11 @@ func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, nam
 	}
 	for _, stale := range s.secrets.Stale {
 		warn(fmt.Sprintf("niwa: warning: %s: %s", what, scrubOnReapText(stale, maxStaleNoticeBytes)))
+	}
+	if len(s.secrets.Missing) > 0 && s.required && s.secrets.Problem != "" {
+		// The kept line's reason holds fixed words only, so what niwa ran
+		// into, such as the file it couldn't read, gets a line of its own.
+		warn(fmt.Sprintf("niwa: warning: %s: %s", what, scrubOnReapText(s.secrets.Problem, 400)))
 	}
 	if len(s.secrets.Missing) > 0 && !s.required {
 		why := s.secrets.MissingCauses()

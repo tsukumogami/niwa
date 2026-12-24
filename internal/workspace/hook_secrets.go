@@ -259,7 +259,9 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 	storeDir, _ := store.Dir()
 	notices := fallbacknotice.New(nil)
 	fallback := storefallback.NewSession(storeDir, notices, nil)
-	providers := &hookProviders{deadline: askUntil}
+	askCtx, stopAsking := context.WithDeadline(ctx, askUntil)
+	defer stopAsking()
+	providers := newHookProviders(askCtx)
 	// failed is what stopped a whole layer, by its label.
 	failed := map[string]MissingSecretCause{}
 	unreadable := false
@@ -313,9 +315,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 	// Tokens for the team and overlay providers, only when one of them has
 	// a listed vault reference to resolve.
 	if layerNeedsVault(base.Env.Secrets, base.Claude.Env.Secrets) || (overlayEnv != nil && layerNeedsVault(overlayEnv.Secrets)) {
-		// Fetching a token asks a provider too, so it shares their time.
-		askCtx, cancel := context.WithDeadline(ctx, askUntil)
-		defer cancel()
+		// Fetching a token asks a provider too, so it comes out of their time.
 		pool, closePool, err := hookCredentialPool(askCtx, personal, req.SkipCredentialSync)
 		if err != nil {
 			problems = append(problems, err)
@@ -335,80 +335,90 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 		}
 	}
 
-	bundle := func(vr *config.VaultRegistry, label string) (*vault.Bundle, error) {
-		b, err := resolve.BuildBundle(ctx, req.Registry, vr, label)
-		if err != nil {
-			failed[label] = CauseSecretOther
-			return nil, err
+	baseTables := hookSecretLayer{baseLayer, []config.EnvVarsTable{base.Claude.Env.Secrets, base.Env.Secrets}}
+	layers := []hookSecretLayer{baseTables}
+	var bundles []*vault.Bundle
+	defer func() {
+		stopAsking()
+		for _, b := range bundles {
+			_ = b.CloseAll()
 		}
+	}()
+	// bundle opens a layer's providers and starts asking them. Every layer's
+	// is opened before the first is walked, so they are all asked at once.
+	bundle := func(vr *config.VaultRegistry, layer hookSecretLayer) *vault.Bundle {
+		b, err := resolve.BuildBundle(ctx, req.Registry, vr, layer.label)
+		if err != nil {
+			failed[layer.label] = CauseSecretOther
+			problems = append(problems, err)
+			return nil
+		}
+		bundles = append(bundles, b)
+		providers.start(b, layer)
 		// The time bound sits under the fallback, so the fallback judges a
 		// call that ran out of time like any other failure.
-		return b.Wrap(providers.wrap(label)).Wrap(fallback.Wrap), nil
+		return b.Wrap(providers.wrap(layer.label)).Wrap(fallback.Wrap)
 	}
-	layers := []hookSecretLayer{{baseLayer, []config.EnvVarsTable{base.Claude.Env.Secrets, base.Env.Secrets}}}
+	// stop records what a failed walk means for the layer's names. A refusal
+	// is said in full by its cause, so the vault's own text isn't repeated.
+	stop := func(label, what string, err error) {
+		failed[label] = providers.stopped(label)
+		if missingCauseOf(err) != CauseSecretRefused {
+			problems = append(problems, fmt.Errorf("resolving %s's secrets: %w", what, err))
+		}
+	}
+	var baseBundle, overlayBundle, personalBundle *vault.Bundle
+	if layerNeedsBundle(base.Env.Secrets, base.Claude.Env.Secrets) {
+		baseBundle = bundle(base.Vault, baseTables)
+	}
 	if overlayEnv != nil {
-		layers = append(layers, hookSecretLayer{overlayLayer, []config.EnvVarsTable{overlayEnv.Secrets}})
+		overlayTables := hookSecretLayer{overlayLayer, []config.EnvVarsTable{overlayEnv.Secrets}}
+		layers = append(layers, overlayTables)
+		overlayBundle = bundle(overlayVault, overlayTables)
 	}
 	if personal != nil {
-		layers = append([]hookSecretLayer{{personalLayer, personalTables(personal, req.Config.Workspace.Name)}}, layers...)
+		tables := hookSecretLayer{personalLayer, personalTables(personal, req.Config.Workspace.Name)}
+		layers = append([]hookSecretLayer{tables}, layers...)
+		if globalOverrideHasValues(personal) {
+			personalBundle = bundle(personal.Global.Vault, tables)
+		}
 	}
 
 	// The workspace config.
 	merged := base
-	if layerNeedsBundle(base.Env.Secrets, base.Claude.Env.Secrets) {
-		b, err := bundle(base.Vault, baseLayer)
+	if baseBundle != nil {
+		resolved, err := resolve.ResolveWorkspace(ctx, base, resolve.ResolveOptions{TeamBundle: baseBundle})
 		if err != nil {
-			problems = append(problems, err)
+			stop(baseLayer, "the workspace config", err)
 		} else {
-			defer b.CloseAll()
-			resolved, err := resolve.ResolveWorkspace(ctx, base, resolve.ResolveOptions{TeamBundle: b})
-			if err != nil {
-				failed[baseLayer] = missingCauseOf(err)
-				problems = append(problems, fmt.Errorf("resolving the workspace config's secrets: %w", err))
-			} else {
-				merged = resolved
-			}
+			merged = resolved
 		}
 	}
 
 	// The workspace overlay: fills only what the workspace config has no
 	// value for, as MergeWorkspaceOverlay does.
-	if overlayEnv != nil {
-		b, err := bundle(overlayVault, overlayLayer)
+	if overlayBundle != nil {
+		resolved, err := resolve.ResolveWorkspace(ctx, &config.WorkspaceConfig{Env: *overlayEnv}, resolve.ResolveOptions{TeamBundle: overlayBundle})
 		if err != nil {
-			problems = append(problems, err)
+			stop(overlayLayer, "the workspace overlay", err)
 		} else {
-			defer b.CloseAll()
-			resolved, err := resolve.ResolveWorkspace(ctx, &config.WorkspaceConfig{Env: *overlayEnv}, resolve.ResolveOptions{TeamBundle: b})
-			if err != nil {
-				failed[overlayLayer] = missingCauseOf(err)
-				problems = append(problems, fmt.Errorf("resolving the workspace overlay's secrets: %w", err))
-			} else {
-				merged = withOverlaySecrets(merged, resolved.Env.Secrets.Values)
-			}
+			merged = withOverlaySecrets(merged, resolved.Env.Secrets.Values)
 		}
 	}
 
 	// The personal config: wins per key.
-	if personal != nil && globalOverrideHasValues(personal) {
-		b, err := bundle(personal.Global.Vault, personalLayer)
+	if personalBundle != nil {
+		resolved, err := resolve.ResolveGlobalOverride(ctx, personal, resolve.ResolveOptions{PersonalBundle: personalBundle})
 		if err != nil {
-			problems = append(problems, err)
+			stop(personalLayer, "the personal config", err)
 		} else {
-			defer b.CloseAll()
-			resolved, err := resolve.ResolveGlobalOverride(ctx, personal, resolve.ResolveOptions{PersonalBundle: b})
+			flat := ResolveGlobalOverride(resolved, req.Config.Workspace.Name)
+			m, err := MergeGlobalOverride(merged, flat, req.GlobalConfigDir)
 			if err != nil {
-				failed[personalLayer] = missingCauseOf(err)
-				problems = append(problems, fmt.Errorf("resolving the personal config's secrets: %w", err))
+				failed[personalLayer] = CauseSecretOther
+				problems = append(problems, err)
 			} else {
-				flat := ResolveGlobalOverride(resolved, req.Config.Workspace.Name)
-				m, err := MergeGlobalOverride(merged, flat, req.GlobalConfigDir)
-				if err != nil {
-					failed[personalLayer] = CauseSecretOther
-					problems = append(problems, err)
-				} else {
-					merged = m
-				}
+				merged = m
 			}
 		}
 	}

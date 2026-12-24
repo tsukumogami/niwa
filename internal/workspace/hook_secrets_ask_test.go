@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -136,23 +138,119 @@ func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 	}
 }
 
-// A slow provider costs only its own keys: a value another provider gave is
-// fresh, and says nothing about being stale. The first provider asked is the
-// one that answers, since keys are asked for in order.
+// A slow provider costs only its own keys, whichever is asked for first: the
+// other provider's value is fresh, and says nothing about being stale.
 func TestResolveHookSecretsSlowProviderLeavesTheOthersFresh(t *testing.T) {
+	const slowFirst = `
+[vault.providers.slow]
+kind = "hookproject"
+project = "slow"
+
+[vault.providers.fast]
+kind = "hookproject"
+project = "fast"
+
+[env.secrets]
+A_FROM_SLOW = "vault://slow/shared-key"
+B_FROM_FAST = "vault://fast/shared-key"
+C_FROM_SLOW = "vault://slow/shared-key"
+`
 	isolateHookEnv(t)
 	storeProjectValue(t, "slow", "shared-key", "fake-stored-slow-1a")
 	storeProjectValue(t, "fast", "shared-key", "fake-stored-fast-2b")
+	names := []string{"A_FROM_SLOW", "B_FROM_FAST", "C_FROM_SLOW"}
 	h := resolveProjects(t, projectVault{
 		"slow": {delay: time.Minute},
-		"fast": {values: map[string]string{"shared-key": "fake-fresh-fast-3c"}},
-	}, 300*time.Millisecond, twoProjects, "FROM_SLOW", "FROM_FAST")
-	want := map[string]string{"FROM_SLOW": "fake-stored-slow-1a", "FROM_FAST": "fake-fresh-fast-3c"}
-	if got := secretEnvMap(h, []string{"FROM_SLOW", "FROM_FAST"}); !maps.Equal(got, want) {
+		"fast": {delay: 50 * time.Millisecond, values: map[string]string{"shared-key": "fake-fresh-fast-3c"}},
+	}, 500*time.Millisecond, slowFirst, names...)
+	want := map[string]string{"A_FROM_SLOW": "fake-stored-slow-1a", "B_FROM_FAST": "fake-fresh-fast-3c", "C_FROM_SLOW": "fake-stored-slow-1a"}
+	if got := secretEnvMap(h, names); !maps.Equal(got, want) {
 		t.Errorf("resolved %v, want %v", got, want)
 	}
 	if len(h.Stale) != 1 || !strings.Contains(h.Stale[0], "project slow") {
 		t.Errorf("stale notices = %q, want one, for the slow project", h.Stale)
+	}
+}
+
+// Nor does a slow provider change what another one answered: a key that
+// provider says it doesn't have is still missing for that reason, and its
+// stored value isn't used.
+func TestResolveHookSecretsBelievesTheProviderBesideASlowOne(t *testing.T) {
+	isolateHookEnv(t)
+	storeProjectValue(t, "fast", "shared-key", "fake-stored-fast-2b")
+	body := strings.NewReplacer("FROM_SLOW", "A_SLOW", "FROM_FAST", "B_FAST").Replace(twoProjects)
+	h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}, "fast": {}}, 300*time.Millisecond, body, "A_SLOW", "B_FAST")
+	want := "A_SLOW (" + string(CauseSecretTimedOut) + "), B_FAST (" + string(CauseSecretNotFound) + ")"
+	if got := h.DescribeMissing(); got != want || h.Resolved() != 0 {
+		t.Errorf("resolved %d and described as\n  %s\nwant\n  %s", h.Resolved(), got, want)
+	}
+}
+
+// openStall is a backend that hangs before there is a provider to ask, and
+// ignores its context.
+type openStall chan struct{}
+
+func (openStall) Kind() string { return "hookproject" }
+func (o openStall) Open(context.Context, vault.ProviderConfig) (vault.Provider, error) {
+	<-o
+	return nil, errors.New("released")
+}
+
+// Whatever hangs outside the providers' own calls still ends with the limit.
+func TestResolveHookSecretsEndsWhenOpeningAProviderHangs(t *testing.T) {
+	isolateHookEnv(t)
+	hang := make(openStall)
+	t.Cleanup(func() { close(hang) })
+	reg := vault.NewRegistry()
+	if err := reg.Register(hang); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	h := ResolveHookSecrets(context.Background(), HookSecretsRequest{
+		Names: []string{"FROM_SLOW"}, Config: parseHookConfig(t, twoProjects), Timeout: 100 * time.Millisecond,
+		Registry: reg, SkipCredentialSync: true,
+	})
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("resolution took %s with a 100ms limit", took)
+	}
+	if want := "FROM_SLOW (" + string(CauseSecretTimedOut) + ")"; h.DescribeMissing() != want || !strings.Contains(h.Problem, "longer than 100ms") {
+		t.Errorf("described as %q with problem %q", h.DescribeMissing(), h.Problem)
+	}
+}
+
+// A personal config that can't be parsed may hold the value, so the name isn't
+// said to have none; and a key only the personal layer supplies gets that
+// layer's cause.
+func TestDescribeMissingFromThePersonalLayer(t *testing.T) {
+	const declared = `
+[env.secrets.optional]
+A_KEY = "supplied by each person"
+`
+	for _, c := range []struct {
+		name, personal string
+		cause          MissingSecretCause
+	}{
+		{"unreadable", "[global.env.secrets]\nA_KEY = unquoted", CauseSecretUnreadable},
+		{"no such key", "[global.vault.provider]\nkind = \"hookproject\"\nproject = \"mine\"\n\n[global.env.secrets]\nA_KEY = \"vault://absent\"", CauseSecretNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			isolateHookEnv(t)
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, GlobalConfigOverrideFile), []byte(c.personal), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			reg := vault.NewRegistry()
+			if err := reg.Register(projectVault{}); err != nil {
+				t.Fatal(err)
+			}
+			h := ResolveHookSecrets(context.Background(), HookSecretsRequest{
+				Names: []string{"A_KEY"}, Config: parseHookConfig(t, declared), GlobalConfigDir: dir,
+				Timeout: time.Second, Registry: reg, SkipCredentialSync: true,
+			})
+			if want := "A_KEY (" + string(c.cause) + ")"; h.DescribeMissing() != want {
+				t.Errorf("described as %q, want %q", h.DescribeMissing(), want)
+			}
+		})
 	}
 }
 
@@ -202,12 +300,12 @@ E_KEY = "declared, supplied by no layer here"
 	}
 }
 
-// A refusal stops its whole layer. The keys it stopped read as refused too,
-// and the key that stops it is the same one every time.
+// A refusal stops its whole layer. A key the vault answered for says another
+// key stopped it, and one with a failure of its own says that, the same way
+// every time.
 func TestDescribeMissingAfterARefusalIsTheSameEveryTime(t *testing.T) {
 	isolateHookEnv(t)
 	refused := vault.Classify(errors.New("fake-provider-text"), vault.FailureClass{Class: vault.ClassAnswered, HTTPStatus: 403})
-	broken := errors.New("fake-provider-defect")
 	body := `
 [vault.providers.team]
 kind = "hookproject"
@@ -217,16 +315,17 @@ project = "team"
 A_KEY = "vault://team/a"
 B_KEY = "vault://team/b"
 C_KEY = "vault://team/c"
+D_KEY = "vault://team/d"
 `
-	want := "A_KEY, B_KEY, C_KEY (" + string(CauseSecretRefused) + ")"
+	want := "A_KEY, D_KEY (" + string(CauseSecretStopped) + "), B_KEY (" + string(CauseSecretRefused) + "), C_KEY (" + string(CauseSecretNotFound) + ")"
 	for range 20 {
-		h := resolveProjects(t, projectVault{"team": {errs: map[string]error{"a": refused, "b": broken, "c": broken}}},
-			time.Second, body, "A_KEY", "B_KEY", "C_KEY")
+		h := resolveProjects(t, projectVault{"team": {values: map[string]string{"a": "fake-value-a", "d": "fake-value-d"}, errs: map[string]error{"b": refused}}},
+			time.Second, body, "A_KEY", "B_KEY", "C_KEY", "D_KEY")
 		if got := h.DescribeMissing(); got != want {
 			t.Fatalf("described as\n  %s\nwant\n  %s", got, want)
 		}
-		if strings.Contains(h.DescribeMissing(), "fake-provider") {
-			t.Fatal("a cause quotes the provider")
+		if h.Problem != "" {
+			t.Fatalf("the refusal's cause says it all, and the problem adds %q", h.Problem)
 		}
 	}
 }
