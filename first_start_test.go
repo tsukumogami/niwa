@@ -9,8 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,6 +77,61 @@ type launchReply struct {
 	Output string
 }
 
+// request is what the outside program reads on its standard input.
+func (w *launchFixture) request(t *testing.T, request map[string]any) []byte {
+	t.Helper()
+	in, err := json.Marshal(map[string]any{
+		"Workspace": w.root, "Niwa": w.niwa, "Shell": theShell, "SessionID": heldSession, "Task": w.task,
+		"LeaveOut": []string{"OTEL_RESOURCE_ATTRIBUTES", "ONLY_THE_PROGRAMS"},
+		"Request":  request,
+		"Holder":   example,
+	})
+	must(t, err)
+	return in
+}
+
+// detachedRun is an outside program that isn't below this process, and so not
+// below an agent that runs the tests.
+type detachedRun struct {
+	cmd            *exec.Cmd
+	stdout, stderr bytes.Buffer
+	status         string
+}
+
+// detached starts the outside program as a shell's child whose own parent has
+// ended. The shell waits for that, so the program never sees its first parent,
+// and the variables a shell sets are left out.
+func (w *launchFixture) detached(t *testing.T, program string, in []byte) *detachedRun {
+	t.Helper()
+	const child = `while [ "$(ps -o ppid= -p $$ | tr -d ' ')" = "$1" ]; do sleep 0.02; done
+env -u PWD -u OLDPWD -u SHLVL -u _ "$2" -launch <&3 3<&-
+echo $? > "$3"`
+	r := &detachedRun{status: filepath.Join(t.TempDir(), "status")}
+	r.cmd = exec.Command("/bin/sh", "-c", `exec 3<&0; /bin/sh -c "$1" child $$ "$2" "$3" &`, "parent", child, program, r.status)
+	r.cmd.Dir, r.cmd.Env, r.cmd.Stdin = w.base, w.env, bytes.NewReader(in)
+	r.cmd.Stdout, r.cmd.Stderr = &r.stdout, &r.stderr
+	r.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, r.cmd.Start())
+	t.Cleanup(r.kill)
+	return r
+}
+
+// kill ends the program and everything it started.
+func (r *detachedRun) kill() {
+	_ = syscall.Kill(-r.cmd.Process.Pid, syscall.SIGKILL)
+	_ = r.cmd.Wait()
+}
+
+// wait is what the program printed and its exit status.
+func (r *detachedRun) wait(t *testing.T) result {
+	t.Helper()
+	// The program holds the pipes open until it ends.
+	must(t, r.cmd.Wait())
+	exit, err := strconv.Atoi(strings.TrimSpace(string(contents(t, r.status))))
+	must(t, err)
+	return result{stdout: r.stdout.String(), stderr: r.stderr.String(), exit: exit}
+}
+
 // startOutside has the outside program start a session, and returns what it
 // said, the stand-in's one recorded start of the session and the first message
 // that reached it. The other starts are niwa's question for the version and the
@@ -82,26 +139,12 @@ type launchReply struct {
 func (w *launchFixture) startOutside(t *testing.T, program string, request map[string]any) (launchReply, agentStart, string) {
 	t.Helper()
 	w.newStarts(t)
-	ask := map[string]any{
-		"Workspace": w.root, "Niwa": w.niwa, "Shell": theShell, "SessionID": heldSession, "Task": w.task,
-		"LeaveOut": []string{"OTEL_RESOURCE_ATTRIBUTES", "ONLY_THE_PROGRAMS"},
-		"Request":  request,
-		"Holder":   map[string]string{"Program": "example-host", "CopyID": "copy 1"},
-	}
-	in, err := json.Marshal(ask)
-	must(t, err)
-	cmd := exec.Command(program, "-launch")
-	cmd.Dir, cmd.Env, cmd.Stdin = w.base, w.env, bytes.NewReader(in)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("the outside program: %v\n%s", err, stderr.String())
-	}
-	if stderr.Len() > 0 {
-		t.Errorf("the outside program's standard error has\n%s", stderr.String())
+	out := w.detached(t, program, w.request(t, request)).wait(t)
+	if out.exit != 0 || out.stderr != "" {
+		t.Fatalf("the outside program exits %d:\n%s", out.exit, out.stderr)
 	}
 	var reply launchReply
-	dec := json.NewDecoder(&stdout)
+	dec := json.NewDecoder(strings.NewReader(out.stdout))
 	if err := dec.Decode(&reply); err != nil || dec.More() {
 		t.Fatalf("the outside program's standard output isn't its one document: %v", err)
 	}

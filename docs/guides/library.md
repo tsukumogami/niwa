@@ -200,6 +200,8 @@ word.
 | `disk-floor` | prepare | too little room. `*niwa.LowDiskError` has both amounts |
 | `claude-not-found` | prepare | no Claude Code on the `PATH` in `Env` |
 | `environment-mismatch` | prepare | a variable isn't the same as the process's. `*niwa.VariableError` names it |
+| `inside-agent-session` | prepare | the program runs in an agent's session |
+| `caller-unplaced` | prepare | niwa can't tell whether it does |
 | `permission-mode-unsupported` | prepare | the launch would use `auto` or `dontAsk` |
 | `permission-mode-too-loose` | prepare | the request names a looser mode than it may |
 | `authority-unsupported` | prepare | the request asks for a level or grants. No program can have either yet |
@@ -278,6 +280,10 @@ The three calls are for throwaway sessions in a workspace of their own.
   session's authority don't check yet whether a program holds the session.
 - **Don't run an installed niwa's `niwa reap` there.** It may remove an unchanged
   worktree that niwa's worktree hook made in a held instance.
+- **A program that runs in an agent's session is refused**, and so is one niwa
+  can't place. niwa looks at the names of the process's variables, then at the
+  processes above it. A test an agent runs is refused too, unless it starts your
+  program detached and without the agent's variables.
 - **git and setup scripts see your program's own variables**, the ones `Env`
   leaves out included, so the process must hold no credentials.
 - **Hooks run the first niwa on the `PATH`**, and `NiwaPath` only when there is

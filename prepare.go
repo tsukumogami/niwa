@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -132,9 +133,10 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // not-workspace-root, folder-missing, mid-refresh, config-unreadable,
 // config-syntax, config-invalid, global-config-unreadable,
 // global-config-invalid, disk-floor (a *LowDiskError), claude-not-found,
-// environment-mismatch (a *VariableError), permission-mode-unsupported and
-// permission-mode-too-loose (a *PermissionModeError), authority-unsupported,
-// request-invalid and failed (a *StepError when a child process failed).
+// environment-mismatch (a *VariableError), inside-agent-session,
+// caller-unplaced, permission-mode-unsupported and permission-mode-too-loose
+// (a *PermissionModeError), authority-unsupported, request-invalid and failed
+// (a *StepError when a child process failed).
 // Every one but failed is given before anything is created, and a call that
 // fails leaves no instance.
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
@@ -180,6 +182,9 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	posture, err := provision.DeclaredPosture(root, cfg, gc)
 	if err != nil {
 		return nil, fmt.Errorf("reading the workspace's permissions setting: %w", err)
+	}
+	if err := refuseInsideAgent(); err != nil {
+		return nil, err
 	}
 	if _, err := launchPermissionMode(opts.Request.PermissionMode, gc, posture, spec); err != nil {
 		return nil, err
@@ -279,6 +284,24 @@ func launchPermissionMode(requested string, gc *config.GlobalConfig, posture str
 		return "", enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
 	}
 	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags)
+}
+
+// refuseInsideAgent refuses a caller that runs in an agent's session, or may:
+// the session it started could have a looser mode than the agent has. It reads
+// the names of variables and never a value.
+func refuseInsideAgent() error {
+	const wayOut = "during the trial a session is prepared only outside an agent's session"
+	if name := callerplace.OwnAgentVariable(); name != "" {
+		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s is set); %s", name, wayOut)
+	}
+	switch above := callerplace.Ancestry(); above.Verdict {
+	case callerplace.AncestryNone:
+		return nil
+	case callerplace.AncestryAgent:
+		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s); %s", above.Detail, wayOut)
+	default:
+		return enginebase.Refuse(clidoc.ReasonCallerUnplaced, "niwa can't tell whether this program runs in an agent's session (%s); %s", above.Detail, wayOut)
+	}
 }
 
 // settle works out the launch from the instance as it was created.

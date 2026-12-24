@@ -1,8 +1,9 @@
 package callerplace
 
 import (
+	"maps"
 	"os"
-	"sort"
+	"slices"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -29,6 +30,18 @@ var (
 // /dev/tty opens.
 func Terminal() bool { return terminal() }
 
+// OwnAgentVariable is the name of a variable an agent's session sets that this
+// process's own environment holds, and "" when it holds none. No value is read
+// out.
+func OwnAgentVariable() string {
+	for _, n := range slices.Sorted(maps.Keys(processSignals().envNames)) {
+		if _, ok := lookupEnv(n); ok {
+			return n
+		}
+	}
+	return ""
+}
+
 // Place composes the caller key, the ancestor walk and the terminal check
 // into an attribution for niwa's caller.
 //
@@ -50,16 +63,8 @@ func Place(root string) attribution.Attribution {
 		}
 		return attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}
 	}
-	sig := processSignals()
-	names := make([]string, 0, len(sig.envNames))
-	for n := range sig.envNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		if _, ok := lookupEnv(n); ok {
-			return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}
-		}
+	if n := OwnAgentVariable(); n != "" {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}
 	}
 	switch anc := Ancestry(); anc.Verdict {
 	case AncestryAgent:

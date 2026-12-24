@@ -14,6 +14,7 @@ const (
 	ReasonPermissionModeUnsupported = "permission-mode-unsupported"
 	ReasonPermissionModeTooLoose    = "permission-mode-too-loose"
 	ReasonAuthorityUnsupported      = "authority-unsupported"
+	ReasonInsideAgentSession        = "inside-agent-session"
 	ReasonRequestInvalid            = "request-invalid"
 	ReasonSessionIDInvalid          = "session-id-invalid"
 	ReasonHolderNameInvalid         = "holder-name-invalid"
@@ -29,6 +30,7 @@ var libraryReasons = []string{
 	ReasonPermissionModeUnsupported,
 	ReasonPermissionModeTooLoose,
 	ReasonAuthorityUnsupported,
+	ReasonInsideAgentSession,
 	ReasonRequestInvalid,
 	ReasonSessionIDInvalid,
 	ReasonHolderNameInvalid,

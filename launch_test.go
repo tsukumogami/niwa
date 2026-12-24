@@ -13,17 +13,16 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -741,24 +740,13 @@ exec /usr/bin/git "$@"
 				w := launchHere(t, recordedKind{name: "skips"})
 				w.env = append(w.env, "BASE="+w.base)
 				c.setup(t, w)
-				in, err := json.Marshal(map[string]any{
-					"Workspace": w.root, "Niwa": w.niwa, "Shell": theShell, "SessionID": heldSession, "Task": w.task,
-					"LeaveOut": []string{"OTEL_RESOURCE_ATTRIBUTES"}, "Request": map[string]any{}, "Holder": example,
-				})
-				must(t, err)
-				cmd := exec.Command(p.outside, "-launch")
-				cmd.Dir, cmd.Env, cmd.Stdin = w.base, w.env, bytes.NewReader(in)
-				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-				must(t, cmd.Start())
-				kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-				defer kill()
+				run := w.detached(t, p.outside, w.request(t, map[string]any{}))
 				for deadline := time.Now().Add(time.Minute); !isThere(filepath.Join(w.base, "reached")); time.Sleep(20 * time.Millisecond) {
 					if time.Now().After(deadline) {
 						t.Fatal("prepare never got to where it is killed")
 					}
 				}
-				kill()
-				_ = cmd.Wait()
+				run.kill()
 				_ = os.Remove(filepath.Join(w.bin, "git"))
 
 				left := w.instances(t)
@@ -786,6 +774,65 @@ exec /usr/bin/git "$@"
 					t.Error("the file is gone")
 				}
 			})
+		}
+	}
+}
+
+// A program in an agent's session, or one niwa can't place, prepares nothing,
+// and the same call from anywhere else does.
+func TestPrepareInsideAnAgent(t *testing.T) {
+	verdict := func(v callerplace.Verdict) callerplace.AncestryVerdict {
+		return callerplace.AncestryVerdict{Verdict: v, Detail: "process 7 of the test"}
+	}
+	for _, c := range []struct {
+		name, variable string
+		above          callerplace.Verdict
+		reason, says   string
+	}{
+		{"nothing of an agent's", "", callerplace.AncestryNone, "", ""},
+		{"a variable of Claude Code's", "CLAUDECODE", callerplace.AncestryNone, "inside-agent-session", "CLAUDECODE"},
+		{"a caller key", "NIWA_CALLER_KEY", callerplace.AncestryNone, "inside-agent-session", "NIWA_CALLER_KEY"},
+		{"an agent above", "", callerplace.AncestryAgent, "inside-agent-session", "process 7"},
+		{"a process above that can't be read", "", callerplace.AncestryUnknown, "caller-unplaced", "process 7"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := launchHere(t, recordedKind{name: "skips"})
+			t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict { return verdict(c.above) }))
+			o := w.options()
+			if c.variable != "" {
+				must(t, os.Setenv(c.variable, "planted-value"))
+			}
+			before := w.files(t)
+			_, err := niwa.PrepareInstance(t.Context(), o)
+			if c.reason == "" {
+				must(t, err)
+				return
+			}
+			if reason := reasonOf(t, "PrepareInstance", err); reason != c.reason {
+				t.Errorf("the reason is %s, want %s: %v", reason, c.reason, err)
+			}
+			if !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), "planted-value") {
+				t.Errorf("the message is %v", err)
+			}
+			if after := w.files(t); len(after) != len(before) {
+				t.Errorf("the refusal left %d files, and %d were there", len(after), len(before))
+			}
+		})
+	}
+}
+
+// Started below this test with an agent's variable, the program a caller builds
+// is refused as well, and started detached without one it isn't.
+func TestTheOutsideProgramInsideAnAgent(t *testing.T) {
+	p := outsideProgram(t)
+	for _, inside := range []bool{false, true} {
+		w := newLaunchFixture(t, p.niwa, p.agent, recordedKind{name: "skips"})
+		if inside {
+			w.env = append(w.env, "CLAUDECODE=1")
+		}
+		out := w.detached(t, p.outside, w.request(t, map[string]any{})).wait(t)
+		if refused := strings.Contains(out.stderr, "agent's session"); refused != inside || (out.exit != 0) != inside {
+			t.Errorf("with an agent's variable: %v, it exits %d:\n%s", inside, out.exit, out.stderr)
 		}
 	}
 }
