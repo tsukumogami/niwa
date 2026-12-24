@@ -350,7 +350,8 @@ type ManagedFile struct {
 	Sources           []SourceEntry `json:"sources,omitempty"`
 	Generated         time.Time     `json:"generated"`
 	// Provisioned marks a file recorded right after the instance was
-	// provisioned (RecordProvisionedFiles), not one the apply pipeline
+	// provisioned (RecordProvisionedFiles) or after an apply's plugin
+	// pre-warm wrote it (prewarmWatch), not one the apply pipeline
 	// produces: an apply carries its record while the file still holds the
 	// recorded bytes, and never deletes the file.
 	Provisioned bool `json:"provisioned,omitempty"`
