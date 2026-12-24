@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -286,12 +284,6 @@ func validateRequestedSkill(skill string) error {
 		return nil
 	}
 	return fmt.Errorf("--skill %q is not of the form <plugin>:<name> (lowercase letters, digits and dashes)", skill)
-}
-
-// briefDigest is a brief's content identity: never its path or file name.
-func briefDigest(content []byte) string {
-	sum := sha256.Sum256(content)
-	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // briefBeforeOpen runs between readBriefFile's checks and its open. It does

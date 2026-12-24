@@ -184,8 +184,8 @@ func TestValidateRequestedSkill(t *testing.T) {
 func TestBriefDigest(t *testing.T) {
 	// sha256("hello\n")
 	const want = "sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
-	if got := briefDigest([]byte("hello\n")); got != want {
-		t.Fatalf("briefDigest = %s, want %s", got, want)
+	if got := launchplan.BriefDigest([]byte("hello\n")); got != want {
+		t.Fatalf("BriefDigest = %s, want %s", got, want)
 	}
 }
 

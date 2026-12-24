@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -128,7 +129,7 @@ func TestDispatch_Lineage_FullSet(t *testing.T) {
 		"niwa.dispatch.slug":     "auth-layer",
 		"niwa.parent.session.id": "caller-session-0001",
 		"niwa.requested.skill":   "shirabe:scope",
-		"niwa.brief.id":          briefDigest([]byte("the brief\n")),
+		"niwa.brief.id":          launchplan.BriefDigest([]byte("the brief\n")),
 		"niwa.workspace":         "test-ws",
 		"niwa.authority.level":   "autonomous",
 		"niwa.authority.grant":   "none",
@@ -172,7 +173,7 @@ func TestDispatch_Lineage_DefaultsWithoutFlags(t *testing.T) {
 		t.Fatalf("dispatch: %v", err)
 	}
 	attrs, order := attributeMap(t, got.settings)
-	if attrs["niwa.brief.id"] != briefDigest([]byte("do a thing")) {
+	if attrs["niwa.brief.id"] != launchplan.BriefDigest([]byte("do a thing")) {
 		t.Errorf("without --brief the brief id is the prompt's digest, got %q", attrs["niwa.brief.id"])
 	}
 	for _, absent := range []string{"niwa.dispatch.slug", "niwa.parent.session.id", "niwa.requested.skill"} {

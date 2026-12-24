@@ -1,6 +1,8 @@
 package launchplan
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"regexp"
@@ -116,4 +118,10 @@ func AttributeWorkspace(cfg *config.WorkspaceConfig, warn io.Writer) string {
 		return ""
 	}
 	return cfg.Workspace.Name
+}
+
+// BriefDigest is a brief's content identity: never its path or file name.
+func BriefDigest(content []byte) string {
+	sum := sha256.Sum256(content)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }

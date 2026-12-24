@@ -657,14 +657,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err := validateRequestedSkill(dispatchSkill); err != nil {
 		return dispatchUsage(fmt.Errorf("niwa: error: %w", err))
 	}
-	briefID := briefDigest([]byte(prompt))
+	briefID := launchplan.BriefDigest([]byte(prompt))
 	var briefContent []byte
 	if dispatchBrief != "" {
 		content, err := readBriefFile(dispatchBrief, workspaceRoot)
 		if err != nil {
 			return fmt.Errorf("niwa: error: %w", err)
 		}
-		briefID = briefDigest(content)
+		briefID = launchplan.BriefDigest(content)
 		briefContent = content
 	}
 	// --first-read is checked here too, so a declaration the worker could
