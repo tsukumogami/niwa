@@ -389,7 +389,7 @@ func TestOutsideProgramModules(t *testing.T) {
 	for _, d := range moduleDifferences(t, modules) {
 		t.Error(d)
 	}
-	for _, engine := range []string{"internal/sessionlist", "internal/removalpass", "internal/instancelock"} {
+	for _, engine := range []string{"internal/sessionlist", "internal/removalpass", "internal/instancelock", "internal/authcheck"} {
 		if !packages[engine] {
 			t.Errorf("the outside program doesn't compile %s; it compiles %v", engine, slices.Sorted(maps.Keys(packages)))
 		}

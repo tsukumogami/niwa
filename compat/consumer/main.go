@@ -2,7 +2,9 @@
 // niwa library. With no flag it prints the sessions of the registered
 // workspaces as the JSON document niwa sessions --json prints. With -verdict
 // it prints an instance's removal verdict as niwa reap --verdict-only --json
-// does, and with -lock it takes an instance's lock first.
+// does, and with -lock it takes an instance's lock first. With -authority it
+// prints what a session holds as niwa authority check --json does, and with
+// -launches a workspace's launch records.
 //
 // niwa's compatibility check builds the copy of it the last release holds
 // against the code that is about to be released. A change here never makes
@@ -32,7 +34,14 @@ func main() {
 	flag.StringVar(&o.lock, "lock", "", "hold the lock of the instance with this root meanwhile")
 	flag.StringVar(&o.holder, "holder", "consumer", "the name to hold the lock under")
 	flag.BoolVar(&o.hold, "hold", false, "with -lock, keep the lock until standard input ends")
-	flag.StringVar(&o.fields, "fields", "", "write the verdict's fields to this file, one per line")
+	flag.StringVar(&o.authority, "authority", "", "print what -session holds in the instance with this root")
+	flag.StringVar(&o.session, "session", "", "with -authority, the session's id")
+	flag.Func("point", "with -authority, a decision point to answer (repeatable)", func(p string) error {
+		o.points = append(o.points, p)
+		return nil
+	})
+	flag.StringVar(&o.launches, "launches", "", "print the launch records of the workspace with this root")
+	flag.StringVar(&o.fields, "fields", "", "write the fields of the verdict or the authority to this file, one per line")
 	flag.StringVar(&o.warnings, "warnings", "", "write the answer's warnings to this file, one per line")
 	flag.Parse()
 	err := o.run()
@@ -57,6 +66,8 @@ func main() {
 
 type options struct {
 	workspace, verdict, lock, holder, fields, warnings string
+	authority, session, launches                       string
+	points                                             []string
 	hold                                               bool
 }
 
@@ -74,6 +85,10 @@ func (o options) run() error {
 		if err := o.judge(lock); err != nil {
 			return err
 		}
+	case o.authority != "":
+		return o.standing()
+	case o.launches != "":
+		return o.launched()
 	case o.lock == "":
 		return o.list()
 	}
