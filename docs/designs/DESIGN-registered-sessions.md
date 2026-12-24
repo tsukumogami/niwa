@@ -7,6 +7,20 @@ problem: |
   `niwa resume` may start the conversation a second time. Programs that keep their
   users' conversations in niwa instances need a hold that outlives their process,
   that released niwa honors too, and that a person can find and end.
+decision: |
+  The marker file released niwa already honors, `.niwa/dispatch-retain`, becomes the
+  whole record of a registration: a sentence for people, then the program, its copy,
+  the session, the dispatch id and the time. It's written in one step before the
+  records a dispatched session has. A registered session answers held, with the
+  source `registered`, until `niwa sessions unregister` clears the hold. The same call
+  registers, repairs and says whether the session runs. Authority, the session a call
+  acts for, the permission mode and force are left open, each with an interim behavior.
+rationale: |
+  One file has no state in between, so a crash leaves the folder as it was or held, and
+  every niwa from v0.67.15 keeps it. A second record outside the instance would notice a
+  deleted marker sooner, but two records can disagree, and an unfinished one would need a
+  pass that guesses by time. A hold that never expires costs disk space and one command,
+  where a wrong guess costs someone's conversation.
 upstream: docs/prds/PRD-registered-sessions.md
 user_visible_surface: true
 decision_provenance: inline-resolved
@@ -385,10 +399,12 @@ JSON:
 
 **Registering**, under the instance lock and without waiting for it:
 
-1. Check the fields, the workspace and the instance. An instance whose create or removal
-   stopped part way counts as not found.
+1. Check the fields, the workspace and the instance. Once niwa has the lock, an instance whose
+   create or removal stopped part way counts as not found. While a removal is under way, the
+   lock is taken and the word is `instance-locked`.
 2. Read the hold. If it's a readable registration of this session, program and copy, keep its
-   dispatch id and go to step 4.
+   dispatch id and go to step 4, unless the session is mapped to another instance, which is
+   refused as in step 3.
 3. Otherwise check, in the order of the table above, that no other instance's hold or mapping
    has this session and that it isn't on Claude Code's background list, that this instance
    has no hold, and that it has no other session. Take the dispatch id from the session's
@@ -398,18 +414,24 @@ JSON:
 4. [Check the dispatch id](#checking-the-dispatch-id), on a first call and on every repeat.
    Then write the hold, if it isn't there.
 5. Write each record that's missing, in the order of the picture above, and leave the others
-   as they are. A record that exists with another dispatch id is an error that names it. A
-   mapping that a hook wrote for this session and instance keeps its fields and gains the
+   as they are, with one exception for the authority record below. A record that exists with
+   another dispatch id is an error that names it, found before the hold is written. The
+   lineage entry is written once, with the session id in it. A mapping for this session and
+   instance that a hook wrote, or that has no dispatch id, keeps its fields and gains the
    origin `dispatch` and the dispatch id. The mapping is written under the session store's
-   lock, after looking there once more for another session with the same id.
-6. Remove the prepare call's pending marker. Read the process records and answer.
+   lock, after looking there once more. It's an error if this session is now mapped to another
+   instance or another dispatch id, or if another session has this dispatch id.
+   `WriteSessionMapping` takes that lock itself and replaces what is there, so this needs a
+   form of it that checks and writes under one lock.
+6. Remove the prepare call's pending marker and its file. A refused or failed call leaves both.
+   Read the process records and answer.
 
 A failed write returns an error and undoes nothing. The folder is then held, and the same call
 finishes it. Registering while the session runs in the program is allowed, and answers `yes`.
 
 `HoldRestored` is set when there was no hold and the session already had a mapping for this
 instance. That's also so after someone cleared the hold on purpose, since niwa can't tell the
-two apart. The hold then starts at the new time.
+two apart, and for a session a hook made that was never registered. The hold then starts at the new time.
 
 The authority record has no named authority, no parent and the level `strict`, which is what a
 review `niwa watch` starts gets by default. A person can widen it with
@@ -419,8 +441,10 @@ itself again gains nothing. That's why registering is open to agent sessions.
 
 The workspace's copy of the authority record is the one that decides, so niwa never fills it
 from the instance's. When the workspace's copy is missing, niwa writes a new record with
-nothing in it but the above, there first and then in the instance, over any copy the instance
-had. When only the instance's copy is missing, niwa writes it back from the workspace's.
+nothing in it but the above, there first and then in the instance. It replaces an instance's
+copy with the same dispatch id. That one already counted for nothing, since the gate and `niwa
+authority check` take a record with no workspace copy as unusable. When only the instance's
+copy is missing, niwa writes it back from the workspace's.
 
 The launch record is what `niwa resume` needs after a clear. The first registration builds it
 from what the prepare call settled. niwa reads that file only when the session has no mapping,
@@ -505,8 +529,10 @@ Most rows follow from the answer being held. These need a change of their own:
   refuses too, with force included.
 - *Refusals that held sessions lets through.* Stop succeeds there when nothing runs, and force
   goes ahead when niwa can't tell. Both look at `Registration` first.
-- *The listing* builds a row from a hold when no mapping names the session, so a registration
-  that crashed after its first write is still listed.
+- *The listing* builds a row from a hold when no mapping ties its session to that instance. So a
+  registration that crashed after its first write is still listed, and so is an extra hold
+  whose session is mapped to another instance. When two holds name one session, `clear` names
+  the instance in both rows.
 - *Trimming build trees, and the sweeps of worktrees and launch records.* The trim of a stopped
   unit already skips a folder with the marker, but the trim of a unit a removal just kept
   doesn't, and neither do the two sweeps. Each asks `internal/hold` for the instance and skips
@@ -544,8 +570,8 @@ before v0.24.0 every reap.
 The rest of the design holds whichever way these are answered.
 
 - **Authority.** Until it's decided a registration records no named authority and the level
-  `strict`, and the gate refuses what it refuses to any session with none. An answer adds a field to the call and a check
-  before step 4.
+  `strict`, and the gate refuses what it refuses to any session with none. An answer adds a
+  field to the call and a check before step 4.
 - **The session a call acts for.** A program may register a session on behalf of another one,
   which would be its parent. Until it's decided a registered session has no parent. koto
   records who launched a session only when it first opens the session's anchor, so niwa opens
@@ -580,7 +606,8 @@ ignores.
 ## Implementation Approach
 
 Held sessions' three steps come first. Within this feature the readers come before the writer,
-so no released niwa can write a hold it doesn't fully honor.
+or ship in the same release, so no
+released niwa can write a hold it doesn't fully honor.
 
 ### Phase 1: niwa reads a registration
 
@@ -632,11 +659,11 @@ What it must not do is give a session more than it had, or let a file's content 
 make niwa refuse.
 
 **Gaining authority by registering.** The call has no field for authority, writes no named one
-for a new session, and never changes an existing record. A finished session keeps the grant it
-had, neither more nor less. The way in would be the dispatch id, which ties a session to its
-authority record: files inside the instance can supply it, and a session can write those. So
-unless a mapping with the origin `dispatch` already names the id, niwa checks it against the
-workspace's records before it writes anything, as [Checking the dispatch
+for a new session, and never changes a grant that counts. A finished session keeps the grant
+it had, neither more nor less. The way in would be the dispatch id, which ties a session to
+its authority record: files inside the instance can supply it, and a session can write those.
+So unless a mapping with the origin `dispatch` already names the id, niwa checks it against
+the workspace's records before it writes anything, as [Checking the dispatch
 id](#checking-the-dispatch-id) says. An id that belongs to another session, or whose records
 can't be read, is an error. The gate goes on reading the workspace's copy of the authority
 record, and that copy is never made from the instance's.
