@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "What niwa records about a dispatched session after its launch, version 2. It holds at least one of the members version 1 has no place for: a mode's attribution, an agent's via, an outside-resume entry, a checkpoint's last_unattributed_at or hook_evicted_through.",
+  "description": "What niwa records about a session after its launch, version 2. It holds at least one of the members version 1 has no place for: a mode's attribution, an agent's via, an outside-resume entry, a checkpoint's last_unattributed_at or hook_evicted_through.",
   "properties": {
     "schema": {
       "type": "string",

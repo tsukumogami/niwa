@@ -67,7 +67,7 @@ type Reason struct {
 
 // RemovalVerdict asks whether anything still needs the instance whose root is
 // instancePath, an absolute path. It judges as niwa reap --verdict-only does
-// and removes nothing.
+// and doesn't remove the instance.
 //
 // It runs programs, as the command does: git, the agent, and the commands
 // the workspace configures. It can take minutes, and it stops when ctx ends:

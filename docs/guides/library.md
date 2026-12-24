@@ -117,9 +117,10 @@ the registry itself, from `$XDG_CONFIG_HOME/niwa/config.toml` or
 Set `SessionsOptions.Workspace` to list one workspace, by the absolute path of
 its root. A root that isn't registered is refused, and so is a relative path.
 
-A session another program holds reads as gone, like one whose process has
-exited: no field says that the other program runs it. So don't take the listing
-as proof that nobody is using a session.
+A session another program holds reads like one whose process has exited: no
+field says that the other program runs it, and `Exists` says only whether the
+agent still has the session. So don't take the listing as proof that nobody is
+using a session.
 
 `WriteJSON` writes the listing as the document `niwa sessions --json` prints:
 
@@ -184,7 +185,9 @@ commands off the instance. It doesn't stop a session that is running in it.
 
 ### The verdict
 
-`RemovalVerdict` removes nothing. It does run programs, as the command does:
+`RemovalVerdict` doesn't remove the instance. It can clear a mark the
+workspace's `[session.over]` command wrote during the call, and a record niwa
+kept for an earlier instance of the same name. It runs programs, as the command does:
 `git`, the agent, and the commands the workspace configures, with your
 program's environment. It keeps scratch files in niwa's own directory under the
 home directory while it reads, so that has to be writable. It can take minutes.
@@ -325,9 +328,10 @@ put the configuration back.
 
 ## Errors and warnings
 
-Every error is a `*niwa.Error`, but for the two the lock has of its own. Its
-`Reason` is the reason value `niwa sessions --json` gives for the same refusal,
-or one only the library has:
+Every error a call returns is a `*niwa.Error`, but for the lock's two.
+`WriteJSON` returns its encoder's or its writer's error as it is. The `Reason`
+of a `*niwa.Error` is the reason value `niwa sessions --json` gives for the same
+refusal, or one only the library has:
 
 | Reason | When |
 |--------|------|
@@ -355,10 +359,11 @@ nested too deeply for niwa's TOML parser ends it, and your program can't recover
 from that ([niwa#1790](https://github.com/tsukumogami/niwa/issues/1790)). If
 your program has to survive any file it finds, make the calls in a process of
 their own. A warning the command prints to standard error
-comes back in `Warnings`. Error messages, warnings and names have credentials
-and terminal escapes removed and are cut to a fixed length. Paths and ids come
-back as they are, and so does everything in the documents `WriteJSON`
-writes, which have to equal the commands'.
+comes back in `Warnings`. Error messages, warnings and names other than an
+instance's have credentials and terminal escapes removed and are cut to a fixed
+length. Paths, ids and instance names come back as they are, and so does
+everything in the documents `WriteJSON` writes, which have to equal the
+commands'.
 
 A later release may add a field to any exported struct, which is why
 [the promise](#the-compatibility-promise) asks you to name the fields when you
@@ -379,7 +384,7 @@ of these:
 
 | Kind | Meaning |
 |------|---------|
-| `StandingPerson` | niwa read every process above yours, none is an agent, and yours has a controlling terminal |
+| `StandingPerson` | niwa checked every process above yours, as far as the system shows it, and found no agent, and yours has a controlling terminal |
 | `StandingAgent` | your program runs in the session `Session` names, which niwa dispatched |
 | `StandingUnidentifiedAgent` | your program runs under an agent, and niwa can't say in which session |
 | `StandingUnknown` | nothing marks an agent, but there is no controlling terminal, or a process above yours couldn't be read |

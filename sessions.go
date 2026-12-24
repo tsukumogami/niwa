@@ -36,7 +36,7 @@ type SessionList struct {
 // ListedWorkspace is one registered workspace.
 type ListedWorkspace struct {
 	Root  string
-	Names []string // every name registered for Root
+	Names []string // the names registered for Root, without any niwa can't print
 	// State is ok when the workspace was read, and otherwise says what
 	// stopped it: root-missing, root-unreadable, mid-refresh,
 	// not-a-workspace or sessions-unreadable.

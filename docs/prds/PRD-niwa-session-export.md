@@ -268,7 +268,8 @@ the word niwa's commands use for an error with none of its own. A
 record the command skips and reports, the library skips and reports; it fails
 the whole call only where the command fails. A workspace with no sessions
 gives an empty listing and no error. No library call panics on a file's
-contents.
+contents, with one known exception: a configuration file nested too deeply for
+niwa's TOML parser ends the process (tsukumogami/niwa#1790).
 
 **R10. Reads write nothing.** Listing sessions, reading launch records and
 reading a session's authority create, change and remove no file in the
@@ -707,7 +708,8 @@ Sessions, verdict and authority:
   read beyond finding the instance, any program is started or any lock file
   is created. (R6, R8, R13)
 - [ ] AC9. For each of these, the reason value the library returns equals the
-  reason value in the matching command's `--json` output, and nothing panics:
+  reason value in the matching command's `--json` output, and nothing panics,
+  R9's known exception aside:
   a registry file that can't be read and one that doesn't parse, for the
   sessions call; a registered root that no longer holds a workspace, for the
   sessions call, where the value is the state its entry carries; a session id

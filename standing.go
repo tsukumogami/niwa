@@ -32,8 +32,9 @@ const (
 type StandingKind string
 
 const (
-	// StandingPerson: niwa read every process above the caller, none is an
-	// agent, and the caller has a controlling terminal.
+	// StandingPerson: niwa checked every process above the caller, as far as
+	// the system shows it, and found no agent, and the caller has a
+	// controlling terminal.
 	StandingPerson StandingKind = "person"
 	// StandingAgent: the caller runs in the agent session Standing.Session
 	// names, which niwa dispatched.
