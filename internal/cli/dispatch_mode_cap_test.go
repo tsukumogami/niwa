@@ -490,6 +490,17 @@ func TestStricterPermissionMode_NeverRaisesARecordedMode(t *testing.T) {
 	}
 }
 
+// wakeNote asks modecap which modes resume and retask can order, and they ask
+// the launch spec, so the two have to name the same ones.
+func TestWakeNote_MatchesTheModesResumeCanOrder(t *testing.T) {
+	order := claudeLaunchSpec().PermissionModes
+	for _, mode := range config.DispatchPermissionModes {
+		if got, want := wakeNote(mode) == "", slices.Contains(order, mode); got != want {
+			t.Errorf("%s: no note %v, but resume can order it: %v", mode, got, want)
+		}
+	}
+}
+
 // check reports auto and dontAsk, which dispatch launches in but resume can't
 // order. A mode Claude Code doesn't have stays unrecorded.
 func TestRecordLaunchPermission_EveryClaudeMode(t *testing.T) {

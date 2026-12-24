@@ -9,8 +9,8 @@
 //
 // Two more things are the caller's to do, or a worker can still end up wider
 // than its dispatcher:
-//   - Permits accepts "", but a worker launched with no mode takes whatever its
-//     own settings name. Launch it in Default explicitly unless Bypass is
+//   - A worker launched with no mode takes whatever its own settings name. When
+//     Permits accepts "", launch it in Default explicitly unless Bypass is
 //     permitted.
 //   - An agent whose sandbox isn't one of these modes can't be compared. Start
 //     it only when Bypass is permitted.
