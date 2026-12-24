@@ -119,9 +119,9 @@ type wakeChecks struct {
 	// can't keep the spacing: another pass could read at the same time.
 	unlocked bool
 
-	tokenDone bool
-	token     string
-	client    *github.APIClient
+	client *github.APIClient
+	// saidAPIURL is set once the pass has printed why it built no client.
+	saidAPIURL bool
 
 	cache map[string]prAnswer
 	// heads are the review pull requests' heads, as readHead read them.
@@ -302,10 +302,10 @@ func (c *wakeChecks) scope(root string) (*watch.WorkspaceScope, error) {
 
 // read reads one pull request into the cache. It returns an unknown word, and
 // caches nothing, when the read isn't made: the rate limit is low, the pass
-// has read its pull requests or made its requests, there is no token, or the
-// time budget is spent. A read the request budget cuts off part way is
-// cached read-limit, never as an answer. A pass that can't keep the spacing
-// makes no request at all.
+// has read its pull requests or made its requests, NIWA_GITHUB_API_URL fails
+// the check, there is no token, or the time budget is spent. A read the
+// request budget cuts off part way is cached read-limit, never as an answer.
+// A pass that can't keep the spacing makes no request at all.
 func (c *wakeChecks) read(ctx context.Context, key, owner, repo string, number int) string {
 	return c.request(ctx, func(rctx context.Context) {
 		st, err := c.client.ReadPullChecks(rctx, owner, repo, number)
@@ -331,10 +331,30 @@ func (c *wakeChecks) request(ctx context.Context, do func(context.Context)) stri
 	if c.reads >= wakeForgePRLimit || c.requests >= wakeForgeRequestBudget {
 		return clidoc.WakeUnknownReadLimit
 	}
-	if !c.tokenDone {
-		c.token, c.tokenDone = wakeToken(), true
+	// The client is made before the stamp is written: an address the check
+	// refuses leaves the pass having read nothing, so it holds back neither
+	// this pass's other waits nor the next pass.
+	if c.client == nil {
+		client, err := newGitHubClient(wakeToken)
+		if err != nil {
+			if !c.saidAPIURL {
+				c.saidAPIURL = true
+				fmt.Fprintf(c.errOut, "niwa wake: %v\n", err)
+			}
+			return clidoc.WakeUnknownAPIURLInvalid
+		}
+		client.ChecksTimeout = wakeForgeRequestTimeout
+		client.OnRateLimit = func(rl github.RateLimit) { c.rate = &rl }
+		client.BeforeChecksRequest = func() bool {
+			if c.requests >= wakeForgeRequestBudget {
+				return false
+			}
+			c.requests++
+			return true
+		}
+		c.client = client
 	}
-	if c.token == "" {
+	if c.client.Token == "" {
 		return clidoc.WakeUnknownNoToken
 	}
 	left := c.gate.remaining()
@@ -354,18 +374,6 @@ func (c *wakeChecks) request(ctx context.Context, do func(context.Context)) stri
 			return clidoc.WakeUnknownSpacingUnavailable
 		}
 		c.wroteStart = true
-	}
-	if c.client == nil {
-		c.client = github.NewAPIClient(c.token)
-		c.client.ChecksTimeout = wakeForgeRequestTimeout
-		c.client.OnRateLimit = func(rl github.RateLimit) { c.rate = &rl }
-		c.client.BeforeChecksRequest = func() bool {
-			if c.requests >= wakeForgeRequestBudget {
-				return false
-			}
-			c.requests++
-			return true
-		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, left)
 	began := answerNow()

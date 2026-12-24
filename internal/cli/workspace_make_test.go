@@ -310,6 +310,10 @@ func makeRefusalCases() []makeRefusalCase {
 			return filepath.Join(top, "acme", "sub"), top
 		}, want: clidoc.ReasonFolderInInstance},
 		{label: "registered name", args: with("taken"), folder: missingFolder, want: clidoc.ReasonNameRegistered},
+		{label: "GitHub API address", args: with("acme"), folder: func(t *testing.T) (string, string) {
+			t.Setenv("NIWA_GITHUB_API_URL", "http://ghe.example/api/v3")
+			return missingFolder(t)
+		}, want: clidoc.ReasonGitHubAPIURLInvalid},
 	}
 }
 
@@ -403,6 +407,7 @@ func TestWorkspaceMakeRefusalsCoverEveryReason(t *testing.T) {
 		clidoc.ReasonDerivedNameDuplicate, clidoc.ReasonURLEmpty, clidoc.ReasonURLCredentials,
 		clidoc.ReasonURLInvalid, clidoc.ReasonFolderInvalid, clidoc.ReasonFolderNotEmpty,
 		clidoc.ReasonFolderInWorkspace, clidoc.ReasonFolderInInstance, clidoc.ReasonNameRegistered,
+		clidoc.ReasonGitHubAPIURLInvalid,
 	} {
 		if !produced[r] {
 			t.Errorf("no refusal case produces %s", r)
