@@ -17,7 +17,38 @@ Six calls exist so far:
 - `CallerStanding` says who is running your program: a person, an agent, or
   neither that niwa can tell.
 
-Several goroutines may make any of these calls at once.
+Several goroutines may make any of these calls at once. They may also share an
+answer: several can read one `SessionList`, `Verdict`, `Authority` or
+`LaunchRecords`, and write it out as JSON where it has a `WriteJSON`, as long as
+none of them changes it.
+
+A program in another language runs niwa's commands instead and reads their
+`--json` output, which stays as [its guide](program-results.md) documents it.
+
+### The environment the calls read
+
+The calls read the environment of the process that makes them, and that can be
+another one than niwa has in your terminal. A desktop app that wasn't started
+from a login shell may see no `XDG_CONFIG_HOME`, and then it reads another
+registry than your `niwa` command does. It may also lack the tokens your shell
+sets for git and for the forge, such as `GITHUB_TOKEN` or `GH_TOKEN`, so a
+verdict's pull request lookups can end differently. Set what niwa needs in your
+program's own environment before the first call.
+
+### Which niwa release to build against
+
+Build your program against a niwa release no older than the niwa that writes the
+workspace it reads. If the workspace has records of a later version, the library
+does what the commands of its own release do:
+
+- `ListSessions` still lists a session whose session-state file is of a later
+  version, with `ModeUnreadable` true.
+- `ReadLaunchRecords` puts a later launch record in `Unread`, with the reason
+  `later-version` and `LaterNiwa` true.
+- No call changes a session-state file of a later version.
+
+Not every file states a version. If a later niwa changes one that doesn't, an
+older library can read it wrongly and not notice.
 
 ## The compatibility promise
 
@@ -37,8 +68,11 @@ them out:
 
 When a name does have to change, the change declares it in
 `compat/breaking.txt`, and the [compatibility check](#running-the-checks-by-hand)
-fails until it does. The promise covers the root package only: the packages
-under `internal/` can't be imported, and the rest of the module isn't a library.
+fails until it does.
+
+The promise covers one package, `github.com/tsukumogami/niwa`. The packages
+under `internal/` can't be imported. Anything else in the module that you can
+import may change without notice, and nothing under `test/` is covered.
 
 ## The sessions listing
 
@@ -77,6 +111,10 @@ the registry itself, from `$XDG_CONFIG_HOME/niwa/config.toml` or
 
 Set `SessionsOptions.Workspace` to list one workspace, by the absolute path of
 its root. A root that isn't registered is refused, and so is a relative path.
+
+A session another program holds reads as gone: it is listed as it was once the
+process niwa launched had exited, even while the other program runs it. So don't
+take the listing as proof that nobody is using a session.
 
 `WriteJSON` writes the listing as the document `niwa sessions --json` prints:
 
@@ -135,8 +173,9 @@ The lock is a file niwa keeps under the home directory, found through `HOME`.
 A program started with another `HOME` than niwa's commands takes a lock they
 don't see.
 
-The lock ends with `Release` or with your process. It keeps niwa's commands off
-the instance. It doesn't stop a session that is running in it.
+The lock ends with `Release` or with your process. A second `Release` does
+nothing, even when someone has taken the lock since. The lock keeps niwa's
+commands off the instance. It doesn't stop a session that is running in it.
 
 ### The verdict
 
@@ -297,6 +336,10 @@ or one only the library has:
 | `lock-released` | the lock given to `RemovalVerdict` has been released |
 | `failed` | anything else, an ended context included |
 
+Only the library gives `not-instance-root`, `session-id-invalid`,
+`holder-name-invalid`, `lock-other-instance` and `lock-released`. No command
+prints them.
+
 A workspace that is registered but can't be read isn't an error. It is in
 `Workspaces` with a `State` that says what is wrong. One whose path holds
 a control character, invalid UTF-8 or a character that changes the direction of
@@ -387,14 +430,27 @@ this answer.
 A definition of a file niwa writes is under `formats/`, as a JSON Schema
 document for each version. `formats/index.json` lists them with the string a
 file of each version holds in its `schema` member, and says whether niwa writes
-that version or only reads it. Three formats are defined, each path relative to
-the workspace root:
+that version or only reads it. Three files are published formats, each path
+relative to the workspace root:
 
-| Format | Files | Versions |
-|--------|-------|----------|
-| `session-mapping` | `.niwa/sessions/<session id>.json`, [the instance niwa recorded for a session](ephemeral-session-instances.md#the-mapping-store) | 1 |
-| `lineage-entry` | `.niwa-lineage/<dispatch id>.json`, [what niwa recorded about a dispatch](dispatch-lineage.md#the-lineage-record) | 1 |
-| `session-state` | `.niwa-launch/session-state/<session id>.json`, [what niwa records about a session after its launch](ephemeral-session-instances.md) | 1 and 2 |
+- The session mapping, `.niwa/sessions/<session id>.json`, is
+  [the instance niwa recorded for a session](ephemeral-session-instances.md#the-mapping-store).
+- The lineage entry, `.niwa-lineage/<dispatch id>.json`, is
+  [what niwa recorded about a dispatch](dispatch-lineage.md#the-lineage-record).
+- The session-state file, `.niwa-launch/session-state/<session id>.json`, is
+  [what niwa records about a session after its launch](program-results.md#the-session-state-file).
+
+These are their definitions:
+
+| Format | Version | Definition |
+|--------|---------|------------|
+| `session-mapping` | 1 | `formats/session-mapping/v1.schema.json` |
+| `lineage-entry` | 1 | `formats/lineage-entry/v1.schema.json` |
+| `session-state` | 1 | `formats/session-state/v1.schema.json` |
+| `session-state` | 2 | `formats/session-state/v2.schema.json` |
+
+No other file niwa writes is a published format, whatever its `schema` member
+says, and any other file may change at any release.
 
 Read `schema` before anything else: a file may be of a version later than the
 ones you know. A session mapping has no `schema` member, and that means version
@@ -539,6 +595,10 @@ A check that can't do its work says so in one line,
 `release-unfetchable`, `tool-missing` or `no-pty`. With `CI` set that is a
 failure, unless `compat/did-not-run.txt` declares the check with that reason.
 
+A clone that lacks only the newest release tag isn't noticed: the check compares
+with an older release, or gives `no-earlier-release` when no release the clone
+has holds what it compares.
+
 `compatibility` gives `tool-missing` when git or the go command isn't installed,
 and `formats-frozen` when git isn't. `release-notes` never gives a reason: it
 fails. The tests of a caller's standing at a terminal give `no-pty`, as
@@ -569,7 +629,7 @@ Until one holds `formats/index.json`, the check of released definitions prints
   `formats-frozen`, so nothing stops a release whose notes leave out a declared
   break, or one that edits a released definition. `go test ./...`
   runs the format check and the tests that compare the outside program with the
-  command.
+  command. The workflows that run the checks come in a later change.
 
 ## Changing the library
 
@@ -585,6 +645,13 @@ Until one holds `formats/index.json`, the check of released definitions prints
   `compat/consumer` calls it, and `TestCallsAtTheSameTime` and
   `TestCallerStandingBesideEveryCall` until each overlaps it with every other
   call.
+- A new field in an exported struct needs no line in `compat/breaking.txt`. Say
+  in its comment what it holds and what its zero value means, and set it where
+  the call builds its answer. Its type has to be Go's own or the root package's:
+  `TestTheExportedSurfaceCanGrow` fails for one from `internal/`.
+- A changed constant value is a break, though every caller still compiles: a
+  program has the old value built in and compares answers with it.
+  [Declare it](#declaring-a-break) as you would a removed name.
 - A new module in the library's build fails `TestOutsideProgramModules`, which
   names it. Add it to `compat/consumer/modules.txt` only when the library can't
   do without it: every caller compiles it.

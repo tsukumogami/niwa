@@ -384,9 +384,9 @@ changed signature or field type removes the old line, a method added to an
 interface changes that interface's line, and a name dropped from one
 platform is missing from that platform's listing. A changed constant value is
 a break because a program compiles the value in and compares what the library
-returns with it. One package is covered, the module root, and the check names
-it in a constant rather than in a list file. If that package is missing from
-the code under check, every name it had at the last release is a break.
+returns with it. One package is covered, the module root, and the check reads
+its import path from `go.mod`, so there is no list to keep. If that package is
+missing from the code under check, every name it had at the last release is a break.
 
 A failure prints `<import path>.<Name>` for each break (with `.Field` or
 `.Method` where that is what broke) and says the change breaks niwa's
@@ -1043,7 +1043,13 @@ type Verdict struct {
     Gone          bool   // not reached: the instance was removed meanwhile
     OutOfTime     string // not reached: what ran out of time
     Reasons       []Reason
-    Warnings      []string
+    // LookupsStopped is why the call stopped asking GitHub about pull requests
+    // with a branch still unchecked: "rate-limit", "credentials" or "limit",
+    // the 300 requests one call may send. Nothing is kept between calls, so a
+    // program asking about many instances has to stop by itself, where one
+    // `niwa reap --verdict-only` over the workspace stops for all of them.
+    LookupsStopped string
+    Warnings       []string
     // unexported: the document `niwa reap --verdict-only --json` prints
 }
 const (
