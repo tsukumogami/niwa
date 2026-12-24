@@ -1306,7 +1306,7 @@ func reapOpportunistically(workspaceRoot string) {
 		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", n)
 	}
 	// The worktree sweep prints a line per worktree it removes.
-	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+	sweepBeforeLaunch(workspaceRoot)
 }
 
 // reapBeforeDispatch is reapOpportunistically for niwa dispatch: the same
@@ -1324,7 +1324,7 @@ func reapBeforeDispatch(workspaceRoot string) string {
 	if err == nil && res.Reaped > 0 {
 		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", res.Reaped)
 	}
-	sweepHookWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr)
+	sweepBeforeLaunch(workspaceRoot)
 	if err == nil && !res.SettingsInvalid {
 		return countPass(workspaceRoot, res).dispatchLine()
 	}

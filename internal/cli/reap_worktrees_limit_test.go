@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -102,6 +103,33 @@ func TestSweepLimit_APassHasALimit(t *testing.T) {
 	}
 	assertBranchesKept(t, f, sts)
 	if c := strings.Count(out, "the limit of 2 requests to GitHub was reached"); c != 1 {
+		t.Errorf("the sweep names its limit %d times, want once:\n%s", c, out)
+	}
+}
+
+// Each page of a branch's pull requests is a request of its own, so one
+// branch with many can't take the sweep past its limit.
+func TestSweepLimit_EveryPageCounts(t *testing.T) {
+	prev := sweepRequestLimit
+	sweepRequestLimit = 3
+	t.Cleanup(func() { sweepRequestLimit = prev })
+	f, sts, jobs := newSweepLimitFixture(t, 2)
+	fullPage := "[" + strings.Repeat(`{"number": 1, "state": "closed", "head": {"ref": "other"}},`, 99) +
+		`{"number": 1, "state": "closed", "head": {"ref": "other"}}]`
+	gh := newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "9" {
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
+		_, _ = io.WriteString(w, fullPage)
+	})
+
+	_, out := sweep(t, f, jobs)
+	if got := gh.asked(); len(got) != 3 {
+		t.Errorf("the sweep sent %d requests, want its limit of 3: %q", len(got), got)
+	}
+	assertBranchesKept(t, f, sts)
+	if c := strings.Count(out, "the limit of 3 requests to GitHub was reached"); c != 1 {
 		t.Errorf("the sweep names its limit %d times, want once:\n%s", c, out)
 	}
 }

@@ -333,6 +333,54 @@ func TestPullLookups_AnUnaskedQuestionIsNotStored(t *testing.T) {
 	}
 }
 
+// A unit whose time runs out while it resolves the login sends nothing, so the
+// next unit asks for itself.
+func TestPullLookups_TimeSpentBeforeSendingIsNotStored(t *testing.T) {
+	gh := newFakeGitHub(t, noPullRequests)
+	l := newPullLookups(verdictRequestLimit)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	spent := func() string { cancel(); return testToken() }
+	if _, err := l.forge("ws-a", spent).HeadPR(ctx, "acme", "widget", "feat-x"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a unit out of time got %v", err)
+	}
+	if got := gh.asked(); len(got) != 0 {
+		t.Fatalf("a unit out of time sent %q", got)
+	}
+	if _, err := l.forge("ws-b", testToken).HeadPR(context.Background(), "acme", "widget", "feat-x"); err != nil {
+		t.Errorf("the next unit got %v", err)
+	}
+}
+
+// A unit that runs out of time waiting on another's fork question never asked
+// about its own branch, so the next unit can.
+func TestPullLookups_TimeSpentWaitingIsNotStored(t *testing.T) {
+	arrived, release := make(chan struct{}), make(chan struct{})
+	var once, open sync.Once
+	t.Cleanup(func() { open.Do(func() { close(release) }) })
+	newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(arrived) })
+		<-release
+		noPullRequests(w, r)
+	})
+	l := newPullLookups(verdictRequestLimit)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		_, _ = l.forge("ws-a", testToken).HeadPR(context.Background(), "acme", "widget", "feat-x")
+	})
+	<-arrived
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := l.forge("ws-b", testToken).HeadPR(ctx, "acme", "widget", "feat-y"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a waiter past its own time got %v", err)
+	}
+	open.Do(func() { close(release) })
+	wg.Wait()
+	if _, err := l.forge("ws-c", testToken).HeadPR(context.Background(), "acme", "widget", "feat-y"); err != nil {
+		t.Errorf("the next unit got %v", err)
+	}
+}
+
 // The look before a removal asks GitHub again, whatever a run found: the
 // branch a run let go has merged since, and destroy must see that.
 func TestPullLookups_TheLastLookBeforeARemovalAsksAgain(t *testing.T) {

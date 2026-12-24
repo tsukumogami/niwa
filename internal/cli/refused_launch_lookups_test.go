@@ -1,0 +1,129 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/worktree"
+)
+
+// newRefusedLaunchFixture makes the sweep fixture's instance the one instance
+// of a workspace, which a listed session holds, installs the dispatch fakes
+// and moves into the workspace root. The instance has n finished worktrees
+// whose branches are up to GitHub.
+func newRefusedLaunchFixture(t *testing.T, n int) (*dispatchFakes, *createFlowFixture, []worktree.SessionLifecycleState) {
+	t.Helper()
+	f, sts, jobs := newSweepLimitFixture(t, n)
+	root, err := filepath.EvalSymlinks(filepath.Dir(f.root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := os.ReadFile(workspaceConfigPath(f.root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, workspaceConfigPath(root), string(cfg))
+	mapEphemeral(t, root, heldSessionID, filepath.Join(root, filepath.Base(f.root)), true)
+	listJob(t, jobs, heldSessionID)
+	t.Setenv("NIWA_INSTANCE_ROOT", "")
+	t.Setenv("NIWA_DISPATCH_HARNESS", "")
+	t.Setenv("NIWA_AGENT", "")
+	setHostConfig(t, "")
+	chdir(t, root)
+	fakes := installDispatchFakes(t, root)
+	// The fakes name a Claude Code directory of their own.
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Dir(jobs))
+	return fakes, f, sts
+}
+
+func assertWorktreesGone(t *testing.T, sts []worktree.SessionLifecycleState) {
+	t.Helper()
+	for _, st := range sts {
+		if _, err := os.Stat(st.WorktreePath); !os.IsNotExist(err) {
+			t.Errorf("worktree %s wasn't removed (%v)", st.WorktreePath, err)
+		}
+	}
+}
+
+// A launch refused for low disk sends GitHub nothing over its whole path, the
+// sweep in front of the check included, and still lists the instances.
+func TestRefusedLaunch_SendsNoLookups(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		launch func(t *testing.T) error
+	}{
+		{"dispatch", func(t *testing.T) error {
+			_, _, err := runDispatchCmd(t, "do a thing")
+			return err
+		}},
+		{"create", func(*testing.T) error {
+			cmd := &cobra.Command{}
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetContext(context.Background())
+			return runCreate(cmd, nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakes, f, sts := newRefusedLaunchFixture(t, 2)
+			stubFree(t, 1<<30, nil)
+			gh := newFakeGitHub(t, noPullRequests)
+
+			var err error
+			stderr := captureOSStderr(t, func() { err = tc.launch(t) })
+			if err == nil || !strings.Contains(err.Error(), "free disk is under this machine's launch floor") {
+				t.Fatalf("the launch wasn't refused for low disk: %v\n%s", err, stderr)
+			}
+			var refusal *dispatchRefusal
+			if tc.name == "dispatch" && (!errors.As(err, &refusal) || refusal.reason != clidoc.ReasonDiskFloor) {
+				t.Errorf("the refusal's reason isn't %s: %v", clidoc.ReasonDiskFloor, err)
+			}
+			if fakes.provisionCalled != 0 {
+				t.Error("a refused launch made an instance")
+			}
+			if got := gh.asked(); len(got) != 0 {
+				t.Errorf("a launch refused for low disk sent %d requests: %q", len(got), got)
+			}
+			for _, want := range []string{"reap keeps 1 instance:", "    " + filepath.Base(f.root) + ": ", "pull requests weren't checked"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal doesn't contain %q:\n%v", want, err)
+				}
+			}
+			assertWorktreesGone(t, sts)
+			assertBranchesKept(t, f, sts)
+			if c := strings.Count(stderr, "this sweep asked GitHub nothing about pull requests"); c != 1 {
+				t.Errorf("the sweep says %d times that it asked nothing, want once:\n%s", c, stderr)
+			}
+		})
+	}
+}
+
+// With disk to spare the sweep in front of a launch asks as before.
+func TestRefusedLaunch_WithDiskToSpareTheSweepAsks(t *testing.T) {
+	_, f, sts := newRefusedLaunchFixture(t, 2)
+	dispatchDetach = true
+	stubFree(t, 1000<<30, nil)
+	gh := newFakeGitHub(t, noPullRequests)
+
+	var err error
+	stderr := captureOSStderr(t, func() { _, _, err = runDispatchCmd(t, "do a thing") })
+	if err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	if got := gh.asked(); len(got) != len(sts) {
+		t.Errorf("the sweep sent %d requests, want one a branch: %q", len(got), got)
+	}
+	assertWorktreesGone(t, sts)
+	assertBranchesKept(t, f, sts)
+	if strings.Contains(stderr, "asked GitHub nothing") {
+		t.Errorf("a sweep that asked says it didn't:\n%s", stderr)
+	}
+}

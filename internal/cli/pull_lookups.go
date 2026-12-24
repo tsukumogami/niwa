@@ -33,15 +33,15 @@ var (
 	// hour don't use up the login. Without a login GitHub allows 60 an hour,
 	// so there its own refusal stops the run first.
 	verdictRequestLimit = 300
-	// sweepRequestLimit is how many calls one sweep of the session worktrees
-	// makes. It is lower than a verdict-only run's because the sweep runs
-	// unasked, in front of a dispatch among others: 60 proves at least ten
-	// merged branches, at up to six calls each.
+	// sweepRequestLimit is how many requests one sweep of the session
+	// worktrees sends. It is lower than a verdict-only run's because the sweep
+	// runs unasked, in front of a dispatch among others: 60 proves about ten
+	// merged branches, at up to six requests each.
 	sweepRequestLimit = 60
 )
 
 // lookupsOff is the stop of a run that asks GitHub nothing from the start. It
-// is not one of clidoc's stop reasons: no document or line reports it.
+// is not one of clidoc's stop reasons: no document reports it.
 const lookupsOff = "off"
 
 // askBudget is what one run may still ask GitHub. It is safe for concurrent
@@ -52,6 +52,8 @@ type askBudget struct {
 	mu   sync.Mutex
 	sent int
 	stop string // why no more is asked, "" while asking
+	// refused is set once a question met the stop.
+	refused bool
 }
 
 // take counts one request, or refuses it when the run has stopped or this one
@@ -63,6 +65,7 @@ func (b *askBudget) take() error {
 		b.stop = clidoc.LookupStopLimit
 	}
 	if b.stop != "" {
+		b.refused = true
 		return workspace.ErrForgeStopped
 	}
 	b.sent++
@@ -98,6 +101,23 @@ func (b *askBudget) stopped() string {
 	return b.stop
 }
 
+// open reports whether the run may still ask, without counting a request.
+func (b *askBudget) open() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stop != "" {
+		b.refused = true
+	}
+	return b.stop == ""
+}
+
+// turnedAway reports whether a question went unasked because of the stop.
+func (b *askBudget) turnedAway() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.refused
+}
+
 // lookupStopText is a stop reason as a person reads it.
 func lookupStopText(reason string, limit int) string {
 	switch reason {
@@ -116,14 +136,34 @@ type budgetTransport struct {
 	base   http.RoundTripper
 }
 
+// errNotSent is a question whose unit had no time left to send it, or to wait
+// for the one who had. Another unit may still have the time, so the question
+// isn't settled for the run.
+var errNotSent = errors.New("no time left to ask GitHub")
+
+func notSent(ctxErr error) error { return fmt.Errorf("%w: %w", errNotSent, ctxErr) }
+
 func (t budgetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := req.Context().Err(); err != nil {
-		return nil, err
+		return nil, notSent(err)
 	}
 	if err := t.budget.take(); err != nil {
 		return nil, err
 	}
 	return t.base.RoundTrip(req)
+}
+
+// budgetedClient is a removal's GitHub client whose requests budget counts.
+func budgetedClient(token string, budget *askBudget) *github.APIClient {
+	c := removalGitHubClient(token)
+	hc := *c.HTTPClient
+	base := hc.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	hc.Transport = budgetTransport{budget: budget, base: base}
+	c.HTTPClient = &hc
+	return c
 }
 
 // answerStore keeps the answer to each question a run asked, a failure too,
@@ -140,8 +180,9 @@ type storedAnswer[V any] struct {
 }
 
 // get returns the stored answer to key, or asks and stores it. Everyone who
-// waited gets what the one who asked got, its error included. A ctx that has
-// ended before the question was asked stores nothing.
+// waited gets what the one who asked got, its error included. A question sent
+// is stored whatever came of it, a timeout too; one that ran out of time
+// before it was sent isn't.
 func (s *answerStore[K, V]) get(ctx context.Context, key K, ask func() (V, error)) (V, error) {
 	s.mu.Lock()
 	a, known := s.asks[key]
@@ -149,7 +190,7 @@ func (s *answerStore[K, V]) get(ctx context.Context, key K, ask func() (V, error
 		if err := ctx.Err(); err != nil {
 			s.mu.Unlock()
 			var none V
-			return none, err
+			return none, notSent(err)
 		}
 		if s.asks == nil {
 			s.asks = map[K]*storedAnswer[V]{}
@@ -160,6 +201,11 @@ func (s *answerStore[K, V]) get(ctx context.Context, key K, ask func() (V, error
 	s.mu.Unlock()
 	if !known {
 		a.val, a.err = ask()
+		if errors.Is(a.err, errNotSent) {
+			s.mu.Lock()
+			delete(s.asks, key)
+			s.mu.Unlock()
+		}
 		close(a.done)
 		return a.val, a.err
 	}
@@ -168,7 +214,7 @@ func (s *answerStore[K, V]) get(ctx context.Context, key K, ask func() (V, error
 		return a.val, a.err
 	case <-ctx.Done():
 		var none V
-		return none, ctx.Err()
+		return none, notSent(ctx.Err())
 	}
 }
 
@@ -220,15 +266,7 @@ func (l *pullLookups) off() {
 // doesn't start gh.
 func (l *pullLookups) forge(unit string, token func() string) workspace.Forge {
 	return &unitForge{lookups: l, unit: unit, client: sync.OnceValue(func() *github.APIClient {
-		c := removalGitHubClient(token())
-		hc := *c.HTTPClient
-		base := hc.Transport
-		if base == nil {
-			base = http.DefaultTransport
-		}
-		hc.Transport = budgetTransport{budget: &l.budget, base: base}
-		c.HTTPClient = &hc
-		return c
+		return budgetedClient(token(), &l.budget)
 	})}
 }
 
@@ -299,32 +337,38 @@ type budgetedProofForge struct {
 	budget *askBudget
 }
 
-func budgeted[T any](ctx context.Context, b *askBudget, call func() (T, error)) (T, error) {
-	var none T
-	if err := ctx.Err(); err != nil {
-		return none, err
+// underBudget is forge under budget. GitHub's own counts its requests as they
+// go out.
+func underBudget(forge branchProofForge, budget *askBudget) branchProofForge {
+	if gh, ok := forge.(*githubReleaseForge); ok {
+		forge = &githubReleaseForge{token: gh.token, removal: true, budget: budget}
 	}
-	if err := b.take(); err != nil {
-		return none, err
+	return budgetedProofForge{branchProofForge: forge, budget: budget}
+}
+
+func budgeted[T any](b *askBudget, call func() (T, error)) (T, error) {
+	if !b.open() {
+		var none T
+		return none, workspace.ErrForgeStopped
 	}
 	v, err := call()
 	return v, b.settle(err)
 }
 
 func (f budgetedProofForge) ListPullsByHead(ctx context.Context, repoOwner, repo, headOwner, branch string) ([]github.PullByHead, error) {
-	return budgeted(ctx, f.budget, func() ([]github.PullByHead, error) {
+	return budgeted(f.budget, func() ([]github.PullByHead, error) {
 		return f.branchProofForge.ListPullsByHead(ctx, repoOwner, repo, headOwner, branch)
 	})
 }
 
 func (f budgetedProofForge) Repo(ctx context.Context, owner, repo string) (release.RepoInfo, error) {
-	return budgeted(ctx, f.budget, func() (release.RepoInfo, error) { return f.branchProofForge.Repo(ctx, owner, repo) })
+	return budgeted(f.budget, func() (release.RepoInfo, error) { return f.branchProofForge.Repo(ctx, owner, repo) })
 }
 
 func (f budgetedProofForge) Pull(ctx context.Context, owner, repo string, n int) (release.PullInfo, error) {
-	return budgeted(ctx, f.budget, func() (release.PullInfo, error) { return f.branchProofForge.Pull(ctx, owner, repo, n) })
+	return budgeted(f.budget, func() (release.PullInfo, error) { return f.branchProofForge.Pull(ctx, owner, repo, n) })
 }
 
 func (f budgetedProofForge) Compare(ctx context.Context, owner, repo, base, head string) (string, error) {
-	return budgeted(ctx, f.budget, func() (string, error) { return f.branchProofForge.Compare(ctx, owner, repo, base, head) })
+	return budgeted(f.budget, func() (string, error) { return f.branchProofForge.Compare(ctx, owner, repo, base, head) })
 }

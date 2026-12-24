@@ -43,7 +43,7 @@ func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
 	var b strings.Builder
 	b.WriteString(wayOutHeading + "\n")
 	if !judged {
-		b.WriteString("  the verdict pass could not judge the instances; run 'niwa reap --verdict-only <instance>' to see why.\n")
+		b.WriteString("  the verdict pass could not judge the instances; run 'niwa reap --verdict-only <instance>' with any one of them to see why.\n")
 		return strings.TrimSuffix(b.String(), "\n")
 	}
 	var reap, kept []unitVerdict

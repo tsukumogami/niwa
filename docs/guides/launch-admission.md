@@ -77,6 +77,10 @@ found. It removes nothing, and it runs only when a launch is refused. It asks
 GitHub nothing: an instance with a branch whose pull request would have to be
 looked up is listed as kept, and the block says pull requests weren't checked.
 `niwa reap --verdict-only <instance>` does look them up, for that one instance.
+The reap before the refusal sends no pull request lookups either: while free
+disk is under the floor, its
+[sweep of session worktrees](worktree.md#the-worktree-branch-in-git) removes finished
+worktrees without asking GitHub about their branches.
 
 ```
 way out (the opportunistic reap has already run; nothing here is removed):
