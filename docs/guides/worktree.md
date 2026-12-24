@@ -726,8 +726,9 @@ which Claude Code honors in every permission mode.
 Some tests need a commit's files somewhere outside the instance, because the
 script under test refuses to run from inside one. A session may export them with
 `git archive` and unpack them in a new folder in its own temporary folder. For a
-background Claude Code session that's `$CLAUDE_JOB_DIR/tmp`. Such a copy has no
-`.git`, so it isn't a second checkout:
+background Claude Code session that's `$CLAUDE_JOB_DIR/tmp`, or a folder the
+session makes with `mktemp -d` when the script won't run from under `~/.claude`
+either. Such a copy has no `.git`, so it isn't a second checkout:
 
 ```bash
 mkdir /path/to/your-temp/myrepo-copy
