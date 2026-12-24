@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +23,55 @@ func shortLockWait(t *testing.T, wait time.Duration) {
 	w, p := instanceLockWait, instanceLockPoll
 	instanceLockWait, instanceLockPoll = wait, 5*time.Millisecond
 	t.Cleanup(func() { instanceLockWait, instanceLockPoll = w, p })
+}
+
+// holdThroughAWait takes dir's instance lock and lets go of it only once command
+// is waiting for it: inside a refused try of that lock by command, however late
+// the try comes, so a slow machine can't free it early. onRefusal, if not nil,
+// runs at each such try, with the lock still held. The returned func reports
+// whether the lock was let go, and so whether command waited; if it never was,
+// the cleanup lets go.
+//
+// It is never let go at the first refused try, and not until 150ms after it:
+// that catches a command that is refused and then goes on without the lock, and
+// one that waits but gives up early, as after 80ms.
+//
+// It replaces instancelock.TryFunc until the test ends, so the test can't be
+// parallel, and command must run on the test's own goroutine.
+func holdThroughAWait(t *testing.T, dir, command string, onRefusal func()) func() bool {
+	t.Helper()
+	hold, err := instancelock.Take(dir, "holder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	var first time.Time
+	lock := instancelock.Path("", dir)
+	try := instancelock.TryFunc
+	instancelock.TryFunc = func(path, holder string) (func(), error) {
+		release, err := try(path, holder)
+		if released || !errors.Is(err, workspace.ErrLockHeld) ||
+			holder != instancelock.Holder(command) || instancelock.Path("", path) != lock {
+			return release, err
+		}
+		if onRefusal != nil {
+			onRefusal()
+		}
+		if first.IsZero() {
+			first = time.Now()
+		} else if time.Since(first) >= 150*time.Millisecond {
+			released = true
+			hold()
+		}
+		return release, err
+	}
+	t.Cleanup(func() {
+		instancelock.TryFunc = try
+		if !released {
+			hold()
+		}
+	})
+	return func() bool { return released }
 }
 
 func setLifecycle(t *testing.T, dir, lifecycle string) {
@@ -59,41 +107,28 @@ func TestTakeInstanceLockWait_IsBounded(t *testing.T) {
 }
 
 func TestTakeInstanceLockWait_TakesALockReleasedMidWait(t *testing.T) {
-	shortLockWait(t, 5*time.Second)
+	shortLockWait(t, time.Minute)
 	dir := t.TempDir()
-	hold, err := instancelock.Take(dir, "holder")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var released atomic.Bool
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		released.Store(true)
-		hold()
-	}()
+	waited := holdThroughAWait(t, dir, "waiter", nil)
 	release, err := takeInstanceLockWait(dir, "waiter")
 	if err != nil {
 		t.Fatalf("takeInstanceLockWait: %v", err)
 	}
 	defer release()
-	if !released.Load() {
-		t.Error("took the lock before it was released")
+	if !waited() {
+		t.Error("returned without waiting for the held lock")
 	}
 }
 
 func TestRunApply_WaitsForALockHeldBriefly(t *testing.T) {
-	shortLockWait(t, 5*time.Second)
+	shortLockWait(t, time.Minute)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := instancelock.Take(inst, "removal")
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		hold()
-	}()
+	waited := holdThroughAWait(t, inst, "apply", nil)
 	if err := runApplyAtRoot(t, root, withCascade); err != nil {
 		t.Fatalf("apply failed instead of waiting: %v", err)
+	}
+	if !waited() {
+		t.Error("the apply finished without waiting for the held instance lock")
 	}
 }
 
@@ -294,45 +329,26 @@ func TestBusyInstanceError_NamesARemovalOnlyWhenTheMarkerSaysSo(t *testing.T) {
 // tries the apply lock) can't take it. Releasing the instance lock lets the
 // apply finish and release both.
 func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
-	shortLockWait(t, 5*time.Second)
+	shortLockWait(t, time.Minute)
 	root, inst := setupRootScopeFixture(t)
-	hold, err := instancelock.Take(inst, "removal")
-	if err != nil {
-		t.Fatal(err)
-	}
-	released := false
-	defer func() {
-		if !released {
-			hold()
-		}
-	}()
-
-	done := make(chan error, 1)
-	go func() { done <- runApplyAtRoot(t, root, withCascade) }()
-
-	sawHeld := false
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		release, tryErr := removalpass.TryApplyLockFunc(root)
-		if tryErr == nil {
+	free := 0
+	waited := holdThroughAWait(t, inst, "apply", func() {
+		release, err := removalpass.TryApplyLockFunc(root)
+		if err == nil {
 			release()
-			continue
 		}
-		sawHeld = errors.Is(tryErr, workspace.ErrLockHeld)
-		break
-	}
-	if !sawHeld {
-		t.Error("the apply lock was never held while the apply waited on the instance lock")
-	}
-	select {
-	case err := <-done:
-		t.Fatalf("the apply finished while the instance lock was held: %v", err)
-	default:
-	}
-
-	hold()
-	released = true
-	if err := <-done; err != nil {
+		if !errors.Is(err, workspace.ErrLockHeld) {
+			free++
+		}
+	})
+	if err := runApplyAtRoot(t, root, withCascade); err != nil {
 		t.Fatalf("apply after the instance lock freed: %v", err)
+	}
+	if !waited() {
+		t.Error("the apply finished without waiting for the held instance lock")
+	}
+	if free > 0 {
+		t.Errorf("the apply lock wasn't held at %d of the apply's refused tries of the instance lock", free)
 	}
 	release, err := removalpass.TryApplyLockFunc(root)
 	if err != nil {

@@ -175,9 +175,9 @@ func Execute() {
 			}
 			os.Exit(wxe.code)
 		}
-		// A dispatch a signal stopped has run its failure path by the time
-		// its error gets here; niwa then ends by that signal, as it did
-		// before dispatch handled it.
+		// A dispatch, workspace make or workspace retry a signal stopped
+		// has run its failure path by the time its error gets here; niwa
+		// then ends by that signal, as it did before they handled it.
 		var die *dispatchInterruptedError
 		if errors.As(err, &die) {
 			fmt.Fprintln(os.Stderr, err)

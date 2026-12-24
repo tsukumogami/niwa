@@ -13,14 +13,17 @@ import (
 
 // dispatchInterruptSignals are the signals that stop a dispatch while it is
 // still preparing its instance: what a terminal's Ctrl-C sends, and what a
-// caller's deadline sends.
+// caller's deadline sends. niwa workspace make and niwa workspace retry stop
+// on them the same way, through the same handler.
 var dispatchInterruptSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
 
 // dispatchInterruptGrace is how long a signalled dispatch has to clean up
 // before niwa ends by the signal regardless. The git commands it stops take at
 // most gitWaitDelay (internal/workspace) once killed, and the rollback is local
 // work, so this is room for those with a margin, not for a stage that ignores
-// the signal. A variable so tests can shorten it.
+// the signal. A workspace make whose clones take longer than this to remove is
+// cut off part way, as a second signal would cut it off. A variable so tests
+// can shorten it.
 var dispatchInterruptGrace = 10 * time.Second
 
 // dispatchInterruptExit is what the grace period ends with. A variable so a
@@ -28,8 +31,9 @@ var dispatchInterruptGrace = 10 * time.Second
 var dispatchInterruptExit = (*dispatchInterruptedError).exit
 
 // dispatchInterruptedError is the cause of a dispatch context cancelled by a
-// signal, and the error such a dispatch returns. Execute recognises it and ends
-// niwa by the same signal once the dispatch has cleaned up after itself.
+// signal, and the error such a dispatch, workspace make or workspace retry
+// returns. Execute recognises it and ends niwa by the same signal once the
+// command has cleaned up after itself.
 type dispatchInterruptedError struct {
 	sig syscall.Signal
 }

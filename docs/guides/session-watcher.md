@@ -502,7 +502,10 @@ unclaimed turn is among them. A person's answer to a permission prompt
 never claimed: it counts as activity as it stands. A watcher that answers
 prompts in a way Claude Code records with a `user_` source would read as a
 person. The full contract, writing included, is in
-`docs/guides/program-results.md` under "The session-state file".
+`docs/guides/program-results.md` under "The session-state file". In an entry
+whose `entrypoint` starts with `sdk-`, an answer counts as a person's when
+`source` is `user_temporary`, `reasonType` is absent and `grantScope` is
+`once`.
 
 A resume starts a human-labelled turn too. Every Claude Code session
 `niwa dispatch` launches carries a SessionStart hook that records each

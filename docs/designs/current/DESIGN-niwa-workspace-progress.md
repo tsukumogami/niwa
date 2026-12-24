@@ -1333,7 +1333,8 @@ half-provisioned case #303 and #516 track.
   `content` rewrites the instance-level files.
 - `niwa list` shows the kept instance and its state file names the failed
   repositories, so it's easy to find and remove.
-- Interrupt cleanup and half-provisioned instances stay with #303 and #516; the
+- A make or a retry stopped by a SIGINT or SIGTERM cleans up as a failed one
+  does. What a killed run leaves behind stays with #303 and #516; the
   registry entry of a killed run is a stale entry `niwa init --rebind` already
   handles.
 - Each new reason is a precise answer to one input mistake, which lets a
