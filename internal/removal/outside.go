@@ -50,6 +50,7 @@ var niwaGenerated = map[string]bool{
 	DiscardName:            true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
+	"launch-settings.json": true,
 	"authority.json":       true,
 	"capture-pending.json": true,
 	"dispatch-pending":     true,
@@ -458,7 +459,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	for _, d := range u.Discarded {
 		discarded[path.Clean(d)] = true
 	}
-	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
+	provFiles, provDirs := provisionedSets(p.ProvisionedNames, p.CreateCutShort || !s.managedFiles(u.InstancePath).recorded)
 
 	// skillsDir is empty when there is no delivery plan, and nothing under
 	// .codex/skills is then treated as niwa's.
@@ -692,7 +693,8 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 // provisionedSets splits Policy.ProvisionedNames into the files and the
 // directories (names ending in "/") provisioning writes. Both are empty when
 // the instance has a managed-files record: the record says what niwa wrote,
-// and the names are read only where there is none.
+// and the names are read only where there is none, or where the create that
+// would have finished it was cut short.
 func provisionedSets(names []string, noRecord bool) (files, dirs map[string]bool) {
 	files, dirs = map[string]bool{}, map[string]bool{}
 	if !noRecord {

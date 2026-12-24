@@ -34,8 +34,8 @@ const LaunchRecordGrace = time.Hour
 // transcript that exists, a projects directory that is missing or can't be
 // read, a home that can't be found, a CLAUDE_CONFIG_DIR that isn't an
 // absolute path, an agent whose transcripts niwa
-// doesn't know how to find, and a record younger than LaunchRecordGrace all
-// keep the record. A file that isn't a record niwa can read is kept with one
+// doesn't know how to find, a record younger than LaunchRecordGrace and a
+// session a program registered and still holds all keep the record. A file that isn't a record niwa can read is kept with one
 // warning line naming it, and the sweep goes on with the others. A path or
 // error a warning names passes removal.ScrubEvidence first: a record's
 // file name and its decode error come from whatever wrote the file.
@@ -83,6 +83,9 @@ func SweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 			continue
 		}
 		if now.Sub(rec.WrittenAt) < LaunchRecordGrace {
+			continue
+		}
+		if heldByProgram(workspaceRoot, rec) {
 			continue
 		}
 		// Only a session with no file at all loses its record. One niwa can't

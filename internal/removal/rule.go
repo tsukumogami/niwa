@@ -352,6 +352,10 @@ type Policy struct {
 	// written, counts; a link, or a directory where a file is written, is
 	// judged like any outside file. An instance with a record ignores them.
 	ProvisionedNames []string
+	// CreateCutShort says the instance's create never got to record the files
+	// it made and nobody was given the instance, so ProvisionedNames count
+	// although there is a state record. The caller has settled that.
+	CreateCutShort bool
 	// Disposable are the workspace's own disposable patterns, matched
 	// beside the shipped ones.
 	Disposable []string
