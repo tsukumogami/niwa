@@ -467,4 +467,19 @@ func TestBuildDocumentPromptCarriesNoBody(t *testing.T) {
 			t.Errorf("prompt lacks %q", want)
 		}
 	}
+	// The review and the question are ordered only on a condition, in the
+	// steps that order them.
+	_, steps, _ := strings.Cut(got, "\n3. ")
+	run, ask, _ := strings.Cut(steps, "\n4. ")
+	for step, want := range map[string]string{
+		run: "If the workflow's own review of the draft needs no agent, run it. If the stage needs an agent anywhere",
+		ask: "If it needed an agent, or you couldn't complete it, STOP without raising the question.",
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("a step lacks %q: %s", want, step)
+		}
+	}
+	if !strings.HasPrefix(ask, "If the stage is complete and needed no agent, raise the acceptance question and STOP.") {
+		t.Errorf("step 4 orders the question without a condition: %s", ask)
+	}
 }
