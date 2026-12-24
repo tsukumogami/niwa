@@ -981,6 +981,25 @@ the marketplace at that ref (`claude plugin marketplace add
 instance keeps the version it was pinned to. A later `niwa apply` moves
 that instance, and only that instance, to the ref it resolves then.
 
+When the ref is a tag and files on disk show that the instance already has
+every plugin it enables from that marketplace installed there, niwa runs none
+of the marketplace's `claude plugin` commands. Anything missing, different or
+unreadable runs them. The check reads Claude Code's own records and its clone
+of the marketplace. The whole machine shares that clone, so an instance also
+runs the commands when another one has moved the clone to a different ref.
+niwa also runs them every time for a marketplace with an enabled plugin that
+declares dependencies, has no `version` in its `plugin.json`, or comes from
+another repository or a package.
+
+The check proves that every file of the plugin's release is there at its
+released size, in the clone and in the installed copy. It doesn't prove that
+nothing else changed. For example, it doesn't notice a file edited without
+changing its size, a different executable bit, an added file, an edit to the
+clone's `marketplace.json` that leaves it valid, or a tag that moved on the
+remote after the install. While the check passes, niwa also doesn't report a
+conflicting declaration added to your `~/.claude/settings.json` after the
+install (see below).
+
 > **When the pin doesn't apply.** Claude Code keeps one registration per
 > marketplace name for the whole machine. It refuses to add a source that
 > differs from a declaration of the same name in the user's

@@ -117,7 +117,7 @@ func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 				return Decide(Input{Operations: ops, Commands: res.Commands, Instance: testInstance, Text: r.line}, p, binder(s.b), "default")
 			})
 			if !reflect.DeepEqual(ownBefore, before) || !reflect.DeepEqual(ownAfter, after) {
-				t.Errorf("%s: %s: read for each decision it gets %+v, then %+v; read once, %+v, then %+v: either the reading depends on more than the line, and this test must read it for each decision, or ClassifyLine and classify read it differently, and this test must read every line with ClassifyLine",
+				t.Errorf("%s: %s: read for each decision it gets %+v without quiet programs and %+v with them; read once, %+v without and %+v with: either the reading depends on more than the line, and this test must read it for each decision, or ClassifyLine and classify read it differently, and this test must read every line with ClassifyLine",
 					s.name, r.line, ownBefore, ownAfter, before, after)
 			}
 			if was && !is {

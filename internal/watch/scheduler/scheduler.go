@@ -1,13 +1,17 @@
 // Package scheduler installs, inspects and removes the OS unit that runs
 // `niwa watch --once --scheduled` for one workspace: a systemd user timer or a
-// marked crontab block on Linux, and a launchd agent on macOS.
+// marked crontab block on Linux, and a launchd agent on macOS. The same
+// drivers install a second job, the login item that starts the session
+// observer (login.go), one per user on a host.
 //
 // A driver is one scheduler. Install calls Render, Load, Prove and Arm in that
 // order (Install in install.go); State and LogHint serve status; Disarm and
 // Unload serve remove and install's rollback (Remove in remove.go). The
 // sequences never look at which driver they hold, so another driver plugs in
 // by implementing Driver, adding a case to Probe and ForRecord, and listing
-// its units in FindUnits and FindUnitFiles (find.go).
+// its units in FindUnits and FindUnitFiles (find.go) and its login item in
+// FindLogin. One whose Prove doesn't run the login item to its end needs a
+// case in LoginOutcome too.
 //
 // Every scheduler command goes through a Runner, which tests replace with a
 // fake. Every path a driver writes or deletes is computed from the schedule
@@ -29,9 +33,12 @@ import (
 )
 
 // Spec is what a driver needs to render, load and remove one schedule.
-// Disarm, Unload and State use only ID, Key and Home, which is all remove has
-// once the workspace is gone.
+// Disarm, Unload and State use only Job, ID, Key and Home, which is all
+// remove has once the workspace is gone.
 type Spec struct {
+	// Job is what the unit runs; the zero value is the watch pass. The login
+	// item (LoginSpec) leaves ID, Key, Root and Interval empty.
+	Job Job
 	// ID is the schedule id (ID).
 	ID string
 	// Key is the workspace key, w-<32 hex>; "" only for an orphan unit whose
@@ -72,7 +79,8 @@ type Rendered struct {
 	Files []File
 	// CrontabBlock is the block Arm writes into the user crontab, cron only.
 	CrontabBlock string
-	// Commands are the commands Load, Prove and Arm run, in order.
+	// Commands are the commands Load, Prove and Arm run, in order, for
+	// --dry-run; none for the login item, which has no dry run.
 	Commands []Command
 	// LogPath is the file the unit appends the pass's output to, which
 	// install creates at 0600 before arming; "" when the scheduler keeps the
@@ -88,6 +96,9 @@ type State struct {
 	Installed bool
 	// Armed is true when the scheduler will start passes on its own.
 	Armed bool
+	// Unasked is true when the scheduler couldn't be asked, so Armed false
+	// says nothing.
+	Unasked bool
 	// Detail is the scheduler's own words, or why it couldn't be asked.
 	Detail string
 }
@@ -105,7 +116,9 @@ type Driver interface {
 	// RunAtLoad, starts the proof pass and the agent's own interval.
 	Load(ctx context.Context, spec Spec) error
 	// Prove starts the proof pass, whose outcome record install then waits
-	// for (launchd: nothing, since Load started it).
+	// for (launchd: nothing, since Load started it). The login item keeps no
+	// such record: except on launchd, Prove runs it to its end and returns
+	// its failure.
 	Prove(ctx context.Context, spec Spec) error
 	// Arm makes the scheduler start passes on its own (systemd: enable --now
 	// on the timer; cron: the crontab block; launchd: nothing, since Load
@@ -253,20 +266,17 @@ func unitComment(spec Spec) string {
 // wrong shape, and any value or path holding a control character. It runs
 // before anything, unit comments included, is rendered.
 func checkSpec(spec Spec) error {
-	if !ValidID(spec.ID) {
-		return fmt.Errorf("schedule id %q is not 1 to %d characters of a-z, 0-9 and -", spec.ID, MaxIDLen)
-	}
-	if !ValidKey(spec.Key) {
-		return fmt.Errorf("workspace key %q is not w- and 32 hex digits", spec.Key)
-	}
-	if !filepath.IsAbs(spec.Root) {
-		return fmt.Errorf("workspace root %q is not an absolute path", spec.Root)
+	switch spec.Job {
+	case JobWatch:
+		if err := checkWatchSpec(spec); err != nil {
+			return err
+		}
+	case JobObserveAtLogin:
+	default:
+		return fmt.Errorf("unknown job %q", spec.Job)
 	}
 	if !filepath.IsAbs(spec.NiwaPath) {
 		return fmt.Errorf("niwa path %q is not an absolute path", spec.NiwaPath)
-	}
-	if err := watch.CheckPathChars("the workspace root", spec.Root); err != nil {
-		return err
 	}
 	if err := watch.CheckPathChars("the niwa path", spec.NiwaPath); err != nil {
 		return err
@@ -280,4 +290,18 @@ func checkSpec(spec Spec) error {
 		}
 	}
 	return nil
+}
+
+// checkWatchSpec is checkSpec for the fields only a watch pass has.
+func checkWatchSpec(spec Spec) error {
+	if !ValidID(spec.ID) {
+		return fmt.Errorf("schedule id %q is not 1 to %d characters of a-z, 0-9 and -", spec.ID, MaxIDLen)
+	}
+	if !ValidKey(spec.Key) {
+		return fmt.Errorf("workspace key %q is not w- and 32 hex digits", spec.Key)
+	}
+	if !filepath.IsAbs(spec.Root) {
+		return fmt.Errorf("workspace root %q is not an absolute path", spec.Root)
+	}
+	return watch.CheckPathChars("the workspace root", spec.Root)
 }

@@ -204,19 +204,25 @@ const observerRestartedLine = "niwa: started the session watcher again"
 // goes on: the watcher is never a reason for a command to fail.
 const observerRestartFailedLine = "niwa: the session watcher isn't running and couldn't be restarted: "
 
-// restartWatcher is the check every niwa command but the watcher itself runs
-// from the root's hook: a watched session with no watcher gets one, and a
+// restartWatcher is the check niwa's commands run from the root's hook, all
+// but the few rootPersistentPreRun leaves out: a watched session with no watcher gets one, and a
 // running watcher from an older niwa is replaced (observe_replace.go). A host
 // with nothing watched pays one directory read. It prints one line, on
 // stderr, for each thing it did or found: a watcher started or replaced, a
 // start or replacement that failed, a running watcher whose session listing
 // hasn't been readable for several passes.
 func restartWatcher(stderr io.Writer, home string) {
-	out, err := ensureWatcher(home)
-	switch {
-	case err != nil:
+	if err := checkWatcher(stderr, home); err != nil {
 		fmt.Fprintln(stderr, observerRestartFailedLine+oneLineErr(err))
-	case out.started && out.note == "":
+	}
+}
+
+// checkWatcher is restartWatcher's check, with a failure returned instead of
+// printed: niwa observe ensure is that check as a command, and says with its
+// exit status whether it went through.
+func checkWatcher(stderr io.Writer, home string) error {
+	out, err := ensureWatcher(home)
+	if err == nil && out.started && out.note == "" {
 		fmt.Fprintln(stderr, observerRestartedLine)
 	}
 	for _, l := range []string{out.note, out.unreadable} {
@@ -224,6 +230,7 @@ func restartWatcher(stderr io.Writer, home string) {
 			fmt.Fprintln(stderr, l)
 		}
 	}
+	return err
 }
 
 // watcherOutcome is what ensureWatcher did and found. started says it started
@@ -253,7 +260,10 @@ func ensureWatcher(home string) (watcherOutcome, error) {
 	if c.Running {
 		var out watcherOutcome
 		if !c.SpawnedRecently {
-			out.note, out.started = replaceOldWatcher(home, c.PID, now)
+			var err error
+			if out.note, out.started, err = replaceOldWatcher(home, c.PID, now); err != nil {
+				return watcherOutcome{}, err
+			}
 		}
 		if !out.started {
 			out.unreadable = unreadableNote(home, c.PID)
