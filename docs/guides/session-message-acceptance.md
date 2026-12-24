@@ -261,24 +261,26 @@ niwa watch: review sessions don't reach other sessions
 
 The hook is verified by matcher *and* command before a review launches, so a
 same-matcher hook from a workspace or overlay can't stand in for it, and a
-dropped hook stops the launch rather than quietly widening the session. It fires
-at the subagent's own tool boundary too, so a review session can't route a send
-through a subagent it launches.
+dropped hook stops the launch rather than quietly widening the session. A review
+session can use only the tools listed in
+[The permission mode and the tool list](watch-reviews.md#the-permission-mode-and-the-tool-list),
+and none of them starts a subagent.
 
 Its limits:
 
-- With `watch_sandbox = off`, Bash has full access to the local inbox, so the
-  hook is accident prevention only.
+- With `watch_sandbox = off`, Bash runs only commands Claude Code runs without
+  approval, but nothing keeps those off the local inbox, so the hook is accident
+  prevention only.
 - In sandbox mode, Bash is kept off the local inbox by niwa's no-egress stanza,
   which grants no unix-socket allowance of any kind.
 - It covers the built-in tools named above. It does not cover MCP tools.
 - Hooks load when a session starts, so a review staged before this shipped runs
   without the hook until watch re-stages or resumes it. Let in-flight reviews
   re-stage before you turn the behavior on.
-- A `disableAllHooks` setting turns it off, along with every other review hook.
-  Watch refuses to launch a review whose instance `.claude/settings.json` or
-  `.claude/settings.local.json` sets it; one in a settings source outside the
-  instance isn't checked.
+- It runs only while hooks are on. niwa sets `disableAllHooks` to `false` in the
+  review instance's `.claude/settings.json`, and refuses to launch a review whose
+  `.claude/settings.json` or `.claude/settings.local.json` sets it to anything
+  else. A settings source outside the instance isn't checked.
 
 Review Bash also carries a second deny on the `Bash` matcher, for commands that
 run niwa's or Claude Code's session commands: `niwa retask`, `niwa resume`,
