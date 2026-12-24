@@ -454,7 +454,7 @@ func readProc(root string, bootTime time.Time, ticksPerSec int64) ([]Process, er
 	if err != nil {
 		return nil, fmt.Errorf("reading the process table: %v", err)
 	}
-	var procs []Process
+	var pids []int
 	for _, ent := range entries {
 		if !isDecimal(ent.Name()) {
 			continue
@@ -463,19 +463,37 @@ func readProc(root string, bootTime time.Time, ticksPerSec int64) ([]Process, er
 		if err != nil {
 			continue
 		}
-		p, ok, err := readProcOne(filepath.Join(root, ent.Name()), pid, bootTime, ticksPerSec)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			procs = append(procs, p)
-		}
+		pids = append(pids, pid)
 	}
-	return procs, nil
+	var procs []Process
+	for look := 1; ; look++ {
+		// The processes that gave no clear answer are looked at again
+		// together, so the listing waits as long for many as for one.
+		var unclear []int
+		for _, pid := range pids {
+			p, ok, err := readProcOne(filepath.Join(root, strconv.Itoa(pid)), pid, bootTime, ticksPerSec)
+			switch {
+			case errors.Is(err, errUnclear):
+				unclear = append(unclear, pid)
+			case err != nil:
+				return nil, err
+			case ok:
+				procs = append(procs, p)
+			}
+		}
+		if len(unclear) == 0 {
+			return procs, nil
+		}
+		if look == threadLooks {
+			return nil, fmt.Errorf("process %d after %d looks: %w", unclear[0], look, errUnclear)
+		}
+		pids = unclear
+		pauseThreads()
+	}
 }
 
 // readProcOne reads one /proc/<pid> directory. ok is false when the process
-// is to be left out.
+// is to be left out. An error that is errUnclear is worth another look.
 func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p Process, ok bool, err error) {
 	stat, err := procReadFile(filepath.Join(dir, "stat"))
 	if err != nil {

@@ -226,13 +226,63 @@ func TestReadProcFailsWhenAProcesssThreadsCannotBeRead(t *testing.T) {
 	})
 }
 
-// A thread that runs and refuses the read: the process is left out, and the
-// listing stands (see readHeldByThread).
+// countPauses counts the waits between looks, without waiting.
+func countPauses(t *testing.T) *int {
+	t.Helper()
+	orig := pauseThreads
+	t.Cleanup(func() { pauseThreads = orig })
+	n := 0
+	pauseThreads = func() { n++ }
+	return &n
+}
+
+// A thread that runs and refuses the read: the process is left out after one
+// look, and the listing stands (see readHeldAgain).
 func TestReadProcLeavesOutAProcessWhoseRunningThreadRefusesTheRead(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	thread := fakeThread(t, dir, 601, statLine(601, "ssh-agent", 500, 8), "/ws")
-	failProcRead(t, filepath.Join(thread, "cwd"), syscall.EACCES)
+	pauses, reads := countPauses(t), 0
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(thread, "cwd") {
+			reads++
+			return syscall.EACCES
+		}
+		return nil
+	})
 	wantListed(t, root, "")
+	if reads != 1 || *pauses != 0 {
+		t.Errorf("read the refusing thread %d times with %d waits, want once with none", reads, *pauses)
+	}
+}
+
+// Processes that give no clear answer are looked at together, so many of them
+// make the listing wait no longer than one. What is still unclear after the
+// last look couldn't be checked: the listing fails and nothing counts as quiet.
+func TestReadProcWaitsOnceForAllUnclearProcessesAndThenFails(t *testing.T) {
+	root, first := endedFirstThread(t, os.Geteuid())
+	status, err := os.ReadFile(filepath.Join(first, "status"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each counts one thread more than its list shows.
+	rewrite(t, filepath.Join(first, "stat"), endedLineOf(endedPID, endedTicks, 2))
+	for pid := 502; pid < 510; pid++ {
+		dir := fakeProc(t, root, pid, endedLineOf(pid, endedTicks, 2), "", nil)
+		rewrite(t, filepath.Join(dir, "status"), string(status))
+		fakeThread(t, dir, pid, endedLine(pid, endedTicks), "")
+	}
+	pauses := countPauses(t)
+	procs, err := readProc(root, time.Unix(0, 0), 100)
+	if err == nil || !strings.Contains(err.Error(), "its threads kept changing") {
+		t.Fatalf("read %+v with error %v, want the listing to fail", procs, err)
+	}
+	if *pauses != threadLooks-1 {
+		t.Errorf("waited %d times for nine processes, want %d", *pauses, threadLooks-1)
+	}
+	tree, checks := readTree(&Listing{Procs: procs, Err: err}, "/ws")
+	if tree != TreeUnreadable || len(checks) != 1 || checks[0].Class != KeepCouldNotCheck {
+		t.Errorf("a tree judged on that listing reads %v with %+v, want one that couldn't be checked", tree, checks)
+	}
 }
 
 // So it is when its threads also change: such a process never fails the
@@ -257,7 +307,7 @@ func TestReadProcFailsWhenARunningThreadGivesNoAnswer(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	thread := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
 	failProcRead(t, filepath.Join(thread, "cwd"), syscall.ENOENT)
-	wantFailed(t, root, "process 501: its threads changed")
+	wantFailed(t, root, "process 501 after 10 looks: its threads kept changing")
 }
 
 // A program that changed only its effective user isn't niwa's to read.
@@ -373,7 +423,7 @@ func TestReadProcFailsWhenTheThreadsChangeUnderEveryLook(t *testing.T) {
 		}
 		return nil
 	})
-	wantFailed(t, root, "process 501: its threads changed")
+	wantFailed(t, root, "process 501 after 10 looks: its threads kept changing")
 	if looks != threadLooks {
 		t.Errorf("looked %d times, want %d", looks, threadLooks)
 	}

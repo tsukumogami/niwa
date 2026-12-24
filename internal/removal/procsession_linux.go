@@ -77,11 +77,15 @@ func readProcessIdentity(pid int) (processIdentity, error) {
 		if errors.Is(statErr, ErrNoProcess) {
 			return processIdentity{}, ErrNoProcess
 		}
-		if statErr == nil {
+		for look := 1; statErr == nil; look++ {
 			err = readRunning(dir, pid, st.ticks, func(from string) (whole bool, err error) {
 				environ, err = procReadFile(filepath.Join(from, "environ"))
 				return len(environ) > 0, err
 			})
+			if !errors.Is(err, errUnclear) || look == threadLooks {
+				break
+			}
+			pauseThreads()
 		}
 	}
 	if err != nil {

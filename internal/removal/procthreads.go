@@ -19,10 +19,10 @@ import (
 // answers there for the whole process (niwa#1778).
 
 const (
-	// threadLooks is how often readRunning looks through the threads of a
-	// process that gives no clear answer, and threadPause the wait before
-	// each look after the first. A process being killed can take a few looks
-	// to lose its threads.
+	// threadLooks is how often a process that gives no clear answer is looked
+	// at, and threadPause the wait before each look after the first. A process
+	// being killed can take a few looks to lose its threads. A listing waits
+	// once for all such processes together.
 	threadLooks = 10
 	threadPause = 5 * time.Millisecond
 
@@ -32,14 +32,22 @@ const (
 	runningReads = 3
 )
 
-// errWithheld means a process runs and refuses to have itself read.
-var errWithheld = errors.New("the process runs and refuses the read")
+// pauseThreads waits between two looks. A variable so a test can count the
+// waits.
+var pauseThreads = func() { time.Sleep(threadPause) }
+
+// errWithheld means a process runs and refuses to have itself read. errUnclear
+// means it is still there and one look couldn't tell whether it still runs.
+var (
+	errWithheld = errors.New("the process runs and refuses the read")
+	errUnclear  = errors.New("its threads kept changing, so it can't be told whether it still runs")
+)
 
 // readHeldAgain reads the working directory and open files of process pid,
 // which started at ticks and whose /proc directory dir didn't give them in
 // one read. ok is false when the process is to be left out: it is gone, or it
 // isn't niwa's to read. An error means the process is still there and gave no
-// clear answer.
+// clear answer; one that is errUnclear is worth another look.
 func readHeldAgain(dir string, pid int, ticks uint64) (cwd string, files []string, ok bool, err error) {
 	st, err := readTaskStat(dir, pid)
 	switch {
@@ -118,14 +126,10 @@ func readableByUser(dir string, pid int) (bool, error) {
 //
 // ErrNoProcess means the process is gone: every thread has ended, or the pid
 // is free or belongs to a process with another start time. errWithheld means
-// it runs and refuses the read. Any other error means the process is still
-// there and gave no clear answer.
+// it runs and refuses the read, and errUnclear that another look may tell more.
+// Any other error means the process is still there and can't be read.
 func readRunning(dir string, pid int, ticks uint64, read func(from string) (whole bool, err error)) error {
-	running := 0
-	for looks := 0; looks < threadLooks; {
-		if looks > 0 {
-			time.Sleep(threadPause)
-		}
+	for reads := 1; ; reads++ {
 		whole, readErr := read(dir)
 		if readErr != nil && !procSkippable(readErr) {
 			return readErr
@@ -138,33 +142,24 @@ func readRunning(dir string, pid int, ticks uint64, read func(from string) (whol
 			return ErrNoProcess
 		case readErr == nil && (whole || !st.ending):
 			return nil
-		}
-		if !st.ending {
-			if running++; running < runningReads {
-				continue
-			}
-			if procVanished(readErr) {
-				return ErrNoProcess
-			}
+		case st.ending:
+			return lookThroughThreads(dir, pid, ticks, read)
+		case reads < runningReads:
+		case procVanished(readErr):
+			return ErrNoProcess
+		default:
 			return fmt.Errorf("%w: %w", errWithheld, readErr)
 		}
-		done, err := lookThroughThreads(dir, pid, ticks, read)
-		if done || err != nil {
-			return err
-		}
-		looks++
 	}
-	return fmt.Errorf("process %d: its threads changed under each of %d looks, so it can't be told whether it still runs", pid, threadLooks)
 }
 
-// lookThroughThreads is one look through the threads of a process whose first
-// thread has ended. done is true when a running thread answered; false with
-// no error means the threads changed too much to say.
-func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string) (whole bool, err error)) (done bool, err error) {
+// lookThroughThreads is readRunning for a process whose first thread has
+// ended: one look through its threads.
+func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string) (whole bool, err error)) error {
 	taskDir := filepath.Join(dir, "task")
 	tids, err := readThreadIDs(taskDir, pid)
 	if err != nil {
-		return false, err
+		return err
 	}
 	var ended []int
 	var refused error
@@ -176,7 +171,7 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 			continue
 		}
 		if err != nil {
-			return false, err
+			return err
 		}
 		if st.ending {
 			ended = append(ended, tid)
@@ -184,7 +179,7 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 		}
 		_, readErr := read(thread)
 		if readErr != nil && !procSkippable(readErr) {
-			return false, readErr
+			return readErr
 		}
 		// A thread that ended during the read refuses it, or answers with
 		// files missing, so its answer counts only if it still runs.
@@ -192,7 +187,7 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 		switch {
 		case errors.Is(err, ErrNoProcess):
 		case err != nil:
-			return false, err
+			return err
 		case st.ending:
 			ended = append(ended, tid)
 		case readErr == nil:
@@ -202,7 +197,7 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 			if err == nil && now.ticks != ticks {
 				err = ErrNoProcess
 			}
-			return err == nil, err
+			return err
 		case errors.Is(readErr, fs.ErrPermission):
 			refused = readErr
 		default:
@@ -213,15 +208,15 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 	now, err := readTaskStat(dir, pid)
 	switch {
 	case err != nil:
-		return false, err
+		return err
 	case now.ticks != ticks:
-		return false, ErrNoProcess
+		return ErrNoProcess
 	case refused != nil:
-		return false, fmt.Errorf("%w: %w", errWithheld, refused)
+		return fmt.Errorf("%w: %w", errWithheld, refused)
 	case unclear || !now.ending:
 		// A thread that calls exec takes over the pid, which then runs
 		// again.
-		return false, nil
+		return errUnclear
 	}
 	// No thread answered, which isn't yet proof that all have ended: the
 	// kernel cuts the list of threads short when one it is listing goes, and
@@ -232,16 +227,16 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 	for _, tid := range ended {
 		st, err := readTaskStat(filepath.Join(taskDir, strconv.Itoa(tid)), tid)
 		if errors.Is(err, ErrNoProcess) || (err == nil && !st.ending) {
-			return false, nil
+			return errUnclear
 		}
 		if err != nil {
-			return false, err
+			return err
 		}
 	}
 	if now.threads > len(ended) {
-		return false, nil
+		return errUnclear
 	}
-	return false, ErrNoProcess
+	return ErrNoProcess
 }
 
 // readThreadIDs lists the thread ids in a process's task directory. The
