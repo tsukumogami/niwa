@@ -86,6 +86,11 @@ func Register(h Held) (Held, error) {
 		return Held{}, enginebase.Refuse(clidoc.ReasonHolderNameInvalid, "Holder.CopyID has to be 1 to 64 printable ASCII characters")
 	}
 	if err := realOwnDir(h.Instance); err != nil {
+		// With no folder there is no lock to take. A finished registration of
+		// the session elsewhere is still the answer: another instance won't help.
+		if other, err := ReadHolder(h.Root, h.SessionID); err == nil && other.Finished() && !h.sameAs(other) {
+			return Held{}, h.inUseElsewhere()
+		}
 		return Held{}, gone(h.Instance)
 	}
 	release, err := instancelock.Take(h.Instance, "register")
@@ -111,27 +116,38 @@ func Register(h Held) (Held, error) {
 	return h, nil
 }
 
+// sameAs reports whether rec is of this very registration.
+func (h Held) sameAs(rec HolderRecord) bool {
+	return rec.Instance == h.Instance && rec.DispatchID == h.DispatchID && rec.Program == h.Program && rec.CopyID == h.CopyID
+}
+
+func (h Held) inUse(by string) error {
+	return enginebase.Refuse(clidoc.ReasonSessionIDInUse, "session id %s is in use: %s", h.SessionID, by)
+}
+
+func (h Held) inUseElsewhere() error {
+	return h.inUse("it's registered to another instance or holder")
+}
+
 // settle decides whether the registration may go on, clearing one that was cut
 // short in its way. registered is true when this very registration is there
 // already.
 func (h Held) settle() (registered bool, err error) {
-	inUse := func(by string) error {
-		return enginebase.Refuse(clidoc.ReasonSessionIDInUse, "session id %s is in use: %s", h.SessionID, by)
-	}
+	inUse := h.inUse
 	mine, err := ReadHolder(h.Root, h.SessionID)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return false, enginebase.Refuse("state-unknown", "niwa can't tell whether session id %s is in use: %v", h.SessionID, err)
 	case mine.Finished():
-		if mine.Instance == h.Instance && mine.DispatchID == h.DispatchID && mine.Program == h.Program && mine.CopyID == h.CopyID {
+		if h.sameAs(mine) {
 			if err := realOwnDir(h.Instance); err != nil {
 				return false, gone(h.Instance)
 			}
 			RemovePending(h.Instance)
 			return true, nil
 		}
-		return false, inUse("it's registered to another instance or holder")
+		return false, h.inUseElsewhere()
 	case mine.Program != h.Program || mine.CopyID != h.CopyID:
 		return false, inUse("another holder is registering it")
 	}

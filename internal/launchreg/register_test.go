@@ -266,6 +266,15 @@ func TestRegister_InstanceGone(t *testing.T) {
 	}
 	_, err = Register(h)
 	wantReason(t, "a link", err, "instance-gone")
+
+	// The session is registered to another instance: that answer comes first.
+	other := heldB(root)
+	other.SessionID = h.SessionID
+	if _, err := Register(other); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Register(h)
+	wantReason(t, "no folder, and the session is another instance's", err, clidoc.ReasonSessionIDInUse)
 }
 
 // TestRegister_FailedWrite fails each write: nothing of the call is left, and
