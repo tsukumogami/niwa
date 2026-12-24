@@ -92,7 +92,7 @@ func TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy(t *testing.T) {
 
 	var out bytes.Buffer
 	reporter := workspace.NewReporterWithTTY(&out, false)
-	kept, settle := removeOwningSessionsListed(context.Background(), reporter, root, []string{instance}, removalpass.ListClaudeSessionsFunc, nil, true)
+	kept, settle, _ := removeOwningSessionsListed(context.Background(), reporter, root, []string{instance}, removalpass.ListClaudeSessionsFunc, nil, nil, true)
 	settleRemovedSessions(root, reporter.Writer(), settle)
 	if len(kept) != 1 || kept[0] != "11111111" {
 		t.Fatalf("kept running sessions = %v, want [11111111]", kept)

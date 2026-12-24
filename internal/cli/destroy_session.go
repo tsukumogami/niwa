@@ -61,6 +61,47 @@ func destroyVetRefusal(err error) error {
 	return fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), removalpass.VetRemedy(err))
 }
 
+// newHandFinisher makes what removes the job directories Claude Code leaves
+// behind in the workspace at root, for a destroy. waive is --force. close
+// removes the removal environment it runs git in.
+func newHandFinisher(cc *removalpass.ClaudeCalls, root string, waive bool) (f *removalpass.JobDirFinisher, close func()) {
+	env := removalpass.NewRemovalEnv(root, cc.Home, os.Getenv("PATH"))
+	return &removalpass.JobDirFinisher{Calls: cc, WorkspaceRoot: root, Policy: handPolicy(root, env), Waive: waive}, env.Close
+}
+
+// destroyLeftSessions is the mapped sessions of instanceDirs that Claude Code
+// no longer lists and whose job directory is still there, under the cleaned
+// path of the instance each is mapped to. claude rm has nothing to remove
+// them by, so destroy removes the directory itself: each one is shown to be
+// the session's and vetted here, and the first that fails is the error. A
+// listing or a session store that can't be read gives none, as in
+// destroySessionsByInstance.
+func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, instanceDirs []string, list removalpass.ClaudeSessionLister) (map[string][]removalpass.ClaudeSessionRow, error) {
+	left := map[string][]removalpass.ClaudeSessionRow{}
+	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), f.WorkspaceRoot, instanceDirs)
+	if len(owners) == 0 {
+		return left, nil
+	}
+	rows, err := list(ctx)
+	if err != nil {
+		return left, nil
+	}
+	for _, dir := range instanceDirs {
+		dir = filepath.Clean(dir)
+		found, err := f.LeftSessions(removalpass.ClaudeOwners(owners, []string{dir}), rows)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range found {
+			if _, err := f.Check(ctx, s); err != nil {
+				return nil, err
+			}
+		}
+		left[dir] = found
+	}
+	return left, nil
+}
+
 // destroySessions is the sessions destroy will pass to claude rm: every
 // mapped Claude session of instanceDirs that the listing holds, stopped. A
 // listing or a session store that can't be read passes no session to claude
@@ -159,8 +200,9 @@ func holdsSession(rows []removalpass.ClaudeSessionRow, s removalpass.ClaudeSessi
 // is already gone, so it has nothing for this step to do.
 //
 // For each owner:
-//   - gone from `claude agents` already: the workspace's on-reap command runs
-//     for it, and its mapping is deleted once that succeeds;
+//   - gone from `claude agents` already: its job directory is removed if it is
+//     still there (removeOwningSessionsListed), the workspace's on-reap command
+//     runs for it, and its mapping is deleted once that succeeds;
 //   - still running (a live process): it is kept, with its mapping, and the
 //     line says how to remove it once it stops. destroy never stops a
 //     session, and runs no command for one it kept;
@@ -172,7 +214,7 @@ func holdsSession(rows []removalpass.ClaudeSessionRow, s removalpass.ClaudeSessi
 // A failed or timed-out on-reap run keeps the mapping, and the next reap that
 // finds the session gone runs the command again (see removalpass.OnReapStep).
 //
-// Every failure is reported and swallowed, the same contract as destroy's
+// Every other failure is reported and swallowed, the same contract as destroy's
 // plugin-record and trust cleanup: by the time this runs the user has asked
 // for the instance to go and niwa's unpushed-work check has passed, so a
 // leftover session never blocks the teardown. Callers run it before the
@@ -184,7 +226,10 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 	ctx := context.Background()
 	list := listClaudeSessionsOnce(nil)
 	chosen := destroySessions(ctx, workspaceRoot, instanceDirs, list)
-	_, settle := removeOwningSessionsListed(ctx, reporter, workspaceRoot, instanceDirs, list, chosen, false)
+	_, settle, err := removeOwningSessionsListed(ctx, reporter, workspaceRoot, instanceDirs, list, chosen, nil, false)
+	if err != nil {
+		reporter.Warn("%v", err)
+	}
 	settleRemovedSessions(workspaceRoot, reporter.Writer(), settle)
 }
 
@@ -217,6 +262,13 @@ func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []works
 // since is kept with its mapping: its job directory goes with it, and nothing
 // read what it holds.
 //
+// A job directory that is still there once the session's agent entry is gone,
+// because Claude Code left it or because the entry went earlier, is removed by
+// finisher. When it can't be, the error names it and nothing further is
+// removed: the caller keeps the instance and the session records, which are
+// what still leads to the directory. A nil finisher leaves an entry that went
+// earlier at that.
+//
 // The on-reap command and the record's deletion are not run here: the sessions
 // whose agent entry is gone are returned in settle, and the caller runs
 // settleRemovedSessions once the instance directory is gone.
@@ -227,16 +279,16 @@ func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []works
 // removal has run, so for a running session kept here nothing is said about
 // its on-reap command: its id is returned instead, and the caller tells
 // each one with reportKeptOnReap once it knows.
-func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, judged []removalpass.ClaudeSessionRow, rootGoes bool) (keptRunning []string, settle []workspace.SessionMapping) {
+func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, judged []removalpass.ClaudeSessionRow, finisher *removalpass.JobDirFinisher, rootGoes bool) (keptRunning []string, settle []workspace.SessionMapping, err error) {
 	owners := owningClaudeMappings(reporter, workspaceRoot, instanceDirs)
 	if len(owners) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	rows, err := list(ctx)
 	if err != nil {
 		reporter.Warn("could not check the Claude sessions these instances own (%v); left them in place", err)
-		return nil, nil
+		return nil, nil, nil
 	}
 	byID := make(map[string]removalpass.ClaudeSessionRow, len(rows))
 	for _, r := range rows {
@@ -251,9 +303,29 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 	// failed run keeps it for the next reap. destroy itself never retries one.
 	onReap := removalpass.NewOnReapStep(workspaceRoot, reporter.Writer())
 	for _, m := range owners {
+		var f *removalpass.JobDirFinisher
+		if finisher != nil {
+			of := *finisher
+			of.Unit = removal.Unit{Name: filepath.Base(m.InstancePath), InstancePath: m.InstancePath}
+			f = &of
+		}
 		row, listed := byID[m.SessionID]
 		if !listed {
-			// Already deleted from the agents view; only the mapping is left.
+			// Already deleted from the agents view; only the mapping is left,
+			// and its job directory when Claude Code didn't take that along.
+			if f != nil {
+				row = removalpass.MappedSessionRow(m.SessionID)
+				dir, err := f.Find(m.SessionID)
+				if err == nil && dir != "" {
+					err = f.Remove(ctx, row)
+				}
+				if err != nil {
+					return keptRunning, settle, err
+				}
+				if dir != "" {
+					reporter.Log("removed the job directory of Claude session %s, which was still there with its agent entry gone", row.ID)
+				}
+			}
 			settle = append(settle, m)
 			continue
 		}
@@ -283,6 +355,16 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			continue
 		}
 		out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, row.SessionID), row.ID)
+		var left *removalpass.JobDirLeftError
+		if errors.As(err, &left) {
+			if f != nil && left.Dir != "" {
+				err = f.Remove(ctx, row)
+			}
+			if err != nil {
+				return keptRunning, settle, err
+			}
+			reporter.Log("removed the job directory Claude Code left of session %s", row.ID)
+		}
 		if err != nil {
 			reporter.Warn("could not remove Claude session %s: %s; niwa cleanup %s retries the removal", row.ID, removal.ScrubEvidence(removalpass.FirstLine(out, err), 400), row.ID)
 			continue
@@ -290,7 +372,7 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 		reporter.Log("removed Claude session %s; its transcript is kept: niwa resume %s", row.ID, m.SessionID)
 		settle = append(settle, m)
 	}
-	return keptRunning, settle
+	return keptRunning, settle, nil
 }
 
 // reportKeptOnReap tells when the on-reap command runs for a running session
@@ -334,9 +416,10 @@ func owningClaudeMappings(reporter *workspace.Reporter, workspaceRoot string, in
 // back to the error when the command printed nothing.
 // claudeRemovalFailed is, in niwa's own words, why a call to Claude Code's
 // removal failed: niwa's job-directory vet, which stopped it before any
-// call; niwa's own refusal to make the call; or the exit status the call
-// ended with. Claude Code's output and error text are never quoted, since
-// either can carry what the session held.
+// call; niwa's own refusal to make the call; the job directory a call that
+// reported success left; or the exit status the call ended with. Claude
+// Code's output and error text are never quoted, since either can carry what
+// the session held.
 func claudeRemovalFailed(err error) string {
 	var ve *removal.VetError
 	if errors.As(err, &ve) {
@@ -345,6 +428,10 @@ func claudeRemovalFailed(err error) string {
 	var rr *removalpass.ClaudeRemovalRefusal
 	if errors.As(err, &rr) {
 		return rr.Cause
+	}
+	var left *removalpass.JobDirLeftError
+	if errors.As(err, &left) {
+		return left.Error()
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() >= 0 {

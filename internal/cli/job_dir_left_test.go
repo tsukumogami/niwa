@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -307,4 +308,171 @@ func TestCleanupKeepsAJobDirectoryItCantShowIsTheSessions(t *testing.T) {
 			assertCleanupKeptAll(t, f, tgtAlpha)
 		})
 	}
+}
+
+// A worktree in the job directory whose repository is a clone in the instance
+// keeps both, whether or not it holds unpushed work: the rule doesn't read a
+// worktree outside the instance, and the directory being left behind doesn't
+// change that.
+func TestCleanupOfALeftWorktreeOfTheInstancesClone(t *testing.T) {
+	for _, unpushed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unpushed %v", unpushed), func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			dir := leftJobDir(t, f, tgtAlpha.sessionID)
+			clone := jobDirRepo(t, f.root, filepath.Join(f.inst, "public"))
+			wt := filepath.Join(dir, "tmp", "side")
+			passGit(t, clone, "worktree", "add", "-q", "-b", "side", wt)
+			if unpushed {
+				writeTestFile(t, filepath.Join(wt, "work.txt"), "work\n")
+				passGit(t, wt, "add", "work.txt")
+				passGit(t, wt, "commit", "-q", "-m", "work")
+			}
+
+			if _, _, err := f.run(t, tgtAlpha.sessionID); err == nil {
+				t.Fatal("cleanup removed a worktree of the instance's clone; want it kept")
+			}
+			assertUnitKept(t, f, tgtAlpha)
+			passGit(t, wt, "rev-parse", "--verify", "-q", "side")
+		})
+	}
+}
+
+// leftDestroySetup is destroyVetSetup with ownerSID's agent entry gone, or
+// going without its job directory when destroy runs claude rm (listed). It
+// returns the root and the job directory.
+func leftDestroySetup(t *testing.T, force, wholeWorkspace bool, listed bool) (root, jobDir string) {
+	t.Helper()
+	confirm := ""
+	if wholeWorkspace {
+		confirm = "testws"
+	}
+	root, jobDir, fake := destroyVetSetup(t, force, wholeWorkspace, confirm)
+	if err := os.Remove(filepath.Join(jobDir, "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if !listed {
+		fake.rows = nil
+		return root, jobDir
+	}
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		if out, err := prev(ctx, id); err != nil {
+			return out, err
+		}
+		fake.rows = nil
+		return "removed", &removalpass.JobDirLeftError{ID: id, SessionID: ownerSID, Dir: jobDir, Root: filepath.Dir(jobDir)}
+	}
+	return root, jobDir
+}
+
+// destroy, of one instance and of the workspace, takes a job directory Claude
+// Code left along, whether the agent's entry went before or in the same run.
+func TestDestroyRemovesALeftJobDirectory(t *testing.T) {
+	for _, workspaceToo := range []bool{false, true} {
+		for _, listed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("workspace %v listed %v", workspaceToo, listed), func(t *testing.T) {
+				root, jobDir := leftDestroySetup(t, false, workspaceToo, listed)
+				args := []string{"alpha"}
+				if workspaceToo {
+					args = nil
+				}
+				if err := runDestroy(destroyCmd, args); err != nil {
+					t.Fatalf("destroy: %v", err)
+				}
+				assertNothingAt(t, jobDir, "destroy succeeded")
+				assertNothingAt(t, filepath.Join(root, "alpha"), "destroy succeeded")
+			})
+		}
+	}
+}
+
+// Work in a left job directory keeps the instance and the session's record,
+// which lead to it, and destroy names it. --force lets the work go.
+func TestDestroyKeepsWorkInALeftJobDirectory(t *testing.T) {
+	for _, workspaceToo := range []bool{false, true} {
+		t.Run(fmt.Sprintf("workspace %v", workspaceToo), func(t *testing.T) {
+			root, jobDir := leftDestroySetup(t, false, workspaceToo, false)
+			clone := jobDirUnpushed(t, root, jobDir)
+			args := []string{"alpha"}
+			if workspaceToo {
+				args = nil
+			}
+			err := runDestroy(destroyCmd, args)
+			if err == nil || !names(err.Error(), jobDir) {
+				t.Errorf("err = %v; want a refusal that names %s", err, jobDir)
+			}
+			assertJobDirWorkKept(t, clone, err)
+			assertInstancesExist(t, root, "alpha", "beta")
+			if !mappingExists(t, root, ownerSID) {
+				t.Error("the session's mapping is gone")
+			}
+		})
+	}
+	t.Run("force", func(t *testing.T) {
+		root, jobDir := leftDestroySetup(t, true, false, false)
+		jobDirUnpushed(t, root, jobDir)
+		if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
+			t.Fatalf("destroy --force: %v", err)
+		}
+		assertNothingAt(t, jobDir, "destroy --force succeeded")
+		if len(waivedRecords(t, root)) == 0 {
+			t.Error("no removal record of what --force let go")
+		}
+	})
+}
+
+// --force doesn't reach whose directory it is, or a link that leaves it.
+func TestDestroyForceKeepsALeftJobDirectoryItMayNotTouch(t *testing.T) {
+	for _, tc := range []string{"a link outside", "another session"} {
+		t.Run(tc, func(t *testing.T) {
+			root, jobDir := leftDestroySetup(t, true, false, false)
+			if tc == "a link outside" {
+				_, marker := innerLink(t, jobDir)
+				defer func() {
+					if _, err := os.Stat(marker); err != nil {
+						t.Errorf("what the link points to changed: %v", err)
+					}
+				}()
+			} else {
+				writeTestMapping(t, root, ownerSID[:8]+"-9999-4999-8999-999999999999", filepath.Join(root, "beta"), "")
+			}
+			err := runDestroy(destroyCmd, []string{"alpha"})
+			if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") || !names(err.Error(), jobDir) {
+				t.Errorf("err = %v; want nothing destroyed and %s named", err, jobDir)
+			}
+			if _, err := os.Lstat(filepath.Join(jobDir, "scratch", "out")); err != nil {
+				t.Errorf("the job directory was touched: %v", err)
+			}
+			assertInstancesExist(t, root, "alpha")
+		})
+	}
+}
+
+// What appears while Claude Code removes the entry stops destroy with the
+// instance and the record kept, and the next destroy finishes.
+func TestDestroyStoppedAtALeftJobDirectoryIsFinishedByTheNext(t *testing.T) {
+	root, jobDir := leftDestroySetup(t, false, false, true)
+	var link string
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		link, _ = innerLink(t, jobDir)
+		return prev(ctx, id)
+	}
+	err := runDestroy(destroyCmd, []string{"alpha"})
+	if err == nil || !names(err.Error(), jobDir) || !strings.Contains(err.Error(), "instance alpha was kept") {
+		t.Fatalf("err = %v; want the instance kept and %s named", err, jobDir)
+	}
+	assertInstancesExist(t, root, "alpha")
+	if !mappingExists(t, root, ownerSID) {
+		t.Fatal("the session's mapping is gone")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
+		t.Fatalf("the second destroy: %v", err)
+	}
+	assertNothingAt(t, jobDir, "the second destroy succeeded")
+	assertNothingAt(t, filepath.Join(root, "alpha"), "the second destroy succeeded")
 }

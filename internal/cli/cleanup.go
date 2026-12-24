@@ -1057,12 +1057,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 				wayOut = "; " + cleanupRunAgainPerson
 			}
 		}
-		text := vetErr.Error()
-		var kept *removalpass.JobDirKeptError
-		if errors.As(vetErr, &kept) {
-			answer, text = kept.Answer, strings.TrimSuffix(text, kept.Remedy)
-		}
-		b.refuseAnswered(answer, retaskStateUnknown, "%s, so niwa won't %s; nothing was removed%s", removal.ScrubEvidence(text, 400), doing, wayOut)
+		b.refuseAnswered(answer, retaskStateUnknown, "%s, so niwa won't %s; nothing was removed%s", removal.ScrubEvidence(vetErr.Error(), 400), doing, wayOut)
 		b.skip("the job directory failed its check", cleanupCheckJobWork)
 	}
 	if err := b.refusal(); err != nil {
@@ -1197,7 +1192,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			takeBack()
 			// The instance is as it was.
 			restoreMarker()
-			jobDir.Outcome, jobDir.Reason = cleanupFailed, err.Error()
+			jobDir.Outcome, jobDir.Reason = cleanupFailed, err.Error()+removalpass.VetRemedy(err)
 			verb, lost := cleanupVerbFound, []clidoc.Loss(nil)
 			if began {
 				verb, lost = cleanupVerbMaybeGone, jobLosses
@@ -1401,7 +1396,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 			jobDir.Outcome = cleanupRemoved
 			return nil
 		}
-		reason := err.Error()
+		reason := err.Error() + removalpass.VetRemedy(err)
 		var kept *removalpass.JobDirKeptError
 		if errors.As(err, &kept) {
 			if !kept.Began {

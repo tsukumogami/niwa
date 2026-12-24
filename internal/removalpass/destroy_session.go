@@ -504,6 +504,10 @@ func RemedySentence(r string) string {
 // the vet found something, could-not-check when it couldn't finish or the
 // jobs root couldn't be listed after it.
 func VetAnswer(err error) string {
+	var kept *JobDirKeptError
+	if errors.As(err, &kept) {
+		return kept.Answer
+	}
 	var unlisted *JobsRootUnlistedError
 	if errors.As(err, &unlisted) || removal.VetClass(err) == removal.KeepCouldNotCheck {
 		return clidoc.AnswerCouldNotCheck

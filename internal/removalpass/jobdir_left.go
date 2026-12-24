@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,9 +76,9 @@ func jobDirLeft(ctx context.Context, jobsRoot string, s ClaudeSessionRow) error 
 // that niwa didn't remove, or not wholly.
 type JobDirKeptError struct {
 	Session ClaudeSessionRow
-	// Dir is the directory; Reason is why it is still there and Remedy the
-	// way out as a sentence to append, empty when there is none to name.
-	Dir, Reason, Remedy string
+	// Dir is the directory and Reason why it is still there. VetRemedy has
+	// the way out, when there is one to name.
+	Dir, Reason string
 	// Answer is the removal answer: held, or could not check.
 	Answer string
 	// Began is set when part of the directory is already removed.
@@ -96,7 +97,7 @@ func (e *JobDirKeptError) Error() string {
 	if e.Began {
 		began = " (part of it is removed, and running the same command again finishes it)"
 	}
-	return fmt.Sprintf("session %s's job directory %s is still there%s: %s%s", e.Session.ID, e.Dir, began, e.Reason, e.Remedy)
+	return fmt.Sprintf("session %s's job directory %s is still there%s: %s", e.Session.ID, e.Dir, began, e.Reason)
 }
 
 // JobDirFinisher removes the job directory of a session whose agent entry is
@@ -114,9 +115,10 @@ type JobDirFinisher struct {
 	Policy        removal.Policy
 	// Unit is the instance the session belongs to, as JudgeJobDir takes it.
 	Unit removal.Unit
-	// Waive lets go of what the rule holds, for a removal a person asked to
-	// drop it. It waives nothing niwa couldn't check, and never the proof
-	// or the vet.
+	// Waive lets go of everything the rule's judgment keeps, for a removal
+	// that was asked to (cleanup --discard-unpushed, destroy --force) and
+	// has judged the directory and recorded what it drops already. It never
+	// waives the proof or the vet.
 	Waive bool
 	// LetGo is the commits this removal's record already lists as left
 	// behind. One the rule lets go of that isn't among them keeps the
@@ -142,6 +144,27 @@ func (f *JobDirFinisher) Find(sessionID string) (string, error) {
 		err = errors.New("its entries changed while it was read")
 	}
 	return "", &JobsRootUnlistedError{Root: f.Calls.JobsRoot, Err: err}
+}
+
+// LeftSessions is the sessions among owners that rows, Claude Code's listing,
+// doesn't hold and whose job directory is still there. A jobs root that can't
+// be read is an error when there is a session to look for.
+func (f *JobDirFinisher) LeftSessions(owners []workspace.SessionMapping, rows []ClaudeSessionRow) ([]ClaudeSessionRow, error) {
+	var left []ClaudeSessionRow
+	for _, m := range owners {
+		listed := func(r ClaudeSessionRow) bool { return r.SessionID == m.SessionID }
+		if slices.ContainsFunc(rows, listed) || slices.ContainsFunc(left, listed) {
+			continue
+		}
+		dir, err := f.Find(m.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if dir != "" {
+			left = append(left, MappedSessionRow(m.SessionID))
+		}
+	}
+	return left, nil
 }
 
 // Check is the proof and the vet of s's job directory, without the rule's
@@ -209,14 +232,14 @@ func (f *JobDirFinisher) RemoveSession(ctx context.Context, s ClaudeSessionRow) 
 
 // judge asks the rule about dir, as every removal does.
 func (f *JobDirFinisher) judge(ctx context.Context, s ClaudeSessionRow, dir string) *JobDirKeptError {
-	v := JudgeJobDir(ctx, f.Unit, f.Policy, DoomedJobDir{Session: s, Dir: dir})
-	for _, c := range v.Checks {
-		if f.Waive && c.Class == removal.KeepHeld {
-			continue
-		}
+	if f.Waive {
+		return nil
+	}
+	job := DoomedJobDir{Session: s, Dir: dir}
+	v := JudgeJobDir(ctx, f.Unit, f.Policy, job)
+	if len(v.Checks) > 0 {
 		// The label JudgeJobDir puts first is what this error starts with.
-		reason := strings.TrimPrefix(c.Evidence, DoomedJobDir{Session: s, Dir: dir}.Label())
-		return f.kept(s, dir, reason, VerdictAnswer(v))
+		return f.kept(s, dir, strings.TrimPrefix(v.Checks[0].Evidence, job.Label()), VerdictAnswer(v))
 	}
 	if len(LetGoNotIn(v.LetGo, f.LetGo)) > 0 {
 		return f.kept(s, dir, "a commit was left behind in it, which the removal record wouldn't list", clidoc.AnswerHeld)
@@ -303,6 +326,6 @@ func (f *JobDirFinisher) vetKept(s ClaudeSessionRow, dir string, err error) *Job
 		answer = clidoc.AnswerCouldNotCheck
 	}
 	kept := f.kept(s, dir, err.Error(), answer)
-	kept.Remedy, kept.err = VetRemedy(err), err
+	kept.err = err
 	return kept
 }
