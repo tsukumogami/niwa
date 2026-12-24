@@ -11,8 +11,8 @@ import (
 
 // A person can switch a session's model or rename it after launch, and
 // Claude Code may save the new value in the session's options. Retask wakes
-// the session on the saved --model and --name, whatever they are, and never
-// compares them with the launch record, before the stop or after the wake.
+// the session on the saved --model and --name, and never compares them with
+// the launch record, before the stop or after the wake.
 // The permission mode, settings and plugin directories still are.
 
 // withSaved returns the record's saved options with flag's value replaced.

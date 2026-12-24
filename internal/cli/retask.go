@@ -1319,7 +1319,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	}
 
 	// (6a) Both models, read after the stop and before the woken session adds
-	// its turns, and before the final re-read so nothing slow comes between
+	// its turns, and before the final re-read so this adds no delay between
 	// that and the wake. The saved options are read again, since a switch
 	// saved while the worker stopped is the model the wake runs on; options
 	// that can't be read say nothing.
