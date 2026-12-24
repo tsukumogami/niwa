@@ -344,22 +344,38 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, gh 
 	// decides, as it does for every other provisioning surface.
 	applier.StrictSecrets = strictSecretsFor(cmd, false, result.Config)
 
-	// CreateWith makes the instance directory and, refreshing the
-	// configuration snapshot, the lock file beside .niwa. Each is the run's
-	// only when it isn't there yet. A program listed the repositories, so
-	// the run trusts none of them, whatever trust_instances says.
-	rb.addTreeIfAbsent(filepath.Join(root, name))
-	rb.addFileIfAbsent(config.SnapshotLockPath(niwaDir))
-	// KeepGoing: a repository that fails to clone is recorded as not cloned
-	// and the run goes on; any other failure still stops it.
 	// The create holds the lock of the path it builds in until it is ready.
-	releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(root, name), "workspace make")
+	instancePath := filepath.Join(root, name)
+	releaseInstance, lockErr := takeInstanceLockWait(instancePath, "workspace make")
 	if lockErr != nil {
-		return "", nil, busyInstanceError(filepath.Join(root, name), lockErr)
+		return "", nil, busyInstanceError(instancePath, lockErr)
 	}
 	defer releaseInstance()
+	// The instance directory, and the lock file beside .niwa that refreshing
+	// the configuration snapshot takes, are made here so that the run knows
+	// it made them. One something else put there first is used as it is, and
+	// a rollback leaves it.
+	applier.ClaimedInstance, err = rb.makeTree(instancePath)
+	if err != nil {
+		return "", nil, fmt.Errorf("making the instance directory: %w", err)
+	}
+	if err := rb.makeFile(config.SnapshotLockPath(niwaDir)); err != nil {
+		return "", nil, fmt.Errorf("making the configuration's lock file: %w", err)
+	}
+	// A program listed the repositories, so the run trusts none of them,
+	// whatever trust_instances says. KeepGoing: a repository that fails to
+	// clone is recorded as not cloned and the run goes on; any other failure
+	// still stops it.
 	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
 	if err != nil {
+		// A create that fails has usually removed the directory itself, and
+		// what is put there from then on isn't the run's; only something put
+		// there before this look would still be taken for it. A create that
+		// found something else's file in the directory has kept it.
+		var kept *workspace.KeptInstanceError
+		if _, statErr := os.Lstat(instancePath); errors.Is(statErr, fs.ErrNotExist) || errors.As(err, &kept) {
+			rb.dropTree(instancePath)
+		}
 		return "", nil, err
 	}
 	sink.StepFinished(clidoc.StepContent, true)

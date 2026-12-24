@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -37,25 +38,45 @@ type makeRollback struct {
 	registry *registryUndo
 }
 
-// addFiles records files the run wrote.
+// addFiles records files the run wrote. One that replaced a file something else
+// put there after the claim counts as the run's.
 func (r *makeRollback) addFiles(paths ...string) {
 	r.files = append(r.files, paths...)
 }
 
-// addTreeIfAbsent records path as a directory the run is about to make, when
-// nothing is there yet.
-func (r *makeRollback) addTreeIfAbsent(path string) {
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		r.trees = append(r.trees, path)
+// makeTree makes the directory path, records it and returns true. When
+// something is there already the run didn't make it, so it isn't recorded.
+// Making it here, rather than looking and leaving it to a later step, leaves
+// no moment in which something else could make it and have it recorded.
+func (r *makeRollback) makeTree(path string) (bool, error) {
+	if err := os.Mkdir(path, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return false, nil
+		}
+		return false, err
 	}
+	r.trees = append(r.trees, path)
+	return true, nil
 }
 
-// addFileIfAbsent records path as a file the run is about to write, when
-// nothing is there yet.
-func (r *makeRollback) addFileIfAbsent(path string) {
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		r.files = append(r.files, path)
+// dropTree takes path out of the record, so the rollback leaves whatever is
+// there.
+func (r *makeRollback) dropTree(path string) {
+	r.trees = slices.DeleteFunc(r.trees, func(t string) bool { return t == path })
+}
+
+// makeFile makes path as an empty file only the user can read, and records
+// it. When something is there already it isn't recorded, as for makeTree.
+func (r *makeRollback) makeFile(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return err
 	}
+	r.files = append(r.files, path)
+	return f.Close()
 }
 
 // run takes away what the run recorded: the registry entry first, then the

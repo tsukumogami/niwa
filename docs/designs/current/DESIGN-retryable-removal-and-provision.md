@@ -516,8 +516,9 @@ by each entry point; `workspace.Applier` takes no lock.
   to apply and retry. Plan step 1 owns the create lock; plan step 2 adds the bounded
   wait. The lock file lives under `~/.niwa/locks`, keyed
   by the instance path, so it doesn't need the directory to exist.
-- **reset, init and workspace make.** `reset.go`, `init.go` and
-  `workspace_make.go` also reach `CreateWith` with no claim. Reset calls
+- **reset, init and workspace make.** `reset.go` and `init.go` also reach
+  `CreateWith`, with no claim; `workspace_make.go` makes the directory itself
+  once it holds the lock, and passes that as its claim. Reset calls
   `DestroyInstance` and then `Create`, so it takes the lock once across both
   (neither takes it again), and an apply can't slip between them. Init and
   workspace make take the lock for the path they are about to create. None

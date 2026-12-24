@@ -2039,11 +2039,14 @@ run made: the instance directory, `.niwa`, the files it wrote at the workspace
 root, the folder itself when the run made it and nothing else is in it, and the
 registry entry. The registry gets back the bytes it held before the run when
 nothing else has written it since; otherwise only the entry comes out, and only
-while it still names the folder. Nothing else is touched: a file something else
-put in the folder during the run stays, and so does the folder, and when the
-folder is no longer the directory the run claimed (moved away, or replaced by a
-symlink) nothing in it is removed. Without `--json` the same refusals exit 1
-with the reason word at the end of the error line on standard error.
+while it still names the folder. Nothing else is touched: a file or folder
+something else put in the folder during the run stays, and so does the folder.
+When a folder with the instance's name was already there, or something else put
+a file in the one the run made before the create began, that folder stays with
+everything in it, what the run put there included. When the workspace folder is
+no longer the directory the run claimed (moved away, or replaced by a symlink)
+nothing in it is removed. Without `--json` the same refusals exit 1 with the
+reason word at the end of the error line on standard error.
 
 `detail` is one line. A message niwa prints over several lines, such as the
 matches of an `ambiguous-target` refusal or the `claude stop` and `claude rm`
