@@ -9,8 +9,8 @@
 // is a file niwa keeps under the home directory.
 //
 // It writes nothing to the calling program's standard output or standard
-// error, and never ends the process. A configuration file that is too large or
-// nested too deeply for niwa to read gives an error that names it. A warning a
+// error, and never ends the process. The error for a configuration file that is
+// too large or nested too deeply for niwa to read names the file. A warning a
 // command would print to standard error comes back in the result.
 //
 // The exported types are structs niwa fills and a caller reads. A later

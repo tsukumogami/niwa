@@ -249,9 +249,33 @@ func TestNamesThatExpandAreTooLarge(t *testing.T) {
 	for i := range 1000 {
 		content += fmt.Sprintf("k%d = 1\n", i)
 	}
-	err := decode(content)
-	if want := "some/file.toml is too large: its table and key names, each written out in full, come to more than 64 MiB"; err == nil || err.Error() != want {
-		t.Errorf("got %v, want %q", err, want)
+	if err := decode(content); err == nil || err.Error() != tooLongNames {
+		t.Errorf("got %v, want %q", err, tooLongNames)
+	}
+}
+
+const tooLongNames = "some/file.toml has table and key names that are too long: with each one written out in full, as in table.key, they come to more than 64 MiB; shorten the longest table names or keep fewer keys under them"
+
+func TestNamesLimit(t *testing.T) {
+	// A header of n bytes counts n+1, and each key under it n+1 again and one
+	// more than its own length. The last key makes up the rest.
+	const n = 1 << 20
+	content := "[" + strings.Repeat("x", n) + "]\n"
+	left := maxNameBytes - (n + 1)
+	for i := 0; left > 2*(n+10); i++ {
+		key := fmt.Sprintf("k%d", i)
+		content += key + " = 1\n"
+		left -= n + 1 + len(key) + 1
+	}
+	last := strings.Repeat("y", left-(n+1)-1)
+	if s := scanned(content + last + " = 1"); s.names != maxNameBytes {
+		t.Fatalf("the names count %d bytes, want %d", s.names, maxNameBytes)
+	}
+	if err := decode(content + last + " = 1"); err != nil {
+		t.Errorf("names at the limit gave %.200s", err)
+	}
+	if err := decode(content + last + "y = 1"); err == nil || err.Error() != tooLongNames {
+		t.Errorf("names one byte past the limit gave %v, want %q", err, tooLongNames)
 	}
 }
 
