@@ -28,6 +28,12 @@ const (
 // runHelper waits for the start signal, then puts its key. After reading
 // the data file it marks itself as having read and waits for every other
 // helper to do the same, up to the pause limit.
+//
+// With the lock, the first helper waits out the limit: the other can't read
+// until it has written. Without it, a limit that runs out ends the helper with
+// an error, and the writes are put in order: Y doesn't go on until X's update
+// has returned. Writers that overlap can also remove each other's temp files,
+// which fails an update instead of losing a key (niwa#1356).
 func runHelper() int {
 	key := os.Getenv(helperEnv)
 	dir := os.Getenv(helperDirEnv)
@@ -38,22 +44,33 @@ func runHelper() int {
 		return 2
 	}
 	testHookSkipLock = os.Getenv(helperNoLockEnv) != ""
-	testHookAfterRead = func() {
-		_ = os.WriteFile(filepath.Join(syncDir, key+".read"), nil, 0o600)
-		deadline := time.Now().Add(pause)
-		for time.Now().Before(deadline) {
-			marks, _ := filepath.Glob(filepath.Join(syncDir, "*.read"))
-			if len(marks) >= 2 {
-				// Without the lock, stagger the writes once both have
-				// read: overlapping writers can also remove each other's
-				// temp files, which would muddy the lost update the test
-				// is after.
-				if testHookSkipLock && key == "Y" {
-					time.Sleep(300 * time.Millisecond)
-				}
-				return
+	mark := func(name string) {
+		if err := os.WriteFile(filepath.Join(syncDir, name), nil, 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "helper %s: marking %s: %v\n", key, name, err)
+			os.Exit(2)
+		}
+	}
+	marked := func(pattern string, n int) bool {
+		for deadline := time.Now().Add(pause); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if marks, _ := filepath.Glob(filepath.Join(syncDir, pattern)); len(marks) >= n {
+				return true
 			}
-			time.Sleep(5 * time.Millisecond)
+		}
+		return false
+	}
+	testHookAfterRead = func() {
+		mark(key + ".read")
+		bothRead := marked("*.read", 2)
+		if !testHookSkipLock {
+			return
+		}
+		if !bothRead {
+			fmt.Fprintf(os.Stderr, "helper %s: the other helper hadn't read the store after %s\n", key, pause)
+			os.Exit(2)
+		}
+		if key == "Y" && !marked("X.done", 1) {
+			fmt.Fprintf(os.Stderr, "helper Y: X's update hadn't returned after %s\n", pause)
+			os.Exit(2)
 		}
 	}
 
@@ -66,7 +83,9 @@ func runHelper() int {
 			return 2
 		}
 	}
-	if err := Update(dir, testIdentity(), map[string]Entry{key: entry(key+"-value", time.Now(), key)}, nil, false); err != nil {
+	err = Update(dir, testIdentity(), map[string]Entry{key: entry(key+"-value", time.Now(), key)}, nil, false)
+	mark(key + ".done")
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "update:", err)
 		return 1
 	}
@@ -104,8 +123,11 @@ func runWriters(t *testing.T, dir string, noLock bool, pause time.Duration) map[
 	}
 	for i, cmd := range cmds {
 		if err := cmd.Wait(); err != nil {
-			t.Fatalf("helper %d: %v\n%s", i, err, outs[i])
+			t.Errorf("helper %d: %v\n%s", i, err, outs[i])
 		}
+	}
+	if t.Failed() {
+		t.FailNow()
 	}
 	return mustLoad(t, dir, testIdentity())
 }
@@ -121,11 +143,14 @@ func TestConcurrentWritersKeepBothKeys(t *testing.T) {
 
 func TestConcurrentWritersWithoutTheLockLoseAKey(t *testing.T) {
 	dir := isolate(t)
-	// The same pause with the lock bypassed: both read an empty store,
-	// both write, and the second rename drops the first writer's key.
+	// With the lock bypassed both read an empty store, then X writes, then
+	// Y does: Y's file replaces X's and drops X's key.
 	got := runWriters(t, dir, true, 20*time.Second)
-	if len(got) != 1 {
-		t.Fatalf("stored keys = %v, want exactly one (the race must lose a key)", keysOf(got))
+	if _, ok := got["Y"]; !ok {
+		t.Errorf("stored keys = %v, want Y, the last one written", keysOf(got))
+	}
+	if _, ok := got["X"]; ok {
+		t.Errorf("stored keys = %v, want X lost: Y read the store before X wrote it", keysOf(got))
 	}
 }
 
