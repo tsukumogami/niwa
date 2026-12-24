@@ -39,12 +39,12 @@ import (
 // than retrySnapshotLimit. It also logs what niwa's own steps write or remove
 // outside the repository directories as they do it (retryWrites). When the
 // pipeline fails, after the clone (a content or materializer step) or before
-// it, or ctx is cancelled by the time it ends, that log is undone and the snapshot is only compared with: a
-// path niwa wrote goes back to what it was just before the write, but only
-// while it is still what niwa left. A path something else added, changed or
-// deleted during the run stays as it is, one niwa wrote first included, and
-// so does a file a setup script wrote there, which niwa can't tell from
-// anyone else's. The returned error is the pipeline's own followed by the
+// it, or ctx is cancelled by the time it ends, that log is undone and the
+// snapshot is only compared with: a path niwa wrote goes back to what it was
+// just before the write, but only while it is still what niwa left. A path
+// something else added, changed or deleted during the run stays as it is, one
+// niwa wrote first included, and so does a file a setup script wrote there,
+// which niwa can't tell from anyone else's. The returned error is the pipeline's own followed by the
 // names of the paths kept that way, the first keptPathsNamed of them and a
 // count of the rest. The retried repository's directory goes
 // only when the run made it, a group directory the run made goes once it is

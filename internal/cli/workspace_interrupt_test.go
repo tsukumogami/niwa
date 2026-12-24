@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -307,6 +308,8 @@ type signalAtStepSink struct {
 	step string
 	seen chan os.Signal
 	done []string
+	// before, when set, runs just before the signal is sent.
+	before func()
 }
 
 func newSignalAtStepSink(t *testing.T, step string) *signalAtStepSink {
@@ -330,6 +333,9 @@ func (s *signalAtStepSink) StepStarted(step string) {
 	s.textSink.StepStarted(step)
 	if step != s.step {
 		return
+	}
+	if s.before != nil {
+		s.before()
 	}
 	signalSelf(s.t, syscall.SIGTERM)
 	<-s.seen
@@ -367,8 +373,9 @@ func TestWorkspaceMakeSignalledAfterItsClonesTakesEverythingBack(t *testing.T) {
 }
 
 // A signal that comes after a retry's clone finished, but before the retry
-// recorded it, stops the retry: the clone goes and the repository stays
-// recorded as not cloned.
+// recorded it, stops the retry: the clone goes, the repository stays recorded
+// as not cloned, and the files niwa wrote in the instance are taken back. A
+// file something else added meanwhile stays, and the error names it.
 func TestWorkspaceRetrySignalledAfterItsCloneRecordsNothing(t *testing.T) {
 	folder, fixture, absent := madeForRetry(t, "missing")
 	bareCloneFor(t, fixture, absent["missing"])
@@ -376,8 +383,20 @@ func TestWorkspaceRetrySignalledAfterItsCloneRecordsNothing(t *testing.T) {
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
+	// The content step writes this file again, so there is a write to undo.
+	instance := filepath.Join(folder, "acme")
+	if err := os.Remove(filepath.Join(instance, "workspace-context.md")); err != nil {
+		t.Fatal(err)
+	}
+	before := retryFolderTree(t, instance)
+	sink := newSignalAtStepSink(t, clidoc.StepContent)
+	sink.before = func() {
+		if err := os.WriteFile(filepath.Join(instance, "notes.txt"), []byte("mine\n"), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
 
-	err := retryRepository(cmd, newSignalAtStepSink(t, clidoc.StepContent), &out, true, true, folder, "acme", "missing")
+	err := retryRepository(cmd, sink, &out, true, true, folder, "acme", "missing")
 	if !errors.As(err, new(*dispatchInterruptedError)) {
 		t.Errorf("err = %v, want a *dispatchInterruptedError", err)
 	}
@@ -385,6 +404,17 @@ func TestWorkspaceRetrySignalledAfterItsCloneRecordsNothing(t *testing.T) {
 		t.Errorf("a stopped retry printed a result: %s", out.String())
 	}
 	assertRetryUndone(t, folder, "missing")
+	after := retryFolderTree(t, instance)
+	if _, ok := after["notes.txt"]; !ok {
+		t.Error("the file added during the retry is gone")
+	}
+	delete(after, "notes.txt")
+	if !maps.Equal(before, after) {
+		t.Errorf("the stopped retry left the instance changed\nbefore %v\nafter  %v", before, after)
+	}
+	if err != nil && !strings.Contains(err.Error(), "notes.txt") {
+		t.Errorf("the error doesn't name the file added during the retry: %v", err)
+	}
 }
 
 // A signal that comes once the state step has begun is too late to stop a

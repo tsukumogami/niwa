@@ -90,8 +90,8 @@ shell reads as 130 or 143. Before that it cleans up as for any other failure: a
 make takes back everything it made, and a retry leaves the repository recorded
 not cloned, so the same command can run again. Under `--json` the last line is
 then the `failed` refusal, and a repository whose clone was cut short has a
-`repo-started` line and no `repo-finished`. A signal that comes once a retry
-has recorded its clone changes nothing: the retry prints its result. One that
+`repo-started` line and no `repo-finished`. A signal that comes once a retry has
+started to record its clone changes nothing: the retry prints its result. One that
 comes while a run is cleaning up after another failure lets it finish, and niwa
 then ends by the signal or exits 1. niwa ends at once, with nothing more cleaned
 up or printed, on a second signal, on a SIGKILL, or when the run hasn't stopped
@@ -100,8 +100,8 @@ repository's setup script.
 
 A program that starts `niwa workspace make` or `niwa workspace retry` and stops
 it with SIGTERM should wait more than 10 seconds before it sends SIGKILL, because
-niwa needs that time to stop git and remove what it made, and ends by itself 10
-seconds after the first signal at the latest.
+niwa can need that time to stop git and remove what it made, and ends by itself
+10 seconds after the first signal if it hasn't finished by then.
 
 A make that was cut off before it had cleaned up can leave the workspace folder,
 its `.niwa`, the registry entry and a half-made instance whose repositories are
@@ -114,9 +114,11 @@ clears it from a terminal, in the workspace folder, with two commands:
 
 If the first command doesn't find the instance, its record was already deleted:
 delete the instance's folder by hand, then run the second. If niwa no longer
-takes the folder for a workspace, delete the folder by hand. A retry that was cut
-off can leave the repository's directory behind, and the next one is then refused
-with `repo-path-occupied` until that directory is deleted.
+takes the folder for a workspace, delete the folder by hand.
+
+A retry that was cut off can leave the repository's directory behind, and the
+next one is then refused with `repo-path-occupied` until that directory is
+deleted. Files niwa wrote outside the repository directories can stay too.
 
 Exits 7, 8 and 9 each mean one thing because no other niwa command uses them:
 7 was the lowest free value when `niwa workspace make` and `niwa workspace

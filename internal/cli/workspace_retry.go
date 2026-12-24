@@ -187,8 +187,8 @@ type retryEntry struct {
 // checks under the instance's lock, then the clone, content and state steps,
 // then the result. A retryIncomplete it returns comes after the result; every
 // other error is the refusal runWorkspaceRetry reports. A SIGINT or SIGTERM
-// before the retry records its clone is such an error, and niwa then ends by
-// that signal (see Execute).
+// before the retry starts to record its clone is such an error, and niwa then
+// ends by that signal (see Execute).
 func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut, wsSet bool, wsValue, instanceName, repo string) error {
 	root, err := sessionWorkspaceRoot(verbWorkspaceRetry, workspaceRetryWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
@@ -430,9 +430,9 @@ func retryEntries(configPath string, cfg *config.WorkspaceConfig) []retryEntry {
 // runRetryClone runs the clone, content and state steps for repo in the
 // instance at instancePath, and returns the repositories that didn't clone.
 // RetryRepo reports every step to sink. A signal that comes before RetryRepo
-// saves the clone fails the retry, which leaves the repository recorded as not
-// cloned; one that comes later is too late to stop anything, and the retry
-// reports its result.
+// starts to save the clone fails the retry, which leaves the repository
+// recorded as not cloned; one that comes later is too late to stop anything,
+// and the retry reports its result.
 func runRetryClone(cmd *cobra.Command, sink progressSink, gh *github.APIClient, loaded *config.ParseResult, niwaDir, instancePath, repo string) ([]workspace.RepoFailure, error) {
 	// A program may have started this run and nobody may be there to answer:
 	// every git process it starts runs with the unattended settings, each
