@@ -3,6 +3,7 @@ package removal
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -202,6 +203,39 @@ func TestJudgeOwnership(t *testing.T) {
 			got, why := judgeOwnership(c.ident, []string{"s1"}, me)
 			if got != c.want || !strings.Contains(why, c.why) {
 				t.Fatalf("got %v (%q), want %v (%q)", got, why, c.want, c.why)
+			}
+		})
+	}
+}
+
+// A failed read of a process is told apart by a second look at the process
+// table: only a process the table shows ended is gone.
+func TestEndedSince(t *testing.T) {
+	start := time.Unix(1700000000, 123000)
+	for _, tc := range []struct {
+		name  string
+		first time.Time
+		now   processState
+		err   error
+		want  bool
+	}{
+		{"no longer listed", start, processState{}, ErrNoProcess, true},
+		{"exiting or a zombie", start, processState{start: start, ending: true}, nil, true},
+		{"the pid is a later process's", start, processState{start: start.Add(time.Second)}, nil, true},
+		{"alive", start, processState{start: start}, nil, false},
+		{"the second look fails", start, processState{}, errors.New("no answer"), false},
+		{"no first start time", time.Time{}, processState{start: start}, nil, false},
+		{"no second start time", start, processState{}, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := endedSince(7, tc.first, func(pid int) (processState, error) {
+				if pid != 7 {
+					t.Errorf("looked at pid %d, want 7", pid)
+				}
+				return tc.now, tc.err
+			})
+			if got != tc.want {
+				t.Errorf("endedSince = %v, want %v", got, tc.want)
 			}
 		})
 	}

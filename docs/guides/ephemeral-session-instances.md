@@ -1083,7 +1083,7 @@ and in none of them does the missing lookup let an instance go:
   ran out of time, and without its checks. It counts as kept.
 - Another check reports the commits. A commit checked out without a branch (a
   detached HEAD) is kept by a `scan` check answered `held`, whose text says the
-  pull request wasn't checked. When git refuses to count a branch's commits, a
+  pull request wasn't checked. When niwa can't safely count a branch's commits, a
   `scan` check says that instead. The instance is kept.
 
 The pass takes instances in random order, so the next run leaves out different
