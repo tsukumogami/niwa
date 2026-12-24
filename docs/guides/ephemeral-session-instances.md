@@ -2922,11 +2922,13 @@ layer that may give it couldn't be read, its value holds a NUL byte and can't
 be put in an environment, niwa stopped reading the key's layer because another
 key in it failed, and niwa's own time ran out before it could tell. Anything
 else reads as "resolving the value failed". A warning line, printed once per
-step, usually says what niwa ran into. For a TOML file that doesn't parse
-(`workspace.toml`, `workspace-overlay.toml`, `provider-auth.toml` or your
-personal config) niwa says which file and which line, and nothing the parser
-quoted from it: a secret pasted without its quotes is exactly what doesn't
-parse.
+step, usually says what niwa ran into. When `workspace.toml`,
+`workspace-overlay.toml`, `provider-auth.toml` or your personal config doesn't
+parse, the gate and the commands here say which file and which line, and
+nothing the parser quoted from it: a secret pasted without its quotes is
+exactly what doesn't parse. An entry of the wrong type, such as a number where
+niwa wants a string, reads the same, and the line can be that of its table's
+header. `niwa apply` gives the full message, which can quote the value.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
 that. `niwa status --check-vault`, run in an instance, asks the vaults

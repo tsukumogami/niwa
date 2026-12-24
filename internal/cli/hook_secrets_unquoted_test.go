@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -80,6 +81,11 @@ func assertUnquotedNowhere(t *testing.T, texts []string, dirs ...string) {
 	}
 	for _, text := range texts {
 		check("niwa's output", text)
+		// A line cut short can end before the value, so the parser's own
+		// wording counts too.
+		if strings.Contains(text, "toml: line") {
+			t.Errorf("niwa's output repeats the parser's message:\n%s", text)
+		}
 	}
 	for _, dir := range dirs {
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -159,6 +165,57 @@ func TestReapNeverQuotesAnUnquotedValue(t *testing.T) {
 			}
 			assertSaysWhere(t, strings.Join(texts, "\n"), c.says)
 			assertUnquotedNowhere(t, texts, f.root, os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_STATE_HOME"))
+		})
+	}
+}
+
+// niwa destroy and niwa reset load workspace.toml themselves too: destroy for
+// the workspace's name, and a forced reset, which skips the removal check, for
+// the instance it makes anew.
+func TestDestroyAndResetNeverQuoteAnUnquotedValue(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T) string
+		run   func(t *testing.T, root string) (error, string)
+	}{
+		{"destroy an instance", func(t *testing.T) string {
+			root, _ := destroyScanInstance(t, nil)
+			return root
+		}, func(t *testing.T, _ string) (error, string) {
+			stderr := quietDestroyCmd()
+			return runDestroy(destroyCmd, []string{"alpha"}), stderr.String()
+		}},
+		{"destroy the workspace", func(t *testing.T) string {
+			root, _ := destroyScanInstance(t, nil)
+			return root
+		}, func(t *testing.T, root string) (error, string) {
+			stderr := quietDestroyCmd()
+			return runDestroyWorkspace(destroyCmd, root, "ws"), stderr.String()
+		}},
+		{"reset", func(t *testing.T) string {
+			root, _, _ := resetCheckInstance(t, nil)
+			return root
+		}, func(t *testing.T, _ string) (error, string) {
+			return runResetCheck(t)
+		}},
+		{"reset --force", func(t *testing.T) string {
+			root, _, _ := resetCheckInstance(t, nil)
+			resetForce = true
+			return root
+		}, func(t *testing.T, _ string) (error, string) {
+			return runResetCheck(t)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := c.setup(t)
+			placeUnquotedWorkspaceConfig(t, root)
+			err, stderr := c.run(t, root)
+			if err == nil || errors.Is(err, errResetSeam) {
+				t.Fatalf("it went on with a workspace.toml that doesn't parse: %v\n%s", err, stderr)
+			}
+			assertInstancesExist(t, root, "alpha")
+			assertSaysWhere(t, stderr+err.Error(), []string{"workspace.toml", "line 5"})
+			assertUnquotedNowhere(t, []string{stderr, err.Error()}, filepath.Join(root, ".niwa"), filepath.Join(root, "alpha", ".niwa"))
 		})
 	}
 }
