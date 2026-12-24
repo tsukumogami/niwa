@@ -58,7 +58,7 @@
             "stripped",
             "none"
           ],
-          "description": "How niwa came by the id. observed: niwa checked it against its own records. handed: the caller said so. keyed: the caller held that session's key. unverified: niwa's records name another session for the caller's instance. stripped: an agent session niwa couldn't identify, or a caller it couldn't tell from one. none: no session ran it."
+          "description": "How niwa came by the id. observed: niwa checked it against its own records. handed: the caller said so. keyed: the caller held that session's key. unverified: niwa's records name another session for the caller's instance. stripped: an agent session niwa couldn't identify, or a caller it couldn't tell from one. none: niwa saw no session that ran it."
         },
         "mapped_session_id": {
           "type": "string",
@@ -88,7 +88,7 @@
             "keyed",
             "none"
           ],
-          "description": "How niwa came by the id. observed: from the record of the instance the caller was in. handed: the caller said so. mapped: from the mapping of a session the caller named. keyed: from the mapping of a session whose key the caller held. none: there is no parent dispatch."
+          "description": "How niwa came by the id. observed: from the record of the instance the caller was in. handed: the caller said so. mapped: from the mapping of a session the caller named. keyed: from the mapping of a session whose key the caller held. none: niwa knows of no parent dispatch."
         }
       },
       "required": [
@@ -133,7 +133,7 @@
     },
     "purpose": {
       "type": "object",
-      "description": "What the dispatch is for. Absent when nobody said.",
+      "description": "What the dispatch is for. Absent when neither its own flag nor its parent dispatch's entry said.",
       "properties": {
         "value": {
           "type": "string",

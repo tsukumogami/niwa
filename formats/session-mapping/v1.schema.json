@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "Which instance a session runs in, version 1. The file has no version member: a mapping with no schema member is version 1. Check for a schema member before reading anything else. When there is one, the file is of a later version, which the member states, and this definition doesn't describe it. Every later version carries the member.",
+  "description": "Which instance a session runs in, version 1. The file has no version member: a mapping with no schema member is version 1. Check for a schema member before reading anything else. When there is one, the file is of a later version, which the member states, and this definition doesn't describe it. Every later version carries the member. A member that is absent says nothing unless its description says what that means: an older niwa may not have written it.",
   "properties": {
     "session_id": {
       "type": "string",
@@ -56,11 +56,11 @@
     },
     "keep_alive": {
       "type": "boolean",
-      "description": "True when the dispatch set the session up to stay reachable while idle. Never false. Absent doesn't mean it wasn't: niwa resume writes the mapping again without this member."
+      "description": "True when the dispatch set the session up to stay reachable while idle. Never false. Absent doesn't mean it didn't: niwa resume writes the mapping again without this member."
     },
     "accepts_session_messages": {
       "type": "boolean",
-      "description": "True when the dispatch launched the session to take messages from other sessions without asking. Never false. Absent doesn't mean it wasn't: niwa resume writes the mapping again without this member, and the session it starts still takes them."
+      "description": "True when the dispatch launched the session to take messages from other sessions without asking. Never false. Absent doesn't mean it didn't: niwa resume writes the mapping again without this member, and the session it starts still takes them."
     },
     "session_name": {
       "type": "string",
@@ -72,7 +72,7 @@
     },
     "parent_session_id": {
       "type": "string",
-      "description": "The id of the session that ran the dispatch. Absent when none did, and when niwa resume wrote the mapping with no earlier one to take the id from."
+      "description": "The id of the session that ran the dispatch. Absent doesn't mean none did: niwa may not have known which session it was. The dispatch's lineage entry says how niwa came by the id."
     },
     "dispatch_profile": {
       "type": "string",
