@@ -194,9 +194,10 @@ url = "https://docs.example.com"
 func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
 	instanceRoot := keptRetryInstance(t, h, "beta")
-	root := filepath.Join(instanceRoot, "CLAUDE.md")
-	if err := os.WriteFile(root, []byte("# the old root document\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"CLAUDE.md", "workspace-context.md"} {
+		if err := os.WriteFile(filepath.Join(instanceRoot, name), []byte("# an old document\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	growRetryConfig(t, h, instanceRoot)
 	repoDirs := []string{filepath.Join("all", "alpha"), filepath.Join("all", "beta")}
@@ -218,6 +219,7 @@ func TestRetryRepo_UndoesEveryInstanceLevelStep(t *testing.T) {
 		"CLAUDE.md", "CLAUDE.global.md", "all/CLAUDE.md", ".claude/hooks/pre_tool_use/check.sh",
 		".claude/settings.json", "made/by-niwa/shared.json", ".niwa/marketplaces/tools",
 		"CLAUDE.overlay.md", ".claude/rules/workspace-imports.md",
+		"workspace-context.md", ".mcp.json",
 		".codex/skills/niwa", ".niwa/launch-plugins.json",
 	} {
 		if got, ok := during[filepath.FromSlash(rel)]; !ok || got == before[filepath.FromSlash(rel)] {
@@ -360,38 +362,58 @@ func TestRetryWrites_UndoFollowsNoLink(t *testing.T) {
 	}
 }
 
-// A path that can't be read is kept and named, never undone.
+// A path that can't be read is kept and named, never undone, whether it
+// became so while niwa's step ran or after it.
 func TestRetryWrites_KeepsWhatItCannotRead(t *testing.T) {
 	skipAsRoot(t)
-	root := t.TempDir()
-	file := filepath.Join(root, "secret")
-	if err := os.WriteFile(file, []byte("before"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	snap, err := takeRetrySnapshot(root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writes := &retryWrites{root: snap.root}
-	done := writes.begin(file)
-	if err := os.WriteFile(file, []byte("now"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(file, 0); err != nil {
-		t.Fatal(err)
-	}
-	done()
-	if err := writes.undo(); err != nil {
-		t.Fatalf("undo: %v", err)
-	}
-	if got, want := snap.changed(), []string{`"secret" (can't be read)`}; !slices.Equal(got, want) {
-		t.Errorf("changed = %v, want %v", got, want)
-	}
-	if err := os.Chmod(file, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(file); err != nil || string(got) != "now" {
-		t.Errorf("the file holds %q, %v", got, err)
+	for _, tc := range []struct {
+		name  string
+		after bool
+	}{{"during the step", false}, {"after the step", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			edited, added := filepath.Join(root, "edited"), filepath.Join(root, "added")
+			if err := os.WriteFile(edited, []byte("before"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := takeRetrySnapshot(root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writes := &retryWrites{root: snap.root}
+			done := writes.begin(edited, added)
+			for _, path := range []string{edited, added} {
+				if err := os.WriteFile(path, []byte("now"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.after {
+				done()
+			}
+			for _, path := range []string{edited, added} {
+				if err := os.Chmod(path, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.after {
+				done()
+			}
+			if err := writes.undo(); err != nil {
+				t.Errorf("undo: %v", err)
+			}
+			want := []string{`"added" (added)`, `"edited" (can't be read)`}
+			if got := snap.changed(); !slices.Equal(got, want) {
+				t.Errorf("changed = %v, want %v", got, want)
+			}
+			for _, path := range []string{edited, added} {
+				if err := os.Chmod(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(path); err != nil || string(got) != "now" {
+					t.Errorf("%s holds %q, %v", path, got, err)
+				}
+			}
+		})
 	}
 }
 
