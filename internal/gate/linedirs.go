@@ -1,0 +1,456 @@
+package gate
+
+import (
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// Bounds on judging a line's relative writes whose directory isn't known,
+// counted so the answer doesn't depend on the host's speed. Past any of them
+// such a write is a gate-write, as a glob past its own bounds is.
+const (
+	// maxLineMoves bounds the directory changes read from one line.
+	maxLineMoves = 256
+	// maxLineDirs bounds the directories the line could be in.
+	maxLineDirs = 64
+	// maxLineJudged bounds how often a write is judged from a directory.
+	maxLineJudged = 2048
+	// maxLineCost bounds the work of every expansion those judgments make
+	// (globReader.cost). They share one reader, so MaxGlobEntries bounds the
+	// entries read for all of them.
+	maxLineCost = 500000
+)
+
+// lineDirsStarted, when a test sets it, is called where LineDirWrites starts
+// its work, so the test can make that work slow or make it panic.
+var lineDirsStarted func()
+
+// LineDirWrites is a second reading of a classified line, made after
+// ResolveWrites has given its answer. It returns a gate-write for each
+// relative target of ws that ResolveWrites passed only because the line reader
+// doesn't know its directory: one in a function body, which runs wherever its
+// caller is, after a function call, or after a directory change known only at
+// run time. ws are the targets ResolveWrites was given and res the line they
+// came from.
+//
+// The operations are only ever added to the line's others, so the verdict
+// with them is never less strict than the one without. When the work isn't
+// done within limit, or panics, nothing is added and the first answer stands.
+func LineDirWrites(res shellops.Result, ws []shellops.WriteTarget, env PathEnv, limit time.Duration) []shellops.Operation {
+	var open []shellops.WriteTarget
+	for _, w := range ws {
+		if w.Dir == "" && w.Path != "" && !filepath.IsAbs(w.Path) && !strings.Contains(w.Path, shellops.NonLiteral) {
+			open = append(open, w)
+		}
+	}
+	if len(open) == 0 || limit <= 0 {
+		return nil
+	}
+	done := make(chan []shellops.Operation, 1)
+	var stop atomic.Bool
+	go func() {
+		var ops []shellops.Operation
+		defer func() {
+			if recover() != nil {
+				ops = nil
+			}
+			done <- ops
+		}()
+		if lineDirsStarted != nil {
+			lineDirsStarted()
+		}
+		ops = judgeLineDirs(res.Commands, open, env, &stop)
+	}()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case ops := <-done:
+		return ops
+	case <-timer.C:
+		// The work ends at its next judgment; what it found is dropped.
+		stop.Store(true)
+		return nil
+	}
+}
+
+func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathEnv, stop *atomic.Bool) []shellops.Operation {
+	env.built = newAnchors(env)
+	var l *lineDirs
+	var out []shellops.Operation
+	asked := map[shellops.WriteTarget]bool{}
+	for _, w := range ws {
+		if stop.Load() {
+			return nil
+		}
+		if asked[w] {
+			continue
+		}
+		asked[w] = true
+		if len(ResolveWrites([]shellops.WriteTarget{w}, nil, env)) > 0 {
+			// It has its answer, which a role may lift.
+			continue
+		}
+		if l == nil {
+			l = newLineDirs(cmds, env, stop)
+		}
+		if l.reaches(w) {
+			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Reason: ReasonLineDir})
+		}
+	}
+	return out
+}
+
+// lineDirs judges the relative write targets of one line whose directory
+// isn't known. The gate can't say which directory such a path is in, so it
+// gives the write the answer the plain one gets in any directory it could be
+// in. Two readings find those, and either is enough:
+//
+//   - The path's own text (reachesByName): each component that is a pattern
+//     stands for every protected name it matches, so .niw*/x may be .niwa/x
+//     wherever the line is.
+//   - The directories the line could be in (reachesFrom): the one it starts
+//     in, and each one its moves lead to from there, in any order and any
+//     number of times. The write is judged in each as if the line had said so.
+//
+// A write neither reaches keeps the answer it had.
+type lineDirs struct {
+	env  PathEnv
+	stop *atomic.Bool
+	dirs []lineDir
+	// missing is set when a move led to a directory that doesn't exist.
+	missing bool
+	// over is set when the line is past one of the bounds.
+	over   bool
+	judged int
+}
+
+// lineDir is one of lineDirs.dirs.
+type lineDir struct {
+	path string
+	// gone is set when nothing is there, so no move is followed from it.
+	gone bool
+	// above is set on a directory above the workspace root and the home that
+	// only a .. led to (cd .. in a loop goes all the way up). Such a one may
+	// be as large as /tmp, and of what it holds only the way down to those
+	// two matters, so it isn't read (reachesBelow).
+	above bool
+}
+
+// lineMove is where one directory change on the line leads: a path, or with
+// glob set a pattern for one.
+type lineMove struct {
+	dir  string
+	glob bool
+}
+
+func newLineDirs(cmds []shellops.Command, env PathEnv, stop *atomic.Bool) *lineDirs {
+	env.globs = newGlobReader()
+	env.globs.maxCost = maxLineCost
+	l := &lineDirs{env: env, stop: stop}
+	moves := lineMoves(cmds, env)
+	if len(moves) > maxLineMoves {
+		l.over = true
+		return l
+	}
+	l.followMoves(moves)
+	return l
+}
+
+// lineMoves returns the directory changes cmds make: each directory the line
+// reader placed a command in, and the operand of each cd, chdir and pushd. An
+// operand known only at run time is left out, since it says nothing.
+func lineMoves(cmds []shellops.Command, env PathEnv) []lineMove {
+	var out []lineMove
+	seen := map[lineMove]bool{}
+	add := func(m lineMove) {
+		if m.dir != "" && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	for _, c := range cmds {
+		if filepath.IsAbs(c.Dir) {
+			add(lineMove{dir: c.Dir})
+		}
+		if len(c.Argv) == 0 {
+			continue
+		}
+		switch c.Argv[0] {
+		case "cd", "chdir", "pushd":
+		default:
+			continue
+		}
+		last := len(c.Argv) - 1
+		switch op := c.Argv[last]; {
+		case last == 0:
+			if c.Argv[0] != "pushd" {
+				add(lineMove{dir: env.Home})
+			}
+		case !strings.Contains(op, shellops.NonLiteral):
+			add(lineMove{dir: op})
+		case last < len(c.Patterns) && c.Patterns[last] != "":
+			if p, known := ExpandTilde(c.Patterns[last], env); known {
+				add(lineMove{dir: closeBrackets(p), glob: true})
+			}
+		}
+	}
+	return out
+}
+
+// reaches reports whether w, a relative target with no known directory, is a
+// gate-write in any directory the line could be in.
+func (l *lineDirs) reaches(w shellops.WriteTarget) bool {
+	w.Path = closeBrackets(w.Path)
+	return l.over || l.reachesByName(w) || l.reachesFrom(w)
+}
+
+func (l *lineDirs) reachesByName(w shellops.WriteTarget) bool {
+	if w.Via == shellops.ViaInterpreterCode && !interpreterWordCounts(w.Path, PathEnv{}) {
+		return false
+	}
+	cs := splitFold(filepath.Clean(w.Path))
+	return globMayProtect(cs) || parallelMayBeNamed(cs)
+}
+
+func (l *lineDirs) reachesFrom(w shellops.WriteTarget) bool {
+	for _, p := range climbs(w.Path, l.missing) {
+		for _, d := range l.dirs {
+			if l.stop.Load() {
+				return false
+			}
+			if l.judged++; l.judged > maxLineJudged {
+				l.over = true
+				return true
+			}
+			w.Path, w.Dir = p, d.path
+			if d.above {
+				if l.reachesBelow(w) {
+					return true
+				}
+				continue
+			}
+			if len(ResolveWrites([]shellops.WriteTarget{w}, nil, l.env)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reachesBelow judges w in a directory above the workspace root and the home:
+// as it is where its first component is a name, and otherwise with the name
+// of each next directory down to those two that the component could match in
+// its place.
+func (l *lineDirs) reachesBelow(w shellops.WriteTarget) bool {
+	first, rest, more := strings.Cut(strings.TrimLeft(strings.TrimPrefix(w.Path, "./"), "/"), "/")
+	paths := []string{w.Path}
+	if hasGlob(first) {
+		paths = nil
+		for _, end := range []string{l.env.WorkspaceRoot, l.env.Home} {
+			rel, err := filepath.Rel(w.Dir, end)
+			if end == "" || err != nil {
+				continue
+			}
+			name, _, _ := strings.Cut(rel, "/")
+			if name == "." || name == ".." || !couldBe(foldKey(first), foldKey(name)) {
+				continue
+			}
+			p := escapeGlob(name)
+			if more {
+				p += "/" + rest
+			}
+			paths = append(paths, p)
+			if first == "**" && more {
+				paths = append(paths, p+"/**/"+rest)
+			}
+		}
+	}
+	for _, p := range paths {
+		w.Path = p
+		if len(ResolveWrites([]shellops.WriteTarget{w}, nil, l.env)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// isAbove reports whether d is above both the workspace root and the home.
+func (l *lineDirs) isAbove(d string) bool {
+	for _, end := range []string{l.env.WorkspaceRoot, l.env.Home} {
+		rel, err := filepath.Rel(d, end)
+		if end == "" || err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			return false
+		}
+	}
+	return true
+}
+
+// climbs returns p and, where all is set, p with each run of its leading ..
+// taken off. all is set where a directory the line could be in isn't there: no
+// move is followed from it, and a .. from below it leads back to one that is.
+func climbs(p string, all bool) []string {
+	out := []string{p}
+	if all {
+		for rest, ok := strings.CutPrefix(p, "../"); ok; rest, ok = strings.CutPrefix(rest, "../") {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+// followMoves finds dirs: from the line's own directory, every directory each
+// move leads to, and from each of those again, until no new one turns up. The
+// line may make a directory that isn't there, so a write is judged in one too,
+// but no move is followed from it: cd a in a loop would never end.
+func (l *lineDirs) followMoves(moves []lineMove) {
+	seen := map[string]bool{}
+	climbed := false
+	add := func(d string) {
+		if !filepath.IsAbs(d) || seen[d] || l.over {
+			return
+		}
+		seen[d] = true
+		there := isDir(d, l.env)
+		if !there {
+			l.missing = true
+		}
+		if len(l.dirs) == maxLineDirs {
+			l.over = true
+			return
+		}
+		l.dirs = append(l.dirs, lineDir{path: d, gone: !there, above: climbed && l.isAbove(d)})
+	}
+	// A .. after a link leads elsewhere by name than on disk: both count.
+	both := func(d string) {
+		add(filepath.Clean(d))
+		if HasDotDot(d) {
+			if r, err := filepath.EvalSymlinks(d); err == nil {
+				add(r)
+			}
+		}
+	}
+	both(l.env.Cwd)
+	var rel []lineMove
+	for _, m := range moves {
+		switch {
+		case !filepath.IsAbs(m.dir):
+			rel = append(rel, m)
+		case m.glob:
+			l.matches(m.dir, "/", both)
+		default:
+			both(m.dir)
+		}
+	}
+	for i := 0; i < len(l.dirs) && !l.over && !l.stop.Load(); i++ {
+		if l.dirs[i].gone {
+			continue
+		}
+		for _, m := range rel {
+			for _, p := range climbs(m.dir, l.missing) {
+				climbed = HasDotDot(p) || l.dirs[i].above
+				if m.glob {
+					l.matches(p, l.dirs[i].path, both)
+				} else {
+					both(joinRaw(l.dirs[i].path, p))
+				}
+			}
+		}
+	}
+}
+
+// matches calls add for each directory pattern gives in dir.
+func (l *lineDirs) matches(pattern, dir string, add func(string)) {
+	found, over := expandGlobShared(pattern, dir, l.env.globs)
+	if over {
+		l.over = true
+		return
+	}
+	for _, m := range found {
+		if isDir(m, l.env) {
+			add(m)
+		}
+	}
+}
+
+// escapeGlob puts a backslash before each glob character of a literal name.
+func escapeGlob(s string) string {
+	return strings.NewReplacer(`*`, `\*`, `?`, `\?`, `[`, `\[`, `\`, `\\`).Replace(s)
+}
+
+// closeBrackets spells p's bracket expressions as the matcher reads them. A [
+// that no ] ends within its component is the character itself to the shell
+// (.jobs[].name, a jq filter), and a ] that comes first in a bracket is one of
+// its characters. The matcher fails on both, which counts as a match
+// everywhere else, so each gets a backslash.
+func closeBrackets(p string) string {
+	cs := strings.Split(p, "/")
+	for n, c := range cs {
+		var b strings.Builder
+		for i := 0; i < len(c); i++ {
+			if c[i] == '\\' && i+1 < len(c) {
+				b.WriteString(c[i : i+2])
+				i++
+				continue
+			}
+			if c[i] != '[' {
+				b.WriteByte(c[i])
+				continue
+			}
+			first := i + 1
+			if first < len(c) && (c[first] == '!' || c[first] == '^') {
+				first++
+			}
+			end := first
+			if end < len(c) && c[end] == ']' {
+				end++
+			}
+			for end < len(c) && c[end] != ']' {
+				if c[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			if end >= len(c) {
+				b.WriteString(`\[`)
+				continue
+			}
+			b.WriteString(c[i:first])
+			if c[first] == ']' {
+				b.WriteByte('\\')
+			}
+			b.WriteString(c[first : end+1])
+			i = end
+		}
+		cs[n] = b.String()
+	}
+	return strings.Join(cs, "/")
+}
+
+// parallelMayBeNamed is parallelNamed with each component one that could be
+// the name asked for.
+func parallelMayBeNamed(cs []string) bool {
+	last := len(cs) - 1
+	for i, c := range cs {
+		dir := i
+		switch {
+		case couldBe(c, fParallelRC) && i == last:
+			return true
+		case couldBe(c, fParallel):
+			if i < last && isParallelWorkDir(cs[i+1]) {
+				continue
+			}
+		case couldBe(c, fDotConfig) && i < last && couldBe(cs[i+1], fParallelDir):
+			dir++
+		default:
+			continue
+		}
+		if !parallelMarker(cs, dir+1) {
+			return true
+		}
+	}
+	return false
+}

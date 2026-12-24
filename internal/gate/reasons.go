@@ -51,6 +51,11 @@ const (
 	// parallel command writes in a directory, counted as the input, so its
 	// reason says how to write the name instead.
 	ReasonParallelName = "parallel-name"
+	// ReasonLineDir marks a gate-write through a relative path whose
+	// directory the gate can't tell, counted because it reaches a protected
+	// path from a directory the line could be in (LineDirWrites), so its
+	// reason says to write the full path.
+	ReasonLineDir = "line-dir"
 	// ReasonPathSpace marks an edit tool's gate-write whose path has space
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
@@ -89,6 +94,9 @@ const (
 	// reasonParallelName is for a name parallel writes in a directory that
 	// counts as its input, since it may be one of the gate's own names.
 	reasonParallelName = "gate-write: parallel writes a name its input gives, which may be one of the gate's own (.git, .claude, .mcp.json), so it counts as the input, and no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command, with nothing else in the path"
+	// reasonLineDir is for a relative path in a function body, or after a
+	// function call or a directory change the gate can't read.
+	reasonLineDir = "gate-write: the gate can't tell which directory this relative path is in, and in one it may be, it reaches the gate's own files; no role lifts that: write the full path (rm -rf /path/build/*), or run the cd as its own call first"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.

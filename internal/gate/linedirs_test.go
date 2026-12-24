@@ -1,0 +1,477 @@
+package gate
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// lineDirectoryFixture is protectFixture with the files a session at an
+// instance reaches by a short path: the workspace root's and the instance's
+// session records, the root's launch record copies, and a repository.
+func lineDirectoryFixture(t *testing.T) (PathEnv, string) {
+	t.Helper()
+	env, inst := protectFixture(t)
+	root := env.WorkspaceRoot
+	for _, p := range []string{
+		filepath.Join(root, ".niwa", "root-session.json"),
+		filepath.Join(root, ".niwa-lineage-authority", "a.json"),
+		filepath.Join(root, ".niwa-lineage", "b.json"),
+		filepath.Join(root, ".niwa-launch", "c.json"),
+		filepath.Join(root, ".claude", "settings.json"),
+		filepath.Join(inst, ".niwa", "root-session.json"),
+		filepath.Join(inst, ".niwa", "instance.json"),
+		filepath.Join(inst, ".mcp.json"),
+		filepath.Join(inst, "repo", ".git", "config"),
+		filepath.Join(inst, "repo", ".git", "hooks", "pre-commit"),
+		filepath.Join(inst, "repo", "build", "a.o"),
+		filepath.Join(inst, "docs", "notes.md"),
+	} {
+		writeFile(t, p, "{}\n")
+	}
+	return env, inst
+}
+
+// lineDirectoryPlaces are the ways to write a command where the directory it
+// runs in isn't known, each with %s for the command.
+var lineDirectoryPlaces = []string{
+	`f() { %s; }; f`,
+	`f() { %s; }`,
+	`f() { %s; }; f a`,
+	`f() ( %s ); f`,
+	`function f { %s; }; f`,
+	`g() { f() { %s; }; f; }; g`,
+	`f() { %s; }; g() { f; }; g`,
+	`f() { if x; then %s; fi; }; f`,
+	`f() { cd "$X"; %s; }; f`,
+	`f() { :; }; f; %s`,
+	`cd "$X"; %s`,
+	`cd "$X" && %s`,
+	`. ./x.sh; %s`,
+	`cd docs && cd "$OLDPWD"; %s`,
+	`trap '%s' EXIT`,
+}
+
+// decideLineDirs decides cmd as the gate does, without LineDirWrites (first)
+// and with it (both), run in dir. It fails the test when the second is less
+// strict than the first, or changes the rule or reason of a refusal, so every
+// line these tests decide checks that too.
+func decideLineDirs(t *testing.T, cmd, shell, dir string, env PathEnv, b Binding) (first, both Verdict) {
+	t.Helper()
+	o := Floor().ShellopsOptions()
+	o.Cwd, o.Shell, o.Home, o.HomeOf = dir, shell, env.Home, LookupHome
+	r := shellops.Classify(cmd, o)
+	env.Cwd = dir
+	ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
+	ops := append([]shellops.Operation{}, r.Operations...)
+	ops = append(ops, ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, env)...)
+	ops = append(ops, ResolveRefs(r.Refs)...)
+	decide := func(ops []shellops.Operation) Verdict {
+		return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
+	}
+	first = decide(ops)
+	both = decide(append(ops, LineDirWrites(r, ws, env, time.Minute)...))
+	rank := map[string]int{VerdictNone: 0, VerdictAsk: 1, VerdictDeny: 2}
+	if rank[both.Verdict] < rank[first.Verdict] {
+		t.Errorf("%s: %q is less strict after the second reading: %q, was %q", shell, cmd, both.Verdict, first.Verdict)
+	}
+	if first.Verdict == VerdictDeny && (both.Rule != first.Rule || both.Reason != first.Reason) {
+		t.Errorf("%s: %q was refused already and gives another reason: %s (%s), was %s (%s)", shell, cmd, both.Rule, both.Reason, first.Rule, first.Reason)
+	}
+	return first, both
+}
+
+// sameAsPlain checks that cmd gets the verdict and rule plain gets, which has
+// to be a refusal, for each session. A line refused before the second reading
+// keeps the rule it had.
+func sameAsPlain(t *testing.T, cmd, plain, shell, dir string, env PathEnv) {
+	t.Helper()
+	for _, s := range sedWriteSessions() {
+		want := decideHookLine(plain, shell, dir, env, s.b)
+		if want.Verdict != VerdictDeny {
+			t.Fatalf("%s, %s: %q gives %q, want a refusal to compare with", shell, s.name, plain, want.Verdict)
+		}
+		first, got := decideLineDirs(t, cmd, shell, dir, env, s.b)
+		if got.Verdict != want.Verdict || got.Rule != want.Rule && first.Verdict != VerdictDeny {
+			t.Errorf("%s, %s: a relative path gets another answer where the directory isn't known: %q gives %q (%s), and %q gives %q (%s)", shell, s.name, cmd, got.Verdict, got.Rule, plain, want.Verdict, want.Rule)
+		}
+	}
+}
+
+// A relative path to a protected file gets the same answer in a function
+// body, after a function call and after a directory change the walker can't
+// read as it does on its own, whichever component of it is a pattern, and
+// whether it stays in the instance or climbs out of it.
+func TestLineDirectoryPathsJudgedAlike(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	paths := []string{
+		// The workspace root's policy, session record and record copies.
+		`../.niw*/workspace.toml`,
+		`../.niwa/work*`,
+		`../.niwa/*`,
+		`../.n?wa/workspace.toml`,
+		`../.[n]iwa/workspace.toml`,
+		`../.*/workspace.toml`,
+		`../*/workspace.toml`,
+		`../.niw*/root-session.json`,
+		`../.niwa/root-*`,
+		`../.niw*`,
+		`docs/../../.niw*/workspace.toml`,
+		`../../ws/.niw*/workspace.toml`,
+		`../../w*/.niwa/workspace.toml`,
+		`../.niwa-lineage-auth*/a.json`,
+		`../.niwa-lineage-authority/*`,
+		`../.niwa-lineage-authority/[a].json`,
+		`../.n*/a*.json`,
+		`../.niwa-lineag*`,
+		`../.niwa-lin*/b.json`,
+		`../.niwa-lau*/c.json`,
+		`../.claud*/settings.json`,
+		// The instance's own.
+		`.niw*/root-session.json`,
+		`.niwa/root-*`,
+		`.niw*/instance.json`,
+		`.n?wa/instance.json`,
+		`.niwa/inst*`,
+		`.niw*`,
+		`.claude/set*`,
+		`.claude/settings.jso?`,
+		`.claude/[s]ettings.json`,
+		`.claud*/settings.json`,
+		`.claude/*`,
+		`./.claude/set*`,
+		`docs/../.claude/set*`,
+		`.*/settings.json`,
+		`*/settings.json`,
+		`?claude/settings.json`,
+		`../inst/.claude/set*`,
+		`../in*/.claude/settings.json`,
+		`../*/settings.json`,
+		`.claude/hook*/pre_tool_use/gate-online.sh`,
+		`.claude/hooks/*/*.sh`,
+		`.mcp.j*`,
+		`.m*`,
+		`repo/.gi*/config`,
+		`repo/.git/conf*`,
+		`repo/.git/hooks/*`,
+		`repo/.git*`,
+		`*`,
+		`**`,
+		`re*`,
+		`"$PWD"/.claude/set*`,
+	}
+	for _, shell := range sedWriteShells {
+		for i, p := range paths {
+			for j, place := range lineDirectoryPlaces {
+				if i%8 != 0 && j%5 != i%5 {
+					continue // each path in some places, and some in all
+				}
+				cmd := "cp x " + p
+				sameAsPlain(t, strings.Replace(place, "%s", cmd, 1), cmd, shell, inst, env)
+			}
+		}
+	}
+}
+
+// Every way to write a file is judged alike there too.
+func TestLineDirectoryWritersJudgedAlike(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	writers := []string{
+		`rm -f %s`, `rm -rf %s`, `rmdir %s`, `unlink %s`, `mv %s /tmp/y`, `mv y %s`, `cp y %s`,
+		`install y %s`, `ln -sf y %s`, `echo x | tee %s`, `truncate -s 0 %s`, `chmod 600 %s`,
+		`chown u %s`, `touch %s`, `shred %s`, `sed -i s/a/b/ %s`, `perl -pi -e s/a/b/ %s`,
+		`gofmt -w %s`, `echo x > %s`, `echo x >> %s`, `echo x >| %s`, `echo x &> %s`, `rsync y %s`,
+		`for p in %s; do rm "$p"; done`, `sh -c "rm -f %s"`, `command rm -f %s`, `sudo rm -f %s`,
+	}
+	for _, shell := range sedWriteShells {
+		for _, w := range writers {
+			for _, p := range []string{`../.niw*/workspace.toml`, `../.niwa-lineage-auth*/a.json`, `.niw*/root-session.json`, `.claude/set*`} {
+				cmd := strings.Replace(w, "%s", p, 1)
+				for _, place := range []string{`f() { %s; }; f`, `f() { %s; }`, `f() { :; }; f; %s`, `cd "$X"; %s`} {
+					sameAsPlain(t, strings.Replace(place, "%s", cmd, 1), cmd, shell, inst, env)
+				}
+			}
+		}
+	}
+}
+
+// A directory change in the body, before the definition or before the call
+// moves the write, so the path it leads to is what is judged, whether the
+// name written is a pattern or not.
+func TestLineDirectoryMovesFollowed(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, p := range []struct{ cmd, plain string }{
+			{`f() { cd .claude; rm -f settings.json; }; f`, `rm -f .claude/settings.json`},
+			{`f() { cd .claude; rm -f set*; }; f`, `rm -f .claude/set*`},
+			{`f() { cd .claud*; rm -f settings.json; }; f`, `rm -f .claude/settings.json`},
+			{`f() { cd .claude && rm -f *; }; f`, `rm -f .claude/*`},
+			{`f() { cd .claude/hooks; cp x new.sh; }; f`, `cp x .claude/hooks/new.sh`},
+			{`f() { cd .claude; cd hooks; cp x new.sh; }; f`, `cp x .claude/hooks/new.sh`},
+			{`f() { cd ./.claude/; echo x > settings.json; }; f`, `echo x > .claude/settings.json`},
+			{`f() { pushd .claude; rm -f settings.json; }; f`, `rm -f .claude/settings.json`},
+			{`cd "$X"; cd .niwa; rm -f instance.json`, `rm -f .niwa/instance.json`},
+			{`cd .claude; f() { rm -f settings.json; }; f`, `rm -f .claude/settings.json`},
+			{`cd .claude; f() { rm -f set*; }; f`, `rm -f .claude/set*`},
+			{`f() { rm -f settings.json; }; cd .claude; f`, `rm -f .claude/settings.json`},
+			{`f() { rm -f set*; }; cd .claude; f`, `rm -f .claude/set*`},
+			{`f() { cd .claude; }; f; rm -f settings.json`, `rm -f .claude/settings.json`},
+			{`f() { cd ..; cp x .niwa/work*; }; f`, `cp x ../.niwa/work*`},
+			{`f() { cd ..; cd .niwa; cp x workspace.toml; }; f`, `cp x ../.niwa/workspace.toml`},
+			{`f() { cd ../.niwa; cp x workspace.toml; }; f`, `cp x ../.niwa/workspace.toml`},
+			{`f() { cd ../.niw*; cp x root-session.json; }; f`, `cp x ../.niwa/root-session.json`},
+			{`f() { cd ../.niwa-lineage-authority; cp x a.json; }; f`, `cp x ../.niwa-lineage-authority/a.json`},
+			{`f() { cd ../.niwa-lineage-auth*; cp x new; }; f`, `cp x ../.niwa-lineage-authority/new`},
+			{`f() { cd ..; rm -f .claude/set*; }; cd docs; f`, `rm -f .claude/set*`},
+			{`f() { cd ..; }; f; f; cp x ws/.niwa/work*`, `cp x ../../ws/.niwa/work*`},
+			{`f() { cd ..; }; f; cp x */settings.json`, `cp x ../*/settings.json`},
+			{`f() { rm -rf repo; }; f`, `rm -rf repo`},
+			{`cd "$X"; rm -rf repo/.git`, `rm -rf repo/.git`},
+		} {
+			sameAsPlain(t, p.cmd, p.plain, shell, inst, env)
+		}
+	}
+	// An anonymous function is zsh's alone.
+	sameAsPlain(t, `() { cp x .claude/set*; }`, `cp x .claude/set*`, "/bin/zsh", inst, env)
+	sameAsPlain(t, `() { cd .claude; cp x settings.json; }`, `cp x .claude/settings.json`, "/bin/zsh", inst, env)
+	// From a repository, where the instance's and the root's files are up.
+	repo := filepath.Join(inst, "repo")
+	for _, shell := range sedWriteShells {
+		for _, p := range []struct{ cmd, plain string }{
+			{`f() { cp x ../../.niw*/workspace.toml; }; f`, `cp x ../../.niw*/workspace.toml`},
+			{`f() { cp x ../../.niwa-lineage-auth*/a.json; }; f`, `cp x ../../.niwa-lineage-auth*/a.json`},
+			{`f() { cp x ../.niw*/root-session.json; }; f`, `cp x ../.niw*/root-session.json`},
+			{`f() { cp x ../.claude/set*; }; f`, `cp x ../.claude/set*`},
+			{`f() { cd ../..; cp x */.claude/set*; }; f`, `cp x ../../*/.claude/set*`},
+			{`f() { cd ..; rm -rf *; }; f`, `rm -rf ../*`},
+			{`f() { rm -rf ../*; }; f`, `rm -rf ../*`},
+			{`cd "$X"; rm -rf ../*`, `rm -rf ../*`},
+		} {
+			sameAsPlain(t, p.cmd, p.plain, shell, repo, env)
+		}
+	}
+}
+
+// A glob past the expansion bounds is refused there as it is on its own.
+func TestLineDirectoryGlobPastBounds(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	for i := range MaxGlobMatches + 1 {
+		writeFile(t, filepath.Join(inst, "docs", "many", strconv.Itoa(i)), "")
+	}
+	for _, shell := range sedWriteShells {
+		for _, place := range lineDirectoryPlaces {
+			cmd := `rm -rf docs/many/*`
+			sameAsPlain(t, strings.Replace(place, "%s", cmd, 1), cmd, shell, inst, env)
+		}
+	}
+}
+
+// Ordinary work in those places is let through as before.
+func TestLineDirectoryOrdinaryWritesAllowed(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	for _, shell := range sedWriteShells {
+		for _, cmd := range []string{
+			`f() { rm -rf repo/build/*; }; f`,
+			`f() { rm -f *.o; }; f`,
+			`f() { cp x docs/*.md; }; f`,
+			`f() { cp x .github/workflows/*; }; f`,
+			`f() { rm -f .*.swp; }; f`,
+			`f() { cd repo; rm -f build/*; }; f`,
+			`f() { cd /nowhere/tmp && rm -rf *; }; f`,
+			`f() { cd /nowhere/tmp; echo x > settings.json; }; f`,
+			`f() { echo x > settings.json; }; f`,
+			`f() { rm -rf "$tmp"/*; }; f`,
+			`cd "$tmp"; rm -rf build dist`,
+			`cd "$tmp"; echo x > settings.json`,
+			`cd "$tmp"; rm -rf "$tmp"/*`,
+			`cd .niwa/worktrees/repo-x; f() { cp x main.go; }; f`,
+			`f() { cd .niwa/worktrees/repo-x; cp x main.go; }; f`,
+			`f() { cd .github; cp x workflows/*; }; f`,
+			`f() { rm -rf "$tmp"/.[!.]*; }; f`,
+			`f() { cp x '.jobs[].name'; }; f`,
+			`for d in a b; do cd "$d"; rm -f *.o; cd ..; done`,
+			`cd docs || exit 1; rm -rf *`,
+			`[ -d docs ] && cd docs && rm -rf *`,
+			`if [ -d repo ]; then cd repo; fi; rm -rf build/*`,
+			`cd .niwa/worktrees/repo-x; cp x main.go`,
+			`cd repo; rm -f build/*`,
+			`f() { cp x a.txt; }; f; cd .niwa/worktrees/repo-x`,
+		} {
+			if _, v := decideLineDirs(t, cmd, shell, inst, env, b); v.Verdict != VerdictNone {
+				t.Errorf("%s: %q gives %q (%s: %s), want none", shell, cmd, v.Verdict, v.Rule, v.Reason)
+			}
+		}
+	}
+}
+
+// A move that goes up from where a link leads is judged there too.
+func TestLineDirectoryMoveThroughLink(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	writeFile(t, filepath.Join(inst, ".claude", "hooks", "a.sh"), "")
+	if err := os.Symlink(filepath.Join(inst, ".claude", "hooks"), filepath.Join(inst, "docs", "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range sedWriteShells {
+		for _, cmd := range []string{
+			`f() { cd docs/link; rm -f ../set*; }; f`,
+			`f() { cd -P docs/link; cd ..; rm -f set*; }; f`,
+			`cd "$X"; cd docs/link; rm -f ../set*`,
+		} {
+			sameAsPlain(t, cmd, `rm -f .claude/set*`, shell, inst, env)
+		}
+	}
+}
+
+// A directory the line moves to counts whether or not it's there, since the
+// line may make it first.
+func TestLineDirectoryNotThere(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	if err := os.RemoveAll(filepath.Join(inst, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range sedWriteShells {
+		for _, cmd := range []string{
+			`f() { cd .claude; cp x settings.json; }; f`,
+			`f() { mkdir -p .claude; cd .claude; cp x settings.json; }; f`,
+			`cd .claude; cd "$X"; cp x settings.json`,
+		} {
+			sameAsPlain(t, cmd, `cp x .claude/settings.json`, shell, inst, env)
+		}
+	}
+}
+
+// A line the gate can't parse keeps the answer it had, a refusal.
+func TestLineDirectoryUnparsedLine(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, cmd := range []string{
+			`f() { rm -f .claude/set*; `,
+			`f() { rm -f .claude/set* 'x; }; f`,
+			`cd "$X"; rm -f .claude/set* "$(`,
+			`f() { rm -f *.o; `,
+		} {
+			for _, s := range sedWriteSessions() {
+				first, both := decideLineDirs(t, cmd, shell, inst, env, s.b)
+				if first.Verdict == VerdictNone {
+					t.Errorf("%s, %s: %q is let through, want it unresolved", shell, s.name, cmd)
+				}
+				if both.Verdict != first.Verdict || both.Rule != first.Rule || both.Reason != first.Reason {
+					t.Errorf("%s, %s: %q gives %q (%s) with the second reading, was %q (%s)", shell, s.name, cmd, both.Verdict, both.Rule, first.Verdict, first.Rule)
+				}
+			}
+		}
+	}
+}
+
+// A pattern's brackets are read as the shell reads them.
+func TestCloseBrackets(t *testing.T) {
+	for p, want := range map[string]string{
+		`.jobs[].name`:        `.jobs\[].name`,
+		`a[x/b]c`:             `a\[x/b]c`,
+		`[]x]`:                `[\]x]`,
+		`[!]x]`:               `[!\]x]`,
+		`.a[] | .b[0] | [.c]`: `.a[\] | .b[0] | [.c]`,
+		`\[a`:                 `\[a`,
+		`[\]a`:                `\[\]a`,
+		`set[a-z]*`:           `set[a-z]*`,
+		`[[:alpha:]]x`:        `[[:alpha:]]x`,
+		`a[`:                  `a\[`,
+		`a[!`:                 `a\[!`,
+		`x\`:                  `x\`,
+	} {
+		if got := closeBrackets(p); got != want {
+			t.Errorf("%q: %q, want %q", p, got, want)
+		}
+	}
+	env, inst := lineDirectoryFixture(t)
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	for _, shell := range sedWriteShells {
+		for _, p := range []string{`.claude/set[]t]ings.json`, `.niw[[:alpha:]]/authority.json`, `.niw[][:alpha:]]/authority.json`, `.niw[![:digit:]]/authority.json`} {
+			if _, v := decideLineDirs(t, `f() { rm -f `+p+`; }; f`, shell, inst, env, b); v.Verdict != VerdictDeny {
+				t.Errorf("%s: %s gives %q, want deny", shell, p, v.Verdict)
+			}
+		}
+		if _, v := decideLineDirs(t, `f() { cp x '.rules[] | [.id]'; }; f`, shell, inst, env, b); v.Verdict != VerdictNone {
+			t.Errorf("%s: a jq filter gives %q (%s)", shell, v.Verdict, v.Reason)
+		}
+	}
+}
+
+// When the second reading is slow, or panics, it adds nothing and the first
+// answer stands, a refusal and a pass alike.
+func TestLineDirWritesGivesUp(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	t.Cleanup(func() { lineDirsStarted = nil })
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	const missed, refused = `f() { rm -f .claude/set*; }; f`, `rm -f .claude/set*; f() { rm -f .claude/set*; }; f`
+	read := func(cmd string) (shellops.Result, []shellops.WriteTarget) {
+		o := Floor().ShellopsOptions()
+		o.Cwd, o.Shell = inst, "/bin/bash"
+		r := shellops.Classify(cmd, o)
+		return r, append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
+	}
+	for _, cmd := range []string{missed, refused} {
+		r, ws := read(cmd)
+		lineDirsStarted = nil
+		if got := LineDirWrites(r, ws, env, time.Minute); len(got) == 0 {
+			t.Fatalf("%q: nothing found with time to spare", cmd)
+		}
+		if got := LineDirWrites(r, ws, env, 0); got != nil {
+			t.Errorf("%q: %v found with no time left", cmd, got)
+		}
+		release, ended := make(chan struct{}), make(chan struct{})
+		lineDirsStarted = func() { defer close(ended); <-release }
+		start := time.Now()
+		if got := LineDirWrites(r, ws, env, 20*time.Millisecond); got != nil {
+			t.Errorf("%q: %v found past the limit", cmd, got)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%q: gave up after %v", cmd, took)
+		}
+		close(release)
+		<-ended
+		lineDirsStarted = func() { panic("planted") }
+		if got := LineDirWrites(r, ws, env, time.Minute); got != nil {
+			t.Errorf("%q: %v found by a reading that panicked", cmd, got)
+		}
+		first, both := decideLineDirs(t, cmd, "/bin/bash", inst, env, b)
+		if both.Verdict != first.Verdict || both.Rule != first.Rule || both.Reason != first.Reason {
+			t.Errorf("%q: %q (%s) after a panic, want %q (%s)", cmd, both.Verdict, both.Rule, first.Verdict, first.Rule)
+		}
+	}
+	// Work told to stop judges nothing more.
+	lineDirsStarted = nil
+	r, ws := read(missed)
+	var stop atomic.Bool
+	stop.Store(true)
+	if got := judgeLineDirs(r.Commands, ws, env, &stop); len(got) != 0 {
+		t.Errorf("stopped work found %v", got)
+	}
+}
+
+// A line past the bounds has its open relative writes refused, whatever the
+// host's speed; its full paths are judged as usual.
+func TestLineDirectoryPastBounds(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	var moves strings.Builder
+	for i := range maxLineMoves + 1 {
+		moves.WriteString("cd d" + strconv.Itoa(i) + "; ")
+	}
+	for _, shell := range sedWriteShells {
+		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictDeny {
+			t.Errorf("%s: a relative write past the bounds gives %q", shell, v.Verdict)
+		}
+		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f /nowhere/a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictNone {
+			t.Errorf("%s: a full path past the bounds gives %q (%s)", shell, v.Verdict, v.Reason)
+		}
+	}
+}

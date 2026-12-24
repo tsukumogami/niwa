@@ -2049,6 +2049,25 @@ clears either state. Eval text niwa reads in full that neither changes
 directory nor sources a file keeps the directory: `eval x; rm -f
 .claude/settings.json` is checked as `x; rm -f .claude/settings.json` is.
 
+In a function body, after a call to a function, and after a `cd` to a
+directory known only at run time (`cd "$dir"`), the gate can't tell which
+directory a relative path is in. A relative path a command writes there is
+refused in either of two cases. One is by its text: a part that is a pattern
+counts as each protected name it matches, so `f() { rm -f .claude/set*; }; f`
+is denied as `rm -f .claude/set*` is. The other is by place: the path is
+judged from the directory the line starts in and from each one the line's
+own `cd`s lead to, in any order, so `f() { cd .claude; rm -f settings.json;
+}; f` is denied. The rule is `gate-write`, the reason says the gate can't
+tell the directory, and no role lifts it.
+
+This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied, as
+`rm -rf *.json` outside the function is, and so is `for d in a b; do cd
+"$d"; rm -rf tmp*; cd ..; done`, since `cd ..` may lead above the instance.
+Write the full path (`rm -rf /path/to/build/*`), or run the `cd` as its own
+call first. A line with more than 256 moves, 64 directories to judge from or
+2,048 judgments has each relative write of this kind refused; a full path on
+it is checked as usual.
+
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any
 spelling either program takes: a cluster (`env -iC DIR`, `sudo -nD DIR`),
