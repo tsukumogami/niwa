@@ -50,8 +50,9 @@ and two built phases 1 and 2 below, without the queued count and with the
 causes a usage limit and somebody's own stop need.
 [PLAN-session-bring-back](docs/plans/PLAN-session-bring-back.md) holds what is
 left of phase 2 and phases 3 to 5, one pull request each. Phase 6, start at
-login, is built on its own. Where this document says what is "on main" or what
-niwa does "today", it means main before phase 1.
+login, gets a pull request of its own and isn't in the second plan. Where this
+document says what is "on main" or what niwa does "today", it means main before
+phase 1.
 
 ## Context and Problem Statement
 
@@ -1199,7 +1200,9 @@ replay test and the first fixtures.
 
 On main: `resumedRunningID`, `sessiontranscript.Find`, the re-key on a new
 id. Builds: `Config.CurrentID`, the marker and store move, the
-`previous_session` field.
+`previous_session` field. In a commit of its own, and before phase 5 adds any
+act, the activity read behind the 30-minute rule takes the latest of a
+transcript's first dated times and the dialog table uses the rule too.
 
 ### Phase 5: Acting
 
@@ -1210,10 +1213,8 @@ limits, the host file, the in-flight mark, the instance lock. Builds:
 `DiedMidTurn` admission, the three-answer read of work in flight, the act kind
 in the store and the restart read that never finishes a bring-back by the
 dialog path, the armed-acts list, arming's refusal and its text, the waits and
-give-up, the one alert when the tries end, the outcome lines. Before any of
-it, and in a commit of its own, the activity read behind the 30-minute rule
-takes the latest of a transcript's first dated times and the dialog table uses
-the rule too. Every test runs in a temporary home against the fake runner,
+give-up, the one alert when the tries end, the outcome lines. Every test runs
+in a temporary home against the fake runner,
 with stand-ins for the caller check, the code prompt and the holder read;
 none resumes, wakes or stops a real session, and none arms a host. After
 this phase a host with a holder read and a fresh arming brings sessions

@@ -36,8 +36,8 @@ niwa wakes sessions by, and the observer records a cause and a decision for a
 usage limit and for a stop somebody made or may have made. This plan holds the
 four steps that followed them: the rest of the causes, recorded-stop capture
 and replay, following a session whose id changed, and the act itself. The
-earlier plan's last step, an opt-in login item that starts the observer, is
-built on its own and isn't in this plan.
+earlier plan's last step, an opt-in login item that starts the observer, gets a
+pull request of its own and isn't in this plan.
 
 A session the runner no longer lists isn't brought back. Main classes one as
 gone or can't tell and never as stopped, so no bring-back would reach it. A

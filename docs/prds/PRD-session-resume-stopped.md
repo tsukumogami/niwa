@@ -32,11 +32,13 @@ In Progress
 
 Two plans build this. The first had seven steps and is retired: its steps one
 and two are built, the `niwa stop` that keeps a session down and the record of
-causes and decisions, which acts on nothing.
+causes and decisions for a usage limit and for somebody's own stop, which acts
+on nothing.
 [PLAN-session-bring-back](docs/plans/PLAN-session-bring-back.md) holds the four
 steps that followed them, one pull request each. The first plan's last step,
-starting the observer at login (R27), is built on its own. Where this document
-says what niwa does "today", it means niwa before the first of those steps.
+starting the observer at login (R27), gets a pull request of its own and isn't
+in the second plan. Where this document says what niwa does "today", it means
+niwa before the first of those steps.
 
 Absorbed [BRIEF-session-resume-stopped](docs/briefs/BRIEF-session-resume-stopped.md); carried in Absorbed Brief.
 
@@ -359,8 +361,10 @@ everyone else gets them back at the next niwa command run on the host.
   session's start but reaches back at least 30 minutes and finds nothing a
   person did, no person was active in the last 30 minutes, and the fact isn't
   unreadable. It stays unreadable when those 30 minutes hold a line that
-  couldn't be read, or when a person's turn is dated ahead of now. It also
-  stays unreadable for 30 minutes after niwa's own last prompt, because the
+  couldn't be read, or when a person's turn is dated ahead of now. It stays
+  unreadable too when the part read holds a person's answer to a permission
+  prompt with no time on it, however old, and when no line in that part has a
+  time. It also stays unreadable for 30 minutes after niwa's own last prompt, because the
   read could take a person's turn for niwa's. So a second bring-back of such
   a session can come later than its cause's 5 or 15 minutes. That counts no
   attempt, and the next pass decides again. The same holds for activity niwa
