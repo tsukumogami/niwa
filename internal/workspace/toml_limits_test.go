@@ -102,10 +102,13 @@ func TestACodexConfigPastALimitIsLeftAsItIs(t *testing.T) {
 			if len(res.Warnings) != 1 {
 				t.Fatalf("Warnings = %q, want one", res.Warnings)
 			}
-			checkLimitText(t, res.Warnings[0], configPath+tc.words)
-
 			_, warning := ReadDeclaredMCPNames(home, agentplan.For(agent.AgentCodex).MCPCollisionSpec())
-			checkLimitText(t, warning, configPath+tc.words)
+			for _, got := range []string{res.Warnings[0], warning} {
+				checkLimitText(t, got, configPath+tc.words)
+				if strings.Count(got, configPath) != 1 {
+					t.Errorf("%q names the config more than once", got)
+				}
+			}
 		})
 	}
 }

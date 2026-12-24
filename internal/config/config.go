@@ -868,7 +868,8 @@ func readAfterSnapshotSwap(path string, missErr error) ([]byte, error) {
 
 // Parse decodes TOML bytes into a WorkspaceConfig and validates it.
 // Returns warnings for unknown fields (forward-compatibility) and for the
-// deprecated [content] path.
+// deprecated [content] path. For content read from a file, use ParseFrom, so
+// that an error can name the file.
 func Parse(data []byte) (*ParseResult, error) {
 	return ParseFrom("the workspace config", data)
 }
@@ -1219,7 +1220,8 @@ func personalPolicyWarnings(md toml.MetaData) []string {
 
 // ParseGlobalConfigOverride parses TOML bytes into a GlobalConfigOverride and
 // validates path safety: Files destination values and Env.Files source paths
-// must not contain ".." traversal or be absolute paths.
+// must not contain ".." traversal or be absolute paths. For content read from
+// a file, use ParseGlobalConfigOverrideFrom, so that an error can name the file.
 func ParseGlobalConfigOverride(data []byte) (*GlobalConfigOverride, error) {
 	return ParseGlobalConfigOverrideFrom("the personal config", data)
 }

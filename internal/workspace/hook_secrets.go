@@ -235,7 +235,10 @@ func resolveHookSecretLayers(ctx context.Context, req HookSecretsRequest, names 
 	if req.GlobalConfigDir != "" {
 		path := filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile)
 		data, err := tomlread.ReadFile(path)
+		var lerr *tomlread.LimitError
 		switch {
+		case errors.As(err, &lerr):
+			problems = append(problems, personalParseProblem(err))
 		case err == nil:
 			parsed, perr := config.ParseGlobalConfigOverrideFrom(path, data)
 			if perr != nil {

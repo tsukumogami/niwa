@@ -259,10 +259,18 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 			reason)
 	}
 
+	pastLimit := func(err *tomlread.LimitError) string {
+		return fmt.Sprintf(
+			"%v, so niwa could not check the MCP server names it defines against the ones this workspace declares",
+			err)
+	}
+	var lerr *tomlread.LimitError
 	data, err := tomlread.ReadFile(path)
 	switch {
 	case os.IsNotExist(err):
 		return nil, ""
+	case errors.As(err, &lerr):
+		return nil, pastLimit(lerr)
 	case err != nil:
 		return nil, fmt.Sprintf(
 			"the configuration at %s could not be read (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; a session there merges the two definitions field by field if they share a name",
@@ -271,11 +279,8 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 
 	var doc map[string]any
 	if _, err := tomlread.Decode(path, data, &doc); err != nil {
-		var lerr *tomlread.LimitError
 		if errors.As(err, &lerr) {
-			return nil, fmt.Sprintf(
-				"%v, so niwa could not check the MCP server names it defines against the ones this workspace declares",
-				lerr)
+			return nil, pastLimit(lerr)
 		}
 		return nil, fmt.Sprintf(
 			"the configuration at %s is not valid TOML (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",

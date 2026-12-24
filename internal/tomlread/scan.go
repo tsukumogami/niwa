@@ -11,6 +11,10 @@ import "strings"
 // can miss nesting only in what the parser never reaches. Where the content is
 // broken in some other way it may read on; the parser then gives its error, as
 // long as no limit is passed.
+//
+// It was written against the state functions in lex.go of BurntSushi/toml
+// v1.6.0. TestTheScanMissesNothingTheParserReaches compares it with the
+// version go.mod names; run the long form after changing either.
 type scan struct {
 	in  string
 	pos int
@@ -22,14 +26,14 @@ type scan struct {
 
 	names   int  // the bytes of every full name so far
 	deepest int  // the deepest level so far
-	ended   bool // the whole content was read
+	ended   bool // the whole content was read; the tests compare it with the parser
 	over    bool // a limit was passed
 	past    limit
 }
 
 // name is the size of a full name: its parts, and their bytes with one more
-// for each part. The bytes are those in the content. The parser writes
-// some of them longer: a quoted name made of \e escapes comes out three times
+// for each part. The bytes are those in the content. The parser writes some of
+// them longer: a quoted name made of \e escapes comes out three times
 // as long, which is the most.
 type name struct{ parts, bytes int }
 
@@ -79,14 +83,14 @@ func (s *scan) readValue() bool {
 	for {
 		// A value starts here.
 		s.skipSpace()
-		opened := false // an array or table was opened, or a comma just read
+		wantValue := false // an array or table was just opened, or a comma read
 		switch c := s.peek(); c {
 		case '[', '{':
 			s.pos++
 			if !s.push(c == '[') {
 				return false
 			}
-			opened = true
+			wantValue = true
 		case '"', '\'':
 			if !s.skipString(true) {
 				return false
@@ -102,16 +106,16 @@ func (s *scan) readValue() bool {
 			}
 			in := s.open[len(s.open)-1]
 			s.skipBlank()
-			if !opened && s.take(',') {
-				opened = true
+			if !wantValue && s.take(',') {
+				wantValue = true
 				s.skipBlank()
 			}
 			if in.array && s.take(']') || !in.array && s.take('}') {
 				s.pop()
-				opened = false
+				wantValue = false
 				continue
 			}
-			if !opened || s.pos >= len(s.in) {
+			if !wantValue || s.pos >= len(s.in) {
 				return false
 			}
 			s.cur = in.of

@@ -432,6 +432,10 @@ func readCodexConfig(path string) ([]byte, os.FileMode, error) {
 		if os.IsNotExist(err) {
 			return nil, 0o600, nil
 		}
+		var lerr *tomlread.LimitError
+		if errors.As(err, &lerr) {
+			return nil, 0, codexConfigPastLimit(lerr)
+		}
 		return nil, 0, fmt.Errorf(
 			"the Codex config at %s could not be read (%v); niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it can be read",
 			path, err)
@@ -441,6 +445,14 @@ func readCodexConfig(path string) ([]byte, os.FileMode, error) {
 		mode = info.Mode().Perm()
 	}
 	return data, mode, nil
+}
+
+// codexConfigPastLimit says what a config past a limit means, whether reading
+// it or decoding it found that.
+func codexConfigPastLimit(err *tomlread.LimitError) error {
+	return fmt.Errorf(
+		"%w; niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it is within that limit",
+		err)
 }
 
 // parseCodexProjects returns the per-project entries the config already
@@ -462,9 +474,7 @@ func parseCodexProjects(data []byte, path string) (map[string]codexProjectEntry,
 	if _, err := tomlread.Decode(path, data, &doc); err != nil {
 		var lerr *tomlread.LimitError
 		if errors.As(err, &lerr) {
-			return nil, fmt.Errorf(
-				"%w; niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it is within that limit",
-				lerr)
+			return nil, codexConfigPastLimit(lerr)
 		}
 		return nil, fmt.Errorf(
 			"the Codex config at %s is not valid TOML (%v); niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it parses",

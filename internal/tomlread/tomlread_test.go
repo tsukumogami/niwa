@@ -154,6 +154,9 @@ func isLimit(err error) bool {
 // byte that is an error only where a value or name is read. When the parser
 // gets as far as that byte, it went through every level, so the scan has to
 // have refused the content.
+//
+// After a change to the scan or a new parser version, run it for longer: with
+// TOMLREAD_SEED set to a number, it takes that seed and ten times the rounds.
 func TestTheScanMissesNothingTheParserReaches(t *testing.T) {
 	pieces := []string{
 		"[", "[", "[[", "]", "]", "]]", "{", "{", "}", "}", ",", ",", "=", " = ", ".", " ", "\n", "\n", "\r\n", "\r", "#", "\t",
@@ -167,7 +170,11 @@ func TestTheScanMissesNothingTheParserReaches(t *testing.T) {
 		strings.Repeat("[{a=", 35) + "@",
 	}
 	seed, rounds := int64(1), 40000
-	if n, err := strconv.ParseInt(os.Getenv("TOMLREAD_SEED"), 10, 64); err == nil {
+	if env := os.Getenv("TOMLREAD_SEED"); env != "" {
+		n, err := strconv.ParseInt(env, 10, 64)
+		if err != nil {
+			t.Fatalf("TOMLREAD_SEED: %v", err)
+		}
 		seed, rounds = n, 400000
 	}
 	rng := rand.New(rand.NewSource(seed))
@@ -254,7 +261,7 @@ func TestNamesThatExpandAreTooLarge(t *testing.T) {
 	}
 }
 
-const tooLongNames = "some/file.toml has table and key names that are too long: with each one written out in full, as in table.key, they come to more than 64 MiB; shorten the longest table names or keep fewer keys under them"
+const tooLongNames = "some/file.toml has table and key names that are too long: written out in full, as in table.key, once for each key, array and inline table, they come to more than 64 MiB; shorten the longest names or keep less under them"
 
 func TestNamesLimit(t *testing.T) {
 	// A header of n bytes counts n+1, and each key under it n+1 again and one

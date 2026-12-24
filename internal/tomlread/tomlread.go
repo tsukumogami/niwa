@@ -60,7 +60,7 @@ func (e *LimitError) Error() string {
 	case limitDepth:
 		return fmt.Sprintf("%s is nested too deeply: niwa reads TOML of at most %d levels", e.Source, MaxDepth)
 	case limitNames:
-		return fmt.Sprintf("%s has table and key names that are too long: with each one written out in full, as in table.key, they come to more than %d MiB; shorten the longest table names or keep fewer keys under them", e.Source, maxNameBytes>>20)
+		return fmt.Sprintf("%s has table and key names that are too long: written out in full, as in table.key, once for each key, array and inline table, they come to more than %d MiB; shorten the longest names or keep less under them", e.Source, maxNameBytes>>20)
 	default:
 		return fmt.Sprintf("%s is too large: niwa reads TOML of at most %d MiB", e.Source, MaxBytes>>20)
 	}
