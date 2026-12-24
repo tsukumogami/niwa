@@ -291,9 +291,16 @@ the instance root, outside every repository's directory.
 - **R26.** A retry whose clone fails again leaves the instance in place, removes
   any partial directory for the repository, and keeps it recorded as not cloned.
   A retry that fails any other way (installing its content, writing files) ends
-  in a refusal line with the refusal status, and leaves the instance as it was
-  before the retry: the retried repository's directory is removed and the
-  repository stays recorded as not cloned. A retry never removes an instance.
+  in a refusal line with the refusal status, and takes back what it wrote: the
+  retried repository's directory is removed, the instance's files outside the
+  repositories that niwa changed are as they were before the retry, and the
+  repository stays recorded as not cloned. A file something other than niwa
+  added, changed or removed during the retry is left as it is and named on
+  standard error, and so is one niwa can't tell about, such as a setup script's.
+  Two failures take nothing back when no other step fails: delivering niwa's
+  own plugin or its launch plugin list, after which the repository is recorded
+  as cloned, and saving the instance's record. A retry never removes an
+  instance.
 - **R27.** A retry is refused, with nothing changed, in each of these cases,
   each with a reason word of its own: the instance doesn't exist; the workspace
   doesn't list the repository; the repository is already cloned.
@@ -483,7 +490,8 @@ from the niwa release before the change.
   behaves as it does today.
 - Two retries of the same instance at once.
 - A time limit on a clone that stalls. Clones keep today's behaviour.
-- Cleaning up after an interrupt (Ctrl-C, a signal). It behaves as a kill does.
+- Cleaning up after a kill. A Ctrl-C or a SIGTERM behaved as one when this was
+  written; since then it cleans up as a failure does (#1818).
 - Progress for niwa's other long-running commands, such as `niwa apply` and
   `niwa dispatch`. They can adopt the same form later.
 - Keeping going after a failure other than a clone.
@@ -500,7 +508,7 @@ from the niwa release before the change.
   git error, and today that text is mostly filtered out before niwa sees it.
   The stream may give the anything-else word where a person would have
   recognised the cause.
-- If the process is killed or interrupted mid-run, the stream simply stops; the
+- If the process is killed mid-run, the stream simply stops; the
   reader sees a progress line last and must treat the outcome as unknown. What's
   left on disk then is the general case #303 and #516 describe.
 - `niwa reap` never removes a person-made instance, complete or not, so a kept

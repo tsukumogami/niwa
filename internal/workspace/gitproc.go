@@ -28,11 +28,12 @@ type disposableGitKey struct{}
 //
 // It is opt-in because the session takes git off the terminal. A Ctrl-C at the
 // terminal no longer reaches git directly, so a caller that marks ctx has to
-// cancel it on the signals it wants honoured (niwa dispatch cancels on SIGINT
-// and SIGTERM). And git can't prompt there: with no controlling terminal, a
-// credential or ssh prompt fails at once rather than waiting on a keyboard. A
-// process group alone would leave git on the terminal's session but off its
-// foreground group, where reading /dev/tty stops the process instead.
+// cancel it on the signals it wants honoured (niwa dispatch, niwa workspace
+// make and niwa workspace retry cancel on SIGINT and SIGTERM). And git can't
+// prompt there: with no controlling terminal, a credential or ssh prompt fails
+// at once rather than waiting on a keyboard. A process group alone would leave
+// git on the terminal's session but off its foreground group, where reading
+// /dev/tty stops the process instead.
 // GIT_TERMINAL_PROMPT=0 makes git say why the prompt failed.
 //
 // The mark also reaches the host mirror's git processes, through
@@ -198,7 +199,9 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 		// its lock files on TERM, and not every repository it works on is
 		// thrown away afterwards (the managed marketplace copies outlive the
 		// instance). KILL follows for anything in the group that ignored it;
-		// by then the group is normally gone, and the KILL finds no one.
+		// by then the group is normally gone, and the KILL finds no one. It
+		// needs niwa to be still running: a helper that ignores TERM outlives a
+		// niwa that ends before gitKillDelay is over.
 		pgid := cmd.Process.Pid
 		err := syscall.Kill(-pgid, syscall.SIGTERM)
 		if errors.Is(err, syscall.ESRCH) {

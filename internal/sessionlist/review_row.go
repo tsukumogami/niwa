@@ -42,6 +42,12 @@ func ReadReviewDraft(rec watch.StagedRecord) (ReviewDraftInfo, error) {
 // by handle. A store that can't be listed, and a record that can't be read,
 // give no row.
 func StagedReviewRecords(root string) []watch.StagedRecord {
+	return slices.DeleteFunc(StagedSessionRecords(root), watch.StagedRecord.IsDocument)
+}
+
+// StagedSessionRecords is StagedReviewRecords with the document sessions'
+// records too.
+func StagedSessionRecords(root string) []watch.StagedRecord {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		return nil
@@ -49,7 +55,7 @@ func StagedReviewRecords(root string) []watch.StagedRecord {
 	var recs []watch.StagedRecord
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
-		if err != nil || rec.IsDocument() {
+		if err != nil {
 			continue
 		}
 		recs = append(recs, rec)

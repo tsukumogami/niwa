@@ -22,14 +22,17 @@
 // prompts "system" or "sdk". Tool results carry no labels, but the one that
 // follows a permission prompt carries permissionDecision.source, which is
 // "user_temporary" or "user_reject" when a person answered the prompt and
-// "config" or "hook" when a setting, the permission mode or a hook did. A
-// compaction's summary (isCompactSummary) copies the turnOrigin of the turn
-// that was running, and is nobody's turn whatever it says.
+// "config" or "hook" when a setting, the permission mode or a hook did. In a
+// session hosted through the SDK an answer counts as a person's by a rule of
+// its own (personAnswered). A compaction's summary (isCompactSummary) copies
+// the turnOrigin of the turn that was running, and is nobody's turn whatever
+// it says.
 package activity
 
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -62,8 +65,16 @@ const labelHuman = "human"
 
 // personDecisionPrefix begins every permissionDecision.source a person's
 // answer to a permission prompt carries: user_temporary for an approval,
-// user_reject for a refusal.
+// user_reject for a refusal. personAnswered has the rule for an SDK entry.
 const personDecisionPrefix = "user_"
+
+// What personAnswered looks for in an entry of a session hosted through the
+// SDK.
+const (
+	sdkEntrypointPrefix = "sdk-"
+	sdkAnswerSource     = "user_temporary"
+	sdkAnswerScope      = "once"
+)
 
 // Turn is one prompt-bearing main-chain user entry. Readable is false for a
 // line that couldn't be decoded or was over MaxLine; such a line carries no
@@ -143,10 +154,51 @@ type entry struct {
 	Origin           struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
+	Entrypoint         text `json:"entrypoint"`
 	PermissionDecision struct {
-		Source string `json:"source"`
+		Source     string  `json:"source"`
+		ReasonType present `json:"reasonType"`
+		GrantScope text    `json:"grantScope"`
 	} `json:"permissionDecision"`
 	Timestamp string `json:"timestamp"`
+}
+
+// text is a JSON string, or "" for a value of any other type. A plain string
+// field would fail the whole line on one, and make it unreadable.
+type text string
+
+// UnmarshalJSON never fails.
+func (t *text) UnmarshalJSON(data []byte) error {
+	var s string
+	if json.Unmarshal(data, &s) != nil {
+		s = ""
+	}
+	*t = text(s)
+	return nil
+}
+
+// present is whether a member is there, whatever its value, null included.
+type present bool
+
+// UnmarshalJSON never fails.
+func (p *present) UnmarshalJSON([]byte) error {
+	*p = true
+	return nil
+}
+
+// personAnswered reports whether an entry's permissionDecision is a person's
+// answer to a permission prompt. In an entry whose entrypoint starts with
+// sdk-, it is when source is user_temporary, reasonType is absent and
+// grantScope is once; a reasonType of null is there, so it isn't absent. In an
+// entry with any other entrypoint, or none, it is when source begins with
+// user_. The rule is applied to each entry by its own members. judge and
+// isDoubt both ask it, so they read an answer the same way.
+func personAnswered(e entry) bool {
+	d := e.PermissionDecision
+	if strings.HasPrefix(string(e.Entrypoint), sdkEntrypointPrefix) {
+		return d.Source == sdkAnswerSource && !bool(d.ReasonType) && d.GrantScope == sdkAnswerScope
+	}
+	return strings.HasPrefix(d.Source, personDecisionPrefix)
 }
 
 // Scan reads the transcript at path and returns its prompt-bearing
@@ -360,7 +412,7 @@ func judge(e entry, ok bool) (Turn, int) {
 	// A prompt carries at least one origin label; a tool result carries none,
 	// though one that follows a permission prompt says who answered it.
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
-		if !strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
+		if !personAnswered(e) {
 			return Turn{}, lineOther
 		}
 		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)

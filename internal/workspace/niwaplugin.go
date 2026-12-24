@@ -130,7 +130,10 @@ func (codexNiwaPluginProcedure) Name() string { return string(agentplan.Delivery
 func (codexNiwaPluginProcedure) Deliver(in procedureInput) (procedureResult, error) {
 	res := procedureResult{Recorded: in.Recorded}
 
+	tree := NiwaPluginTreeRoot(in.InstanceRoot)
+	done := in.writes.begin(tree, tree+".staging")
 	source, err := ensureNiwaPluginTree(in.InstanceRoot)
+	done()
 	if err != nil {
 		return res, err
 	}
@@ -142,6 +145,7 @@ func (codexNiwaPluginProcedure) Deliver(in procedureInput) (procedureResult, err
 	if err != nil {
 		return res, err
 	}
+	defer in.writes.beginPlan(plan)()
 	if _, _, err := applyPlan(plan); err != nil {
 		return res, err
 	}

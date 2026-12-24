@@ -15,17 +15,17 @@ import (
 	"github.com/tsukumogami/niwa/internal/watch/scheduler"
 )
 
-// named discards the one review name names among the reviews staged under
-// roots. The name is looked up with no lock held; the workspace's pass lock is
-// then taken and the record read again, so a pass that replaced or removed the
-// review in between is seen.
+// named discards the one review or document session name names among those
+// staged under roots. The name is looked up with no lock held; the workspace's
+// pass lock is then taken and the record read again, so a pass that replaced or
+// removed the review in between is seen.
 func (r *discardRun) named(roots []string, name string) error {
-	m, found, err := resolveReview(roots, verbWatchDiscard, name)
+	m, found, err := resolveStaged(roots, verbWatchDiscard, name, sessionlist.StagedSessionRecords)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return unknownReviewRefusal(verbWatchDiscard, name)
+		return unknownStagedRefusal(verbWatchDiscard, name, "review or document session")
 	}
 	home, err := watchHomeDir()
 	if err != nil {
@@ -56,6 +56,9 @@ func (r *discardRun) named(roots []string, name string) error {
 	}
 	if refused := discardPathRefusal(root, rec, instances); refused != "" {
 		return r.keepNamed(rec, removalpass.HeldWhy(refused))
+	}
+	if rec.Decided != nil {
+		return r.keepNamed(rec, removalpass.HeldWhy(decidedDocumentKept))
 	}
 
 	rows := []discardRow{{handle: rec.Handle, rec: rec}}
@@ -104,7 +107,11 @@ func (r *discardRun) namedError(rec watch.StagedRecord) error {
 	if r.held+r.failed == 0 {
 		return nil
 	}
-	return fmt.Errorf("niwa watch discard: the review %s was kept, for the reason above", safeText(rec.Handle))
+	noun := "review"
+	if rec.IsDocument() {
+		noun = "document session"
+	}
+	return fmt.Errorf("niwa watch discard: the %s %s was kept, for the reason above", noun, safeText(rec.Handle))
 }
 
 // rereadNamedReview reads the record of the review name resolved to again,
@@ -123,15 +130,20 @@ func rereadNamedReview(root string, seen watch.StagedRecord, name string) (watch
 		return seen, removalpass.FailedWhy("its staged record can't be read: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	if rec.Handle != seen.Handle || !reviewNamed(rec, name) {
-		return seen, removalpass.HeldWhy("the staged record filed under its handle isn't the review you named")
+		return seen, removalpass.HeldWhy("the staged record filed under its handle isn't the one you named")
 	}
 	return rec, removalpass.KeepWhy{}
 }
 
 // namedDiscardQuestion is what discard asks about the one review rec: its
 // handle, its request and title, whether it has a draft, and whether its
-// session is waiting on a person.
+// session is waiting on a person. A document session's names its document,
+// and needs no word about the draft: one still in the instance keeps it.
 func namedDiscardQuestion(root string, rec watch.StagedRecord) string {
+	if rec.IsDocument() {
+		return fmt.Sprintf("Discard the staged document session %s for %s? Its instance and koto store go with it.%s",
+			rec.Handle, safeText(watch.RequestIdentity(rec)), attachedNote(rec))
+	}
 	review := sessionlist.ReviewSessionRow(root, rec, time.Now(), idleGraceWarning).Review
 	q := fmt.Sprintf("Discard the staged review %s for %s", rec.Handle, safeText(watch.RequestIdentity(rec)))
 	if review.Title != "" {
@@ -145,8 +157,14 @@ func namedDiscardQuestion(root string, rec watch.StagedRecord) string {
 	default:
 		q += "? It has no draft."
 	}
+	return q + attachedNote(rec)
+}
+
+// attachedNote says a session is waiting on a person, for the end of the
+// question about it, and is empty otherwise.
+func attachedNote(rec watch.StagedRecord) string {
 	if watch.ClassifySessionActivity(recordJobActivity(defaultJobsDir(), rec)) == watch.ActivityAttached {
-		q += " Its session is waiting on a person at a terminal."
+		return " Its session is waiting on a person at a terminal."
 	}
-	return q
+	return ""
 }

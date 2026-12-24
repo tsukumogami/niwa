@@ -28,11 +28,14 @@ func claimedMake(t *testing.T, root string) *makeRollback {
 	probeWriteFile(t, settings, "{}")
 	rb.addFiles(settings)
 	instance := filepath.Join(root, "acme")
-	rb.addTreeIfAbsent(instance)
+	if made, err := rb.makeTree(instance); err != nil || !made {
+		t.Fatalf("makeTree(%s) = %t, %v", instance, made, err)
+	}
 	probeWriteFile(t, filepath.Join(instance, "repos", "api", "README"), "x")
 	lock := filepath.Join(root, ".niwa.lock")
-	rb.addFileIfAbsent(lock)
-	probeWriteFile(t, lock, "")
+	if err := rb.makeFile(lock); err != nil {
+		t.Fatalf("makeFile(%s): %v", lock, err)
+	}
 	return rb
 }
 

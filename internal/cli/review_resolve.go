@@ -50,8 +50,14 @@ func (e *reviewNameRefusal) RefusalReason() string { return e.reason }
 //
 // Nothing is locked or written, and no network or koto call is made.
 func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool, err error) {
+	return resolveStaged(roots, verb, name, sessionlist.StagedReviewRecords)
+}
+
+// resolveStaged is resolveReview over the records staged gives for each
+// workspace: niwa watch discard also takes a document session by its name.
+func resolveStaged(roots []string, verb, name string, staged func(root string) []watch.StagedRecord) (m reviewMatch, found bool, err error) {
 	if name == "" {
-		return reviewMatch{}, false, &usageRefusal{err: usageError("niwa: error: %s needs a review's handle, session id or short id", verb)}
+		return reviewMatch{}, false, &usageRefusal{err: usageError("niwa: error: %s needs a handle, session id or short id", verb)}
 	}
 	if strings.HasPrefix(name, "-") {
 		return reviewMatch{}, false, &usageRefusal{err: usageError("niwa: error: cannot %s %q: a name can't start with '-'", verb, name)}
@@ -64,7 +70,7 @@ func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool
 			continue
 		}
 		seen[root] = true
-		for _, rec := range sessionlist.StagedReviewRecords(root) {
+		for _, rec := range staged(root) {
 			if reviewNamed(rec, name) {
 				matches = append(matches, reviewMatch{Root: root, Record: rec})
 			}
@@ -97,9 +103,15 @@ func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool
 
 // unknownReviewRefusal refuses a name resolveReview found no review for.
 func unknownReviewRefusal(verb, name string) error {
+	return unknownStagedRefusal(verb, name, "review")
+}
+
+// unknownStagedRefusal refuses a name no staged session of the kinds looked
+// among has.
+func unknownStagedRefusal(verb, name, kinds string) error {
 	return &reviewNameRefusal{
 		reason: retaskUnknownTarget,
-		err:    fmt.Errorf("niwa: error: cannot %s %q: no review niwa watch staged in a registered workspace has this handle, session id or short id", verb, name),
+		err:    fmt.Errorf("niwa: error: cannot %s %q: no %s niwa watch staged in a registered workspace has this handle, session id or short id", verb, name, kinds),
 	}
 }
 
@@ -124,6 +136,8 @@ func reviewCandidateLine(c reviewMatch) string {
 	line := handle
 	if watch.ValidGitHubOwner(c.Record.Owner) && watch.ValidGitHubRepo(c.Record.Repo) && c.Record.Number > 0 {
 		line += fmt.Sprintf(" (%s/%s#%d)", c.Record.Owner, c.Record.Repo, c.Record.Number)
+	} else if c.Record.IsDocument() {
+		line += " (" + safeText(watch.RequestIdentity(c.Record)) + ")"
 	}
 	return line + " in the workspace at " + root
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,11 +44,11 @@ func retryTreesDiffer(t *testing.T, before, after map[string]string) {
 	}
 }
 
-// The snapshot puts back every file, mode, link and directory outside the
-// repository directories and removes what was added there, never follows a
-// link, records nothing outside its root, and leaves a repository directory
-// alone.
-func TestRetrySnapshot_RestorePutsBackWhatTheRunChanged(t *testing.T) {
+// Undoing a step puts back every file, mode, link and directory it changed
+// outside the repository directories and removes what it added there, never
+// follows a link, and leaves a repository directory alone; the snapshot
+// records nothing outside its root and finds nothing different afterwards.
+func TestRetryWrites_UndoPutsBackWhatTheRunChanged(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	outsideFile := filepath.Join(outside, "kept.txt")
@@ -93,7 +94,13 @@ func TestRetrySnapshot_RestorePutsBackWhatTheRunChanged(t *testing.T) {
 	before := retryTreeOutside(t, root, filepath.Join("g", "r"))
 	outsideBefore := retrySnapshotTree(t, outside)
 
-	// What a failed run might do.
+	// What a step of a failed run might do.
+	writes := &retryWrites{root: root, repoDirs: map[string]bool{repoDir: true}}
+	var paths []string
+	for _, name := range []string{"notes.md", "run.sh", "gone.txt", "sub", "link", "dirlink", "swapped", "created.txt", "created-dir", "g"} {
+		paths = append(paths, filepath.Join(root, name))
+	}
+	done := writes.begin(paths...)
 	write(filepath.Join(root, "notes.md"), "changed by the run\n", 0o644)
 	if err := os.Chmod(filepath.Join(root, "run.sh"), 0o600); err != nil {
 		t.Fatal(err)
@@ -124,13 +131,18 @@ func TestRetrySnapshot_RestorePutsBackWhatTheRunChanged(t *testing.T) {
 	write(filepath.Join(root, "created-dir", "deep", "file"), "created by the run\n", 0o644)
 	write(filepath.Join(repoDir, "written-by-the-run"), "repository\n", 0o644)
 
-	if err := snap.restore(); err != nil {
-		t.Fatalf("restore: %v", err)
+	done()
+
+	if err := writes.undo(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if kept := snap.changed(); len(kept) != 0 {
+		t.Errorf("changed = %v, want nothing", kept)
 	}
 	retryTreesDiffer(t, before, retryTreeOutside(t, root, filepath.Join("g", "r")))
 	retryTreesDiffer(t, outsideBefore, retrySnapshotTree(t, outside))
 	if _, err := os.Stat(filepath.Join(repoDir, "written-by-the-run")); err != nil {
-		t.Errorf("the restore touched the repository directory: %v", err)
+		t.Errorf("the undo touched the repository directory: %v", err)
 	}
 }
 
@@ -162,6 +174,8 @@ func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
 	// busy group also holding another repository's directory the restore
 	// never touches, and an empty group made for a repository it didn't
 	// clone, as the pipeline makes every group it classifies.
+	writes := &retryWrites{root: root, repoDirs: repoDirs}
+	done := writes.begin(kept, made, busy, other)
 	for dir := range repoDirs {
 		if dir == filepath.Join(other, "e") {
 			continue
@@ -173,13 +187,18 @@ func TestRestoreFailedRetry_RemovesTheGroupDirectoryTheRunMade(t *testing.T) {
 	if err := os.Mkdir(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	done()
 	targets := map[string]cloneTarget{
 		filepath.Join(kept, "a"): {fresh: true},
 		filepath.Join(made, "b"): {fresh: true},
 		filepath.Join(busy, "c"): {fresh: true},
 	}
-	if err := restoreFailedRetry(snap, targets); err != nil {
+	named, err := restoreFailedRetry(snap, writes, targets)
+	if err != nil {
 		t.Fatalf("restoreFailedRetry: %v", err)
+	}
+	if want := []string{`"busy" (added)`}; !slices.Equal(named, want) {
+		t.Errorf("named = %v, want %v", named, want)
 	}
 	if _, err := os.Lstat(made); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the group directory the run made is still there: %v", err)
