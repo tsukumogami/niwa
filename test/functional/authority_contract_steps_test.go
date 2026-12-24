@@ -299,6 +299,7 @@ func runStubGate(s *testState, exempt bool, args ...string) (string, error) {
 		"GATE_CHECKS="+filepath.Join(s.gate.dir, "checks.sh"),
 		"GATE_EXEMPT="+exemptList,
 	)
+	noteStrayGh(cmd.Env)
 	cmd.WaitDelay = time.Second
 	start := time.Now()
 	out, runErr := cmd.CombinedOutput()
