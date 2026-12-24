@@ -372,7 +372,57 @@ Six things this step settles:
 
 ### Step 9: niwa's guides say what the promise covers, what it leaves out, and which files stay published formats
 
-A reader of niwa's guides finds the one covered package, what a compatible change is (an added struct field among them), what is outside the promise (`internal/`, `test/`, other languages use the commands), and the session-state file, the session mapping and the lineage entry named as published formats with a version. A contributor finds how to add a field, a function and a format version, that a changed constant value is a break, how to choose between a field and the "document only" list for a new document member, how to declare a break, and how to run each check by hand. The page gives the rule for telling a session mapping's version, warns that an older niwa rewriting a later mapping drops the members it doesn't know, and lists the reasons only the library returns. It says that every call may be made from several goroutines at once, what a second lock and a second release do, and which returned values may be shared. It also says that the calls read the process's own environment, so a desktop app that wasn't started from a login shell may see another `XDG_CONFIG_HOME`, and other git and forge tokens, than niwa does in a terminal. A test compares the package the page names as covered with the one the compatibility check names, and the formats and definition paths it lists with the definitions index, and fails when either differs. Another searches the outside program, the definitions and the page for home paths, the running account's name and session ids outside the fixtures' fixed list. The page says the workflow wiring comes in a follow-up pull request, not that it is there.
+**Goal**: `docs/guides/library.md` states all ten things R28 asks for, to a Go program's author and to a niwa contributor. Tests hold the page to the checks: the package it calls covered is the one the compatibility check covers, and the formats, versions and definition paths it lists are those of `formats/index.json`. Another test finds nothing private in the outside program, the definitions or the page. The step also corrects a few sentences earlier steps left short or untrue, and what step 8's review seats listed. So it is documents and tests, with small changes in code beside them. No library call, no niwa command and no file niwa writes changes.
+
+What the page already has, so it isn't written twice: the promise, what a caller must avoid and how a break is declared; the three published formats, the rule for a mapping without a `schema` member and the warning about an older niwa rewriting a later mapping; what the verdict runs and takes, and `LookupsStopped`; how the caller is placed, that a claim only narrows it and that no terminal reads as unknown; the reasons the library returns; how to run each check by hand and which check gives which did-not-run reason; and, in "Changing the library", new functions, modules, documents' members and format versions.
+
+What it lacks, by R28's numbers:
+
+- 1: nothing under `test/` is covered. It says so of `internal/` and "the rest of the module" only.
+- 3: the path of each format's definitions.
+- 4: every other file niwa writes is not a published format, whatever schema string it carries, and may change at any release.
+- 7: a session another program holds reads as gone (R11).
+- 8: build against a niwa release no older than the niwa that writes the workspace, and what the library answers otherwise (R12). `later_version_test.go` and the launch records' `later-version` tests show the answers.
+- 9: a program in another language uses the commands and their `--json` output, which stay as documented in `docs/guides/program-results.md`.
+- 10: how to add a field to an exported struct, and, for a contributor, that a changed constant value is a break. The page says the second only in passing, as "another signature, type or value".
+- Beside R28: a second `Release` does nothing; which returned values several goroutines may share (R43: any answer may be read and written out by several goroutines while none changes it; the page says it of `*InstanceLock` alone); which reasons only the library returns; and that the calls read the process's own environment, so a desktop app that wasn't started from a login shell may see another `XDG_CONFIG_HOME`, and other git and forge tokens, than niwa does in a terminal.
+
+Things this step settles:
+
+- The compatibility check has no constant that names the covered package. It reads the module path from `go.mod` (`ModulePath` in `internal/modserve`) and compares the module's root package. The design says the check "names it in a constant": correct that sentence, and have the test ask what the check asks. No constant is added for the test's sake.
+- The design's sketch of `Verdict` lacks `LookupsStopped string`. Add it, with the limit of 300 requests in one call, and say beside it that a program asking about many instances has to stop by itself, which is a real difference from one `niwa reap --verdict-only` over the workspace.
+- An account name can be an ordinary word: hosted runners use `runner`. The search looks for the name as a whole word, and leaves out a short list, written in the test, of accounts that name no person (`root`, `runner`).
+- The outside program, the definitions and the page hold no string shaped like a session id today, so the test's list of allowed ids starts empty. A sample of a retired version may hold only ids that are on that list, and no real path; "Changing the library" says so.
+- `hook_evicted_through` in the second version of the session-state definition tells a reader to stop at that time, while niwa's reader goes 120 seconds past it. The 120 seconds are part of the format: the claiming rule in `docs/guides/program-results.md` gives them, and every reader has to use the same number. The sentence is corrected and the code stays as it is. No release holds this definition yet, so the change needs no new version.
+- The page says that the library "never ends the process". A configuration file nested too deeply does end it, so the page says that, with a pointer to niwa#1790. The fix isn't this step's.
+- Wiring the checks into workflows is the follow-up pull request's. The page keeps its sentence that no workflow runs them, and says the wiring comes later.
+- `Use` in `internal/testutil/fixturews` empties the environment, `CI` with it, so a test that called `checkrun.DidNotRun` after it would skip in CI where it has to fail. `Use` keeps `CI` as it found it.
+
+**Acceptance Criteria**:
+
+- [ ] `docs/guides/library.md` holds a statement for each of R28's ten items, and names the session-state file, the session mapping and the lineage entry as the published formats, with the path of each one's definitions. (AC49)
+- [ ] The page says what a second lock and a second release do, which returned values goroutines may share, which reasons only the library returns, and that the calls read the process's own environment, with `XDG_CONFIG_HOME` and the git and forge tokens as the examples.
+- [ ] Each new statement is true of the code. The summary names the test that shows it, or says how it was checked where no test does.
+- [ ] A test compares the package the page names as covered with the one the compatibility check covers. It fails, naming both, when the page names another package, one more, or none. Each is shown on a planted page. (AC50)
+- [ ] A test compares the formats, versions and definition paths the page lists with `formats/index.json`. It fails, naming the format, when one is missing on either side or a path differs. Each is shown on a planted page. (AC50)
+- [ ] A test searches every file git tracks under `compat/consumer/` and `formats/`, and the page. It fails, naming file and line, for a path under `/Users/` or `/home/`, the name of the account it runs as, and a UUID that isn't on its list. Each of the three is shown on a planted file. (AC58)
+- [ ] None of these tests skips, and `TestNoTestSkipsItself` covers each package they are in.
+- [ ] The design's sentence on the covered package and its sketch of `Verdict` agree with the code.
+- [ ] The description of `hook_evicted_through` says that a dropped entry could have claimed a turn up to 120 seconds after its own time, and that a turn no later than 120 seconds after this time which no entry claims isn't known to be a person's. The member's row in `docs/guides/program-results.md` points to the claiming rule.
+- [ ] `docs/guides/program-results.md` tells a program that reads the session-state file itself what a missing file means, in words that don't rest on the `exists` member of a command's output.
+- [ ] The page's format-check part links to "Changing the library", and that part links back to the steps for retiring a version. Together they say that adding a version and retiring the old one belong in one change, that the version after the newest is named in `later_version_test.go`, and that a member of a version niwa only reads may need a line in the check's own table of members nothing writes.
+- [ ] A test in `internal/testutil/fixturews` shows that `CI` is as it was after `Use`, and that the rest of the caller's environment is gone.
+- [ ] `TestSharedPartsHaveOneOwner` knows two more former names, `runPassFunc` and `listSessions`, and reports an entry of `left` that its package no longer exports and a key of `was` that matches no listed name. Both reports are shown on planted lists.
+- [ ] The standing case "with no terminal, where some commands may run so" is gone, since it can't fail; `TestTheLibraryLeavesTheUnattendedSettingAlone` holds that promise. `atTerminal` gets its pseudo-terminal the way the standing tests do. The subtests of `TestOutsideProgramStandingWithNoAbsoluteRoot` have names that don't change between runs.
+- [ ] What else step 8's seats found is corrected as a comment, a message or a name, with no change in what a test accepts: the reason beside `reviewSettingsEnvKept`; the two failure messages and the comments on `names` and on the unattended setting in `source_test.go`; what `ModuleRoot` finds inside `compat/consumer`; when a caller may set `AskBudget`'s `Limit` and `Stop`; the unread `auth` field in `internal/cli/forge_limit_repro_test.go`; and the two old names in `internal/cli/watch_continuation_live_test.go`.
+- [ ] The `CLAUDE.md` index line for the guide names what the page gained.
+- [ ] No workflow, script or verification-map file changes, no exported name changes, and `compat/did-not-run.txt` and `compat/breaking.txt` stay as they are.
+
+**Check**: Run the new tests by name: they pass and none is skipped. In a scratch copy of the tracked files, change one definition's path in the page's table: the formats test fails and names the format. Put a `/home/` path in a comment of `compat/consumer/main.go`: the search fails and names the file and line.
+
+**Dependencies**: Step 7, Step 8
+
+**Files**: `docs/guides/library.md`, `docs/guides/program-results.md`, `formats/session-state/v2.schema.json`, `docs/designs/DESIGN-niwa-session-export.md`, a new root-package test file for the page, `source_test.go`, `outside_standing_test.go`, `outside_verdict_test.go`, `internal/checkrun/checkrun.go`, `internal/removalpass/pull_lookups.go`, `internal/testutil/fixturews/` and a test there, `internal/cli/watch_continuation_live_test.go`, `internal/cli/forge_limit_repro_test.go`, `CLAUDE.md` (the index line for the guide)
 
 ## Implementation Sequence
 
