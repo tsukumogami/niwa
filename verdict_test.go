@@ -1,6 +1,7 @@
 package niwa
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -273,12 +274,12 @@ func TestVerdictWhenGitHubLimitsTheRate(t *testing.T) {
 		if !v.Reached || v.LookupsStopped != "rate-limit" || v.RemovalAnswer != AnswerCouldNotCheck {
 			t.Errorf("call %d: got %+v, want a branch that couldn't be checked for the rate limit", call+1, *v)
 		}
-		text, err := document(v)
-		must(t, err)
+		var text bytes.Buffer
+		must(t, v.WriteJSON(&text))
 		var doc struct {
 			Stopped struct{ Reason string } `json:"lookups_stopped"`
 		}
-		must(t, json.Unmarshal([]byte(text), &doc))
+		must(t, json.Unmarshal(text.Bytes(), &doc))
 		if doc.Stopped.Reason != v.LookupsStopped {
 			t.Errorf("call %d: the document gives the reason %q, and the field %q", call+1, doc.Stopped.Reason, v.LookupsStopped)
 		}
