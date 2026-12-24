@@ -455,10 +455,14 @@ What a reap decides depends on files outside the instance it's judging, and on
 programs those files name. A workspace whose agents could write them should
 deny that; [What to deny the agent writes to](#what-to-deny-the-agent-writes-to)
 lists each place and why it matters. A repository's own configuration and
-hooks inside the instance can't make a reap run a program: every git call the
-reap, `niwa destroy` and `niwa reset` make goes through the removal pass's git,
-which keeps (or refuses) on a key that names a program and sets hooks aside.
-That isn't true of every git call niwa makes in an instance. The worktree
+hooks inside the instance can't make a reap run a program, with one exception:
+every git call the reap, `niwa destroy` and `niwa reset` make goes through the
+removal pass's git, which keeps (or refuses) on a key that names a program and
+sets hooks aside. The exception is a key added between that check and the git
+call after it, which can run a program; the entry on what the reap's worktree
+sweep, `niwa destroy` and `niwa reset` read, in
+[What to deny the agent writes to](#what-to-deny-the-agent-writes-to), says
+what is kept then. That isn't true of every git call niwa makes in an instance. The worktree
 hook's teardowns, `niwa worktree destroy` and `niwa apply`'s check that a clone
 registers a worktree still run bare `git`, with the repository's own
 configuration and hooks.
@@ -1748,9 +1752,11 @@ Bash gets past it.
   again. Only someone who can already write to that repository's
   configuration can add one. The scan reads the configuration once more after
   its `git status`, and after each `git merge-tree`, which can run a merge
-  driver the same way. When that read finds such a change, or fails, the
+  driver the same way. It skips that read only when the call failed because
+  the scan's time ran out. When the read finds such a change, or fails, the
   reason says a program may have run; the read can't undo what the program
-  did.
+  did. The removal rule's own `git status` has the same gap, and the same read
+  after a status that succeeds.
   Before the sweep makes a git call at a worktree, it checks that the path
   the session record names is inside the instance. The check is textual,
   apart from resolving links at the record path itself, and follows no link

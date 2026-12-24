@@ -319,3 +319,38 @@ func TestRunMerges_ReportsTheCallThatMayHaveRunAProgram(t *testing.T) {
 		t.Fatalf("got %v; want the refusal that says a program may have run", err)
 	}
 }
+
+// A status or a merge-tree that fails can have run a program first, so it is
+// checked again too, unless it failed because the scan's time ended.
+func TestGitOutput_ChecksAgainAfterACallThatFailed(t *testing.T) {
+	for _, call := range []string{"status", "merge-tree"} {
+		for _, ended := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, time ended %t", call, ended), func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if ended {
+					cancel()
+				}
+				var cfg scanConfig
+				WithContext(ctx)(&cfg)
+				WithGitCommand(func(ctx context.Context, _ string, _ []string, _ ...string) (*exec.Cmd, error) {
+					return exec.CommandContext(ctx, "false"), nil
+				})(&cfg)
+				checked := 0
+				WithRecheck(func(context.Context, string, string) error {
+					checked++
+					return errors.New("a program may have run")
+				})(&cfg)
+
+				_, err := gitOutput(cfg, t.TempDir(), call)
+
+				if err == nil {
+					t.Fatal("a call that failed gave no error")
+				}
+				if said := strings.Contains(err.Error(), "a program may have run"); said == ended || (checked == 1) == ended {
+					t.Errorf("checked %d times, error %v; want it checked again only when time was left", checked, err)
+				}
+			})
+		}
+	}
+}

@@ -187,7 +187,7 @@ Feature: niwa reap refuses repository configuration that names a program
     And I run "niwa reap --verdict-only" from the workspace root
     Then the exit code is 0
     And the output gives the dispatch instance the verdict "keep"
-    And the output contains "repository configuration names a program: filter.x.clean; a program may have run during git status"
+    And the output contains "a program may have run during git status: repository configuration names a program: filter.x.clean"
 
   @critical
   Scenario: the same unit with no filter planted is judged removable

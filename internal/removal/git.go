@@ -1184,7 +1184,8 @@ func (e *Env) recheckConfig(ctx context.Context, r repoDirs) (repoConfig, error)
 // recheckAfter runs the configuration read on a repository once more after a
 // git call there, call being its subcommand. A key that keeps may have been
 // written before the call read it, and a read that fails can't tell, so either
-// error says a program may have run. The key's error is still a *configRefused.
+// error says a program may have run, ahead of any name, since evidence is cut
+// at a length. The key's error is still a *configRefused, whose why says it.
 func (e *Env) recheckAfter(ctx context.Context, r repoDirs, call string) error {
 	_, err := e.recheckConfig(ctx, r)
 	var refused *configRefused
@@ -1192,9 +1193,10 @@ func (e *Env) recheckAfter(ctx context.Context, r repoDirs, call string) error {
 	case err == nil:
 		return nil
 	case errors.As(err, &refused):
-		return fmt.Errorf("%w; a program may have run during git %s", err, call)
+		refused.why = fmt.Sprintf("a program may have run during git %s: %s", call, refused.why)
+		return refused
 	default:
-		return fmt.Errorf("the repository configuration can't be read again after git %s, so a program may have run: %w", call, err)
+		return fmt.Errorf("a program may have run during git %s: the repository configuration can't be read again: %w", call, err)
 	}
 }
 

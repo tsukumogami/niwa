@@ -160,9 +160,11 @@ outside the instance, a .git file naming a git directory outside it, or a
 directory on another filesystem keeps the instance, and reap prints one
 "niwa: kept <instance>: <check> check: ..." line naming what it found.
 git runs there with a fixed environment and every repository-named program
-turned off, and the instance is left exactly as it was. One reap takes at
-most 30 seconds over these checks, and judging one instance at most 15 of
-them. An instance whose judgment is cut short is kept, and the next reap
+turned off, and the instance is left exactly as it was. The exception is a
+program added to a repository's configuration between a check and the git
+call after it: it can run, and the "kept" line says a program may have run if
+the configuration still names it afterward. One reap takes at most 30 seconds
+over these checks, and judging one instance at most 15 of them. An instance whose judgment is cut short is kept, and the next reap
 takes it after the others; one the reap never started on is left for the
 next reap, which takes it before the instances this one reached.
 

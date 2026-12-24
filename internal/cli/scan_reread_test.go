@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -173,11 +174,82 @@ func TestVerdictPass_AScanWhoseSecondReadFailsKeepsAndSaysAProgramMayHaveRun(t *
 			}
 			said := false
 			for _, c := range checksNamed(v, removal.CheckScan) {
-				said = said || strings.Contains(c.Evidence, "can't be read again after git status, so a program may have run")
+				said = said || strings.Contains(c.Evidence, "a program may have run during git status: the repository configuration can't be read again")
 			}
 			if v.Kind != removal.Keep || !said {
 				t.Errorf("%v, %+v; want it kept, saying that a program may have run", v.Kind, v.Checks)
 			}
 		})
 	}
+}
+
+// niwa cleanup and niwa destroy --workspace build their own scans, so each has
+// to ask for the second read itself. The rule runs after the scan there and
+// names the key too, but only the scan can say that a program may have run.
+const scanMayHaveRun = "a program may have run during git status: repository configuration names a program: filter.x.clean"
+
+func TestCleanup_AProgramAddedAfterTheScansCheckRefusesAndSaysItMayHaveRun(t *testing.T) {
+	for _, planted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("planted %t", planted), func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			clone := cleanupCloneInto(t, f.inst)
+			met := aroundScanCall(t, "status --porcelain=v1", plantFilter(t, clone, planted), ":")
+
+			_, _, err := f.run(t, tgtAlpha.sessionID)
+
+			if _, statErr := os.Stat(met); statErr != nil {
+				t.Fatal("the scan never ran its status")
+			}
+			if !planted {
+				if err != nil {
+					t.Fatalf("cleanup with nothing added: %v; want it to go ahead", err)
+				}
+				return
+			}
+			var refused *handRefusalError
+			if !errors.As(err, &refused) {
+				t.Fatalf("cleanup = %v (%T); want the instance kept", err, err)
+			}
+			if text := refused.refusal.Text(true); !strings.Contains(text, scanMayHaveRun) {
+				t.Errorf("the refusal doesn't say that a program may have run:\n%s", text)
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+	}
+}
+
+func TestDestroyWorkspace_AProgramAddedAfterTheScansCheckRefusesAndSaysItMayHaveRun(t *testing.T) {
+	for _, planted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("planted %t", planted), func(t *testing.T) {
+			root, clone := destroyScanInstance(t, nil)
+			met := aroundScanCall(t, "status --porcelain=v1", plantFilter(t, clone, planted), ":")
+
+			err, stderr := runWorkspaceDestroy(t, root)
+
+			if _, statErr := os.Stat(met); statErr != nil {
+				t.Fatal("the scan never ran its status")
+			}
+			if !planted {
+				if err != nil {
+					t.Fatalf("destroy --workspace with nothing added: %v; want it to go ahead", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error()+stderr, scanMayHaveRun) {
+				t.Fatalf("destroy --workspace = %v\nstderr:\n%s; want a refusal saying that a program may have run", err, stderr)
+			}
+			assertInstancesExist(t, root, "alpha")
+		})
+	}
+}
+
+// plantFilter is the shell line that adds filter.x.clean to the clone's
+// configuration, or one that does nothing.
+func plantFilter(t *testing.T, clone string, planted bool) string {
+	t.Helper()
+	if !planted {
+		return ":"
+	}
+	return fmt.Sprintf("'%s' -C '%s' config filter.x.clean cat", realGit(t), clone)
 }
