@@ -422,11 +422,12 @@ named. The start is the one held sessions gives as the holder's `since`. A progr
 end a process it left behind compares both with what it saved, and allows a second's difference,
 since the two may read the start in different ways. `parent_session_id` is there when the
 session has a parent, taken from the launch record's `attribution` when the lineage link names
-no session, and `permission_mode` when one is on record. `unregister` leaves out a field that a
-damaged hold doesn't give. Without `--workspace` the commands use the workspace of the current
-folder, like niwa's other commands. A refusal is the usual `niwa.refusal/v1`. The first that
-applies gives the word. Only a comparison with a hold has to wait until the hold is found, so an
-agent's session that names a session with no registration gets `session-not-registered`:
+no session and that record has `record_parent_dispatch`, and `permission_mode` when one is on
+record. `unregister` leaves out a field that a damaged hold doesn't give. Without `--workspace`
+the commands use the workspace of the current folder, like niwa's other commands. A refusal is
+the usual `niwa.refusal/v1`. The first that applies gives the word. Only a comparison with a
+hold has to wait until the hold is found, so an agent's session that names a session with no
+registration gets `session-not-registered`:
 
 | Word | From | When |
 |---|---|---|

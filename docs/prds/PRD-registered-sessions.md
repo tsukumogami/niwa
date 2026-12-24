@@ -528,15 +528,15 @@ stands in for the session's process, as held sessions' tests do.
   caller that can't be read, and the launch record says each of the last two, both when
   both hold, and names the program and copy in all three. One by an agent niwa can't
   match has none, and the answer says so. Registering again from another session changes
-  no parent. A call that names the session it's made for is refused with
-  `on-behalf-of-unsupported` and writes nothing. (R29, R31)
+  no parent, in the records or the answer. A call that names the session it's made for
+  is refused with `on-behalf-of-unsupported` and writes nothing. (R29, R31)
 - [ ] **AC32.** A registration records the machine's permission mode, the workspace's
   when the machine sets none, and none when neither does. From an agent's session in
   `acceptEdits`, and inside an instance a dispatch in `acceptEdits` made, a machine's
   `bypassPermissions` is recorded as `acceptEdits` and the answer says so. With no mode
   set and a parent in `default`, `default` is recorded, and `plan` with a parent in
-  `plan`. When the launch record is lost of a session whose parent has a caller key, and
-  a person registers it again, the parent's mode still limits the new one. From an agent
+  `plan`. When a session whose parent has a caller key loses its launch record and a
+  person registers it again, the parent's mode still limits the new one. From an agent
   niwa can't match, the mode is the one a `niwa dispatch` from there would give. A mode
   that would be `auto` or `dontAsk` is refused with `permission-mode-unsupported` and
   writes no hold. (R30)
