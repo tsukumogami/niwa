@@ -338,13 +338,19 @@ func removeLoginItem(ctx context.Context, home string) (drivers []watch.Schedule
 	rec, err := scheduler.LoadLoginRecord(home)
 	switch {
 	case err == nil:
-		if !slices.Contains(drivers, rec.Driver) {
+		// The crontab block is the whole cron item, so a search that found
+		// none, with the crontab read or no crontab command on the host,
+		// leaves cron nothing to take out. Asking it again would fail for
+		// good on a host whose crontab command has gone.
+		cronHasNone := rec.Driver == watch.DriverCron && unread == nil
+		if !cronHasNone && !slices.Contains(drivers, rec.Driver) {
 			drivers = append(drivers, rec.Driver)
 		}
-	case errors.Is(err, scheduler.ErrNoLoginRecord):
-	case len(drivers) == 0:
-		// A record that can't be read, with no item anywhere: only the
-		// files are left to delete.
+	case errors.Is(err, scheduler.ErrNoLoginRecord) && len(drivers) == 0:
+		return nil, unread, nil
+	}
+	if len(drivers) == 0 {
+		// A record with no item anywhere: only the files are left to delete.
 		return nil, unread, scheduler.RemoveLoginRecordFiles(home)
 	}
 	spec := scheduler.LoginSpec(home, "", nil, "")

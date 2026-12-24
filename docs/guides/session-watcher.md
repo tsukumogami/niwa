@@ -177,8 +177,9 @@ niwa observe at-login off     # remove it
 
 The item runs `niwa observe ensure`, which is the check every other niwa
 command makes and nothing else: with no marker, or with a current watcher
-running, it does nothing. It exits 1 when the watcher couldn't be checked or started. A
-start in the 60 seconds before it is left alone, as for any command.
+running, it does nothing. It exits 1 when the watcher couldn't be checked or
+started, an older one's replacement included. A start in the 60 seconds
+before it is left alone, as for any command.
 
 **It arms nothing.** A watcher started at login acts only on a host a person
 armed, like any other (see [Turning acting on and
@@ -204,8 +205,13 @@ log out for the last time, and the next login starts it again.
 entry others can write, which it names. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
-removes everything it wrote and exits 1. An item installed earlier is removed before the new one
-goes in, so after a failed `on` there is none.
+removes everything it wrote and exits 1. An item installed earlier is removed
+before the new one goes in, so after a failed `on` there is none.
+
+That run shows that the item's command works and, when it starts a watcher,
+that the process started; `niwa observe log` shows whether the watcher is
+recording. On launchd, a run that gives no exit code within 30 seconds
+doesn't count as failed: the item stays, and `on` says so.
 
 The install record is `~/.niwa/observer/at-login.json`, readable by its owner
 only. A host where `on` never ran has no record and no item. Under systemd

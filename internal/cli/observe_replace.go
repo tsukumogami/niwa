@@ -179,18 +179,20 @@ const watcherUnknownLine = "niwa: the session watcher's niwa version can't be to
 
 // replaceOldWatcher replaces the running watcher pid when it is older than
 // this niwa and nothing above forbids it. It returns the one line to print,
-// "" for none, and whether it started a new watcher.
+// "" for none, and whether it started a new watcher. The error is a new
+// watcher that couldn't be started once the old one was stopped, which leaves
+// none running; anything that leaves the old one running is a line.
 //
 // A watcher that wrote its own version file (Self) waits for an act it is in
 // the middle of before it stops. One from before that can't be told to, so
 // on an armed host, the only host any watcher acts on, it is never stopped:
 // the in-flight check would leave a moment between reading no act and the
 // signal in which the watcher could start one.
-func replaceOldWatcher(home string, pid int, now time.Time) (string, bool) {
+func replaceOldWatcher(home string, pid int, now time.Time) (string, bool, error) {
 	installedV := installedNiwaVersion()
 	installed, ok := parseRelease(installedV)
 	if !ok || pid <= 0 {
-		return "", false
+		return "", false, nil
 	}
 	to := bareVersion(installedV)
 	v := runningWatcherVersion(home, pid)
@@ -199,15 +201,15 @@ func replaceOldWatcher(home string, pid int, now time.Time) (string, bool) {
 		if why == "" {
 			why = "it didn't say"
 		}
-		return fmt.Sprintf(watcherUnknownLine, why, to, pid, to), false
+		return fmt.Sprintf(watcherUnknownLine, why, to, pid, to), false, nil
 	}
 	running, ok := parseRelease(v.Version)
 	if !ok || !olderRelease(running, installed) {
-		return "", false
+		return "", false, nil
 	}
 	from := bareVersion(v.Version)
-	blocked := func(why string) (string, bool) {
-		return fmt.Sprintf(watcherBlockedLine, from, to, why), false
+	blocked := func(why string) (string, bool, error) {
+		return fmt.Sprintf(watcherBlockedLine, from, to, why), false, nil
 	}
 	acts, _ := parseRelease(observe.ActsSinceVersion)
 	alerts, _ := parseRelease(observe.AlertsSinceVersion)
@@ -234,15 +236,14 @@ func replaceOldWatcher(home string, pid int, now time.Time) (string, bool) {
 	if err == nil {
 		err = stopWatcher(pid)
 	}
-	if err == nil {
-		// The new watcher waits for the lock the old one lets go of as it
-		// exits.
-		err = observe.StartWatcher(home, now, spawnObserver)
-	}
 	if err != nil {
 		return blocked("and it couldn't be replaced: " + oneLineErr(err))
 	}
-	return fmt.Sprintf(watcherReplacedLine, from, to), true
+	// The new watcher waits for the lock the old one lets go of as it exits.
+	if err := observe.StartWatcher(home, now, spawnObserver); err != nil {
+		return "", false, fmt.Errorf("the one from niwa %s was stopped to start niwa %s's: %w", from, to, err)
+	}
+	return fmt.Sprintf(watcherReplacedLine, from, to), true, nil
 }
 
 // listingUnreadableLine is the line a command prints while the running

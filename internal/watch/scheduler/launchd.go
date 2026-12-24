@@ -167,11 +167,11 @@ func xmlComment(s string) string {
 // LogHint implements Driver: the job's output is in its log.
 func (Launchd) LogHint(spec Spec) string { return spec.logPath() }
 
-// Load implements Driver: create watch.log at 0600, so launchd's
+// Load implements Driver: create the job's log at 0600, so launchd's
 // StandardOutPath opens a private file that already exists, write the plist
-// at 0644, then bootstrap the agent. RunAtLoad makes launchd start the proof
-// pass right away, and the agent's interval counts from it: on launchd Load
-// arms.
+// at 0644, then bootstrap the agent. RunAtLoad makes launchd start the job's
+// first run right away, and a watch schedule's interval counts from it: on
+// launchd Load arms.
 func (d Launchd) Load(ctx context.Context, spec Spec) error {
 	r, err := d.Render(spec)
 	if err != nil {
@@ -191,9 +191,9 @@ func (d Launchd) Load(ctx context.Context, spec Spec) error {
 	return runChecked(ctx, d.Runner, d.bootstrap(spec))
 }
 
-// Prove implements Driver. The bootstrap in Load already started the proof
-// pass, so there is nothing to start: install only waits for its outcome
-// record.
+// Prove implements Driver. The bootstrap in Load already started the first
+// run, so there is nothing to start: install only waits for how it went, a
+// watch pass's outcome record or the login item's exit code.
 func (Launchd) Prove(context.Context, Spec) error { return nil }
 
 // Arm implements Driver. The agent has been armed since Load.

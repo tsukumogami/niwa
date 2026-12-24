@@ -209,7 +209,7 @@ func (h *loginHost) handle(c Command) (Result, error) {
 }
 
 // items counts the login items in place, whatever the driver.
-func (h *loginHost) items(r Runner) int {
+func (h *loginHost) items() int {
 	n := strings.Count(h.cron.content, loginCronBegin)
 	for _, p := range []string{LoginSystemdPath(h.home), LoginPlistPath(h.home)} {
 		if lexists(p) {
@@ -252,7 +252,7 @@ func TestLoginInstallAndRemoveOnEveryDriver(t *testing.T) {
 			if h.runs != 1 {
 				t.Errorf("the job ran %d times during install, want once", h.runs)
 			}
-			if n := h.items(r); n != 1 {
+			if n := h.items(); n != 1 {
 				t.Errorf("%d login items after install, want one", n)
 			}
 			if st, err := d.State(ctx, spec); err != nil || !st.Installed || !st.Armed {
@@ -264,7 +264,7 @@ func TestLoginInstallAndRemoveOnEveryDriver(t *testing.T) {
 			if err := rm.Remove(ctx, LoginSpec(spec.Home, "", nil, "")); err != nil {
 				t.Fatal(err)
 			}
-			if n := h.items(r); n != 0 {
+			if n := h.items(); n != 0 {
 				t.Errorf("%d login items after removal, want none", n)
 			}
 			for _, p := range []string{LoginRecordPath(spec.Home), LoginLogPath(spec.Home)} {
@@ -317,7 +317,7 @@ func TestLoginInstallRollsBack(t *testing.T) {
 				if step == failedRun && tc.driver != watch.DriverSystemd && !strings.Contains(err.Error(), "the observer couldn't start") {
 					t.Errorf("error %v doesn't carry the job's last line", err)
 				}
-				if n := h.items(r); n != 0 {
+				if n := h.items(); n != 0 {
 					t.Errorf("%d login items left", n)
 				}
 				if len(h.loaded) != 0 || len(h.enabled) != 0 {

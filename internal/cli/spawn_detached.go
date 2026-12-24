@@ -204,8 +204,8 @@ const observerRestartedLine = "niwa: started the session watcher again"
 // goes on: the watcher is never a reason for a command to fail.
 const observerRestartFailedLine = "niwa: the session watcher isn't running and couldn't be restarted: "
 
-// restartWatcher is the check every niwa command but the watcher itself runs
-// from the root's hook: a watched session with no watcher gets one, and a
+// restartWatcher is the check niwa's commands run from the root's hook, all
+// but the few rootPersistentPreRun leaves out: a watched session with no watcher gets one, and a
 // running watcher from an older niwa is replaced (observe_replace.go). A host
 // with nothing watched pays one directory read. It prints one line, on
 // stderr, for each thing it did or found: a watcher started or replaced, a
@@ -260,7 +260,10 @@ func ensureWatcher(home string) (watcherOutcome, error) {
 	if c.Running {
 		var out watcherOutcome
 		if !c.SpawnedRecently {
-			out.note, out.started = replaceOldWatcher(home, c.PID, now)
+			var err error
+			if out.note, out.started, err = replaceOldWatcher(home, c.PID, now); err != nil {
+				return watcherOutcome{}, err
+			}
 		}
 		if !out.started {
 			out.unreadable = unreadableNote(home, c.PID)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -278,6 +279,35 @@ func TestAtLogin_SaysWhenItCannotTell(t *testing.T) {
 	}
 	if _, _, err := atLogin(t, observeAtLoginOffCmd); err == nil || !strings.Contains(err.Error(), "can't tell") {
 		t.Errorf("off = %v, want it to say it can't tell", err)
+	}
+}
+
+// noCrontab is a host whose crontab command has gone.
+type noCrontab struct{ *loginFake }
+
+func (f noCrontab) Run(ctx context.Context, c scheduler.Command) (scheduler.Result, error) {
+	if c.Name == "crontab" {
+		return scheduler.Result{}, &exec.Error{Name: c.Name, Err: exec.ErrNotFound}
+	}
+	return f.loginFake.Run(ctx, c)
+}
+
+// A record of a cron item doesn't hold on and off back once the host has no
+// crontab command: there is no item to take out.
+func TestAtLogin_ACronRecordWithNoCrontabCommand(t *testing.T) {
+	for _, next := range []*cobra.Command{observeAtLoginOffCmd, observeAtLoginOnCmd} {
+		t.Run(next.Name(), func(t *testing.T) {
+			e := newLoginTestEnv(t, watch.DriverCron)
+			mustAtLogin(t, observeAtLoginOnCmd)
+			e.fake.crontab, e.fake.systemd = "", true
+			scheduleRunner = noCrontab{e.fake}
+			mustAtLogin(t, next)
+			if next == observeAtLoginOffCmd {
+				e.wantOff(t)
+			} else if items := e.items(); !slices.Equal(items, []string{"systemd"}) {
+				t.Errorf("items %v, want the systemd one", items)
+			}
+		})
 	}
 }
 
