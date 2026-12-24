@@ -135,8 +135,9 @@ over (unit-over), somebody stopped it with niwa stop and nobody has taken it
 up again since (stopped-on-purpose), somebody stopped it that way and niwa
 can't tell whether anybody has (release-unknown), it has been woken 10 times since a person
 last typed in it (wake-limit), or a person typed in it within the last 15
-minutes (quiet-period). These are read before the switch, so turning the
-switch on releases none of them; niwa wake status says what does.
+minutes, or may have, in an entry niwa can't count (quiet-period). These are
+read before the switch, so turning the switch on releases none of them; niwa
+wake status says what does.
 
 With the switch off (niwa wake on was never run, or niwa wake off was), a
 due wake is recorded held, with reason switch-off, and nothing is sent; the
@@ -514,9 +515,9 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; a background shell or Monitor has kept it up past three passes with a met wait: look at the session and end the background task if it is done, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"
 	case wakeReasonQuietPeriod:
 		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.QuietUntil != nil {
-			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after a person's last turn in it"
+			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after the last turn in it that is, or may be, a person's"
 		}
-		return "; quiet until 15 minutes after a person's last turn in it"
+		return "; quiet until 15 minutes after the last turn in it that is, or may be, a person's"
 	case wakeReasonStoppedOnPurpose:
 		return "; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it"
 	case wakeReasonReleaseUnknown:

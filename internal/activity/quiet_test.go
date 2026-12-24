@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -93,7 +94,11 @@ func TestQuietBeyondReadPassedOver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			body := reply(2*time.Hour) + tc.tail
 			unread := reply(3 * time.Hour)
-			res, err := Scan(writeTranscript(t, unread+body), int64(len(body)))
+			path := writeTranscript(t, unread+body)
+			if err := os.Chtimes(path, readNow, readNow); err != nil {
+				t.Fatal(err)
+			}
+			res, err := Scan(path, int64(len(body)))
 			if err != nil {
 				t.Fatal(err)
 			}

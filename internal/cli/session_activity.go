@@ -134,7 +134,17 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 // outside-resume entry says no turn of the session is unattributed, however
 // far back the read reached: every unattributed turn is claimed through such
 // an entry.
+//
+// The person's activity also says how late a person may have been active in an
+// entry it doesn't count (Activity.MaybeAt), a checkpoint's answer included.
 func resolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
+	person, unattributed = countedActivity(res, now, st, known)
+	person.MaybeAt = activity.MaybeNewer(res, person, now, activityLedger(st)...)
+	return person, unattributed
+}
+
+// countedActivity is resolveActivity from the entries niwa can count.
+func countedActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
 	if !known {
 		turnsOnly := res
 		turnsOnly.Answers = nil

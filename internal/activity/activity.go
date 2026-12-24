@@ -72,10 +72,23 @@ type Turn struct {
 	At       time.Time
 	Human    bool
 	Readable bool
-	// By is set on an unreadable line only: the time of the next dated line
-	// that could be decoded, which it was written no later than. It is zero
-	// when none follows, and the line may then be as new as the read.
-	By time.Time
+}
+
+// Possible is an entry that is a person's turn or answer, or may be one: a
+// human-labelled turn, a line that can't be read, a prompt with no time, or an
+// answer to a permission prompt. It holds what bounds when the entry was
+// written. A turn whose labels name nobody, or something other than a person,
+// isn't one.
+type Possible struct {
+	// At is the entry's own time, zero when it has none.
+	At time.Time
+	// Turn is the entry's index in Result.Turns, -1 for an answer.
+	Turn int
+	// After and By are the times of the last dated line before the entry and
+	// the first dated line after it, of any kind, each zero when there is
+	// none. A line dated more than FutureSlack after the scan ran is passed
+	// over: it bounds nothing.
+	After, By time.Time
 }
 
 // Result is what one scan found.
@@ -93,8 +106,14 @@ type Result struct {
 	// Doubts are the lines that might have been a person's turn or answer and
 	// that nothing on them settles (see Doubt), in file order. Released reads
 	// them, as does the observer's check that a session ran after a retask's
-	// stop. Resolve, Unattributed and QuietBeyondRead don't.
+	// stop. Resolve, Unattributed, MaybeNewer and QuietBeyondRead don't.
 	Doubts []Doubt
+	// Possible are the entries that are or may be a person's, in file order.
+	// MaybeNewer and QuietBeyondRead read them.
+	Possible []Possible
+	// Modified is when the transcript was last written, from the same read of
+	// the file's metadata as Size: nothing in the scan is newer.
+	Modified time.Time
 	// FirstAt is the time of the first dated line the scan could decode,
 	// whatever kind of line it is; zero when there is none.
 	FirstAt time.Time
@@ -107,9 +126,6 @@ type Result struct {
 	// human-labelled turn. In a whole read, that turn is then not the opening
 	// turn. It means nothing for a read that isn't whole.
 	Continued bool
-	// UndatedAnswer is true when a person's answer to a permission prompt
-	// carries no usable time, so it isn't in Answers.
-	UndatedAnswer bool
 }
 
 // entry is the projection a transcript line is decoded into. It holds the
@@ -136,6 +152,12 @@ type entry struct {
 // main-chain user turns, in file order. It reads at most the last maxBytes;
 // a tail that starts mid-line drops the partial first line.
 func Scan(path string, maxBytes int64) (Result, error) {
+	return scanAt(path, maxBytes, time.Now())
+}
+
+// scanAt is Scan run at now, which only decides the dated lines too far ahead
+// to bound a Possible entry.
+func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
@@ -152,7 +174,7 @@ func Scan(path string, maxBytes int64) (Result, error) {
 		return Result{}, ErrNotRegular
 	}
 	size := info.Size()
-	res := Result{Size: size, Whole: size <= maxBytes}
+	res := Result{Size: size, Whole: size <= maxBytes, Modified: info.ModTime()}
 
 	start := int64(0)
 	if !res.Whole {
@@ -181,38 +203,51 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	var (
 		buf  []byte
 		proj projector
-		// unplaced counts the unreadable lines at the end of res.Turns that
-		// no dated line has followed yet.
-		unplaced int
+		// last is the last dated line so far that can bound an entry, and
+		// open counts the entries at the end of res.Possible that none has
+		// followed yet.
+		last time.Time
+		open int
 	)
+	limit := now.Add(FutureSlack)
+	possible := func(at time.Time, turn int) {
+		res.Possible = append(res.Possible, Possible{At: at, Turn: turn, After: last})
+		open++
+	}
 	for {
 		line, tooLong, err := readLine(r, &buf)
 		if len(line) > 0 || tooLong {
 			e, ok := decodeLine(&proj, line, tooLong)
-			if at := lineTime(e, ok); !at.IsZero() {
-				if res.FirstAt.IsZero() {
-					res.FirstAt = at
-				}
-				for ; unplaced > 0; unplaced-- {
-					res.Turns[len(res.Turns)-unplaced].By = at
+			at := lineTime(e, ok)
+			if res.FirstAt.IsZero() {
+				res.FirstAt = at
+			}
+			bounds := usable(at, limit)
+			if bounds {
+				for ; open > 0; open-- {
+					res.Possible[len(res.Possible)-open].By = at
 				}
 			}
 			switch t, kind := judge(e, ok); kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
-				if !t.Readable {
-					unplaced++
+				if t.Human || !t.Readable {
+					possible(t.At, len(res.Turns)-1)
 				}
 			case lineAnswer:
 				res.Answers = append(res.Answers, t.At)
+				possible(t.At, -1)
 			case lineUndatedAnswer:
-				res.UndatedAnswer = true
+				possible(time.Time{}, -1)
 			case lineSummary:
 				if !slices.ContainsFunc(res.Turns, func(t Turn) bool { return t.Human }) {
 					res.Continued = true
 				}
 			}
 			res.noteDoubt(&proj, line, e, ok)
+			if bounds {
+				last = at
+			}
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -365,13 +400,25 @@ const (
 // without reaching far into a person's own typing.
 const ClaimWindow = 120 * time.Second
 
+// OwnPromptWindow is how soon after a program's ledger entry a claimed turn
+// has to be dated for MaybeNewer to take it as the program's own prompt. It is
+// much shorter than ClaimWindow, since a prompt lands within 6 seconds and a
+// claim is wrong when the prompt never reached the transcript and a person
+// typed next. A person who types within it after such a prompt is missed.
+const OwnPromptWindow = 30 * time.Second
+
 // Activity is when a person was last active: At with StateAt, Reason with
 // StateUnknown. Unattributed returns the same shape for the latest
 // unattributed turn.
+//
+// MaybeAt is what MaybeNewer found beside a person's activity, whatever its
+// state: a person may have been active as late as then. Zero when nothing says
+// so. Resolve and Unattributed leave it zero; their caller sets it.
 type Activity struct {
-	State  string
-	At     time.Time
-	Reason string
+	State   string
+	At      time.Time
+	Reason  string
+	MaybeAt time.Time
 }
 
 // Entry is one session-state ledger entry as the claim reads it: when a
@@ -541,30 +588,95 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 // ambiguous claim, or a transcript that couldn't be read. It says nothing of
 // when the turn was, so an activity it settles is still unknown.
 //
-// It is also false when the part that was read holds something newer than
-// within that Resolve passed over but could be a person's: a line that can't be
-// read, unless a later line shows it is old (Turn.By); a turn or answer dated
-// ahead; and a human-labelled turn a ledger entry claimed. A claim can be
-// wrong here: when the read starts between a program's turn and a person's,
-// the entry for the first claims the second. So a program's own recent turn
-// makes it false too. An answer with no time makes it false for as long as the
-// read holds it.
+// It is also false when the part that was read holds an entry that is or may be
+// a person's (Result.Possible) and may have been written within that time
+// (latest), whether or not a ledger entry claimed it. A claim can be wrong
+// here: when the read starts between a program's turn and a person's, the
+// entry for the first claims the second. So a program's own recent turn makes
+// it false too.
 func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration) bool {
-	if a.State != StateUnknown || a.Reason != ReasonBeyondRead || res.UndatedAnswer {
+	if a.State != StateUnknown || a.Reason != ReasonBeyondRead {
 		return false
 	}
 	old := func(at time.Time) bool { return !at.IsZero() && !now.Before(at.Add(within)) }
-	for _, t := range res.Turns {
-		if !t.Readable && !old(t.By) || t.Human && !old(t.At) {
-			return false
-		}
-	}
-	for _, at := range res.Answers {
-		if !old(at) {
+	for _, p := range res.Possible {
+		if !old(p.latest(res.Modified, now)) {
 			return false
 		}
 	}
 	return old(res.FirstAt)
+}
+
+// MaybeNewer is the latest time a person may have been active that a, the
+// person's activity at now, doesn't count: the latest time (Possible.latest)
+// any entry it passed over may have been written. Those are the lines that
+// can't be read, the turns and answers with no time or dated more than
+// FutureSlack after now, and the turns a ledger entry claimed, unless the
+// entry is a program's and the turn is dated within OwnPromptWindow of it. It
+// is zero when there is no such entry, and when a is a known time and no such
+// entry may be newer. a is taken after any checkpoint, which doesn't settle
+// these entries.
+//
+// The time stays put as now moves on, unless a line is written or now reaches
+// a time that was ahead of it, so a caller that waits a fixed period from it
+// waits no longer than that.
+func MaybeNewer(res Result, a Activity, now time.Time, ledger ...Entry) time.Time {
+	settled := make([]bool, len(res.Turns))
+	if i := openingTurn(res); i >= 0 {
+		settled[i] = true
+	}
+	turns := candidates(res, now)
+	claimed, _, _, by := claimBy(turns, ledger)
+	for i, t := range turns {
+		own := !by[i].OutsideResume && !by[i].EvictedThrough && t.at.Sub(by[i].At) <= OwnPromptWindow
+		settled[t.index] = !claimed[i] || own
+	}
+	limit := now.Add(FutureSlack)
+	var latest time.Time
+	for _, p := range res.Possible {
+		if p.Turn >= 0 && settled[p.Turn] || p.Turn < 0 && usable(p.At, limit) {
+			continue
+		}
+		if at := p.latest(res.Modified, now); at.After(latest) {
+			latest = at
+		}
+	}
+	if a.State == StateAt && !latest.After(a.At) {
+		return time.Time{}
+	}
+	return latest
+}
+
+// latest is the latest time the entry may have been written, read at now, in a
+// transcript last written at modified: its own time when that is usable, else
+// the first dated line after it, else modified, and never earlier than the
+// last dated line before it.
+//
+// A modified time ahead of now isn't used, and the last dated line before the
+// entry stands: counted, it would hold the caller for longer than a line
+// written now would. It is zero when nothing bounds the entry.
+func (p Possible) latest(modified, now time.Time) time.Time {
+	limit := now.Add(FutureSlack)
+	if usable(p.At, limit) {
+		return p.At
+	}
+	var at time.Time
+	switch {
+	case usable(p.By, limit):
+		at = p.By
+	case usable(modified, limit):
+		at = modified
+	}
+	if usable(p.After, limit) && p.After.After(at) {
+		at = p.After
+	}
+	return at
+}
+
+// usable reports whether at is a time that says when something was written: it
+// is set, and no later than limit.
+func usable(at, limit time.Time) bool {
+	return !at.IsZero() && !at.After(limit)
 }
 
 // ApplyUnattributedCheckpoint is ApplyCheckpoint for the unattributed fact
@@ -652,19 +764,24 @@ type candidate struct {
 	index int
 }
 
+// openingTurn is the index in Result.Turns of the transcript's opening turn,
+// the first human-labelled one of a whole read that holds it, or -1.
+func openingTurn(res Result) int {
+	if !res.Whole || res.Continued {
+		return -1
+	}
+	return slices.IndexFunc(res.Turns, func(t Turn) bool { return t.Readable && t.Human })
+}
+
 // candidates are the scan's readable human-labelled turns, less the opening
 // turn of a whole read that holds it and any dated more than FutureSlack after
 // now, in time order.
 func candidates(res Result, now time.Time) []candidate {
 	limit := now.Add(FutureSlack)
 	var turns []candidate
-	opening := res.Whole && !res.Continued
+	opening := openingTurn(res)
 	for i, t := range res.Turns {
-		if !t.Readable || !t.Human {
-			continue
-		}
-		if opening {
-			opening = false
+		if !t.Readable || !t.Human || i == opening {
 			continue
 		}
 		if t.At.After(limit) {
