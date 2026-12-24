@@ -1152,10 +1152,11 @@ paths are compared in canonical form, is refused with the commands'
 Text leaves the package through one function in `internal/enginebase`,
 which applies the scrubbing `niwa reap` applies to its own errors
 (credentials redacted, terminal escapes removed) and a length limit. It
-covers every error message, every warning, and every string that came from
+covers every error message, every warning, and the free text that came from
 a file or a child process: record names, holder lines, version labels,
-evidence. A result struct may gain a slice or map field later, so the
-documentation tells callers not to compare results with `==`.
+evidence. Paths, ids and instance names come back as they are. A result
+struct may gain a slice or map field later, so the documentation tells
+callers not to compare results with `==`.
 
 Import direction is fixed: `internal/instancelock` imports `filelock` and
 nothing of niwa's above it, `internal/enginebase` imports only the packages

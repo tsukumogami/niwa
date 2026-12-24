@@ -15,8 +15,8 @@ const maxText = 2048
 // redacted and terminal escapes removed, as niwa reap does for its own
 // errors, and the rest is cut to a fixed length. Every error message and
 // warning the library returns passes through here, and so does every string
-// that came from a file or a child process, but for a path or an id, which
-// has to stay what it names.
+// that came from a file or a child process, but for a path, an id or an
+// instance's name, which has to stay what it names.
 func Text(s string) string { return scrub.ScrubEvidence(s, maxText) }
 
 // The reasons only the library gives.
