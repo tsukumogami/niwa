@@ -97,13 +97,15 @@ func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s
 // behind s has exited, and returns the kept session when it hasn't. Claude
 // Code stops listing a process that is still writing (waitWorkerExited), so a
 // check before the exit could miss what it writes. p is the process as it was
-// before the stop.
+// before the stop. When no listing showed a pid there is nothing to wait for,
+// and what such a process still writes after the check goes unseen: the vet
+// the removal runs last doesn't look for unsaved work.
 func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p workerProcess) *keptSession {
 	if waitWorkerExited(ctx, p, retaskSettleBound, retaskSettlePoll) {
 		return nil
 	}
 	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
-		fmt.Sprintf("its process (pid %d) was still running %s after Claude Code's stop", s.PID, retaskSettleBound))
+		fmt.Sprintf("its process (pid %d) was still running %s after Claude Code stopped it", p.pid, retaskSettleBound))
 }
 
 // held reports whether unsaved work was found, as opposed to a check that

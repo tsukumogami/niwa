@@ -178,6 +178,57 @@ func TestACopyIsJudgedOnlyOnceItsProcessHasExited(t *testing.T) {
 	})
 }
 
+// A copy that stops by itself between the listing that found it and the one
+// before its removal shows no pid in the second, and its process can still be
+// writing: the check waits for the process the first listing showed.
+func TestACopyThatStoppedByItselfIsJudgedOnceItsProcessHasExited(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	shortenRetaskBounds(t, time.Second, time.Second)
+	stopped := removalpass.ClaudeSessionRow{ID: stubCopyShort, SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: rf.instancePath()}
+	seen := stopped
+	seen.PID = 4242
+	place, clone := untrackedCopyWork().prepare(t, rf.root, filepath.Join(testJobsRoot(), stubCopyShort))
+	scriptedList(t, []removalpass.ClaudeSessionRow{stopped})
+	prevObserve, prevAlive, prevRemove := observeWorkerProcessFunc, workerProcessAlive, removalpass.RemoveClaudeSessionFunc
+	t.Cleanup(func() {
+		observeWorkerProcessFunc, workerProcessAlive, removalpass.RemoveClaudeSessionFunc = prevObserve, prevAlive, prevRemove
+	})
+	observeWorkerProcessFunc = func(pid int) workerProcess { return workerProcess{pid: pid, start: 1} }
+	polls := 0
+	workerProcessAlive = func(pid int, _ int64) bool {
+		if polls++; pid == seen.PID && polls <= 3 {
+			return true
+		}
+		if polls == 4 {
+			place()
+		}
+		return false
+	}
+	removed := 0
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
+		removed++
+		return "", nil
+	}
+
+	cc := newClaudeCalls(rf.root)
+	defer cc.Close()
+	r := &retaskRun{
+		ctx:    removalpass.WithClaudeCalls(context.Background(), cc),
+		v:      workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath(), Root: rf.root},
+		target: resumeTestInstance,
+	}
+	gone, why, kept := r.removeCopy(seen, map[string]bool{resumeTestSessionID: true})
+	if gone || kept == nil || !kept.held() {
+		t.Errorf("gone %v, left because %q, kept %+v, want the copy kept for its work", gone, why, kept)
+	}
+	if removed != 0 {
+		t.Errorf("%d claude rm calls, want none", removed)
+	}
+	if _, err := os.Lstat(filepath.Join(clone, "notes.txt")); err != nil {
+		t.Errorf("the work is gone: %v", err)
+	}
+}
+
 // A process that never exits within the bound keeps the session: the wait
 // ends, and nothing is removed under a session that may still write.
 func TestACopyWhoseProcessStaysIsKept(t *testing.T) {

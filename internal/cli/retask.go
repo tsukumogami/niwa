@@ -2228,7 +2228,8 @@ func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.Claude
 // ids pass niwa's validators; a fresh listing taken just before the removal
 // still lists it; its working directory is inside the instance; it isn't the
 // worker's own session; and it wasn't rooted at the instance before the wake.
-// A copy that is running is stopped, and its process left to exit, first. Its
+// A copy that is running is stopped first, and its process, or the one an
+// earlier listing showed for a copy that has stopped since, left to exit. Its
 // job directory, which the removal deletes, is then judged as the other
 // removals judge one, and a copy whose directory holds unsaved work or can't
 // be checked is kept. It reports whether the copy is gone, why it was left, or
@@ -2244,6 +2245,9 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	if before[cp.SessionID] {
 		return false, "it was rooted at the instance before the wake", nil
 	}
+	// Read from the first sight of the copy: one that stops by itself before
+	// the listing below shows no pid there, and can still be writing.
+	proc := observeWorkerProcessFunc(cp.PID)
 	rows, err := removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
 		return false, "Claude Code's sessions could not be listed again", nil
@@ -2258,7 +2262,9 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	listed := true
 	if fresh.Running() {
 		// Read before the stop: the stopped row no longer shows the pid.
-		proc := observeWorkerProcessFunc(fresh.PID)
+		if p := observeWorkerProcessFunc(fresh.PID); p.pid > 0 {
+			proc = p
+		}
 		if err := stopSessionFunc(r.ctx, cp.ID); err != nil {
 			return false, "Claude Code's stop failed on it", nil
 		}
@@ -2267,13 +2273,12 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 			return false, "its stop didn't settle", nil
 		case waitGone:
 			listed = false
-		default:
-			if kept := waitExtraExited(r.ctx, fresh, proc); kept != nil {
-				return false, "", kept
-			}
 		}
 	}
 	if listed {
+		if kept := waitExtraExited(r.ctx, fresh, proc); kept != nil {
+			return false, "", kept
+		}
 		kept, err := judgeExtraSession(r.ctx, v.Root, v.InstancePath, fresh)
 		if kept != nil {
 			return false, "", kept
