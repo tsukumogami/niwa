@@ -12,13 +12,13 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -342,17 +342,26 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	}
 
 	root := workspace.CanonicalPath(abs)
-	data, err := os.ReadFile(filepath.Join(abs, config.ConfigDir, config.ConfigFile))
+	configPath := filepath.Join(abs, config.ConfigDir, config.ConfigFile)
+	data, err := tomlread.ReadFile(configPath)
+	// A file past a size or nesting limit may be fine TOML, so it fails niwa's
+	// checks rather than its syntax.
+	var lerr *tomlread.LimitError
+	if errors.As(err, &lerr) {
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", lerr)
+	}
 	if err != nil {
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration: %v", err)
 	}
 	// A syntax-only decode first, so broken TOML and a well-formed file that
 	// fails niwa's checks get their own words without matching error text.
 	var generic map[string]any
-	if err := toml.Unmarshal(data, &generic); err != nil {
+	if _, err := tomlread.Decode(configPath, data, &generic); errors.As(err, &lerr) {
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", lerr)
+	} else if err != nil {
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration isn't valid TOML: %v", err)
 	}
-	parsed, err := config.Parse(data)
+	parsed, err := config.ParseFrom(configPath, data)
 	if err != nil {
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", err)
 	}

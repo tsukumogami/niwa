@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/secret/reveal"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
 
@@ -70,14 +70,19 @@ func parseProviderAuthBody(kind, project string, raw []byte) (*ProviderAuthEntry
 	keyedPath := CredentialSyncPathPrefix + kind + "/" + credentialSyncProjectKeyPrefix + project
 	if len(raw) > maxProviderAuthBodyBytes {
 		return nil, fmt.Errorf(
-			"vault-sourced provider-auth body at %s exceeds %d bytes (%d) and will not be parsed",
+			"vault-sourced provider-auth body at %s is too large: it exceeds %d bytes (%d) and will not be parsed",
 			keyedPath, maxProviderAuthBodyBytes, len(raw),
 		)
 	}
 	var body providerAuthBody
-	if err := toml.Unmarshal(raw, &body); err != nil {
+	if _, err := tomlread.Decode("vault-sourced provider-auth body at "+keyedPath, raw, &body); err != nil {
+		var lerr *tomlread.LimitError
+		if errors.As(err, &lerr) {
+			// It names the vault key path and quotes nothing from the body.
+			return nil, lerr
+		}
 		// Wrap the TOML parser's error WITHOUT including the body
-		// bytes — toml.Unmarshal errors are content-free (offset
+		// bytes — the parser's errors are content-free (offset
 		// only), but we still scrub by surfacing only the path.
 		return nil, fmt.Errorf(
 			"vault-sourced provider-auth body at %s is malformed: %w",

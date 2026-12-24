@@ -1121,7 +1121,9 @@ problems always gets the same word:
    `root` names that workspace's root), or `not-in-workspace` when it isn't.
 4. `config-unreadable`: the configuration file can't be read.
 5. `config-syntax`: the file isn't valid TOML.
-6. `config-invalid`: the file is valid TOML but fails niwa's checks.
+6. `config-invalid`: the file is valid TOML but fails niwa's checks, or it is
+   [too large or nested too deeply](library.md#errors-and-warnings) for niwa to
+   read.
 
 The check writes nothing, takes no lock and repairs nothing. It reads the
 configuration and validates it in memory, so it resolves no secret reference

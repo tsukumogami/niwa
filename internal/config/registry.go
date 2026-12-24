@@ -12,6 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // GlobalConfig is the top-level structure parsed from ~/.config/niwa/config.toml.
@@ -509,14 +510,14 @@ func LoadGlobalConfig() (*GlobalConfig, error) {
 // LoadGlobalConfigFrom reads and parses a global config from the given path.
 // If the file does not exist, it returns an empty config with defaults.
 func LoadGlobalConfigFrom(path string) (*GlobalConfig, error) {
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &GlobalConfig{}, nil
 		}
 		return nil, fmt.Errorf("reading global config: %w", err)
 	}
-	cfg, err := decodeGlobalConfig(data)
+	cfg, err := decodeGlobalConfig(path, data)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +531,7 @@ func LoadGlobalConfigFrom(path string) (*GlobalConfig, error) {
 // negative [global.admission] disk_floor_gib. Loading from a file names the
 // file in that refusal too.
 func ParseGlobalConfig(data []byte) (*GlobalConfig, error) {
-	cfg, err := decodeGlobalConfig(data)
+	cfg, err := decodeGlobalConfig("the machine config", data)
 	if err != nil {
 		return nil, err
 	}
@@ -540,12 +541,13 @@ func ParseGlobalConfig(data []byte) (*GlobalConfig, error) {
 	return cfg, nil
 }
 
-// decodeGlobalConfig decodes TOML bytes without the admission check.
-func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
-	// toml.Decode rather than Unmarshal so the undecoded authority_ keys are
-	// visible to the authority policy.
+// decodeGlobalConfig decodes the TOML bytes of the file at source without the
+// admission check.
+func decodeGlobalConfig(source string, data []byte) (*GlobalConfig, error) {
+	// The metadata is kept so the undecoded authority_ keys are visible to the
+	// authority policy.
 	var cfg GlobalConfig
-	md, err := toml.Decode(string(data), &cfg)
+	md, err := tomlread.Decode(source, data, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("parsing global config: %w", err)
 	}

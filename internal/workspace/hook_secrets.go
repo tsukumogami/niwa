@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/secret/reveal"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/resolve"
 	"github.com/tsukumogami/niwa/internal/vault/store"
@@ -232,10 +233,11 @@ func resolveHookSecretLayers(ctx context.Context, req HookSecretsRequest, names 
 	// credential-sync source the other layers' tokens come from.
 	var personal *config.GlobalConfigOverride
 	if req.GlobalConfigDir != "" {
-		data, err := os.ReadFile(filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile))
+		path := filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile)
+		data, err := tomlread.ReadFile(path)
 		switch {
 		case err == nil:
-			parsed, perr := config.ParseGlobalConfigOverride(data)
+			parsed, perr := config.ParseGlobalConfigOverrideFrom(path, data)
 			if perr != nil {
 				// A TOML error can quote the text it stopped at, which may be
 				// a value; report only where it is.
@@ -539,8 +541,12 @@ func withOverlaySecrets(cfg *config.WorkspaceConfig, overlay map[string]config.M
 
 // personalParseProblem reports a personal config that didn't parse by line
 // only. The parser's message can quote a token from the file, so none of it
-// is passed on.
+// is passed on. An error for a file past a limit quotes nothing, so it is.
 func personalParseProblem(err error) error {
+	var lerr *tomlread.LimitError
+	if errors.As(err, &lerr) {
+		return fmt.Errorf("the personal config could not be parsed: %w", lerr)
+	}
 	var perr toml.ParseError
 	if errors.As(err, &perr) && perr.Position.Line > 0 {
 		return fmt.Errorf("the personal config could not be parsed (line %d)", perr.Position.Line)

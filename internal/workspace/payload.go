@@ -1,16 +1,17 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // This file is the workspace half of the MCP declaration: it turns the
@@ -258,7 +259,7 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 			reason)
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	switch {
 	case os.IsNotExist(err):
 		return nil, ""
@@ -269,7 +270,13 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 	}
 
 	var doc map[string]any
-	if _, err := toml.Decode(string(data), &doc); err != nil {
+	if _, err := tomlread.Decode(path, data, &doc); err != nil {
+		var lerr *tomlread.LimitError
+		if errors.As(err, &lerr) {
+			return nil, fmt.Sprintf(
+				"%v, so niwa could not check the MCP server names it defines against the ones this workspace declares",
+				lerr)
+		}
 		return nil, fmt.Sprintf(
 			"the configuration at %s is not valid TOML (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",
 			path, err)

@@ -408,6 +408,12 @@ func TestWorkspaceCheckRefusals(t *testing.T) {
 		{"a name that is a secret reference", func(t *testing.T) string {
 			return wsConfig(t, "[workspace]\nname = \"vault://team/name\"\n")
 		}, clidoc.ReasonConfigInvalid},
+		{"nested past the limit", func(t *testing.T) string {
+			return wsConfig(t, "a = "+strings.Repeat("[", 64)+strings.Repeat("]", 64)+"\n")
+		}, clidoc.ReasonConfigInvalid},
+		{"larger than the limit", func(t *testing.T) string {
+			return wsConfig(t, "#"+strings.Repeat("x", 16<<20))
+		}, clidoc.ReasonConfigInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			folder := tc.folder(t)

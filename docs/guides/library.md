@@ -443,11 +443,16 @@ a control character, invalid UTF-8 or a character that changes the direction of
 text is left out, as the command leaves it out.
 
 The library never writes to your program's standard output or standard error.
-It never ends the process either, with one known exception: a configuration file
-nested too deeply for niwa's TOML parser ends it, and your program can't recover
-from that ([niwa#1790](https://github.com/tsukumogami/niwa/issues/1790)). If
-your program has to survive any file it finds, make the calls in a process of
-their own. A warning `niwa sessions` or `niwa reap --verdict-only` prints to
+It never ends the process either.
+
+niwa, its commands and this library alike, reads a TOML file of at most 16 MiB,
+nested at most 64 levels deep, where each open array and each part of a table or
+key name is a level. A file past either limit, or whose table and key names come
+to more than 64 MiB with each written out in full, gives an ordinary error that
+names it and says it is too large or nested too deeply. No setting changes these
+limits.
+
+A warning `niwa sessions` or `niwa reap --verdict-only` prints to
 standard error comes back in the `Warnings` of the `SessionList` or the `Verdict`.
 The other answers have no such field. Error messages, warnings and names other
 than an instance's have credentials and terminal escapes removed and are cut to a

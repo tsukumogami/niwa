@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/onboard"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -148,10 +149,10 @@ func loadOnboardConfig() (onboardConfigBundle, error) {
 	}
 
 	overridePath := filepath.Join(overlayDir, workspace.GlobalConfigOverrideFile)
-	data, err := os.ReadFile(overridePath)
+	data, err := tomlread.ReadFile(overridePath)
 	switch {
 	case err == nil:
-		parsed, perr := config.ParseGlobalConfigOverride(data)
+		parsed, perr := config.ParseGlobalConfigOverrideFrom(overridePath, data)
 		if perr != nil {
 			return bundle, fmt.Errorf("onboard: parsing personal-overlay config at %s: %w", overridePath, perr)
 		}
