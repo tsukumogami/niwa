@@ -162,7 +162,7 @@ var ErrBootstrapNonGitHub = errors.New("non-github host")
 //  2. Validate the slug shape via ResolveCloneURL (no network call).
 //  3. Call ApplierCreate to install the create-step (bootstrap repo
 //     clone). Applier.Create owns its own teardown on
-//     failure (it runs os.RemoveAll on the instance dir before
+//     failure (it removes an instance dir it made before
 //     returning errors). Per PRD R7, failures AFTER ApplierCreate
 //     succeeds MUST NOT touch the instance dir — session/commit
 //     rollback is scoped to the session worktree + branch + state JSON.
@@ -214,10 +214,10 @@ func RunBootstrap(ctx context.Context, params BootstrapParams) (BootstrapResult,
 	// Step 3: ApplierCreate. The create-step pipeline (clone bootstrap
 	// repo) may populate <ws>/<instanceName>
 	// partway and then fail; the implicit contract for the create step
-	// is "either Applier.Create returns nil OR the instance dir does
-	// not survive". Applier.Create itself runs an internal
-	// `os.RemoveAll(instanceRoot)` on every error return (see apply.go)
-	// so a fresh failure does not leave a half-built instance dir.
+	// is "either Applier.Create returns nil OR an instance dir it made
+	// does not survive". Applier.Create itself removes a dir it made on
+	// every error return (see createFolder) so a fresh failure does not
+	// leave a half-built instance dir.
 	// Per PRD R7, session-step and commit-step failures must PRESERVE
 	// the instance, so no defer is armed here: any failure AFTER this
 	// point keeps the instance dir on disk.

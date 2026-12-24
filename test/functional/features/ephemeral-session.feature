@@ -55,6 +55,56 @@ Feature: Ephemeral per-session instances: provision, keep-while-resumable, and d
     And the instance "myws-aaaaaaaa-aaa" exists
     And the session mapping exists for session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
+  # --- A session's second start leaves its instance alone ---
+  # The same session starts again at the workspace root (a resume does) while a
+  # create would fail, since the config now names a repository that can't be
+  # cloned. The hook makes nothing, so there is no failure to clean up after:
+  # the uncommitted file stays and the session is told where its instance is.
+  # The last start is a new session's: its failed create leaves nothing behind.
+
+  @critical
+  Scenario: a session's second start keeps its instance and the uncommitted work in it
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a background job state exists for session "17151715-1715-4715-8715-171517151715"
+    When I pipe a SessionStart hook for session "17151715-1715-4715-8715-171517151715"
+    Then the exit code is 0
+    And the instance "myws-17151715-171" exists
+    When I write "uncommitted work" to file "work.txt" in repo "tools/myapp" of instance "myws-17151715-171"
+    And the config repo "myws" is force-pushed to:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.broken]
+      url = "file:///nonexistent/does-not-exist.git"
+      group = "tools"
+      """
+    And I pipe a SessionStart hook for session "17151715-1715-4715-8715-171517151715"
+    Then the exit code is 0
+    And the output contains "myws-17151715-171"
+    And the file "tools/myapp/work.txt" in instance "myws-17151715-171" contains "uncommitted work"
+    Given a background job state exists for session "27152715-2715-4715-8715-271527152715"
+    When I pipe a SessionStart hook for session "27152715-2715-4715-8715-271527152715"
+    Then the exit code is not 0
+    And the instance "myws-27152715-271" does not exist
+
   # --- Reaper reclaims an instance whose session was deleted ---
   # The session is provisioned, then deleted from the Agent View (its job entry
   # disappears). The instance and mapping linger until `niwa reap` runs, which

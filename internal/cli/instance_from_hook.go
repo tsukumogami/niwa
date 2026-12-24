@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -286,13 +288,20 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// A niwa watch review's mapping ends the hook the same way: the review
 	// already has its instance, and the mapping is how reap and discard find
 	// its session. A review has no launch record, so no koto correction runs.
-	if m, err := workspace.ReadSessionMapping(workspaceRoot, payload.SessionID); err == nil {
+	endForOrigin := func(m workspace.SessionMapping) (ended bool, err error) {
 		switch m.Origin {
 		case workspace.MappingOriginDispatch:
 			runHookKotoCorrection(workspaceRoot, payload)
-			return writeHookMirrorNotices(cmd, workspaceRoot)
+			return true, writeHookMirrorNotices(cmd, workspaceRoot)
 		case workspace.MappingOriginWatch:
-			return writeHookMirrorNotices(cmd, workspaceRoot)
+			return true, writeHookMirrorNotices(cmd, workspaceRoot)
+		}
+		return false, nil
+	}
+	mapping, mapErr := workspace.ReadSessionMapping(workspaceRoot, payload.SessionID)
+	if mapErr == nil {
+		if ended, err := endForOrigin(mapping); ended {
+			return err
 		}
 	}
 
@@ -300,11 +309,56 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		return writeHookMirrorNotices(cmd, workspaceRoot)
 	}
 
+	// Two starts of one session can overlap. The session's lock is held from
+	// this read of its mapping until the mapping is written, so the later start
+	// finds the earlier one's instance instead of provisioning over it.
+	release, err := takeSessionStartLock(workspaceRoot, payload.SessionID)
+	if errors.Is(err, workspace.ErrLockHeld) {
+		return writeHookMirrorNotices(cmd, workspaceRoot, sessionStartBusyNotice)
+	}
+	if err != nil {
+		return writeHookMirrorNotices(cmd, workspaceRoot, sessionStartLockNotice(err))
+	}
+	defer release()
+
+	// A config refresh moves the whole store away for a moment, and a read in
+	// that moment finds no mapping. The store's lock keeps the refresh out. It
+	// is let go before provisioning, which takes it again.
+	releaseStore, err := workspace.LockSessionStore(workspaceRoot)
+	if err != nil {
+		return writeHookMirrorNotices(cmd, workspaceRoot, sessionStartLockNotice(err))
+	}
+	mapping, mapErr = workspace.ReadSessionMapping(workspaceRoot, payload.SessionID)
+	releaseStore()
+
+	// An earlier start of this session already gave it an instance, and the
+	// session may have work there. Provisioning again would run over that
+	// folder, so the session is only told where it is. A mapping whose folder
+	// is gone falls through and provisions. One that can't be read may name a
+	// folder that is still there, so of the read's errors only a missing
+	// mapping provisions.
+	if mapErr != nil && !errors.Is(mapErr, fs.ErrNotExist) {
+		return writeHookMirrorNotices(cmd, workspaceRoot, unreadMappingNotice(workspaceRoot, payload.SessionID, "can't read the session's record", mapErr.Error()))
+	}
+	if mapErr == nil {
+		if ended, err := endForOrigin(mapping); ended {
+			return err
+		}
+		if mapping.PathUnread != "" {
+			return writeHookMirrorNotices(cmd, workspaceRoot, unreadMappingNotice(workspaceRoot, payload.SessionID, "can't resolve the instance path in the session's record", mapping.PathUnread))
+		}
+		if mappedInstancePresent(workspaceRoot, mapping) {
+			return writeMappedInstanceContext(cmd, workspaceRoot, payload, mapping)
+		}
+	}
+
 	// The launch floor. The hook never refuses: under it the instance is still
 	// provisioned and the session's context carries a warning. The check runs
-	// only here, on the provisioning path, so a hook that declined or found a
-	// dispatch mapping reads no disk. A failed reading's skip line goes to
-	// stderr, since stdout is the one JSON document.
+	// only here, on the provisioning path, so a hook that declined, or found
+	// the session's instance or a record it can't read, reads no disk. The
+	// exception is a start with no usable mapping whose folder is occupied:
+	// provisioning finds that out, after this check. A failed reading's skip
+	// line goes to stderr, since stdout is the one JSON document.
 	floorVerdict, floorWarning, floorShort := admitHookStart(cmd.ErrOrStderr(), workspaceRoot)
 
 	namePrefix := payload.SessionID[:sessionNamePrefixLen]
@@ -314,15 +368,23 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// cloneWorkers is 0 here: the hook path takes the [global] clone_workers
 	// config or the built-in default, the same as before this call gained the
 	// parameter.
-	ctx := withProvisionMirror(cmd.Context(), mirrorCommandHook, hookMirrorLockWait)
+	ctx := withFreeFolderOnly(withProvisionMirror(cmd.Context(), mirrorCommandHook, hookMirrorLockWait))
 	res, err := provisionInstanceFunc(ctx, workspaceRoot, payload.Cwd, namePrefix, "-", 0)
 	mirrorNotices := append(mirrorResultNotices(res.Mirrors), res.BorrowNotices...)
+	// With no usable mapping, the session's folder can still be there: a first
+	// start was killed before it wrote one, or a person removed the record.
+	// Nothing was made over it.
+	var occupied *occupiedFolderError
+	if errors.As(err, &occupied) {
+		return writeHookMirrorNotices(cmd, workspaceRoot, occupiedFolderNotice(occupied))
+	}
 	if errors.Is(err, workspace.ErrStrictSecrets) {
 		// A strict refusal is the workspace working as configured, and the
 		// guarantee it buys -- no instance materializes holding a shortfall --
-		// is already upheld by Create, which removed the directory before
-		// returning. What is left to decide is only who hears about it, and a
-		// non-zero exit answers "nobody": this hook returns before it writes
+		// is already upheld by Create, which removed the directory it made
+		// before returning, or kept one that was there before it. What is left
+		// to decide is only who hears about it, and a non-zero exit answers
+		// "nobody": this hook returns before it writes
 		// stdout, so a failing exit emits no payload at all and the session
 		// starts anyway, with the agent working at the root and no idea why it
 		// has no instance. That is the silence R14 exists to prevent, so the
@@ -330,6 +392,10 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		// the report as context, exit 0. No mapping is written, because there
 		// is no instance to map to. Every other provisioning failure is still
 		// a failure and still exits non-zero.
+		var kept *workspace.KeptInstanceError
+		if errors.As(err, &kept) {
+			mirrorNotices = append(mirrorNotices, kept.Notice())
+		}
 		out, buildErr := buildStrictFailureInjection(res.Keys, res.Notices, mirrorNotices...)
 		if buildErr != nil {
 			renderNotices(cmd.ErrOrStderr(), res.Notices)
@@ -353,7 +419,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// the instance, so the reap that later judges it doesn't keep it on them
 	// while they still hold those bytes.
 
-	mapping := workspace.SessionMapping{
+	mapping = workspace.SessionMapping{
 		SessionID:      payload.SessionID,
 		InstanceName:   res.Name,
 		InstancePath:   res.Path,
@@ -396,6 +462,210 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	}
 	if _, err := cmd.OutOrStdout().Write(out); err != nil {
 		renderNotices(cmd.ErrOrStderr(), res.Notices)
+		return fmt.Errorf("niwa: error: writing session context: %w", err)
+	}
+	return nil
+}
+
+// mappedInstancePresent reports whether the folder m names is there: a real
+// directory directly under workspaceRoot, where the hook makes instances. A
+// mapping naming anything else isn't one it can vouch for. The parent is
+// compared as a file, since one directory can be spelled two ways. The
+// instance's marker isn't read: a folder in any state may hold work.
+func mappedInstancePresent(workspaceRoot string, m workspace.SessionMapping) bool {
+	if !filepath.IsAbs(m.InstancePath) {
+		return false
+	}
+	path := filepath.Clean(m.InstancePath)
+	if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
+		return false
+	}
+	parent, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	root, err := os.Stat(workspaceRoot)
+	return err == nil && os.SameFile(parent, root)
+}
+
+// sessionStartBusyNotice is what a start tells the session when another start
+// of it still holds the session's lock.
+const sessionStartBusyNotice = "Another start of this session is still making its niwa instance, so this start made nothing. " +
+	"Don't work at the launch directory: wait for the other start to finish, then restart or resume the session to get its instance."
+
+// takeSessionStartLock takes the lock a SessionStart hook holds while it
+// decides on and makes sessionID's instance, waiting as takeInstanceLockWait
+// does. Its key is a path that never exists, so it is no instance's lock. It
+// is taken before the instance's lock and the session store's, never after.
+func takeSessionStartLock(workspaceRoot, sessionID string) (func(), error) {
+	return takeInstanceLockWait(filepath.Join(workspace.SessionsDir(workspaceRoot), sessionID), "instance from-hook")
+}
+
+// sessionStartLockNotice tells a session that a lock its start needs couldn't
+// be taken, so nothing was made for it.
+func sessionStartLockNotice(err error) string {
+	return "niwa made no instance for this session, because it couldn't take a lock it needs (" + removal.ScrubEvidence(err.Error(), 200) + "). " +
+		"Don't work at the launch directory: report this and stop."
+}
+
+// unreadMappingNotice tells a session that its record can't be used, so
+// nothing was made for it. problem says what niwa can't do, and why gives the
+// error.
+func unreadMappingNotice(workspaceRoot, sessionID, problem, why string) string {
+	return "niwa made no instance for this session, because it " + problem + " " +
+		filepath.Join(workspace.SessionsDir(workspaceRoot), sessionID+".json") + " (" + removal.ScrubEvidence(why, 200) + "). " +
+		"The record may name an instance that holds this session's work. Report this and stop. A person should repair the record, " +
+		"or the access to the folder it names. If they remove the record instead, the session still gets no new instance " +
+		"while its folder is in the workspace root: they should look at what's in it and move it out of there first."
+}
+
+// byHandGuide is where a person reads what to do with a folder niwa can't
+// judge.
+const byHandGuide = "https://github.com/tsukumogami/niwa/blob/main/docs/guides/half-made-and-half-removed.md#removing-one-by-hand"
+
+// instanceProblem says what is wrong with the instance at path and what a
+// person does about it; both are "" for a ready one. st and err are what
+// loading its state gave. niwa destroy is named only for the two states it
+// finishes, and not when .niwa or the marker is a link, which it refuses.
+// mapped says a session's record names the instance: destroy refuses while
+// that session runs and removes it too unless told to keep it.
+func instanceProblem(path string, st *workspace.InstanceState, err error, mapped bool) (what, next string) {
+	byHand := "A person should look at what's in it first; " + byHandGuide + " says how to remove one by hand."
+	if errors.Is(err, fs.ErrNotExist) {
+		return "has no instance marker, so niwa can't tell what it holds", byHand
+	}
+	if err != nil {
+		return "has a marker niwa can't read (" + removal.ScrubEvidence(err.Error(), 200) + "), so niwa can't tell whether the instance is whole", byHand
+	}
+	if st.IsReady() {
+		return "", ""
+	}
+	switch st.EffectiveLifecycle() {
+	case workspace.LifecycleProvisioning:
+		what = "is half-made: the create that began it hasn't finished"
+	case workspace.LifecycleRemoving:
+		what = "is half-removed: a removal of it began and hasn't finished"
+	default:
+		return "is in a state this niwa doesn't know", "A person should look at it first, with a newer niwa if one made it."
+	}
+	stateDir := filepath.Join(path, workspace.StateDir)
+	for _, p := range []string{stateDir, filepath.Join(stateDir, workspace.StateFile)} {
+		if fi, err := os.Lstat(p); err != nil || fi.Mode()&fs.ModeSymlink != 0 {
+			return what, byHand
+		}
+	}
+	name := filepath.Base(path)
+	next = "A person should copy out anything changed there since, "
+	if !mapped {
+		return what, next + "then run: " + destroyWay(name)
+	}
+	command, ok := destroyPasteCommand(name, "--keep-session")
+	if !ok {
+		command = "niwa destroy --keep-session, naming the instance; " + noCommandNote
+	}
+	return what, next + "stop this session, then run the command below. The session's next start then makes a new instance. " +
+		"Without --keep-session, the command removes the session too.\n" + command
+}
+
+// notReadyMappingNotice tells a session its instance isn't whole, and is ""
+// for a ready one.
+func notReadyMappingNotice(m workspace.SessionMapping, st *workspace.InstanceState, err error) string {
+	what, next := instanceProblem(m.InstancePath, st, err, true)
+	if what == "" {
+		return ""
+	}
+	return "This session's niwa instance at " + m.InstancePath + " " + what + ". Don't work in it: report this and stop. " + next
+}
+
+// freeFolderOnlyKey is the context key withFreeFolderOnly stores under.
+type freeFolderOnlyKey struct{}
+
+// withFreeFolderOnly makes realProvisionInstance refuse, with an
+// occupiedFolderError, a name something already stands at. Only the
+// SessionStart hook asks for it: its name is the same at every start of the
+// session, so a folder there may hold the session's work.
+func withFreeFolderOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freeFolderOnlyKey{}, true)
+}
+
+// occupiedFolderError is a provision that made nothing because something was
+// already at path. what completes "It ..." and next is what a person does.
+type occupiedFolderError struct{ path, what, next string }
+
+func (e *occupiedFolderError) Error() string {
+	return e.path + " is already there: it " + e.what
+}
+
+// checkFreeFolderOnly is checkFolderFree for a ctx that asked for it
+// (withFreeFolderOnly), and nil for any other.
+func checkFreeFolderOnly(ctx context.Context, path string) error {
+	if ctx == nil || ctx.Value(freeFolderOnlyKey{}) == nil {
+		return nil
+	}
+	return checkFolderFree(path)
+}
+
+// checkFolderFree returns an occupiedFolderError unless nothing is at path, or
+// an empty directory, which holds nothing to lose. What it can't read counts
+// as occupied.
+func checkFolderFree(path string) error {
+	const look = "A person should look at it first."
+	unread := func(err error) error {
+		return &occupiedFolderError{path, "can't be read (" + removal.ScrubEvidence(err.Error(), 200) + ")", look}
+	}
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return unread(err)
+	}
+	if !fi.IsDir() {
+		return &occupiedFolderError{path, "isn't a folder niwa made: it's a link or a file", look}
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return unread(err)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	st, stErr := workspace.LoadState(path)
+	what, next := instanceProblem(path, st, stErr, false)
+	if what == "" {
+		what = "looks like a whole instance"
+		next = "A person should look at what's in it first, then restore or rewrite the session's record to use it again, or move the folder out of the workspace root."
+	}
+	return &occupiedFolderError{path, what, next}
+}
+
+// occupiedFolderNotice tells a session that its folder is there but no usable
+// record says it's the session's, so nothing was made.
+func occupiedFolderNotice(e *occupiedFolderError) string {
+	return "niwa made no instance for this session: " + e.path + " is already there, and the session has no usable record of it. " +
+		"It " + e.what + ", and it may hold work. Don't work in it or at the launch directory: report this and stop. " +
+		"The session's next start makes a new instance once nothing is there. " + e.next
+}
+
+// writeMappedInstanceContext tells a session that already has an instance
+// where it is and gives it its reap key again. An instance that isn't ready is
+// reported instead, with no word to work there. It makes nothing and leaves
+// the mapping alone.
+func writeMappedInstanceContext(cmd *cobra.Command, workspaceRoot string, payload instanceHookPayload, m workspace.SessionMapping) error {
+	st, stErr := workspace.LoadState(m.InstancePath)
+	if notice := notReadyMappingNotice(m, st, stErr); notice != "" {
+		return writeHookMirrorNotices(cmd, workspaceRoot, notice)
+	}
+	if err := writeReapKeyEnvFile(os.Getenv("CLAUDE_ENV_FILE"), reapKeyFor(m)); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: could not give session %s its reap key: %v\n", payload.SessionID, err)
+	}
+	mirrorNotices := mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot))
+	// Nothing was provisioned, so there is no key report or fallback notice.
+	out, err := buildSessionStartInjection(m.InstancePath, nil, nil, st.ApprovedMCPServers, mirrorNotices...)
+	if err != nil {
+		return fmt.Errorf("niwa: error: assembling session context: %w", err)
+	}
+	if _, err := cmd.OutOrStdout().Write(out); err != nil {
 		return fmt.Errorf("niwa: error: writing session context: %w", err)
 	}
 	return nil
@@ -688,28 +958,36 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // hook path and "+" for a user-supplied dispatch slug. It is wired into
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, error) {
+	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, bool, error) {
+		// Asked before anything waits for the instance's lock, so a folder
+		// that is already there is reported at once.
+		if name, err := computeInstanceName(configName, namePrefix, sep, workspaceRoot); namePrefix != "" && err == nil {
+			if err := checkFreeFolderOnly(ctx, filepath.Join(workspaceRoot, name)); err != nil {
+				return "", false, err
+			}
+		}
 		// An empty prefix gets a numbered name, claimed so two overlapping
 		// provisions can't both take it (issue #1030); Create populates the
 		// claimed directory, and removes it if it fails.
-		name, _, err := claimInstanceName(configName, namePrefix, sep, workspaceRoot)
-		return name, err
+		return claimInstanceName(configName, namePrefix, sep, workspaceRoot)
 	})
 }
 
 // realProvisionInstanceNamed is the production provisionInstanceNamedFunc:
 // realProvisionInstance's path, minus the fresh-name step. The caller has
 // already checked that name is one path component and that nothing occupies
-// it; Create refuses an existing directory either way.
+// it. Create doesn't refuse an existing directory: it builds in it, and keeps
+// it if the create fails.
 func realProvisionInstanceNamed(ctx context.Context, workspaceRoot, name string) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, false, func(string) (string, error) {
-		return name, nil
+	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, false, func(string) (string, bool, error) {
+		return name, false, nil
 	})
 }
 
 // provisionInstance is the body both provisioners share. instanceName turns
-// the effective workspace name into the name of the instance to create.
-func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, takeLock bool, instanceName func(configName string) (string, error)) (provisionResult, error) {
+// the effective workspace name into the name of the instance to create, and
+// says whether it made that directory to claim the name.
+func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, takeLock bool, instanceName func(configName string) (name string, claimed bool, err error)) (provisionResult, error) {
 	configPath, configDir, err := config.Discover(cwd)
 	if err != nil {
 		return provisionResult{}, fmt.Errorf("discovering workspace config from %q: %w", cwd, err)
@@ -763,10 +1041,11 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 		return provisionResult{}, err
 	}
 
-	name, err := instanceName(configName)
+	name, claimed, err := instanceName(configName)
 	if err != nil {
 		return provisionResult{}, err
 	}
+	applier.ClaimedInstance = claimed
 
 	configurePluginAutoInstall(applier, false)
 	// cloneWorkers comes from `niwa dispatch --parallel`; the hook, watch, and
@@ -811,12 +1090,18 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, busyInstanceError(filepath.Join(workspaceRoot, name), lockErr)
 		}
 		defer releaseInstance()
+		// The name was checked before the wait for the lock, and its holder
+		// may have built there since (a reset deletes the folder and makes it
+		// again), so it is checked again now that nothing else can.
+		if err := checkFreeFolderOnly(ctx, filepath.Join(workspaceRoot, name)); err != nil {
+			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
+		}
 	}
 	instancePath, err := applier.Create(ctx, cfg, configDir, workspaceRoot, name)
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict
 		// refusal is the one failure whose explanation is the report, and the
-		// hook caller cannot read it off disk: Create removed the instance.
+		// hook caller cannot read it off disk: Create removed the instance it made.
 		return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
 	}
 
@@ -851,8 +1136,11 @@ func mirrorNoticeText(notices []string) string {
 // this is the only place the session learns of either. A healthy workspace
 // whose log was written, or one with no mirrors, prints nothing, so the
 // session starts exactly as it did before. Nothing here fails the hook.
-func writeHookMirrorNotices(cmd *cobra.Command, workspaceRoot string) error {
-	notices := mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot))
+//
+// extra holds what the hook tells a session it made no instance for, printed
+// after the mirror notices.
+func writeHookMirrorNotices(cmd *cobra.Command, workspaceRoot string, extra ...string) error {
+	notices := append(mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot)), extra...)
 	if len(notices) == 0 {
 		return nil
 	}

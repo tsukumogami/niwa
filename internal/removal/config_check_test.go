@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -480,12 +481,48 @@ func TestReadAfterTheStatusKeepsAKeyPlantedDuringIt(t *testing.T) {
 	log.attach(p.Env)
 
 	v := Evaluate(context.Background(), f.unit(), p)
-	keepWith(t, v, "tools/app: changed during the pass: repository configuration names a program: credential.helper")
+	keepWith(t, v, "tools/app: changed during the pass: a program may have run during git status: repository configuration names a program: credential.helper")
 	calls := strings.Join(log.in(gitDir), ",")
 	if !strings.HasSuffix(calls, ",status,config") {
 		t.Fatalf("git calls in the repository %v; want the status followed by the configuration read alone", calls)
 	}
 	assertNoMarker(t, marker)
+}
+
+// TestReadAfterTheSnapshotsStatusSaysAProgramMayHaveRun plants a filter after
+// the read right before the snapshot's status, so the status runs it, and
+// checks the difference says so.
+func TestReadAfterTheSnapshotsStatusSaysAProgramMayHaveRun(t *testing.T) {
+	for _, planted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("planted %t", planted), func(t *testing.T) {
+			f := checkedOut(t)
+			script, marker := markerScript(t)
+			selectFilter(t, f)
+			p := f.policy(t)
+			v := reapVerdict(t, f, p)
+
+			var log callLog
+			log.before = func(c gitCall, _ int) {
+				if planted && c.gitDir == filepath.Join(f.clone, ".git") && c.args[0] == "status" {
+					gitRun(t, f.clone, "config", "filter.x.clean", script)
+				}
+			}
+			log.attach(p.Env)
+			d := p.Env.TakeSnapshot(context.Background(), v, f.instance, f.instance, nil).RuleDifferences(v)
+			if !planted {
+				if len(d) != 0 {
+					t.Fatalf("differences %v with nothing planted; want none", d)
+				}
+				return
+			}
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatal("the status didn't run the planted filter, so this shows nothing")
+			}
+			if !containsPart(d, "a program may have run during git status: repository configuration names a program: filter.x.clean in tools/app") {
+				t.Fatalf("differences %v; want the planted key named and that a program may have run", d)
+			}
+		})
+	}
 }
 
 // TestStatusTakesTheExcludesFileFromTheRecheck removes the repository's

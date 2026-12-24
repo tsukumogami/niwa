@@ -493,10 +493,11 @@ Nothing the pass declines to wake waits without a reason shown.
   with reason `quiet-period`, read in both PreStop and PreDeliver. The next
   pass after the 15 minutes sends it, if the wait is still met. Wake turns
   are retask ledger entries, so they never count as a person's turn. An
-  activity read that can't tell refuses the wake as `cant-tell`. The read
-  moves into one shared function, `lastPersonTurn`, which the removal keep's
-  72-hour activity window uses too, so the two can't disagree on what counts
-  as a person typing.
+  activity read that can't tell refuses the wake as `cant-tell`, unless
+  `activity.QuietBeyondRead` shows that any turn before the part it read is as
+  old as the quiet period. The read moves into one shared function,
+  `scanPersonTurn`, which the removal keep's 72-hour activity window uses too,
+  so the two can't disagree on what counts as a person typing.
 - [ ] A unit marked over. A session whose instance carries a valid over mark,
   read with `removal.ReadMark`, is held with reason `unit-over`, and the
   removal takes it from there. A mark that isn't valid doesn't count. A

@@ -899,8 +899,17 @@ func TestClaudeTrust_LatePipelineFailureWritesNothing(t *testing.T) {
 		writeClaudeConfig(t, f.claudeJSON, map[string]any{"projects": map[string]any{"/elsewhere": map[string]any{"x": 1}}})
 		before := snapFile(t, f.claudeJSON)
 		f.applier.afterPipeline = lateFailure
-		if _, err := f.createNamed(t, f.writeConfig(t, trustOn), "posture-ws"); err == nil {
-			t.Fatal("Create succeeded despite the injected failure")
+		// createNamed makes the instance folder first, and a failed create
+		// keeps a folder it found, so this create starts with none.
+		if err := os.RemoveAll(f.instanceRoot); err != nil {
+			t.Fatal(err)
+		}
+		f.applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+			return true, os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+		}
+		_, err := f.applier.Create(context.Background(), f.writeConfig(t, trustOn), f.niwaDir, f.workspaceRoot, "posture-ws")
+		if err == nil || !strings.Contains(err.Error(), "injected late pipeline failure") {
+			t.Fatalf("Create err = %v, want the injected failure", err)
 		}
 		assertFileUntouched(t, f.claudeJSON, before)
 		assertNoFile(t, f.instanceRoot)

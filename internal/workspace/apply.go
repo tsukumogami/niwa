@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -177,6 +178,11 @@ type Applier struct {
 	// records the marker in the instance state, so a later apply of the
 	// instance keeps to the same rule (see MaterializeContext.ReviewEnv).
 	ReviewInstance bool
+
+	// ClaimedInstance says the caller made the instance directory for this
+	// Create, to hold its name, so a Create that fails may remove it. It is
+	// honored only while the directory holds nothing but the claim marker.
+	ClaimedInstance bool
 
 	// MachineConfig is the developer's machine config, the authority
 	// policy's machine layer for the warnings apply prints. nil means the
@@ -542,6 +548,10 @@ type pipelineResult struct {
 	repoStates   map[string]RepoState
 	managedFiles []ManagedFile
 	warnings     []string
+	// prewarmDeclared is the plugins and marketplaces this run put in the
+	// instance root's settings, which the plugin pre-warm installs (see
+	// prewarmDeclarations).
+	prewarmDeclared map[string]any
 	// rootWorktreeHooks reports that the instance root's settings got the
 	// worktree integration, so Create and Apply check, after delivering
 	// trust, whether Claude Code will run it there.
@@ -565,8 +575,8 @@ type pipelineResult struct {
 	// finish, in classification order. A sibling of warnings: the pipeline
 	// carries the outcome out as data rather than as an error, so that
 	// Create and Apply can attach a verdict line to their summary without
-	// the failure reaching the pipeline's error path — which on create runs
-	// os.RemoveAll over the instance root.
+	// the failure reaching the pipeline's error path — which on create
+	// removes an instance root the create made.
 	setupIncomplete  []string
 	overlayURL       string   // set when convention discovery succeeds; empty otherwise
 	overlayCommit    string   // HEAD SHA when overlayURL was set; empty otherwise
@@ -690,6 +700,10 @@ func worktreeSetupLocation(repo, worktreePath string) string {
 // also derives instanceName and the resolved agent from it, and silently
 // swapping it underneath would leave those disagreeing with what is written.
 //
+// A create that fails removes the instance directory only when this call made
+// it, or when ClaimedInstance is set and it held nothing but the claim marker.
+// Any other directory is kept, and the error is a KeptInstanceError.
+//
 // Create is CreateWith with zero-valued options; every caller but niwa
 // workspace make goes through it, so their behaviour is the pipeline's
 // default.
@@ -713,7 +727,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	}
 
 	instanceRoot := filepath.Join(workspaceRoot, instanceName)
-	if err := os.MkdirAll(instanceRoot, 0o755); err != nil {
+	folder, err := openCreateFolder(instanceRoot, a.ClaimedInstance)
+	if err != nil {
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
 
@@ -727,12 +742,10 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// perhaps an empty .niwa/ or a temp file in it), which a later create
 	// reclaims. The caller holds the instance lock for the whole create.
 	if err := MarkProvisioning(instanceRoot, now); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("recording the instance as being made: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("recording the instance as being made: %w", err))
 	}
 	if err := createStepHook(createStepMarker); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 
 	// Ensure the instance root's .gitignore covers *.local* and the
@@ -740,20 +753,17 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// because they have to sit where their agent reads them; running
 	// create twice on the same instance is a no-op after the first run.
 	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("preparing instance .gitignore: %w", err))
 	}
 	if err := createStepHook(createStepGitignore); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 	// The directory now holds the marker and the .gitignore, so it is no
 	// longer a bare claim a later create could take for a killed one's: the
 	// claim marker has done its job and goes.
 	RemoveInstanceClaimMarker(instanceRoot)
 	if err := createStepHook(createStepClaimDropped); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 
 	// Load init-time state from the workspace root. `niwa init` writes
@@ -771,8 +781,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	fetcher, _ := a.GitHubClient.(FetchClient)
 	configConverted, teamConfigRank, err := EnsureConfigSnapshotWithStatus(ctx, configDir, config.TeamConfigMarkerSet(), fetcher, a.Reporter)
 	if err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("refreshing team config: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("refreshing team config: %w", err))
 	}
 
 	// Resolve the effective workspace name early. Doing this before
@@ -782,8 +791,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// instanceNumberFromName below without being recomputed.
 	configName, err := EffectiveConfigName(initState, cfg)
 	if err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("resolving effective workspace name: %w", err))
 	}
 
 	var initOverlayURL string
@@ -814,8 +822,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		reviewEnv:            a.ReviewInstance,
 	})
 	if err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 
 	// PRD R28: emit the lazy-conversion `note:` once per workspace.
@@ -861,7 +868,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	saveWorkspaceRootDisclosures(workspaceRoot, initState, result.disclosedNotices)
 
 	// Claude trust is the last thing written, once nothing but the state save
-	// can fail: the failure path above removes the instance directory and
+	// can fail: the failure path above removes a directory this create made and
 	// saves no state, so trust written earlier would be left with no record
 	// to withdraw it. A new instance has no earlier grant, and initState is
 	// the workspace root's state, whose grant (if any) names the root's key,
@@ -906,15 +913,14 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	}
 
 	if err := createStepHook(createStepBeforeReady); err != nil {
-		discardFailedCreate(instanceRoot, err)
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(err)
 	}
 	if err := a.saveInstanceState(instanceRoot, state); err != nil {
 		if errors.Is(err, errSimulatedKill) {
 			return CreateOutcome{}, err
 		}
 		a.undoClaudeTrust(trust.undos)
-		return CreateOutcome{}, fmt.Errorf("saving instance state: %w", err)
+		return CreateOutcome{}, folder.discard(fmt.Errorf("saving instance state: %w", err))
 	}
 	// Provisioning is done: the pipeline, the plugin pre-warm and the setup
 	// scripts have run, and nothing else has written into the instance yet.
@@ -948,8 +954,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// from the pipeline's error return: the instance is prepared and stays on
 	// disk, the record of what niwa wrote outside it is already in the state
 	// file, and the failure still reaches the user as a named error (R20).
-	// Returning it from the pipeline instead would run this path's os.RemoveAll
-	// over an instance whose only problem is outside it.
+	// Returning it from the pipeline instead would discard an instance whose
+	// only problem is outside it.
 	if result.procedureErr != nil {
 		return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, result.procedureErr
 	}
@@ -1059,9 +1065,20 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// Pre-warm the workspace-declared marketplaces/plugins to disk on every apply
 	// too, so a re-applied instance picks up newly declared plugins before its next
 	// Claude session enumerates skills. Best-effort; see Create for the
-	// rationale, and for why leave_user_config skips it.
+	// rationale, and for why leave_user_config skips it. The pre-warm writes
+	// the plugins' versions into the instance's settings.local.json, so that
+	// file is watched across it and its new hash recorded below. It is watched
+	// with no record of it too: that is how an instance whose record an earlier
+	// apply dropped gets one again. A failure before the state is saved loses
+	// the hash with the rest of the run.
+	var prewarmed *ManagedFile
 	if a.PrewarmDeclaredPlugins != nil && !result.leaveUserConfig {
+		var watch *prewarmWatch
+		if !a.SkipPluginInstall {
+			watch = watchPrewarm(instanceRoot, existingState, result)
+		}
 		a.PrewarmDeclaredPlugins(instanceRoot, a.Reporter, a.SkipPluginInstall)
+		prewarmed = watch.written()
 	}
 
 	// Emit `rotated <path>` to stderr for every managed file whose
@@ -1074,7 +1091,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 
 	// The files provisioning recorded are not the pipeline's, so they are
 	// carried rather than cleaned up below.
-	carryProvisionedFiles(instanceRoot, existingState, result)
+	carryProvisionedFiles(instanceRoot, existingState, result, prewarmed)
 
 	// Clean up managed files from previous state that are no longer produced.
 	a.cleanRemovedFiles(existingState, result)
@@ -2390,7 +2407,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 
 	rootSettings := &RootSettingsMaterializer{}
-	rootSettingsFiles, err := rootSettings.Materialize(&MaterializeContext{
+	rootSettingsCtx := &MaterializeContext{
 		Config:             effectiveCfg,
 		ConfigDir:          configDir,
 		RepoDir:            instanceRoot,
@@ -2398,7 +2415,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		WorktreeDelegation: worktreeDelegation,
 		Context:            ctx,
 		ReviewEnv:          opts.reviewEnv,
-	})
+	}
+	rootSettingsFiles, err := rootSettings.Materialize(rootSettingsCtx)
 	if err != nil {
 		return nil, fmt.Errorf("installing workspace root settings: %w", err)
 	}
@@ -2942,6 +2960,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		classified:         classified,
 		repoStates:         repoStates,
 		managedFiles:       managedFiles,
+		prewarmDeclared:    rootSettingsCtx.PrewarmDeclared,
 		warnings:           allWarnings,
 		setupIncomplete:    setupIncomplete,
 		shadows:            pipelineShadows,
@@ -4362,6 +4381,16 @@ func SourceSSHURL(org, name string) string {
 	return fmt.Sprintf("git@github.com:%s/%s.git", org, name)
 }
 
+// privateForkPattern matches the name of a temporary private fork: a repository's
+// name, then an advisory id in the character set GitHub documents for one.
+var privateForkPattern = regexp.MustCompile(`.-ghsa(-[23456789cfghjmpqrvwx]{4}){3}$`)
+
+// isTemporaryPrivateFork reports whether r is one of GitHub's temporary
+// private forks. A public or internal repository with such a name isn't.
+func isTemporaryPrivateFork(r github.Repo) bool {
+	return r.Visibility == "private" && privateForkPattern.MatchString(r.Name)
+}
+
 func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig) ([]github.Repo, error) {
 	// If the source specifies explicit repos, build the list directly
 	// without calling the GitHub API.
@@ -4382,6 +4411,7 @@ func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig)
 	if err != nil {
 		return nil, err
 	}
+	repos = slices.DeleteFunc(slices.Clone(repos), isTemporaryPrivateFork)
 
 	maxRepos := source.MaxRepos
 	if maxRepos == 0 {
