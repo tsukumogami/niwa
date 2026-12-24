@@ -124,8 +124,8 @@ func TestMaybeNewerNothingNewer(t *testing.T) {
 }
 
 // A claimed turn is taken as the program's own prompt only within 30 seconds
-// of its entry, and never when an outside resume or a dropped entry is what
-// claimed it.
+// after a program's entry, whichever entry claimed it. An outside resume or a
+// dropped entry isn't a program's.
 func TestMaybeNewerClaimedTurn(t *testing.T) {
 	turn := ago(5 * time.Minute)
 	sent := func(before time.Duration) Entry { return Entry{At: turn.Add(-before)} }

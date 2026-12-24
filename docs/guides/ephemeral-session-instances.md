@@ -983,8 +983,8 @@ keeps the unit for any of these:
 - **An entry niwa can't count.** The transcript holds an entry that may be a
   person's, newer than the last turn niwa can count, and that may have been
   written within the last 72 hours: a line that is over 1 MiB or can't be
-  decoded, a prompt or a person's answer with no usable time, or a turn claimed as
-  niwa's own too long after niwa sent its prompt. The 72 hours run from the
+  decoded, a prompt or a person's answer with no usable time, or a turn claimed
+  as niwa's own too long after niwa sent its prompt. The 72 hours run from the
   latest time the entry may have been written, which [the session watcher's
   guide](session-watcher.md#uncountable-entries) explains, with what this
   misses. Its line, `held by session <id>: an entry niwa can't count may be a
@@ -994,8 +994,8 @@ keeps the unit for any of these:
   When two person-labelled turns follow one of niwa's prompts within the
   2-minute claim window, niwa can't tell which is its own, and this keep counts
   only the first, and only when it came more than 30 seconds after the prompt.
-  An entry a saved checkpoint covered, and that has since moved out of
-  the last 8 MiB of the transcript, isn't seen and keeps nothing.
+  An entry a saved checkpoint covered, and that has since moved out of the last
+  8 MiB of the transcript, isn't seen and keeps nothing.
 - **A record niwa can't read.** A mode record or wait record that's there
   but can't be read keeps the unit. That keep has no date and is due at
   once. When niwa won't read the directory a wait record would be in, as
@@ -1144,8 +1144,8 @@ A record whose `protects` names `instance`, or that has neither `protects` nor
 review day. Past that day the hold still keeps; it's shown as due. The hold
 ends once a session mapped to the unit works after `written_at`: a person's
 turn, or an unattributed one. An entry niwa can't count voids a mark but doesn't
-end a hold, since it may be older than the record. An ended hold doesn't let the unit go on its own:
-a record that names no files is still a file outside every repository and
+end a hold, since it may be older than the record. An ended hold doesn't let the
+unit go on its own: a record that names no files is still a file outside every repository and
 keeps the unit there. A record that names files doesn't keep it that way; the
 files it names go into the kept set with it (below).
 
