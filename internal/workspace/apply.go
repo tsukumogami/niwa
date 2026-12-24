@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -4320,6 +4321,16 @@ func SourceSSHURL(org, name string) string {
 	return fmt.Sprintf("git@github.com:%s/%s.git", org, name)
 }
 
+// privateForkPattern matches the name of a temporary private fork: a repository's
+// name, then an advisory id in the character set GitHub documents for one.
+var privateForkPattern = regexp.MustCompile(`.-ghsa(-[23456789cfghjmpqrvwx]{4}){3}$`)
+
+// isTemporaryPrivateFork reports whether r is one of GitHub's temporary
+// private forks. A public or internal repository with such a name isn't.
+func isTemporaryPrivateFork(r github.Repo) bool {
+	return r.Visibility == "private" && privateForkPattern.MatchString(r.Name)
+}
+
 func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig) ([]github.Repo, error) {
 	// If the source specifies explicit repos, build the list directly
 	// without calling the GitHub API.
@@ -4340,6 +4351,7 @@ func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig)
 	if err != nil {
 		return nil, err
 	}
+	repos = slices.DeleteFunc(slices.Clone(repos), isTemporaryPrivateFork)
 
 	maxRepos := source.MaxRepos
 	if maxRepos == 0 {
