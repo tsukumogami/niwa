@@ -373,7 +373,9 @@ type PayloadRequest struct {
 	// with no context install behind it passes zero.
 	ContextChainBytes int
 
-	// writes logs what this writes when a retry is running; nil otherwise.
+	// writes logs what this writes at the instance level when a retry is
+	// running. It is nil for every other command, and for what is written into
+	// a repository, whose directory a failed retry clears instead.
 	writes *retryWrites
 }
 

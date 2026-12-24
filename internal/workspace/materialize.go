@@ -206,7 +206,9 @@ type MaterializeContext struct {
 	// The worktree path never sets it (see repoMaterializeInputs).
 	StrictSecrets bool
 
-	// writes logs what this writes when a retry is running; nil otherwise.
+	// writes logs what this writes at the instance level when a retry is
+	// running. It is nil for every other command, and for what is written into
+	// a repository, whose directory a failed retry clears instead.
 	writes *retryWrites
 }
 

@@ -207,7 +207,8 @@ func (e *retrySnapshotEntry) same(o *retrySnapshotEntry) bool {
 // back to what it was just before the step only while it is still what the
 // step left; one something else has changed, replaced or deleted since is
 // left as it is. A directory a step made goes only when nothing is in it.
-// It returns every error it met and goes on past each one.
+// So is one that can't be read. It returns every error it met while changing
+// something and goes on past each one.
 //
 // Each path is looked at right before it is changed. A change that lands in
 // that short gap is lost.
@@ -223,8 +224,7 @@ func (w *retryWrites) undo() error {
 			}
 			now, err := readRetryEntry(c.path)
 			if err != nil {
-				errs = append(errs, err)
-				continue
+				continue // left as it is; retrySnapshot.changed names it
 			}
 			if !now.same(c.after) || !w.reachable(c.path) {
 				continue
@@ -243,12 +243,12 @@ func (w *retryWrites) undo() error {
 			}
 			now, err := readRetryEntry(c.path)
 			if err != nil {
-				errs = append(errs, err)
-				continue
+				continue // left as it is; retrySnapshot.changed names it
 			}
 			ours := now.same(c.after)
 			if ours && now != nil && now.mode.Type() != c.before.mode.Type() {
-				// The loop above left it there: somebody added to it.
+				// The loop above left it there: somebody added to it, or it
+				// couldn't be removed.
 				continue
 			}
 			if !ours && !(now == nil && cleared[c.path]) || !w.reachable(c.path) {

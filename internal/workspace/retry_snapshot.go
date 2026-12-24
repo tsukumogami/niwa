@@ -31,8 +31,7 @@ var errRetrySnapshotTooLarge = errors.New("the instance's files outside its repo
 type retrySnapshot struct {
 	root string
 	// repoDirs are the repository directories the configuration or the state
-	// lists. The snapshot never reads below one, and a restore never
-	// touches one.
+	// lists. Neither the snapshot nor changed looks inside one.
 	repoDirs map[string]bool
 	entries  map[string]retrySnapshotEntry
 }
