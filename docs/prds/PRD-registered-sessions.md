@@ -105,7 +105,8 @@ niwa, without its setup, its command gate and its record of who may do what.
 - **R5. Another program's session.** A registration that names a different program
   or copy from the hold's is refused. The refusal names the program and copy that
   have it.
-- **R6. Refusals.** Each has its reason word and changes no record on disk:
+- **R6. Refusals.** The first case that applies gives the reason word, and no record on disk
+  changes:
 
 | Case | Reason word |
 |---|---|
@@ -237,7 +238,7 @@ niwa's maintainer decides these. Until then niwa does what each entry says, and 
 criteria test that. The other requirements hold whichever way they go.
 
 - **W1. The grant.** What authority a registered session may be given. Until then a
-  registration records no named authority and the level `strict`, as a review `niwa watch`
+  new session's registration records no named authority and the level `strict`, as a review `niwa watch`
   starts gets by default. The gate refuses what a session with no grant is refused. A person
   can still change either with `niwa authority change`.
 - **W2. The session a call acts for.** How a program says that a registration is
@@ -276,7 +277,9 @@ stands in for the session's process, as held sessions' tests do.
   A first registration of a session already running in a program succeeds and answers
   yes. (R4, R25)
 - [ ] **AC23.** After the hold's file is deleted, registering again succeeds, says the
-  hold was missing, and puts it back with the same dispatch id. (R4)
+  hold was missing, and puts it back with the same dispatch id. After a clear, another
+  program can register the finished session, which keeps its dispatch id and a changed
+  grant. (R4)
 - [ ] **AC4.** Registering a held session is refused for another copy of the same program,
   and for another program with the same copy id. Each refusal names the hold's program
   and copy, and no record changes. (R5)
@@ -318,10 +321,11 @@ stands in for the session's process, as held sessions' tests do.
 - [ ] **AC27.** Every refusal in AC9, AC10 and AC12 gives the program, copy, start of the
   hold, whether the session runs, the process when it does, and the clearing
   command. (R10)
-- [ ] **AC11.** Adding an authority to a registered session with `niwa authority change`
-  succeeds, starts and signals no process, and reports its notice as pending. The next
-  guarded command that authority covers is allowed. After it's removed, the next one is
-  denied. `niwa mode set` records the mode as it does today. (R11, R26)
+- [ ] **AC11.** In a workspace whose limits allow both, one `niwa authority change` adds
+  `close-issue` to a registered session and moves its level to `autonomous`. It succeeds,
+  starts and signals no process, and reports its notice as pending. The next `gh issue
+  close` is allowed. After `close-issue` is removed, the next one is denied. `niwa mode set`
+  records the mode as it does today. (R11, R26)
 - [ ] **AC12.** `destroy --force`, `reset --force` and `cleanup --discard-unpushed` refuse
   a registered session's folder, running and not running, and go ahead on an unregistered
   twin. A running process is still alive after. Once the hold is cleared, `destroy`
