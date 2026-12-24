@@ -1778,14 +1778,15 @@ session's id. So right before anything in it is removed, niwa checks that:
   `state.json` in this one, when there is one, names the session;
 - Claude Code lists neither the session nor any other the directory could
   belong to, and no other session record of the workspace could name it;
-- no process works in it or holds a file in it open;
+- no process works in it or holds a file in it open. A process niwa isn't allowed
+  to read isn't seen, as in every other removal;
 - it passes the same check for links, owners and modes as before a `claude rm`;
 - the rule that judges every job directory lets it go;
 - on Linux, nothing is mounted in it. A folder mounted from elsewhere looks like
   any other, but its files live outside the job directory. The message names the
   mount point, which has to be unmounted first.
 
-Anything that can't be read keeps it. `niwa destroy --force` and `niwa cleanup
+Anything else that can't be read keeps it. `niwa destroy --force` and `niwa cleanup
 --discard-unpushed` waive the rule's judgment and nothing else. The removal then works
 from an open descriptor of the directory, follows no link and doesn't leave its
 filesystem. It gives a read-only directory below it the owner's write permission,
@@ -1803,10 +1804,10 @@ session Claude Code no longer lists, `niwa destroy --workspace`, and `niwa
 destroy` in a workspace with no instances, keep the workspace, name the directory
 and the `niwa cleanup` command that removes it. A damaged record doesn't keep the
 workspace: when a job directory is there for the session its file is named by,
-niwa leaves that directory alone and names it in the last lines of its output.
-When the cleanup keeps the directory as well, `--keep-session`
-removes the workspace without looking; the directory then stays with no record
-leading to it, for you to remove by hand.
+niwa leaves that directory alone and names it in the last lines of its output,
+or says there that it can't tell. When the cleanup keeps the directory as well,
+`--keep-session` removes the workspace without looking, so no line names a
+directory; it then stays with no record leading to it, for you to remove by hand.
 
 When Claude Code's sessions can't be listed, `niwa destroy` and `niwa destroy
 --workspace` stop before they remove anything. `niwa destroy --force` still

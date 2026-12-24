@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -716,6 +717,25 @@ func TestDestroyWorkspaceNamesTheJobDirectoryOfADamagedRecord(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// After the destroy nothing leads to such a directory, so a reading that names
+// no record, a session store that can't be listed among them, gets a line too.
+func TestDamagedRecordsWithoutAFileNameGetALine(t *testing.T) {
+	vetHome(t, ownerSID[:8])
+	root := t.TempDir()
+	// A file in the store's place can't be listed.
+	writeTestFile(t, workspace.SessionsDir(root), "")
+	for name, d := range map[string]damagedRecords{
+		"a store that can't be listed": readDamagedRecords(root),
+		"an error without a file":      {errors.New("no file in this one")},
+	} {
+		var out bytes.Buffer
+		d.report(&out, newClaudeCalls(root))
+		if len(d) != 1 || !strings.Contains(out.String(), "whether a session left a job directory is unknown: "+removal.ScrubEvidence(d[0].Error(), 400)) {
+			t.Errorf("%s: printed %q for %v", name, out.String(), d)
 		}
 	}
 }

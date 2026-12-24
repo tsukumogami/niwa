@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,44 +149,37 @@ func refuseRecordsLeftWithRoot(ctx context.Context, f *removalpass.JobDirFinishe
 	return nil
 }
 
-// damagedRecords is the session records of a workspace that couldn't be read
-// or parsed when its removal began: the reason for each, under its file's name.
-// One damaged file doesn't hold up a whole workspace, so the records go with
-// it, and niwa never removes a job directory on such a record's word. report
-// names the directories, since nothing else leads to them afterwards.
-type damagedRecords map[string]error
+// damagedRecords is why each session record of a workspace that couldn't be
+// read or parsed when its removal began couldn't, or why none could. One
+// damaged file doesn't hold up a whole workspace, so the records go with it,
+// and niwa never removes a job directory on such a record's word. report names
+// the directories, since nothing else leads to them afterwards.
+type damagedRecords []error
 
 // readDamagedRecords reads the damaged session records of the workspace at
-// root. An unread error names its record's file.
+// root.
 func readDamagedRecords(root string) damagedRecords {
 	_, unread, err := workspace.ReadSessionStore(root)
-	if err != nil || len(unread) == 0 {
-		return nil
-	}
-	entries, err := os.ReadDir(workspace.SessionsDir(root))
 	if err != nil {
-		return nil
+		return damagedRecords{err}
 	}
-	damaged := damagedRecords{}
-	for _, e := range entries {
-		for _, why := range unread {
-			if strings.Contains(why.Error(), " session record "+e.Name()+": ") {
-				damaged[e.Name()] = why
-			}
-		}
-	}
-	return damaged
+	return unread
 }
 
 // report prints one line for each record whose session's job directory is
 // still there, found by the session id the record's file is named by, and one
-// for each where niwa can't tell. A record whose session left none prints
+// for each where niwa can't tell. Only a record whose session left none prints
 // nothing.
 func (d damagedRecords) report(out io.Writer, cc *removalpass.ClaudeCalls) {
 	f := &removalpass.JobDirFinisher{Calls: cc}
-	for _, file := range slices.Sorted(maps.Keys(d)) {
-		why := removal.ScrubEvidence(d[file].Error(), 400)
-		id := strings.TrimSuffix(file, ".json")
+	for _, e := range d {
+		why := removal.ScrubEvidence(e.Error(), 400)
+		var rec *workspace.UnreadRecordError
+		if !errors.As(e, &rec) {
+			fmt.Fprintf(out, "niwa: whether a session left a job directory is unknown: %s\n", why)
+			continue
+		}
+		id := strings.TrimSuffix(rec.File, ".json")
 		if !workspace.ValidSessionID(id) {
 			fmt.Fprintf(out, "niwa: whether a session left a job directory is unknown: its record's file name is no session id, and the record couldn't be read: %s\n", why)
 			continue
