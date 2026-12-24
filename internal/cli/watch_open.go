@@ -146,7 +146,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	}
 	checkOptions := watch.CheckSessionPermissionMode
 	if store != nil {
-		if watch.VerifyDocumentSettings(merged, rec.InstancePath, false, *store) != nil {
+		if watch.VerifyDocumentSettings(merged, rec.InstancePath, *store) != nil {
 			return errors.New(badSettings)
 		}
 	} else {
@@ -154,7 +154,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 		if err != nil {
 			return fmt.Errorf("the sandbox posture a review's settings are checked under can't be resolved (%v)", err)
 		}
-		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox, false) != nil {
+		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox) != nil {
 			return errors.New(badSettings + " (if watch_sandbox was changed after it was staged, change it back to open it)")
 		}
 		checkOptions = func(opts []string) error { return watch.CheckReviewSavedOptions(opts, plan.sandbox) }

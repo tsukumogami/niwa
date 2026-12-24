@@ -556,9 +556,6 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // and the filesystem guard are added in every mode, and the Bash/Read/Glob/Grep
 // auto-allow in sandbox mode.
 //
-// ask doesn't change anything written here; it stays so callers that still
-// resolve the posture don't have to change.
-//
 // The re-verification is the per-instance check that runs before launch; a dropped or
 // relaxed stanza or hook means the PR must not be launched.
 //
@@ -566,7 +563,7 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // file with the hash of the bytes written, when what it merged from was niwa's own
 // (see workspace.RecordManagedFile), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
-func ApplyReviewSettings(instancePath string, sandbox, _ bool) error {
+func ApplyReviewSettings(instancePath string, sandbox bool) error {
 	return applyContainedSettings(instancePath, sandbox, nil, "", "")
 }
 
@@ -588,7 +585,7 @@ func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) e
 // is never staged without the sandbox, so there is no sandbox flag. plugin is
 // the plugin the session is launched with, the only one whose skills it may
 // run (see GuardSkillDecision).
-func ApplyDocumentSettings(instancePath string, _ bool, store KotoStore, plugin string) error {
+func ApplyDocumentSettings(instancePath string, store KotoStore, plugin string) error {
 	if err := store.validate(); err != nil {
 		return fmt.Errorf("apply document settings: %w", err)
 	}
@@ -1033,9 +1030,8 @@ func CheckReviewSettingsSources(instancePath string) error {
 // disableAllHooks that isn't false, or a missing one, which would leave it to
 // another settings file. In sandbox mode so does a relaxed no-egress stanza
 // (enabled, empty allowedDomains, failIfUnavailable, no unsandboxed escape
-// hatch) or a permissions.deny without WebFetchDenyRule. ask is ignored, as in
-// ApplyReviewSettings.
-func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, _ bool) error {
+// hatch) or a permissions.deny without WebFetchDenyRule.
+func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox bool) error {
 	return verifyContainedSettings(merged, instancePath, sandbox, nil)
 }
 
@@ -1043,7 +1039,7 @@ func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox, _
 // session: the sandbox is required, its filesystem block must be exactly
 // the one store's (see KotoStore.filesystemStanza), and the read guard hook
 // for the store and the skill guard must be present.
-func VerifyDocumentSettings(merged map[string]any, instancePath string, _ bool, store KotoStore) error {
+func VerifyDocumentSettings(merged map[string]any, instancePath string, store KotoStore) error {
 	return verifyContainedSettings(merged, instancePath, true, &store)
 }
 

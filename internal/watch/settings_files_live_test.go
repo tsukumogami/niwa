@@ -125,7 +125,7 @@ func TestReviewSettingsFilesUnwritable_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true, false); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)

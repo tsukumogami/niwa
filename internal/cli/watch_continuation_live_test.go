@@ -125,7 +125,7 @@ func TestResumedSessionDeniesEgress_OnHarness(t *testing.T) {
 			// woken process then has only the on-disk stanza to go by.
 			r := h.stage(t, ctx, "stanza", false)
 			h.stopAndSettle(t, ctx, r)
-			if err := watch.ApplyReviewSettings(r.inst, true, r.ask); err != nil {
+			if err := watch.ApplyReviewSettings(r.inst, true); err != nil {
 				t.Fatalf("writing the sandbox stanza after settle: %v", err)
 			}
 			digest, err := watch.ReviewSettingsDigest(r.inst)
@@ -178,12 +178,11 @@ type liveGateHarness struct {
 	insts      []string
 }
 
-// liveGateReview is one staged review: its instance, the write posture its
-// stage resolved, the staged record a continuation would hold for it, and the
-// probe token its first turn was scripted under.
+// liveGateReview is one staged review: its instance, the staged record a
+// continuation would hold for it, and the probe token its first turn was
+// scripted under.
 type liveGateReview struct {
 	inst  string
-	ask   bool
 	rec   watch.StagedRecord
 	token string
 }
@@ -315,9 +314,9 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 		provision(inst)
 	}
 	var postureOut bytes.Buffer
-	ask := resolveAskPosture(&postureOut, inst, true)
-	t.Logf("live gate: write posture for %s: ask=%v %s", name, ask, strings.TrimSpace(postureOut.String()))
-	if err := watch.ApplyReviewSettings(inst, stanza, ask); err != nil {
+	trusted := resolveAskPosture(&postureOut, inst, true)
+	t.Logf("live gate: trust for %s: %v %s", name, trusted, strings.TrimSpace(postureOut.String()))
+	if err := watch.ApplyReviewSettings(inst, stanza); err != nil {
 		t.Fatalf("applying the review settings: %v", err)
 	}
 	digest := ""
@@ -348,7 +347,7 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	_, rerr := os.Stat(ready)
 	t.Logf("live gate: staged %s (short %s) in %s; first turn wrote ready.txt=%v", sid, short, name, rerr == nil)
 
-	return &liveGateReview{inst: inst, ask: ask, token: token, rec: watch.StagedRecord{
+	return &liveGateReview{inst: inst, token: token, rec: watch.StagedRecord{
 		Handle:         slug,
 		InstancePath:   inst,
 		SessionID:      sid,

@@ -69,7 +69,7 @@ func containsWith(cmds []string, parts ...string) bool {
 func assertReviewSettingsCarryDenies(t *testing.T, inst string, sandbox bool) map[string]any {
 	t.Helper()
 	doc := readReviewSettingsDoc(t, inst)
-	if err := watch.VerifyReviewSettings(doc, inst, sandbox, false); err != nil {
+	if err := watch.VerifyReviewSettings(doc, inst, sandbox); err != nil {
 		t.Errorf("review settings do not verify: %v", err)
 	}
 	bash := preToolUseCommands(doc, "Bash")

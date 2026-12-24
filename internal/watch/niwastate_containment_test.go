@@ -194,32 +194,30 @@ func asList(v any) []any {
 }
 
 func TestSandboxSettings1055_ReviewBashCannotWriteItsNiwaState(t *testing.T) {
-	for _, ask := range []bool{false, true} {
-		root := niwaStateFixture(t)
-		if err := ApplyReviewSettings(root, true, ask); err != nil {
-			t.Fatal(err)
+	root := niwaStateFixture(t)
+	if err := ApplyReviewSettings(root, true); err != nil {
+		t.Fatal(err)
+	}
+	settings := readSettings(t, root)
+	for _, rel := range []string{".niwa/instance.json", ".niwa/watch-handled", ".niwa/new-record.json", "state-link/instance.json"} {
+		if sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
+			t.Errorf("review: the sandbox settings let Bash write %s; a session can write .niwa/instance.json and the rest of its instance's .niwa/", rel)
 		}
-		settings := readSettings(t, root)
-		for _, rel := range []string{".niwa/instance.json", ".niwa/watch-handled", ".niwa/new-record.json", "state-link/instance.json"} {
-			if sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
-				t.Errorf("review (ask=%v): the sandbox settings let Bash write %s; a session can write .niwa/instance.json and the rest of its instance's .niwa/", ask, rel)
-			}
+	}
+	for _, rel := range []string{"draft.md", "pr-clone/.niwa/instance.json"} {
+		if !sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
+			t.Errorf("review: the sandbox settings refuse Bash a write to %s", rel)
 		}
-		for _, rel := range []string{"draft.md", "pr-clone/.niwa/instance.json"} {
-			if !sandboxBashWrite(t, settings, root, filepath.Join(root, filepath.FromSlash(rel))) {
-				t.Errorf("review (ask=%v): the sandbox settings refuse Bash a write to %s", ask, rel)
-			}
-		}
-		if err := VerifyReviewSettings(settings, root, true, ask); err != nil {
-			t.Errorf("review (ask=%v): VerifyReviewSettings on what ApplyReviewSettings wrote: %v", ask, err)
-		}
+	}
+	if err := VerifyReviewSettings(settings, root, true); err != nil {
+		t.Errorf("review: VerifyReviewSettings on what ApplyReviewSettings wrote: %v", err)
 	}
 }
 
 func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 	root := niwaStateFixture(t)
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(root, false, store, "flow"); err != nil {
+	if err := ApplyDocumentSettings(root, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	settings := readSettings(t, root)
@@ -233,7 +231,7 @@ func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 			t.Errorf("document: the sandbox settings refuse Bash a write to %s", p)
 		}
 	}
-	if err := VerifyDocumentSettings(settings, root, false, store); err != nil {
+	if err := VerifyDocumentSettings(settings, root, store); err != nil {
 		t.Errorf("VerifyDocumentSettings on what ApplyDocumentSettings wrote: %v", err)
 	}
 }
@@ -243,22 +241,22 @@ func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 // rule before 1055), and a document session's block without the entry.
 func TestSandboxSettings1055_VerifyRequiresTheNiwaDeny(t *testing.T) {
 	root := niwaStateFixture(t)
-	if err := ApplyReviewSettings(root, true, false); err != nil {
+	if err := ApplyReviewSettings(root, true); err != nil {
 		t.Fatal(err)
 	}
 	review := readSettings(t, root)
 	delete(review["sandbox"].(map[string]any), "filesystem")
-	if err := VerifyReviewSettings(review, root, true, false); err == nil {
+	if err := VerifyReviewSettings(review, root, true); err == nil {
 		t.Error("VerifyReviewSettings accepted a sandboxed review whose Bash can write .niwa/instance.json")
 	}
 	review = readSettings(t, root)
 	review["sandbox"].(map[string]any)["filesystem"].(map[string]any)["allowWrite"] = []any{t.TempDir()}
-	if err := VerifyReviewSettings(review, root, true, false); err == nil {
+	if err := VerifyReviewSettings(review, root, true); err == nil {
 		t.Error("VerifyReviewSettings accepted a review holding a write path outside its instance")
 	}
 
 	store := testKotoStore(t)
-	if err := ApplyDocumentSettings(root, false, store, "flow"); err != nil {
+	if err := ApplyDocumentSettings(root, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	doc := readSettings(t, root)
@@ -270,7 +268,7 @@ func TestSandboxSettings1055_VerifyRequiresTheNiwaDeny(t *testing.T) {
 		}
 	}
 	fsb["denyWrite"] = kept
-	if err := VerifyDocumentSettings(doc, root, false, store); err == nil {
+	if err := VerifyDocumentSettings(doc, root, store); err == nil {
 		t.Error("VerifyDocumentSettings accepted a document session whose Bash can write .niwa/instance.json")
 	}
 }
@@ -304,8 +302,8 @@ func TestContainment_ASessionCannotWriteItsStagedRecord(t *testing.T) {
 	}
 
 	for kind, apply := range map[string]func() error{
-		"review":   func() error { return ApplyReviewSettings(root, true, false) },
-		"document": func() error { return ApplyDocumentSettings(root, false, store, "flow") },
+		"review":   func() error { return ApplyReviewSettings(root, true) },
+		"document": func() error { return ApplyDocumentSettings(root, store, "flow") },
 	} {
 		if err := apply(); err != nil {
 			t.Fatal(err)

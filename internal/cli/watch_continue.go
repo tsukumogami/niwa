@@ -576,7 +576,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 			"the review settings in .claude/settings.json couldn't be re-applied; a settings file that doesn't parse, or one that sets disableAllHooks, refuses the wake")
 	}
 	merged, err := readReviewSettings(inst)
-	if err != nil || watch.VerifyReviewSettings(merged, inst, sandbox, ask) != nil {
+	if err != nil || watch.VerifyReviewSettings(merged, inst, sandbox) != nil {
 		return false, "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json don't verify after re-applying them")
 	}

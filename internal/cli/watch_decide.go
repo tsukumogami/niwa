@@ -1083,7 +1083,7 @@ func (d *decideRun) tamperCheck() error {
 	if d.rec.GuardPath != "" {
 		watch.RenameGuardPath(merged, d.rec.GuardPath)
 	}
-	if err := watch.VerifyDocumentSettings(merged, inst, false, d.store); err != nil {
+	if err := watch.VerifyDocumentSettings(merged, inst, d.store); err != nil {
 		return refuseDecide(decideStagedEarlier, "an older niwa staged this session, and its settings aren't the ones this niwa requires. %s", discardDocumentAdvice(d.rec))
 	}
 	if err := watch.CheckStoreTree(d.store.Live); err != nil {

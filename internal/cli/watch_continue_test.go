@@ -171,8 +171,8 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	if setup.BeforeApply != nil {
 		setup.BeforeApply(t, f.inst)
 	}
-	ask := resolveAskPosture(io.Discard, f.inst, sandbox)
-	if err := watch.ApplyReviewSettings(f.inst, sandbox, ask); err != nil {
+	resolveAskPosture(io.Discard, f.inst, sandbox)
+	if err := watch.ApplyReviewSettings(f.inst, sandbox); err != nil {
 		t.Fatalf("staging the review settings: %v", err)
 	}
 	f.stageDigest, err = watch.ReviewSettingsDigest(f.inst)

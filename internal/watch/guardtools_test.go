@@ -139,7 +139,7 @@ func TestGuardToolsRefusesEveryCallAnAgentMakes(t *testing.T) {
 func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 	for _, sandbox := range []bool{true, false} {
 		inst := t.TempDir()
-		if err := ApplyReviewSettings(inst, sandbox, false); err != nil {
+		if err := ApplyReviewSettings(inst, sandbox); err != nil {
 			t.Fatal(err)
 		}
 		got := readSettings(t, inst)

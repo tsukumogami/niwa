@@ -81,7 +81,7 @@ func TestDocumentKotoStoreSandbox_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyDocumentSettings(inst, false, store, "flow"); err != nil {
+	if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
 		t.Fatalf("inconclusive: applying the document settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)

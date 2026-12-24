@@ -200,7 +200,7 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 		`{"schema_version":1,"template_path":"`+store.Live+`/cache/t.json"}`+"\n")
 	writeDecideFile(t, filepath.Join(store.Live, "cache", "t.json"), "{}")
 
-	if err := watch.ApplyDocumentSettings(f.inst, false, store, "flow"); err != nil {
+	if err := watch.ApplyDocumentSettings(f.inst, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	digest, err := watch.ReviewSettingsDigest(f.inst)

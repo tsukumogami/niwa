@@ -469,11 +469,11 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return err
 	}
 	storeCreated = true
-	askPosture := resolveAskPosture(stderr, instancePath, true)
+	resolveAskPosture(stderr, instancePath, true)
 	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
 		return err
 	}
-	if err := watch.ApplyDocumentSettings(instancePath, askPosture, store, s.layout.Plugin()); err != nil {
+	if err := watch.ApplyDocumentSettings(instancePath, store, s.layout.Plugin()); err != nil {
 		return err
 	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)

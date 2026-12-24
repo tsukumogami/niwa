@@ -129,7 +129,7 @@ func TestWatchDiscard1055_ASessionCantRecordItsFileAsNiwas(t *testing.T) {
 	// The staged-pass harness stages with watch_sandbox off, where Bash is
 	// not contained at all. Write the settings a sandboxed stage writes, so
 	// the Bash route is judged as a contained review's is.
-	if err := watch.ApplyReviewSettings(rec.InstancePath, true, false); err != nil {
+	if err := watch.ApplyReviewSettings(rec.InstancePath, true); err != nil {
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(rec.InstancePath, ".niwa", "instance.json")

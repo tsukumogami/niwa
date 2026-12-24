@@ -20,13 +20,13 @@ func putSettingsFile(t *testing.T, inst, name, doc string) {
 	}
 }
 
-// Every posture writes the one mode, over whatever the workspace had, and the
+// Both values of watch_sandbox write the one mode, over whatever the workspace had, and the
 // check refuses settings without it.
 func TestReviewSettingsNameTheMode(t *testing.T) {
-	for _, mode := range []struct{ sandbox, ask bool }{{true, true}, {true, false}, {false, false}, {false, true}} {
+	for _, mode := range reviewModes {
 		inst := t.TempDir()
 		putSettingsFile(t, inst, "settings.json", `{"permissions":{"defaultMode":"bypassPermissions","deny":["Bash(rm:*)"]}}`)
-		if err := ApplyReviewSettings(inst, mode.sandbox, mode.ask); err != nil {
+		if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
 			t.Fatalf("%+v: %v", mode, err)
 		}
 		got := readSettings(t, inst)
@@ -40,23 +40,23 @@ func TestReviewSettingsNameTheMode(t *testing.T) {
 		if got["disableAllHooks"] != false {
 			t.Errorf("%+v: disableAllHooks = %v, want false", mode, got["disableAllHooks"])
 		}
-		if err := VerifyReviewSettings(got, inst, mode.sandbox, mode.ask); err != nil {
+		if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
 			t.Errorf("%+v: the written settings don't verify: %v", mode, err)
 		}
 
 		for _, bad := range []any{"default", "bypassPermissions", "", nil} {
 			perms["defaultMode"] = bad
-			if err := VerifyReviewSettings(got, inst, mode.sandbox, mode.ask); err == nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox); err == nil {
 				t.Errorf("%+v: settings with defaultMode %v verify", mode, bad)
 			}
 		}
 		delete(perms, "defaultMode")
-		if err := VerifyReviewSettings(got, inst, mode.sandbox, mode.ask); err == nil {
+		if err := VerifyReviewSettings(got, inst, mode.sandbox); err == nil {
 			t.Errorf("%+v: settings with no defaultMode verify", mode)
 		}
 		perms["defaultMode"] = ReviewPermissionMode
 		delete(got, "disableAllHooks")
-		if err := VerifyReviewSettings(got, inst, mode.sandbox, mode.ask); err == nil {
+		if err := VerifyReviewSettings(got, inst, mode.sandbox); err == nil {
 			t.Errorf("%+v: settings that leave disableAllHooks to another file verify", mode)
 		}
 	}
@@ -65,7 +65,7 @@ func TestReviewSettingsNameTheMode(t *testing.T) {
 func TestReviewSettingsRefuseWhatCannotCarryTheMode(t *testing.T) {
 	inst := t.TempDir()
 	putSettingsFile(t, inst, "settings.json", `{"permissions":"all"}`)
-	if err := ApplyReviewSettings(inst, false, false); err == nil {
+	if err := ApplyReviewSettings(inst, false); err == nil {
 		t.Error("settings whose permissions isn't an object were accepted")
 	}
 
@@ -82,7 +82,7 @@ func TestReviewSettingsRefuseWhatCannotCarryTheMode(t *testing.T) {
 		if err := CheckReviewSettingsSources(inst); (err != nil) != refused {
 			t.Errorf("settings.local.json %s: CheckReviewSettingsSources = %v, want refused %v", doc, err, refused)
 		}
-		if err := ApplyReviewSettings(inst, true, false); (err != nil) != refused {
+		if err := ApplyReviewSettings(inst, true); (err != nil) != refused {
 			t.Errorf("settings.local.json %s: ApplyReviewSettings = %v, want refused %v", doc, err, refused)
 		}
 	}
@@ -258,19 +258,17 @@ func TestReviewHooksApproveWhatTheModeWouldRefuse(t *testing.T) {
 		approve   string
 		autoAllow int
 	}{{true, "--approve inside", 1}, {false, "--approve draft", 0}} {
-		for _, ask := range []bool{true, false} {
-			inst := t.TempDir()
-			if err := ApplyReviewSettings(inst, tc.sandbox, ask); err != nil {
-				t.Fatal(err)
-			}
-			got := readSettings(t, inst)
-			cmd := preToolUseCommand(t, got, fsGuardMatcher)
-			if !strings.Contains(cmd, tc.approve) || strings.Contains(cmd, "--ask-outside") {
-				t.Errorf("sandbox=%v ask=%v: the write guard runs %q, want %s", tc.sandbox, ask, cmd, tc.approve)
-			}
-			if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != tc.autoAllow {
-				t.Errorf("sandbox=%v ask=%v: %d auto-allow hooks, want %d", tc.sandbox, ask, n, tc.autoAllow)
-			}
+		inst := t.TempDir()
+		if err := ApplyReviewSettings(inst, tc.sandbox); err != nil {
+			t.Fatal(err)
+		}
+		got := readSettings(t, inst)
+		cmd := preToolUseCommand(t, got, fsGuardMatcher)
+		if !strings.Contains(cmd, tc.approve) || strings.Contains(cmd, "--ask-outside") {
+			t.Errorf("sandbox=%v: the write guard runs %q, want %s", tc.sandbox, cmd, tc.approve)
+		}
+		if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != tc.autoAllow {
+			t.Errorf("sandbox=%v: %d auto-allow hooks, want %d", tc.sandbox, n, tc.autoAllow)
 		}
 	}
 }
@@ -281,18 +279,18 @@ func TestReviewHooksApproveWhatTheModeWouldRefuse(t *testing.T) {
 // applied them.
 func TestReviewSettingsAfterTheSandboxIsTurnedOff(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true, false); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatal(err)
 	}
 	staged := readSettings(t, inst)
-	if err := VerifyReviewSettings(staged, inst, false, false); err == nil {
+	if err := VerifyReviewSettings(staged, inst, false); err == nil {
 		t.Error("settings staged under required verify under off before a continuation")
 	}
-	if err := ApplyReviewSettings(inst, false, false); err != nil {
+	if err := ApplyReviewSettings(inst, false); err != nil {
 		t.Fatal(err)
 	}
 	got := readSettings(t, inst)
-	if err := VerifyReviewSettings(got, inst, false, false); err != nil {
+	if err := VerifyReviewSettings(got, inst, false); err != nil {
 		t.Errorf("the re-applied settings don't verify: %v", err)
 	}
 	was, _ := json.Marshal(staged["sandbox"])

@@ -1986,9 +1986,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 
-	// Mark a sandboxed review's instance trusted when it can be. The answer
-	// doesn't change what the settings say (see watch.ApplyReviewSettings).
-	askPosture := resolveAskPosture(cmd.ErrOrStderr(), instancePath, plan.sandbox)
+	// Mark a sandboxed review's instance trusted when it can be. The settings
+	// are the same either way.
+	resolveAskPosture(cmd.ErrOrStderr(), instancePath, plan.sandbox)
 
 	// Apply the review-session settings: always the post-guard rule, plus the OS
 	// no-egress sandbox stanza when plan.sandbox, with the permission mode and the
@@ -2003,7 +2003,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName); err != nil {
 		return err
 	}
-	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, askPosture); err != nil {
+	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox); err != nil {
 		return err
 	}
 	// The digest of what Claude Code loads from the instance root, taken right
