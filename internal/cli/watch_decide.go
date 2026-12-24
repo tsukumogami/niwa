@@ -805,7 +805,7 @@ func (d *decideRun) waitingCheck() (openQuestion, error) {
 	}
 	q, ok := parseOpenQuestion(out, d.rec.StagedSession)
 	if !ok {
-		return openQuestion{}, refuseDecide(decideNotWaiting, "no open question is addressed to %s; the session hasn't asked for a decision yet, or stopped without one. If what it wrote says its stage needs an agent, it won't ask. %s", d.rec.StagedSession, discardDocumentAdvice(d.rec))
+		return openQuestion{}, refuseDecide(decideNotWaiting, "no open question is addressed to %s; the session hasn't asked for a decision yet, or stopped without one. If what it wrote says it stopped before finishing, it won't ask. In that case: %s", d.rec.StagedSession, discardDocumentAdvice(d.rec))
 	}
 	if _, code, err := d.kotoIn(snap, "status", q.Session); err != nil || code != 0 {
 		return openQuestion{}, refuseDecide(decideNotWaiting, "koto status on %s didn't succeed (%s)", q.Session, kotoOutcome(code, err))

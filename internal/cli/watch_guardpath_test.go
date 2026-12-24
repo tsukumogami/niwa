@@ -208,8 +208,8 @@ func TestReviewFollowup_ReplacesTheRecordedGuardPath(t *testing.T) {
 	}
 }
 
-// Where discard isn't the way on, open's refusal says so: decide still settles
-// a session whose recorded niwa is gone, and discard keeps one whose koto
+// Where discard isn't the way on, open's refusal says so: decide doesn't
+// need a recorded niwa that's gone, and discard keeps one whose koto
 // store can't be placed.
 func TestWatchOpenDocument_RefusalsDecideOrDiscardCantFollow(t *testing.T) {
 	t.Run("recorded niwa gone", func(t *testing.T) {
@@ -228,7 +228,7 @@ func TestWatchOpenDocument_RefusalsDecideOrDiscardCantFollow(t *testing.T) {
 		if err == nil || len(attached) != 0 {
 			t.Fatalf("attached %v, err %v; want a refusal", attached, err)
 		}
-		decide := strings.Index(err.Error(), "niwa watch decide "+decideTestHandle+" still settles it")
+		decide := strings.Index(err.Error(), "try niwa watch decide "+decideTestHandle+" accept|discard first")
 		if decide < 0 || strings.Index(err.Error(), discardDocumentAdvice(f.rec)) < decide {
 			t.Errorf("the refusal doesn't name decide before discard: %v", err)
 		}

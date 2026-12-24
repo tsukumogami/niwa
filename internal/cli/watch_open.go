@@ -265,7 +265,7 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		if err := watchOpenContainedFunc(ctx, rec, &store); err != nil {
 			advice := discardDocumentAdvice(rec)
 			if errors.Is(err, errRecordedNiwaGone) {
-				advice = fmt.Sprintf("If its question is open, niwa watch decide %s still settles it. If not: %s", handle, advice)
+				advice = fmt.Sprintf("If its question is open, try niwa watch decide %s accept|discard first: it doesn't need that niwa. If not: %s", handle, advice)
 			}
 			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w. %s", label, handle, err, advice)
 		}

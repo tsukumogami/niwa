@@ -473,7 +473,7 @@ func TestBuildDocumentPromptCarriesNoBody(t *testing.T) {
 	run, ask, _ := strings.Cut(steps, "\n4. ")
 	for step, want := range map[string]string{
 		run: "If the workflow's own review of the draft needs no agent, run it. If the stage needs an agent anywhere",
-		ask: "If it needed an agent, or you had to stop before the draft was finished, STOP without raising the question. A refused call you worked around",
+		ask: "If it needed an agent, or you had to stop before the draft was finished, STOP without raising the question. If a call was refused and you finished the draft without it",
 	} {
 		if !strings.Contains(step, want) {
 			t.Errorf("a step lacks %q: %s", want, step)
