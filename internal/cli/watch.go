@@ -1802,7 +1802,7 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 			u.SessionID = ids[0]
 		}
 		if rec.IsDocument() {
-			if by := ruleKeeps(root, u); len(by) > 0 {
+			if by := keptUnitsByRule(root, u); len(by) > 0 {
 				withdrawKeptReviewTrust(rec.InstancePath)
 				return keepDocument("the removal rule kept its instance: " + keptWhys(by))
 			}

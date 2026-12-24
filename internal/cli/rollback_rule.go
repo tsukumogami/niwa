@@ -72,17 +72,17 @@ type rollbackUnit struct {
 // keeps the instance. The record stays when the destroy then fails, since
 // part of the instance may be gone.
 func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
-	kept := ruleKeeps(workspaceRoot, u)
+	kept := keptUnitsByRule(workspaceRoot, u)
 	for _, k := range kept {
 		reportKeptUnit(w, k)
 	}
 	return len(kept) > 0
 }
 
-// ruleKeeps is keptByRule for a caller that words the kept line itself: it
+// keptUnitsByRule is keptByRule for a caller that words the kept line itself: it
 // prints nothing and returns what kept the instance, the first keeping check
 // first, or nothing when the caller may destroy it.
-func ruleKeeps(workspaceRoot string, u rollbackUnit) []keptUnit {
+func keptUnitsByRule(workspaceRoot string, u rollbackUnit) []keptUnit {
 	name := u.name()
 	verdict, unasked := judgeByRule(workspaceRoot, u)
 	if unasked != "" {
