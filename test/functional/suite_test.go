@@ -80,7 +80,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 
 	if calls := ghCalls(); calls != "" {
-		fmt.Fprintf(os.Stderr, "FAIL: the suite reached a gh it didn't expect:\n%s", calls)
+		fmt.Fprintf(os.Stderr, "FAIL: the suite reached a gh it didn't expect:\n%s%s\n", calls, ghAdvice)
 		code = 1
 	}
 

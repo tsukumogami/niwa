@@ -1,12 +1,15 @@
 package functional
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cucumber/godog"
 
 	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 )
@@ -22,8 +25,11 @@ var ghStubDir string
 // noteStrayGh found.
 var ghCalls func() string
 
-// ghCallsSeen is how much of ghCalls newGhCalls has reported.
-var ghCallsSeen int
+// ghCallsSeen is what ghCalls returned when newGhCalls last read it.
+var ghCallsSeen string
+
+// ghAdvice ends both failures, the scenario's and the run's.
+const ghAdvice = "A scenario that needs a gh writes its own in its pathPrefix, and a PATH a step builds itself starts with ghStubDir; see gh_stub_test.go."
 
 // noteStrayGh logs the gh that env's PATH finds first when its file is outside
 // the suite's sandbox: neither the stand-in nor one a scenario wrote. It looks
@@ -67,12 +73,12 @@ func noteStrayGh(env []string) {
 // the run on the whole log either way.
 func newGhCalls() error {
 	calls := ghCalls()
-	added := calls[ghCallsSeen:]
-	ghCallsSeen = len(calls)
+	added := strings.TrimPrefix(calls, ghCallsSeen)
+	ghCallsSeen = calls
 	if added == "" {
 		return nil
 	}
-	return fmt.Errorf("the scenario reached a gh the suite didn't expect:\n%s", added)
+	return fmt.Errorf("the scenario reached a gh the suite didn't expect:\n%s%s", added, ghAdvice)
 }
 
 // ghStubChild is set only in the test binaries the tests below start.
@@ -115,18 +121,36 @@ func TestScenariosNeverSeeTheDevelopersGh(t *testing.T) {
 }
 
 // TestUnexpectedGhCommandFailsTheSuite: a gh command other than `gh auth
-// token` fails the scenario that ran it, through the error its After hook
-// returns, and the run, even when whatever ran it ignored the result.
+// token` fails the scenario that ran it, not the one after it, and the run,
+// even when whatever ran it ignored the result. The child runs both scenarios
+// through the suite's own hooks.
 func TestUnexpectedGhCommandFailsTheSuite(t *testing.T) {
 	if os.Getenv(ghStubChild) != "" {
-		cmd := exec.Command("/bin/sh", "-c", "gh pr list")
-		cmd.Env = (&testState{homeDir: t.TempDir(), tmpDir: t.TempDir(), sharedBinDir: t.TempDir()}).buildEnv()
-		_ = cmd.Run()
-		if err := newGhCalls(); err == nil || !strings.Contains(err.Error(), "gh pr list (cwd ") {
-			t.Errorf("the scenario's error is %v, want one naming gh pr list", err)
+		var out strings.Builder
+		suite := godog.TestSuite{
+			ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+				initializeScenario(ctx, "no niwa runs here")
+				ctx.Step(`^a program runs gh (.*) and ignores the result$`, func(ctx context.Context, args string) {
+					cmd := exec.Command("/bin/sh", "-c", "gh "+args)
+					cmd.Env = getState(ctx).buildEnv()
+					_ = cmd.Run()
+				})
+			},
+			Options: &godog.Options{
+				Format: "pretty", NoColors: true, Strict: true, Output: &out,
+				FeatureContents: []godog.Feature{{Name: "gh.feature", Contents: []byte(`Feature: gh
+  Scenario: lists pull requests
+    When a program runs gh pr list and ignores the result
+  Scenario: asks for a token
+    When a program runs gh auth token and ignores the result
+`)}},
+			},
 		}
-		if err := newGhCalls(); err != nil {
-			t.Errorf("the next scenario is charged with the same call: %v", err)
+		suite.Run()
+		for _, want := range []string{"2 scenarios (1 passed, 1 failed)", "Scenario: lists pull requests", "gh pr list (cwd ", ghAdvice} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("the scenarios' output has no %q:\n%s", want, out.String())
+			}
 		}
 		return
 	}
