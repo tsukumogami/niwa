@@ -212,11 +212,17 @@ const observerRestartFailedLine = "niwa: the session watcher isn't running and c
 // start or replacement that failed, a running watcher whose session listing
 // hasn't been readable for several passes.
 func restartWatcher(stderr io.Writer, home string) {
-	out, err := ensureWatcher(home)
-	switch {
-	case err != nil:
+	if err := checkWatcher(stderr, home); err != nil {
 		fmt.Fprintln(stderr, observerRestartFailedLine+oneLineErr(err))
-	case out.started && out.note == "":
+	}
+}
+
+// checkWatcher is restartWatcher's check, with a failure returned instead of
+// printed: niwa observe ensure is that check as a command, and says with its
+// exit status whether it went through.
+func checkWatcher(stderr io.Writer, home string) error {
+	out, err := ensureWatcher(home)
+	if err == nil && out.started && out.note == "" {
 		fmt.Fprintln(stderr, observerRestartedLine)
 	}
 	for _, l := range []string{out.note, out.unreadable} {
@@ -224,6 +230,7 @@ func restartWatcher(stderr io.Writer, home string) {
 			fmt.Fprintln(stderr, l)
 		}
 	}
+	return err
 }
 
 // watcherOutcome is what ensureWatcher did and found. started says it started

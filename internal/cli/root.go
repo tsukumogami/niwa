@@ -75,6 +75,11 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	if cmd == observeRunCmd {
 		return nil
 	}
+	// observe ensure is the check below as a command: its own run makes it
+	// once and reports how it went, so the hook doesn't make it first.
+	if cmd == observeEnsureCmd {
+		return nil
+	}
 	// The gate stops here too. It runs before every tool call, so it skips
 	// the setup below: no watcher restart, no notices, nothing printed but
 	// its document.

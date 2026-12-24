@@ -37,7 +37,7 @@ const (
 	loginLabel       = "dev.niwa.observe.at-login"
 	loginCronBegin   = "# niwa observe at-login begin"
 	loginCronEnd     = "# niwa observe at-login end"
-	loginComment     = "# niwa observe at-login: starts niwa's session observer"
+	loginComment     = "# niwa observe at-login: starts niwa's session watcher"
 	loginWrittenBy   = "Written by niwa observe at-login on; niwa observe at-login off deletes it."
 
 	loginLogName       = "at-login.log"
@@ -181,11 +181,11 @@ func (d Systemd) renderLogin(spec Spec) Rendered {
 	svc.WriteString(loginComment + "\n")
 	svc.WriteString("# " + loginWrittenBy + "\n")
 	svc.WriteString("[Unit]\n")
-	svc.WriteString("Description=start niwa's session observer at login\n")
+	svc.WriteString("Description=start niwa's session watcher at login\n")
 	svc.WriteString("\n[Service]\n")
 	svc.WriteString("Type=oneshot\n")
 	svc.WriteString("ExecStart=" + systemdQuote(spec.NiwaPath, true) + " observe ensure\n")
-	svc.WriteString("# The observer it starts keeps running after it ends.\n")
+	svc.WriteString("# The watcher it starts keeps running after it ends.\n")
 	svc.WriteString("KillMode=process\n")
 	for _, e := range spec.Env {
 		svc.WriteString("Environment=" + systemdQuote(e.Name+"="+e.Value, false) + "\n")

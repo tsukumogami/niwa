@@ -69,10 +69,16 @@ type Installer struct {
 // rolled back.
 type ProofFailedError struct {
 	Status *watch.PassStatus
+	// run is what the job calls its proof; "" is the watch pass's.
+	run string
 }
 
 func (e *ProofFailedError) Error() string {
-	msg := "the first pass failed"
+	run := e.run
+	if run == "" {
+		run = Spec{}.firstRun()
+	}
+	msg := "the " + run + " failed"
 	if e.Status != nil && e.Status.Error != "" {
 		msg += ": " + watch.SanitizeErrorLine(e.Status.Error)
 	}
@@ -98,7 +104,7 @@ func (in Installer) Install(ctx context.Context, spec Spec) (InstallResult, erro
 	}
 	res := in.waitForVerdict(clock, since)
 	if res.Verdict == VerdictFailed {
-		return res, in.rollback(ctx, spec, &ProofFailedError{Status: res.Status})
+		return res, in.rollback(ctx, spec, &ProofFailedError{Status: res.Status, run: spec.firstRun()})
 	}
 	if err := in.Driver.Arm(ctx, spec); err != nil {
 		return res, in.rollback(ctx, spec, fmt.Errorf("arming the %s schedule: %w", in.Driver.Name(), err))
