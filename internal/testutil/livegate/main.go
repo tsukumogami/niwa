@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"testing"
 	"time"
 )
 
@@ -23,7 +22,10 @@ const sleepVar = "NIWA_WATCH_LIVE_SLEEP"
 // live, so the package's other tests keep their own signal handling.
 //
 //	func TestMain(m *testing.M) { os.Exit(livegate.Main(m)) }
-func Main(m *testing.M) int {
+//
+// m is the *testing.M, or a wrapper around it whose Run does a package's own
+// setup: a helper process never gets that far.
+func Main(m interface{ Run() int }) int {
 	if addr := os.Getenv(precheckConnectVar); addr != "" {
 		return precheckConnect(addr)
 	}
