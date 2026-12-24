@@ -83,7 +83,7 @@ Feature: niwa dispatch: free-disk launch floor
     And the stderr contains "  reap would remove: none"
     And the stderr does not contain "(none)"
     And the stderr contains "reap keeps 0 instances:"
-    And the stderr contains "run 'niwa reap --verdict-only' for every check and path."
+    And the stderr contains "pull requests weren't checked here; run 'niwa reap --verdict-only <instance>' for every check and path of one instance."
     And the stderr contains "For caches and session transcripts, see docs/cleanup.md"
     And the stderr contains "launch anyway: add --skip-admission"
     And no dispatch instance remains

@@ -33,6 +33,24 @@ func OverStates() []string {
 	}
 }
 
+// Why a verdict-only run stopped asking GitHub about pull requests, the
+// reason of a niwa.verdicts/v1 document's lookups_stopped object. The
+// reference page's "Lookup stop reasons" section lists the same words.
+const (
+	// LookupStopRateLimit: GitHub answered with a rate limit.
+	LookupStopRateLimit = "rate-limit"
+	// LookupStopCredentials: GitHub refused the login.
+	LookupStopCredentials = "credentials"
+	// LookupStopLimit: the run reached niwa's own limit of requests.
+	LookupStopLimit = "limit"
+)
+
+// LookupStopReasons returns every lookup stop reason, in the order the
+// reference page lists them.
+func LookupStopReasons() []string {
+	return []string{LookupStopRateLimit, LookupStopCredentials, LookupStopLimit}
+}
+
 // VerdictItemKinds is every kind word a scan or forge check's item can
 // carry on a niwa.verdicts/v1 check, the scan's own loss kinds. The
 // reference page's "Each item" table lists the same words.

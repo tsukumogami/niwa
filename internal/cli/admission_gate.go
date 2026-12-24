@@ -80,6 +80,20 @@ func readAdmission(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) (
 	return admission.FirstShort(verdicts)
 }
 
+// underLaunchFloor reports whether free disk is under the floor a launch in
+// workspaceRoot would be held to. It is a reading ahead of the check itself:
+// it prints and records nothing, and one that fails, the check turned off, or
+// a machine config that doesn't load, is not under it. It knows nothing of
+// --skip-admission, which is the caller's to weigh.
+func underLaunchFloor(workspaceRoot string) bool {
+	gc, err := config.LoadGlobalConfig()
+	if err != nil || gc == nil {
+		return false
+	}
+	_, short := readAdmission(io.Discard, gc, workspaceRoot)
+	return short
+}
+
 // errAdmissionDeferred is the sentinel a watch stage returns when the reading
 // is under the floor. The error carries the verdict as an *admissionDeferred.
 var errAdmissionDeferred = errors.New("admission deferred")

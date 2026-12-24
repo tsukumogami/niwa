@@ -55,18 +55,28 @@ func removalGitHubClient(token string) *github.APIClient {
 }
 
 func (f *githubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
-	f.api()
+	return headPR(ctx, f.api(), owner, repo, branch)
+}
+
+// headPRReads is the two reads headPR asks a branch's pull requests with.
+type headPRReads interface {
+	RepoForkInfo(ctx context.Context, owner, repo string) (fork bool, parent string, err error)
+	ListPullsByHead(ctx context.Context, repoOwner, repo, headOwner, branch string) ([]github.PullByHead, error)
+}
+
+// headPR looks up the pull requests owner/repo's branch has had.
+func headPR(ctx context.Context, reads headPRReads, owner, repo, branch string) (workspace.HeadPR, error) {
 	// A branch in a fork is proposed to the parent repository, so its pull
 	// requests live there, and asking the fork finds none. "No PR" would then
 	// read as "nothing will delete this branch", which is exactly the wrong
 	// answer when the parent merged the PR and the branch is due for deletion.
 	// So a fork's branch is looked up in the parent, by the fork owner's head.
-	fork, parent, err := f.client.RepoForkInfo(ctx, owner, repo)
+	fork, parent, err := reads.RepoForkInfo(ctx, owner, repo)
 	if err != nil {
 		return workspace.HeadPR{}, err
 	}
 	if !fork {
-		pulls, err := f.client.ListPullsByHead(ctx, owner, repo, owner, branch)
+		pulls, err := reads.ListPullsByHead(ctx, owner, repo, owner, branch)
 		if err != nil {
 			return workspace.HeadPR{}, err
 		}
@@ -76,7 +86,7 @@ func (f *githubForge) HeadPR(ctx context.Context, owner, repo, branch string) (w
 	if !ok || parentOwner == "" || parentRepo == "" {
 		return workspace.HeadPR{}, fmt.Errorf("%s/%s is a fork, but GitHub named no parent repository to look for its pull requests in", owner, repo)
 	}
-	pulls, err := f.client.ListPullsByHead(ctx, parentOwner, parentRepo, owner, branch)
+	pulls, err := reads.ListPullsByHead(ctx, parentOwner, parentRepo, owner, branch)
 	if err != nil {
 		return workspace.HeadPR{}, fmt.Errorf("%s/%s is a fork of %s, and looking for its pull requests there failed: %w", owner, repo, parent, err)
 	}
