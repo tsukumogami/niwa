@@ -64,7 +64,7 @@ func definitionsFrozen(ctx context.Context, out io.Writer, root string) error {
 
 	var broken []string
 	add := func(version, what string) {
-		broken = append(broken, fmt.Sprintf("%s: %s since %s, which published it. Put it back, and publish a new version for a change.", version, what, tag))
+		broken = append(broken, fmt.Sprintf("%s: %s since %s. Put it back, and publish a new version for a change.", version, what, tag))
 	}
 	for _, version := range slices.Sorted(maps.Keys(was)) {
 		e, listed := is[version]

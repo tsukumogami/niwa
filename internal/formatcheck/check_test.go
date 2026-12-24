@@ -32,6 +32,7 @@ func check(t *testing.T, x *formatdef.Index, fsys fs.FS, files []file, readers m
 	t.Helper()
 	var problems []error
 	produced := map[*formatdef.Entry][]any{}
+	failed := map[string]bool{} // the formats with a file that doesn't pass
 	// hold adds f to the files of its version. A sample is one of only's.
 	hold := func(f file, only *formatdef.Entry) {
 		e, err := matches(x, f)
@@ -47,6 +48,7 @@ func check(t *testing.T, x *formatdef.Index, fsys fs.FS, files []file, readers m
 		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", f.from, err))
+			failed[f.format] = true
 		}
 	}
 	for _, f := range files {
@@ -54,6 +56,11 @@ func check(t *testing.T, x *formatdef.Index, fsys fs.FS, files []file, readers m
 	}
 	for _, e := range x.Entries {
 		if e.Status == formatdef.Written {
+			// What such a file holds isn't counted, so the rest of its
+			// format would read as unused.
+			if failed[e.Format] {
+				continue
+			}
 			for _, p := range unused(e.Definition, produced[e], "") {
 				problems = append(problems, fmt.Errorf("%s: %s", name(e), p))
 			}
