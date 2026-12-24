@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 )
 
@@ -100,11 +101,11 @@ func TestLineageEntriesDropValuesOutsideTheAlphabet(t *testing.T) {
 var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func TestNewDispatchIDIsAVersion4UUID(t *testing.T) {
-	a, err := newDispatchID(rand.Reader)
+	a, err := launchreg.NewDispatchID(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newDispatchID(rand.Reader)
+	b, err := launchreg.NewDispatchID(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestNewDispatchIDIsAVersion4UUID(t *testing.T) {
 }
 
 func TestNewDispatchIDFailsOnAShortRead(t *testing.T) {
-	if _, err := newDispatchID(bytes.NewReader([]byte{1, 2, 3})); err == nil {
+	if _, err := launchreg.NewDispatchID(bytes.NewReader([]byte{1, 2, 3})); err == nil {
 		t.Fatal("a random source that runs dry must fail the dispatch id")
 	}
 }

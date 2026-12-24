@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -55,33 +56,17 @@ values this niwa doesn't know, prints followed by "(not observed)". A link of
 "none" means there is no parent and prints alone.`,
 }
 
-// createLineageEntryFunc writes the entry at (8a). It is a variable so a test
-// can make the write fail and watch the rollback.
-var createLineageEntryFunc = workspace.CreateLineageEntry
-
 // completeLineageEntryFunc records the worker's session id in the entry
 // after (10). It is a variable so a test can make the completion fail.
 var completeLineageEntryFunc = workspace.CompleteLineageEntry
 
-// writeLaunchRecordFunc writes the launch record at (11a). It is a variable so
-// a test can make the write fail.
-var writeLaunchRecordFunc = workspace.WriteLaunchRecord
-
 // dispatchLineageEntry is the entry a dispatch writes: its identity, and the
 // parent links and principal (2e) resolved.
 func dispatchLineageEntry(dispatchID, instance, agentName string, now time.Time, auth *dispatchAuthority) lineage.Entry {
-	return lineage.Entry{
-		Schema:         lineage.SchemaEntryV1,
-		DispatchID:     dispatchID,
-		Instance:       instance,
-		Agent:          agentName,
-		Origin:         lineage.OriginDispatch,
-		WrittenAt:      now.UTC().Format(time.RFC3339),
-		ParentSession:  auth.parentSession,
-		ParentDispatch: auth.parentDispatch,
-		Principal:      auth.principal,
-		Purpose:        auth.purpose,
-	}
+	e := launchreg.LineageEntry(dispatchID, instance, agentName, now)
+	e.ParentSession, e.ParentDispatch = auth.parentSession, auth.parentDispatch
+	e.Principal, e.Purpose = auth.principal, auth.purpose
+	return e
 }
 
 // lineageSelectors are show's selectors. The *Set fields say whether a flag

@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -412,7 +413,7 @@ func TestDispatch_HappyPath_WritesMappingAndAttaches(t *testing.T) {
 	}
 
 	// Pending-marker removed after the durable mapping.
-	if _, statErr := os.Stat(filepath.Join(f.instancePath, dispatchPendingMarker)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(f.instancePath, removal.DispatchPendingMarker)); !os.IsNotExist(statErr) {
 		t.Errorf("pending-marker should be removed on success; stat err = %v", statErr)
 	}
 
@@ -481,7 +482,7 @@ func TestDispatch_AttachFailure_NonFatal(t *testing.T) {
 	if _, mErr := workspace.ReadSessionMapping(root, dispatchTestSessionID); mErr != nil {
 		t.Errorf("mapping must survive an attach failure: %v", mErr)
 	}
-	if _, statErr := os.Stat(filepath.Join(f.instancePath, dispatchPendingMarker)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(f.instancePath, removal.DispatchPendingMarker)); !os.IsNotExist(statErr) {
 		t.Errorf("marker must still be gone after attach failure; stat err = %v", statErr)
 	}
 	if !bytes.Contains([]byte(stderr), []byte("warning")) {

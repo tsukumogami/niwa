@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -270,7 +271,7 @@ func (h *liveGateHarness) newInstance(t *testing.T, name string) string {
 // address the run's private supervisor.
 func (h *liveGateHarness) launch(t *testing.T, ctx context.Context, inst, prompt string, sandbox bool) (slug, sid, short, reapKey string) {
 	t.Helper()
-	reapKey, err := newDispatchID(dispatchRandReader)
+	reapKey, err := launchreg.NewDispatchID(dispatchRandReader)
 	if err != nil {
 		t.Fatalf("minting a reap key: %v", err)
 	}

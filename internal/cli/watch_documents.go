@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -483,7 +484,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return fmt.Errorf("recording the document instance's settings digest: %w", err)
 	}
 	prompt := s.layout.BuildDocumentPrompt(p.topic, p.entry.Repo, p.entry.Path, p.entry.Commit)
-	reapKey, err := newDispatchID(dispatchRandReader)
+	reapKey, err := launchreg.NewDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the document session's reap key: %w", err)
 	}

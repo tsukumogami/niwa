@@ -42,7 +42,7 @@ const (
 // command drops at create time.
 func writeDispatchMarkerAt(t *testing.T, instancePath string, ts time.Time) {
 	t.Helper()
-	marker := filepath.Join(instancePath, dispatchPendingMarker)
+	marker := filepath.Join(instancePath, removal.DispatchPendingMarker)
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func writeDispatchMarkerAt(t *testing.T, instancePath string, ts time.Time) {
 // malformed-timestamp case.
 func writeRawDispatchMarker(t *testing.T, instancePath, contents string) {
 	t.Helper()
-	marker := filepath.Join(instancePath, dispatchPendingMarker)
+	marker := filepath.Join(instancePath, removal.DispatchPendingMarker)
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
 		t.Fatal(err)
 	}

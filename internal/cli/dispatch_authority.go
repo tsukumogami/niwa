@@ -82,10 +82,6 @@ func (v optionalStringValue) Set(s string) error {
 
 func (optionalStringValue) Type() string { return "string" }
 
-// writeAuthorityRecordFunc writes the record at (8a). It is a variable so a
-// test can make the write fail and watch the rollback.
-var writeAuthorityRecordFunc = workspace.WriteAuthorityRecord
-
 // dispatchAuthority is what (2e) resolved: the request, the policy and
 // overlay it was resolved against, the record's policy fields, the parent
 // links, the principal, and the purpose, which (2e) resolves beside the

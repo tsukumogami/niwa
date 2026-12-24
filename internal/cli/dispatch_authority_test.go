@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1017,9 +1018,9 @@ func TestDispatchAuthority_RecheckFallsBackToTheFirstOverlay(t *testing.T) {
 
 func TestDispatchAuthority_FailedRecordWriteRollsBack(t *testing.T) {
 	_, f := authorityWorkspace(t, "", "")
-	prev := writeAuthorityRecordFunc
-	writeAuthorityRecordFunc = func(string, authority.Record) error { return errors.New("read-only file system") }
-	t.Cleanup(func() { writeAuthorityRecordFunc = prev })
+	prev := launchreg.WriteAuthorityRecord
+	launchreg.WriteAuthorityRecord = func(string, authority.Record) error { return errors.New("read-only file system") }
+	t.Cleanup(func() { launchreg.WriteAuthorityRecord = prev })
 	_, _, err := runDispatchCmd(t, "do a thing")
 	if err == nil || !strings.Contains(err.Error(), "writing the dispatch's authority record") {
 		t.Fatalf("err = %v", err)
@@ -1037,8 +1038,8 @@ func TestDispatchAuthority_ReadOnlyStateDirRollsBack(t *testing.T) {
 		t.Skip("root writes into a read-only directory")
 	}
 	_, f := authorityWorkspace(t, "", "")
-	prev := writeAuthorityRecordFunc
-	writeAuthorityRecordFunc = func(inst string, rec authority.Record) error {
+	prev := launchreg.WriteAuthorityRecord
+	launchreg.WriteAuthorityRecord = func(inst string, rec authority.Record) error {
 		dir := filepath.Join(inst, workspace.StateDir)
 		if err := os.Chmod(dir, 0o500); err != nil {
 			return err
@@ -1046,7 +1047,7 @@ func TestDispatchAuthority_ReadOnlyStateDirRollsBack(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 		return prev(inst, rec)
 	}
-	t.Cleanup(func() { writeAuthorityRecordFunc = prev })
+	t.Cleanup(func() { launchreg.WriteAuthorityRecord = prev })
 	if _, _, err := runDispatchCmd(t, "do a thing"); err == nil {
 		t.Fatal("dispatch succeeded with a read-only .niwa")
 	}

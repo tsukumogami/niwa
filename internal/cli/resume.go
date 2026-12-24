@@ -31,6 +31,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -826,11 +827,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 	if downgraded {
 		narrowed := rec
 		narrowed.PermissionMode = mode
-		if err := writeLaunchRecordFunc(root, narrowed); err != nil {
+		if err := launchreg.WriteLaunchRecord(root, narrowed); err != nil {
 			recordChanged = true
 		} else {
 			recorded := rec
-			unrecordMode = func() { _ = writeLaunchRecordFunc(root, recorded) }
+			unrecordMode = func() { _ = launchreg.WriteLaunchRecord(root, recorded) }
 		}
 		rec.PermissionMode = mode
 	}
@@ -964,7 +965,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if recordChanged {
-		if err := writeLaunchRecordFunc(root, rec); err != nil {
+		if err := launchreg.WriteLaunchRecord(root, rec); err != nil {
 			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
 				filepath.Join(workspace.LaunchDir(root), rec.DispatchID+".json"), err)
 		}

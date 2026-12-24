@@ -56,21 +56,6 @@ var requestedSkillPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z
 // what it claims to be, and reading it whole would be the wrong response.
 const maxLineageFileBytes = 1 << 20
 
-// newDispatchID returns a version-4 UUID read from r, the dispatch's identity.
-// It is independent of the instance token: the token only has to be unique in
-// one workspace's directory, and this has to be unique everywhere the
-// dispatch's telemetry ends up.
-func newDispatchID(r io.Reader) (string, error) {
-	var b [16]byte
-	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return "", fmt.Errorf("reading randomness for the dispatch id: %w", err)
-	}
-	b[6] = (b[6] & 0x0f) | 0x40 // version 4
-	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
-	h := hex.EncodeToString(b[:])
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32], nil
-}
-
 // parentSessionVar is the raw value of the variable the agent's launch spec
 // names for the calling session, or "" when the spec names none. Dispatch
 // reads it once, at (2e); lineage.Resolve decides whether it is a well-formed

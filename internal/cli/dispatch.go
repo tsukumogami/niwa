@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/firstread"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -130,17 +131,6 @@ var (
 const maxDispatchSlugRunes = 40
 
 const (
-	// dispatchPendingMarker is the file dropped inside a dispatch-created
-	// instance at create time and removed only after the session mapping is
-	// durably written. Its contents are an RFC3339 creation timestamp. The
-	// marker is now a PRECISION aid for the reaper backstop's age check (it
-	// carries the exact creation time), NOT the sole eligibility signal: the
-	// backstop keys eligibility on the instance NAME (removalpass.IsDispatchInstanceName,
-	// the purely structural "+<dash-free-slug>-<8hex>" signature) and falls back
-	// to the directory mtime when the marker is absent (the SIGKILL-before-marker
-	// case), so the orphan window is closed (DESIGN Decision 4).
-	dispatchPendingMarker = ".niwa/dispatch-pending"
-
 	// dispatchRetainMarker is dropped in an instance whose worker finished and
 	// produced work, but whose session could not be identified -- so there is
 	// no mapping, and the reaper's backstop would otherwise judge the directory
@@ -732,7 +722,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// independent of it: the token only has to be unique among this
 	// workspace's instance directories, and the identity has to be unique
 	// everywhere the worker's telemetry ends up.
-	dispatchID, err := newDispatchID(dispatchRandReader)
+	dispatchID, err := launchreg.NewDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("niwa: error: generating the dispatch id: %w", err)
 	}
@@ -884,7 +874,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// the backstop's age check, not its eligibility signal; the instance name
 	// already makes a SIGKILL-orphaned instance reclaimable even if this write
 	// never lands. A write failure rolls back via the deferred destroy above.
-	if err := writeDispatchMarker(instancePath); err != nil {
+	if err := launchreg.WritePending(instancePath); err != nil {
 		return fmt.Errorf("niwa: error: writing dispatch pending-marker: %w", err)
 	}
 	// (8-first-read) The brief's first read, recorded in the instance before
@@ -905,7 +895,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 	authRecord = stampDispatchRecord(authRecord, auth, dispatchID, parentSessionID)
-	if err := writeAuthorityRecordFunc(instancePath, authRecord); err != nil {
+	if err := launchreg.WriteAuthorityRecord(instancePath, authRecord); err != nil {
 		return fmt.Errorf("niwa: error: writing the dispatch's authority record: %w", err)
 	}
 	// A copy of the record goes to the workspace root, beside the lineage
@@ -933,7 +923,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// failure refuses the dispatch the same way: the rollback removes the
 	// instance, and there is no entry of this dispatch's to remove.
 	entry := dispatchLineageEntry(dispatchID, filepath.Base(instancePath), string(dispatchedAgent), time.Now(), auth)
-	if err := createLineageEntryFunc(workspaceRoot, entry); err != nil {
+	if err := launchreg.CreateLineageEntry(workspaceRoot, entry); err != nil {
 		return fmt.Errorf("niwa: error: writing the dispatch's lineage entry: %w", err)
 	}
 	entryCreated = true
@@ -1547,7 +1537,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 				fmt.Fprintf(cmd.ErrOrStderr(),
 					"niwa: warning: could not mark %s to be kept, so a later sweep may reclaim it: %v\n", instancePath, mErr)
 			}
-			removeDispatchMarker(instancePath)
+			launchreg.RemovePending(instancePath)
 			fmt.Fprintf(cmd.ErrOrStderr(),
 				"niwa: warning: the turn ended but no session record was found, so there is nothing to resume: %v\n", err)
 			fmt.Fprintf(cmd.ErrOrStderr(),
@@ -1590,8 +1580,6 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		InstancePath: instancePath,
 		Agent:        string(dispatchedAgent),
 		Handle:       handle,
-		Ephemeral:    true,
-		Origin:       workspace.MappingOriginDispatch,
 		Label:        dispatchLabel,
 		KeepAlive:    keepAliveArmed,
 		SessionName:  forwardedName,
@@ -1607,10 +1595,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// The same boolean that gates the audit line at (12a), so the record
 		// and the line can never disagree about this session.
 		AcceptsSessionMessages: inboundApplied,
-		CallerKeySHA256:        callerKeyHash(envShape.CallerKey),
-		Created:                time.Now().UTC(),
 	}
-	if err := workspace.WriteSessionMapping(workspaceRoot, mapping); err != nil {
+	if err := launchreg.WriteSessionMapping(workspaceRoot, mapping, envShape.CallerKey, time.Now()); err != nil {
 		// The same hazard as the capture-failure branch, on a narrower path.
 		// Foreground, the rollback was already disarmed above, so returning
 		// here leaves a dispatch-named unmapped instance holding a finished
@@ -1624,7 +1610,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 				fmt.Fprintf(cmd.ErrOrStderr(),
 					"niwa: warning: could not mark %s to be kept, so a later sweep may reclaim it: %v\n", instancePath, mErr)
 			}
-			removeDispatchMarker(instancePath)
+			launchreg.RemovePending(instancePath)
 			fmt.Fprintf(cmd.ErrOrStderr(),
 				"niwa: the work is kept at %s -- remove it with `niwa destroy` when you are done with it\n", instancePath)
 		}
@@ -1671,7 +1657,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		}
 		launchRecord.Environment = recorded
 	}
-	if err := writeLaunchRecordFunc(workspaceRoot, launchRecord); err != nil {
+	if err := launchreg.WriteLaunchRecord(workspaceRoot, launchRecord); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(),
 			"niwa: warning: could not write the launch record %s: %v\n",
 			filepath.Join(workspace.LaunchDir(workspaceRoot), dispatchID+".json"), err)
@@ -1685,7 +1671,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// the session from now on, and an attach below can hold this process open
 	// for the whole session), remove the pending-marker and disarm rollback.
 	closeCaptureWindow()
-	removeDispatchMarker(instancePath)
+	launchreg.RemovePending(instancePath)
 	success = true
 
 	// Hand the session to the host's session watcher, which only observes
@@ -2038,27 +2024,6 @@ func launchableAgentsHint() string {
 	}
 	return "Retry with --" + harnessFlagName + " set to one of " + strings.Join(names, ", ") +
 		", or set NIWA_DISPATCH_HARNESS to one of them for the whole shell"
-}
-
-// writeDispatchMarker writes the pending-marker file containing an RFC3339
-// creation timestamp inside the instance. The parent .niwa directory already
-// exists in a provisioned instance, but MkdirAll keeps this robust against a
-// fake provisioner that only creates the instance dir.
-func writeDispatchMarker(instancePath string) error {
-	marker := filepath.Join(instancePath, dispatchPendingMarker)
-	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
-		return err
-	}
-	ts := time.Now().UTC().Format(time.RFC3339)
-	return os.WriteFile(marker, []byte(ts+"\n"), 0o600)
-}
-
-// removeDispatchMarker removes the pending-marker once the mapping is durable.
-// A removal failure is non-fatal: the marker only matters to the reaper
-// backstop, which also requires the mapping to be ABSENT, so a stale marker
-// beside a written mapping is never acted on.
-func removeDispatchMarker(instancePath string) {
-	_ = os.Remove(filepath.Join(instancePath, dispatchPendingMarker))
 }
 
 // writeDispatchRetainMarker records that this instance holds work niwa could

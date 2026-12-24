@@ -27,6 +27,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
@@ -2017,7 +2018,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// The review's reap key, minted here and kept in its staged record, which
 	// is its source: the watch mapping written after the launch copies it
 	// from the record, never mints its own.
-	reapKey, err := newDispatchID(dispatchRandReader)
+	reapKey, err := launchreg.NewDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the review's reap key: %w", err)
 	}

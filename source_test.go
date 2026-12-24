@@ -14,7 +14,7 @@ import (
 
 // library is the packages the library is made of: the exported one and the
 // engines behind it. Each is a directory of this module.
-var library = []string{".", "internal/enginebase", "internal/launchplan", "internal/sessionlist"}
+var library = []string{".", "internal/enginebase", "internal/launchplan", "internal/launchreg", "internal/sessionlist"}
 
 // neverSkip is the packages whose tests report a check that can't run
 // through checkrun and never skip.
@@ -105,12 +105,24 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		"FilterMCPServerNames": "internal/launchplan",
 		"MergeDeclaredPlugins": "internal/launchplan",
 		"ResumedHook":          "internal/launchplan",
+		// What niwa keeps about one.
+		"NewDispatchID":        "internal/launchreg",
+		"NewCallerKey":         "internal/launchreg",
+		"WritePending":         "internal/launchreg",
+		"RemovePending":        "internal/launchreg",
+		"WriteAuthorityRecord": "internal/launchreg",
+		"CreateLineageEntry":   "internal/launchreg",
+		"LineageEntry":         "internal/launchreg",
+		"WriteLaunchRecord":    "internal/launchreg",
+		"WriteSessionMapping":  "internal/launchreg",
 	}
 	// The names they had in the command package, where a second definition
 	// would come back.
 	before := []string{"userHomeDir", "loadRegistry", "groupRegistryRoots", "dispatchLaunchSpec", "sessionState", "recordStoreRoot",
 		"shapeLaunchEnv", "lineageEntries", "renderLaunchSettings", "resolveDispatchModel", "derivePermissionMode",
-		"filterMCPServerNames", "mergeDeclaredPlugins", "resumedHookHooks"}
+		"filterMCPServerNames", "mergeDeclaredPlugins", "resumedHookHooks",
+		"newDispatchID", "writeDispatchMarker", "removeDispatchMarker", "dispatchPendingMarker",
+		"writeAuthorityRecordFunc", "createLineageEntryFunc", "writeLaunchRecordFunc"}
 	for name, owner := range owners {
 		if got := count(t, owner, name); got != 1 {
 			t.Errorf("%s defines %s %d times, want once", owner, name, got)
@@ -120,6 +132,56 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 		if got := count(t, "internal/cli", name); got != 0 {
 			t.Errorf("internal/cli defines %s, which one of the library's packages owns now", name)
 		}
+	}
+}
+
+// forbiddenImports is what a package may not reach, directly or through
+// another, and why.
+var forbiddenImports = map[string]map[string]string{
+	"internal/launchreg":  {"internal/removalpass": "it reads what launchreg writes"},
+	"internal/launchplan": {"internal/cli": "it is the command package"},
+	"internal/removal":    {"internal/launchreg": "launchreg names removal's files"},
+}
+
+// reached is the module's packages that dir's files import, directly or
+// through another, with the first importer of each.
+func reached(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	const module = "github.com/tsukumogami/niwa/"
+	from := map[string]string{}
+	todo := []string{dir}
+	for len(todo) > 0 {
+		d := todo[0]
+		todo = todo[1:]
+		for _, f := range parseDir(t, d, false) {
+			for _, i := range f.Imports {
+				p, err := strconv.Unquote(i.Path.Value)
+				must(t, err)
+				p, ours := strings.CutPrefix(p, module)
+				if _, seen := from[p]; ours && !seen {
+					from[p] = d
+					todo = append(todo, p)
+				}
+			}
+		}
+	}
+	return from
+}
+
+func TestTheLaunchPackagesImportInOneDirection(t *testing.T) {
+	for dir, not := range forbiddenImports {
+		from := reached(t, dir)
+		if len(from) == 0 {
+			t.Errorf("%s imports nothing of this module, so the rule reads the wrong folder", dir)
+		}
+		for p, why := range not {
+			if by, ok := from[p]; ok {
+				t.Errorf("%s reaches %s through %s: %s", dir, p, by, why)
+			}
+		}
+	}
+	if _, ok := reached(t, "internal/removalpass")["internal/removal"]; !ok {
+		t.Error("the walk doesn't find an import that is there")
 	}
 }
 
