@@ -14,9 +14,9 @@ import (
 )
 
 // named discards the one review or document session name names among those
-// staged under roots. The name is looked up with no lock held; the workspace's pass lock is
-// then taken and the record read again, so a pass that replaced or removed the
-// review in between is seen.
+// staged under roots. The name is looked up with no lock held; the workspace's
+// pass lock is then taken and the record read again, so a pass that replaced or
+// removed the review in between is seen.
 func (r *discardRun) named(roots []string, name string) error {
 	m, found, err := resolveStaged(roots, verbWatchDiscard, name, stagedSessionRecords)
 	if err != nil {

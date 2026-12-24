@@ -118,12 +118,13 @@ so the next pass doesn't stage it again until it gets a new head.
 
 A document session is discarded the same way, by its name or with --source
 documents, and its koto store is removed with its record. A draft still in its
-instance keeps it. Discard leaves a session that was decided untouched, and the next pass cleans it up by its outcome. Whether a
-session recorded a decision can only be read once it has stopped, so discard
-stops and removes the session first; when the store then holds a decision,
-or can't be read, discard keeps the record, instance and koto store, and
-niwa watch decide finishes a recorded decision. A discarded document stays
-recorded as staged, so the next pass doesn't stage it again.
+instance keeps it. Discard leaves a session that was decided untouched, and
+the next pass cleans it up by its outcome. Whether a session recorded a
+decision can only be read once it has stopped, so discard stops and removes
+the session first; when the store then holds a decision, or can't be read,
+discard keeps the record, instance and koto store, and niwa watch decide
+finishes a recorded decision. A discarded document stays recorded as staged,
+so the next pass doesn't stage it again.
 
 Discard takes the workspace's pass lock, waiting up to 60 seconds for a
 running pass, and exits 1 naming the pass if it still runs.`,

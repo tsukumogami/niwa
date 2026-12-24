@@ -8,9 +8,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// Settings put back after a re-apply are the bytes and the mode they had,
-// digest as they did, and are still recorded as niwa's own, so the removal
-// rule doesn't keep the instance for them.
+// Settings put back after a re-apply have the bytes and the mode they had
+// before it, so their digest is the one it was. They are still recorded as
+// niwa's own, so the removal rule doesn't keep the instance for them.
 func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 	t.Cleanup(SetGuardBinPath("/old/niwa"))
 	inst := t.TempDir()
