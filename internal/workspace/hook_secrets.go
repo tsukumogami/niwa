@@ -44,6 +44,9 @@ type HookSecretsRequest struct {
 	// GlobalConfigDir holds the personal config (niwa.toml). Empty means no
 	// personal layer.
 	GlobalConfigDir string
+	// GlobalConfigErr is why GlobalConfigDir couldn't be found. Set, it counts
+	// as a personal config that can't be read.
+	GlobalConfigErr error
 	// Timeout bounds the whole resolution; zero means
 	// DefaultHookSecretsTimeout.
 	Timeout time.Duration
@@ -300,16 +303,19 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 	// The personal config, parsed first: its anonymous provider is also the
 	// credential-sync source the other layers' tokens come from.
 	var personal *config.GlobalConfigOverride
-	if req.GlobalConfigDir != "" {
-		// Unreadable, it may give any name a value that wins, so none is
-		// looked for further down.
-		unreadable := func(problem error) (hookSecretLayersResult, error) {
-			causes := map[string]MissingSecretCause{}
-			for _, n := range names {
-				causes[n] = CauseSecretUnreadable
-			}
-			return hookSecretLayersResult{causes: causes}, problem
+	// unreadable ends the walk: a personal config that can't be read may give
+	// any name a value that wins, so none is looked for further down.
+	unreadable := func(problem error) (hookSecretLayersResult, error) {
+		causes := map[string]MissingSecretCause{}
+		for _, n := range names {
+			causes[n] = CauseSecretUnreadable
 		}
+		return hookSecretLayersResult{causes: causes}, problem
+	}
+	if req.GlobalConfigErr != nil {
+		return unreadable(fmt.Errorf("the personal config could not be looked for: %w", req.GlobalConfigErr))
+	}
+	if req.GlobalConfigDir != "" {
 		data, err := os.ReadFile(filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile))
 		switch {
 		case err == nil:
@@ -484,7 +490,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 			continue
 		}
 		causes[n] = providers.cause(n, tables, failed)
-		if causes[n] == CauseSecretNoValue && overlayUnreadable {
+		if _, _, named := decidingEntry(n, tables); !named && overlayUnreadable {
 			causes[n] = CauseSecretUnreadable
 		}
 	}

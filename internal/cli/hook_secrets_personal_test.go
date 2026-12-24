@@ -270,3 +270,61 @@ func TestHookSecretsRequestKeepsThePersonalConfigBesideABrokenOne(t *testing.T) 
 		t.Errorf("personal config directory = %q, want %q", got, want)
 	}
 }
+
+// Without a place to look for it, the personal config counts as unreadable:
+// niwa can't know that there is none.
+func TestHookSecretsHaveNoValueWhenThePersonalConfigCannotBeLookedFor(t *testing.T) {
+	useTwoVaults(t, "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	if _, err := config.GlobalConfigDir(); err == nil {
+		t.Skip("this system finds a home directory without HOME")
+	}
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ".niwa", "workspace.toml"), "[workspace]\nname = \"ws\"\n"+teamVaultDecls)
+	res, err := config.Load(filepath.Join(root, ".niwa", "workspace.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := resolveHookSecrets(hookSecretsRequest(root, res.Config, []string{"STORE_ACCESS_KEY"}, time.Second))
+	if want := "STORE_ACCESS_KEY (" + string(workspace.CauseSecretUnreadable) + ")"; h.DescribeMissing() != want {
+		t.Errorf("missing is %q, want %q", h.DescribeMissing(), want)
+	}
+	if !strings.Contains(h.Problem, "the personal config could not be looked for") {
+		t.Errorf("problem = %q, want it to say the personal config couldn't be looked for", h.Problem)
+	}
+}
+
+// An answering command runs too, without the value and with the warning.
+func TestAnswerCommandRunsWithoutASecretThePersonalConfigCannotGive(t *testing.T) {
+	n := len(teamSecretValue)
+	lengths := map[string]string{"vault refuses": fmt.Sprintf("0 %d\n", n), "config can't be parsed": "0 0\n"}
+	for _, c := range personalCases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newAnswerFixture(t, "")
+			useTwoVaults(t, c.personal)
+			cmd := f.script(t, "lengths.sh", `cat >/dev/null
+echo "${#STORE_ACCESS_KEY} ${#STORE_SECRET_KEY}" > .niwa/answers/lengths
+exit 1
+`)
+			f.writeConfig(t, answersTable("leave_standing", cmd, `secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)+teamVaultDecls)
+			f.pass(t)
+			if got := readCleanupLog(t, filepath.Join(f.root, ".niwa", "answers", "lengths")); got != lengths[c.name] {
+				t.Errorf("the command saw secrets of lengths %q, want %q", got, lengths[c.name])
+			}
+
+			var warned []string
+			g := newAnswerGate(f.home, answerPassBudget)
+			g.warn = func(line string) { warned = append(warned, line) }
+			g.answerSecrets(f.root, "leave-standing", config.SessionAnswerCommand{Secrets: []string{"STORE_ACCESS_KEY", "STORE_SECRET_KEY"}})
+			names, _, _ := strings.Cut(c.missing, " (")
+			out := strings.Join(warned, "\n")
+			for _, want := range []string{"no value for " + names, c.warned, "the command runs without them"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("the warning lacks %q:\n%s", want, out)
+				}
+			}
+			assertNoTeamValue(t, out)
+		})
+	}
+}

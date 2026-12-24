@@ -28,9 +28,7 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	}
 	// The personal config wins over the workspace's, so it is looked for even
 	// when niwa's own configuration file can't be loaded.
-	if dir, err := config.GlobalConfigDir(); err == nil {
-		req.GlobalConfigDir = dir
-	}
+	req.GlobalConfigDir, req.GlobalConfigErr = config.GlobalConfigDir()
 	if gc, err := config.LoadGlobalConfig(); err == nil {
 		if url, err := registeredConfigSourceURL(workspaceRoot, cfg, gc); err == nil {
 			req.ConfigSourceURL = url

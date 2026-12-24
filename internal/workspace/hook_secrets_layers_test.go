@@ -329,3 +329,38 @@ func TestResolveHookSecretsRedactsValuesNoNameGot(t *testing.T) {
 		t.Error("Holds doesn't know the value")
 	}
 }
+
+// A personal [claude.env.secrets] entry decides over the workspace's in either
+// table when its vault refuses.
+func TestResolveHookSecretsPersonalClaudeEntryDecidesWithoutAValue(t *testing.T) {
+	isolateHookEnv(t)
+	team := teamAndMine + "\n[claude.env.secrets]\nA_KEY = \"vault://team/b\"\n"
+	personal := writePersonalConfig(t, strings.ReplaceAll(myAKey, "[global.env.secrets]", "[global.claude.env.secrets]"))
+	h := resolveLayers(t, projectVault{"team": teamAnswers, "mine": {errs: map[string]error{"a": refusedAccess()}}}, team, personal)
+	assertLayers(t, h, "", teamValue, "A_KEY ("+string(CauseSecretRefused)+")")
+}
+
+// A personal vault niwa can't open gives nothing, and the workspace's value
+// isn't used for the name it would have given.
+func TestResolveHookSecretsPersonalVaultThatCannotBeOpened(t *testing.T) {
+	isolateHookEnv(t)
+	personal := writePersonalConfig(t, strings.ReplaceAll(myAKey, "hookproject", "no-such-kind"))
+	h := resolveLayers(t, projectVault{"team": teamAnswers}, teamAndMine, personal)
+	assertLayers(t, h, "", teamValue, "A_KEY ("+string(CauseSecretOther)+")")
+}
+
+// An unreadable overlay could not have given a name the workspace config
+// already has, so an empty entry there is what the reason names.
+func TestResolveHookSecretsEmptyEntryBesideAnUnreadableOverlay(t *testing.T) {
+	isolateHookEnv(t)
+	root := t.TempDir()
+	if err := SaveState(root, &InstanceState{OverlayURL: recordedOverlayURL}); err != nil {
+		t.Fatal(err)
+	}
+	placeOverlayClone(t, recordedOverlayURL, "[env.secrets]\nB_KEY = unquoted")
+	h := ResolveHookSecrets(context.Background(), HookSecretsRequest{
+		Names: []string{"A_KEY", "B_KEY"}, Config: parseHookConfig(t, "[env.secrets]\nA_KEY = \"\"\n"),
+		WorkspaceRoot: root, Timeout: time.Second, SkipCredentialSync: true,
+	})
+	assertLayers(t, h, "", "", "A_KEY ("+string(CauseSecretNoValue)+"), B_KEY ("+string(CauseSecretUnreadable)+")")
+}
