@@ -123,10 +123,16 @@ const lsofScript = `#!/bin/sh
 printf 'p%d\000R%d\000\nfcwd\000n/\000\n' $$ $PPID
 `
 
-// writePrograms puts the fixture's claude and lsof in its bin directory.
+// ghScript is a gh nobody is logged in to, so a real one is never run.
+const ghScript = `#!/bin/sh
+exit 1
+`
+
+// writePrograms puts the fixture's claude, gh and lsof in its bin directory.
 func (w *Workspace) writePrograms(t testing.TB) {
 	t.Helper()
 	write(t, filepath.Join(w.bin(), "claude"), claudeScript, 0o755)
+	write(t, filepath.Join(w.bin(), "gh"), ghScript, 0o755)
 	write(t, filepath.Join(w.bin(), "lsof"), lsofScript, 0o755)
 }
 
@@ -169,7 +175,7 @@ func (w *Workspace) RegistryPath() string {
 }
 
 // Env is the whole environment a program run on the fixture gets: its home,
-// and a PATH holding the fixture's own claude and lsof (writePrograms), with
+// and a PATH holding the fixture's own claude, gh and lsof (writePrograms), with
 // no agent and no koto on it. Nothing of the calling session's environment is
 // in it. A command that looks for the session it runs in also reads its
 // ancestor processes, which this doesn't stop: only a test file may name the

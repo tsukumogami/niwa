@@ -252,6 +252,10 @@ type launchFixture struct {
 
 const launchTask = "first line\n--second \"line\" 'quoted' é\n"
 
+// systemPrograms is what niwa, git and the tests' own scripts run from the
+// machine by name.
+var systemPrograms = []string{"env", "git", "mkdir", "ps", "rm", "sh", "sleep", "tr"}
+
 // longTask can be passed to niwa on Linux, where one argument holds 131,072
 // bytes with its ending NUL, and is too long to be passed on with niwa's own
 // text ahead of it, about 1,550 bytes at the least. So niwa writes it to a
@@ -312,8 +316,22 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 	for _, name := range []string{"claude", "codex"} {
 		must(t, os.Link(agent, filepath.Join(w.bin, name)))
 	}
+	// Nobody is logged in to GitHub.
+	w.write(t, "bin/gh", "#!/bin/sh\necho 'the stand-in is not logged in' >&2\nexit 1\n", 0o755)
 	// The one process the machine lists is the listing itself, in /.
 	w.write(t, "bin/lsof", "#!/bin/sh\nprintf 'p%d\\000R%d\\000\\nfcwd\\000n/\\000\\n' $$ $PPID\n", 0o755)
+
+	// No other program of the machine is on the PATH, so a real claude, codex,
+	// gh or koto there is never reached. They're in a folder of their own: a
+	// test that writes a program into bin must not write through a link.
+	must(t, os.MkdirAll(filepath.Join(base, "system"), 0o755))
+	for _, name := range systemPrograms {
+		path := filepath.Join("/usr/bin", name)
+		if _, err := os.Stat(path); err != nil {
+			path = filepath.Join("/bin", name)
+		}
+		must(t, os.Symlink(path, filepath.Join(base, "system", name)))
+	}
 
 	w.repository(t, "app", map[string]string{"README.md": "app\n", "scripts/setup/01-ready.sh": "#!/bin/sh\necho ready\n"})
 	w.repository(t, "market", map[string]string{
@@ -337,7 +355,7 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 
 	w.env = []string{
 		"HOME=" + w.home,
-		"PATH=" + w.bin + ":/usr/bin:/bin",
+		"PATH=" + w.bin + ":" + filepath.Join(base, "system"),
 		"TMPDIR=" + base,
 		"LANG=C",
 		"SHELL=/bin/sh",
@@ -696,7 +714,7 @@ type fileState struct {
 
 // unread is the folders whose contents aren't recorded: repositories, niwa's
 // own plugin, which changes with its text, and locks.
-var unread = regexp.MustCompile(`(^|/)(\.git|market|app|\.niwa/plugin/niwa|\.codex/skills/niwa|mirrors|marketplaces/niwa)$|\.git$|^(bin|carried|tools)$`)
+var unread = regexp.MustCompile(`(^|/)(\.git|market|app|\.niwa/plugin/niwa|\.codex/skills/niwa|mirrors|marketplaces/niwa)$|\.git$|^(bin|system|carried|tools)$`)
 
 // files is the state of every file under the fixture, by its path there.
 func (w *launchFixture) files(t *testing.T) map[string]fileState {
