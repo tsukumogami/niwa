@@ -1736,8 +1736,8 @@ before upgrading to the release that adds
 to this guide.
 A session staged before that upgrade has to be discarded: `niwa watch open`
 refuses it, a pass defers a review's continuation with the `saved-options`
-reason, and `niwa watch decide` refuses a document session as
-`staged-earlier`. A session that's running at the upgrade isn't changed by it;
+reason, a wake pass holds the review as `options-drift`, and `niwa watch
+decide` refuses a document session as `staged-earlier`. A session that's running at the upgrade isn't changed by it;
 discard it too.
 
 For a review, read or copy the draft first (`niwa watch draft <handle>` prints
