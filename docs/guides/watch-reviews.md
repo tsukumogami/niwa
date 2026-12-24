@@ -1707,8 +1707,10 @@ instance is:
 
 - a new or changed file in the repository's clone: move the file out or delete
   it, or restore the tracked one;
-- a commit on a local branch that isn't pushed: save it, then delete the
-  branch;
+- a commit that's only in the clone, on a local branch or on none: push it.
+  Deleting its branch doesn't let it go, and a commit niwa
+  [can't tell is saved](ephemeral-session-instances.md#leftover-commits)
+  counts too;
 - a file the session added outside the clone, such as a note at the instance
   root: move it out or delete it.
 
