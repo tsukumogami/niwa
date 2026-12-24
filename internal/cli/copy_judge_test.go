@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -350,7 +351,7 @@ func TestACopyWhoseProcessStaysIsKept(t *testing.T) {
 		slowExit(t, stubCopyShort, forever, nil)
 		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 		msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept)
-		for _, want := range []string{"still running", filepath.Join(testJobsRoot(), stubCopyShort)} {
+		for _, want := range []string{"still running", "First make sure its process has exited", filepath.Join(testJobsRoot(), stubCopyShort)} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("the refusal lacks %q: %s", want, msg)
 			}
@@ -612,5 +613,170 @@ func TestResumeLeavesAJobWhoseShortIDChanges(t *testing.T) {
 	}
 	if len(jobs.removed) != 0 {
 		t.Errorf("claude rm ran for %q, want no call", jobs.removed)
+	}
+}
+
+// relistAs makes the listing drop the session under short once it is stopped,
+// then show it again under another short id.
+func relistAs(t *testing.T, short, sessionID string) {
+	t.Helper()
+	prevList, prevStop := removalpass.ListClaudeSessionsFunc, stopSessionFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, stopSessionFunc = prevList, prevStop })
+	stopped := false
+	stopSessionFunc = func(ctx context.Context, id string) error {
+		stopped = stopped || id == short
+		return prevStop(ctx, id)
+	}
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := prevList(ctx)
+		rows = slices.Clone(rows)
+		for i := range rows {
+			if stopped && rows[i].SessionID == sessionID {
+				rows[i].ID = "0ther001"
+			}
+		}
+		return rows, err
+	}
+}
+
+// A session listed under another short id after the stop was neither judged
+// nor removed, and the reason doesn't claim a removal.
+func TestASessionRelistedAfterItsStopIsNotCalledRemoved(t *testing.T) {
+	check := func(t *testing.T, why string) {
+		t.Helper()
+		if !strings.Contains(why, "listed it differently after the stop") || !strings.Contains(why, "look in its job directory") {
+			t.Errorf("reason %q, want the changed listing and the advice to look first", why)
+		}
+		if strings.Contains(why, "after its removal") || strings.Contains(why, "stopped and removed") {
+			t.Errorf("reason %q claims a removal that never ran", why)
+		}
+	}
+	t.Run("retask", func(t *testing.T) {
+		rf := newRetaskFixture(t, nil)
+		noProcessBehindPIDs(t)
+		cp := removalpass.ClaudeSessionRow{ID: stubCopyShort, SessionID: "c0de0001-0001-4001-8001-000000000001", Cwd: rf.instancePath(), PID: 4242}
+		prevList, prevStop := removalpass.ListClaudeSessionsFunc, stopSessionFunc
+		t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, stopSessionFunc = prevList, prevStop })
+		removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+			return []removalpass.ClaudeSessionRow{cp}, nil
+		}
+		stopSessionFunc = func(context.Context, string) error { return nil }
+		relistAs(t, cp.ID, cp.SessionID)
+		r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: rf.instancePath(), Root: rf.root}, target: resumeTestInstance}
+		gone, why, kept := r.removeCopy(cp, map[string]bool{resumeTestSessionID: true})
+		if gone || kept != nil {
+			t.Fatalf("gone %v, kept %+v, want the copy left", gone, kept)
+		}
+		check(t, why)
+	})
+	t.Run("resume", func(t *testing.T) {
+		_, jobs, _ := unfinishableResume(t)
+		relistAs(t, lifecycleNewID[:8], lifecycleNewID)
+		_, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+		if err == nil {
+			t.Fatal("a resume whose state move failed succeeded")
+		}
+		check(t, err.Error())
+		if len(jobs.removed) != 0 {
+			t.Errorf("claude rm ran for %q, want no call", jobs.removed)
+		}
+	})
+}
+
+// A job Claude Code dropped before resume could stop it wasn't removed by
+// niwa, and the refusal doesn't say it was.
+func TestResumeSaysAJobAlreadyGoneWasNotRemoved(t *testing.T) {
+	_, jobs, _ := unfinishableResume(t)
+	prev := removalpass.ListClaudeSessionsFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := prev(ctx)
+		return slices.DeleteFunc(slices.Clone(rows), func(r removalpass.ClaudeSessionRow) bool { return r.SessionID == lifecycleNewID }), err
+	}
+	_, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil || !strings.Contains(err.Error(), "nothing to stop or remove") || strings.Contains(err.Error(), "stopped and removed") {
+		t.Errorf("resume = %v, want the job reported as no longer listed", err)
+	}
+	if len(jobs.removed) != 0 {
+		t.Errorf("claude rm ran for %q, want no call", jobs.removed)
+	}
+}
+
+// The other removals keep what the instance's keep record names in a job
+// directory, even where git ignores it. An ignored file nobody named still goes
+// with the copy, and a named path that isn't in the copy's directory is the
+// worker's, and keeps no copy.
+func TestWhatTheKeepRecordNamesKeepsACopy(t *testing.T) {
+	ignored := copyWork{change: func(t *testing.T, clone string) {
+		writeTestFile(t, filepath.Join(clone, ".git", "info", "exclude"), "cache.bin\n/built/\n")
+		writeTestFile(t, filepath.Join(clone, "cache.bin"), "built for hours\n")
+		writeTestFile(t, filepath.Join(clone, "built", "out.bin"), "built for hours\n")
+	}}
+	naming := func(path string) func(string) string {
+		return func(instance string) string {
+			return fmt.Sprintf(`{"schema":"niwa.keep/v1","instance":%q,"written_at":"2026-01-02T03:04:05Z","files":[{"path":%q,"sha256":%q}]}`,
+				instance, path, strings.Repeat("0", 64))
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		record func(instance string) string
+		// want is what the refusal names, empty when the copy goes.
+		want string
+	}{
+		{"an ignored file it names", naming("job:tmp/copywork/cache.bin"), "cache.bin"},
+		{"an ignored folder it names", naming("job:tmp/copywork/built"), "copywork/built"},
+		{"a record that can't be read", func(string) string { return "not json" }, "keep record"},
+		{"an ignored file nobody named", nil, ""},
+		{"a file that isn't in the copy", naming("job:tmp/elsewhere.bin"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf := copyingRetask(t)
+			if tc.record != nil {
+				writeTestFile(t, filepath.Join(rf.instancePath(), removal.KeepRecordPath), tc.record(filepath.Base(rf.instancePath())))
+			}
+			place, clone := ignored.prepare(t, rf.root, filepath.Join(testJobsRoot(), stubCopyShort))
+			beforeStopOf(t, stubCopyShort, place)
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			_, serr := os.Lstat(filepath.Join(clone, "cache.bin"))
+			if tc.want == "" {
+				assertRefusal(t, err, resumeTestInstance, retaskCopyStarted)
+				if !os.IsNotExist(serr) {
+					t.Errorf("the copy's directory is still there: %v", serr)
+				}
+				return
+			}
+			if msg := assertRefusal(t, err, resumeTestInstance, retaskCopyKept); !strings.Contains(msg, tc.want) {
+				t.Errorf("the refusal lacks %q: %s", tc.want, msg)
+			}
+			if serr != nil {
+				t.Errorf("the copy's work is gone: %v", serr)
+			}
+		})
+	}
+}
+
+// The second place resume withdraws its job, a mapping it can't write, keeps
+// unsaved work too and says where the state went.
+func TestResumeKeepsUnsavedWorkWhenTheMappingCantBeWritten(t *testing.T) {
+	f := newLifecycleResumeFixture(t)
+	seedSessionState(t, f.root, resumeTestSessionID)
+	f.writeTranscript(t, lifecycleNewID)
+	captureAs(t, lifecycleNewID)
+	jobs := installFakeResumedJobs(t, f, lifecycleNewID)
+	jobDir := sessionJobDir(t, lifecycleNewID[:8])
+	failResumedMappingWrite(t)
+	place, clone := untrackedCopyWork().prepare(t, f.root, jobDir)
+	beforeStopOf(t, lifecycleNewID[:8], place)
+	stdout, _, err := runResumeJSON(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil {
+		t.Fatal("a resume whose mapping couldn't be written succeeded")
+	}
+	doc := assertKeptDocument(t, stdout, lifecycleNewID[:8], jobDir, clidoc.AnswerHeld)
+	if want := "moved back to " + resumeTestSessionID; !strings.Contains(doc.Detail, want) {
+		t.Errorf("detail lacks %q: %s", want, doc.Detail)
+	}
+	if _, err := os.Lstat(filepath.Join(clone, "notes.txt")); err != nil || len(jobs.removed) != 0 {
+		t.Errorf("the work: %v; claude rm ran for %q, want no call", err, jobs.removed)
 	}
 }

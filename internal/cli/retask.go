@@ -2317,9 +2317,16 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	}
 	rows, err = removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
+		if !listed {
+			return unjudged("Claude Code's sessions could not be listed after its stop")
+		}
 		return false, "Claude Code's sessions could not be listed after its removal", nil
 	}
 	if _, still := findSessionRow(rows, cp.SessionID); still {
+		if !listed {
+			// It left the listing after the stop, so nothing was removed.
+			return unjudged("Claude Code listed it differently after the stop, so niwa didn't remove it")
+		}
 		return false, "Claude Code still lists it after its removal", nil
 	}
 	return true, "", nil

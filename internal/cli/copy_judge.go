@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,9 @@ type keptSession struct {
 	// ended is set for a session that had stopped by itself, so nothing
 	// stopped it here.
 	ended bool
+	// writing is set when its process may still run, and so may still write
+	// to the job directory.
+	writing bool
 }
 
 // uncheckedSession is a session kept because attempted didn't finish. Its
@@ -55,7 +59,8 @@ func uncheckedSession(ctx context.Context, short string, check removal.CheckName
 // instance at instanceDir, by the rule every removal uses. It returns nil when
 // claude rm may delete the directory, and the kept session when it holds
 // unsaved work or can't be checked. Call it once the session's process has
-// exited (waitExtraExited), so nothing is written after the check.
+// exited (waitExtraExited), so the session writes nothing after the check. A
+// background shell it left behind isn't waited on, and still could.
 //
 // An error is a job-directory vet that refused what it found, such as a
 // directory another account can write to: the removal would refuse it too, and
@@ -86,6 +91,7 @@ func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s
 	env := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	v := judgeJobDirsAlone(ctx, env, workspaceRoot, instanceDir, jobs)
+	v = removalpass.AddJobVerdict(v, removal.Verdict{Checks: namedJobFiles(instanceDir, jobs[0])})
 	if v.Kind == removal.Reap && len(v.Checks) == 0 {
 		return nil, nil
 	}
@@ -96,6 +102,22 @@ func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s
 		kept.found = append(kept.found, removal.ScrubEvidence(strings.TrimPrefix(c.Evidence, jobs[0].Label()), 400))
 	}
 	return kept, nil
+}
+
+// namedJobFiles is the keep for each file in j that the keep record of the
+// instance at instanceDir names with a job: path, such as a git-ignored one
+// the rule alone lets go. The record doesn't say which session's directory it
+// means, and usually it is the worker's. So a file that isn't in j says nothing
+// about j, though a removal of the whole instance keeps such a file as unclear.
+// A record that can't be read keeps the session, as it keeps an instance.
+func namedJobFiles(instanceDir string, j removalpass.DoomedJobDir) []removal.Check {
+	keep := removal.ReadKeep(removal.Base{Instance: instanceDir, JobDir: j.Dir})
+	if keep.Err != nil {
+		return []removal.Check{{Name: removal.CheckRecords, Class: removal.KeepCouldNotCheck, Paths: []string{removal.KeepRecordPath},
+			Evidence: "the instance's keep record could not be read: " + keep.Err.Error()}}
+	}
+	keep.Files = slices.DeleteFunc(keep.Files, func(f removal.KeepFileRead) bool { return f.Missing() })
+	return keepRecordJobFiles(keep, []removalpass.DoomedJobDir{j})
 }
 
 // waitExtraExited waits, for at most retaskSettleBound, until the process
@@ -118,7 +140,9 @@ func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p work
 	if ctx.Err() != nil {
 		why = fmt.Sprintf("the wait for its process (pid %d) to exit was cut short", p.pid)
 	}
-	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit", why)
+	kept := uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit", why)
+	kept.writing = true
+	return kept
 }
 
 // extraPIDAlive reports whether any process has pid, one niwa may not signal
@@ -178,8 +202,10 @@ func sightExtraProcess(ctx context.Context, s removalpass.ClaudeSessionRow) (rem
 // unseenSession is s kept because no listing showed its process, so nothing
 // says the process has exited.
 func unseenSession(ctx context.Context, s removalpass.ClaudeSessionRow) *keptSession {
-	return uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
+	kept := uncheckedSession(ctx, s.ID, removal.CheckSession, "wait for the session's process to exit",
 		"niwa never saw its process, so it can't tell whether it has finished writing")
+	kept.writing = true
+	return kept
 }
 
 // lookFirst ends the reason an extra session was left before its job directory
@@ -205,7 +231,11 @@ func (k *keptSession) why() string {
 
 // wayOut says how to save the work and remove the session afterwards.
 func (k *keptSession) wayOut() string {
-	return fmt.Sprintf("First save what is worth keeping there: commit and push it, or copy it somewhere else. Then a person removes the session in Claude Code (short id %s); no niwa command reaches it, since it has no session record.", k.short)
+	save := "First save"
+	if k.writing {
+		save = "First make sure its process has exited, since it could still write there. Next save"
+	}
+	return fmt.Sprintf("%s what is worth keeping there: commit and push it, or copy it somewhere else. Then a person removes the session in Claude Code (short id %s); no niwa command reaches it, since it has no session record.", save, k.short)
 }
 
 // keptRefusal is a refusal that left sessions in place: the refusal, with

@@ -1837,9 +1837,12 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 	list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		return removalpass.ListClaudeSessionsFunc(ctx)
 	}
-	switch waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll) {
+	settled := waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll)
+	switch settled {
 	case waitTimedOut:
 		return unjudged("its stop didn't settle")
+	case waitGone:
+		stopped = true
 	case waitSettled:
 		stopped = true
 		if row.PID == 0 {
@@ -1861,9 +1864,17 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 	}
 	rows, err = removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
+		if settled == waitGone {
+			return unjudged("Claude Code's sessions could not be listed after its stop")
+		}
 		return "Claude Code's sessions could not be listed after its removal", stopped, nil
 	}
-	if _, still := findSessionRow(rows, newID); still {
+	if row, still := findSessionRow(rows, newID); still {
+		if settled == waitGone {
+			// It left the listing after the stop, so nothing was removed.
+			stopped = !row.Running()
+			return unjudged("Claude Code listed it differently after the stop, so niwa didn't remove it")
+		}
 		return "Claude Code still lists it after its removal", stopped, nil
 	}
 	return "", stopped, nil
@@ -1884,9 +1895,12 @@ func resumeRekeyRefusal(arg, recordedID, newID, handle, why, left string, stoppe
 			detail, kept.why(), kept.wayOut(), after)
 		return withKept(err, []*keptSession{kept})
 	}
-	if left == "" {
+	switch {
+	case left == "" && stopped:
 		detail += "; the resumed job was stopped and removed"
-	} else {
+	case left == "":
+		detail += "; Claude Code no longer lists the resumed job, so niwa had nothing to stop or remove"
+	default:
 		was, does := "left running", "stops and removes it"
 		if stopped {
 			was, does = "stopped but not removed", "removes it"
