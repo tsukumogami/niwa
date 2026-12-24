@@ -213,6 +213,19 @@ func TestCommandsCheckTheGitHubAPIURL(t *testing.T) {
 			isolateProvisioning(t)
 			root, jobs := setupHookWorkspace(t, true), t.TempDir()
 			writeJobState(t, jobs, testSessionID[:8], testSessionID, "bg")
+			// The hook takes the session's own lock and the session store's
+			// before it provisions. Their files outlive every start that took
+			// them, so they're here already.
+			for _, take := range []func() (func(), error){
+				func() (func(), error) { return takeSessionStartLock(root, testSessionID) },
+				func() (func(), error) { return workspace.LockSessionStore(root) },
+			} {
+				release, err := take()
+				if err != nil {
+					t.Fatal(err)
+				}
+				release()
+			}
 			return apiURLCommand{dirs: append(homeDirs(), root, jobs), run: func() apiURLRun {
 				out, stderr, err := runStart(t, instanceHookPayload{
 					HookEventName: hookEventSessionStart, SessionID: testSessionID, Cwd: root,
