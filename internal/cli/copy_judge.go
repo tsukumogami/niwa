@@ -1,0 +1,167 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+)
+
+// keptSession is a session retask or resume started beside the one it was
+// asked for (a copy, or a resumed job it can't finish re-keying), stopped and
+// then left in place: claude rm deletes a session's job directory, and that
+// directory holds work found nowhere else, or couldn't be checked for it.
+type keptSession struct {
+	// short is the session's short id, which passed safeRetaskHandle.
+	short string
+	// dir is the job directory, empty when the check ended before finding it.
+	dir string
+	// found is what kept it, or why it couldn't be checked, one text each.
+	found []string
+	// losses and checks are the same for a refusal's document: work found,
+	// and checks that couldn't run.
+	losses []clidoc.Loss
+	checks []clidoc.FailedCheck
+}
+
+// uncheckedSession is a session kept because attempted didn't finish.
+func uncheckedSession(short string, check removal.CheckName, attempted, reason string) *keptSession {
+	reason = removal.ScrubEvidence(reason, 400)
+	docReason, ok := clidoc.Clean(reason)
+	if !ok || docReason == "" {
+		docReason = clidoc.UnprintableCheckValue
+	}
+	return &keptSession{short: short, found: []string{reason},
+		checks: []clidoc.FailedCheck{{Check: string(check), Attempted: attempted, Reason: docReason}}}
+}
+
+// judgeExtraSession judges the job directory of s, a session stopped in the
+// instance at instanceDir, by the rule every removal uses. It returns nil when
+// claude rm may delete the directory, and the kept session when it holds
+// unsaved work or can't be checked. Call it once the session's process has
+// exited (waitExtraExited), so nothing is written after the check.
+//
+// An error is a job-directory vet that refused what it found, such as a
+// directory another account can write to: the removal would refuse it too, and
+// nothing in the directory was judged.
+//
+// A session with no job directory has nothing to lose, and the removal's own
+// vet answers for it. So does a ctx with no ClaudeCalls, which
+// RealRemoveClaudeSession refuses.
+func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s removalpass.ClaudeSessionRow) (*keptSession, error) {
+	cc := removalpass.ClaudeCallsFrom(ctx)
+	if cc == nil {
+		return nil, nil
+	}
+	// The rule reads only a directory that passed its vet.
+	if err := cc.Vet(ctx, s.SessionID, s.ID); err != nil {
+		if removal.VetClass(err) == removal.KeepCouldNotCheck {
+			return uncheckedSession(s.ID, removal.CheckOutside, "check who could have written into the job directory", err.Error()), nil
+		}
+		return nil, err
+	}
+	jobs, err := vettedJobDirs(cc, []removalpass.ClaudeSessionRow{s})
+	if err != nil {
+		return uncheckedSession(s.ID, removal.CheckOutside, "find the session's job directory", err.Error()), nil
+	}
+	if len(jobs) == 0 {
+		return nil, nil
+	}
+	env := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	v := judgeJobDirsAlone(ctx, env, workspaceRoot, instanceDir, jobs)
+	if v.Kind == removal.Reap && len(v.Checks) == 0 {
+		return nil, nil
+	}
+	// The verdict's two forms in a document are a hand removal's.
+	r := &handRefusal{verdict: v}
+	kept := &keptSession{short: s.ID, dir: jobs[0].Dir, losses: r.JSON(), checks: r.failedChecks()}
+	for _, c := range v.Checks {
+		kept.found = append(kept.found, removal.ScrubEvidence(strings.TrimPrefix(c.Evidence, jobs[0].Label()), 400))
+	}
+	return kept, nil
+}
+
+// waitExtraExited waits, for at most retaskSettleBound, until the process
+// behind s has exited, and returns the kept session when it hasn't. Claude
+// Code stops listing a process that is still writing (waitWorkerExited), so a
+// check before the exit could miss what it writes. p is the process as it was
+// before the stop.
+func waitExtraExited(ctx context.Context, s removalpass.ClaudeSessionRow, p workerProcess) *keptSession {
+	if waitWorkerExited(ctx, p, retaskSettleBound, retaskSettlePoll) {
+		return nil
+	}
+	return uncheckedSession(s.ID, removal.CheckSession, "wait for the session's process to exit",
+		fmt.Sprintf("its process (pid %d) was still running %s after Claude Code's stop", s.PID, retaskSettleBound))
+}
+
+// held reports whether unsaved work was found, as opposed to a check that
+// couldn't run.
+func (k *keptSession) held() bool { return len(k.losses) > 0 }
+
+// why says why the session was left in place.
+func (k *keptSession) why() string {
+	dir := "its job directory"
+	if k.dir != "" {
+		dir += " (" + safeText(k.dir) + ")"
+	}
+	found := strings.TrimSuffix(strings.Join(k.found, "; "), ".")
+	if k.held() {
+		return fmt.Sprintf("removing it would delete %s, which holds work niwa didn't find anywhere else: %s", dir, found)
+	}
+	return fmt.Sprintf("removing it would delete %s, which niwa couldn't check for unsaved work: %s", dir, found)
+}
+
+// wayOut says how to save the work and remove the session afterwards.
+func (k *keptSession) wayOut() string {
+	return fmt.Sprintf("First save what is worth keeping there: commit and push it, or copy it somewhere else. Then a person removes the session in Claude Code (short id %s); no niwa command reaches it, since it has no session record.", k.short)
+}
+
+// keptRefusal is a refusal that left sessions in place: the refusal, with
+// what each one holds as the document's losses, removal_answer and checks.
+type keptRefusal struct {
+	error
+	kept []*keptSession
+}
+
+// withKept is err carrying kept, or err itself when nothing was kept.
+func withKept(err error, kept []*keptSession) error {
+	if err == nil || len(kept) == 0 {
+		return err
+	}
+	return &keptRefusal{error: err, kept: kept}
+}
+
+func (e *keptRefusal) Unwrap() error { return e.error }
+
+// RefusalLosses is the unsaved work in every kept session.
+func (e *keptRefusal) RefusalLosses() []clidoc.Loss {
+	var out []clidoc.Loss
+	for _, k := range e.kept {
+		out = append(out, k.losses...)
+	}
+	return out
+}
+
+// RefusalRecords is empty: a kept session has no niwa record.
+func (e *keptRefusal) RefusalRecords() []clidoc.RecordOutcome { return nil }
+
+// RefusalAnswer is held when any kept session holds work, and
+// could-not-check when each was kept only because a check couldn't run.
+func (e *keptRefusal) RefusalAnswer() string {
+	return clidoc.Combine(len(e.RefusalLosses()) > 0, len(e.RefusalChecks()) > 0)
+}
+
+// RefusalChecks is every check of a kept session that couldn't run.
+func (e *keptRefusal) RefusalChecks() []clidoc.FailedCheck {
+	var out []clidoc.FailedCheck
+	for _, k := range e.kept {
+		out = append(out, k.checks...)
+	}
+	return out
+}

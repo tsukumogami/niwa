@@ -595,7 +595,7 @@ func TestRetaskStateWordsAreStable(t *testing.T) {
 		"instance-occupied", "transcript-gone", "transcript-dir-gone", "hooks-missing", "dir-not-trusted", "job-entry-gone", "state-unknown",
 		"held-for-person", "hold-unreadable", "busy", "policy-tightened", "options-drift",
 		"stray-session", "open-elsewhere", "concurrency", "agent-unsupported", "build-forks",
-		"stop-failed", "settle-timeout", "copy-started", "copy-left",
+		"stop-failed", "settle-timeout", "copy-started", "copy-left", "copy-kept",
 		"wake-unconfirmed", "woke-with-drift",
 	}
 	if !slices.Equal(retaskStateWords, want) {

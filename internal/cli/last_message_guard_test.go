@@ -208,7 +208,7 @@ func stubFailingRemoval(t *testing.T, rows []removalpass.ClaudeSessionRow) {
 func TestResumeWithdrawalQuotesNoClaudeOutput(t *testing.T) {
 	const newID, handle = "21212121-2121-4212-8212-212121212121", "21212121"
 	stubFailingRemoval(t, []removalpass.ClaudeSessionRow{{ID: handle, SessionID: newID}})
-	got := withdrawResumedJob(context.Background(), canonicalTempDir(t), newID, handle)
+	got, _ := withdrawResumedJob(context.Background(), canonicalTempDir(t), canonicalTempDir(t), newID, handle)
 	if !strings.Contains(got, "Claude Code's removal") {
 		t.Fatalf("reason %q doesn't say the removal failed", got)
 	}
@@ -225,7 +225,7 @@ func TestRetaskCopyRemovalQuotesNoClaudeOutput(t *testing.T) {
 	cp := removalpass.ClaudeSessionRow{ID: handle, SessionID: copyID, Cwd: inst}
 	stubFailingRemoval(t, []removalpass.ClaudeSessionRow{cp})
 	r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: worker, InstancePath: inst}}
-	removed, got := r.removeCopy(cp, map[string]bool{})
+	removed, got, _ := r.removeCopy(cp, map[string]bool{})
 	if removed || !strings.Contains(got, "Claude Code's removal") {
 		t.Fatalf("removeCopy = %v, %q; want the failed removal named", removed, got)
 	}

@@ -32,6 +32,10 @@ type fakeResumedJobs struct {
 func installFakeResumedJobs(t *testing.T, f *resumeFixture, newID string) *fakeResumedJobs {
 	t.Helper()
 	jobs := &fakeResumedJobs{}
+	// The rows' pid is made up, so no process of this machine is looked at.
+	prevObserve := observeWorkerProcessFunc
+	observeWorkerProcessFunc = func(int) workerProcess { return workerProcess{} }
+	t.Cleanup(func() { observeWorkerProcessFunc = prevObserve })
 	prevLaunch, prevList, prevStop, prevRemove := resumeLaunchFunc, removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc
 	resumeLaunchFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
 		if err := prevLaunch(ctx, bin, args, dir, env); err != nil {
