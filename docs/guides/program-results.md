@@ -84,6 +84,21 @@ error and nothing to standard output.
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
 
+A SIGINT or SIGTERM stops `niwa workspace make` and `niwa workspace retry`
+with the git commands they run, and niwa then ends by that signal, which a
+shell reads as 130 or 143. Before that it cleans up as for any other failure: a
+make takes back everything it made, and a retry leaves the repository recorded
+not cloned, so the same command can run again. Under `--json` the last line is
+then the `failed` refusal, and a repository whose clone was cut short has a
+`repo-started` line and no `repo-finished`. A signal that comes once a retry
+has recorded its clone changes nothing: the retry prints its result. One that
+comes while a run is cleaning up after another failure lets it finish, and niwa
+then ends by the signal or exits 1. niwa ends at once, with
+nothing more cleaned up or printed, on a second signal, on a SIGKILL, or when
+the run hasn't stopped and cleaned up 10 seconds after the first signal, as
+when a retry is in a repository's setup script. What is left then may have to
+be removed by hand before the command can run again.
+
 Exits 7, 8 and 9 each mean one thing because no other niwa command uses them:
 7 was the lowest free value when `niwa workspace make` and `niwa workspace
 retry` took it, 8 the next, which `niwa watch draft` took, and 9 the next,

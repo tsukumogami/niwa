@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -54,7 +55,8 @@ setup_dir = "" on every repository, so no repository's setup scripts run.
 
 A repository that fails to clone doesn't stop the run: the workspace is kept
 with that repository not cloned, the result lists it failed with a reason, and
-the run exits 7. Any other failure takes back everything the run made.
+the run exits 7. Any other failure takes back everything the run made, and so
+does a Ctrl-C or a SIGTERM, which stops the clones first.
 
 --json prints niwa.create.progress/v1 lines as the run goes, then one
 niwa.workspace.make/v1 document, or a niwa.refusal/v1 document on a refusal.
@@ -190,7 +192,9 @@ func checkWorkspaceMakeArgs(args, specs []string) error {
 // A makeIncomplete it returns comes after the result, which lists a
 // repository that didn't clone; every other error is the refusal
 // runWorkspaceMake reports. An error after the claim is a makeFailure, and by
-// the time it returns the run has rolled back what it recorded making.
+// the time it returns the run has rolled back what it recorded making. A
+// SIGINT or SIGTERM after the claim is such an error, and niwa then ends by
+// that signal (see Execute).
 func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut bool, name, folder string, specs []string) error {
 	repos, err := listedRepos(name, specs)
 	if err != nil {
@@ -224,12 +228,27 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 	if err != nil {
 		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}
+	// From the claim on, a signal stops the run's git commands and fails the
+	// run, so the rollback below takes back what it made, inside the
+	// handler's grace period.
+	ctx, releaseInterrupt := interruptOnSignal(contextOrBackground(cmd.Context()))
+	defer releaseInterrupt()
 	rb, err := claimMakeFolder(root)
 	if err != nil {
 		return err
 	}
 
-	instancePath, failed, err := runClaimedMake(cmd, sink, rb, gh, globalCfg, name, repos)
+	instancePath, failed, err := runClaimedMake(ctx, cmd, sink, rb, gh, globalCfg, name, repos)
+	// Not every step watches ctx, so a signal that came in one is read here,
+	// and the finished workspace goes too. From the release on, a signal ends
+	// niwa at once: one that falls between here and the result leaves a
+	// finished workspace whose result wasn't printed.
+	if err == nil && !dispatchInterrupted(ctx) {
+		releaseInterrupt()
+	}
+	if dispatchInterrupted(ctx) {
+		err = fmt.Errorf("niwa: error: %s %w; what it made is taken back", verbWorkspaceMake, context.Cause(ctx))
+	}
 	if err != nil {
 		rb.run(cmd.ErrOrStderr())
 		return &makeFailure{err: err}
@@ -277,15 +296,16 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 // runClaimedMake runs the config, register, clone and content steps in the
 // folder rb claimed, recording in rb each thing it makes there and the
 // registry entry it writes. It returns the instance's path and the
-// repositories that didn't clone, in the order their clones finished.
-func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, gh *github.APIClient, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, []workspace.RepoFailure, error) {
+// repositories that didn't clone, in the order their clones finished. Ending
+// parent stops the git commands it runs.
+func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSink, rb *makeRollback, gh *github.APIClient, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, []workspace.RepoFailure, error) {
 	root := rb.root
 	// A program started this run and nobody is there to answer: every git
 	// process and plugin command it starts runs with the unattended settings
 	// (no prompt, the null device as standard input, an askpass that always
 	// fails), each clone has a deadline, and each git process stops with its
 	// whole process group.
-	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(contextOrBackground(cmd.Context())))
+	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(parent))
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
 
@@ -376,6 +396,11 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, gh 
 		if _, statErr := os.Lstat(instancePath); errors.Is(statErr, fs.ErrNotExist) || errors.As(err, &kept) {
 			rb.dropTree(instancePath)
 		}
+		return "", nil, err
+	}
+	// The create can finish though a signal came during its last step. The
+	// run is failing then, so the step mustn't be reported as done.
+	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
 	sink.StepFinished(clidoc.StepContent, true)

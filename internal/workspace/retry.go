@@ -110,6 +110,11 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		writes:               writes,
 		reviewEnv:            existing.isReviewInstance(),
 	})
+	if err == nil {
+		// The steps after the clone can finish without an error though ctx
+		// was cancelled. Such a run stops here, before its clone is recorded.
+		err = ctx.Err()
+	}
 	if err != nil {
 		// A step after the clone failed, or the run stopped before it: what
 		// niwa wrote is taken back, the retried directory goes when the run
