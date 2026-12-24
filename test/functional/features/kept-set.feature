@@ -64,6 +64,28 @@ Feature: niwa reap moves a unit's named files into the kept set
     And the output contains "tools/myapp/results.txt"
     And the output contains "not-due"
 
+  @critical
+  Scenario: a keep record that protects the instance is alone enough to keep it, and the same record without that lets it go
+    # The sha256 and size are those of "benchmark results", the content the
+    # Background gives the file: change them together, or the named file keeps
+    # the unit as well. The session is deleted because reap passes over a held
+    # unit whose session still exists before the removal rule judges it.
+    Given the dispatch instance carries a keep record written "1h" ago with members:
+      """
+      {"owner": "dana", "reason": "results", "protects": ["instance", "files"],
+       "files": [{"path": "tools/myapp/results.txt", "sha256": "cea785ff0603f2e63e02fcdd8b41ba60c6e58ab3c39cc5f237e47da7d037eea1", "bytes": 17}]}
+      """
+    When the dispatch session "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5" is deleted from the Agent View
+    And I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output contains "held by keep record (owner dana): results"
+    And the kept set holds no entry
+    Given the dispatch instance carries a keep record naming its files "tools/myapp/results.txt"
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance no longer exists
+
   Scenario: a reap moves a named untracked file from a linked worktree, and another file there keeps the unit
     When a clean session worktree "wt-one" of repo "tools/myapp" is made in the dispatch instance
     And a file ".niwa/worktrees/wt-one/results.csv" is written in the dispatch instance with content "1,2"
