@@ -7,7 +7,9 @@
 # that a failed run doesn't stop the others and still fails the script, that
 # each run's time and limit are printed, that a selection that loses or repeats
 # a test fails before any test runs, that a half can have more names than one
-# argument holds, and that a half that runs other tests than it was given fails.
+# argument holds, that a half that runs other tests than it was given fails, and
+# that a time near the limit or one that can't be read gives a warning, which
+# never changes the result.
 #
 # Usage: scripts/ci/unit-suite_test.sh   (exit 0 when every case passes)
 
@@ -25,7 +27,9 @@ cat > "$work/bin/go" <<'EOF'
 # Stand-in for go. FAKE holds what a case sets: fail-list, fail-other,
 # fail-<TestName>, skip-<TestName>, more-tests with names beside the five, and
 # ran, the names a half runs whatever it was given. Test runs are recorded in
-# $FAKE/runs, one line each, a half with the names in its file.
+# $FAKE/runs, one line each, a half with the names in its file. time-cli and
+# time-other replace what a passing run's last package line gives as its time;
+# with an empty one that line is left out.
 set -euo pipefail
 cli=example.com/niwa/internal/cli
 case "$*" in
@@ -55,7 +59,9 @@ case "$*" in
       printf '{"Action":"run","Test":"%s"}\n{"Action":"%s","Test":"%s","Elapsed":1.5}\n' "$name" "$action" "$name"
     done
     if [ "$result" = ok ]; then
-      printf '{"Action":"output","Output":"ok  \\t%s\\t901.4s\\n"}\n' "$cli"
+      took=601.4s
+      if [ -e "$FAKE/time-cli" ]; then took=$(cat "$FAKE/time-cli"); fi
+      if [ -n "$took" ]; then printf '{"Action":"output","Output":"ok  \\t%s\\t%s\\n"}\n' "$cli" "$took"; fi
     else
       printf '{"Action":"output","Output":"FAIL\\t%s\\t77.0s\\n"}\n' "$cli"
       exit 1
@@ -67,7 +73,10 @@ case "$*" in
       printf 'FAIL\texample.com/niwa/cmd\t3.2s\n'
       exit 1
     fi
-    printf 'ok  \texample.com/niwa/cmd\t3.2s\nok  \texample.com/niwa/internal/cliextra\t40.0s\n'
+    took=40.0s
+    if [ -e "$FAKE/time-other" ]; then took=$(cat "$FAKE/time-other"); fi
+    printf 'ok  \texample.com/niwa/cmd\t3.2s\n'
+    if [ -n "$took" ]; then printf 'ok  \texample.com/niwa/internal/cliextra\t%s\n' "$took"; fi
     ;;
   *)
     echo "stand-in go: unexpected arguments: $*" >&2
@@ -135,7 +144,7 @@ expect "three runs pass, each with its time and its limit" 0 3 \
   '^internal/cli tests: 2 \+ 3 = 5, each in exactly one part$' \
   '^functional suite not run: covered by the functional job$' \
   '^every package but internal/cli: passed in [0-9]+ s; slowest package example.com/niwa/internal/cliextra took 40 s, limit 1200 s for each package$' \
-  '^internal/cli 1 of 2: passed in [0-9]+ s; slowest package example.com/niwa/internal/cli took 901 s, limit 1200 s for each package$' \
+  '^internal/cli 1 of 2: passed in [0-9]+ s; slowest package example.com/niwa/internal/cli took 601 s, limit 1200 s for each package$' \
   '^internal/cli 2 of 2: passed in [0-9]+ s;' \
   '^internal/cli 1 of 2, asked for and finished: 2 = 2, each in exactly one part$' \
   '^internal/cli 2 of 2, asked for and finished: 3 = 3, each in exactly one part$' \
@@ -273,6 +282,84 @@ expect "a report that fails leaves the stream and the result" 0 3 \
   '^::warning::go-test-report.sh failed \(exit 2\)' \
   '"Action":"pass","Test":"TestB"' \
   '^internal/cli 1 of 2: passed in [0-9]+ s; no package time printed'
+
+# expect_warnings <label> <exit status> [<line>...]: the suite ran all three
+# runs, exited so, and its warnings are exactly these lines.
+expect_warnings() {
+  local label=$1 want=$2
+  shift 2
+  if [ "$status" -ne "$want" ] || [ "$(wc -l < "$work/fake/runs")" -ne 3 ]; then
+    fail "$label: exit $status, want $want, with three test runs"
+    return
+  fi
+  grep '^::warning::' "$work/out" > "$work/warnings" || true
+  if [ $# -gt 0 ]; then printf '%s\n' "$@"; fi > "$work/want"
+  if ! diff "$work/want" "$work/warnings" > "$work/diff"; then
+    cat "$work/diff" >> "$work/out"
+    fail "$label: other warnings than expected, see the end"
+    return
+  fi
+  echo "PASS: $label"
+}
+
+warning="::warning::unit-suite.sh:"
+other="every package but internal/cli"
+cli=example.com/niwa/internal/cli
+
+setup
+echo 900.0s > "$work/fake/time-cli"
+echo "(cached)" > "$work/fake/time-other"
+suite
+expect_warnings "900 seconds and a cached result give no warning" 0
+
+setup
+echo 900.1s > "$work/fake/time-cli"
+echo 1100.0s > "$work/fake/time-other"
+suite
+expect_warnings "a package past 900 seconds gives a warning in every run" 0 \
+  "$warning $other: package ${cli}extra took 1100.0 s; go test stops a package at 1200 s" \
+  "$warning internal/cli 1 of 2: package $cli took 900.1 s; go test stops a package at 1200 s" \
+  "$warning internal/cli 2 of 2: package $cli took 900.1 s; go test stops a package at 1200 s"
+
+setup
+echo "15m1s" > "$work/fake/time-cli"
+echo "soon" > "$work/fake/time-other"
+suite
+expect_warnings "a time that can't be read says so" 0 \
+  "$warning $other: the time of 1 of 2 packages could not be read to compare with the limit of 1200 s" \
+  "$warning internal/cli 1 of 2: the time of 1 of 1 packages could not be read to compare with the limit of 1200 s" \
+  "$warning internal/cli 2 of 2: the time of 1 of 1 packages could not be read to compare with the limit of 1200 s"
+
+setup time-cli
+suite
+expect_warnings "no package line at all says so" 0 \
+  "$warning internal/cli 1 of 2: go test printed no package time to compare with the limit of 1200 s" \
+  "$warning internal/cli 2 of 2: go test printed no package time to compare with the limit of 1200 s"
+
+# An awk that fails only for the warnings: the other scripts need theirs.
+awk=$(command -v awk)
+cat > "$work/bin/awk" <<EOF
+#!/bin/sh
+case "\$*" in *warn=*) exit 3 ;; esac
+exec "$awk" "\$@"
+EOF
+chmod +x "$work/bin/awk"
+broken=("$warning $other: the check of its packages' times failed"
+  "$warning internal/cli 1 of 2: the check of its packages' times failed"
+  "$warning internal/cli 2 of 2: the check of its packages' times failed")
+setup
+suite
+expect_warnings "warnings that fail leave a green run green" 0 "${broken[@]}"
+setup fail-TestB
+suite
+expect_warnings "warnings that fail leave a red run red" 1 "${broken[@]}"
+rm "$work/bin/awk"
+
+# The same for an error that ends the shell it happens in.
+setup
+sed 's/^warn_seconds=.*//' "$root/scripts/ci/unit-suite.sh" > "$tree/scripts/ci/unit-suite.sh"
+suite
+expect_warnings "an unset variable in the warnings leaves a green run green" 0 "${broken[@]}"
 
 if [ "$failures" -ne 0 ]; then
   echo "unit-suite_test: $failures case(s) failed"

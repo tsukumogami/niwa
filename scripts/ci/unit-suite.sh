@@ -23,8 +23,9 @@
 #
 # All three run even when one fails; the script then exits 1 at the end. The
 # last lines give each run's result, how long it took, and the time of its
-# slowest package next to the limit, so a limit that gets close shows there
-# first.
+# slowest package next to the limit. A package that took more than 900 of its
+# 1,200 seconds also gets a warning on the job, and so does a time that can't be
+# read. Warnings never change the result.
 #
 # Each half of internal/cli runs with -json through go-test-report.sh, as the
 # macOS shards do, for its list of the 25 slowest tests: when a half gets close
@@ -43,6 +44,7 @@
 set -uo pipefail
 
 limit_minutes=20
+warn_seconds=900
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 work=$(mktemp -d) || exit 1
@@ -78,7 +80,7 @@ failed=0
 # summary. The fault is empty for a run that passed. The log holds go test's
 # package lines, which give each time.
 finish() {
-  local result=passed slowest
+  local result=passed slowest warnings
   if [ -n "$2" ]; then
     result="FAILED ($2)"
     failed=1
@@ -90,6 +92,32 @@ finish() {
   ' "$4")
   printf '%s: %s in %d s; %s, limit %d s for each package\n' \
     "$1" "$result" $((SECONDS - $3)) "$slowest" $((limit_minutes * 60)) >> "$work/summary"
+  # Only in a subshell: an error in there, an unset variable too, ends the
+  # subshell and not this script, and can't touch the result.
+  warnings=$(time_warnings "$1" "$4") ||
+    warnings="::warning::unit-suite.sh: $1: the check of its packages' times failed"
+  [ -z "$warnings" ] || printf '%s\n' "$warnings"
+}
+
+# time_warnings <run> <log>: prints a warning for each package that took more
+# than warn_seconds, and one when a package's time can't be read. A cached
+# result has no time and needs none: its tests didn't run.
+time_warnings() {
+  awk -F '\t' -v run="$1" -v warn="$warn_seconds" -v limit=$((limit_minutes * 60)) '
+    /^(ok  |FAIL)\t/ {
+      lines++
+      if ($3 ~ /^[0-9]+(\.[0-9]+)?s/) {
+        if ($3 + 0 > warn)
+          printf "::warning::unit-suite.sh: %s: package %s took %.1f s; go test stops a package at %d s\n", run, $2, $3, limit
+      } else if ($3 !~ /^\(cached\)/) unread++
+    }
+    END {
+      if (!lines)
+        printf "::warning::unit-suite.sh: %s: go test printed no package time to compare with the limit of %d s\n", run, limit
+      else if (unread)
+        printf "::warning::unit-suite.sh: %s: the time of %d of %d packages could not be read to compare with the limit of %d s\n", run, unread, lines, limit
+    }
+  ' "$2"
 }
 
 echo
