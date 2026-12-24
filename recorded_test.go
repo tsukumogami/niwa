@@ -75,6 +75,13 @@ func run(t *testing.T, dir string, env []string, bin string, args ...string) res
 func TestReadCommandsMatchTheRecording(t *testing.T) {
 	niwa := buildNiwa(t)
 	verdict := func(instance string) []string { return []string{"reap", "--verdict-only", "--json", instance} }
+	check := func(id, dir string, points ...string) []string {
+		args := []string{"authority", "check", "--json", "--session", id, "-C", dir}
+		for _, p := range points {
+			args = append(args, "--point", p)
+		}
+		return args
+	}
 	// lock holds s's instance lock for the case, as another program would.
 	lock := func(session func(*fixturews.Workspace) fixturews.Session) func(*testing.T, *fixturews.Workspace) {
 		return func(t *testing.T, w *fixturews.Workspace) {
@@ -104,6 +111,14 @@ func TestReadCommandsMatchTheRecording(t *testing.T) {
 		{"sessions", nil, root, func(*fixturews.Workspace) []string { return []string{"sessions", "--json"} }},
 		{"authority-check", nil, func(w *fixturews.Workspace) string { return w.Running.Dir }, func(w *fixturews.Workspace) []string {
 			return []string{"authority", "check", "--json", "--session", w.Running.ID, "-C", w.Running.Dir}
+		}},
+		{"authority-check-stopped", nil, root, func(w *fixturews.Workspace) []string { return check(w.Stopped.ID, w.Stopped.Dir) }},
+		{"authority-check-other", nil, root, func(w *fixturews.Workspace) []string { return check(w.OtherSession.ID, w.OtherSession.Dir) }},
+		{"authority-check-points", nil, root, func(w *fixturews.Workspace) []string {
+			return check(w.Running.ID, w.Running.Dir, "merge-pr", "close", "cut-release", "review")
+		}},
+		{"authority-check-unknown", nil, root, func(w *fixturews.Workspace) []string {
+			return check("99999999-0000-4000-8000-000000000009", w.Running.Dir, "merge-pr")
 		}},
 		{"reap-verdict-only", nil, root, func(*fixturews.Workspace) []string { return []string{"reap", "--verdict-only", "--json"} }},
 		{"verdict-running", nil, root, func(w *fixturews.Workspace) []string { return verdict(w.Running.Instance) }},
