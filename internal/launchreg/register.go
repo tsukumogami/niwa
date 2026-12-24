@@ -37,8 +37,6 @@ type Held struct {
 	MCPServers []string
 	// Launch is the launch record. Its ids are filled in here.
 	Launch workspace.LaunchRecord
-	// AcceptsMessages goes in the session mapping.
-	AcceptsMessages bool
 	// ClaudeDir is where Claude Code keeps its data, "" when it can't be told.
 	ClaudeDir string
 }
@@ -211,7 +209,7 @@ func (h Held) settle() (registered bool, err error) {
 	return false, nil
 }
 
-// write makes the seven writes, or undoes those it made.
+// write makes registering's writes, in order, or undoes those it made.
 func (h Held) write() (err error) {
 	var undo []func() error
 	defer func() {
@@ -292,15 +290,14 @@ func (h Held) write() (err error) {
 	}
 	if err := do(stepMapping, func() error {
 		return WriteSessionMapping(h.Root, workspace.SessionMapping{
-			SessionID:              h.SessionID,
-			InstanceName:           name,
-			InstancePath:           h.Instance,
-			Agent:                  h.Launch.Agent,
-			SessionName:            h.Launch.SessionName,
-			DispatchID:             h.DispatchID,
-			DispatchProfile:        h.Launch.DispatchProfile,
-			DispatchMode:           h.Launch.DispatchMode,
-			AcceptsSessionMessages: h.AcceptsMessages,
+			SessionID:       h.SessionID,
+			InstanceName:    name,
+			InstancePath:    h.Instance,
+			Agent:           h.Launch.Agent,
+			SessionName:     h.Launch.SessionName,
+			DispatchID:      h.DispatchID,
+			DispatchProfile: h.Launch.DispatchProfile,
+			DispatchMode:    h.Launch.DispatchMode,
 		}, h.CallerKey, now)
 	}, func() error { return workspace.DeleteSessionMapping(h.Root, h.SessionID) }); err != nil {
 		return err
