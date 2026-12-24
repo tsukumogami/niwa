@@ -15,14 +15,20 @@ import (
 // before it.
 const patternWatchdog = 1500 * time.Millisecond
 
-// readingLimit is the longest a reading may take in this build: the watchdog,
-// or three times it under the race detector, which every hosted unit job uses.
-// On macOS the detector made the slowest line below 6.8 times slower (446 ms
+// slowestLineLimit is how long the slowest line below may take in this build:
+// the watchdog, or three times it under the race detector, which every hosted
+// unit job uses. On macOS the detector made that line 6.8 times slower (446 ms
 // against 65 ms), so three times the watchdog is still the stricter limit for
 // the gate as it's installed. The watchdog itself would be too tight there:
 // the hosted runners this test went red on were 2.3 and 3.4 times slower than
 // the one those figures come from, which puts that line near 1.5 s.
-func readingLimit() time.Duration {
+//
+// The other lines keep the watchdog in every build. The two long ones took 312
+// and 327 ms there, and the short ones take less than a third of that on Linux.
+// They need the stricter limit because the detector hardly slows some work, a
+// scan of the whole text for example: a gate that lost two seconds to that
+// would still be under three times the watchdog here.
+func slowestLineLimit() time.Duration {
 	if raceDetector {
 		return 3 * patternWatchdog
 	}
@@ -77,7 +83,8 @@ func patternHasKind(r shellops.Result, k shellops.Kind) bool {
 
 // TestPatternWordsSecondReadBounded: a line that matches a planted file is
 // read twice, and the second read runs under the same limits as the first.
-// Every line reads as the operation, or as past a limit, before the watchdog.
+// Every line reads as the operation, or as past a limit, in the time it has:
+// the watchdog's, except for the slowest line (slowestLineLimit).
 //
 // One slow call says nothing about the reading, since a hosted runner can
 // stall for a second. So a line fails on time only when five tries in a row
@@ -105,6 +112,8 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		line string
+		// within is the time the whole reading has.
+		within time.Duration
 		// allocs is the most the whole reading may allocate, as a multiple
 		// of one Classify: about 2.04 when both reads run in full. 0 is a
 		// line the first read already stops on, which gets no second.
@@ -112,17 +121,17 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 		// limit is whether the reading ends at a limit, in either read.
 		limit bool
 	}{
-		{"near MaxInput", repeatTo(shellops.MaxInput, distinctPush), 0, true},
+		{"near MaxInput", repeatTo(shellops.MaxInput, distinctPush), patternWatchdog, 0, true},
 		// The first read runs in full and the second stops at MaxOperations,
-		// which makes 1.30.
-		{"second read past MaxOperations", repeatTo(128<<10, distinctPush), 1.6, true},
+		// which makes 1.35.
+		{"second read past MaxOperations", repeatTo(96<<10, distinctPush), patternWatchdog, 1.6, true},
 		// The slowest line here: much longer ones stop in the first read.
-		{"96 KiB read in full twice", repeatTo(96<<10, samePush), 2.5, false},
+		{"96 KiB read in full twice", repeatTo(96<<10, samePush), slowestLineLimit(), 2.5, false},
 		// Under MaxOperations, so neither read trips and both run in full.
-		{"under MaxOperations", under.String(), 2.5, false},
+		{"under MaxOperations", under.String(), patternWatchdog, 2.5, false},
 		// A loop whose body the walk reads many times, near the step budget.
-		{"nested loops", strings.Repeat("for a in 1 2 3 4 5 6 7 8; do ", 5) + "git push --forc^x origin HEAD:refs/heads/dev" + strings.Repeat("; done", 5), 2.5, false},
-		{"dense functions", functions.String(), 2.5, false},
+		{"nested loops", strings.Repeat("for a in 1 2 3 4 5 6 7 8; do ", 5) + "git push --forc^x origin HEAD:refs/heads/dev" + strings.Repeat("; done", 5), patternWatchdog, 2.5, false},
+		{"dense functions", functions.String(), patternWatchdog, 2.5, false},
 	} {
 		var r shellops.Result
 		var tries []time.Duration
@@ -130,12 +139,12 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 			start := time.Now()
 			r = patternLine(inst, c.line)
 			tries = append(tries, time.Since(start))
-			if tries[len(tries)-1] <= readingLimit() {
+			if tries[len(tries)-1] <= c.within {
 				break
 			}
 		}
-		if tries[len(tries)-1] > readingLimit() {
-			t.Errorf("%s (%d bytes) took %v, every try past %v", c.name, len(c.line), tries, readingLimit())
+		if tries[len(tries)-1] > c.within {
+			t.Errorf("%s (%d bytes) took %v, every try past %v", c.name, len(c.line), tries, c.within)
 		}
 		if got := patternHasReason(r, shellops.ReasonLimit); got != c.limit {
 			t.Errorf("%s (%d bytes): limit %v, want %v", c.name, len(c.line), got, c.limit)
@@ -154,16 +163,19 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 		switch {
 		case c.allocs == 0:
 			if len(first.PatternWords) > 0 || !stopped {
-				t.Errorf("%s (%d bytes): the first read didn't stop at a limit", c.name, len(c.line))
+				t.Errorf("%s (%d bytes): the first read stopped at a limit %v and gave %d pattern words, want true and 0", c.name, len(c.line), stopped, len(first.PatternWords))
 			}
 		case stopped:
 			t.Errorf("%s (%d bytes): the first read stopped at a limit", c.name, len(c.line))
 		case ratio < 1.2:
 			t.Errorf("%s (%d bytes): %.2f times the allocations of one read, so there was no second", c.name, len(c.line), ratio)
 		case ratio > c.allocs:
-			t.Errorf("%s (%d bytes): %.2f times the allocations of one read (%.0f, then %.0f), want at most %.1f", c.name, len(c.line), ratio, once, all, c.allocs)
+			t.Errorf("%s (%d bytes): %.2f times the allocations of one read, want at most %.1f", c.name, len(c.line), ratio, c.allocs)
 		}
-		t.Logf("%s (%d bytes): %v, %.2f times the allocations of one read", c.name, len(c.line), tries, ratio)
+		// The counts hold still from run to run. Higher ones than in a green
+		// run mean the reading does more, whatever the runner. The same ones
+		// don't clear it: a scan of the text allocates nothing.
+		t.Logf("%s (%d bytes): %v, %.0f allocations, %.0f for one read: %.2f times", c.name, len(c.line), tries, all, once, ratio)
 	}
 }
 
