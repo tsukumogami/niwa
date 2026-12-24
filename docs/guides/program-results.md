@@ -1828,6 +1828,7 @@ Each removal:
 | `instance` | The instance it removed from |
 | `released` | Every item a release let go there, in the released shape with one more field, `released_by`: `person`, `agent` or `unknown`, the kind of caller who recorded the release |
 | `waived` | Left out when there is none. Every item a forced removal let go (`niwa destroy --force` or `niwa cleanup --discard-unpushed`): `check`, the removal rule's check name (`hold`, `records`, `repository`, `outside` or `named files`; the scan's findings are listed under `repository`), or `scan` for a `niwa destroy --force` whose scan couldn't finish or ran past its 30-second deadline (the removal then goes ahead, and the rule's own keeps are still listed), `evidence`, what the check saw (for `scan`, the error), the text `niwa reap` prints for the same keep after `<check> check: `, and `paths`, the paths it names relative to the instance (`job:` starts one in the session's job directory the evidence names), left out when it names none. Each one was also printed as a `waived <check> check: <evidence>` line on standard error. The record is written after the last read and before the first deletion, so it is on disk even when the removal then fails |
+| `let_go` | Left out when there is none. Every commit only its clone's logs held that the removal rule let go (see [Leftover commits](ephemeral-session-instances.md#leftover-commits)): `repo`, the repository's path in the instance, `commit`, its full id, `subject`, its first line, and `reason`, why it could go, as text for a person |
 
 Removal records are kept for 30 days. With an instance argument the log
 holds that instance's records only.
@@ -2566,7 +2567,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `release-inside-instance` | release add, release withdraw | release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed |
 | `release-unwritten` | release add, release withdraw | The instance's release file couldn't be written; the releases it held before are as they were |
 | `release-api-url-invalid` | release add | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so release add won't send the GitHub token there; the forge wasn't asked and nothing was recorded, `--unchecked` or not |
-| `removal-record-unwritten` | destroy, cleanup, worktree destroy | The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch |
+| `removal-record-unwritten` | destroy, cleanup, worktree destroy | The removal record of what the removal lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch |
 
 From `watch decide`, `busy` means a watcher pass held the workspace's watch
 lock for the whole 60 seconds decide waits for it; nothing was recorded.

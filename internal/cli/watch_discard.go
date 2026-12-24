@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -584,6 +585,12 @@ type discarder struct {
 	// takeEditedSettings found them. Each time the rule is asked it is given
 	// this list, so a file edited later keeps the review.
 	edited []string
+	// letGo is the leftover commits the rule let go when it last allowed the
+	// removal of the review discardWhy is on.
+	letGo []release.LetGo
+	// recorded is the part of letGo already in a removal record, written
+	// before the review's session was removed.
+	recorded []release.LetGo
 	// leftJobDirs is the job directories discardWhy left alone for the review
 	// it is on (noteLeftJobDirs).
 	leftJobDirs []string
@@ -631,7 +638,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 // couldn't finish.
 func (d *discarder) discardWhy(row discardRow) keepWhy {
 	rec := row.rec
-	d.step, d.edited, d.leftJobDirs = clidoc.DiscardStepChecks, row.edited, nil
+	d.step, d.edited, d.leftJobDirs, d.letGo, d.recorded = clidoc.DiscardStepChecks, row.edited, nil, nil, nil
 	// An earlier discard, or another command, may have removed the instance.
 	// Nothing in it is left to lock or judge then.
 	present := true
@@ -779,6 +786,14 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			return why
 		}
 	}
+	record := ""
+	if present {
+		var err error
+		// What was left behind since the session's removal recorded the rest.
+		if record, err = recordLeftoversLetGo(d.root, rec.InstancePath, letGoNotIn(d.letGo, d.recorded)); err != nil {
+			return failedWhy("its session is gone, but its instance was kept, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
+		}
+	}
 	fmt.Fprintf(d.out, "niwa watch: discarding %s (handle %s): discarded by niwa watch discard\n", stagedLabel(rec), row.handle)
 	if unrecorded {
 		d.noteLeftJobDirs(rec)
@@ -790,6 +805,10 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			// An instance that is already gone is what the destroy was for,
 			// whatever the destroy says about it.
 			if _, statErr := os.Lstat(rec.InstancePath); !errors.Is(statErr, fs.ErrNotExist) {
+				var started *workspace.RemovalStartedError
+				if !errors.As(err, &started) {
+					takeBackRemovalRecord(d.out, d.root, record)
+				}
 				return failedWhy("its session is gone, but its instance couldn't be destroyed, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
 			}
 		}
@@ -939,6 +958,7 @@ func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, cou
 	if unasked != "" {
 		return failedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(unasked, 400))
 	}
+	d.letGo = verdict.LetGo
 	if verdict.Kind == removal.Reap {
 		return keepWhy{}
 	}
@@ -1007,16 +1027,28 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 			return why
 		}
 	}
+	// All of it, the instance's too: claude rm can delete a worktree there.
+	record, err := recordLeftoversLetGo(d.root, rec.InstancePath, d.letGo)
+	if err != nil {
+		d.noteLeftStopped(rec)
+		return failedWhy(removal.ScrubEvidence(err.Error(), 400))
+	}
+	d.recorded = d.letGo
 	out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
 	if err == nil {
 		return keepWhy{}
 	}
 	d.noteLeftStopped(rec)
-	var ve *removal.VetError
-	if !errors.As(err, &ve) {
+	if !claudeRmNeverRan(err) {
+		// It may have run, so what the record lists may be gone: it stays.
 		return heldWhy("Claude Code's removal refused it: " + removal.ScrubEvidence(firstLine(out, err), 400))
 	}
-	// niwa's own check refused the job directory before Claude Code's removal ran.
+	takeBackRemovalRecord(d.out, d.root, record)
+	var ve *removal.VetError
+	if !errors.As(err, &ve) {
+		return heldWhy("niwa didn't start Claude Code's removal: " + removal.ScrubEvidence(err.Error(), 400))
+	}
+	// niwa's own check refused the job directory.
 	reason := "niwa's check before Claude Code's removal refused it: " + removal.ScrubEvidence(err.Error(), 400)
 	if p := removal.VetWritablePath(err); p != "" {
 		// The fix is named once for every review it applies to, after the

@@ -56,9 +56,9 @@ func TestDestroyWorkspaceRule_AChangeAtTheFreshStatusStopsBeforeAnyWorktreeGoes(
 	chdirTo(t, root)
 	quietDestroyCmd()
 	setDestroyFlags(t, false, true, "testws")
-	// The third status in the worktree is the fresh one: the scan reads the
-	// first and the removal rule the second, as an instance destroy does.
-	log := destroyGitWrapper(t, "alpha/wt")
+	// The fourth status in the worktree is the fresh one: the scan reads the
+	// first, and the removal rule the second and, looking again, the third.
+	log := destroyGitWrapperAt(t, "alpha/wt", 4)
 	var removed []string
 	var calls []int
 	prev := worktreeRemover

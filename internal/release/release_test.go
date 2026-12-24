@@ -612,6 +612,20 @@ func TestWithdrawLeavesAFileNotNiwasOwnUntouched(t *testing.T) {
 	}
 }
 
+// A record may list commits let go alone, and reads back what it wrote.
+func TestRemovalRecordHoldsCommitsLetGo(t *testing.T) {
+	home, root := t.TempDir(), "/ws"
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	want := LetGo{Repo: "tools/app", Commit: strings.Repeat("a", 40), Subject: "work", Reason: "a person discarded it"}
+	if _, err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now, LetGo: []LetGo{want}}); err != nil {
+		t.Fatalf("a record of commits let go alone: %v", err)
+	}
+	recs, err := Removals(home, root, now, "")
+	if err != nil || len(recs) != 1 || len(recs[0].LetGo) != 1 || recs[0].LetGo[0] != want {
+		t.Fatalf("records %+v, %v; want one with %+v", recs, err, want)
+	}
+}
+
 // A record may list waived items alone, and reads back what it wrote.
 func TestRemovalRecordHoldsWaivedItems(t *testing.T) {
 	home, root := t.TempDir(), "/ws"

@@ -55,6 +55,11 @@ func LedgerPath(home, workspaceRoot, instance string) string {
 	return filepath.Join(LedgerDir(home, workspaceRoot), instance+".json")
 }
 
+// LeftoversSuffix ends the name of the file beside an instance's ledger that
+// holds what a pass remembers of the instance's leftover commits. A ledger's
+// name ends in .json, so no instance's name makes the two one file.
+const LeftoversSuffix = ".leftovers"
+
 // ReleasesDirName is the directory under a workspace key directory that holds
 // one release file per instance: the items a person released on a merged
 // pull request, which the removal engines then let go. It sits in the host
@@ -133,17 +138,22 @@ func RemovalsDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), RemovalsDirName)
 }
 
-// RemoveLedger removes one instance's ledger file. A missing file is no
-// error.
+// RemoveLedger removes one instance's ledger file and the leftovers file
+// beside it. A missing file is no error.
 func RemoveLedger(home, workspaceRoot, instance string) error {
 	if home == "" || instance == "" || strings.ContainsAny(instance, `/\`) || instance == "." || instance == ".." {
 		return nil
 	}
-	err := os.Remove(LedgerPath(home, workspaceRoot, instance))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	var errs []error
+	for _, p := range []string{
+		LedgerPath(home, workspaceRoot, instance),
+		filepath.Join(LedgerDir(home, workspaceRoot), instance+LeftoversSuffix),
+	} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // WorkspaceKey names a workspace's directory under ~/.niwa: "w-" and the first

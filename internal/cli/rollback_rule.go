@@ -8,13 +8,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // rollbackUnit is what a caller outside the pass tells the removal rule
@@ -63,6 +66,11 @@ type rollbackUnit struct {
 // The rule runs under its own deadline, not the caller's context: a rollback
 // that runs because its command was interrupted still gets a verdict rather
 // than a keep from a walk the cancellation stopped.
+//
+// A caller told false destroys the instance next, so the leftover commits the
+// rule lets go are recorded here first, and a record that can't be written
+// keeps the instance. The record stays when the destroy then fails, since
+// part of the instance may be gone.
 func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 	name := u.name()
 	verdict, unasked := judgeByRule(workspaceRoot, u)
@@ -71,10 +79,80 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 		return true
 	}
 	if verdict.Kind == removal.Reap {
+		if _, err := recordLeftoversLetGo(workspaceRoot, u.InstancePath, verdict.LetGo); err != nil {
+			reportKeptUnit(w, keptUnit{Name: name, Reason: err.Error()})
+			return true
+		}
 		return false
 	}
 	for _, k := range keptUnitLines(name, verdict) {
 		reportKeptUnit(w, k)
+	}
+	return true
+}
+
+// recordLeftoversLetGo writes the removal record of the leftover commits a
+// removal of the instance lets go, and returns its name for
+// takeBackRemovalRecord. With none it writes nothing and returns "". The
+// caller removes nothing on an error.
+func recordLeftoversLetGo(workspaceRoot, instancePath string, letGo []release.LetGo) (string, error) {
+	if len(letGo) == 0 {
+		return "", nil
+	}
+	// An instance with no creation time that can be read is recorded without.
+	created, _ := removal.InstanceCreated(instancePath)
+	name, err := writeInstanceRemovalRecord(workspaceRoot, instancePath, created, nil, nil, letGo)
+	if err != nil {
+		return "", fmt.Errorf(removalRecordUnwritten+": the removal record of the commits let go couldn't be written: %w", err)
+	}
+	return name, nil
+}
+
+// letGoNotIn returns the commits of letGo that listed doesn't hold for the
+// same repository.
+func letGoNotIn(letGo, listed []release.LetGo) []release.LetGo {
+	var out []release.LetGo
+	for _, c := range letGo {
+		if !slices.ContainsFunc(listed, func(l release.LetGo) bool { return l.Repo == c.Repo && l.Commit == c.Commit }) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// A removal record is taken back only while everything it lists is still
+// there. Once a removal step that could have deleted any of it has started, the
+// record stays, whether or not the step succeeded: a record of something still
+// there costs a line in the log, and a missing one hides a loss.
+//
+// A claude rm is such a step for everything a record can list. It deletes the
+// session's job directory, and a worktree Claude Code made for the session,
+// with its log and its branch, and it can fail after it deleted some of that.
+
+// claudeRmNeverRan reports whether err, of removeClaudeSessionFunc, is niwa's
+// own refusal to start claude rm. After any other error it may have run.
+func claudeRmNeverRan(err error) bool {
+	var vet *removal.VetError
+	var refused *claudeRemovalRefusal
+	return errors.As(err, &vet) || errors.As(err, &refused)
+}
+
+// branchesStillThere reports whether every one of released is a branch that is
+// still at the commit it was released at. A delete that failed or was cut short
+// can have deleted the branch all the same. Anything else, a read that fails
+// among it, is false.
+func branchesStillThere(instanceRoot string, released []release.Release) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, r := range released {
+		if r.Item.Kind != release.KindBranch {
+			return false
+		}
+		out, err := worktree.StdGitInvoker{}.CommandContext(ctx, "-C", filepath.Join(instanceRoot, filepath.FromSlash(r.Item.Repo)),
+			"rev-parse", "--verify", "--quiet", "refs/heads/"+r.Item.Name).Output()
+		if err != nil || strings.TrimSpace(string(out)) != r.Commit {
+			return false
+		}
 	}
 	return true
 }
