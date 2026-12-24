@@ -462,12 +462,10 @@ type cloneJob struct {
 	// when a progress sink is. A repository whose host mirror was checked or
 	// seeded was already reported then, and its started message is dropped.
 	announce bool
-	// keepTarget records that targetDir was there before this run's clone.
-	// Every removal after a failed attempt then keeps the directory and
-	// removes only what is in it (clearCloneTarget). Set only in a run
-	// limited by onlyRepos, a retry, which can find the empty directory a
-	// person left.
-	keepTarget bool
+	// target is what was at targetDir before anything was borrowed or cloned
+	// into it. cloneWorker sets it, once, and every removal after a failed
+	// attempt follows it.
+	target cloneTarget
 }
 
 // cloneResult carries per-repo outputs back to the orchestrator.
@@ -487,9 +485,9 @@ type cloneResult struct {
 	// started marks the message an announcing job sends before it clones;
 	// it carries only name, and the job's own result follows it.
 	started bool
-	// keepTarget is the job's keepTarget, echoed for the keepGoing branch's
-	// removal of a failed clone.
-	keepTarget bool
+	// target is the job's target, echoed for the removals the orchestrator
+	// makes. It allows none when the clone failed on an occupied directory.
+	target cloneTarget
 }
 
 // pipelineOpts configures shared pipeline behavior for Create vs Apply.
@@ -528,9 +526,10 @@ type pipelineOpts struct {
 	// clone. nil for every caller but RetryRepo.
 	onlyRepos map[string]bool
 	// cloneTargets, when set, gets each directory a run limited by onlyRepos
-	// clones into, mapped to its job's keepTarget, so RetryRepo can take back
-	// what a failed run put there. nil for every caller but RetryRepo.
-	cloneTargets map[string]bool
+	// clones into, mapped to what was there before, so RetryRepo can take back
+	// what a failed run put there. A directory a failed clone left clear isn't
+	// in it. nil for every caller but RetryRepo.
+	cloneTargets map[string]cloneTarget
 	// reviewEnv is true for an instance niwa watch stages a review in:
 	// Applier.ReviewInstance on create, the state's review marker on apply
 	// and retry. It sets MaterializeContext.ReviewEnv for every resolution.
@@ -2028,9 +2027,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// to cloneWorkers: workers must always be able to send without blocking so
 	// the cancel-then-drain path in the orchestrator cannot deadlock.
 	//
-	// If a partially-written .git dir survives a cancelled niwa apply, the next
+	// If a partially-written .git dir survives a killed niwa apply, the next
 	// apply will attempt git fetch on it via SyncRepo. Remove the affected repo
-	// directory and re-run apply to recover.
+	// directory and re-run apply to recover. A clone that fails, or that another
+	// repository's failure cancels, is cleared below.
 	repoStates := map[string]RepoState{}
 	// failed is what a keepGoing run records about each clone that failed;
 	// failedNames holds the same names for repoSteps below.
@@ -2069,17 +2069,6 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		newJob := func(cr ClassifiedRepo, borrow borrowChoice) cloneJob {
 			groupDir := filepath.Join(instanceRoot, cr.Group)
 			targetDir := filepath.Join(groupDir, cr.Repo.Name)
-			// A limited run (a retry) records a directory that is already
-			// there, so a failed clone removes only what it put in it.
-			// checkRetryTargets has made sure such a directory is empty.
-			keepTarget := false
-			if opts.onlyRepos != nil {
-				_, statErr := os.Lstat(targetDir)
-				keepTarget = statErr == nil
-				if opts.cloneTargets != nil {
-					opts.cloneTargets[targetDir] = keepTarget
-				}
-			}
 			return cloneJob{
 				cr:            cr,
 				cloneURL:      RepoCloneURL(effectiveCfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL),
@@ -2090,7 +2079,6 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				borrow:        borrow,
 				gone:          a.goneFromMirrorOf(instanceRoot, cr.Repo.Name),
 				announce:      opts.progress != nil,
-				keepTarget:    keepTarget,
 			}
 		}
 		// A repository with mirror work is queued when its task ends, with
@@ -2166,6 +2154,16 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				}
 				r = next()
 			}
+			if r.err != nil {
+				r.target.clear(r.targetDir)
+			}
+			if opts.cloneTargets != nil && (r.err == nil || checkStillFresh(r.targetDir) != nil) {
+				// A failed clone is recorded only when something is left, so
+				// the restore tries once more. A directory that is clear
+				// already isn't the run's to clear again: what appears there
+				// later isn't niwa's.
+				opts.cloneTargets[r.targetDir] = r.target
+			}
 			if r.err != nil && opts.keepGoing && ctx.Err() == nil {
 				// The failure is this repository's result, not the run's: the
 				// other clones go on, and the per-repository steps skip it.
@@ -2173,7 +2171,6 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				// cancelled the run: then the clone error ends the run below,
 				// as it does without keepGoing, rather than counting every
 				// clone the cancellation cut short as a failed repository.
-				clearCloneTarget(r.targetDir, r.keepTarget)
 				repoStates[r.name] = RepoState{URL: r.cloneURL, Cloned: false}
 				reason, detail := classifyCloneFailure(r.err)
 				failed = append(failed, RepoFailure{Name: r.name, Reason: reason, Detail: detail})
@@ -4132,16 +4129,28 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 		// An unattended run bounds each clone, so one that never finishes
 		// fails as a clone instead of holding the run.
 		cloneCtx, cancelClone := unattendedCloneContext(ctx)
-		cloned, retries, _, fallback, err := a.cloneNew(cloneCtx, job, noop)
+		var cloned bool
+		var retries int
+		var fallback string
+		var err error
+		if job.target, err = lookAtCloneTarget(job.targetDir); err == nil {
+			cloned, retries, _, fallback, err = a.cloneNew(cloneCtx, job, noop)
+		}
 		cancelClone()
 		if err != nil {
+			var occupied *occupiedTargetError
+			if errors.As(err, &occupied) {
+				// Something niwa didn't put there may be in the directory, so
+				// nothing later in the run removes anything from it.
+				job.target = cloneTarget{}
+			}
 			results <- cloneResult{
-				name:       job.cr.Repo.Name,
-				cloneURL:   job.cloneURL,
-				targetDir:  job.targetDir,
-				retries:    retries,
-				err:        err,
-				keepTarget: job.keepTarget,
+				name:      job.cr.Repo.Name,
+				cloneURL:  job.cloneURL,
+				targetDir: job.targetDir,
+				retries:   retries,
+				err:       err,
+				target:    job.target,
 			}
 			continue
 		}
@@ -4171,6 +4180,7 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 			name:      job.cr.Repo.Name,
 			cloneURL:  job.cloneURL,
 			targetDir: job.targetDir,
+			target:    job.target,
 			cloned:    cloned,
 			retries:   retries,
 			fallback:  fallback,
@@ -4191,26 +4201,57 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 // clean; a git clone that fails typically leaves a half-populated dir that
 // would otherwise make the retry a no-op or fail on a non-empty target.
 // Context cancellation aborts the wait and returns ctx.Err().
+//
+// Only a target that was missing or empty when the worker looked is cleared
+// (job.target). It is checked to be so still (checkStillFresh) before each
+// attempt, when the wait for one is cut short, and when git says the directory
+// isn't empty, so a file that appeared after the last attempt was cleared and
+// before the next one's git started is kept.
 func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter) (cloned bool, retries int, err error) {
 	cloneOnce := a.cloneRepo
 	if cloneOnce == nil {
 		cloneOnce = a.Cloner.CloneWithBranch
 	}
+	// stillFresh is checkStillFresh for a target that was missing or empty,
+	// with the last attempt's failure, if any, added to its error.
+	stillFresh := func(before error) error {
+		if !job.target.fresh {
+			return nil
+		}
+		freshErr := checkStillFresh(job.targetDir)
+		if freshErr != nil && before != nil {
+			return fmt.Errorf("%w; the last attempt failed: %v", freshErr, before)
+		}
+		return freshErr
+	}
 	attempts := len(cloneBackoff) + 1
 	for i := 0; i < attempts; i++ {
+		if freshErr := stillFresh(err); freshErr != nil {
+			return false, i, freshErr
+		}
 		cloned, err = cloneOnce(ctx, job.cloneURL, job.targetDir, job.branch, r)
 		if err == nil {
 			return cloned, i, nil
+		}
+		if gitFoundTargetOccupied(err) {
+			if freshErr := stillFresh(err); freshErr != nil {
+				return false, i, freshErr
+			}
 		}
 		if isPermanentCloneError(err) || i == attempts-1 || ctx.Err() != nil {
 			return false, i, err
 		}
 		// Clear the partial clone so the retry starts from a clean target. A
 		// directory that was there before the run stays, emptied.
-		clearCloneTarget(job.targetDir, job.keepTarget)
+		job.target.clear(job.targetDir)
 		select {
 		case <-time.After(cloneBackoff[i]):
 		case <-ctx.Done():
+			// The caller clears a target whose clone failed, so what turned
+			// up during the wait is looked for here too.
+			if freshErr := stillFresh(err); freshErr != nil {
+				return false, i, freshErr
+			}
 			return false, i, ctx.Err()
 		}
 	}
@@ -4221,7 +4262,8 @@ func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter)
 // is false it removes dir itself, as a failed clone always has. When keep is
 // true dir was there before the run, so it stays: only the entries in it go,
 // and the next attempt finds the empty directory git needs. A dir that is no
-// longer a directory, a symlink included, is left alone.
+// longer a directory, a symlink included, is left alone. Callers go through
+// cloneTarget.clear, which decides whether anything may be removed at all.
 func clearCloneTarget(dir string, keep bool) {
 	if !keep {
 		_ = os.RemoveAll(dir)
