@@ -113,3 +113,41 @@ func TestWakeLongTranscriptWithCompactSummary(t *testing.T) {
 		})
 	}
 }
+
+// With no person's turn in reach, the first dated line the read reached
+// decides the quiet period: whatever the read missed is no newer than it.
+func TestWakeQuietPeriodBeyondRead(t *testing.T) {
+	since := wakeTestNow.Add(-20 * time.Hour)
+	// The same length as "timestamp", so the file stays longer than the read.
+	undated := strings.ReplaceAll(transcriptFiller(int(activity.MaxRead)+1000), `"timestamp"`, `"writtenAt"`)
+	for name, tc := range map[string]struct {
+		transcript string
+		wakes      int
+		want       string // "" when the wake passes
+	}{
+		"exactly 15 minutes": {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(-wakeQuietPeriod)), 3, ""},
+		"under 15 minutes":   {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(-wakeQuietPeriod+time.Second)), 3, wakeReasonCantTell},
+		"in the future":      {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(time.Hour)), 3, wakeReasonCantTell},
+		"nothing dated":      {undated, 3, wakeReasonCantTell},
+		"at the wake limit":  {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(-5*time.Hour)), wakeLimit, wakeReasonWakeLimit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStopNoteSession(t)
+			s.writeRaw(t, tc.transcript)
+			w, home := wakeTestRun(t)
+			w.person = wakePersonTurnOf
+			writeTestRecord(t, home, wake.Record{WaitID: "w-000000000000", State: wake.StateDelivered, Wakes: tc.wakes, WakesSince: &since})
+			err := w.preStop(t.Context(), s.snapshot())
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("preStop = %v, want it to pass", err)
+				}
+			} else if got := hookReason(t, err); got != tc.want {
+				t.Fatalf("reason = %q, want %q", got, tc.want)
+			}
+			if w.count.wakes != tc.wakes || !w.count.since.Equal(since) {
+				t.Errorf("count = %+v, want %d since %v", w.count, tc.wakes, since)
+			}
+		})
+	}
+}

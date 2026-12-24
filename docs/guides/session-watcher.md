@@ -1819,8 +1819,17 @@ turn newer than the count's start begins it again at zero. The person's last
 turn is read the way the removal keep's 72-hour activity window reads it
 ([ephemeral-session-instances.md](ephemeral-session-instances.md)), so the
 two never disagree on what counts as a person typing: a turn niwa sent
-doesn't. When niwa can't tell when a person last typed, the wake is refused
-`cant-tell`, nothing is held and the count is left as it stands. Just before
+doesn't, and neither does the summary Claude Code writes when it compacts a
+conversation. When niwa can't tell when a person last typed, the wake is
+refused `cant-tell`, nothing is held and the count is left as it stands.
+
+A long transcript has one exception. niwa reads its last 8 MiB, and a
+person's turn could sit further back. That turn is no newer than the first
+dated line niwa did read, so once that line is 15 minutes old the quiet
+period is over and the wake goes on, with the count left as it stands. A
+newer first line, one dated in the future or no dated line at all is still
+refused `cant-tell`. The session watcher doesn't use this rule: when it can't
+tell when a person last typed, it leaves the session alone. Just before
 the claim, the wake reads the wake limit and the quiet period once more.
 
 **niwa stop and claude stop.** `niwa stop` writes the session's stop note
