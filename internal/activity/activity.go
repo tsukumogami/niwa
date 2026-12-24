@@ -21,7 +21,9 @@
 // prompts "system" or "sdk". Tool results carry no labels, but the one that
 // follows a permission prompt carries permissionDecision.source, which is
 // "user_temporary" or "user_reject" when a person answered the prompt and
-// "config" or "hook" when a setting, the permission mode or a hook did.
+// "config" or "hook" when a setting, the permission mode or a hook did. A
+// compaction's summary (isCompactSummary) copies the turnOrigin of the turn
+// that was running, and is nobody's turn whatever it says.
 package activity
 
 import (
@@ -83,6 +85,9 @@ type Result struct {
 	// Start is the offset the read began at: 0 for a whole read, Size minus
 	// the read's limit otherwise. Every byte from Start to Size was read.
 	Start int64
+	// FirstAt is the time of the first dated line the read reached, whatever
+	// kind of line it is; zero when none is dated.
+	FirstAt time.Time
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
 	// turn and an empty result means no turn exists at all.
@@ -93,11 +98,12 @@ type Result struct {
 // labels and the timestamp and nothing else. A new field also goes in
 // trackedNames (project.go), or the projector drops it before the decoder runs.
 type entry struct {
-	Type         string `json:"type"`
-	IsSidechain  bool   `json:"isSidechain"`
-	TurnOrigin   string `json:"turnOrigin"`
-	PromptSource string `json:"promptSource"`
-	Origin       struct {
+	Type             string `json:"type"`
+	IsSidechain      bool   `json:"isSidechain"`
+	IsCompactSummary bool   `json:"isCompactSummary"`
+	TurnOrigin       string `json:"turnOrigin"`
+	PromptSource     string `json:"promptSource"`
+	Origin           struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
 	PermissionDecision struct {
@@ -159,6 +165,9 @@ func Scan(path string, maxBytes int64) (Result, error) {
 	for {
 		line, tooLong, err := readLine(r, &buf)
 		if len(line) > 0 || tooLong {
+			if res.FirstAt.IsZero() && !tooLong {
+				res.FirstAt = lineTime(&proj, line)
+			}
 			switch t, kind := turnOf(&proj, line, tooLong); kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
@@ -212,6 +221,20 @@ func readLine(r *bufio.Reader, buf *[]byte) (line []byte, tooLong bool, err erro
 	}
 }
 
+// lineTime is when a line of any kind was written, zero when it can't be read
+// or carries no time.
+func lineTime(p *projector, line []byte) time.Time {
+	e, err := p.decode(line)
+	if err != nil {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+	if err != nil {
+		return time.Time{}
+	}
+	return at
+}
+
 // What turnOf found on a line.
 const (
 	// lineOther is anything that is neither a prompt nor a person's answer.
@@ -240,6 +263,12 @@ func turnOf(p *projector, line []byte, tooLong bool) (Turn, int) {
 		return Turn{}, lineTurn
 	}
 	if e.Type != "user" || e.IsSidechain {
+		return Turn{}, lineOther
+	}
+	// Claude Code writes a compaction's summary as a user entry labelled like
+	// the turn it interrupted, so its turnOrigin says nothing about who wrote
+	// it. The interrupted turn has an entry of its own.
+	if e.IsCompactSummary {
 		return Turn{}, lineOther
 	}
 	// A prompt carries at least one origin label; a tool result carries none,
@@ -441,6 +470,25 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 		return a
 	}
 	return checkpointFact(cp.LastPersonAt)
+}
+
+// QuietBeyondRead reports whether a, the activity resolved from the scan res,
+// is unknown only because its turn could sit before the part the scan read, and
+// that part is at least within old at now: whoever was active there wasn't
+// within the last within. The edge is the one a known turn has: a line dated
+// exactly within ago is old enough.
+//
+// It relies on a transcript's lines being in time order, so that everything
+// the scan didn't reach was written no later than the first dated line it did
+// (Result.FirstAt). It is false when no line it read is dated, when that first
+// line is dated after now, and for every other activity: a known one, an
+// ambiguous claim, or a transcript that couldn't be read. It says nothing of
+// when the turn was, so an activity it settles is still unknown.
+func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration) bool {
+	if a.State != StateUnknown || a.Reason != ReasonBeyondRead || res.FirstAt.IsZero() {
+		return false
+	}
+	return !now.Before(res.FirstAt.Add(within))
 }
 
 // ApplyUnattributedCheckpoint is ApplyCheckpoint for the unattributed fact

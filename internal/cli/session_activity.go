@@ -59,18 +59,26 @@ func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 // transcript that isn't there or can't be read, unknown with no-transcript;
 // both for the unattributed turn too.
 func lastPersonTurn(c sessionCandidate, now time.Time) (person, unattributed activity.Activity) {
+	person, unattributed, _ = scanPersonTurn(c, now)
+	return person, unattributed
+}
+
+// scanPersonTurn is lastPersonTurn with the scan it judged, which is empty
+// when there was no transcript to read.
+func scanPersonTurn(c sessionCandidate, now time.Time) (person, unattributed activity.Activity, res activity.Result) {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
 		u := activity.Activity{State: activity.StateUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
-		return u, u
+		return u, u, activity.Result{}
 	}
 	res, ok := scanSessionTranscript(c)
 	if !ok {
 		u := activity.Activity{State: activity.StateUnknown, Reason: clidoc.ActivityReasonNoTranscript}
-		return u, u
+		return u, u, activity.Result{}
 	}
 	st, err := workspace.ReadSessionState(c.WorkspaceRoot, c.SessionID)
 	known := err == nil || errors.Is(err, fs.ErrNotExist)
-	return resolveActivity(res, now, st, known)
+	person, unattributed = resolveActivity(res, now, st, known)
+	return person, unattributed, res
 }
 
 // activityDoc is the facts document's form of a person's activity a and the

@@ -30,7 +30,7 @@ func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 	if err := json.Unmarshal(line, &e); err != nil {
 		return Turn{}, lineTurn
 	}
-	if e.Type != "user" || e.IsSidechain {
+	if e.Type != "user" || e.IsSidechain || e.IsCompactSummary {
 		return Turn{}, lineOther
 	}
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
