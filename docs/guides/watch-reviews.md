@@ -1027,8 +1027,8 @@ the pass checks that the options Claude Code saved with the session still
 carry `strictAllowlist`.
 
 A review staged by an older niwa can't be continued when its saved options
-aren't the ones this niwa gives a review, as when a sandboxed review's lack
-that setting. Its pass defers it with the `saved-options`
+aren't the ones this niwa gives a review, as when they don't set the `dontAsk`
+mode, or when a sandboxed review's lack that setting. Its pass defers it with the `saved-options`
 reason every time the PR moves. Discard it with
 `niwa watch discard <handle>`; a pass after the head next moves stages a
 fresh one under the new settings.
@@ -1434,8 +1434,9 @@ its launch saved, while a document session is never continued.
 
 Open a document session with `niwa watch open <handle>`, as you would a
 review. There's no pull request to check, so open attaches to it while it's
-live and its settings and saved options are the ones this niwa gives a
-document session.
+live, its settings are the ones this niwa gives a document session, and its
+saved options set the `dontAsk` mode, with no option that turns permission
+checks off.
 
 ### Deciding a staged draft: niwa watch decide
 
