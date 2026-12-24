@@ -2067,8 +2067,14 @@ says where it came from. So a wake can arrive while someone is in the session
 and has only typed commands
 ([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
 
-The session watcher doesn't use this rule: when it can't tell when a person
-last typed, it leaves the session alone.
+The session watcher uses the same rule with 30 minutes in place of the quiet
+period, for the last unattributed turn as well as a person's. Once no turn
+niwa couldn't reach can be newer than that, neither keeps the watcher from
+acting; until then it decides `cant-tell`. niwa's own last prompt holds here
+too, so the watcher leaves a long session alone for 30 minutes after niwa last
+woke it. That wait is only a delay, and it uses up none of the session's
+attempts. It doesn't start them again either, since niwa has no time for a
+person's turn.
 
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.

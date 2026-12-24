@@ -59,10 +59,10 @@ func lastPersonTurn(c sessionCandidate, now time.Time) (person, unattributed act
 // or answered a permission prompt there, at now, with the latest
 // unattributed turn the same read found beside it and the scan it judged,
 // which is empty when there was no transcript to read. The callers of
-// lastPersonTurn and the wake pass's quiet period and wake limit all go
-// through it, so none of them can disagree with another on what counts as a
-// person typing. The wake pass also takes a beyond-read answer as none when
-// activity.QuietBeyondRead settles it. A turn the session-state ledger claims,
+// lastPersonTurn, the wake pass's quiet period and wake limit, and the
+// observer's facts all go through it, so none of them can disagree with another on what counts as a
+// person typing. The wake pass and the observer also take a beyond-read answer
+// as none when activity.QuietBeyondRead settles it. A turn the session-state ledger claims,
 // a wake or a retask among them, is never a person's.
 //
 // An agent other than Claude reads unknown with agent-unsupported; a

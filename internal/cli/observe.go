@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
@@ -583,12 +584,26 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 // the marker's workspace the same way, as of now, the pass's time. It takes
 // no lock and writes nothing. A session the workspace's records don't
 // resolve as a dispatched session reads every fact as unreadable.
+//
+// A turn that could only sit before the part of a long transcript the read
+// reached is no turn here once it can't be newer than observe.PersonWindow
+// (activity.QuietBeyondRead): the window is all a turn holds a session for.
+// Otherwise a long session nobody types in could never be acted on. Such a
+// fact has no time, so it starts no attempt count again either.
 func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
 	if err != nil || c.SessionID != m.SessionID {
 		return observe.SessionFacts{}
 	}
-	return factsFromDocument(buildSessionFacts(c, now))
+	person, unattributed, res := scanPersonTurn(c, now)
+	f := factsFromDocument(sessionFactsWith(c, activityDoc(person, unattributed)))
+	if activity.QuietBeyondRead(res, person, now, observe.PersonWindow) {
+		f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
+	}
+	if activity.QuietBeyondRead(res, unattributed, now, observe.PersonWindow) {
+		f.LastUnattributedActivity = observe.Fact[time.Time]{OK: true}
+	}
+	return f
 }
 
 // verbObserve names the observer in the refusals a facts read can build; none

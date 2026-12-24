@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -307,3 +308,78 @@ func TestObserverLeavesASessionWithAnUnattributedTurn(t *testing.T) {
 		}
 	})
 }
+
+// A transcript longer than the read hides any turn before its tail. The
+// observer still acts on the session once no such turn can be within its
+// window of 30 minutes, in the pass and in the re-read before an act; until
+// then it can't tell. A settled fact has no time, so it can't start the
+// attempt count again.
+func TestObserverSettlesALongTranscriptAfterItsWindow(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	long := func(at time.Time) string { return fillerAt(int(activity.MaxRead)+1000, at) }
+	human := func(at time.Time) string { return transcriptTurn(at.Format(time.RFC3339Nano), "human", "x") }
+	edge := now.Add(-observe.PersonWindow)
+	for name, tc := range map[string]struct {
+		transcript string
+		sent       time.Time // when niwa's own prompt went out, zero for none
+		settled    bool
+	}{
+		"the first line read is 30 minutes old": {long(edge), time.Time{}, true},
+		"it is a second younger":                {long(edge.Add(time.Second)), time.Time{}, false},
+		"past the wake pass's 15 minutes only":  {long(now.Add(-20 * time.Minute)), time.Time{}, false},
+		"it is dated ahead":                     {long(now.Add(time.Hour)), time.Time{}, false},
+		"a line in the tail can't be read":      {long(edge) + "{not json\n", time.Time{}, false},
+		"niwa's own prompt 30 minutes ago":      {long(edge.Add(-time.Minute)) + human(edge), edge.Add(-time.Second), true},
+		"niwa's own prompt inside the window":   {long(edge.Add(-time.Minute)) + human(edge.Add(time.Second)), edge, false},
+		"a compaction's summary a minute ago":   {long(edge) + compactSummary(now.Add(-time.Minute)), time.Time{}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newModeFixture(t, "auto")
+			setConfigDir(t, false)
+			f.writeTranscript(t, tc.transcript)
+			// A resume whose turn the read doesn't reach, so the unattributed
+			// turn can't be ruled out either.
+			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", now.Add(-3*time.Hour), nil); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.sent.IsZero() {
+				if err := workspace.AppendSessionLedger(t.Context(), f.root, modeTestSession, "test", workspace.LedgerKindRetask, tc.sent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root}
+			c, err := resolveDispatchedSession(f.root, verbObserve, modeTestSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for which, a := range map[string]activity.Activity{"person": first(lastPersonTurn(c, now)), "unattributed": second(lastPersonTurn(c, now))} {
+				if a.State != activity.StateUnknown || a.Reason != activity.ReasonBeyondRead {
+					t.Fatalf("%s activity = %+v; the case needs one beyond the read", which, a)
+				}
+			}
+
+			facts := observerFacts(m, now)
+			for which, got := range map[string]observe.Fact[time.Time]{"person": facts.LastPersonActivity, "unattributed": facts.LastUnattributedActivity} {
+				if got.OK != tc.settled || !got.Value.IsZero() {
+					t.Errorf("%s fact = %+v; want read %v, with no time", which, got, tc.settled)
+				}
+			}
+			in := observe.DecideInput{Class: observe.ClassPermissionPrompt, Facts: facts, StateOK: true, HostOK: true, CanAct: true,
+				Now: now, FirstSeen: now.Add(-observe.DialogWait)}
+			want, why := observe.DecisionCantTell, observe.WhyActivityUnreadable
+			if tc.settled {
+				want, why = observe.DecisionAct, observe.WhyNobodyThere
+			}
+			if d, r := observe.Decide(in); d != want || r != why {
+				t.Errorf("Decide = %s, %s; want %s, %s", d, r, want, why)
+			}
+			err = observeFactsRefusal(facts, observe.ClassPermissionPrompt, now, nil)
+			if hr, ok := err.(*retaskHookRefusal); tc.settled && err != nil || !tc.settled && (!ok || hr.Reason != string(observe.WhyActivityUnreadable)) {
+				t.Errorf("re-read refusal = %v; want one only while the fact can't be read", err)
+			}
+		})
+	}
+}
+
+func first(person, _ activity.Activity) activity.Activity        { return person }
+func second(_, unattributed activity.Activity) activity.Activity { return unattributed }

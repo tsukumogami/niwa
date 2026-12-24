@@ -82,15 +82,12 @@ var (
 	othersKinds   = []string{"task-notification"}
 )
 
-// noteDoubt records what line, decoded through p as e, adds to r's doubts and
-// its first time. ok is false for a line that couldn't be decoded.
+// noteDoubt records what line, decoded through p as e, adds to r's doubts. ok
+// is false for a line that couldn't be decoded.
 func (r *Result) noteDoubt(p *projector, line []byte, e entry, ok bool) {
-	at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
-	dated := ok && err == nil
+	at := lineTime(e, ok)
+	dated := !at.IsZero()
 	if dated {
-		if r.FirstAt.IsZero() {
-			r.FirstAt = at
-		}
 		for i := len(r.Doubts) - 1; i >= 0 && r.Doubts[i].At.IsZero(); i-- {
 			r.Doubts[i].At = at
 		}
@@ -101,9 +98,10 @@ func (r *Result) noteDoubt(p *projector, line []byte, e entry, ok bool) {
 }
 
 // isDoubt reports whether line, decoded through p as e, might have been a
-// person's turn or answer without the line settling it.
+// person's turn or answer without the line settling it. A compaction's summary
+// never might: Claude Code writes it, whatever label it carries.
 func isDoubt(p *projector, line []byte, e entry, dated bool) bool {
-	if e.Type != "user" || e.IsSidechain {
+	if e.Type != "user" || e.IsSidechain || e.IsCompactSummary {
 		return false
 	}
 	switch {

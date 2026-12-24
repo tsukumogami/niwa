@@ -60,6 +60,12 @@ func TestReleased(t *testing.T) {
 		{"a turn a command before the stop sent", human(after), []Entry{{At: before, Deliberate: true}}, NotReleased},
 		{"a deliberate entry whose turn never landed", "", []Entry{{At: after, Deliberate: true}}, NotReleased},
 
+		{"a compaction's summary with no label", summary(stamp(after), ""), nil, NotReleased},
+		{"a compaction's summary in a person's turn", summary(stamp(after), "human"), nil, NotReleased},
+		{"a compaction's summary with an unknown label", summary(stamp(after), "telepathy"), nil, NotReleased},
+		{"a compaction's summary with no readable time", summary("not a time", "human"), nil, NotReleased},
+		{"an unreadable line before a summary before the stop", "{not json\n" + summary(stamp(before), "human"), nil, NotReleased},
+
 		// What niwa can't name.
 		{"a prompt with no label", raw(after, textMessage, ""), nil, CantTell},
 		{"a prompt whose message has an unknown form", raw(after, `7`, ""), nil, CantTell},

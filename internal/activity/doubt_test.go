@@ -44,7 +44,7 @@ func refDoubts(lines [][]byte) (doubts []Doubt, first time.Time) {
 				doubts[i].At = at
 			}
 		}
-		if e.Type != "user" || e.IsSidechain {
+		if e.Type != "user" || e.IsSidechain || e.IsCompactSummary {
 			continue
 		}
 		var doubt bool
