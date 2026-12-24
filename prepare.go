@@ -108,7 +108,7 @@ type PreparedInstance struct {
 type prepared struct {
 	root, path string
 	name       string
-	at         time.Time
+	at         time.Time // when the wait of the unregistered instance began
 	dispatchID string
 	callerKey  string
 	mcpServers []string
@@ -119,6 +119,16 @@ type prepared struct {
 	shell   string
 	program string
 	task    string
+}
+
+// now is the clock an instance's wait is measured from. A test sets it.
+var now = time.Now
+
+// mark says in the instance at path that a program had it prepared and that its
+// wait begins now.
+func (p *prepared) mark(path string) error {
+	p.at = now().UTC().Truncate(time.Second)
+	return launchreg.WritePrepared(path, p.dispatchID, p.at)
 }
 
 // folderVariables move the folders niwa and Claude Code keep their records in.
@@ -220,7 +230,6 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 
 	p := &prepared{
 		root:  root,
-		at:    time.Now().UTC().Truncate(time.Second),
 		env:   env,
 		shell: opts.Shell, program: program, task: opts.Request.Task,
 	}
@@ -249,7 +258,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 		Collect:  true,
 		Create: workspace.CreateOptions{
 			NiwaPath:        opts.NiwaPath,
-			PendingMarker:   func(path string) error { return launchreg.WritePrepared(path, p.dispatchID, p.at) },
+			PendingMarker:   p.mark,
 			RemoveOnFailure: true,
 			RecordAsWritten: true,
 		},

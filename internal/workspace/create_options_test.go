@@ -37,13 +37,23 @@ func TestCreateWith_NiwaPathAndPendingMarker(t *testing.T) {
 	}
 
 	link := HookNiwaLink(f.workspaceRoot, "prepared")
-	marked := false
+	marked := 0
 	_, err := f.createWith(t, cfg, "prepared", CreateOptions{
 		NiwaPath: niwa,
 		PendingMarker: func(root string) error {
-			marked = true
-			if st, err := LoadState(root); err != nil || st.Lifecycle != LifecycleProvisioning {
-				t.Errorf("at the pending marker the state is %+v, %v; want it provisioning", st, err)
+			marked++
+			st, err := LoadState(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if marked > 1 {
+				if st.Lifecycle != LifecycleReady {
+					t.Errorf("the marker is written again with the instance %s, want it ready", st.Lifecycle)
+				}
+				return nil
+			}
+			if st.Lifecycle != LifecycleProvisioning {
+				t.Errorf("at the pending marker the instance is %s; want it provisioning", st.Lifecycle)
 			}
 			assertNoFile(t, filepath.Join(root, ".claude"))
 			assertNoFile(t, link)
@@ -53,8 +63,8 @@ func TestCreateWith_NiwaPathAndPendingMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !marked {
-		t.Error("the pending marker wasn't written")
+	if marked != 2 {
+		t.Errorf("the pending marker was written %d times, want at the start and at the end", marked)
 	}
 	if target, err := os.Readlink(link); err != nil || target != niwa {
 		t.Errorf("the link leads to %q, %v; want %s", target, err, niwa)

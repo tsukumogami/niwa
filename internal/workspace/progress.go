@@ -59,7 +59,11 @@ type CreateOptions struct {
 	NiwaPath string
 	// PendingMarker, when set, is called with the instance's directory once
 	// the instance is marked as being made and before anything else is
-	// written into it. An error from it fails the create.
+	// written into it, and again as the last thing of a create that made it.
+	// Both times the caller's lock on the instance is still held, so a marker
+	// that says when the instance's wait began never shows a time from before a
+	// long create to a pass that has the lock. An error from it fails the
+	// create.
 	PendingMarker func(instanceRoot string) error
 	// RemoveOnFailure makes a create that fails leave no directory in the two
 	// cases where one otherwise stays: a failed save of the instance's state

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,6 +116,44 @@ func TestReapPreparedLeftover(t *testing.T) {
 				t.Errorf("taken is %v, want %v", taken, c.taken)
 			}
 		})
+	}
+}
+
+// A prepare that took longer than the wait ends between the pass's selection
+// and its turn for the folder: the pass, which has the lock by then, reads the
+// marker again and leaves the folder. Without a new marker it takes it.
+func TestReapPrepared_EndedAfterTheSelection(t *testing.T) {
+	for _, ended := range []bool{true, false} {
+		root := setupHookWorkspace(t, true)
+		lockTestHome(t)
+		now := time.Now()
+		first, second := filepath.Join(root, "test-ws+-00000001"), filepath.Join(root, "test-ws+-00000002")
+		for _, inst := range []string{first, second} {
+			if err := workspace.MarkProvisioning(inst, now); err != nil {
+				t.Fatal(err)
+			}
+			if err := launchreg.WritePrepared(inst, preparedDispatchID, now.Add(-2*removalpass.DispatchBackstopTTL)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		realRemoval(t)
+		judge := removalpass.EvaluateFunc
+		t.Cleanup(func() { removalpass.EvaluateFunc = judge })
+		removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+			if ended && u.InstancePath == first {
+				if err := launchreg.WritePrepared(second, preparedDispatchID, now); err != nil {
+					t.Error(err)
+				}
+			}
+			return judge(ctx, u, p)
+		}
+		if _, err := reapBackstop(root, emptyJobsRoot(t), now); err != nil {
+			t.Fatal(err)
+		}
+		removalpass.EvaluateFunc = judge
+		if exists(first) || exists(second) != ended {
+			t.Errorf("the prepare ended: %v; the first folder is there: %v, the second: %v", ended, exists(first), exists(second))
+		}
 	}
 }
 

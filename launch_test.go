@@ -816,6 +816,54 @@ exec /usr/bin/git "$@"
 	}
 }
 
+// A prepare that takes longer than the wait keeps its folder: while it runs it
+// has the lock, and when it returns the wait begins. A pass once that is over
+// takes the folder.
+func TestASlowPrepareKeepsItsFolder(t *testing.T) {
+	const wait = removalpass.DispatchBackstopTTL
+	w := launchHere(t, recordedKind{name: "skips"})
+	reached, goOn := filepath.Join(w.base, "reached"), filepath.Join(w.base, "go-on")
+	w.setup(t, ": > "+reached+"\nwhile [ ! -e "+goOn+" ]; do sleep 0.02; done\n")
+	began := time.Now()
+	t.Cleanup(niwa.SetClock(func() time.Time {
+		if isThere(reached) {
+			return began.Add(wait + 15*time.Minute)
+		}
+		return began
+	}))
+	type answer struct {
+		inst *niwa.PreparedInstance
+		err  error
+	}
+	opts, done := w.options(), make(chan answer, 1)
+	go func() {
+		inst, err := niwa.PrepareInstance(t.Context(), opts)
+		done <- answer{inst, err}
+	}()
+	for deadline := time.Now().Add(time.Minute); !isThere(reached); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("prepare never got to its setup script")
+		}
+	}
+	during := w.pass(t, wait+15*time.Minute)
+	running := w.instances(t)
+	must(t, os.WriteFile(goOn, nil, 0o600))
+	a := <-done
+	must(t, a.err)
+	if len(running) != 1 || running[0] != a.inst.Path {
+		t.Fatalf("a pass during the prepare left %q:\n%s", running, during)
+	}
+	for _, c := range []struct {
+		after time.Duration
+		stays bool
+	}{{wait + 16*time.Minute, true}, {2*wait + 14*time.Minute, true}, {2*wait + 16*time.Minute, false}} {
+		said := w.pass(t, c.after)
+		if isThere(a.inst.Path) != c.stays {
+			t.Fatalf("%s after the prepare began, the folder is there: %v, want %v:\n%s", c.after, !c.stays, c.stays, said)
+		}
+	}
+}
+
 // A program in an agent's session, or one niwa can't place, prepares nothing,
 // and the same call from anywhere else does.
 func TestPrepareInsideAnAgent(t *testing.T) {

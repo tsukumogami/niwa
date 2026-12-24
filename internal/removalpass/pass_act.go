@@ -417,6 +417,11 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		out.Outcome.Reason, out.Outcome.NoRecord = "a session mapping names it now, or one niwa can't read or place may", true
 		return out
 	}
+	if t.backstop && preparedLately(t.InstancePath, a.Now) {
+		// Its prepare still ran when the pass selected it, and has ended since.
+		out.Outcome.Reason, out.Outcome.NoRecord = "a program had it prepared, and its wait isn't over", true
+		return out
+	}
 	// The records under .niwa as they are before any read the judgment
 	// makes, under the lock and after the prelude. The re-read compares its
 	// own hash of them with this one, so a record written or changed after

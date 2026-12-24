@@ -1015,6 +1015,11 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	if result.procedureErr != nil {
 		return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, result.procedureErr
 	}
+	if opts.PendingMarker != nil {
+		if err := opts.PendingMarker(instanceRoot); err != nil {
+			return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, fmt.Errorf("marking the instance as not yet registered: %w", err)
+		}
+	}
 
 	return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, nil
 }
