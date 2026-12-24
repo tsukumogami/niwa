@@ -442,7 +442,7 @@ func TestCorrectKotoDispatcherMismatch(t *testing.T) {
 	koto := &fakeOrigin{dispatcher: callerDispatcher, prefix: callerPrefix}
 	calls := stubKoto(t, true, koto.run)
 
-	notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+	notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 	if koto.corrections != 1 || koto.dispatcher != testDispatcher || koto.prefix != testDispatcherPrefix {
 		t.Fatalf("koto holds %q at %q after %d corrections; want the recorded dispatcher", koto.dispatcher, koto.prefix, koto.corrections)
 	}
@@ -456,7 +456,7 @@ func TestCorrectKotoDispatcherMismatch(t *testing.T) {
 	}
 
 	// A second start finds the record matching and writes nothing.
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 1 {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 1 {
 		t.Errorf("second run: notice %q, %d corrections; want none and one", notice, koto.corrections)
 	}
 }
@@ -480,7 +480,7 @@ func TestCorrectKotoDispatcherChangedBy(t *testing.T) {
 			root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: testDispatcherPrefix})
 			koto := &fakeOrigin{dispatcher: callerDispatcher, prefix: callerPrefix, changedBy: c.changedBy}
 			calls := stubKoto(t, true, koto.run)
-			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 			if c.corrected {
 				if koto.corrections != 1 || koto.dispatcher != testDispatcher || koto.prefix != testDispatcherPrefix || notice == "" {
 					t.Errorf("koto holds %q at %q after %d corrections, notice %q; want the launch record's after one, with a notice", koto.dispatcher, koto.prefix, koto.corrections, notice)
@@ -504,7 +504,7 @@ func TestCorrectKotoDispatcherNoneRecorded(t *testing.T) {
 	root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher})
 	koto := &fakeOrigin{}
 	stubKoto(t, true, koto.run)
-	correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+	kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 	if koto.corrections != 1 || koto.dispatcher != testDispatcher {
 		t.Errorf("an anchor with no dispatcher: koto holds %q after %d corrections", koto.dispatcher, koto.corrections)
 	}
@@ -542,7 +542,7 @@ func TestCorrectKotoDispatcherMatch(t *testing.T) {
 			koto.dispatcher = testDispatcher
 			stubKoto(t, true, koto.run)
 			for _, start := range []string{"first", "second"} {
-				if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" {
+				if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" {
 					t.Errorf("%s start: notice %q for a matching dispatcher", start, notice)
 				}
 			}
@@ -562,14 +562,14 @@ func TestCorrectKotoDispatcherPrefixOnly(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			koto := &fakeOrigin{dispatcher: testDispatcher, prefix: prefix}
 			stubKoto(t, true, koto.run)
-			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 			if koto.corrections != 1 || koto.dispatcher != testDispatcher || koto.prefix != testDispatcherPrefix {
 				t.Errorf("koto holds %q at %q after %d corrections; want the launch record's after one", koto.dispatcher, koto.prefix, koto.corrections)
 			}
 			if !strings.Contains(notice, "corrected") || !strings.Contains(notice, testDispatcherPrefix) || strings.Contains(notice, "from "+testDispatcher) {
 				t.Errorf("notice %q; want one naming the prefix, not a move from a dispatcher to itself", notice)
 			}
-			if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 1 {
+			if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 1 {
 				t.Errorf("second start: notice %q, %d corrections; want none and one", notice, koto.corrections)
 			}
 		})
@@ -578,7 +578,7 @@ func TestCorrectKotoDispatcherPrefixOnly(t *testing.T) {
 		koto := &fakeOrigin{dispatcher: testDispatcher, local: true, gone: true}
 		stubKoto(t, true, koto.run)
 		for _, start := range []string{"first", "second"} {
-			if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 0 {
+			if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 0 {
 				t.Errorf("%s start: notice %q, %d corrections; want neither, as the dispatcher is right", start, notice, koto.corrections)
 			}
 		}
@@ -597,7 +597,7 @@ func TestCorrectKotoDispatcherPrefixOnly(t *testing.T) {
 				}
 				return c.koto.run(args)
 			})
-			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 			for _, want := range []string{"dispatcher is " + testDispatcher, "couldn't check its workspace prefix", testDispatcherPrefix, "no anchor named"} {
 				if !strings.Contains(notice, want) {
 					t.Errorf("%s: notice %q, want %q in it", name, notice, want)
@@ -611,7 +611,7 @@ func TestCorrectKotoDispatcherPrefixOnly(t *testing.T) {
 		// reported.
 		koto = &fakeOrigin{dispatcher: callerDispatcher, local: true, gone: true}
 		stubKoto(t, true, koto.run)
-		if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || !strings.Contains(notice, "no anchor named") {
+		if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || !strings.Contains(notice, "no anchor named") {
 			t.Errorf("another dispatcher: notice %q, want koto's refusal in it", notice)
 		}
 	})
@@ -623,7 +623,7 @@ func TestCorrectKotoDispatcherPrefixOnly(t *testing.T) {
 			}
 			return koto.run(args)
 		})
-		notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+		notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 		if !strings.Contains(notice, "couldn't check that it kept "+testDispatcherPrefix) || !strings.Contains(notice, "koto session origin") || strings.Contains(notice, "niwa: corrected") {
 			t.Errorf("notice %q; want one that says the prefix couldn't be checked", notice)
 		}
@@ -631,7 +631,7 @@ func TestCorrectKotoDispatcherPrefixOnly(t *testing.T) {
 	t.Run("changed since", func(t *testing.T) {
 		koto := &fakeOrigin{dispatcher: testDispatcher, prefix: callerPrefix, changedBy: "continues"}
 		calls := stubKoto(t, true, koto.run)
-		if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.prefix != callerPrefix || len(*calls) != 1 {
+		if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.prefix != callerPrefix || len(*calls) != 1 {
 			t.Errorf("notice %q, koto at %q, calls %v; want its own record kept", notice, koto.prefix, *calls)
 		}
 	})
@@ -655,7 +655,7 @@ func TestCorrectKotoDispatcherReportsOnlyCorrectedYes(t *testing.T) {
 				}
 				return []byte(c.answer), 0, nil
 			})
-			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 			if (c.want == "") != (notice == "") || !strings.Contains(notice, c.want) {
 				t.Errorf("notice %q, want %q in it", notice, c.want)
 			}
@@ -685,7 +685,7 @@ func TestCorrectKotoDispatcherUnrecorded(t *testing.T) {
 			koto.linkless, koto.opening = true, true
 			stubKoto(t, true, koto.run)
 			for _, want := range []string{c.notice, ""} {
-				notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+				notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 				if (want == "") != (notice == "") || !strings.Contains(notice, want) || strings.Contains(notice, "link") {
 					t.Errorf("notice %q, want %q in it", notice, want)
 				}
@@ -734,7 +734,7 @@ func TestCorrectKotoDispatcherLinkMissing(t *testing.T) {
 			koto.dispatcher, koto.linkless = testDispatcher, true
 			stubKoto(t, true, koto.run)
 			for _, start := range []string{"first", "second"} {
-				notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+				notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 				for _, want := range append(c.want, "dispatcher is "+testDispatcher, "the link to it is missing", "can leave out this session's") {
 					if !strings.Contains(notice, want) {
 						t.Errorf("%s start: notice %q, want %q in it", start, notice, want)
@@ -758,7 +758,7 @@ func TestCorrectKotoDispatcherLinkMissing(t *testing.T) {
 	} {
 		root := writeKotoTestRecord(t, kotoTestEnv(testDispatcherPrefix))
 		stubKoto(t, true, koto.run)
-		if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "niwa: corrected") || strings.Contains(notice, "link") || koto.corrections != 1 {
+		if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "niwa: corrected") || strings.Contains(notice, "link") || koto.corrections != 1 {
 			t.Errorf("%s: notice %q after %d corrections; want the one correction reported", name, notice, koto.corrections)
 		}
 	}
@@ -774,7 +774,7 @@ func TestCorrectKotoDispatcherLinkMissing(t *testing.T) {
 		}
 		return koto.run(args)
 	})
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "dispatcher is "+testDispatcher) || !strings.Contains(notice, "couldn't check that koto links") || strings.Contains(notice, "not written") {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "dispatcher is "+testDispatcher) || !strings.Contains(notice, "couldn't check that koto links") || strings.Contains(notice, "not written") {
 		t.Errorf("the second read fails: notice %q; want the right dispatcher and an unchecked link", notice)
 	}
 }
@@ -797,7 +797,7 @@ func TestCorrectKotoDispatcherNotPushed(t *testing.T) {
 			koto := c.koto
 			koto.pushExit = exit
 			stubKoto(t, true, koto.run)
-			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 			wants, not := []string{"push to koto's bucket was refused"}, "flush"
 			if exit == 3 {
 				wants, not = []string{"still has to push", "koto session flush anchor-" + kotoTestSessionID}, "refused"
@@ -842,7 +842,7 @@ func TestCorrectKotoDispatcherHidesTheHomeDirectory(t *testing.T) {
 			})
 			oldWait := kotoAnchorWait
 			kotoAnchorWait = 0
-			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 			kotoAnchorWait = oldWait
 			if !strings.Contains(notice, c.want) {
 				t.Errorf("%s, %s: notice %q, want %q in it", name, command, notice, c.want)
@@ -860,7 +860,7 @@ func TestCorrectKotoDispatcherTakeoverMeanwhile(t *testing.T) {
 	koto := &fakeOrigin{dispatcher: callerDispatcher}
 	koto.onCorrect = func() { koto.dispatcher, koto.changedBy = third, "continues" }
 	stubKoto(t, true, koto.run)
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 0 || koto.dispatcher != third {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 0 || koto.dispatcher != third {
 		t.Errorf("notice %q, koto holds %q after %d corrections; want the takeover's dispatcher kept", notice, koto.dispatcher, koto.corrections)
 	}
 }
@@ -875,19 +875,19 @@ func TestCorrectKotoDispatcherWaitsForTheAnchor(t *testing.T) {
 
 	koto := &fakeOrigin{dispatcher: testDispatcher, absent: 3}
 	stubKoto(t, true, koto.run)
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" {
 		t.Errorf("an anchor opened late with the right dispatcher: notice %q", notice)
 	}
 	koto = &fakeOrigin{dispatcher: callerDispatcher, absent: 3}
 	stubKoto(t, true, koto.run)
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "corrected this session's") || koto.dispatcher != testDispatcher {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "corrected this session's") || koto.dispatcher != testDispatcher {
 		t.Errorf("an anchor opened late with another dispatcher: notice %q, koto holds %q", notice, koto.dispatcher)
 	}
 
 	kotoAnchorWait = 20 * time.Millisecond
 	koto = &fakeOrigin{absent: -1}
 	stubKoto(t, true, koto.run)
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || !strings.Contains(notice, "does not exist") {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || !strings.Contains(notice, "does not exist") {
 		t.Errorf("an anchor that never opens: notice %q, want koto's error in it", notice)
 	}
 }
@@ -902,7 +902,7 @@ func TestCorrectKotoDispatcherNamesKotosError(t *testing.T) {
 		}
 		return []byte(`{"command":"session anchor correct","error":"--new: no anchor\nnamed '` + testDispatcher + `'"}`), 2, nil
 	})
-	notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+	notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 	if !strings.Contains(notice, "koto session anchor correct exited 2: --new: no anchor") || strings.Contains(notice, "\n") {
 		t.Errorf("notice %q; want the command, its exit code and koto's error on one line", notice)
 	}
@@ -931,7 +931,7 @@ func TestCorrectKotoDispatcherLimit(t *testing.T) {
 		lookKoto = func() (string, error) { return bin, nil }
 		kotoCorrectionLimit = 2 * time.Second
 		start := time.Now()
-		notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+		notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root)
 		if took := time.Since(start); took > 15*time.Second {
 			t.Errorf("%s hangs: the correction took %s", c.name, took)
 		}
@@ -943,12 +943,12 @@ func TestCorrectKotoDispatcherLimit(t *testing.T) {
 
 func TestCorrectKotoDispatcherNoRecordRunsNothing(t *testing.T) {
 	calls := stubKoto(t, true, (&fakeOrigin{}).run)
-	if notice := correctKotoDispatcher(context.Background(), t.TempDir(), kotoTestSessionID, ""); notice != "" || len(*calls) != 0 {
+	if notice := kotoDispatcherNotice(context.Background(), t.TempDir(), kotoTestSessionID, ""); notice != "" || len(*calls) != 0 {
 		t.Errorf("no launch record: notice %q, koto calls %v; want neither", notice, *calls)
 	}
 	// A record naming no dispatcher runs nothing either.
 	root := writeKotoTestRecord(t, map[string]string{config.ReapKeyEnv: resumeTestDispatchID})
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || len(*calls) != 0 {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); notice != "" || len(*calls) != 0 {
 		t.Errorf("no recorded dispatcher: notice %q, koto calls %v; want neither", notice, *calls)
 	}
 }
@@ -957,7 +957,7 @@ func TestCorrectKotoDispatcherFailuresAreNotices(t *testing.T) {
 	root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher})
 
 	stubKoto(t, false, nil)
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") {
 		t.Errorf("koto missing: notice %q", notice)
 	}
 
@@ -967,13 +967,13 @@ func TestCorrectKotoDispatcherFailuresAreNotices(t *testing.T) {
 		}
 		return []byte(`{"error":"bucket unreachable"}`), 3, nil
 	})
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || strings.Contains(notice, "bucket") ||
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || strings.Contains(notice, "bucket") ||
 		!strings.Contains(notice, "koto session anchor correct exited 3") || !strings.Contains(notice, "storage error is left out") {
 		t.Errorf("koto infrastructure failure: notice %q; want the command and that its storage error is left out", notice)
 	}
 
 	stubKoto(t, true, func([]string) ([]byte, int, error) { return nil, -1, errors.New("timed out") })
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") {
+	if notice := kotoDispatcherNotice(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") {
 		t.Errorf("koto not answering: notice %q", notice)
 	}
 }

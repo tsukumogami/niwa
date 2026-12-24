@@ -3635,15 +3635,19 @@ and writes the pointer under the recorded dispatcher. Running the hook twice
 leaves one correction, because the second run finds the first. A session with
 no launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
-hook: the hook's context says what koto command failed and why.
+hook.
+
+The session is told nothing about any of this. The record of who dispatched it
+isn't the worker's to look into or repair, so whatever the hook has to report
+goes to a log for a person or the dispatcher to read:
+[The koto dispatcher log](#the-koto-dispatcher-log).
 
 `koto session origin` doesn't print the prefix of a dispatcher that hasn't
 changed since the anchor was opened. When the launch record has a prefix, the
 hook therefore runs `koto session anchor correct` even if the anchor names the
-right dispatcher, and koto compares the prefix it holds. The hook's context
-reports a correction only when koto prints `corrected=yes`. It says nothing
-in two cases where the dispatcher was already right and only its prefix
-wasn't:
+right dispatcher, and koto compares the prefix it holds. The hook logs a
+correction only when koto prints `corrected=yes`. It logs nothing in two cases
+where the dispatcher was already right and only its prefix wasn't:
 
 - koto's local backend doesn't keep the prefix. It still appends a
   `dispatcher_corrected` entry, and `koto session origin` reports `changed_by`
@@ -3651,12 +3655,12 @@ wasn't:
 - koto refuses to set the prefix because the dispatcher's own anchor isn't
   there, and `koto config get session.backend` says `local`. Nothing is
   written. On the cloud backend, or when koto doesn't name its backend, the
-  context says that the dispatcher is right but koto couldn't check its prefix,
+  log says that the dispatcher is right but koto couldn't check its prefix,
   because a wrong one can keep the worker's questions off its dispatcher's
   list.
 
-When koto writes the prefix but the read that checks it fails, the context
-says that instead of reporting a correction.
+When koto writes the prefix but the read that checks it fails, the log line
+says so.
 
 koto's own start hook opens the anchor, and it can run at the same time as
 niwa's. niwa waits up to two seconds for the anchor to exist, and goes on as
@@ -3664,15 +3668,16 @@ soon as it does. The whole correction gets six seconds, inside the hook's own
 ten. While an open is still running, `koto session origin` can read
 `unrecorded` although koto's record names the dispatcher. niwa then goes by
 the dispatcher koto's refusal says is recorded: it corrects a wrong one, and
-says nothing about the right one once the open has linked it.
+logs nothing about the right one once the open has linked it.
 
 An open that was cut short can leave the origin `unrecorded` from then on,
 because it never wrote the link from the anchor to its dispatcher. The
 dispatcher's list of open questions can then leave out the worker's. When niwa
 writes a correction, koto goes by that and the link isn't needed. When there is
-nothing to correct, the hook's context says at every start that the dispatcher
-is right but the link to it is missing, with koto's reason. For
-`link not found` it also names the command that writes the link:
+nothing to correct, the hook logs at every start that the dispatcher is right
+but the link to it is missing, with koto's reason. For `link not found` the
+line also names the command that writes the link, for a person or the
+dispatcher to run:
 
 ```bash
 koto session link anchor-<session id> --dispatched-by <dispatcher>
@@ -3682,16 +3687,16 @@ That command doesn't help when the reason is `link write failed`: koto goes by
 the failure it recorded, whatever links the anchor has.
 
 On the cloud backend koto can write a correction on this host and still fail to
-push it to the bucket. The context then reports the correction as written, and
-says which of two things happened. When koto exits 3 the push is still owed,
+push it to the bucket. The log then has the correction as written, and says
+which of two things happened. When koto exits 3 the push is still owed,
 and `koto session flush anchor-<session id>` tries it again. With any other
 exit code the bucket refused it, because the session was migrated, superseded
 or rebound, so a flush doesn't help.
 
-When koto refuses for another reason, the hook's context names the koto
-command and the error it gave, with the home directory shown as `~`. The text
-of a storage error is left out, because it can name an endpoint or a
-credential; the notice says so.
+When koto refuses for another reason, the log line has the koto command and the
+error it gave, with the home directory shown as `~`. That's only for a refusal,
+exit 2. The error of any other exit, a storage failure's included, is left out,
+because it can name an endpoint or a credential; the line says so.
 
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
@@ -3735,6 +3740,66 @@ When several sessions took over from one another, repair the earliest one
 first and work forward. Each later session copied its dispatcher from the one
 it replaced, so it can hold the wrong dispatcher too, yet it reads
 `changed_by` `continues` and doesn't look damaged.
+
+#### The koto dispatcher log
+
+Each session start that has something to report about the correction adds one
+line of JSON to `~/.niwa/koto-dispatcher.log`. A start that finds everything
+right adds none. To see what happened to one session:
+
+```bash
+grep -h '"session_id":"<session id>"' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto-dispatcher.log | jq .
+```
+
+| Field | What it holds |
+|-------|---------------|
+| `time` | when the hook ran, in UTC |
+| `session_id` | the session that was starting |
+| `source` | `startup`, `resume`, `clear` or `compact`; left out when the hook was given anything else |
+| `dispatcher` | the dispatcher the launch record names |
+| `stands` | which dispatcher koto's record names now: `right`, the launch record's; `wrong`, another one or none; `unknown`, niwa couldn't tell |
+| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing was written, and `left` says what may still need it), or `unknown` (the correction ran out of time or was stopped by a signal, so koto may have written it) |
+| `left` | what is still open, in a list; left out when nothing is |
+| `command` | the koto command the line rests on, without its flags: `koto session origin anchor-<session id>` or `koto session anchor correct`; left out when koto isn't on `PATH` |
+| `exit_code` | that command's exit code; left out when it couldn't be started or didn't exit by itself |
+| `message` | the same in a sentence, with the commands that repair it where there are any |
+
+`left` can hold:
+
+- `prefix-unchecked`: the dispatcher's workspace prefix couldn't be checked.
+- `link-missing`: koto has no link from the session to its dispatcher.
+- `link-unchecked`: niwa couldn't check for that link.
+- `push-owed`: the record is right on this host and koto still has to push it.
+- `push-refused`: the record is right on this host and the bucket refused it.
+
+A worker is fine when `stands` is `right` and there is no `left`. With `wrong`,
+its questions go to another session's list or to none. With `unknown`, or with
+anything in `left`, they may be missing from its dispatcher's list. This prints
+every line that isn't fine:
+
+```bash
+jq -c 'select(.stands != "right" or .left)' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto-dispatcher.log
+```
+
+There is no `.1` file until the log first rotates; both commands say so and
+still read the other.
+
+A later line for the same session replaces what an earlier one says. A session
+whose last line isn't fine can also have been put right since without a line,
+because a start that finds everything right adds none, so check with
+`koto session origin anchor-<session id>` before you repair anything.
+
+A correction that failed is tried again at the session's next start. A push
+that is still owed after a correction was written can be logged only once: when
+the next start finds koto's record matching the launch record, it doesn't run
+the correction again.
+
+The file is readable by its owner only. At 1 MiB it is renamed to
+`koto-dispatcher.log.1`, over the one before it, so there are at most the two.
+Several sessions can start at once: each line is written whole. When the log
+can't be written the session starts all the same, and its context still says
+nothing. The hook then prints a warning on standard error, which Claude Code
+discards, so that start leaves no trace.
 
 ### The koto wake watcher
 

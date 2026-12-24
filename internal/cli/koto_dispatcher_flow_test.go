@@ -194,12 +194,16 @@ func TestInstanceContextHookCorrectsKotoDispatcher(t *testing.T) {
 		t.Errorf("a kept dispatcher put a notice in the context: %s", out.String())
 	}
 
+	log := kotoLogHome(t)
 	stubKoto(t, false, nil)
 	out.Reset()
 	if err := writeInstanceContext(&out, inst, payload); err != nil {
 		t.Fatalf("koto missing failed the hook: %v", err)
 	}
-	if !strings.Contains(out.String(), "This directory is a niwa instance root.") || !strings.Contains(out.String(), "not written") {
-		t.Errorf("koto missing: want the context and a not-written notice, got %s", out.String())
+	if !strings.Contains(out.String(), "This directory is a niwa instance root.") || strings.Contains(out.String(), "koto") {
+		t.Errorf("koto missing: want the context and nothing about koto, got %s", out.String())
+	}
+	if line := oneKotoLogLine(t, log); line["result"] != "not-written" || line["stands"] != "unknown" {
+		t.Errorf("koto missing: log line %v, want a correction not written and a dispatcher that can't be told", line)
 	}
 }
