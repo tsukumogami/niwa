@@ -82,6 +82,11 @@ func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, s
 // prewarmDeclaredPluginsWith is prewarmDeclaredPlugins with each plugin
 // command started under ctx, so a run marked by workspace.WithUnattendedGit
 // gives those commands its environment (see runClaudePluginCmd).
+//
+// What these commands write to settings.local.json is modelled in
+// internal/workspace/provisioned_prewarm.go, where an apply decides whether the
+// file holds only niwa's own settings. Change the two together: a write that
+// model doesn't know makes the removal rule keep every instance it lands in.
 func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
 	if skipInstall {
 		return
@@ -186,8 +191,8 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// .claude/settings.json -- the file niwa materializes and fingerprints as a managed
 	// file -- so the next `niwa apply` reports it "modified outside niwa" (#179), even
 	// though niwa already wrote the same enablement. `--scope local` writes the
-	// enablement to .claude/settings.local.json instead, which niwa does not manage at
-	// the instance root, so the managed settings.json is left byte-identical. Like
+	// enablement to .claude/settings.local.json instead, which niwa's own settings step
+	// doesn't write at the instance root, so settings.json is left byte-identical. Like
 	// project scope, local scope is project-bound (cwd = instance), so it does not leak
 	// enablement into the user's other projects -- the reason #178 avoided `--scope
 	// user`. The plugin cache and the installed_plugins record (keyed on the instance

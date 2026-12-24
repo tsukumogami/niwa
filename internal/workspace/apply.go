@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -542,6 +543,10 @@ type pipelineResult struct {
 	repoStates   map[string]RepoState
 	managedFiles []ManagedFile
 	warnings     []string
+	// prewarmDeclared is the plugins and marketplaces this run put in the
+	// instance root's settings, which the plugin pre-warm installs (see
+	// prewarmDeclarations).
+	prewarmDeclared map[string]any
 	// rootWorktreeHooks reports that the instance root's settings got the
 	// worktree integration, so Create and Apply check, after delivering
 	// trust, whether Claude Code will run it there.
@@ -1059,9 +1064,20 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// Pre-warm the workspace-declared marketplaces/plugins to disk on every apply
 	// too, so a re-applied instance picks up newly declared plugins before its next
 	// Claude session enumerates skills. Best-effort; see Create for the
-	// rationale, and for why leave_user_config skips it.
+	// rationale, and for why leave_user_config skips it. The pre-warm writes
+	// the plugins' versions into the instance's settings.local.json, so that
+	// file is watched across it and its new hash recorded below. It is watched
+	// with no record of it too: that is how an instance whose record an earlier
+	// apply dropped gets one again. A failure before the state is saved loses
+	// the hash with the rest of the run.
+	var prewarmed *ManagedFile
 	if a.PrewarmDeclaredPlugins != nil && !result.leaveUserConfig {
+		var watch *prewarmWatch
+		if !a.SkipPluginInstall {
+			watch = watchPrewarm(instanceRoot, existingState, result)
+		}
 		a.PrewarmDeclaredPlugins(instanceRoot, a.Reporter, a.SkipPluginInstall)
+		prewarmed = watch.written()
 	}
 
 	// Emit `rotated <path>` to stderr for every managed file whose
@@ -1074,7 +1090,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 
 	// The files provisioning recorded are not the pipeline's, so they are
 	// carried rather than cleaned up below.
-	carryProvisionedFiles(instanceRoot, existingState, result)
+	carryProvisionedFiles(instanceRoot, existingState, result, prewarmed)
 
 	// Clean up managed files from previous state that are no longer produced.
 	a.cleanRemovedFiles(existingState, result)
@@ -2390,7 +2406,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 
 	rootSettings := &RootSettingsMaterializer{}
-	rootSettingsFiles, err := rootSettings.Materialize(&MaterializeContext{
+	rootSettingsCtx := &MaterializeContext{
 		Config:             effectiveCfg,
 		ConfigDir:          configDir,
 		RepoDir:            instanceRoot,
@@ -2398,7 +2414,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		WorktreeDelegation: worktreeDelegation,
 		Context:            ctx,
 		ReviewEnv:          opts.reviewEnv,
-	})
+	}
+	rootSettingsFiles, err := rootSettings.Materialize(rootSettingsCtx)
 	if err != nil {
 		return nil, fmt.Errorf("installing workspace root settings: %w", err)
 	}
@@ -2942,6 +2959,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		classified:         classified,
 		repoStates:         repoStates,
 		managedFiles:       managedFiles,
+		prewarmDeclared:    rootSettingsCtx.PrewarmDeclared,
 		warnings:           allWarnings,
 		setupIncomplete:    setupIncomplete,
 		shadows:            pipelineShadows,
@@ -4362,6 +4380,16 @@ func SourceSSHURL(org, name string) string {
 	return fmt.Sprintf("git@github.com:%s/%s.git", org, name)
 }
 
+// privateForkPattern matches the name of a temporary private fork: a repository's
+// name, then an advisory id in the character set GitHub documents for one.
+var privateForkPattern = regexp.MustCompile(`.-ghsa(-[23456789cfghjmpqrvwx]{4}){3}$`)
+
+// isTemporaryPrivateFork reports whether r is one of GitHub's temporary
+// private forks. A public or internal repository with such a name isn't.
+func isTemporaryPrivateFork(r github.Repo) bool {
+	return r.Visibility == "private" && privateForkPattern.MatchString(r.Name)
+}
+
 func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig) ([]github.Repo, error) {
 	// If the source specifies explicit repos, build the list directly
 	// without calling the GitHub API.
@@ -4382,6 +4410,7 @@ func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig)
 	if err != nil {
 		return nil, err
 	}
+	repos = slices.DeleteFunc(slices.Clone(repos), isTemporaryPrivateFork)
 
 	maxRepos := source.MaxRepos
 	if maxRepos == 0 {
