@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "Which instance a session runs in, version 1. The file has no version member: a mapping with no schema member is version 1. Check for a schema member before reading anything else. When there is one, the file is of a later version, which the member states, and this definition doesn't describe it. Every later version carries the member. A member that is absent says nothing unless its description says what that means: an older niwa may not have written it.",
+  "description": "Which instance a session runs in, version 1. The file has no version member: a mapping with no schema member is version 1. Check for a schema member before reading anything else. When there is one, the file is of a later version, which the member states, and this definition doesn't describe it. Every later version carries the member. An absent member says nothing unless its own description says what that means.",
   "properties": {
     "session_id": {
       "type": "string",
@@ -12,11 +12,11 @@
     },
     "instance_path": {
       "type": "string",
-      "description": "The absolute path of the instance's directory, as the command that wrote the file spelled it. It may name the directory through a symbolic link."
+      "description": "The absolute path of the instance's directory, as the command that made the mapping spelled it. It may name the directory through a symbolic link."
     },
     "transcript_path": {
       "type": "string",
-      "description": "The path of the session's transcript. Empty unless the session's start hook gave it."
+      "description": "The path of the session's transcript, or empty."
     },
     "created": {
       "type": "string",
@@ -36,7 +36,7 @@
     },
     "handle": {
       "type": "string",
-      "description": "What the agent's own commands call the session, when niwa learned it."
+      "description": "What the agent's own commands call the session."
     },
     "label": {
       "type": "string",
@@ -48,19 +48,19 @@
         "dispatch",
         "watch"
       ],
-      "description": "What started the session: niwa dispatch, or niwa watch for a review. Absent when a session's start hook made the mapping."
+      "description": "What started the session: niwa dispatch, or niwa watch for a review. A mapping a session's start hook made has none."
     },
     "reap_key": {
       "type": "string",
-      "description": "The key a niwa watch review was launched with. Absent on every other mapping, whose key is its dispatch_id, or its session_id when it has none."
+      "description": "The key a niwa watch review was launched with. When it is absent, niwa uses dispatch_id as the key, or session_id when that is absent too."
     },
     "keep_alive": {
       "type": "boolean",
-      "description": "True when the dispatch set the session up to stay reachable while idle. Never false. Absent doesn't mean it didn't: niwa resume writes the mapping again without this member."
+      "description": "True when the dispatch asked the session to stay reachable while idle. Never false. Absence says nothing."
     },
     "accepts_session_messages": {
       "type": "boolean",
-      "description": "True when the dispatch launched the session to take messages from other sessions without asking. Never false. Absent doesn't mean it didn't: niwa resume writes the mapping again without this member, and the session it starts still takes them."
+      "description": "True when the dispatch launched the session to take messages from other sessions without asking. Never false. Absence says nothing."
     },
     "session_name": {
       "type": "string",
@@ -68,11 +68,11 @@
     },
     "dispatch_id": {
       "type": "string",
-      "description": "The id of the dispatch that started the session. Its lineage entry is named for it."
+      "description": "The id of the dispatch that started the session. The dispatch's lineage entry, where there is one, is named for it."
     },
     "parent_session_id": {
       "type": "string",
-      "description": "The id of the session that ran the dispatch. Absent doesn't mean none did: niwa may not have known which session it was. The dispatch's lineage entry says how niwa came by the id."
+      "description": "The id of the session niwa recorded as the one that ran the dispatch. Absent doesn't mean none did. The dispatch's lineage entry says how niwa came by the id."
     },
     "dispatch_profile": {
       "type": "string",
@@ -84,7 +84,7 @@
         "interactive",
         "auto"
       ],
-      "description": "The mode the session was launched with. A later change of mode is in the session-state file."
+      "description": "The mode the session was launched with. A later change of mode isn't recorded here."
     },
     "purpose": {
       "type": "string",
@@ -92,7 +92,7 @@
         "delivery",
         "evaluation"
       ],
-      "description": "What the dispatch is for, when it was said."
+      "description": "What the dispatch is for."
     },
     "dispatch_role": {
       "type": "string",
@@ -101,11 +101,11 @@
         "manager",
         "worker"
       ],
-      "description": "The role the session was dispatched in, when it was given one."
+      "description": "The role the session was dispatched in."
     },
     "on_reap_failures": {
       "type": "integer",
-      "description": "How many times the workspace's on-reap command has failed for the session since its instance was removed. Absent until one does."
+      "description": "How many failed runs of the workspace's on-reap command this file records for the session. The true number can be higher."
     },
     "caller_key_sha256": {
       "type": "string",
