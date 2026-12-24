@@ -263,7 +263,7 @@ const (
 	// refuses a write outside the instance under the deny posture:
 	// GuardFSDecisionStore in internal/watch/guardfs.go, the guard-fs hook
 	// watch.ApplyDocumentSettings writes for Write.
-	docGateWriteRefusal = "niwa watch: writing outside the review instance is denied by the no-egress sandbox"
+	docGateWriteRefusal = "niwa watch: writing outside the review instance is denied (target"
 )
 
 // docGateResultTextLimit caps how much of a tool result a verdict line shows.

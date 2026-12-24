@@ -154,9 +154,10 @@ func TestCheckOpenContained_GuardPathOnly(t *testing.T) {
 // the running one's path, so the review still works once the earlier version
 // is removed. A hook at a path the record doesn't hold stays.
 func TestContinueReview_ReplacesTheRecordedGuardPath(t *testing.T) {
-	// One hook at another path, and one niwa's record doesn't cover: niwa ends
-	// every command it writes another way.
-	const other, foreign = `'/other/niwa' watch guard-bash; exit 2`, `'/old/niwa' watch guard-bash || exit 2`
+	// One hook as niwa writes it but at another path, and one at the recorded
+	// path that niwa didn't write: niwa ends every command another way.
+	const other = `'/other/niwa' watch guard-bash; ec=$?; if [ \"$ec\" = \"0\" ]; then exit 0; else cat >/dev/null 2>&1; exit 2; fi`
+	const foreign = `'/old/niwa' watch guard-bash || exit 2`
 	run := func(t *testing.T, recorded string) (string, watch.StagedRecord) {
 		t.Cleanup(watch.SetGuardBinPath("/old/niwa"))
 		f := newWatchContinueFixture(t, true, func(f *watchContinueFixture, s *watchContinueSetup) {
@@ -180,7 +181,7 @@ func TestContinueReview_ReplacesTheRecordedGuardPath(t *testing.T) {
 		if strings.Contains(strings.Replace(settings, foreign, "", 1), "/old/niwa") {
 			t.Error("one of niwa's hooks still names the earlier niwa")
 		}
-		if !strings.Contains(settings, other) || !strings.Contains(settings, foreign) {
+		if !strings.Contains(settings, "'/other/niwa' watch guard-bash") || !strings.Contains(settings, foreign) {
 			t.Error("a hook niwa didn't write was removed")
 		}
 		if rec.GuardPath != "/new/niwa" {

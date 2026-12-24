@@ -147,6 +147,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			SessionID:     watchCharSessionID,
 			ShortID:       watchCharShortID,
 			ReapKey:       watchContinueReapKey,
+			GuardPath:     watch.GuardPath(),
 			// The order fields as a stage writes them, matching the pass
 			// fixture's search listing, so a pass's prune finds nothing to
 			// refresh and a test that a pass leaves the record alone still

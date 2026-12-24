@@ -274,3 +274,47 @@ func TestSandboxSettings1055_VerifyRequiresTheNiwaDeny(t *testing.T) {
 		t.Error("VerifyDocumentSettings accepted a document session whose Bash can write .niwa/instance.json")
 	}
 }
+
+// open trusts the guard path a staged record holds, so a session must not be
+// able to write its own record. It lies in the workspace root's .niwa/watch,
+// outside the instance.
+func TestContainment_ASessionCannotWriteItsStagedRecord(t *testing.T) {
+	ws := t.TempDir()
+	root := filepath.Join(ws, "ws+review")
+	if err := SaveStagedRecord(ws, StagedRecord{Handle: "abcd1234", InstancePath: root}); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(ws, stagedRecordsRelDir, "abcd1234.json")
+	mkdirAll(t, root)
+	if err := os.Symlink(filepath.Dir(record), filepath.Join(root, "records")); err != nil {
+		t.Fatal(err)
+	}
+	store := testKotoStore(t)
+	targets := []string{record, filepath.Join(root, "..", stagedRecordsRelDir, "abcd1234.json"), filepath.Join(root, "records", "abcd1234.json")}
+
+	for _, target := range targets {
+		for tool, payload := range guardPayloads(t, target) {
+			for _, approve := range []string{ApproveInside, ApproveDraft} {
+				var out, errOut strings.Builder
+				if code := GuardFSApprove(strings.NewReader(payload), &out, &errOut, root, store.Live, approve); code != 2 || out.Len() != 0 {
+					t.Errorf("%s of %s (approve %s): exit %d, answer %q; want refused", tool, target, approve, code, out.String())
+				}
+			}
+		}
+	}
+
+	for kind, apply := range map[string]func() error{
+		"review":   func() error { return ApplyReviewSettings(root, true, false) },
+		"document": func() error { return ApplyDocumentSettings(root, false, store, "flow") },
+	} {
+		if err := apply(); err != nil {
+			t.Fatal(err)
+		}
+		settings := readSettings(t, root)
+		for _, target := range targets {
+			if sandboxBashWrite(t, settings, root, target) {
+				t.Errorf("%s: the sandbox settings let Bash write %s", kind, target)
+			}
+		}
+	}
+}
