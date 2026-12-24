@@ -220,19 +220,22 @@ func (f *JobDirFinisher) Remove(ctx context.Context, s ClaudeSessionRow) error {
 }
 
 // RemoveSession runs claude rm for s and, when that reports success with the
-// job directory still there, removes the directory, once. The rest of a claude
-// rm's errors are returned as they are. finished is the directory niwa removed
-// itself, empty when Claude Code did it.
-func (f *JobDirFinisher) RemoveSession(ctx context.Context, s ClaudeSessionRow) (out, finished string, err error) {
-	out, err = RemoveClaudeSessionFunc(WithRemovalSession(WithClaudeCalls(ctx, f.Calls), s.SessionID), s.ID)
+// job directory still there, removes the directory, once. When that fails the
+// error is a *JobDirKeptError whatever stopped it, so the caller can tell that
+// the agent's entry is gone. A claude rm's other errors are returned as they
+// are.
+func (f *JobDirFinisher) RemoveSession(ctx context.Context, s ClaudeSessionRow) error {
+	_, err := RemoveClaudeSessionFunc(WithRemovalSession(WithClaudeCalls(ctx, f.Calls), s.SessionID), s.ID)
 	var left *JobDirLeftError
 	if !errors.As(err, &left) || left.Dir == "" {
-		return out, "", err
+		return err
 	}
-	if err := f.Remove(ctx, s); err != nil {
-		return out, "", err
+	err = f.Remove(ctx, s)
+	var kept *JobDirKeptError
+	if err != nil && !errors.As(err, &kept) {
+		return f.unread(s, left.Dir, err.Error())
 	}
-	return out, left.Dir, nil
+	return err
 }
 
 // judge asks the rule about dir, as every removal does.

@@ -191,6 +191,33 @@ func TestPassMarked_AJobDirectoryThatCantGoIsFinishedByTheNextPass(t *testing.T)
 	f.assertReaped(t, f.run(t), dir)
 }
 
+// The agent's entry is gone even when the jobs root can't be read right after
+// claude rm: the pass still names the directory it was told about, and the
+// next one finishes.
+func TestPassMarked_AJobsRootThatCantBeReadAfterClaudeRmKeepsTheDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	f := newMarkedPass(t, 0, true)
+	dir := filepath.Join(f.jobsDir, passSessionID[:8])
+	writeTestFile(t, filepath.Join(dir, "tmp", "scratch", "out.log"), "output\n")
+	t.Cleanup(func() { _ = os.Chmod(f.jobsDir, 0o700) })
+	f.leaveOnRm(t, dir, func() {
+		if err := os.Chmod(f.jobsDir, 0o300); err != nil {
+			t.Fatal(err)
+		}
+	})
+	res := f.run(t)
+	if err := os.Chmod(f.jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.assertHalfKept(t, res, dir)
+	if o := f.outcome(t, res); o.Kind != removalpass.OutcomeKept || o.ReasonClass != clidoc.AnswerCouldNotCheck {
+		t.Errorf("outcome %+v; want kept as could-not-check", o)
+	}
+	f.assertReaped(t, f.run(t), dir)
+}
+
 // storedLeft is a stored session record whose instance is gone and whose job
 // directory isn't, with an on-reap command that writes ran.
 func storedLeft(t *testing.T) (f markedPass, dir, ran string) {

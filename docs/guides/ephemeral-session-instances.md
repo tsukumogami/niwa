@@ -1792,9 +1792,11 @@ The directory goes first, then the instance, then the session record, because
 those two lead to it. When the directory has to stay, or the removal breaks off or
 a pass runs out of time, they stay too, the message names the directory and the
 reason, and the next run goes on with what is left. A reap settles a stored
-session record with such a directory after those without one.
+session record with such a directory after those without one. When `niwa destroy`
+can't list Claude Code's sessions it removes none, says so and keeps their
+records, and the next reap looks for the directories.
 
-Three limits:
+Its limits:
 
 - niwa reads the tree before the judgment, compares it afterwards, and compares
   each entry once more right before it deletes it. Something written between that
@@ -1803,8 +1805,14 @@ Three limits:
 - Where a removal broke off inside a clone, the rest of the clone is judged as
   ordinary files. With `job_scratch = "unique"` they keep the directory, and it
   goes with `niwa cleanup --discard-unpushed`.
-- `niwa watch discard` doesn't do any of this yet, and niwa doesn't look for a job
-  directory that no instance or session record of the workspace leads to.
+- Three commands ask Claude Code to remove a session and don't finish a
+  directory it leaves: `niwa watch discard`, for a review's session, and `niwa
+  retask` and `niwa resume`, for a second copy of a session they woke. They
+  report the removal as failed, and discard keeps the review. The agent entry is
+  gone by then, and a second `niwa watch discard` doesn't look for the
+  directory.
+- niwa doesn't look for a job directory that no instance or session record of the
+  workspace leads to.
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -2845,9 +2853,8 @@ its own checks of the session's state and before the process listing, the
 unpushed-work scan and any removal. It is asked only when those checks find
 nothing. The command isn't run, and the refusal names it as not checked, while
 the session is running, while another one recorded for the instance or listed
-in it isn't known to be gone, when the state of either can't be read, when the
-session is no longer listed but its job record is still there, or when its
-short id is missing, belongs to another session too or isn't the one Claude
+in it isn't known to be gone, when the state of either can't be read, or when
+its short id is missing, belongs to another session too or isn't the one Claude
 Code lists. A session that has stopped and is still listed is the usual case,
 and the command is asked then. A process in the instance or unpushed work
 doesn't keep it from being asked. A refusal there refuses the cleanup

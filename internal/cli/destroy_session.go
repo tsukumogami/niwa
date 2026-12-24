@@ -266,8 +266,9 @@ func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []works
 // because Claude Code left it or because the entry went earlier, is removed by
 // finisher. When it can't be, the error names it and nothing further is
 // removed: the caller keeps the instance and the session records, which are
-// what still leads to the directory. A nil finisher leaves an entry that went
-// earlier at that.
+// what still leads to the directory. A nil finisher doesn't look for the
+// directory of an entry that went earlier, and one Claude Code left is the
+// error at once, with the owners after it not reached.
 //
 // The on-reap command and the record's deletion are not run here: the sessions
 // whose agent entry is gone are returned in settle, and the caller runs

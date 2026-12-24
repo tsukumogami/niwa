@@ -46,10 +46,11 @@ const removingGitName = "git.niwa-removing"
 // whose owner can't write to it (a Go module cache) gets the owner's write
 // bit through its descriptor, and nothing outside the tree is ever changed.
 //
-// ctx is asked before every entry, so a removal that runs out of time stops
-// between two. What it leaves can be judged and removed by a later run:
-// state.json goes first, then every .git file and every git directory's HEAD,
-// and only then the rest, so no run finds half a repository.
+// ctx is asked before every entry that is read or removed, so a removal that
+// runs out of time stops between two. What it leaves can be judged and removed
+// by a later run: state.json goes first, then every .git file and every git
+// directory's HEAD, in one go that doesn't ask ctx, and only then the rest, so
+// no run finds half a repository.
 func RemoveJobDir(ctx context.Context, jobsRoot, home, id string, judge func(dir string) error) (began bool, err error) {
 	if judge == nil {
 		return false, errors.New("no judgment of the job directory was given")

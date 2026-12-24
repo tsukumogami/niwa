@@ -337,7 +337,11 @@ func DecodeClaudeRows(out []byte) ([]ClaudeSessionRow, error) {
 // overriding it. A call that exits non-zero or times out returns an error
 // with Claude Code's message, and the caller keeps what it would have
 // removed. A call that reports success is checked: it returns a
-// *JobDirLeftError when the session's job directory is still there.
+// *JobDirLeftError when the session's job directory is still there. Every
+// caller gets that error, since none may take the session for removed.
+// Cleanup, destroy and the pass go on to remove the directory themselves
+// (JobDirFinisher). Watch discard, retask and resume don't: they treat it as
+// a removal that failed, although the agent's entry is gone.
 func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	cc := ClaudeCallsFrom(ctx)
 	if cc == nil {

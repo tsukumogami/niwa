@@ -397,7 +397,7 @@ func (a *PassActor) LastMarkedSessionCheck(t PassUnit, chosen []ClaudeSessionRow
 // counts, and is the failure.
 func (a *PassActor) removeMarkedSessions(f *JobDirFinisher, chosen []ClaudeSessionRow) (removed int, ran bool, answer string, d *removal.Disagreement) {
 	for _, s := range chosen {
-		_, _, err := f.RemoveSession(a.Ctx, s)
+		err := f.RemoveSession(a.Ctx, s)
 		var left *JobDirLeftError
 		var kept *JobDirKeptError
 		remedy := ""

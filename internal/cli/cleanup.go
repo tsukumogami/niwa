@@ -657,12 +657,14 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		case obs.Listed:
 			plan.removeEntry = true
 			unremovable = false
-		case obs.JobStateKind == jobStateMissing:
+		default:
+			// The job directory, with its state.json or without, is niwa's to
+			// remove. A state.json here names this session (one that doesn't
+			// is unreadable, above), and finisher lists the sessions again
+			// right before it removes anything.
 			plan.entryOutcome = cleanupAlreadyGone
 			plan.entryGone = true
 			unremovable = false
-		default:
-			b.refuse(retaskStateUnknown, "Claude Code doesn't list session %s, yet its job record is still there; %s", c.SessionID, cleanupRunAgainPerson)
 		}
 		if unremovable {
 			b.skip("niwa can't tell which entry Claude Code's removal would act on", cleanupCheckJobDir)

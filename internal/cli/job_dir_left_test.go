@@ -172,6 +172,60 @@ func TestCleanupKeepsAndNamesWhatItMayNotFinish(t *testing.T) {
 	assertNothingAt(t, f.inst, "the second cleanup succeeded")
 }
 
+// A state.json that is still in the directory and names the session is no
+// reason to stop there: the listing says whether the session still exists, and
+// it is asked again right before anything is removed.
+func TestCleanupOfAnUnlistedSessionWhoseJobRecordIsStillThere(t *testing.T) {
+	t.Run("from the start", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		dir := leftJobDir(t, f, tgtAlpha.sessionID)
+		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
+
+		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+		if err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+		assertNothingAt(t, dir, "cleanup succeeded")
+		assertNothingAt(t, f.inst, "cleanup succeeded")
+		if len(f.rms) != 0 {
+			t.Errorf("claude rm ran for %v, which Claude Code doesn't list", f.rms)
+		}
+		got := cleanupOutcomes(decodeCleanupDoc(t, out).Records)
+		if got[cleanupRecordAgentEntry] != cleanupAlreadyGone || got[cleanupRecordJobDir] != cleanupRemoved {
+			t.Errorf("records %v", got)
+		}
+	})
+
+	// Claude Code's removal drops the entry and leaves the directory whole,
+	// and a process keeps niwa from finishing it. The refusal says another
+	// cleanup looks again, so once the process is gone that one finishes.
+	t.Run("after a run that kept it", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		dir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
+		procs := f.procs
+		leavingClaudeRm(f, tgtAlpha.sessionID, func(string) {
+			f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
+			f.procs = procsIn(dir, 4242)
+		})
+
+		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+		_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+		if !names(doc.Detail, dir) || !strings.Contains(doc.Detail, "process 4242") {
+			t.Errorf("the refusal doesn't name the directory and the process: %s", doc.Detail)
+		}
+		assertUnitKept(t, f, tgtAlpha)
+
+		f.procs = procs
+		if _, _, err := f.run(t, tgtAlpha.sessionID); err != nil {
+			t.Fatalf("the cleanup after the process ended: %v", err)
+		}
+		assertNothingAt(t, dir, "the second cleanup succeeded")
+		assertNothingAt(t, f.inst, "the second cleanup succeeded")
+	})
+}
+
 // With the entry already gone the directory is judged by the same rule.
 func TestCleanupKeepsAnUnpushedCommitOfAnEntryThatIsGone(t *testing.T) {
 	f := newCleanupFixture(t)
