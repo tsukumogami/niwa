@@ -216,7 +216,9 @@ word.
 | `session-not-registered` | compose | the registration wasn't finished |
 | `failed` | prepare, register, compose | anything else, an ended context included |
 
-`PrepareInstance` gives every reason but `failed` before it creates anything, and
+`PrepareInstance` gives every reason but `failed` before it creates anything, with
+one exception: making the instance can refresh the workspace's configuration, and
+when the new one changes the permission mode, a mode reason comes after. Either way
 a call that fails leaves no instance. After a refused or failed registration the
 same instance can be registered again, unless the reason is `instance-gone`.
 Registering the same session, instance and holder twice gives the same
@@ -300,6 +302,8 @@ The three calls are for throwaway sessions in a workspace of their own.
   leaves out included, so the process must hold no credentials.
 - **Hooks run the first niwa on the `PATH`**, and `NiwaPath` only when there is
   none. Put the niwa you name first.
+- **`niwa apply` on a prepared instance replaces `NiwaPath`** in its hooks and its
+  `NIWA_BIN` with the niwa that ran the apply. Don't apply to one yet.
 - **Some requests are refused** with `request-invalid`: any that sets `Purpose`,
   `Skill`, `Brief`, `Profile`, `Interactive`, `AcceptMessages` or `PluginDirs`.
   The workspace's default profile and the machine's

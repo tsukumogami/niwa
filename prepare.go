@@ -147,8 +147,9 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // caller-unplaced, permission-mode-unsupported and permission-mode-too-loose
 // (a *PermissionModeError), authority-unsupported, request-invalid and failed
 // (a *StepError when a child process failed).
-// Every one but failed is given before anything is created, and a call that
-// fails leaves no instance.
+// Every one but failed is given before anything is created, except that a
+// create which refreshed the workspace's configuration can bring a mode the
+// request may not have. A call that fails leaves no instance.
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	inst, err := prepareInstance(ctx, opts)
 	if err != nil {
