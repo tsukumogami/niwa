@@ -209,9 +209,9 @@ func listDir(dir string) ([]os.DirEntry, error) {
 // Of answers for one session. ids are the session's own id and, when it
 // differs, the id it runs under now. An empty id is ignored, and with none left
 // the answer is Unknown. instance is the instance the session belongs to. A
-// record that can't be used and names no session makes the answer Unknown
-// unless its process is known to work in another instance, so with an empty
-// instance it always does.
+// record that can't be used and names no session could be about this one, and
+// makes the answer Unknown where no holder is found, unless its process is
+// known to work in another instance. With an empty instance none is.
 //
 // While niwa's worker runs the session the answer is NotHeld, since the
 // session is running. short is the short id of the session's job: a terminal
@@ -230,7 +230,8 @@ func (s *Snapshot) Of(ids []string, short, instance string) Answer {
 
 // ForRemoval answers for one session whose folder is about to be removed. It
 // is Of, except that a running worker doesn't make the answer NotHeld: another
-// program can have the same session open beside it.
+// program can have the same session open beside it. A caller passes the short id
+// whenever it knows it, stopped worker or not.
 func (s *Snapshot) ForRemoval(ids []string, short, instance string) Answer {
 	return s.answer(ids, short, instance)
 }
