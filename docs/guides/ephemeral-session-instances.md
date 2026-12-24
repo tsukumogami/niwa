@@ -3238,11 +3238,12 @@ the short id and the dispatch id, never by prefix; a target that matches more
 than one record refuses and lists them. A prompt that begins with a dash goes
 after `--`: `niwa retask <target> -- "--a prompt"`.
 
-Claude Code can resume a worker's background job under a new session id. Its
-job record then keeps the id the job started under in `sessionId` and names
-the new one in `resumeSessionId`, while the listing, the transcript and the
-session itself use the new id, and niwa's launch record and session mapping
-still name the first. Retask follows that tie the way
+A worker's job record can hold two different session ids: one has been seen
+with the id the job started under in `sessionId` and another in
+`resumeSessionId`. niwa assumes that Claude Code writes this when it goes on
+with a background job under a new id, and that the listing, the transcript and
+the session itself then use the new one. niwa's launch record and session
+mapping still name the first. Retask follows that tie the way
 [`niwa authority check`](authority-grants.md) binds a resumed session: exactly
 one record under `~/.claude/jobs` (the home the user database names) has the
 recorded id as its `sessionId` and a different `resumeSessionId`, exactly one

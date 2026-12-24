@@ -407,13 +407,14 @@ niwa dispatch: warning: the calling session isn't verified, so the parent sessio
 After upgrading, restart every live session that dispatches (a coordinator,
 say) by dispatching it again, so it carries a key.
 
-**A resumed session is still the same session.** When Claude Code resumes a
-background job, the session runs under a new id: `CLAUDE_CODE_SESSION_ID`
-holds the new one, while the job record keeps the id the session was
-dispatched under in `sessionId` and records the new one in
-`resumeSessionId`. A keyed session is unaffected, since its key, not its
-id, identifies it: the key rides the settings document the job resumes
-with, so a resumed session holds what its dispatch holds. For a keyless
+**A resumed session is still the same session.** A job record can hold two
+different ids: one has been seen with the id the session was dispatched under
+in `sessionId` and another in `resumeSessionId`. niwa assumes that Claude Code
+writes this when it resumes a background job under a new id, and that
+`CLAUDE_CODE_SESSION_ID` then holds the new one. A keyed session is
+unaffected, since its key, not its id, identifies it: the key rides the
+settings document the job resumes with, so a resumed session holds what its
+dispatch holds. For a keyless
 caller, the record agreeing with the variable through `resumeSessionId` only
 decides which reason the warning gives: a resumed session dispatched before
 the binding gets the reason above, not a report that its variable names
@@ -2192,10 +2193,11 @@ in this order, and `binding` says which:
    with `.niwa/capture-pending.json` from just before launch until capture
    has an outcome, and the records count only while the dispatch process that
    wrote it is still running.
-4. `resumed`: a dispatched session the agent resumed under a new id. Claude
-   Code keeps the id a job started under in its record's `sessionId` and
-   records the id it was resumed under in `resumeSessionId`, so the mapping
-   dispatch wrote for the first id doesn't answer a lookup by the new one.
+4. `resumed`: a dispatched session the agent resumed under a new id. A job
+   record has been seen with one id in `sessionId` and another in
+   `resumeSessionId`; niwa takes the first as the id the job started under and
+   the second as the one it runs under now. The mapping dispatch wrote for the
+   first id doesn't answer a lookup by the new one.
    The new id binds when exactly one job record under the user's own home
    (read from the user database, not `$HOME` or `CLAUDE_CONFIG_DIR`) names
    it as `resumeSessionId`, that record's `sessionId` is a different

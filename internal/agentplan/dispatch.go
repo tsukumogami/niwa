@@ -227,7 +227,9 @@ type SessionRecords struct {
 
 	// ResumeIDPath is the dotted path to the field naming the session id the
 	// record's session runs under now, when the agent resumes a session under
-	// a new id and keeps the original in IDPath; empty when it has none.
+	// a new id and keeps the original in IDPath; empty when it has none. That
+	// a session resumed again keeps the first id there, and names the newest
+	// one here, is assumed: one resume has been seen, a second hasn't.
 	ResumeIDPath []string
 
 	// Handle says which of the two available strings is the user-facing
@@ -496,7 +498,8 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 			IDPath:   []string{"sessionId"},
 			// A resumed job keeps its first session id in sessionId and
 			// records the id it runs under now, which CLAUDE_CODE_SESSION_ID
-			// then holds, in resumeSessionId.
+			// then holds, in resumeSessionId. (Seen after one resume, assumed
+			// after a second: see ResumeIDPath.)
 			ResumeIDPath: []string{"resumeSessionId"},
 			// The management verbs reject the full UUID with "No job
 			// matching ...", so the handle is the job directory's own name.
