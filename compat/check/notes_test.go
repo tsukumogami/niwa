@@ -230,14 +230,13 @@ func TestANameCountsWhole(t *testing.T) {
 }
 
 func TestWrongUsage(t *testing.T) {
-	const all = "usage: go run ./compat/check compatibility\n       go run ./compat/check release-notes --notes <file>\n       go run ./compat/check formats-frozen\n"
+	const both = "usage: go run ./compat/check compatibility\n       go run ./compat/check release-notes --notes <file>\n"
 	for _, args := range [][]string{
 		{}, {"formats"}, {"--notes", "f"}, {"compatibility", "--notes", "f"}, {"compatibility", "more"},
 		{"release-notes"}, {"release-notes", "--notes"}, {"release-notes", "--notes", ""}, {"release-notes", "f"},
 		{"release-notes", "--notes", "f", "more"}, {"release-notes", "--other", "f"},
-		{"formats-frozen", "more"}, {"formats-frozen", "--notes", "f"},
 	} {
-		if status, stdout, stderr := runIn(t, t.TempDir(), args...); status != 2 || stdout != "" || stderr != all {
+		if status, stdout, stderr := runIn(t, t.TempDir(), args...); status != 2 || stdout != "" || stderr != both {
 			t.Errorf("%q: the check exited %d and printed %q and %q", args, status, stdout, stderr)
 		}
 	}

@@ -1,20 +1,6 @@
 {
   "formats": [
     {
-      "format": "lineage-entry",
-      "version": 1,
-      "states": "niwa.lineage.entry/v1",
-      "file": "lineage-entry/v1.schema.json",
-      "status": "written"
-    },
-    {
-      "format": "session-mapping",
-      "version": 1,
-      "states": null,
-      "file": "session-mapping/v1.schema.json",
-      "status": "written"
-    },
-    {
       "format": "session-state",
       "version": 1,
       "states": "niwa.session-state/v1",

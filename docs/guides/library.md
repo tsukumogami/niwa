@@ -377,21 +377,11 @@ this answer.
 A definition of a file niwa writes is under `formats/`, as a JSON Schema
 document for each version. `formats/index.json` lists them with the string a
 file of each version holds in its `schema` member, and says whether niwa writes
-that version or only reads it. Three formats are defined, each path relative to
-the workspace root:
-
-| Format | Files | Versions |
-|--------|-------|----------|
-| `session-mapping` | `.niwa/sessions/<session id>.json`, [which instance a session runs in](ephemeral-session-instances.md#the-mapping-store) | 1 |
-| `lineage-entry` | `.niwa-lineage/<dispatch id>.json`, [who dispatched a session](dispatch-lineage.md#the-lineage-record) | 1 |
-| `session-state` | `.niwa-launch/session-state/<session id>.json`, [what niwa records about a session after its launch](ephemeral-session-instances.md) | 1 and 2 |
-
-Read `schema` before anything else: a file may be of a version later than the
-ones you know. A session mapping has no `schema` member, and that means version
-1. Look for the member all the same, because every later version carries it.
-
-Take care with an older niwa beside a newer one: when it rewrites a mapping of a
-later version, the members it doesn't know are lost.
+that version or only reads it. One format is defined so far, the
+[session-state file](ephemeral-session-instances.md)
+`<workspace root>/.niwa-launch/session-state/<session id>.json`, in versions 1
+and 2. Read `schema` first: a file may be of a version later than the ones you
+know.
 
 ## Running the checks by hand
 
@@ -490,33 +480,8 @@ The format check is a Go test:
 go test -count=1 -v ./internal/formatcheck/
 ```
 
-It has niwa's own code write files of each format and version, and logs each one.
-It fails, naming the format, the version and the member, when:
-
-- a file doesn't match the definition of the version it states, or states a
-  version that has none;
-- no file holds a member or a value a definition lists;
-- niwa's code has a member for the format that no version it writes defines;
-- niwa's own reader refuses a file, or gives a member back with another value.
-
-A version niwa has stopped writing is marked `read` in the index and needs a
-sample of it, committed as `formats/<format>/samples/v<version>/<name>.json`. The
-check reads the sample in place of a file niwa writes.
-
-### The check of released definitions
-
-The format check passes when niwa's code and the definition change together. This
-command compares the definitions with the last release's:
-
-```bash
-go run ./compat/check formats-frozen
-```
-
-It fails, naming the format and the version, when a definition that release holds
-was edited or deleted, or its entry in `formats/index.json` is gone or changed in
-anything but `status`. A new version passes. It finds the last release as the
-compatibility check does, so it needs the full history and the release tags. It
-builds nothing.
+It has niwa's own code write a session-state file of each version, and holds
+each file to its definition.
 
 ### When a check doesn't run
 
@@ -527,8 +492,8 @@ yet. With `CI` set that is a
 failure, unless `compat/did-not-run.txt` declares the check with that reason.
 Until a release holds `compat/consumer`, the compatibility check prints
 `compat-last-release: did not run: no-earlier-release`, which is declared.
-Until one holds `formats/index.json`, the check of released definitions prints
-`formats-frozen: did not run: no-earlier-release`, which is declared too.
+The file also declares `formats-frozen`, the name kept for a check that doesn't
+exist yet: that a definition is unchanged since the last release.
 
 ### What the checks don't cover yet
 
@@ -542,13 +507,12 @@ Until one holds `formats/index.json`, the check of released definitions prints
 - It doesn't list the members of a type another package declares or of an
   unexported one, so a removal there goes unseen. The root package exports
   neither today.
-- The format check covers three of the files niwa keeps. A member added to what
-  niwa writes always fails it, but a new value of a closed set can go unseen:
-  the check's own table says what niwa's writers are asked for, and it follows
-  only the lists the code has, of agents and of dispatch roles.
-- No workflow runs the compatibility check, the check of the release notes or
-  `formats-frozen`, so nothing stops a release whose notes leave out a declared
-  break, or one that edits a released definition. `go test ./...`
+- The format check covers the session-state file. The session mapping and the
+  lineage entry aren't defined yet. It doesn't show that niwa's files between
+  them use every member and value a definition lists, that niwa's reader takes
+  every version, or that a definition is unchanged since the last release.
+- No workflow runs the compatibility check or the check of the release notes, so
+  nothing stops a release whose notes leave out a declared break. `go test ./...`
   runs the format check and the tests that compare the outside program with the
   command.
 
@@ -575,7 +539,4 @@ Until one holds `formats/index.json`, the check of released definitions prints
   the library doesn't run, is on the `notRunByTheLibrary` list in
   `source_test.go` with its reason.
 - To change what niwa writes in a published format, add a version. Don't edit
-  the definition of one a release has shipped. List the new version in
-  `formats/index.json`, and add a scenario that writes it to
-  `internal/formatcheck/scenarios_test.go`. A new member of the session mapping
-  makes a version 2, with a `schema` member.
+  the definition of one a release has shipped.
