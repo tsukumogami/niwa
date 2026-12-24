@@ -443,8 +443,8 @@ a control character, invalid UTF-8 or a character that changes the direction of
 text is left out, as the command leaves it out.
 
 The library never writes to your program's standard output or standard error.
-It never ends the process itself either, though a very large file can need a lot
-of memory:
+It never ends the process itself either, but reading a configuration file can
+take a lot of memory, as the next paragraph says.
 
 niwa, its commands and this library alike, reads a TOML file of at most 16 MiB,
 nested at most 64 levels deep, where each open array and each part of a table or
