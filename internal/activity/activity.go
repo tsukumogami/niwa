@@ -87,9 +87,9 @@ type Turn struct {
 
 // Possible is an entry that is a person's turn or answer, or may be one: a
 // human-labelled turn, a line that can't be read, a prompt with no usable
-// time whatever its labels say, or an answer to a permission prompt. It holds
-// what bounds when the entry was written. A dated turn whose labels name
-// nobody, or something other than a person, isn't one.
+// time whatever its labels say, or a person's answer to a permission prompt
+// (personAnswered). It holds what bounds when the entry was written. A dated
+// turn whose labels name nobody, or something other than a person, isn't one.
 type Possible struct {
 	// At is the entry's own time, zero when it has none.
 	At time.Time
@@ -117,7 +117,8 @@ type Result struct {
 	// Doubts are the lines that might have been a person's turn or answer and
 	// that nothing on them settles (see Doubt), in file order. Released reads
 	// them, as does the observer's check that a session ran after a retask's
-	// stop. Resolve, Unattributed, MaybeNewer and QuietBeyondRead don't.
+	// stop. Resolve, Unattributed, MaybeNewer, LatestDoubt and QuietBeyondRead
+	// don't.
 	Doubts []Doubt
 	// Possible are the entries that are or may be a person's, in file order.
 	// MaybeNewer and QuietBeyondRead read them.
