@@ -87,11 +87,12 @@ func hasHeldLoss(losses []clidoc.Loss, path string, words ...string) bool {
 }
 
 // containsAll reports whether s holds every one of words. A word that is a
-// job directory's path matches by its end, jobs/<short id>: evidence redacts
-// a long temporary directory's name.
+// job directory's path matches by its end, /.claude/jobs/<short id>: evidence
+// redacts a long temporary directory's name. That end starts at the last
+// /.claude/jobs/, since TMPDIR can itself be in a job directory.
 func containsAll(s string, words []string) bool {
 	for _, w := range words {
-		if i := strings.Index(w, "/.claude/jobs/"); i >= 0 {
+		if i := strings.LastIndex(w, "/.claude/jobs/"); i >= 0 {
 			w = w[i:]
 		}
 		if !strings.Contains(s, w) {
@@ -99,6 +100,27 @@ func containsAll(s string, words []string) bool {
 		}
 	}
 	return true
+}
+
+// The temporary directory's name is redacted wherever TMPDIR is, a job
+// directory included, and the job directory's own end still has to be there.
+func TestContainsAllMatchesAJobDirectoryByItsEnd(t *testing.T) {
+	for _, tmp := range []string{"/tmp", "/home/u/.claude/jobs/99999999/tmp"} {
+		jobDir := tmp + "/TestSomething123/001/.claude/jobs/11111111"
+		for _, tc := range []struct {
+			name, text string
+			want       bool
+		}{
+			{"redacted", "job directory " + tmp + "/[redacted]/001/.claude/jobs/11111111: job:tmp/app", true},
+			{"in full", "job directory " + jobDir + ": job:tmp/app", true},
+			{"another job's", "job directory " + tmp + "/[redacted]/001/.claude/jobs/22222222: job:tmp/app", false},
+			{"left out", "job directory " + tmp + ": job:tmp/app", false},
+		} {
+			if got := containsAll(tc.text, []string{jobDir, "job:tmp/app"}); got != tc.want {
+				t.Errorf("TMPDIR %s, %s: containsAll(%q) = %v, want %v", tmp, tc.name, tc.text, got, tc.want)
+			}
+		}
+	}
 }
 
 // writeJobKeep writes a keep record in instance that names files and holds
