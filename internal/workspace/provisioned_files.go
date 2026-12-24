@@ -62,7 +62,8 @@ var provisionedRecordBound = 20 * time.Second
 // and keeps the instance.
 //
 // A repository (a directory holding a .git entry) is left to the rule's
-// repository check and not walked. A link, anything that is not a regular
+// repository check and not walked, and so is the folder of a repository the
+// state records not cloned. A link, anything that is not a regular
 // file, and a file over the size cap are not recorded. A file a managed
 // entry already records at its current bytes is left as it is; one an entry
 // records at other bytes is recorded anew, since at this moment its bytes
@@ -106,6 +107,14 @@ func RecordProvisionedFiles(instancePath string) error {
 		if time.Now().After(deadline) {
 			stopped = fmt.Errorf("the walk ran past %s", provisionedRecordBound)
 			return filepath.SkipAll
+		}
+		if repo, ok := state.Repos[d.Name()]; ok && !repo.Cloned && filepath.Dir(filepath.Dir(path)) == root {
+			// The folder of a repository that wasn't cloned: niwa writes
+			// nothing there, so what it holds is somebody else's.
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if d.IsDir() {
 			if path == root {

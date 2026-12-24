@@ -139,10 +139,12 @@ func runReviewFollowup(cmd *cobra.Command, m reviewMatch, target, text string, j
 			OpenAsk:      res.OpenAsk,
 			Declined:     res.Declined,
 			NamesLost:    res.NamesLost,
+			Models:       res.Models,
 		})
 	}
 	fmt.Fprintf(out, "Sent a follow-up to review session %s\n", m.Record.SessionID)
 	fmt.Fprintf(out, "  review: %s\n", m.Record.Handle)
+	printModelDifference(out, res.Models)
 	if n := len(res.Declined); n > 0 {
 		fmt.Fprintf(out, "  declined %d call(s): the review's task names them, and none was approved or answered\n", n)
 	}

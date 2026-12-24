@@ -2650,8 +2650,13 @@ It writes the session mapping, with the original dispatch id, before it
 launches anything, then runs `claude --bg --resume <session id>` from the
 instance with the recorded `--permission-mode`, `--name=`, `--model=` and
 `--settings`, the recorded environment, and `--` before the prompt when one is
-given. It prints the session id and the permission mode it launched with. If
-Claude Code reports the conversation under a new id, the mapping and the
+given. It prints the session id and the permission mode it launched with. The
+recorded model isn't always the one the session last ran on, since a switch
+made while it ran isn't in the record; when niwa can tell the two differ, or
+can't tell whether they do, resume prints both on a `model:` line and changes
+nothing else (see [the models
+object](program-results.md#the-models-object)).
+If Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
 the new id and nothing is left under the old one. The state file moves first,
@@ -2953,11 +2958,11 @@ still refused. Under the instance's lock, it:
 The check compares the saved `--permission-mode`, `--settings` and
 `--plugin-dir` values with the launch record, and refuses any flag niwa never
 launches a worker with. It doesn't compare `--model` or `--name`. A person can
-switch a session's model or rename it after launch, and retask honours the
-session's current setup rather than its original one: the wake re-applies the
-saved name and carries the saved model, whatever the launch record says. The
-launch record keeps the values the session was dispatched with, so the
-recorded session name still addresses the worker after a rename.
+switch a session's model or rename it after launch, and neither is a reason to
+refuse: the wake re-applies the saved name and carries the saved model,
+whatever the launch record says. The launch record keeps the values the
+session was dispatched with, so the recorded session name still addresses the
+worker after a rename.
 
 The check runs again after the wake because a wake re-applies whatever Claude
 Code saved, and a session must not come back on a permission mode, settings
@@ -2967,8 +2972,14 @@ worker's own session) and refuses with `woke-with-drift`, naming the flag but
 never its value.
 
 A wake that continues the session keeps its saved `--model` whatever
-`ANTHROPIC_MODEL` says. A copy keeps only the flags on its command line, and
-takes its model from `ANTHROPIC_MODEL`, else the machine's default (observed
+`ANTHROPIC_MODEL` says. Claude Code doesn't always save a switch made while the
+session ran, so that can be an earlier model than the one it last ran on.
+Retask can't change it and doesn't refuse: it reads the last model from the
+transcript after the stop, and prints both on a `model:` line when niwa can
+tell they differ or can't tell whether they do (see [the models
+object](program-results.md#the-models-object), which also says what isn't
+compared). A copy keeps only the flags on its command line, and takes its
+model from `ANTHROPIC_MODEL`, else the machine's default (observed
 on Claude Code 2.1.336). So retask sets the variable from the saved
 `--model`. A session saved with no `--model` runs on the machine's default in
 place, so its wake drops any `ANTHROPIC_MODEL` from your environment and a
@@ -3030,6 +3041,8 @@ keep-alive self-wake and the remote-control setting stay attached to the
 session they already name. On success it prints the session id, the instance
 and two niwa lines for following the worker: `niwa sessions <target>
 --last-message`, which prints what it said last, and `niwa stop <target>`.
+When niwa can tell the saved model and the one the worker last ran on differ,
+or can't tell, a `model:` line names both.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
 ends. A worker is busy when the listing says so, or when its job state shows a
@@ -3327,8 +3340,9 @@ its own, starts a copy under a new session id. That copy keeps only the flags
 on its resume command line, so the dispatched name, settings and permission
 mode are gone, and with no `--model` it runs on the machine's default model.
 A hand resume also skips every check above. Retask waits for the stop to
-settle, wakes with no flags, removes a copy if one starts anyway, and checks
-the model afterwards.
+settle, wakes with no flags, removes a copy if one starts anyway, and names
+the saved model and the one the worker last ran on when niwa can tell they
+differ, or can't tell.
 
 Every refusal names one state word, right after the target:
 `niwa: error: cannot retask "<target>": <state>: ...`. The words are stable,
@@ -3472,15 +3486,19 @@ and writes the pointer under the recorded dispatcher. Running the hook twice
 leaves one correction, because the second run finds the first. A session with
 no launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
-hook: the hook's context says what koto command failed and why.
+hook.
+
+The session is told nothing about any of this. The record of who dispatched it
+isn't the worker's to look into or repair, so whatever the hook has to report
+goes to a log for a person or the dispatcher to read:
+[The koto dispatcher log](#the-koto-dispatcher-log).
 
 `koto session origin` doesn't print the prefix of a dispatcher that hasn't
 changed since the anchor was opened. When the launch record has a prefix, the
 hook therefore runs `koto session anchor correct` even if the anchor names the
-right dispatcher, and koto compares the prefix it holds. The hook's context
-reports a correction only when koto prints `corrected=yes`. It says nothing
-in two cases where the dispatcher was already right and only its prefix
-wasn't:
+right dispatcher, and koto compares the prefix it holds. The hook logs a
+correction only when koto prints `corrected=yes`. It logs nothing in two cases
+where the dispatcher was already right and only its prefix wasn't:
 
 - koto's local backend doesn't keep the prefix. It still appends a
   `dispatcher_corrected` entry, and `koto session origin` reports `changed_by`
@@ -3488,12 +3506,12 @@ wasn't:
 - koto refuses to set the prefix because the dispatcher's own anchor isn't
   there, and `koto config get session.backend` says `local`. Nothing is
   written. On the cloud backend, or when koto doesn't name its backend, the
-  context says that the dispatcher is right but koto couldn't check its prefix,
+  log says that the dispatcher is right but koto couldn't check its prefix,
   because a wrong one can keep the worker's questions off its dispatcher's
   list.
 
-When koto writes the prefix but the read that checks it fails, the context
-says that instead of reporting a correction.
+When koto writes the prefix but the read that checks it fails, the log line
+says so.
 
 koto's own start hook opens the anchor, and it can run at the same time as
 niwa's. niwa waits up to two seconds for the anchor to exist, and goes on as
@@ -3501,15 +3519,16 @@ soon as it does. The whole correction gets six seconds, inside the hook's own
 ten. While an open is still running, `koto session origin` can read
 `unrecorded` although koto's record names the dispatcher. niwa then goes by
 the dispatcher koto's refusal says is recorded: it corrects a wrong one, and
-says nothing about the right one once the open has linked it.
+logs nothing about the right one once the open has linked it.
 
 An open that was cut short can leave the origin `unrecorded` from then on,
 because it never wrote the link from the anchor to its dispatcher. The
 dispatcher's list of open questions can then leave out the worker's. When niwa
 writes a correction, koto goes by that and the link isn't needed. When there is
-nothing to correct, the hook's context says at every start that the dispatcher
-is right but the link to it is missing, with koto's reason. For
-`link not found` it also names the command that writes the link:
+nothing to correct, the hook logs at every start that the dispatcher is right
+but the link to it is missing, with koto's reason. For `link not found` the
+line also names the command that writes the link, for a person or the
+dispatcher to run:
 
 ```bash
 koto session link anchor-<session id> --dispatched-by <dispatcher>
@@ -3519,16 +3538,16 @@ That command doesn't help when the reason is `link write failed`: koto goes by
 the failure it recorded, whatever links the anchor has.
 
 On the cloud backend koto can write a correction on this host and still fail to
-push it to the bucket. The context then reports the correction as written, and
-says which of two things happened. When koto exits 3 the push is still owed,
+push it to the bucket. The log then has the correction as written, and says
+which of two things happened. When koto exits 3 the push is still owed,
 and `koto session flush anchor-<session id>` tries it again. With any other
 exit code the bucket refused it, because the session was migrated, superseded
 or rebound, so a flush doesn't help.
 
-When koto refuses for another reason, the hook's context names the koto
-command and the error it gave, with the home directory shown as `~`. The text
-of a storage error is left out, because it can name an endpoint or a
-credential; the notice says so.
+When koto refuses for another reason, the log line has the koto command and the
+error it gave, with the home directory shown as `~`. That's only for a refusal,
+exit 2. The error of any other exit, a storage failure's included, is left out,
+because it can name an endpoint or a credential; the line says so.
 
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
@@ -3572,6 +3591,66 @@ When several sessions took over from one another, repair the earliest one
 first and work forward. Each later session copied its dispatcher from the one
 it replaced, so it can hold the wrong dispatcher too, yet it reads
 `changed_by` `continues` and doesn't look damaged.
+
+#### The koto dispatcher log
+
+Each session start that has something to report about the correction adds one
+line of JSON to `~/.niwa/koto-dispatcher.log`. A start that finds everything
+right adds none. To see what happened to one session:
+
+```bash
+grep -h '"session_id":"<session id>"' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto-dispatcher.log | jq .
+```
+
+| Field | What it holds |
+|-------|---------------|
+| `time` | when the hook ran, in UTC |
+| `session_id` | the session that was starting |
+| `source` | `startup`, `resume`, `clear` or `compact`; left out when the hook was given anything else |
+| `dispatcher` | the dispatcher the launch record names |
+| `stands` | which dispatcher koto's record names now: `right`, the launch record's; `wrong`, another one or none; `unknown`, niwa couldn't tell |
+| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing was written, and `left` says what may still need it), or `unknown` (the correction ran out of time or was stopped by a signal, so koto may have written it) |
+| `left` | what is still open, in a list; left out when nothing is |
+| `command` | the koto command the line rests on, without its flags: `koto session origin anchor-<session id>` or `koto session anchor correct`; left out when koto isn't on `PATH` |
+| `exit_code` | that command's exit code; left out when it couldn't be started or didn't exit by itself |
+| `message` | the same in a sentence, with the commands that repair it where there are any |
+
+`left` can hold:
+
+- `prefix-unchecked`: the dispatcher's workspace prefix couldn't be checked.
+- `link-missing`: koto has no link from the session to its dispatcher.
+- `link-unchecked`: niwa couldn't check for that link.
+- `push-owed`: the record is right on this host and koto still has to push it.
+- `push-refused`: the record is right on this host and the bucket refused it.
+
+A worker is fine when `stands` is `right` and there is no `left`. With `wrong`,
+its questions go to another session's list or to none. With `unknown`, or with
+anything in `left`, they may be missing from its dispatcher's list. This prints
+every line that isn't fine:
+
+```bash
+jq -c 'select(.stands != "right" or .left)' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto-dispatcher.log
+```
+
+There is no `.1` file until the log first rotates; both commands say so and
+still read the other.
+
+A later line for the same session replaces what an earlier one says. A session
+whose last line isn't fine can also have been put right since without a line,
+because a start that finds everything right adds none, so check with
+`koto session origin anchor-<session id>` before you repair anything.
+
+A correction that failed is tried again at the session's next start. A push
+that is still owed after a correction was written can be logged only once: when
+the next start finds koto's record matching the launch record, it doesn't run
+the correction again.
+
+The file is readable by its owner only. At 1 MiB it is renamed to
+`koto-dispatcher.log.1`, over the one before it, so there are at most the two.
+Several sessions can start at once: each line is written whole. When the log
+can't be written the session starts all the same, and its context still says
+nothing. The hook then prints a warning on standard error, which Claude Code
+discards, so that start leaves no trace.
 
 ### The koto wake watcher
 
@@ -3721,7 +3800,8 @@ those sessions is `--permission-mode` on the developer's own launch, for
 example `claude --permission-mode bypassPermissions`. Workers launched by
 `niwa dispatch` are covered separately: niwa records the declared posture in
 each instance's state, and dispatch passes `--permission-mode bypassPermissions`
-to the worker when the workspace declared `bypass`.
+to the worker when the workspace declared `bypass`, unless the [dispatcher's own
+mode](dispatch-permission-mode.md#held-within-the-dispatchers-mode) is stricter.
 
 ### Workspace plugins and skills at the root
 

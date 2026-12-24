@@ -562,6 +562,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	if err := auth.modes.refuseWider(dispatchPermissionMode, dispatchedAgent, spec.Flags); err != nil {
+		return err
+	}
 
 	// (3) Preflight the worker binary on PATH BEFORE creating any instance, so
 	// an absent binary fails with no instance dir and no mapping on disk
@@ -1004,6 +1007,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: could not read %s (%v); treating the workspace's permissions posture as undeclared\n",
 			filepath.Join(instancePath, workspace.StateDir, workspace.StateFile), stateErr)
 	}
+	permissionMode, permSource = auth.modes.narrow(cmd.ErrOrStderr(), permissionMode, permSource, spec.Flags, cfgPath)
 	switch permSource {
 	case launchplan.PermissionSourceHost:
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: using --permission-mode %s from [global] dispatch_permission_mode in %s\n", permissionMode, cfgPath)
@@ -1968,7 +1972,7 @@ func globalConfigPathForError() string {
 // permissionMode is the mode to forward as the agent's permission flag, or ""
 // to forward none. It is a parameter rather than a read of the --permission-mode
 // flag variable so every caller states what it passes: dispatch passes what
-// launchplan.DerivePermissionMode returned, and `niwa watch` passes "" at both of its
+// modeCap.narrow returned, and `niwa watch` passes "" at both of its
 // launch sites, so no shared variable can leak a permission mode into a
 // launch that never asked for one. The subagent type is still read from its
 // flag variable, which only `niwa dispatch` sets.

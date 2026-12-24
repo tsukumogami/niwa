@@ -876,6 +876,38 @@ func TestResumeNewIdentifiers(t *testing.T) {
 	}
 }
 
+// auto and dontAsk compare with only some modes, so resume can't tell a
+// stricter policy from a wider one. It refuses a session recorded in either
+// under every policy, starts nothing and leaves the record as it was, so a
+// resume can't move one to a wider mode.
+func TestResume_RefusesAModeItCantOrder(t *testing.T) {
+	for _, recorded := range []string{"auto", "dontAsk"} {
+		for _, current := range []string{"", "bypassPermissions", "plan"} {
+			t.Run(recorded+" under "+displayMode(current), func(t *testing.T) {
+				f := newResumeFixture(t, "")
+				rec := f.record()
+				rec.PermissionMode = recorded
+				f.writeRecord(t, rec)
+				f.writeTranscript(t, resumeTestSessionID)
+				f.presentInstance(t)
+				if current != "" {
+					f.setHostMode(t, current)
+				}
+				_, _, err := runResumeCmd(t, resumeTestInstance)
+				if err == nil || !strings.Contains(err.Error(), "is not one resume can order") {
+					t.Fatalf("resume: %v, want a refusal naming the mode", err)
+				}
+				if calls := f.calls(t); len(calls) != 0 {
+					t.Errorf("a refused resume launched %q", calls)
+				}
+				if got, err := workspace.ReadLaunchRecord(f.root, rec.DispatchID); err != nil || got.PermissionMode != recorded {
+					t.Errorf("the record reads %q (%v), want %s", got.PermissionMode, err, recorded)
+				}
+			})
+		}
+	}
+}
+
 // TestResumeRecordModelShapes pins which recorded models resume accepts:
 // dispatch forwards an unrecognized model as given, so a full model id must
 // resume, while anything that could read as a flag or carry a space is

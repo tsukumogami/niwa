@@ -99,7 +99,13 @@ type cloneOutcome struct {
 	err              error
 }
 
+// runCloneNew looks at the target and clones, as cloneWorker does.
 func runCloneNew(a *Applier, job cloneJob) cloneOutcome {
+	target, err := lookAtCloneTarget(job.targetDir)
+	if err != nil {
+		return cloneOutcome{err: err}
+	}
+	job.target = target
 	cloned, _, borrowed, fallback, err := a.cloneNew(context.Background(), job, a.Reporter)
 	return cloneOutcome{cloned, borrowed, fallback, err}
 }

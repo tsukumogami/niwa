@@ -360,9 +360,11 @@ type LaunchSpec struct {
 	ModelCategories map[string]string
 
 	// KnownModels is the set of versionless vendor names niwa recognizes and
-	// forwards unchanged. Membership only suppresses the "unrecognized"
-	// warning; an unknown value is still forwarded, so a brand-new alias
-	// keeps working before niwa learns about it.
+	// forwards unchanged. An unknown value is still forwarded, with an
+	// "unrecognized" warning, so a brand-new alias keeps working before niwa
+	// learns about it. For Claude each entry is also read as a model family
+	// when retask and resume compare two model names, so add no alias here
+	// that isn't one, such as opusplan.
 	KnownModels []string
 
 	// Records describes where the session identity is written.

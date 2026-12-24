@@ -12,8 +12,7 @@ import (
 // would depend on whichever koto the machine has: an old one refuses every
 // dispatch, and CI has none. The stub reports a version past any niwa
 // requires and answers every other command as an infrastructure failure
-// (exit 3), which niwa reports as a correction not written and never fails
-// on.
+// (exit 3), which niwa logs as a correction not written and never fails on.
 func writeFakeKoto(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("mkdir shared-bin: %w", err)

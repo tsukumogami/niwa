@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
@@ -65,6 +66,12 @@ func TestMain(m *testing.M) {
 	// want one set it themselves.
 	for _, name := range []string{"KOTO_ANCHOR", "KOTO_DISPATCHER_ANCHOR", "KOTO_DISPATCHER_PREFIX"} {
 		os.Unsetenv(name)
+	}
+	// Nor may a koto the tests start use the session backend the calling
+	// shell names, which a temporary home doesn't keep it off (niwa#1654).
+	if err := kotoenv.Clear(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	// A run started from a session niwa dispatched inherits that session's
 	// caller key, which a root dispatch reads to identify its caller, so the
@@ -222,6 +229,13 @@ func runWithAgentStubs(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "prepending the agent stubs to PATH: %v\n", err)
 		return 1
 	}
+	// A test that starts an installed koto with a session backend in its
+	// environment fails the run.
+	kotoLeaks, err := kotoenv.Guard(filepath.Join(dir, "koto-guard"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "putting the koto guard on PATH: %v\n", err)
+		return 1
+	}
 	// Provisioning writes resolved vault values to the store of
 	// last-resolved values under $XDG_STATE_HOME. Point it into the stub
 	// directory so no test reaches the developer's real store.
@@ -298,6 +312,10 @@ func runWithAgentStubs(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "FAIL: a test in this package ran an agent binary instead of a fake.\n"+
 			"On a machine with that agent installed it would have started a real session.\n"+
 			"Stub the launcher (dispatchLaunch) or empty PATH in the test. Invocations:\n%s", log)
+		return 1
+	}
+	if leaks := kotoLeaks(); leaks != "" {
+		fmt.Fprintf(os.Stderr, "FAIL: a test in this package started koto with a session backend in its environment:\n%s", leaks)
 		return 1
 	}
 	return code

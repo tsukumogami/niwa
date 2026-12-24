@@ -69,6 +69,11 @@ that are clean and on their configured default branch. Repos with uncommitted
 changes or on non-default branches are skipped with a warning. Use --no-pull to
 skip pulling entirely.
 
+A repo is cloned only into a folder that is missing or empty. When its folder
+holds files but isn't a git clone, or niwa can't read it, apply leaves the
+folder as it is and fails with an error that names it. Move the files somewhere
+else or remove the folder, then run apply again.
+
 The default branch for each repo is resolved from: per-repo branch config,
 workspace default_branch setting, or "main" as the fallback.
 
