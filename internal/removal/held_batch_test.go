@@ -164,7 +164,8 @@ func TestHeldByContentBatchFailureFallsBackToEach(t *testing.T) {
 	}
 }
 
-// deadlineOn is a context whose deadline passes when passed closes.
+// deadlineOn is a context whose deadline passes when passed closes. Deadline
+// still gives the embedded context's time, which only says there is one.
 type deadlineOn struct {
 	context.Context
 	passed chan struct{}
