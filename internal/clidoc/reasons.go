@@ -143,7 +143,8 @@ const (
 // it to a dispatched session asking to give the pass-on right; niwa authority
 // change checks it after self-change and not-dispatcher and before the three
 // bounds. niwa watch --once and niwa watch discard give it to any agent
-// session, one niwa can't identify included, before anything else they do.
+// session, one niwa can't identify included, before they read or change
+// anything; only a usage error comes first.
 const ReasonPersonOnly = "person-only"
 
 // ReasonTargetUnusable is the reason niwa authority change gives when the

@@ -55,7 +55,8 @@ type InstallResult struct {
 
 // Installer runs the install sequence for one driver: note the time, Load,
 // Prove, wait for an outcome record that started at or after the noted time,
-// then Arm, or roll back with Unload and the record files. The caller has
+// then Arm, or roll back with Unload and the record files. SkipProof leaves
+// out Prove and the wait. The caller has
 // already written the install record (the cron proof pass reads it) and,
 // for a driver with a log, created the log.
 type Installer struct {
@@ -67,7 +68,8 @@ type Installer struct {
 	// Wait overrides ProofWait when positive.
 	Wait time.Duration
 	// SkipProof arms without Prove and without a wait, for a proof pass the
-	// caller knows would be refused.
+	// caller knows would be refused. It isn't for launchd, where Load starts
+	// the proof pass.
 	SkipProof bool
 }
 

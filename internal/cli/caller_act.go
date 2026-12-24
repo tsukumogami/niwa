@@ -31,16 +31,16 @@ var authorityChangeCaller = findCaller
 var watchCaller = findCaller
 
 // watchAgent says whether an agent session, identified or not, is behind the
-// caller, and what shows it. The caller isn't looked up in a workspace: which
-// session it is changes nothing.
+// caller, and what shows it. It names no workspace to look the caller up in:
+// which session it is changes nothing.
 func watchAgent() (evidence string, agent bool) {
 	a := callerplace.WhoseAct(watchCaller(""))
 	if a.Kind != attribution.Agent {
 		return "", false
 	}
 	if a.Evidence == callerplace.EvidenceUnmatchedKey {
-		// No workspace was asked, so "identifies no session" would be a claim
-		// nobody checked.
+		// No workspace was named, so that the key identifies no session isn't
+		// something this lookup shows.
 		return callerplace.EvidenceCallerKey, true
 	}
 	return a.Evidence, true
