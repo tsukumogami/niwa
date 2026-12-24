@@ -1,13 +1,12 @@
 package workspace
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"path/filepath"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 )
 
 // ErrLockHeld is returned by TryFileLock when another holder has the lock. It
@@ -58,20 +57,10 @@ func ApplyLockPath(home, workspaceRoot string) string {
 	return filepath.Join(home, ".niwa", "locks", "a-"+key+".lock")
 }
 
-// InstanceLockPath returns the per-instance lock file for instancePath, in
-// niwa's own lock directory under home (~/.niwa/locks).
-//
-// The lock never lives inside the instance or the workspace's .niwa/: destroy
-// removes the instance directory and a config refresh replaces .niwa/ whole,
-// and either would give the lock file a new inode under a holder, so a second
-// taker would lock a different file. The file name is a hash of the instance
-// path after CanonicalPath, so the same instance named through a symlinked
-// root, another letter case, a trailing slash or a ".." step maps to one
-// lock. The name is "i-" and the hash alone, so it carries no component of
-// the path.
+// InstanceLockPath returns the per-instance lock file for instancePath; see
+// instancelock.Path.
 func InstanceLockPath(home, instancePath string) string {
-	sum := sha256.Sum256([]byte(CanonicalPath(instancePath)))
-	return filepath.Join(home, ".niwa", "locks", "i-"+hex.EncodeToString(sum[:])[:32]+".lock")
+	return instancelock.Path(home, instancePath)
 }
 
 // CanonicalPath returns p made absolute, cleaned, with every symlink along it

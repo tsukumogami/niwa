@@ -13,15 +13,18 @@ import (
 	"time"
 )
 
-// captureOverrideWarning resets the once-per-run warning guard and
-// sends the warning to a buffer for the rest of the test.
+// captureOverrideWarning allows the override, as niwa's main does, resets the
+// once-per-run warning guard and sends the warning to a buffer, all for the
+// rest of the test.
 func captureOverrideWarning(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
 	prevOut := warningOut
 	overrideWarning = sync.Once{}
 	warningOut = &buf
+	wasAllowed := testTimeoutAllowed.Swap(true)
 	t.Cleanup(func() {
+		testTimeoutAllowed.Store(wasAllowed)
 		warningOut = prevOut
 		overrideWarning = sync.Once{}
 	})
@@ -34,6 +37,17 @@ func quietOverride(t *testing.T, value string) {
 	t.Helper()
 	captureOverrideWarning(t)
 	t.Setenv(testTimeoutEnv, value)
+}
+
+// A process that isn't niwa's own never called AllowTestTimeout, and gets the
+// real bound and no warning.
+func TestCallBound_IgnoresTheOverrideUntilAllowed(t *testing.T) {
+	buf := captureOverrideWarning(t)
+	testTimeoutAllowed.Store(false)
+	t.Setenv(testTimeoutEnv, "2s")
+	if got := callBound(30 * time.Second); got != 30*time.Second || buf.Len() > 0 {
+		t.Errorf("callBound = %s with the warning %q, want the default and none", got, buf.String())
+	}
 }
 
 func TestCallBound(t *testing.T) {

@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // What cleanup does with the pipes, sockets and symbolic links a finished
@@ -36,9 +38,9 @@ func newClearFixture(t *testing.T) *clearFixture {
 	f.jobDir = filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
 	f.tmp = filepath.Join(f.jobDir, "tmp")
 	mkdirAll(t, f.tmp)
-	cleanupVetFunc = vetBeforeRemoval
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
-		if err := claudeCallsFrom(ctx).vet(ctx, tgtAlpha.sessionID, id); err != nil {
+	cleanupVetFunc = removalpass.VetBeforeRemoval
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		if err := removalpass.ClaudeCallsFrom(ctx).Vet(ctx, tgtAlpha.sessionID, id); err != nil {
 			return "", err
 		}
 		f.rms = append(f.rms, id)

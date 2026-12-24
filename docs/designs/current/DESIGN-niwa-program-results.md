@@ -651,7 +651,7 @@ Key assumptions:
 
 #### Chosen: A stat-only root probe, the registry's exported functions, and parse without discovery
 
-**The root probe.** One read-only function, `probeWorkspaceRoot`, answers for a
+**The root probe.** One read-only function, `ProbeWorkspaceRoot`, answers for a
 path with `ok` or one of four words using only `os.Lstat`, `os.Stat` and
 `os.ReadDir`: `root-missing`, `root-unreadable`, `mid-refresh` (no
 `.niwa/workspace.toml`, but `.niwa.prev/workspace.toml` present) and
@@ -937,9 +937,9 @@ deliberate act that test asks of every new removal path. It prints
 `failed` and `not-attempted`) and `losses` (present when `--discard-unpushed` let
 unpushed work go).
 
-**Root probe and the workspace group (`internal/cli/workspace_probe.go` and
-`internal/cli/workspace_cmd.go`, new).** `probeWorkspaceRoot(root) string` in
-`workspace_probe.go`, and in `workspace_cmd.go` the `workspace` command with
+**Root probe and the workspace group (`internal/sessionlist/workspace.go` and
+`internal/cli/workspace_cmd.go`, new).** `ProbeWorkspaceRoot(root) string` in
+`workspace.go`, and in `workspace_cmd.go` the `workspace` command with
 its `list` and `check` subcommands, as Decision 5 describes. It prints
 `niwa.workspace.list/v1` (`workspaces`: `name`, `root`, `state`,
 `instances`, `repos`, `unreadable_instances`) and `niwa.workspace.check/v1`
@@ -1060,7 +1060,7 @@ command prints the matching `niwa.refusal/v1` before returning it, and
 `cli.Execute` prints the human line on standard error and exits 1.
 
 A listing call: `LoadGlobalConfig`, then for each registered name
-`LookupWorkspace`, `CanonicalPath`, `probeWorkspaceRoot`, and the per-root
+`LookupWorkspace`, `CanonicalPath`, `ProbeWorkspaceRoot`, and the per-root
 reads (`EnumerateInstances` and `LoadState` for the workspace listing;
 `ListSessionMappings`, `ListLaunchRecords` and `sessionState` for the session
 listing). Each value passes through `clidoc.Clean` and the matching format
@@ -1149,7 +1149,7 @@ Deliverables:
 Adds the root probe.
 
 Deliverables:
-- `internal/cli/workspace_probe.go` and tests
+- `internal/sessionlist/workspace.go` and tests
 - `internal/cli/workspace_cmd.go` and tests, including a stale registry entry,
   a mid-refresh folder and each folder-check refusal
 

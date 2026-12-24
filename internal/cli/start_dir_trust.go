@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -120,13 +121,13 @@ func startDirTrustRemedy(instancePath, dir string) string {
 // workspace with Claude on. A workspace that keeps niwa out of Claude Code's
 // user configuration can't turn trust_instances on.
 func applyTrustsStartDir(instancePath, dir string) bool {
-	layers, err := loadPolicyLayers(filepath.Dir(filepath.Clean(instancePath)))
+	layers, err := authcheck.LoadPolicyLayers(filepath.Dir(filepath.Clean(instancePath)))
 	if err != nil {
 		return false
 	}
-	cfg := layers.cfg
-	if layers.overlay != nil {
-		if cfg, err = workspace.MergeWorkspaceOverlay(cfg, layers.overlay, layers.overlayDir); err != nil {
+	cfg := layers.Config
+	if layers.Overlay != nil {
+		if cfg, err = workspace.MergeWorkspaceOverlay(cfg, layers.Overlay, layers.OverlayDir); err != nil {
 			return false
 		}
 	}

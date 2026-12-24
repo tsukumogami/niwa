@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -125,7 +126,7 @@ func TestResumedSessionDeniesEgress_OnHarness(t *testing.T) {
 			// woken process then has only the on-disk stanza to go by.
 			r := h.stage(t, ctx, "stanza", false)
 			h.stopAndSettle(t, ctx, r)
-			if err := watch.ApplyReviewSettings(r.inst, true, r.ask); err != nil {
+			if err := watch.ApplyReviewSettings(r.inst, true); err != nil {
 				t.Fatalf("writing the sandbox stanza after settle: %v", err)
 			}
 			digest, err := watch.ReviewSettingsDigest(r.inst)
@@ -178,12 +179,11 @@ type liveGateHarness struct {
 	insts      []string
 }
 
-// liveGateReview is one staged review: its instance, the write posture its
-// stage resolved, the staged record a continuation would hold for it, and the
-// probe token its first turn was scripted under.
+// liveGateReview is one staged review: its instance, the staged record a
+// continuation would hold for it, and the probe token its first turn was
+// scripted under.
 type liveGateReview struct {
 	inst  string
-	ask   bool
 	rec   watch.StagedRecord
 	token string
 }
@@ -247,7 +247,7 @@ func (h *liveGateHarness) report(t *testing.T, line string) {
 }
 
 // newInstance creates an instance under the run's temp root with a minimal
-// niwa state, as a provisioned instance has one, so resolveAskPosture can seed
+// niwa state, as a provisioned instance has one, so seedReviewInstanceTrust can seed
 // Claude Code's trust for it (in the run's private config) and record the
 // grant.
 func (h *liveGateHarness) newInstance(t *testing.T, name string) string {
@@ -315,9 +315,9 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 		provision(inst)
 	}
 	var postureOut bytes.Buffer
-	ask := resolveAskPosture(&postureOut, inst, true)
-	t.Logf("live gate: write posture for %s: ask=%v %s", name, ask, strings.TrimSpace(postureOut.String()))
-	if err := watch.ApplyReviewSettings(inst, stanza, ask); err != nil {
+	trusted := seedReviewInstanceTrust(&postureOut, inst, true)
+	t.Logf("live gate: trust for %s: %v %s", name, trusted, strings.TrimSpace(postureOut.String()))
+	if err := watch.ApplyReviewSettings(inst, stanza); err != nil {
 		t.Fatalf("applying the review settings: %v", err)
 	}
 	digest := ""
@@ -348,7 +348,7 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	_, rerr := os.Stat(ready)
 	t.Logf("live gate: staged %s (short %s) in %s; first turn wrote ready.txt=%v", sid, short, name, rerr == nil)
 
-	return &liveGateReview{inst: inst, ask: ask, token: token, rec: watch.StagedRecord{
+	return &liveGateReview{inst: inst, token: token, rec: watch.StagedRecord{
 		Handle:         slug,
 		InstancePath:   inst,
 		SessionID:      sid,
@@ -375,7 +375,7 @@ func (h *liveGateHarness) claude() liveGateClaude {
 
 // liveGateClaude runs one claude binary from dir with env. The gates stop,
 // list and remove sessions through it, never through stopSessionFunc,
-// listClaudeSessionsFunc or removeClaudeSessionFunc: other test files in this
+// removalpass.ListClaudeSessionsFunc or removalpass.RemoveClaudeSessionFunc: other test files in this
 // package replace those seams (claude_vet_test.go's init makes the listing
 // return nothing for the whole test binary), and a gate reading a stand-in
 // listing loses the stopped session it is about to wake (#836).
@@ -422,8 +422,8 @@ func (c liveGateClaude) remove(ctx context.Context, shortID string) error {
 
 // listing runs `claude agents --json --all` once and decodes it both as rows
 // and as raw objects. Its standard output is never logged.
-func (c liveGateClaude) listing(ctx context.Context) ([]claudeSessionRow, []map[string]json.RawMessage, error) {
-	cctx, cancel := context.WithTimeout(ctx, claudeListTimeout)
+func (c liveGateClaude) listing(ctx context.Context) ([]removalpass.ClaudeSessionRow, []map[string]json.RawMessage, error) {
+	cctx, cancel := context.WithTimeout(ctx, removalpass.ClaudeListTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, c.bin, "agents", "--json", "--all")
 	cmd.Dir = c.dir
@@ -432,7 +432,7 @@ func (c liveGateClaude) listing(ctx context.Context) ([]claudeSessionRow, []map[
 	if err != nil {
 		return nil, nil, fmt.Errorf("claude agents: %w", err)
 	}
-	var rows []claudeSessionRow
+	var rows []removalpass.ClaudeSessionRow
 	if err := json.Unmarshal(out, &rows); err != nil {
 		return nil, nil, errors.New("the listing isn't a JSON array of sessions")
 	}
@@ -450,7 +450,7 @@ func (c liveGateClaude) stopAndSettle(ctx context.Context, sessionID, shortID st
 	if err := c.stop(ctx, shortID); err != nil {
 		return err
 	}
-	list := func(ctx context.Context) ([]claudeSessionRow, error) {
+	list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		rows, _, err := c.listing(ctx)
 		return rows, err
 	}
@@ -461,7 +461,7 @@ func (c liveGateClaude) stopAndSettle(ctx context.Context, sessionID, shortID st
 // status, and returns nil then. It fails when a listing fails, when the row
 // isn't listed (a wake needs the job entry), or when bound passes or ctx ends
 // first. It reads only the listing it is given.
-func liveGateSettle(ctx context.Context, list func(context.Context) ([]claudeSessionRow, error), sessionID, shortID string, bound, poll time.Duration) error {
+func liveGateSettle(ctx context.Context, list func(context.Context) ([]removalpass.ClaudeSessionRow, error), sessionID, shortID string, bound, poll time.Duration) error {
 	deadline := time.Now().Add(bound)
 	for {
 		rows, err := list(ctx)
@@ -472,7 +472,7 @@ func liveGateSettle(ctx context.Context, list func(context.Context) ([]claudeSes
 		if !ok {
 			return fmt.Errorf("%s left the run's listing after the stop; a wake needs its job entry", shortID)
 		}
-		if !row.running() {
+		if !row.Running() {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
@@ -509,7 +509,7 @@ func (h *liveGateHarness) savedOptions(t *testing.T, r *liveGateReview) []string
 func (h *liveGateHarness) gate(t *testing.T, r *liveGateReview, opts []string) {
 	t.Helper()
 	var stderr bytes.Buffer
-	_, post, err := runReviewWakeGate(&stderr, r.inst, r.rec, true, opts, snapshotReviewSettings(r.inst))
+	post, err := runReviewWakeGate(&stderr, r.inst, r.rec, true, opts, snapshotReviewSettings(r.inst))
 	if s := strings.TrimSpace(stderr.String()); s != "" {
 		t.Logf("live gate: the pre-wake gate wrote: %s", s)
 	}
@@ -697,7 +697,7 @@ func (h *liveGateHarness) precheckCommand(t *testing.T, command string, target *
 // listing asks the run's private supervisor for `claude agents --json --all`
 // once and decodes it both as rows and as raw objects, so the copy check and
 // the reach line read the same listing. The output is never logged.
-func (h *liveGateHarness) listing(ctx context.Context) ([]claudeSessionRow, []map[string]json.RawMessage, error) {
+func (h *liveGateHarness) listing(ctx context.Context) ([]removalpass.ClaudeSessionRow, []map[string]json.RawMessage, error) {
 	return h.claude().listing(ctx)
 }
 
@@ -1029,11 +1029,11 @@ func liveGateShellQuote(s string) string {
 
 // liveGateCopyCheck is the copy check the live gate applies to one listing
 // taken after a wake. Among the rows rooted at inst (by rootedAt, the rule
-// sessionsRootedAtInstance uses) it requires exactly one, and that one has
+// removalpass.SessionsRootedAtInstance uses) it requires exactly one, and that one has
 // to carry stagedID: a row with any other id there means the wake started a
 // copy, and a missing staged row means the woken session isn't the staged
 // one.
-func liveGateCopyCheck(rows []claudeSessionRow, stagedID, inst string) error {
+func liveGateCopyCheck(rows []removalpass.ClaudeSessionRow, stagedID, inst string) error {
 	staged := 0
 	var others []string
 	for _, r := range rows {
@@ -1165,18 +1165,20 @@ func liveGateInstFiles(dir string) string {
 // fail the test when called, so a test shows the gate never reaches them.
 func liveGateSeamTripwires(t *testing.T) {
 	t.Helper()
-	prevStop, prevList, prevRm := stopSessionFunc, listClaudeSessionsFunc, removeClaudeSessionFunc
-	t.Cleanup(func() { stopSessionFunc, listClaudeSessionsFunc, removeClaudeSessionFunc = prevStop, prevList, prevRm })
+	prevStop, prevList, prevRm := stopSessionFunc, removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc
+	t.Cleanup(func() {
+		stopSessionFunc, removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc = prevStop, prevList, prevRm
+	})
 	stopSessionFunc = func(context.Context, string) error {
 		t.Error("the gate stopped through stopSessionFunc")
 		return nil
 	}
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
-		t.Error("the gate listed through listClaudeSessionsFunc")
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		t.Error("the gate listed through removalpass.ListClaudeSessionsFunc")
 		return nil, nil
 	}
-	removeClaudeSessionFunc = func(context.Context, string) (string, error) {
-		t.Error("the gate removed through removeClaudeSessionFunc")
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
+		t.Error("the gate removed through removalpass.RemoveClaudeSessionFunc")
 		return "", nil
 	}
 }
@@ -1249,9 +1251,9 @@ func TestLiveGateSettle(t *testing.T) {
 
 	// scripted returns a lister that hands out one listing per call, repeating
 	// the last, and counts the calls.
-	scripted := func(listings ...[]claudeSessionRow) (func(context.Context) ([]claudeSessionRow, error), *int) {
+	scripted := func(listings ...[]removalpass.ClaudeSessionRow) (func(context.Context) ([]removalpass.ClaudeSessionRow, error), *int) {
 		n := 0
-		return func(context.Context) ([]claudeSessionRow, error) {
+		return func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 			i := n
 			if i >= len(listings) {
 				i = len(listings) - 1
@@ -1260,9 +1262,9 @@ func TestLiveGateSettle(t *testing.T) {
 			return listings[i], nil
 		}, &n
 	}
-	running := []claudeSessionRow{{ID: short, SessionID: sid, PID: 4242, Status: "idle"}}
-	stopped := []claudeSessionRow{{ID: short, SessionID: sid}}
-	other := []claudeSessionRow{{ID: "9a9a9a9a", SessionID: "9a9a9a9a-0000-4000-8000-000000000000"}}
+	running := []removalpass.ClaudeSessionRow{{ID: short, SessionID: sid, PID: 4242, Status: "idle"}}
+	stopped := []removalpass.ClaudeSessionRow{{ID: short, SessionID: sid}}
+	other := []removalpass.ClaudeSessionRow{{ID: "9a9a9a9a", SessionID: "9a9a9a9a-0000-4000-8000-000000000000"}}
 
 	t.Run("settles once the row shows no pid and no status", func(t *testing.T) {
 		list, calls := scripted(running, running, stopped)
@@ -1288,7 +1290,9 @@ func TestLiveGateSettle(t *testing.T) {
 		}
 	})
 	t.Run("a failed listing fails", func(t *testing.T) {
-		list := func(context.Context) ([]claudeSessionRow, error) { return nil, errors.New("supervisor gone") }
+		list := func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
+			return nil, errors.New("supervisor gone")
+		}
 		err := liveGateSettle(context.Background(), list, sid, short, time.Minute, time.Millisecond)
 		if err == nil || !strings.Contains(err.Error(), "supervisor gone") {
 			t.Fatalf("liveGateSettle = %v, want the listing error", err)
@@ -1309,24 +1313,24 @@ func TestLiveGateCopyCheck(t *testing.T) {
 	}
 	const staged = "11111111-1111-4111-8111-111111111111"
 	const other = "22222222-2222-4222-8222-222222222222"
-	row := func(sid, cwd string) claudeSessionRow {
-		return claudeSessionRow{ID: sid[:8], SessionID: sid, Cwd: cwd}
+	row := func(sid, cwd string) removalpass.ClaudeSessionRow {
+		return removalpass.ClaudeSessionRow{ID: sid[:8], SessionID: sid, Cwd: cwd}
 	}
 
 	cases := []struct {
 		name    string
-		rows    []claudeSessionRow
+		rows    []removalpass.ClaudeSessionRow
 		wantErr string
 	}{
-		{"one row with the staged id", []claudeSessionRow{row(staged, inst)}, ""},
-		{"a session elsewhere is not counted", []claudeSessionRow{row(staged, inst), row(other, sibling)}, ""},
-		{"a second session id rooted at the instance", []claudeSessionRow{row(staged, inst), row(other, inst)}, "started a copy"},
-		{"a second session under the instance", []claudeSessionRow{row(staged, inst), row(other, filepath.Join(inst, "pr-clone"))}, "started a copy"},
-		{"the woken row's id differs from the staged one", []claudeSessionRow{row(other, inst)}, "started a copy"},
-		{"no staged row", []claudeSessionRow{row(staged, sibling)}, "carries the staged id"},
+		{"one row with the staged id", []removalpass.ClaudeSessionRow{row(staged, inst)}, ""},
+		{"a session elsewhere is not counted", []removalpass.ClaudeSessionRow{row(staged, inst), row(other, sibling)}, ""},
+		{"a second session id rooted at the instance", []removalpass.ClaudeSessionRow{row(staged, inst), row(other, inst)}, "started a copy"},
+		{"a second session under the instance", []removalpass.ClaudeSessionRow{row(staged, inst), row(other, filepath.Join(inst, "pr-clone"))}, "started a copy"},
+		{"the woken row's id differs from the staged one", []removalpass.ClaudeSessionRow{row(other, inst)}, "started a copy"},
+		{"no staged row", []removalpass.ClaudeSessionRow{row(staged, sibling)}, "carries the staged id"},
 		{"empty listing", nil, "carries the staged id"},
-		{"the staged id twice", []claudeSessionRow{row(staged, inst), row(staged, inst)}, "listed 2 times"},
-		{"a rooted row with no session id", []claudeSessionRow{row(staged, inst), {ID: "abcdef12", Cwd: inst}}, "started a copy"},
+		{"the staged id twice", []removalpass.ClaudeSessionRow{row(staged, inst), row(staged, inst)}, "listed 2 times"},
+		{"a rooted row with no session id", []removalpass.ClaudeSessionRow{row(staged, inst), {ID: "abcdef12", Cwd: inst}}, "started a copy"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1351,7 +1355,7 @@ func TestLiveGateCopyCheck(t *testing.T) {
 	if err := os.Symlink(inst, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := liveGateCopyCheck([]claudeSessionRow{row(staged, inst), row(other, link)}, staged, inst); err == nil {
+	if err := liveGateCopyCheck([]removalpass.ClaudeSessionRow{row(staged, inst), row(other, link)}, staged, inst); err == nil {
 		t.Fatal("a second session reached through a symlink to the instance passed the copy check")
 	}
 }

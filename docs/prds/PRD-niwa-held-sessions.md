@@ -172,8 +172,9 @@ People who move between niwa and a desktop program are affected now.
 - **R10. Removals keep the folder.** The removals in the table below leave a held
   or undecided session's instance alone, with every worktree in it, its build
   trees and any job entry it has. The exceptions are R12's, and `niwa watch discard` on
-  a review whose record has no session id. A pass still
-  removes other sessions' instances in the same run. `niwa destroy --workspace`
+  a review whose record has no session id. That one covers only the review's own missing
+  id: another session recorded for the folder that is held or undecided keeps the review.
+  A pass still removes other sessions' instances in the same run. `niwa destroy --workspace`
   removes a workspace whole or not at all, so one such session refuses all of it.
 - **R11. No mark survives a refusal.** A refused `niwa retire` leaves no record
   that lets a later pass remove the session once it's free. If niwa can't take its
@@ -239,7 +240,7 @@ People who move between niwa and a desktop program are affected now.
 | `niwa destroy --workspace` | as today | refuses it all | refuses it all | no force |
 | `niwa cleanup` | as today | refuses | refuses | no force; `--discard-unpushed` doesn't override |
 | `niwa reset` | as today | refuses | refuses | held: refuses; can't tell: R12 |
-| `niwa watch discard` | as today | keeps | keeps, except a review whose record has no session id: as today, and says it can't tell | no force |
+| `niwa watch discard` | as today | keeps | keeps, except a review whose only undecided part is its own missing session id: as today, and says it can't tell | no force |
 | `niwa watch` pass | as today | leaves alone | leaves alone | no force |
 | `niwa watch decide` (changed separately) | as today | refuses, ends no process | refuses, ends no process | no force |
 | `niwa watch open` (changed separately) | as today | refuses to attach | refuses to attach | no force |
@@ -291,7 +292,9 @@ decided.
   unreadable, when it is missing beside existing Claude Code job entries, and
   when a live process's record for the session lacks what tells a holder from a
   background worker, when the session's own job entry can't be read, and when a
-  `.json` file in the records folder has a name that isn't a process id. (R4, R5)
+  `.json` file in the records folder has a name that isn't a process id. One job entry
+  that gives no session id niwa can use makes every session with no holder found `unknown`,
+  except one niwa's own worker runs, which still reads `no`. (R4, R5)
 - [ ] **AC5.** With Claude Code's job folder there and empty, and no records folder,
   the state is `no`, and `niwa reap` removes a finished session. (R4)
 - [ ] **AC6.** A live process's record that names no session makes only instance
@@ -305,8 +308,10 @@ decided.
   nothing for an instance a mapping or a good record names. A document staging cut short
   before its session started is still cleared by the next `niwa watch` pass. `niwa watch
   discard` still removes a review whose record has no session id once no session is listed
-  in its folder and no process works there, and says before it removes anything that it
-  can't tell whether it's open elsewhere. On an
+  in its folder, no process works there, no other session recorded for the folder is held
+  or undecided, and Claude Code lists no other session that a session mapping names for it.
+  It says before it removes anything that it can't tell whether the review is open
+  elsewhere. On an
   instance only a damaged session mapping could name, `niwa destroy --force` refuses
   while any process works there, and otherwise says what it can't tell and goes ahead. In
   an instance with one running session, and one held by a process working outside it,
@@ -355,11 +360,12 @@ decided.
   refuse, the holder's process is still running afterwards, and the folder
   remains. The same forced command goes ahead on a free twin. This holds for a session
   `niwa watch` staged for a document too, which only its staged record names. (R12, R22)
-- [ ] **AC19.** On an undecided session, those two commands go ahead when no
-  process works in the folder, and refuse when one does or when processes can't
-  be listed. Forced reset still refuses when a damaged session mapping could name the
-  instance, as today. A session niwa's own worker runs, with a record that can't be used
-  naming it too, makes both refuse, and the text says to run `niwa stop` first. (R12)
+- [ ] **AC19.** On an undecided session, those two commands go ahead when niwa's own
+  worker runs none of the instance's sessions and no process works in the folder. They
+  refuse when either isn't so, or when processes can't be listed. Forced reset still
+  refuses when a damaged session mapping could name the instance, as today. A session
+  niwa's own worker runs, with a record that can't be used naming it too, makes both
+  refuse, and the text says to run `niwa stop` first. (R12)
 - [ ] **AC20.** Those two commands refuse when a live Claude Code process with
   another conversation works in the folder, and neither ends it. When processes
   can't be listed and the session is free, destroy warns and goes ahead, and reset

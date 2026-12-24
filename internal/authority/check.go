@@ -446,7 +446,7 @@ func checkRoles(p Policy, roles []string, source string, withheld bool) []CheckR
 // carries the host identity. That alone doesn't keep it from a dispatched
 // instance: a session there with no mapping still answers not-dispatched,
 // and only the caller's check of the instance's dispatch marker
-// (checkDispatchMarker in internal/cli) keeps the identity out of that
+// (checkDispatchMarker in internal/authcheck) keeps the identity out of that
 // answer.
 func (d *CheckDoc) SetMachine(identity string, created time.Time) {
 	if d.State != StateNotDispatched {

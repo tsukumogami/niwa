@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -65,11 +66,11 @@ func editedList(files []string) string {
 // takeEditedSettings works the edited files out again under the instance
 // lock and keeps them for every time this discard asks the removal rule. A
 // file discard didn't name before it started keeps the review, asked or not.
-func (d *discarder) takeEditedSettings(row discardRow) keepWhy {
+func (d *discarder) takeEditedSettings(row discardRow) removalpass.KeepWhy {
 	d.edited = editedSettingsFiles(row.rec)
 	unnamed := slices.DeleteFunc(slices.Clone(d.edited), func(f string) bool { return slices.Contains(row.edited, f) })
 	if len(unnamed) > 0 {
-		return heldWhy("settings files in its instance were edited after discard listed what goes: " + editedList(unnamed) + "; run discard again to see them named")
+		return removalpass.HeldWhy("settings files in its instance were edited after discard listed what goes: " + editedList(unnamed) + "; run discard again to see them named")
 	}
-	return keepWhy{}
+	return removalpass.KeepWhy{}
 }

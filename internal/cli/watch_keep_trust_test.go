@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // A review instance the removal rule keeps, where the watch would have
@@ -57,7 +58,7 @@ func TestWatchKeptReviewInstance_WithdrawsItsTrust(t *testing.T) {
 		stubWatchTrust(t, home, false)
 		destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
 		rec := stagedReviewInstance(t, root, "the review agent's draft\n")
-		if !resolveAskPosture(io.Discard, rec.InstancePath, true) {
+		if !seedReviewInstanceTrust(io.Discard, rec.InstancePath, true) {
 			t.Fatal("no review trust was seeded for the staged instance")
 		}
 		if g := recordedGrant(t, rec.InstancePath); g == nil || g.Source != claudetrust.SourceReview {
@@ -68,7 +69,7 @@ func TestWatchKeptReviewInstance_WithdrawsItsTrust(t *testing.T) {
 		assertTrusted(t, claudeJSON, key)
 
 		var out bytes.Buffer
-		if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+		if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 			t.Errorf("the discard reports the review discarded although the rule kept its instance:\n%s", out.String())
 		}
 		assertInstanceListed(t, root, rec.InstancePath)

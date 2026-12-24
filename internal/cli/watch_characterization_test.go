@@ -279,22 +279,22 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 		{
 			name:            "unsandboxed",
 			plan:            reviewPlan{},
-			wantPassthrough: []string{"--name", "watch_acme_widget_7", "--settings", watchCharStageSettings},
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--settings", watchCharStageSettings},
 			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7)",
 			wantRecorded:    false,
 		},
 		{
 			name:            "sandboxed_ask",
 			plan:            reviewPlan{sandbox: true},
-			wantPassthrough: []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
-			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes surface an operator approval",
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
+			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
 			wantRecorded:    true,
 		},
 		{
 			name:            "sandboxed_deny",
 			plan:            reviewPlan{sandbox: true},
 			unparseable:     true,
-			wantPassthrough: []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
 			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
 			wantRecorded:    false,
 		},
@@ -375,6 +375,9 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 				t.Error("record SettingsDigest is empty")
 			} else if fresh, err := watch.ReviewSettingsDigest(instancePath); err != nil || fresh != rec.SettingsDigest {
 				t.Errorf("record SettingsDigest = %q, fresh digest = %q (err %v)", rec.SettingsDigest, fresh, err)
+			}
+			if rec.GuardPath != watch.GuardPath() {
+				t.Errorf("record GuardPath = %q, want %q", rec.GuardPath, watch.GuardPath())
 			}
 			// It covers the settings file ApplyReviewSettings wrote.
 			if paths, err := watch.ReviewSettingsDigestChanges(`{"v":1,"f":{}}`, rec.SettingsDigest); err != nil || !slices.Contains(paths, ".claude/settings.json") {
@@ -478,7 +481,7 @@ func TestWatchCharacterization_ContinueReview(t *testing.T) {
 		{
 			name:         "sandboxed_ask",
 			sandbox:      true,
-			wantLine:     "niwa watch: continued review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes surface an operator approval",
+			wantLine:     "niwa watch: continued review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
 			wantRecorded: true,
 		},
 		{

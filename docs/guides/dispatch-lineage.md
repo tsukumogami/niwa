@@ -18,7 +18,7 @@ resource attributes you already set.
 | `niwa.workspace` | The `name` in the workspace's `.niwa/workspace.toml` | The name doesn't match the value pattern below. A configuration that can't be read refuses the dispatch before launch, so it never reaches this point |
 | `niwa.authority.level` | The dispatch's resolved authority level: `autonomous`, `supervised` or `strict` | Never, for a Claude worker |
 | `niwa.authority.grant` | The granted authorities in `merge-pr`, `close-issue`, `cut-release` order, joined with `/` (`merge-pr/close-issue`), or `none` | Never, for a Claude worker |
-| `niwa.dispatch.purpose` | `delivery` or `evaluation`, the dispatch's recorded purpose (see [What a dispatch is for](#what-a-dispatch-is-for)) | No `--purpose` and no parent dispatch with one |
+| `niwa.dispatch.purpose` | `delivery` or `evaluation`, the dispatch's recorded purpose (see [What a dispatch is for](#what-a-dispatch-is-for)) | The dispatch has no recorded purpose |
 
 The two authority attributes are observability only. The record dispatch
 writes into the instance before the worker starts is what anything that
@@ -165,7 +165,7 @@ attributes either.
 
 ## Seeing a dispatch's identity
 
-`niwa list --json` shows `dispatch_id` and, when there was one,
+`niwa list --json` shows `dispatch_id` and, when niwa recorded one,
 `parent_session_id` for an instance whose dispatched session is still mapped.
 Both are part of its output and keep their names and meaning. The worker
 doesn't read them. `parent_session_id` names a session on this machine and is
@@ -181,26 +181,28 @@ nothing that tears an instance down touches it: a reap of any kind, `niwa
 destroy` with or without `--keep-session`, `niwa reset`, a failing on-reap
 command and `niwa apply` all leave entries as they were. Entries last until the
 workspace is destroyed; `niwa destroy --workspace` removes the store with it. A
-workspace that never dispatched has no store.
+workspace that never dispatched has no store. For a program that reads an entry,
+`formats/lineage-entry/v1.schema.json` defines every member (see
+[Published formats](library.md#published-formats)).
 
-An entry records the dispatcher at dispatch time and never changes after the
-worker's session id is filled in. Re-parenting a session by message, or a
-coordinator handing its work to a successor, doesn't show up in it.
+An entry records the dispatcher at dispatch time, and niwa never changes it
+after the worker's session id is filled in. Re-parenting a session by message,
+or a coordinator handing its work to a successor, doesn't show up in it.
 
 ### How each link was established
 
 An entry carries two parent links, each with the id niwa found and how it came
-by it, and the person the dispatch acts for:
+by it, and the person the dispatch acts for, as niwa recorded it:
 
 | Source | Meaning |
 |---|---|
-| `observed` | niwa checked the link against its own records |
-| `handed` | the dispatcher supplied it and niwa took it as given |
-| `mapped` | niwa found it through a session mapping, without checking that the dispatcher owns it |
+| `observed` | it matched niwa's own records |
+| `handed` | niwa recorded no check of it |
+| `mapped` | niwa found it through a session mapping, with no check recorded |
 | `keyed` | a caller key bound the caller at the workspace root: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and its dispatch |
-| `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names the one it does hold |
+| `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names one it does hold |
 | `stripped` | the caller ran in an agent session niwa couldn't verify, or had no controlling terminal and nothing else to say who it was, so the session it named isn't recorded; the link has no id |
-| `none` | there is no parent |
+| `none` | niwa recorded no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
 `keyed` included, and so is a value this niwa doesn't know yet. Like the
@@ -298,22 +300,20 @@ The principal is empty until you set it in your personal niwa config,
 principal = "dana@example.com"
 ```
 
-A value is 1 to 128 letters, digits, `.`, `_`, `-`, `@` or `+`; any other value
-refuses every dispatch on the machine. A dispatch with no parent dispatch
-records it as `declared` with trust `observed`, or `handed` when its parent
-session is `stripped`. A dispatch whose parent entry
-can be read inherits the parent's principal, an empty one included, as
-`inherited`. Its trust stays `observed` only when niwa observed every hop: the
-parent dispatch link is `observed`, the parent session isn't `unverified`, and
-the parent's own principal trust is `observed`. Anything else, such as a
-worker a coordinator dispatches from the workspace root (a `keyed` or
-`mapped` link) or
-one dispatched with `--parent-from`, gets trust `handed`. A parent link whose
-entry can't be read gives the declared principal with trust `handed`. A
-principal with no name, whichever way it came, has trust `none`: niwa observed
-nobody. A worker can read its own principal with
-`niwa lineage show` or `niwa authority show` from its instance, and passes it
-on by dispatching from there.
+A value is 1 to 128 letters, digits, `.`, `_`, `-`, `@` or `+`; any other
+value refuses every dispatch on the machine. A dispatch with no parent
+dispatch records it as `declared` with trust `observed`, or `handed` when its
+parent session is `stripped`. A dispatch whose parent entry can be read
+inherits the parent's principal, an empty one included, as `inherited`. Its
+trust stays `observed` only when the parent dispatch link is `observed`, the
+parent session isn't `unverified`, and the parent's own principal trust is
+`observed`. Anything else, such as a worker a coordinator dispatches from the
+workspace root (a `keyed` or `mapped` link) or one dispatched with
+`--parent-from`, gets trust `handed`. A parent link whose entry can't be read
+gives the declared principal with trust `handed`. When the principal has no
+name, don't read anything from its trust. A worker can read its own principal
+with `niwa lineage show` or `niwa authority show` from its instance, and
+passes it on by dispatching from there.
 
 The declared principal is machine-wide: every workspace on the machine records
 the same one, any process running as you can read it, and it follows whichever
@@ -451,11 +451,12 @@ outside a workspace; 2 usage.
 ```
 
 Each readable level is the entry exactly as stored, members this niwa doesn't
-know included. A level of a later version is `{"dispatch_id", "schema",
-"known": false}`; one that can't be read, or isn't on record, is
-`{"dispatch_id", "error"}`. `session_id` is absent until the worker's session
-is known, and a `parent_session` link that is `unverified` also carries
-`mapped_session_id`. `purpose` is absent when the dispatch has none.
+know included. A level of a later version is
+`{"dispatch_id", "schema", "known": false}`; one that can't be read, or isn't
+on record, is `{"dispatch_id", "error"}`. `session_id` is the worker's session
+id as niwa first recorded it, so it can be missing or out of date.
+`mapped_session_id` is a session id niwa's records held for the caller's
+instance, and may be left out. `purpose` is absent when none was recorded.
 
 ### `niwa lineage list`
 

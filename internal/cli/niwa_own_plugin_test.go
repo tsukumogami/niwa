@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/plugin"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -81,7 +82,7 @@ func TestRetaskRefusesANiwaPluginEditedWhileStopping(t *testing.T) {
 	// The first listing after the stub logged the stop edits the tree: the
 	// worker writing on its way down, after the check before the stop passed.
 	edited := false
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		if !edited {
 			for _, call := range rf.stubCalls(t) {
 				if len(call) > 0 && call[0] == "stop" {
@@ -93,7 +94,7 @@ func TestRetaskRefusesANiwaPluginEditedWhileStopping(t *testing.T) {
 				}
 			}
 		}
-		return realListClaudeSessions(ctx)
+		return removalpass.RealListClaudeSessions(ctx)
 	}
 
 	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)

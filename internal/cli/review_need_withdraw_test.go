@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -86,7 +87,7 @@ func TestDiscardStagedRecord_WithdrawsFirst(t *testing.T) {
 		return f.run(ctx, args...)
 	})
 	var out bytes.Buffer
-	if !discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+	if !discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 		t.Fatalf("kept:\n%s", out.String())
 	}
 	if !atFirst.seen || !atFirst.record || !atFirst.instance {
@@ -126,7 +127,7 @@ func TestDiscardStagedRecord_KotoUnreadableKeepsTheReview(t *testing.T) {
 			saveRecord(t, root, rec)
 			setup(t, f)
 			var out bytes.Buffer
-			if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+			if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 				t.Fatalf("discarded:\n%s", out.String())
 			}
 			assertInstanceListed(t, root, rec.InstancePath)
@@ -162,7 +163,7 @@ func TestDiscardStagedRecord_NoKotoSessionNoCall(t *testing.T) {
 	rec := removalRecord(t, root)
 	saveRecord(t, root, rec)
 	var out bytes.Buffer
-	if !discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+	if !discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 		t.Fatalf("kept:\n%s", out.String())
 	}
 	if *asked != 0 {
@@ -179,8 +180,8 @@ func TestDiscardStagedRecord_GateKeepsWithdrawsNothing(t *testing.T) {
 	giveTwoLaneNeeds(&rec, f)
 	saveRecord(t, root, rec)
 	var out bytes.Buffer
-	gate := newRemovalGate(root, removeStepWatchDiscard, &out)
-	gate.loaded, gate.cfgErr = true, errors.New("the test's setting can't be read")
+	gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)
+	gate.Loaded, gate.CfgErr = true, errors.New("the test's setting can't be read")
 	if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", gate) {
 		t.Fatalf("discarded:\n%s", out.String())
 	}
@@ -203,7 +204,7 @@ func TestDiscardStagedRecord_InvalidRecordKeepsTheReview(t *testing.T) {
 	rec.Needs[0].Digest = "not-a-digest"
 	saveRecord(t, root, rec)
 	var out bytes.Buffer
-	if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+	if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 		t.Fatalf("discarded:\n%s", out.String())
 	}
 	if *asked != 0 || !strings.Contains(out.String(), watch.NeedOutcomeInvalidRecord) || !recordThere(root, rec.Handle) {
@@ -227,7 +228,7 @@ func TestDiscardStagedRecord_SettledNeedSaid(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if !discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+	if !discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 		t.Fatalf("kept:\n%s", out.String())
 	}
 	if st := f.find(review).state; st != watch.KotoNeedSettled {

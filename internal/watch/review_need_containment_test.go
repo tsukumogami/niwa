@@ -30,11 +30,11 @@ func TestReviewSandbox_KotoStoreOutOfReach(t *testing.T) {
 	if err := os.MkdirAll(inst, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyReviewSettings(inst, true, false); err != nil {
+	if err := ApplyReviewSettings(inst, true); err != nil {
 		t.Fatalf("ApplyReviewSettings: %v", err)
 	}
 	got := readSettings(t, inst)
-	if err := VerifyReviewSettings(got, inst, true, false); err != nil {
+	if err := VerifyReviewSettings(got, inst, true); err != nil {
 		t.Fatalf("the settings don't verify: %v", err)
 	}
 

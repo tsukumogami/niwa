@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -243,7 +244,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// Resolve the effective workspace name for registry operations.
 	// configDir is `<workspaceRoot>/.niwa`, so its parent is where
 	// `niwa init <name>` persisted any ConfigNameOverride.
-	effectiveName, nameErr := resolveEffectiveWorkspaceName(filepath.Dir(configDir), cfg)
+	effectiveName, nameErr := removalpass.ResolveEffectiveWorkspaceName(filepath.Dir(configDir), cfg)
 	if nameErr != nil {
 		return nameErr
 	}
@@ -399,7 +400,7 @@ var errInstanceGone = errors.New("the instance no longer exists")
 //
 // Lock order: a root apply already holds the workspace's apply lock, and takes
 // each instance's lock under it. The removal pass's trim holds an instance's lock and
-// only tries the apply lock, without waiting (see tryApplyLockFunc), so neither
+// only tries the apply lock, without waiting (see removalpass.TryApplyLockFunc), so neither
 // side can wait on the other for good.
 func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *config.WorkspaceConfig, configDir, instanceRoot string, cascading bool) (skipped bool, err error) {
 	errOut := cmd.ErrOrStderr()

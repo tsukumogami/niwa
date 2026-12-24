@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // filesHolding lists every regular file under dirs whose content is content.
@@ -69,11 +71,11 @@ func TestPass_AnInstanceFileNamedLikeAJobPathIsNotTheKeepRecords(t *testing.T) {
 	writeTestFile(t, filepath.Join(f.inst, removal.KeepRecordPath), string(rec))
 
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	places := []string{filepath.Dir(f.root), userHomeDir()}
+	places := []string{filepath.Dir(f.root), enginebase.HomeDir()}
 	t.Logf("reaped %d, removed %v, kept %+v", res.Reaped, *removed, res.Kept)
 	t.Logf("instance still there: %v", exists(f.inst))
 	t.Logf("copies of the job directory's file: %v", filesHolding(t, jobContent, places...))

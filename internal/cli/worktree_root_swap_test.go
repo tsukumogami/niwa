@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The walk's root swapped for a link after every read and before the first
@@ -43,11 +44,11 @@ func assertRootTargetKept(t *testing.T, target string, rels ...string) {
 func TestRootSwap_TheReapKeepsAnInstanceSwappedForALinkAndRemovesNothingInItsTarget(t *testing.T) {
 	f, fake := swapPassUnit(t)
 	var target string
-	prev := worktreeRemover
-	worktreeRemover = rootSwapRemover{t: t, target: &target}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = rootSwapRemover{t: t, target: &target}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,9 +89,9 @@ func TestRootSwap_AnUnforcedDestroyRefusesAnInstanceSwappedForALinkAndRemovesNot
 	setDestroyFlags(t, false, false, "")
 	scanFileRemotes(t)
 	var target string
-	prev := worktreeRemover
-	worktreeRemover = rootSwapRemover{t: t, target: &target}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = rootSwapRemover{t: t, target: &target}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 	err := runDestroy(destroyCmd, []string{"alpha"})
 	if target == "" {
 		t.Fatalf("the destroy never reached the worktree removal: %v", err)

@@ -11,26 +11,12 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"golang.org/x/term"
 )
-
-// machineIdentity is this host's identity, as the binding and the machine
-// config's [[instance_roles]] record it. A variable so a test can stub it.
-var machineIdentity = authority.MachineID
-
-// machineRoleReads are the reads a machine-role match makes. The identity
-// goes through machineIdentity at call time, so a test's stub reaches the
-// gate and dispatch alike.
-var machineRoleReads = func() authority.MachineReads {
-	return authority.MachineReads{
-		Binding:  authority.ReadRootSession,
-		Created:  authority.ReadInstanceCreated,
-		Identity: func() (string, error) { return machineIdentity() },
-	}
-}
 
 // bindRootIsTerminal reports whether a stream is a terminal: only an
 // *os.File can be one.
@@ -109,7 +95,7 @@ was bound and this host's identity.`,
 			if !workspace.ValidSessionID(sessionID) {
 				return fmt.Errorf("bind-root: %q is not a session id (a lowercase UUID)", sessionID)
 			}
-			host, err := machineIdentity()
+			host, err := authcheck.MachineIdentity()
 			if err != nil || host == "" {
 				if err == nil {
 					err = errors.New("empty")

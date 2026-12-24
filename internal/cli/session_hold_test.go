@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -150,8 +151,8 @@ func TestStop_ReportsHoldWithoutClearing(t *testing.T) {
 			f := newStopFixture(t)
 			tgtSeed(t, f.root, tgtAlpha)
 			f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-			f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-			f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+			f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 			seedHold(t, f.root, tgtAlpha.sessionID)
 			before, err := os.ReadFile(filepath.Join(workspace.HoldDir(f.root), tgtAlpha.sessionID+".json"))
 			if err != nil {
@@ -274,7 +275,7 @@ func TestDestroy_RemovesHoldAndStopNote(t *testing.T) {
 	writeTestMapping(t, root, ownerSID, instance, "")
 	seedHold(t, root, ownerSID)
 	seedStopNote(t, root, ownerSID)
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	quietDestroyCmd()

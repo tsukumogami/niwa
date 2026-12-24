@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -51,13 +53,13 @@ func newHelperFixture(t *testing.T) helperFixture {
 		t.Fatal(err)
 	}
 
-	prevHome, prevWd, prevParent := userHomeDir, helperGetwd, helperParentPID
-	userHomeDir = func() string { return f.home }
+	prevHome, prevWd, prevParent := enginebase.HomeDir, helperGetwd, helperParentPID
+	enginebase.HomeDir = func() string { return f.home }
 	helperGetwd = func() (string, error) { return filepath.Join(f.inst, "tools"), nil }
 	// The test process is the caller: the processes it starts are its
 	// children, as a program's are when it runs niwa helper.
 	helperParentPID = os.Getpid
-	t.Cleanup(func() { userHomeDir, helperGetwd, helperParentPID = prevHome, prevWd, prevParent })
+	t.Cleanup(func() { enginebase.HomeDir, helperGetwd, helperParentPID = prevHome, prevWd, prevParent })
 
 	f.fake = &fakeClaudeSessions{}
 	installFakeClaudeSessions(t, f.fake)
@@ -211,7 +213,7 @@ func TestHelper_RefusesAProcessWorkingOutsideTheInstance(t *testing.T) {
 func TestHelper_RefusesASessionProcessClaudeLists(t *testing.T) {
 	f := newHelperFixture(t)
 	cmd := startSleep(t, f.inst)
-	f.fake.rows = []claudeSessionRow{{ID: "abcd1234", SessionID: "abcd1234-0000-4000-8000-000000000000", Cwd: f.inst, PID: cmd.Process.Pid, Status: "busy"}}
+	f.fake.rows = []removalpass.ClaudeSessionRow{{ID: "abcd1234", SessionID: "abcd1234-0000-4000-8000-000000000000", Cwd: f.inst, PID: cmd.Process.Pid, Status: "busy"}}
 	f.refused(t, f.run(t, strconv.Itoa(cmd.Process.Pid), "--purpose", "x"), cmd.Process.Pid, "it is a session process claude agents lists")
 }
 

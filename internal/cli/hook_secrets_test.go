@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -66,15 +68,15 @@ func useHookStubVault(t *testing.T) {
 	if err := reg.Register(hookStubFactory{}); err != nil {
 		t.Fatal(err)
 	}
-	prev := resolveHookSecrets
-	resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	prev := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
 		req.Registry = reg
 		req.GlobalConfigDir = ""
 		req.ConfigSourceURL = ""
 		req.SkipCredentialSync = true
-		return workspace.ResolveHookSecrets(context.Background(), req)
+		return workspace.ResolveHookSecrets(ctx, req)
 	}
-	t.Cleanup(func() { resolveHookSecrets = prev })
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 }
 
@@ -82,7 +84,7 @@ func useHookStubVault(t *testing.T) {
 // root, two of which the tests list.
 func appendHookSecretDecls(t *testing.T, root string) {
 	t.Helper()
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +149,8 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, namesOut))
 	t.Setenv("OTHER_TOKEN", "host-value-not-listed")
 
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
-	if got := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID, InstancePath: root}); got != onReapSucceeded {
+	step := removalpass.NewOnReapStep(root, &buf)
+	if got := step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID, InstancePath: root}); got != removalpass.OnReapSucceeded {
 		t.Fatalf("the run did not succeed (%v): %s", got, buf.String())
 	}
 	want := []string{"HOME", "LISTED_MARK", "NIWA_INSTANCE_PATH", "NIWA_REAP_KEY", "NIWA_SESSION_ID", "PATH", "STORE_ACCESS_KEY", "STORE_SECRET_KEY"}
@@ -169,8 +171,8 @@ func TestOnReap_SecretValueNeverInOutput(t *testing.T) {
 secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
 
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
-	if got := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != onReapFailed {
+	step := removalpass.NewOnReapStep(root, &buf)
+	if got := step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != removalpass.OnReapFailed {
 		t.Fatalf("outcome = %v, want failed: %s", got, buf.String())
 	}
 	out := buf.String()
@@ -188,7 +190,7 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
 func TestOnReap_UnresolvedSecretWarnsAndRuns(t *testing.T) {
 	useHookStubVault(t)
 	root := setupHookWorkspace(t, true)
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,9 +201,9 @@ func TestOnReap_UnresolvedSecretWarnsAndRuns(t *testing.T) {
 secrets = ["STORE_ACCESS_KEY"]`, namesOut))
 
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
+	step := removalpass.NewOnReapStep(root, &buf)
 	for _, id := range []string{reapDeadSessionID, reapLiveSessionID} {
-		if got := step.run(removedSession{SessionID: id, ReapKey: id}); got != onReapSucceeded {
+		if got := step.Run(removalpass.RemovedSession{SessionID: id, ReapKey: id}); got != removalpass.OnReapSucceeded {
 			t.Fatalf("the run did not succeed: %s", buf.String())
 		}
 	}
@@ -225,8 +227,8 @@ func TestRemovalGate_SecretsReachTheCommandEnvironment(t *testing.T) {
 secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, namesOut))
 
 	var buf bytes.Buffer
-	gate := newRemovalGate(root, "reap", &buf)
-	if gate.ask(filepath.Join(root, "test-ws-1"), nil) {
+	gate := removalpass.NewRemovalGate(root, "reap", &buf)
+	if gate.Ask(filepath.Join(root, "test-ws-1"), nil) {
 		t.Fatalf("the failing command allowed the removal: %s", buf.String())
 	}
 	want := []string{"HOME", "NIWA_REMOVE_PATH", "NIWA_REMOVE_SESSIONS_ENDED", "NIWA_REMOVE_STEP", "NIWA_SESSION_IDS", "PATH", "STORE_ACCESS_KEY", "STORE_SECRET_KEY"}
@@ -249,17 +251,17 @@ func TestRemovalGate_SecretsBoundIsHalfTheBudget(t *testing.T) {
 	appendBeforeRemoveConfig(t, root, `command = "exit 0"
 secrets = ["STORE_ACCESS_KEY"]`)
 	var asked time.Duration
-	prev := resolveHookSecrets
-	resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	prev := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
 		asked = req.Timeout
-		return prev(workspace.HookSecretsRequest{Names: req.Names, Config: req.Config, Timeout: req.Timeout})
+		return prev(ctx, workspace.HookSecretsRequest{Names: req.Names, Config: req.Config, Timeout: req.Timeout})
 	}
-	t.Cleanup(func() { resolveHookSecrets = prev })
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 
 	var buf bytes.Buffer
-	gate := newRemovalGate(root, "reap", &buf)
-	gate.budget = 400 * time.Millisecond
-	gate.ask(filepath.Join(root, "test-ws-1"), nil)
+	gate := removalpass.NewRemovalGate(root, "reap", &buf)
+	gate.Budget = 400 * time.Millisecond
+	gate.Ask(filepath.Join(root, "test-ws-1"), nil)
 	if asked <= 0 || asked > 200*time.Millisecond {
 		t.Errorf("resolution was given %s of a 400ms budget, want at most half", asked)
 	}
@@ -272,7 +274,7 @@ secrets = ["STORE_ACCESS_KEY"]`)
 func TestOnReap_MultiLineSecretNeverInOutput(t *testing.T) {
 	useHookStubVault(t)
 	root := setupHookWorkspace(t, true)
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,8 +284,8 @@ func TestOnReap_MultiLineSecretNeverInOutput(t *testing.T) {
 secrets = ["STORE_PEM"]`)
 
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
-	if got := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != onReapFailed {
+	step := removalpass.NewOnReapStep(root, &buf)
+	if got := step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != removalpass.OnReapFailed {
 		t.Fatalf("outcome = %v, want failed: %s", got, buf.String())
 	}
 	out := buf.String()

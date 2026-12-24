@@ -62,7 +62,7 @@ func TestReviewSessionRefusesMCPCall_OnHarness(t *testing.T) {
 	// sandboxed posture check is what seeds trust for a review instance, in
 	// the run's private config; the review itself runs unsandboxed.
 	var postureOut bytes.Buffer
-	resolveAskPosture(&postureOut, inst, true)
+	seedReviewInstanceTrust(&postureOut, inst, true)
 	t.Logf("live MCP deny: trust seed for %s: %s", filepath.Base(inst), strings.TrimSpace(postureOut.String()))
 
 	// The instance's .mcp.json is the run's stub config: the test binary, with
@@ -87,7 +87,7 @@ func TestReviewSessionRefusesMCPCall_OnHarness(t *testing.T) {
 			t.Fatalf("writing %s: %v", path, err)
 		}
 	}
-	if err := watch.ApplyReviewSettings(inst, false, false); err != nil {
+	if err := watch.ApplyReviewSettings(inst, false); err != nil {
 		t.Fatalf("applying the review settings: %v", err)
 	}
 	doc := readReviewSettingsDoc(t, inst)

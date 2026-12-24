@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
@@ -60,12 +61,12 @@ func (rf *retaskFixture) savedOptions(t *testing.T, short string) []string {
 // rowRunning reports whether the stub lists the session with a live process.
 func (rf *retaskFixture) rowRunning(t *testing.T, sessionID string) (listed, running bool) {
 	t.Helper()
-	rows, err := realListClaudeSessions(context.Background())
+	rows, err := removalpass.RealListClaudeSessions(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	row, ok := findSessionRow(rows, sessionID)
-	return ok, ok && row.running()
+	return ok, ok && row.Running()
 }
 
 func TestRetaskBusyNeedsInterrupt(t *testing.T) {
@@ -181,7 +182,7 @@ func TestRetaskInterruptCopyRemoved(t *testing.T) {
 	if stops != 2 || rms != 1 || wakes != 1 {
 		t.Errorf("stub log holds %d stop, %d rm and %d wake calls, want 2 (worker, copy), 1 and 1", stops, rms, wakes)
 	}
-	rows, err := realListClaudeSessions(context.Background())
+	rows, err := removalpass.RealListClaudeSessions(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

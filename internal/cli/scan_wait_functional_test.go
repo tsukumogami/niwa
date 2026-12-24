@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -25,13 +26,13 @@ func TestFunctional_TheRuleWaitsForTheScanWhenAPlantIsSetAtTheRule(t *testing.T)
 	over := filepath.Join(canonicalTempDir(t), "over")
 	aroundScanCall(t, "status --porcelain=v1", "sleep 1", ": > '"+over+"'")
 	started, waited := false, false
-	prev := evaluateFunc
-	evaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
+	prev := removalpass.EvaluateFunc
+	removalpass.EvaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
 		_, err := os.Stat(over)
 		started, waited = true, err == nil
 		return removal.Verdict{Kind: removal.Reap}
 	}
-	t.Cleanup(func() { evaluateFunc = prev })
+	t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 
 	runVerdictPass(t, f, "")
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -25,7 +26,7 @@ func newSweepLimitFixture(t *testing.T, n int) (*createFlowFixture, []worktree.S
 	jobs := scratchJobsDir(t)
 	toml := "[workspace]\nname = \"testws\"\n\n[groups." + f.group + "]\n\n[repos." + f.repo +
 		"]\nurl = \"https://github.com/acme/" + f.repo + ".git\"\ngroup = \"" + f.group + "\"\n\n[repos." + f.repo + ".claude]\nenabled = false\n"
-	if err := os.WriteFile(workspaceConfigPath(f.root), []byte(toml), 0o644); err != nil {
+	if err := os.WriteFile(sessionlist.WorkspaceConfigPath(f.root), []byte(toml), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var sts []worktree.SessionLifecycleState

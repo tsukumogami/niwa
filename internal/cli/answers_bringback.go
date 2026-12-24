@@ -21,10 +21,10 @@ func (a *observerAnswers) bringBackMode(m observe.Marker, finalSay bool, now tim
 	// Not nil, which is the removal rule's call and skips final_say's rules.
 	none := &observe.Dialog{}
 	if finalSay {
-		return a.gate.finalSayMode(m, none, now)
+		return a.gate.FinalSayMode(m, none, now)
 	}
-	if l := a.gate.load(m.WorkspaceRoot); l.err == nil && l.cfg.Mode.FinalSay {
+	if l := a.gate.Load(m.WorkspaceRoot); l.Err == nil && l.Cfg.Mode.FinalSay {
 		return observe.ModeAnswer{}
 	}
-	return a.gate.sessionMode(m, none, now)
+	return a.gate.SessionMode(m, none, now)
 }

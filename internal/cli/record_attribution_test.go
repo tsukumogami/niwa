@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -98,7 +99,7 @@ func TestSessionFactsMarkALegacyPersonFactUnverified(t *testing.T) {
 // session whose mode fact is m.
 func sessionKeepsFor(m clidoc.ModeFact, now time.Time) []string {
 	var out []string
-	for _, c := range removal.SessionKeeps([]removal.SessionFacts{{ID: modeTestSession, Mode: removalMode(m)}}, now) {
+	for _, c := range removal.SessionKeeps([]removal.SessionFacts{{ID: modeTestSession, Mode: removalpass.RemovalMode(m)}}, now) {
 		out = append(out, c.Evidence)
 	}
 	return out

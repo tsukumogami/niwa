@@ -14,6 +14,7 @@ import (
 // create still succeeds, the clone is a full one with nothing left beside it,
 // and the warning names the repo and borrow-clone-failed.
 func TestTestBuildCreate_TheBorrowCloneFaultClonesInFull(t *testing.T) {
+	testhook.Enable() // as niwa's own command does
 	sb := newBorrowSandbox(t)
 	t.Setenv("NIWA_TEST_FAULT", "error:injected@"+testhook.LabelBorrowClone)
 	c := createWithSetting(t, sb, "")

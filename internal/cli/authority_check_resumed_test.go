@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // checkAnswer is the part of a check document the resumed-session tests
@@ -114,9 +115,9 @@ func TestCheckResumedRecordGuards(t *testing.T) {
 	t.Run("the record belongs to another user", func(t *testing.T) {
 		_, inst := boundWorkspace(t)
 		resumedRecordDir(t, showSessionA, resumedSessionID, inst)
-		prev := callerRecordOwnerUID
-		callerRecordOwnerUID = func() int { return os.Getuid() + 1 }
-		t.Cleanup(func() { callerRecordOwnerUID = prev })
+		prev := removalpass.CallerRecordOwnerUID
+		removalpass.CallerRecordOwnerUID = func() int { return os.Getuid() + 1 }
+		t.Cleanup(func() { removalpass.CallerRecordOwnerUID = prev })
 		wantNoMapping(t, checkResumed(t, inst, resumedSessionID), "a record another user owns")
 	})
 	t.Run("the record is a symlink", func(t *testing.T) {

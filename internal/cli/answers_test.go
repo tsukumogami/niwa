@@ -15,9 +15,11 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The answer gate's tests run real observer passes over a temporary home and
@@ -102,7 +104,7 @@ func newAnswerFixture(t testing.TB, answers string) *answerFixture {
 // directory, so nothing reaches this host's own registry.
 func registerAnswerWorkspace(t testing.TB, home, name, root string) {
 	t.Helper()
-	path := globalConfigPathUnder(home)
+	path := removalpass.GlobalConfigPathUnder(home)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -305,10 +307,10 @@ func TestAnswerGateLeaveStandingPass(t *testing.T) {
 
 	t.Run("no table decides as before and starts nothing", func(t *testing.T) {
 		f := newAnswerFixture(t, "")
-		before := configuredCommandStarts.Load()
+		before := removalpass.ConfiguredCommandStarts.Load()
 		line := f.pass(t)
 		wantLine(t, line, map[string]any{"decision": "would-act", "reason": "nobody-there"}, "question", "command", "detail", "answers")
-		if n := configuredCommandStarts.Load() - before; n != 0 {
+		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Fatalf("%d commands started with no [session.answers] table", n)
 		}
 	})
@@ -395,10 +397,10 @@ func TestAnswerGateFailureWords(t *testing.T) {
 		f := newAnswerFixture(t, "")
 		f.script(t, "answer.sh", answerJSON(echo+`,"answer":"leave","reason":"x"`))
 		f.writeConfig(t, answersTable("leave_standing", ".niwa/answers/answer.sh")+"\nthis is not toml [[\n")
-		before := configuredCommandStarts.Load()
+		before := removalpass.ConfiguredCommandStarts.Load()
 		line := f.pass(t)
 		wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "answers-config-unreadable", "attempts": 0}, "question", "command")
-		if n := configuredCommandStarts.Load() - before; n != 0 {
+		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Errorf("%d commands started under an unreadable configuration", n)
 		}
 	})
@@ -640,7 +642,7 @@ func appendAnswersConfig(t *testing.T, root, tables string) {
 	}
 	// The retask fixture points HOME and XDG_CONFIG_HOME at temporary
 	// directories, so this registers the root in the fixture's registry.
-	registerAnswerWorkspace(t, userHomeDir(), "ws", root)
+	registerAnswerWorkspace(t, enginebase.HomeDir(), "ws", root)
 }
 
 // countingScript answers leave-standing with go on its first run and leave
@@ -706,12 +708,12 @@ func TestAnswerGateRefusesTheAct(t *testing.T) {
 		withAuthority(t, rf, authority.Autonomous)
 		rf.writeTranscriptLines(t, promptLines()...)
 		withFacts(t, autoFacts)
-		before := configuredCommandStarts.Load()
+		before := removalpass.ConfiguredCommandStarts.Load()
 		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
 		if res.State != observe.OutcomeDelivered || res.Question != "" || len(res.Answers) != 0 {
 			t.Fatalf("result = %+v", res)
 		}
-		if n := configuredCommandStarts.Load() - before; n != 0 {
+		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Errorf("%d commands started", n)
 		}
 	})
@@ -724,14 +726,14 @@ func costEachRun(t *testing.T, d time.Duration) {
 	t.Helper()
 	var mu sync.Mutex
 	clock := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
-	prev := answerNow
-	answerNow = func() time.Time {
+	prev := removalpass.AnswerNow
+	removalpass.AnswerNow = func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
 		clock = clock.Add(d)
 		return clock
 	}
-	t.Cleanup(func() { answerNow = prev })
+	t.Cleanup(func() { removalpass.AnswerNow = prev })
 }
 
 // TestActHooksEachHaveTheirOwnBudget: a question whose timeout is the whole
@@ -739,7 +741,7 @@ func costEachRun(t *testing.T, d time.Duration) {
 // that takes all of it in PreStop doesn't starve PreDeliver, which would
 // refuse after the stop and leave the session stopped with no wake.
 func TestActHooksEachHaveTheirOwnBudget(t *testing.T) {
-	costEachRun(t, answerActBudget)
+	costEachRun(t, removalpass.AnswerActBudget)
 	rf := newRetaskFixture(t, permissionPrompt)
 	withAuthority(t, rf, authority.Autonomous)
 	rf.writeTranscriptLines(t, promptLines()...)
@@ -757,15 +759,15 @@ func TestActHooksEachHaveTheirOwnBudget(t *testing.T) {
 
 	// One gate shared by both hooks is what this guards against: its
 	// second ask can't fit once the first took the whole budget.
-	g := newActAnswerGate(userHomeDir(), false)
+	g := newActAnswerGate(enginebase.HomeDir(), false)
 	m := unstickMarker(rf)
 	req := observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act"}
 	if _, err := actAnswers(g, m, req, time.Now()); err != nil {
 		t.Fatalf("first ask on a fresh gate: %v", err)
 	}
 	var hr *retaskHookRefusal
-	if _, err := actAnswers(g, m, req, time.Now()); !errors.As(err, &hr) || hr.Reason != string(observe.WhyAnswerTimeout) || hr.Detail != detailBudgetSpent {
-		t.Fatalf("second ask on a spent gate = %v, want answer-timeout with %q", err, detailBudgetSpent)
+	if _, err := actAnswers(g, m, req, time.Now()); !errors.As(err, &hr) || hr.Reason != string(observe.WhyAnswerTimeout) || hr.Detail != removalpass.DetailBudgetSpent {
+		t.Fatalf("second ask on a spent gate = %v, want answer-timeout with %q", err, removalpass.DetailBudgetSpent)
 	}
 }
 
@@ -780,14 +782,14 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 		f.writeConfig(t, answersTable("leave_standing", cmd))
 		f.setWord(t, "leave-standing", "leave")
 		// The registry names another root only.
-		if err := os.WriteFile(globalConfigPathUnder(f.home), nil, 0o644); err != nil {
+		if err := os.WriteFile(removalpass.GlobalConfigPathUnder(f.home), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		registerAnswerWorkspace(t, f.home, "elsewhere", filepath.Join(f.home, "elsewhere"))
-		before := configuredCommandStarts.Load()
+		before := removalpass.ConfiguredCommandStarts.Load()
 
 		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "answers", "question")
-		if n := configuredCommandStarts.Load() - before; n != 0 {
+		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Errorf("%d commands started for an unregistered root", n)
 		}
 		// With nothing to ask, the pass didn't read the question's call.
@@ -795,7 +797,7 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 			t.Errorf("the pass read the call %q for a workspace with no answers", st.CallID)
 		}
 		v, err := actAnswers(newActAnswerGate(f.home, false), observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}, observe.UnstickRequest{Class: f.class}, f.now)
-		if err != nil || len(v.Answers) != 0 || configuredCommandStarts.Load() != before {
+		if err != nil || len(v.Answers) != 0 || removalpass.ConfiguredCommandStarts.Load() != before {
 			t.Errorf("the act path asked an unregistered root: %+v, %v", v, err)
 		}
 	})
@@ -809,19 +811,19 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		g := newAnswerGate(f.home, answerPassBudget)
-		if g.active(link) || !g.active(f.root) {
-			t.Errorf("active(link) = %v, active(root) = %v", g.active(link), g.active(f.root))
+		if g.Active(link) || !g.Active(f.root) {
+			t.Errorf("active(link) = %v, active(root) = %v", g.Active(link), g.Active(f.root))
 		}
 	})
 
 	t.Run("a registry that can't be read is can't tell", func(t *testing.T) {
 		f := newAnswerFixture(t, "")
-		if err := os.WriteFile(globalConfigPathUnder(f.home), []byte("not = [toml"), 0o644); err != nil {
+		if err := os.WriteFile(removalpass.GlobalConfigPathUnder(f.home), []byte("not = [toml"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		before := configuredCommandStarts.Load()
+		before := removalpass.ConfiguredCommandStarts.Load()
 		wantLine(t, f.pass(t), map[string]any{"decision": "cant-tell", "reason": "answers-config-unreadable"})
-		if n := configuredCommandStarts.Load() - before; n != 0 {
+		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Errorf("%d commands started", n)
 		}
 	})

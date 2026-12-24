@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -63,7 +66,7 @@ import (
 // returns how many worktrees it removed; keeps and failures are reported on
 // stderr and skipped.
 func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.Writer) int {
-	return sweepWorkspaceWorktrees(workspaceRoot, jobsDir, now, stderr, &askBudget{limit: sweepRequestLimit})
+	return sweepWorkspaceWorktrees(workspaceRoot, jobsDir, now, stderr, &removalpass.AskBudget{Limit: sweepRequestLimit})
 }
 
 // sweepBeforeLaunch is sweepHookWorktrees in front of a launch. While free
@@ -78,15 +81,15 @@ func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.
 // branches kept: each branch is judged as its worktree goes, before the sweep
 // can know how much disk it will have freed.
 func sweepBeforeLaunch(workspaceRoot string, skipAdmission ...bool) {
-	budget := &askBudget{limit: sweepRequestLimit}
+	budget := &removalpass.AskBudget{Limit: sweepRequestLimit}
 	skipped := len(skipAdmission) > 0 && skipAdmission[0]
 	if !skipped && underLaunchFloor(workspaceRoot) {
-		budget.stop = lookupsOff
+		budget.Stop = removalpass.LookupsOff
 	}
 	sweepWorkspaceWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr, budget)
 }
 
-func sweepWorkspaceWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.Writer, budget *askBudget) int {
+func sweepWorkspaceWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.Writer, budget *removalpass.AskBudget) int {
 	instances, err := workspace.EnumerateInstances(workspaceRoot)
 	if err != nil {
 		return 0
@@ -101,16 +104,16 @@ func sweepWorkspaceWorktrees(workspaceRoot, jobsDir string, now time.Time, stder
 // One budget covers the whole sweep, so a refusal that covers every question
 // stops the proofs after it too: the caller's when it gives one, and otherwise
 // a new one with the sweep's own limit.
-func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir string, now time.Time, stderr io.Writer, given ...*askBudget) int {
-	budget := &askBudget{limit: sweepRequestLimit}
+func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir string, now time.Time, stderr io.Writer, given ...*removalpass.AskBudget) int {
+	budget := &removalpass.AskBudget{Limit: sweepRequestLimit}
 	if len(given) > 0 {
 		budget = given[0]
 	}
-	grace := reapIdleGrace()
+	grace := sessionlist.ReapIdleGrace(idleGraceWarning)
 	ctx := context.Background()
 	// One gate per sweep, so the whole sweep shares one time budget, as each
 	// reap pass does.
-	gate := newRemovalGate(workspaceRoot, removeStepWorktreeSweep, stderr)
+	gate := removalpass.NewRemovalGate(workspaceRoot, removeStepWorktreeSweep, stderr)
 	// The removal environment every git call of the sweep runs in, made
 	// once, for the first worktree whose session has ended.
 	var env *removal.Env
@@ -143,11 +146,11 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				// A record field that names a path outside the instance or a
 				// branch git would misread is something found.
 				fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s\n",
-					removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerHeld), removal.ScrubEvidence(err.Error(), 400))
+					removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerHeld), removal.ScrubEvidence(err.Error(), 400))
 				continue
 			}
 			if env == nil {
-				env = newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+				env = removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 				defer env.Close()
 			}
 			// The walk and the configuration check on every repository
@@ -172,13 +175,13 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				switch {
 				case err != nil:
 					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: check failed: %s\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerCouldNotCheck), removal.ScrubEvidence(err.Error(), 400))
+						removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerCouldNotCheck), removal.ScrubEvidence(err.Error(), 400))
 				case why != "":
 					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerHeld), removal.ScrubEvidence(why, 400))
+						removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerHeld), removal.ScrubEvidence(why, 400))
 				default:
 					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: no reason given\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerCouldNotCheck))
+						removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerCouldNotCheck))
 				}
 				continue
 			}
@@ -186,7 +189,7 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			if st.ClaudeSessionID != "" {
 				ids = []string{st.ClaudeSessionID}
 			}
-			if !gate.ask(st.WorktreePath, ids) {
+			if !gate.Ask(st.WorktreePath, ids) {
 				continue
 			}
 			// The branch goes only on worktreeBranchProver's proof, as in
@@ -214,15 +217,15 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 		}
 	}
 	live.report(stderr)
-	switch reason := budget.stopped(); {
+	switch reason := budget.Stopped(); {
 	case reason == "":
-	case reason == lookupsOff:
-		if budget.turnedAway() {
+	case reason == removalpass.LookupsOff:
+		if budget.TurnedAway() {
 			fmt.Fprintln(stderr, "niwa: free disk is under the launch floor, so this sweep asked GitHub nothing about pull requests; every branch nothing else proved merged was kept")
 		}
 	default:
 		fmt.Fprintf(stderr, "niwa: %s, so this sweep stopped asking about pull requests; every branch nothing else proved merged was kept\n",
-			removal.ScrubEvidence(lookupStopText(reason, budget.limit), 400))
+			removal.ScrubEvidence(removalpass.LookupStopText(reason, budget.Limit), 400))
 	}
 	return removed
 }
@@ -278,7 +281,7 @@ func hookSessionEnded(st worktree.SessionLifecycleState, jobsDir string, now tim
 	if err != nil || now.Sub(created) < grace {
 		return false
 	}
-	return jobEntryGone(jobsDir, st.ClaudeSessionID)
+	return sessionlist.JobEntryGone(jobsDir, st.ClaudeSessionID)
 }
 
 // claudeSessionEnded reports whether the Claude Code session that asked for

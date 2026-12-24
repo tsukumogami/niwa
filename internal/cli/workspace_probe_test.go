@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // probeWriteFile writes body at path, making its parent directories.
@@ -103,8 +104,8 @@ func TestProbeWorkspaceRoot(t *testing.T) {
 		}, clidoc.RowNotAWorkspace},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := probeWorkspaceRoot(tc.root(t)); got != tc.want {
-				t.Errorf("probeWorkspaceRoot = %q, want %q", got, tc.want)
+			if got := sessionlist.ProbeWorkspaceRoot(tc.root(t)); got != tc.want {
+				t.Errorf("ProbeWorkspaceRoot = %q, want %q", got, tc.want)
 			}
 		})
 	}

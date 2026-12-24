@@ -23,10 +23,13 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -83,7 +86,7 @@ var (
 // observeHome is the home directory the record lives under, or an error
 // saying it can't be found.
 func observeHome() (string, error) {
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	if home == "" {
 		return "", errors.New("can't find your home directory, where the session watcher's record lives")
 	}
@@ -411,7 +414,7 @@ var observeRunCmd = &cobra.Command{
 	// after taking the response file out of the environment, so the watcher
 	// gets none of the setup meant for commands that act on workspaces.
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		home := userHomeDir()
+		home := enginebase.HomeDir()
 		if home == "" {
 			return errors.New("can't find your home directory, where the session watcher keeps its record")
 		}
@@ -454,7 +457,7 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // observerConfig is the watcher's configuration without its runner: the
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
-// Transcript finds a session's transcript (transcriptPathFor); JobsDir
+// Transcript finds a session's transcript (sessionlist.TranscriptPathFor); JobsDir
 // and DaemonLog are the runner's files in Claude Code's config directory,
 // under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
@@ -477,7 +480,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 			// Not Deep: this runs for every session on every pass, so it
 			// never lists Claude Code's project folders. The watcher makes
 			// its own checks on the path it gets.
-			return transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID})
+			return sessionlist.TranscriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID})
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
@@ -506,7 +509,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// host.
 		Unstick:      observerUnstick,
 		WakeLedgered: observerWakeLedgered,
-		// The workspace's answering commands (answers.go), asked only
+		// The workspace's answering commands (removalpass.AnswerGate), asked only
 		// about a session the table would get moving.
 		Answers: answers.decide,
 		Mode:    answers.mode,
@@ -524,7 +527,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 			transcripts.endPass()
 		},
 		// The orphan path's facts for an idle worker (observe_orphan.go)
-		// and the workspace's question-owner command (answers.go). They
+		// and the workspace's question-owner command (removalpass.AnswerGate). They
 		// only read: the orphan path records what it would send and sends
 		// nothing.
 		Parent:    orphan.parent,
@@ -630,9 +633,9 @@ func observerBringBackFacts(transcripts *transcriptMemory) func(observe.Marker, 
 		if err != nil || c.SessionID != m.SessionID {
 			return observe.SessionFacts{}
 		}
-		c.transcripts = transcripts
-		person, unattributed, res := scanPersonTurn(c, now)
-		f := factsFromDocument(sessionFactsWith(c, activityDoc(person, unattributed)))
+		c.ScanTranscript = transcripts.scan
+		person, unattributed, res := sessionlist.ScanPersonTurn(c, now)
+		f := factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed)))
 		if activity.QuietBeyondRead(res, person, now, observe.PersonWindow) {
 			f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
 		}
@@ -718,7 +721,7 @@ const fillInMappingMax = 64 << 10
 // program and opens no connection: everything it reads is a local file.
 func observerFillIn(home string) func(context.Context, runner.Listing) ([]observe.Marker, []error) {
 	return func(ctx context.Context, listing runner.Listing) ([]observe.Marker, []error) {
-		gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
+		gc, err := config.LoadGlobalConfigFrom(removalpass.GlobalConfigPathUnder(home))
 		if err != nil {
 			return nil, []error{errors.New("the workspace registry couldn't be read")}
 		}
@@ -751,16 +754,6 @@ func observerFillIn(home string) func(context.Context, runner.Listing) ([]observ
 		}
 		return markers, errs
 	}
-}
-
-// globalConfigPathUnder is where the global config lives for home: under
-// XDG_CONFIG_HOME when that is set, as config.GlobalConfigPath reads it, and
-// under home's .config otherwise.
-func globalConfigPathUnder(home string) string {
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "niwa", "config.toml")
-	}
-	return filepath.Join(home, ".config", "niwa", "config.toml")
 }
 
 // fillInWorkspace returns the markers for one registered root's live
@@ -921,13 +914,13 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 		if len(queries) == 0 {
 			return nil
 		}
-		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
-		env := livenessEnv(jobsDirFor(home), time.Now())
+		procs := removalpass.ListProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
+		env := sessionlist.LivenessEnv(jobsDirFor(home), time.Now(), idleGraceWarning)
 		failure := observeListFailure(procs)
 		out := make(map[string]observe.TreeReading, len(queries))
 		for _, q := range queries {
 			r := removal.ReadLiveness(ctx, env, removal.LivenessUnit{
-				Agent:        observedAgent,
+				Agent:        sessionlist.ObservedAgent,
 				SessionID:    q.Session,
 				InstancePath: q.Instance,
 			}, procs)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // An unforced niwa reset runs the check an unforced niwa destroy runs. Every
@@ -86,7 +87,7 @@ func TestReset_WithoutForceRefusesWhatDestroyRefuses(t *testing.T) {
 			name: "a running session",
 			hold: func(t *testing.T, root string) {
 				mapNamedSession(t, root, ownerSID, filepath.Join(root, "held"), "fix-thing")
-				installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}})
+				installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}})
 			},
 			passed: "a running session in the instance",
 			want:   []string{"Claude session 11111111 (fix-thing) is still running"},

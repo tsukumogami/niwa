@@ -48,6 +48,11 @@ func GuardBashDecision(stdin io.Reader, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "niwa watch guard-bash: parsing hook input: %v\n", err)
 		return 2
 	}
+	in.ToolInput.Command = nil
+	if err := readToolInput(data, &in.ToolInput, "command"); err != nil {
+		fmt.Fprintf(stderr, "niwa watch guard-bash: %v; denying\n", err)
+		return 2
+	}
 	if in.ToolInput.Command == nil {
 		fmt.Fprintln(stderr, "niwa watch guard-bash: no command in tool input; denying")
 		return 2

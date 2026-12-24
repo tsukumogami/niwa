@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -672,13 +674,13 @@ func newReleaseGuardFixture(t *testing.T) releaseGuardFixture {
 	t.Helper()
 	f := releaseGuardFixture{passFixture: newPassFixture(t)}
 	f.home = lockTestHome(t)
-	prevHome, prevForge := userHomeDir, releaseForge
-	prevCwd, prevPPID, prevProcs, prevEnum := guardGetwd, guardParentPID, listProcessesFunc, guardInstances
+	prevHome, prevForge := enginebase.HomeDir, releaseForge
+	prevCwd, prevPPID, prevProcs, prevEnum := guardGetwd, guardParentPID, removalpass.ListProcessesFunc, guardInstances
 	t.Cleanup(func() {
-		userHomeDir, releaseForge = prevHome, prevForge
-		guardGetwd, guardParentPID, listProcessesFunc, guardInstances = prevCwd, prevPPID, prevProcs, prevEnum
+		enginebase.HomeDir, releaseForge = prevHome, prevForge
+		guardGetwd, guardParentPID, removalpass.ListProcessesFunc, guardInstances = prevCwd, prevPPID, prevProcs, prevEnum
 	})
-	userHomeDir = func() string { return f.home }
+	enginebase.HomeDir = func() string { return f.home }
 	releaseForge = func(func() string) release.Forge {
 		t.Error("a guarded release command built a forge")
 		return newStubReleaseForge()
@@ -688,7 +690,7 @@ func newReleaseGuardFixture(t *testing.T) releaseGuardFixture {
 	t.Setenv("NIWA_REAP_KEY", "")
 	guardGetwd = func() (string, error) { return filepath.Dir(f.root), nil }
 	guardParentPID = func() int { return 700 }
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 1, Cwd: "/"}}}
 	}
 
@@ -759,12 +761,12 @@ func TestReleaseAddAndWithdrawRefuseInsideAnInstance(t *testing.T) {
 			guardGetwd = func() (string, error) { return filepath.Join(f.inst, "tools", "app"), nil }
 		}, "the working directory is inside instance"},
 		{"ancestor", func(_ *testing.T, f releaseGuardFixture) {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}, {PID: 701, PPID: 1, Cwd: f.inst}}}
 			}
 		}, "a process this command runs under is inside instance"},
 		{"listing unreadable", func(*testing.T, releaseGuardFixture) {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Err: errors.New("ps failed")}
 			}
 		}, "the process listing can't be read"},
@@ -809,7 +811,7 @@ func TestReleaseListAndLogAreNotGuarded(t *testing.T) {
 	f := newReleaseGuardFixture(t)
 	t.Setenv("NIWA_DISPATCH_ID", "d-1")
 	guardGetwd = func() (string, error) { return f.inst, nil }
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Err: errors.New("ps failed")}
 	}
 	out, err := f.run(t, "list", filepath.Base(f.inst))

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,12 +24,12 @@ import (
 func realRemoval(t *testing.T) *[]string {
 	t.Helper()
 	var removed []string
-	prev := removeInstanceFunc
-	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
+	prev := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		removed = append(removed, p.Dir())
 		return p.Remove(at)
 	}
-	t.Cleanup(func() { removeInstanceFunc = prev })
+	t.Cleanup(func() { removalpass.RemoveInstanceFunc = prev })
 	return &removed
 }
 
@@ -56,9 +58,9 @@ func assertMarkerReads(t *testing.T, dir, lifecycle string) {
 // atFlip runs fn right before the pass's flip to removing.
 func atFlip(t *testing.T, fn func()) {
 	t.Helper()
-	prev := atFlipFunc
-	atFlipFunc = func(string) { fn() }
-	t.Cleanup(func() { atFlipFunc = prev })
+	prev := removalpass.AtFlipFunc
+	removalpass.AtFlipFunc = func(string) { fn() }
+	t.Cleanup(func() { removalpass.AtFlipFunc = prev })
 }
 
 func assertNoTombstone(t *testing.T, root string) {
@@ -79,7 +81,7 @@ func keptAtActing(t *testing.T, f passFixture, want string) {
 	t.Helper()
 	before := mappingBytes(t, f.root, passSessionID)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +167,8 @@ func TestPassAct_LinkedWorktreeIsRemovedInPlaceAfterTheCheck(t *testing.T) {
 		}
 	})
 	var removed []string
-	prevRemove := removeInstanceFunc
-	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
+	prevRemove := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		if at != f.inst {
 			t.Errorf("the removal was at %s; want the instance's own path %s", at, f.inst)
 		}
@@ -179,8 +181,8 @@ func TestPassAct_LinkedWorktreeIsRemovedInPlaceAfterTheCheck(t *testing.T) {
 		removed = append(removed, p.Dir())
 		return p.Remove(at)
 	}
-	t.Cleanup(func() { removeInstanceFunc = prevRemove })
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	t.Cleanup(func() { removalpass.RemoveInstanceFunc = prevRemove })
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +210,7 @@ func TestPassAct_CleanUnitRunsOnReapAfterTheRemovalAndSettlesAfter(t *testing.T)
 	log := filepath.Join(t.TempDir(), "on-reap.log")
 	appendOnReapConfig(t, f.root, fmt.Sprintf(`command = "test ! -e \"$NIWA_INSTANCE_PATH\" && echo absent >> '%s'"`, log))
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +236,7 @@ func TestPassAct_FailedOnReapStillRemovesAndCountsTheFailure(t *testing.T) {
 	lockTestHome(t)
 	appendOnReapConfig(t, f.root, `command = "exit 3"`)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +276,7 @@ func TestPassAct_ATombstoneLockHeldElsewhereDoesNotKeepTheUnit(t *testing.T) {
 			}
 			t.Cleanup(release)
 			removed := realRemoval(t)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -316,7 +318,7 @@ func TestPassAct_SymlinkedLockFilesKeepTheUnit(t *testing.T) {
 		home := lockTestHome(t)
 		target := plant(t, workspace.InstanceLockPath(home, f.inst))
 		removed := realRemoval(t)
-		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -343,7 +345,7 @@ func TestPassAct_Recovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -366,7 +368,7 @@ func TestPassAct_Recovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(release)
-		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -382,7 +384,7 @@ func TestPassAct_Recovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		makeReapInstance(t, f.root, filepath.Base(f.inst))
-		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +409,7 @@ func TestPassAct_Recovery(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+		res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -437,7 +439,7 @@ func TestPassAct_Recovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+		if _, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		if !exists(tomb) || exists(f.inst) {
@@ -456,14 +458,14 @@ func backstopUnit(t *testing.T, f passFixture, name string) (inst, clone string)
 	remote := strings.TrimPrefix(passConfigURL(t, f), "file://")
 	passGit(t, f.root, "clone", "-q", "file://"+remote, clone)
 	passGit(t, clone, "checkout", "-q", "-B", "main", "origin/main")
-	writeDispatchMarkerAt(t, inst, time.Now().Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, time.Now().Add(-2*removalpass.DispatchBackstopTTL))
 	return inst, clone
 }
 
 // passConfigURL reads the clone URL of the fixture's repository.
 func passConfigURL(t *testing.T, f passFixture) string {
 	t.Helper()
-	cfg, err := loadWorkspaceConfig(f.root)
+	cfg, err := sessionlist.LoadWorkspaceConfig(f.root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +516,7 @@ func TestPassAct_BackstopAgeRead(t *testing.T) {
 
 	young := makeReapInstance(t, f.root, "test-ws+-0000cc01")
 	oldMarker := filepath.Join(t.TempDir(), "old-marker")
-	if err := os.WriteFile(oldMarker, []byte(now.Add(-2*dispatchBackstopTTL).UTC().Format(time.RFC3339)), 0o600); err != nil {
+	if err := os.WriteFile(oldMarker, []byte(now.Add(-2*removalpass.DispatchBackstopTTL).UTC().Format(time.RFC3339)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(oldMarker, filepath.Join(young, dispatchPendingMarker)); err != nil {
@@ -522,20 +524,20 @@ func TestPassAct_BackstopAgeRead(t *testing.T) {
 	}
 	// The directory is young, so only a followed link could make it old.
 	touchInstanceMtime(t, young, now)
-	if ts, ok := dispatchInstanceAge(young); !ok || now.Sub(ts) >= dispatchBackstopTTL {
+	if ts, ok := removalpass.DispatchInstanceAge(young); !ok || now.Sub(ts) >= removalpass.DispatchBackstopTTL {
 		t.Fatalf("age %v, %v; want the directory's own young mtime", ts, ok)
 	}
 
 	elsewhere := makeReapInstance(t, t.TempDir(), "test-ws+-0000cc02")
-	writeDispatchMarkerAt(t, elsewhere, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, elsewhere, now.Add(-2*removalpass.DispatchBackstopTTL))
 	link := filepath.Join(f.root, "test-ws+-0000cc03")
 	if err := os.Symlink(elsewhere, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := dispatchInstanceAge(link); ok {
+	if _, ok := removalpass.DispatchInstanceAge(link); ok {
 		t.Fatal("an instance whose directory is a link has an age")
 	}
-	targets, _, err := selectBackstopTargets(f.root, f.jobsDir, now)
+	targets, _, err := removalpass.SelectBackstopTargets(f.root, f.jobsDir, now, idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,26 +561,26 @@ func TestPassAct_SetupAttributesEveryCallsInstances(t *testing.T) {
 	mapped := filepath.Join(root, "test-ws-mapped")
 	backstop := filepath.Join(root, "test-ws+-0000dd01")
 	listings := 0
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		listings++
 		return &removal.Listing{Procs: []removal.Process{
 			{PID: 101, Cwd: mapped},
 			{PID: 102, Cwd: filepath.Join(backstop, "sub")},
 		}}
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 
-	a := &passActor{ctx: context.Background(), root: root}
-	defer a.close()
-	a.setup(context.Background(), []string{mapped})
-	a.setup(context.Background(), []string{backstop})
+	a := &removalpass.PassActor{Ctx: context.Background(), Root: root}
+	defer a.Close()
+	a.Setup(context.Background(), []string{mapped})
+	a.Setup(context.Background(), []string{backstop})
 
 	if listings != 1 {
 		t.Fatalf("took %d process listings, want one per pass", listings)
 	}
 	got := map[int]string{}
-	for _, p := range a.policy.Processes.Procs {
+	for _, p := range a.Policy.Processes.Procs {
 		got[p.PID] = p.Instance
 	}
 	if got[101] != mapped || got[102] != backstop {
@@ -617,14 +619,14 @@ func TestPassAct_OverlappingPassesRemoveEachUnitOnce(t *testing.T) {
 	t.Cleanup(func() { reapStderr = prevStderr })
 	var mu sync.Mutex
 	var removed []string
-	prev := removeInstanceFunc
-	removeInstanceFunc = func(p *workspace.DestroyPlan, tomb string) error {
+	prev := removalpass.RemoveInstanceFunc
+	removalpass.RemoveInstanceFunc = func(p *workspace.DestroyPlan, tomb string) error {
 		mu.Lock()
 		removed = append(removed, p.Dir())
 		mu.Unlock()
 		return p.Remove(tomb)
 	}
-	t.Cleanup(func() { removeInstanceFunc = prev })
+	t.Cleanup(func() { removalpass.RemoveInstanceFunc = prev })
 
 	var wg sync.WaitGroup
 	var errs [2]error
@@ -633,7 +635,7 @@ func TestPassAct_OverlappingPassesRemoveEachUnitOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			errs[i], reaped[i] = err, res.Reaped
 		}(i)
 	}
@@ -663,11 +665,11 @@ func TestPassAct_OverlappingPassesRemoveEachUnitOnce(t *testing.T) {
 func TestPassAct_AFlipThatCannotBeWrittenIsCouldNotCheck(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	prev := markRemovingFunc
-	markRemovingFunc = func(string) (string, error) { return "", errors.New("the marker can't be written") }
-	t.Cleanup(func() { markRemovingFunc = prev })
+	prev := removalpass.MarkRemovingFunc
+	removalpass.MarkRemovingFunc = func(string) (string, error) { return "", errors.New("the marker can't be written") }
+	t.Cleanup(func() { removalpass.MarkRemovingFunc = prev })
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +695,7 @@ func TestPassAct_AProgramKeySetDuringThePassIsHeld(t *testing.T) {
 	passGit(t, f.clone, "worktree", "add", "-q", filepath.Join(f.inst, "wt"), "-b", "wt-branch", "main")
 	passGit(t, f.clone, "push", "-q", "origin", "wt-branch")
 	atFlip(t, func() { passGit(t, f.clone, "config", "core.fsmonitor", "/usr/bin/false") })
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

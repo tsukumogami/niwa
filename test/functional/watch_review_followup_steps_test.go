@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,6 +26,8 @@ func registerReviewFollowupSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the staged record of "([^"]*)" is byte for byte what it was before the retask$`, theStagedRecordIsUnchangedSinceTheRetask)
 	ctx.Step(`^the instance lock of the staged review of "([^"]*)" is held by the test$`, theReviewInstanceLockIsHeld)
 	ctx.Step(`^the options Claude Code saved for the staged review of "([^"]*)" gain "([^"]*)"$`, theReviewSavedOptionsGain)
+	ctx.Step(`^the staged review of "([^"]*)" was launched in the mode "([^"]*)" and its settings name it$`, theReviewRunsInTheMode)
+	ctx.Step(`^the options Claude Code saved for the staged review of "([^"]*)" lose the permission mode$`, theReviewSavedOptionsLoseTheMode)
 	ctx.Step(`^the settings of the staged review of "([^"]*)" are edited$`, theReviewSettingsAreEdited)
 	ctx.Step(`^the staged record of "([^"]*)" holds no launch options digest$`, theStagedRecordHoldsNoLaunchDigest)
 	ctx.Step(`^the staged record of "([^"]*)" holds a launch options digest$`, theStagedRecordHoldsALaunchDigest)
@@ -264,6 +267,84 @@ func theReviewSavedOptionsGain(ctx context.Context, request, flag string) error 
 		return fmt.Errorf("the job state of %s holds no saved options", request)
 	}
 	doc["respawnFlags"] = append(flags, flag)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, out, 0o644)
+}
+
+// reviewJobState reads the job state Claude Code keeps for request's review
+// session, and returns it with its path and the review's instance.
+func reviewJobState(ctx context.Context, request string) (path, inst string, doc map[string]any, err error) {
+	s := getState(ctx)
+	if s == nil {
+		return "", "", nil, fmt.Errorf("no test state")
+	}
+	rec, err := findStagedReview(s, request)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if len(rec.SessionID) < 8 {
+		return "", "", nil, fmt.Errorf("the staged record of %s holds no session id", request)
+	}
+	path = filepath.Join(s.homeDir, ".claude", "jobs", rec.SessionID[:8], "state.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return "", "", nil, fmt.Errorf("decoding %s: %w", path, err)
+	}
+	return path, rec.InstancePath, doc, nil
+}
+
+// theReviewRunsInTheMode checks the review's saved options and its instance
+// settings both name mode, and that the settings hold the tool list's hook.
+func theReviewRunsInTheMode(ctx context.Context, request, mode string) error {
+	_, inst, doc, err := reviewJobState(ctx, request)
+	if err != nil {
+		return err
+	}
+	flags, _ := doc["respawnFlags"].([]any)
+	i := slices.Index(flags, any("--permission-mode"))
+	if i < 0 || i+1 >= len(flags) || flags[i+1] != any(mode) {
+		return fmt.Errorf("the options saved for %s don't set --permission-mode %s", request, mode)
+	}
+	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))
+	if err != nil {
+		return err
+	}
+	var settings struct {
+		Permissions struct {
+			DefaultMode string `json:"defaultMode"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return err
+	}
+	if settings.Permissions.DefaultMode != mode {
+		return fmt.Errorf("the settings of %s name the mode %q, want %q", request, settings.Permissions.DefaultMode, mode)
+	}
+	if !strings.Contains(string(data), "watch guard-tools") {
+		return fmt.Errorf("the settings of %s hold no tool list", request)
+	}
+	return nil
+}
+
+// theReviewSavedOptionsLoseTheMode removes the --permission-mode pair from the
+// options saved for the review.
+func theReviewSavedOptionsLoseTheMode(ctx context.Context, request string) error {
+	path, _, doc, err := reviewJobState(ctx, request)
+	if err != nil {
+		return err
+	}
+	flags, _ := doc["respawnFlags"].([]any)
+	i := slices.Index(flags, any("--permission-mode"))
+	if i < 0 || i+1 >= len(flags) {
+		return fmt.Errorf("the options saved for %s hold no --permission-mode pair", request)
+	}
+	doc["respawnFlags"] = slices.Delete(flags, i, i+2)
 	out, err := json.Marshal(doc)
 	if err != nil {
 		return err

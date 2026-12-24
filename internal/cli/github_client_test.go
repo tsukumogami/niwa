@@ -28,10 +28,10 @@ func useReleaseBuildAPIURLRule(t *testing.T) {
 // GitHub client themselves, each in one place and with its reason. A file that
 // stops doing so comes off the list.
 var uncheckedGitHubClients = map[string]string{
-	"internal/cli/watch.go":         "niwa watch, which checks the address only in a scheduled pass; #1688 stays open for it",
-	"internal/cli/watch_open.go":    "a niwa watch command, left for #1688 with the rest of niwa watch",
-	"internal/cli/watch_review.go":  "a niwa watch command, left for #1688 with the rest of niwa watch",
-	"internal/cli/destroy_forge.go": "a removal always asks GitHub's own API and never reads the variable",
+	"internal/cli/watch.go":                 "niwa watch, which checks the address only in a scheduled pass; #1688 stays open for it",
+	"internal/cli/watch_open.go":            "a niwa watch command, left for #1688 with the rest of niwa watch",
+	"internal/cli/watch_review.go":          "a niwa watch command, left for #1688 with the rest of niwa watch",
+	"internal/removalpass/destroy_forge.go": "a removal always asks GitHub's own API and never reads the variable",
 }
 
 // TestGitHubClientsAreBuiltInOnePlace keeps NIWA_GITHUB_API_URL checked in
@@ -41,8 +41,15 @@ func TestGitHubClientsAreBuiltInOnePlace(t *testing.T) {
 	const githubImport = "github.com/tsukumogami/niwa/internal/github"
 	root := filepath.Join("..", "..")
 	found := map[string][]string{}
-	for _, dir := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
+	// The root package's own files, which other programs import, then the two
+	// folders whole.
+	starts, err := filepath.Glob(filepath.Join(root, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts = append(starts, filepath.Join(root, "cmd"), filepath.Join(root, "internal"))
+	for _, start := range starts {
+		err := filepath.WalkDir(start, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 				return err
 			}

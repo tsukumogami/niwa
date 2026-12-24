@@ -21,7 +21,7 @@ const launchOptionsDigestPrefix = "sha256:"
 //
 // The canonical form reads each option as a name and a value, "--x v" and
 // "--x=v" alike, with the value-taking rules CheckReviewSavedOptions uses:
-// --settings, --name and --model take one, --strict-mcp-config takes none,
+// --settings, --permission-mode, --name and --model take one, --strict-mcp-config takes none,
 // and any other name takes the value it was joined to with "=", if any. A
 // --settings value is re-encoded as canonical JSON (decoded, then encoded
 // with sorted keys), so a document Claude Code writes back with its keys in
@@ -46,7 +46,7 @@ func LaunchOptionsDigest(opts []string) (string, error) {
 		if !savedOptionNamePattern.MatchString(name) {
 			return "", fmt.Errorf("saved option %d isn't a well-formed option name", i+1)
 		}
-		takesValue := name == "--settings" || harmlessSavedOptions[name]
+		takesValue := name == "--settings" || name == permissionModeFlag || harmlessSavedOptions[name]
 		if name == "--strict-mcp-config" {
 			takesValue = false
 		}

@@ -35,7 +35,8 @@ marker is there and no watcher holds the lifetime lock
 (`~/.niwa/locks/o-observer.lock`), it starts one and prints one line on
 standard error, `niwa: started the session watcher again`. A watcher that was
 killed comes back with the next niwa command anyone runs. `niwa observe run`,
-the watcher itself, never makes the check. On a host with no marker the check
+the watcher itself, never makes the check, and neither do `niwa gate` and the
+guards a review or document session runs on its tool calls. On a host with no marker the check
 is one directory read; it opens no lock, and the command prints nothing about
 the watcher. Neither does a command that finds a watcher holding the lock,
 unless that watcher is from an older niwa or can't read the session listing
@@ -463,18 +464,17 @@ broken route never holds a pass up for long.
 Claude Code labels a prompt a program delivers into a session exactly like a
 person's typing. niwa records each prompt it delivers itself, a retask, a
 `niwa watch` continuation or a resume with a prompt, in the session's state
-file before sending it, and that ledger is the one record of niwa's own sends
-that programs outside niwa read. The file is
+file before sending it. The file is
 `<workspace root>/.niwa-launch/session-state/<session id>.json`; a session
 `niwa dispatch` launched or `niwa resume` relaunched finds it as
 `$NIWA_SESSION_STATE_DIR/<its session id>.json`. Its schema is
 `niwa.session-state/v1` or `niwa.session-state/v2`, and its `ledger` member
-holds `{"at", "kind"}` entries, oldest first: up to 32 of niwa's own, whose
-`kind` is `retask`, `watch-continue`, `resume` or `observe`, and, in a v2
-file, `outside-resume` entries from the resumed-turn hook. An `observe`
-entry niwa's observer writes also has a `by` member naming who acted:
-`watcher` (the watcher's process id, host and start), `armed_by_user` and,
-when one was configured, `armed_by_principal`.
+holds `{"at", "kind"}` entries, oldest first. `kind` is `retask`,
+`watch-continue`, `resume` or `observe`, or, in a v2 file only,
+`outside-resume`, from the resumed-turn hook. An `observe` entry niwa's
+observer writes also has a `by` member: `watcher` (the watcher's process id,
+host and start), `armed_by_user` and, when one was configured,
+`armed_by_principal`.
 
 The file is created the first time something is written to it, not at
 dispatch. A missing file reads as the mode the session was dispatched with
@@ -485,10 +485,11 @@ levels above it no longer holds `.niwa/workspace.toml`.
 niwa's own observer records its wakes as `observe` entries, through the same
 retask path. A watcher outside niwa that puts prompts of its own into a
 session records them as `observe` entries the same way: it takes the `flock`
-lock on `<session id>.lock` beside the file, appends its entry, keeps the
-newest 32 and writes the file back by temp file and rename as a 0600 file.
-niwa reads and claims `observe` like its other kinds. Reading takes no
-lock.
+lock on `<session id>.lock` beside the file, appends its entry; when more than
+32 entries aren't `outside-resume`, drops the oldest of those; leaves
+everything else in the file as it was; and writes the file back by temp file
+and rename as a 0600 file. niwa reads and claims `observe` like its other
+kinds. Reading takes no lock.
 
 The claiming rule: taking the entries oldest first, each claims the first
 human-labelled turn dated at or after its `at` and at most 120 seconds after
@@ -843,24 +844,25 @@ The decision words:
 <!-- decision-table:end -->
 
 For a session standing on a dialog, the table is checked in order and the
-first row that applies decides. Its first two rows are read before any fact: whether a PermissionRequest hook
-among the session's plugin directories owns the dialog. The facts it reads come from the session-facts document `niwa sessions` prints,
-read as of the pass's time: the session's mode, whether it holds a wait
-record, when a person was last active in it, and when its last unattributed
-turn was. An unreadable fact names the first one that couldn't be read, in
-the order mode, wait record, attempt count, person activity, unattributed
-turn, dialog age. The unattributed turn reads as unreadable when the
-document carries `unattributed_reason`, or a `last_unattributed_at` that
-doesn't parse; a document carrying neither has no unattributed turn. In a
-transcript longer than the 8 MiB niwa reads, with no person's turn or
-permission answer in that part, person activity is unreadable however old the
-part is, unless niwa saved the session's activity earlier and the part reaches
-back to where it did. While it is unreadable, a session on a dialog is
-`cant-tell` with `activity-unreadable` and is left alone, unless an earlier
-row applies. The rows after `nobody-there`, the last one it checks, are
-written outside it: by the acting path, for an idle worker, or for a stopped
-or stalled session, which has an order of its own ([Stopped and stalled
-sessions](#stopped-and-stalled-sessions)). A
+first row that applies decides. Its first two rows are read before any fact:
+whether a PermissionRequest hook among the session's plugin directories owns
+the dialog. The facts it reads come from the session-facts document `niwa
+sessions` prints, read as of the pass's time: the session's mode, whether it
+holds a wait record, the last time niwa found a person active in it, and the
+time of the last unattributed turn it found. An unreadable fact names the
+first one that couldn't be read, in the order mode, wait record, attempt
+count, person activity, unattributed turn, dialog age. The unattributed turn
+reads as unreadable when the document carries `unattributed_reason`, or a
+`last_unattributed_at` that doesn't parse; a document carrying neither has no
+unattributed turn. In a transcript longer than the 8 MiB niwa reads, with no
+person's turn or permission answer in that part, person activity is
+unreadable however old the part is, unless niwa saved the session's activity
+earlier and the part reaches back to where it did. While it is unreadable, a
+session on a dialog is `cant-tell` with `activity-unreadable` and is left
+alone, unless an earlier row applies. The rows after `nobody-there`, the last
+one it checks, are written outside it: by the acting path, for an idle
+worker, or for a stopped or stalled session, which has an order of its own
+([Stopped and stalled sessions](#stopped-and-stalled-sessions)). A
 `cant-tell` line after an act that didn't deliver its wake carries retask's
 own state word instead of a word listed here.
 
@@ -873,7 +875,7 @@ own state word instead of a word listed here.
 | `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read; on an act's line, retask's hold check found the hold record unreadable, or, with a `needs` read configured, couldn't read the needs or the open calls it checks a held session's dialog against (retask's state word `hold-unreadable`) |
 | `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes, and what a stop's line needs) or the host's act history couldn't be read; the file is left as it is |
 | `activity-unreadable` | `cant-tell` | when a person was last active in the session couldn't be read |
-| `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's |
+| `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn, a human-labelled turn niwa can give to neither a person nor a program, couldn't be read |
 | `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
 | `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command that has `final_say`, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them and `mode_source: workspace`) |
 | `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case. On a stopped or stalled session's line it is any wait record the session holds |
@@ -883,7 +885,7 @@ own state word instead of a word listed here.
 | `daily-limit` | `leave` | the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to |
 | `host-limit` | `leave` | the host began 12 acts in the last hour, across every session |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
-| `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn a resume started, which niwa can't tell from a person's, so it is left alone as a person's would be |
+| `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
@@ -1672,12 +1674,11 @@ niwa's own mode record and the latest person activity:
   `origin` `hand`, `set_by` `person` or `agent`, `label` `mode-set`. It's
   `null` when niwa recorded no mode, and `null` with `record_unreadable:
   true` when niwa's record is there but can't be read.
-- `activity` is when a person last typed in the session or answered one of
-  its prompts, `label` `transcript`, or `null` when niwa read none. It is
-  read with the same ledger niwa uses to tell its own prompts from a
-  person's, so a prompt niwa delivered (dispatch's first prompt, a retask, a
-  continuation, a resume with a prompt, an observer wake) is never reported,
-  and neither is a turn niwa can't attribute.
+- `activity` is the last time niwa found a person typing in the session or
+  answering one of its prompts, `label` `transcript`, or `null` when niwa read
+  none. It is read under the same claiming rule `niwa sessions` uses, so the
+  session's opening turn and a turn a ledger entry claims aren't reported, and
+  neither is one niwa reads as unattributed.
 
 **The answer.** As for the other questions, with two optional fields, and
 `since` (see [Final say](#the-mode-command)), which only `final_say` reads:
@@ -2179,7 +2180,7 @@ keeps it. The limits are fixed, with no configuration key.
 | `stopped-on-purpose` | somebody stopped it with `niwa stop`, and nobody has taken it up again since | a turn a person types in the session, their answer to a permission prompt, `niwa retask` or `niwa resume` |
 | `release-unknown` | somebody stopped it with `niwa stop`, and niwa can't tell whether anybody has taken it up again since | the same |
 | `wake-limit` | it has been woken 10 times since a person last typed in it | the person's next turn in the session |
-| `quiet-period` | a person typed in it within the last 15 minutes | the end of the 15 minutes |
+| `quiet-period` | a person typed in it within the last 15 minutes, or may have, in an [entry niwa can't count](#uncountable-entries) | the end of the 15 minutes |
 
 The wake count is kept in the session's record and carried across wait ids.
 A `delivered`, `sent-unconfirmed` or `spent` wake adds one, and a person's
@@ -2191,6 +2192,47 @@ doesn't, and neither does the summary Claude Code writes when it compacts a
 conversation. When niwa can't tell when a person last typed, the wake is
 refused `cant-tell`, nothing is held and the count is left as it stands.
 
+<a id="uncountable-entries"></a>
+**An entry niwa can't count.** The transcript can hold an entry that may be a
+person's and that gives niwa no turn to count: a line over 1 MiB or one that
+can't be decoded, whatever it was; a prompt with no time, whatever its labels
+say; a person's permission answer with no time; a person's turn or answer dated
+more than a minute ahead; and a person-labelled turn a ledger entry claimed,
+when niwa sent no prompt in the 30 seconds before it. When such an entry may be
+newer than the last turn niwa can count, or than what a checkpoint says, the
+quiet period runs from the latest time the entry may have been written:
+
+- its own time, for a claimed turn;
+- otherwise the time of the first dated line after it;
+- otherwise, with no dated line after it, the time the transcript was last
+  written.
+
+The last two are never earlier than the last dated line before the entry. The
+hold ends 15 minutes after that time, so an entry that has a dated line after it
+holds for 15 minutes from that line at most, and one at the end of the
+transcript for 15 minutes after the last write. While no dated line follows the
+entry, each write to the transcript moves the time forward; the first dated line
+written after it, by a stop for instance, moves it once more and settles it. The
+record's `quiet_until` has the end, and the wake count is left as it stands,
+since the entry isn't known to be a person's. When the stop was niwa's own, to
+clear a question dialog, the session can stay stopped for those 15 minutes
+before the wake is sent.
+
+A transcript whose last write is dated more than a minute ahead of the host's
+clock, as after a clock was set back, gives no time to run the period from, so
+niwa uses the last dated line before the entry. When there is none either, the
+entry holds nothing until the clock reaches that write.
+
+A claimed turn dated within 30 seconds after one of niwa's own ledger entries is
+taken as the prompt niwa sent, and holds nothing. A prompt lands within a few
+seconds, so a wake or a retask doesn't delay the next one. This misses a person
+who typed in those 30 seconds when niwa's prompt never reached the transcript,
+or when somebody resumed the session outside niwa in them. niwa takes their turn
+for its own.
+
+An entry that a saved checkpoint already covered, and that has since moved out
+of the 8 MiB niwa reads, isn't seen: the checkpoint has no place for it.
+
 <a id="long-transcripts"></a>
 A long transcript has one exception. niwa reads its last 8 MiB, and a
 person's turn could sit further back. That turn is no newer than the first
@@ -2198,10 +2240,11 @@ dated line niwa did read, so once that line is as old as the quiet period, the
 period is over and the wake goes on, with the count left as it stands. A
 newer first line, one dated in the future or no dated line at all is still
 refused `cant-tell`. So is a wake while the part niwa read holds something
-that could be a person's and may be newer than the quiet period: a line niwa
-can't read, a permission answer dated in the future, or any turn with a
-person's label. A permission answer with no time refuses the wake for as long
-as it's in the part niwa reads.
+that could be a person's and may be newer than the quiet period: any turn with
+a person's label, a permission answer, or a line niwa can't read. An entry with
+no usable time counts from the latest time it may have been written, as [an
+entry niwa can't count](#uncountable-entries) does, so the refusal ends 15
+minutes after that.
 
 The prompts niwa sends carry a person's label too, and a read that starts
 after one of them can take the person's next turn for it. So niwa's own last
@@ -2630,7 +2673,7 @@ last log line is a refusal or a deferral the record doesn't already show
 past:
 
 ```text
-4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after a person's last turn in it
+4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after the last turn in it that is, or may be, a person's
 4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it
 4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it; alert sent at 2026-12-18T10:06:14Z
 4b1c0000-4444-4444-8444-444444444444: held (unit-over) for wait w-9f8e7d6c5b4a since 2026-12-18T10:06:12Z; its unit is marked over, and the removal takes the unit

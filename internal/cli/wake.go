@@ -16,10 +16,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -135,8 +136,9 @@ over (unit-over), somebody stopped it with niwa stop and nobody has taken it
 up again since (stopped-on-purpose), somebody stopped it that way and niwa
 can't tell whether anybody has (release-unknown), it has been woken 10 times since a person
 last typed in it (wake-limit), or a person typed in it within the last 15
-minutes (quiet-period). These are read before the switch, so turning the
-switch on releases none of them; niwa wake status says what does.
+minutes, or may have, in an entry niwa can't count (quiet-period). These are
+read before the switch, so turning the switch on releases none of them; niwa
+wake status says what does.
 
 With the switch off (niwa wake on was never run, or niwa wake off was), a
 due wake is recorded held, with reason switch-off, and nothing is sent; the
@@ -366,7 +368,7 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 		return err
 	}
 	for _, c := range cands {
-		f := sessionWakeFact(home, c.SessionID)
+		f := sessionlist.WakeFact(home, c.SessionID)
 		if f == nil {
 			continue
 		}
@@ -514,9 +516,9 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; a background shell or Monitor has kept it up past three passes with a met wait: look at the session and end the background task if it is done, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"
 	case wakeReasonQuietPeriod:
 		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.QuietUntil != nil {
-			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after a person's last turn in it"
+			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after the last turn in it that is, or may be, a person's"
 		}
-		return "; quiet until 15 minutes after a person's last turn in it"
+		return "; quiet until 15 minutes after the last turn in it that is, or may be, a person's"
 	case wakeReasonStoppedOnPurpose:
 		return "; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it"
 	case wakeReasonReleaseUnknown:
@@ -668,7 +670,7 @@ type wakeCandidate struct {
 // registry that can't be read is an error; a root whose store can't be read
 // is skipped with a line on errOut.
 func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
-	gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
+	gc, err := config.LoadGlobalConfigFrom(removalpass.GlobalConfigPathUnder(home))
 	if err != nil {
 		return nil, fmt.Errorf("the workspace registry can't be read: %w", err)
 	}
@@ -983,9 +985,9 @@ func readWakeView(c wakeCandidate, out io.Writer) (workerView, bool) {
 }
 
 // readWake reads one session's wait and reports whether it is due.
-func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeChecks, c wakeCandidate, out io.Writer) (dueWake, bool) {
+func readWake(ctx context.Context, home string, gate *removalpass.AnswerGate, checks *wakeChecks, c wakeCandidate, out io.Writer) (dueWake, bool) {
 	// A workspace with no waits table has nothing for the pass to read.
-	if !gate.waitsConnected(c.Root) {
+	if !gate.WaitsConnected(c.Root) {
 		return dueWake{}, false
 	}
 	v, ok := readWakeView(c, out)
@@ -998,7 +1000,7 @@ func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeCh
 		WorkspaceRoot: c.Root,
 		Instance:      v.InstancePath,
 	}
-	a := gate.waits(m)
+	a := gate.Waits(m)
 	if c.Review && a.Kind != wake.CantTell {
 		// A review's wait ended for a turn that wasn't sent: the wake's own
 		// dead claim, or a continuation refused after its clear.
@@ -1271,28 +1273,6 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
-}
-
-// sessionWakeFact is the wake object a listing row shows for a dispatched
-// session: nil when it has no wake record, state unknown when the record
-// can't be read. The read takes no lock: a record is replaced whole by a
-// rename, so it is the old one or the new one.
-func sessionWakeFact(home, sessionID string) *clidoc.WakeFact {
-	if home == "" {
-		return &clidoc.WakeFact{State: clidoc.WakeStateUnknown}
-	}
-	r, err := wake.ReadRecord(home, sessionID)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil
-	case err != nil:
-		return &clidoc.WakeFact{State: clidoc.WakeStateUnknown}
-	}
-	f := &clidoc.WakeFact{State: r.State, Reason: r.Reason, WaitID: r.WaitID}
-	if t := r.Since(); t != nil {
-		f.Since = t.UTC().Format(time.RFC3339)
-	}
-	return f
 }
 
 // logWake appends e to the wake log; a line that can't be written is said on

@@ -12,8 +12,12 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -132,8 +136,8 @@ const (
 	// wakeReasonWakeLimit holds a session woken wakeLimit times since a
 	// person last typed in it.
 	wakeReasonWakeLimit = "wake-limit"
-	// wakeReasonQuietPeriod holds a session a person typed in within the
-	// last wakeQuietPeriod.
+	// wakeReasonQuietPeriod holds a session a person typed in, or may have,
+	// within the last wakeQuietPeriod.
 	wakeReasonQuietPeriod = "quiet-period"
 	// wakeReasonUnitOver holds a session whose instance carries a valid over
 	// mark: the removal takes the unit from there.
@@ -165,7 +169,8 @@ const (
 	// wakeLimit is how many wakes a session gets with no person's turn
 	// between them.
 	wakeLimit = 10
-	// wakeQuietPeriod is how long after a person's turn no wake is sent.
+	// wakeQuietPeriod is how long after a person's turn, or an entry that may
+	// be one, no wake is sent.
 	wakeQuietPeriod = 15 * time.Minute
 	// wakeRunningOverdue is how long a session may stay held running for one
 	// wait before it is marked running-overdue: three of the pass's
@@ -275,14 +280,14 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 		now:    time.Now,
 		readSw: wake.ReadSwitch,
 		asks: func(m observe.Marker) wake.Answer {
-			a := newAnswerGate(home, answerActBudget).waits(m)
+			a := newAnswerGate(home, removalpass.AnswerActBudget).Waits(m)
 			checks.applyCached(m.WorkspaceRoot, &a)
 			return a
 		},
 		person:   wakePersonTurn,
 		unitOver: wakeUnitOver,
 		standing: wakeStanding,
-		needs:    newAnswerGate(home, answerActBudget).needs,
+		needs:    newAnswerGate(home, removalpass.AnswerActBudget).Needs,
 		owner:    observerPromptOwner,
 	}
 }
@@ -523,20 +528,29 @@ func (w *wakeRun) limits(s workerSnapshot, rec *wake.Record, now time.Time) (*he
 
 // turnLimits are the limits PreDeliver reads again: the wake limit, from
 // the run's count, then the quiet period, from person, the read of the
-// person's last turn the count was set from.
+// person's last turn the count was set from. The period also runs from the
+// latest time a person may have typed or answered in an entry that read
+// couldn't count (Activity.MaybeAt), and the later end holds. Such an entry
+// leaves the count as it is, since it isn't known to be a person's.
 func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor, error) {
 	if w.count.wakes >= wakeLimit {
 		return &heldFor{reason: wakeReasonWakeLimit, detail: fmt.Sprintf("the session has been woken %d times since a person last typed in it; their next turn releases the hold", w.count.wakes)}, nil
 	}
+	var last time.Time
 	switch person.State {
 	case activity.StateAt:
-		if end := person.At.Add(wakeQuietPeriod); now.Before(end) {
-			end = end.UTC()
-			return &heldFor{reason: wakeReasonQuietPeriod, detail: "a person typed in the session within the last 15 minutes; it may be woken from " + end.Format(time.RFC3339), quietUntil: &end}, nil
-		}
+		last = person.At
 	case activity.StateNone:
 	default:
 		return nil, wakeRefusal(wakeReasonCantTell, "niwa can't tell when a person last typed in the session (%s)", person.Reason)
+	}
+	detail := "a person typed in the session within the last 15 minutes"
+	if person.MaybeAt.After(last) {
+		last = person.MaybeAt
+		detail = "the session's transcript holds an entry that may be a person's, and niwa can't tell that it is older than 15 minutes"
+	}
+	if end := last.Add(wakeQuietPeriod).UTC(); now.Before(end) {
+		return &heldFor{reason: wakeReasonQuietPeriod, detail: detail + "; it may be woken from " + end.Format(time.RFC3339), quietUntil: &end}, nil
 	}
 	return nil, nil
 }
@@ -738,7 +752,7 @@ var needTagPattern = regexp.MustCompile(`\[need ([^\]\s]+)\]`)
 // needs PreStop read are checked again; any call still pending is checked as
 // in PreStop.
 func (w *wakeRun) clearableDialog(s workerSnapshot, prior []string) ([]string, error) {
-	path := sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
+	path := sessionlist.TranscriptPath(enginebase.HomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
 	calls, err := readPendingCallsFunc(path)
 	if err != nil {
 		return nil, wakeRefusal(wakeReasonCantTell, "the session's open dialog can't be read from its transcript (%v)", err)
@@ -899,7 +913,7 @@ func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error
 	default:
 		return
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return
 	}
@@ -964,7 +978,7 @@ func settleClearedReviewWait(ctx context.Context, home string, c wakeCandidate, 
 	if !deadClaim && !unsent {
 		return
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return
 	}
@@ -1026,7 +1040,7 @@ func reviewUncontinuable(ctx context.Context, rec watch.StagedRecord) bool {
 		return false
 	}
 	jobsDir := defaultJobsDir()
-	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return claudeSessionRow{} }) {
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() removalpass.ClaudeSessionRow { return removalpass.ClaudeSessionRow{} }) {
 		return false
 	}
 	return !recordContinuable(jobsDir, rec, timeNow(), plan.sandbox, nil)
@@ -1047,7 +1061,7 @@ func (w *wakeRun) settleKeptUp(ctx context.Context, v workerView, reason string)
 	if reason != retaskBusy && reason != retaskStateUnknown {
 		return ""
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return ""
 	}
@@ -1437,7 +1451,7 @@ func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
 	if blockFailed {
 		w.slots.haltStops()
 	}
-	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	release, err := instancelock.TryFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return errors.Join(berr, err)
 	}
@@ -1510,7 +1524,7 @@ func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
 }
 
 // wakePersonTurnOf is the person's last turn in the session s names, at now,
-// by scanPersonTurn: the read the removal keep's activity window uses. The
+// by sessionlist.ScanPersonTurn: the read the removal keep's activity window uses. The
 // transcript and the ledger read are the ones under the id the session runs
 // under now, where a person's turn and the wake's ledger entry land.
 //
@@ -1521,9 +1535,9 @@ func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
 // Otherwise a long session nobody types in could never be woken.
 func wakePersonTurnOf(s workerSnapshot, now time.Time) activity.Activity {
 	v := s.View
-	c := newSessionCandidate(workspace.CanonicalPath(v.Root), v.Mapping, v.Record)
+	c := sessionlist.NewCandidate(workspace.CanonicalPath(v.Root), v.Mapping, v.Record)
 	c.SessionID, c.InstancePath = v.running(), v.InstancePath
-	person, _, res := scanPersonTurn(c, now)
+	person, _, res := sessionlist.ScanPersonTurn(c, now)
 	if activity.QuietBeyondRead(res, person, now, wakeQuietPeriod) {
 		return activity.Activity{State: activity.StateNone}
 	}
@@ -1538,7 +1552,7 @@ func wakeUnitOverOf(s workerSnapshot, now time.Time) bool {
 	if v.InstancePath == "" || v.Root == "" {
 		return false
 	}
-	return removal.ReadMark(removal.NewLedgerStore(userHomeDir(), v.Root), v.InstancePath, now, nil).Kind == removal.MarkValid
+	return removal.ReadMark(removal.NewLedgerStore(enginebase.HomeDir(), v.Root), v.InstancePath, now, nil).Kind == removal.MarkValid
 }
 
 // wakeStandingOf is stopStanding for the session s names: the check retask's

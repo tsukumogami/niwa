@@ -204,7 +204,7 @@ func readFile(path string, max int64) (file, error) {
 	if !info.Mode().IsRegular() {
 		return file{}, errors.New("not a regular file")
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
 		return file{}, errors.New("not owned by the current user")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
