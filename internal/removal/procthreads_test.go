@@ -750,6 +750,9 @@ func TestReadProcLeavesOutAProcessThatGoesDuringTheLook(t *testing.T) {
 	}
 	for name, stage := range stages {
 		t.Run("gone "+name, func(t *testing.T) {
+			if stage.file == "status" && os.Geteuid() == 0 {
+				t.Skip("root's reads don't depend on the process's user")
+			}
 			root, dir := endedFirstThread(t, os.Geteuid())
 			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
 			reads := 0
@@ -764,6 +767,9 @@ func TestReadProcLeavesOutAProcessThatGoesDuringTheLook(t *testing.T) {
 			wantListed(t, root, "")
 		})
 		t.Run("reused "+name, func(t *testing.T) {
+			if stage.file == "status" && os.Geteuid() == 0 {
+				t.Skip("root's reads don't depend on the process's user")
+			}
 			root, dir := endedFirstThread(t, os.Geteuid())
 			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
 			reads := 0
