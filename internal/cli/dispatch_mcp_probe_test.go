@@ -151,8 +151,9 @@ func TestDispatchMCPShare_CodexProbeFailureRefused(t *testing.T) {
 	cases := map[string]func(t *testing.T){
 		"no codex": func(t *testing.T) {
 			// PATH as the test binary started, less every directory holding
-			// a codex, so the rest of the dispatch finds what it needs.
-			var dirs []string
+			// a codex, so the rest of the dispatch finds what it needs, and with
+			// the suite's gh still ahead of any other.
+			dirs := []string{ghStubDir}
 			for _, d := range filepath.SplitList(preStubPath) {
 				if _, err := os.Stat(filepath.Join(d, "codex")); err != nil {
 					dirs = append(dirs, d)
@@ -196,7 +197,7 @@ func TestDispatchMCPShare_CodexProbeFailureRefused(t *testing.T) {
 // the config.toml under CODEX_HOME nor the instance's project configuration
 // changes, and no new configuration file appears in either place.
 func TestListAgentMCPServers_RealCodexWritesNoConfig(t *testing.T) {
-	t.Setenv("PATH", preStubPath)
+	t.Setenv("PATH", ghStubDir+string(os.PathListSeparator)+preStubPath)
 	if _, err := exec.LookPath("codex"); err != nil {
 		t.Skip("codex is not installed")
 	}
