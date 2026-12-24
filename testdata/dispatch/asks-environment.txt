@@ -879,6 +879,8 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 - stderr|001 "niwa: 0 stopped units not retired, 0 B; 0 kept-set entries due; 0 units not reached (niwa list)"
 - start claude --bg #1 --|003 "Parent: the person who ran the dispatch"
 - start claude --bg #1 --|004 "Escalation target: the person who ran the dispatch"
+- start claude --bg #1 --|006 "Permission mode: none passed"
+- start claude --bg #1 args = "--bg" "--settings" ... "--plugin-dir" "<base>/carried" "--plugin-dir" "<base>/work/.niwa/marketplaces/market/current/plugins/demo" "--plugin-dir" "<base>/work/<instance-1>/.niwa/plugin/niwa" "--" ...
 - file home/.claude/jobs/00000001/state.json mode -rw-------
 - file home/.claude/jobs/00000001/state.json:.cwd = "<base>/work/<instance-1>"
 - file home/.claude/jobs/00000001/state.json:.sessionId = "00000001-0000-4000-8000-000000000000"
@@ -948,6 +950,8 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 + stderr|001 "niwa: 1 stopped unit not retired, <size>; 0 kept-set entries due; 0 units not reached (niwa list)"
 + start claude --bg #1 --|003 "Parent: an unrecorded session"
 + start claude --bg #1 --|004 "Escalation target: an unrecorded session"
++ start claude --bg #1 --|006 "Permission mode: default"
++ start claude --bg #1 args = "--bg" "--permission-mode" "default" "--settings" ... "--plugin-dir" "<base>/carried" "--plugin-dir" "<base>/work/.niwa/marketplaces/market/current/plugins/demo" "--plugin-dir" "<base>/work/<instance-1>/.niwa/plugin/niwa" "--" ...
 + file home/.claude/jobs/00000002/state.json mode -rw-------
 + file home/.claude/jobs/00000002/state.json:.cwd = "<base>/work/<instance-1>"
 + file home/.claude/jobs/00000002/state.json:.sessionId = "00000002-0000-4000-8000-000000000000"
@@ -968,6 +972,7 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 + file home/.niwa/w-<workspace>/ledger/<instance-2>.json:.records.unit.json.writer = "pass"
 + file home/.niwa/w-<workspace>/ledger/<instance-2>.json:.records.unit.json.written_at = "<time>"
 + file home/.niwa/w-<workspace>/ledger/<instance-2>.json:.schema = "niwa.ledger/v1"
++ file work/.niwa-launch/<id-1>.json:.permission_mode = "default"
 + file work/.niwa-launch/<id-1>.json:.session_id = "00000002-0000-4000-8000-000000000000"
 + file work/.niwa-lineage-authority/<id-1>.json:.dispatch_source = "dispatcher"
 + file work/.niwa-lineage-authority/<id-1>.json:.mcp_servers_source = "dispatcher"
@@ -1024,6 +1029,7 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 + file work/<instance-2>/.niwa/unit.json:.verdict = ""
 == resume parent-from
 - stdout|001 "Resumed session 00000001-0000-4000-8000-000000000000"
+- stdout|003 "  permission mode: none (the agent's default)"
 - start claude --bg #1 args = "--bg" "--resume" "00000001-0000-4000-8000-000000000000" "--settings" ... "--plugin-dir" "<base>/carried" "--plugin-dir" "<base>/work/.niwa/marketplaces/market/current/plugins/demo" "--plugin-dir" "<base>/work/<instance-1>/.niwa/plugin/niwa"
 - file home/.claude/jobs/00000001/state.json mode -rw-------
 - file home/.claude/jobs/00000001/state.json:.cwd = "<base>/work/<instance-1>"
@@ -1050,7 +1056,8 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 - file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.session_id = "00000001-0000-4000-8000-000000000000"
 - file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_path = ""
 + stdout|001 "Resumed session 00000002-0000-4000-8000-000000000000"
-+ start claude --bg #1 args = "--bg" "--resume" "00000002-0000-4000-8000-000000000000" "--settings" ... "--plugin-dir" "<base>/carried" "--plugin-dir" "<base>/work/.niwa/marketplaces/market/current/plugins/demo" "--plugin-dir" "<base>/work/<instance-1>/.niwa/plugin/niwa"
++ stdout|003 "  permission mode: default"
++ start claude --bg #1 args = "--bg" "--resume" "00000002-0000-4000-8000-000000000000" "--permission-mode" "default" "--settings" ... "--plugin-dir" "<base>/carried" "--plugin-dir" "<base>/work/.niwa/marketplaces/market/current/plugins/demo" "--plugin-dir" "<base>/work/<instance-1>/.niwa/plugin/niwa"
 + file home/.claude/jobs/00000002/state.json mode -rw-------
 + file home/.claude/jobs/00000002/state.json:.cwd = "<base>/work/<instance-1>"
 + file home/.claude/jobs/00000002/state.json:.sessionId = "00000002-0000-4000-8000-000000000000"
