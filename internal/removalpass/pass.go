@@ -470,7 +470,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		unitCtx, cancelUnit := context.WithTimeout(ctx, unitBudget)
 		// A copy per unit, so the unit's contexts stay with it: what units
 		// share (the listing cache, the sessions, the policy) is behind
-		// pointers set in setup, and takeUnit changes only the copy's ctx.
+		// pointers set in setup, and TakeUnit changes only the copy's ctx.
 		u := *a
 		u.Ctx, u.passCtx = unitCtx, ctx
 		take := u.TakeUnit(t, steps)

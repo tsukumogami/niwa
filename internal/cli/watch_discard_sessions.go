@@ -21,7 +21,7 @@ import (
 //     may be there;
 //   - a session record that can't be read, when no readable one names it.
 //
-// It is the reading destroy and the reap make (removalpass.PreflightKept, sessionStep), so
+// It is the reading destroy and the reap make (removalpass.PreflightKept, SessionStep), so
 // discard never removes an instance either would keep for a session. A session
 // store or a listing that can't be read keeps too. An instance that is gone
 // holds no session.

@@ -58,7 +58,7 @@ const (
 // reason. No path through the pass builds one; a test fails if one prints.
 const notReachedUnrecorded = "not reached: no reason was recorded"
 
-// verdictLabel is what a unit's verdict prints as.
+// VerdictLabel is what a unit's verdict prints as.
 func (u UnitVerdict) VerdictLabel() string {
 	if !u.Reached {
 		if u.Gone {

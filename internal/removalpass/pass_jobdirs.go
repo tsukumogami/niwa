@@ -28,7 +28,7 @@ type UnitJobDirs struct {
 	own DoomedJobDir
 	// ownBefore is what own keeps for when judged without the instance,
 	// read before the rule judged the unit. A link to the instance keeps
-	// there and not in the rule, so recheckJobDirs looks only for what is new.
+	// there and not in the rule, so RecheckJobDirs looks only for what is new.
 	ownBefore []removal.Check
 	// alone is every other mapped session's, each judged without the
 	// instance.
@@ -38,7 +38,7 @@ type UnitJobDirs struct {
 	Keeps []removal.Check
 }
 
-// placeJobDirs finds the job directories of the unit's sessions and sets the
+// PlaceJobDirs finds the job directories of the unit's sessions and sets the
 // unit's own, with the session it belongs to. It reads every mapped Claude
 // session, not only those Claude Code lists, so a session listed later in the
 // pass has had its directory judged. With no directory to set, the unit keeps
@@ -169,7 +169,7 @@ func keepRecordJobDir(instancePath string, jobs []DoomedJobDir) (int, *removal.C
 	return own, nil
 }
 
-// withJobDirs adds to v, the rule's verdict on the unit, what dirs adds: the
+// WithJobDirs adds to v, the rule's verdict on the unit, what dirs adds: the
 // session each check in the unit's own job directory is about, the verdict of
 // every directory judged alone, and why any couldn't be found.
 func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJobDirs) removal.Verdict {
@@ -190,7 +190,7 @@ func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJ
 	return v
 }
 
-// recheckJobDirs is the last read of the job directories before the first
+// RecheckJobDirs is the last read of the job directories before the first
 // removal. The re-read and the check after the flip cover only repositories
 // the rule found, so it judges every directory again, for work put there since
 // (while the gate ran, say). It also checks that the directory of every

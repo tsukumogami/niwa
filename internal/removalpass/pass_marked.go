@@ -85,7 +85,7 @@ type UnitOutcome struct {
 	KeptEntry string
 }
 
-// notReached reports whether the pass didn't reach the unit, or was cut
+// NotReached reports whether the pass didn't reach the unit, or was cut
 // short in it. A unit whose lock was held or that is gone isn't counted.
 func (o UnitOutcome) NotReached() bool {
 	return !o.NoRecord && o.Reach != ReachDone
@@ -306,7 +306,7 @@ type markedVetRefusal struct {
 	Answer       string
 }
 
-// markedSessions is the unit's mapped Claude sessions the pass's listing
+// MarkedSessions is the unit's mapped Claude sessions the pass's listing
 // holds, none of them running, or the reason the unit keeps: a store or
 // listing that can't be read, a damaged record that may name the unit, or a
 // session running in the instance under a mapped id or any other.
@@ -329,7 +329,7 @@ func (a *PassActor) MarkedSessions(t PassUnit) ([]ClaudeSessionRow, KeepWhy) {
 	return remove, KeepWhy{}
 }
 
-// markedRemovals is a marked unit's session step: its markedSessions, which
+// markedRemovals is a marked unit's session step: its MarkedSessions, which
 // the reap will pass to claude rm, each with its job directory vetted. It
 // returns the sessions, or a keep reason, or, when the vet fails, the refusal
 // to record against the mark.
@@ -354,7 +354,7 @@ const (
 	MarkStepClaudeRm = "claude rm"
 )
 
-// lastMarkedSessionCheck is a marked unit's last full read before the first
+// LastMarkedSessionCheck is a marked unit's last full read before the first
 // removal: the session store read again and a fresh claude agents listing.
 // Every mapped Claude session the listing holds must be one of chosen, the
 // sessions the session step chose to remove, listed under the same id and
