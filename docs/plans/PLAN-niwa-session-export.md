@@ -171,11 +171,11 @@ Step 4 needs nothing of this step but changes some of the same files, so this st
 
 **Goal**: The outside program asks the library who is running it, and may claim to be a person, an agent or unknown. It gets what niwa's stop and removal commands would work out for the same process, or something narrower. No claim, build tag or environment variable of a host program makes the answer wider.
 
-The placement is `callerplace.PlaceWithSessionRecord`, the one `niwa stop`, `retire`, `destroy`, `reset`, `cleanup` and `dispatch` use, unchanged. A new `callerplace.Narrow` takes what it worked out and the claim, in the order person, agent, unknown. When the claim changes the kind, the session is cleared and the evidence is the new constant `callerplace.EvidenceNarrowedByClaim`, which no placement records. When it doesn't, the worked-out value comes back untouched. A claim the library doesn't recognize counts as unknown. `CallerStanding` returns no error: a workspace root that isn't absolute counts as no root, so the answer gives a kind and names no session. `unattendedPerson` in `internal/cli` stays as it is and matches `EvidenceNoTerminal` exactly; the library doesn't call it.
+The placement is `callerplace.PlaceWithSessionRecord`, the one `niwa stop`, `retire`, `destroy`, `reset`, `cleanup` and `dispatch` use, unchanged. A new `callerplace.Narrow` takes what it worked out and the claim, in the order person, agent, unknown. When the claim changes the kind, the session is cleared and the evidence is the new constant `callerplace.EvidenceNarrowedByClaim`, which no placement records. When it doesn't, the worked-out value comes back untouched. A claim the library doesn't recognize counts as unknown. `CallerStanding` returns no error: a workspace root that isn't absolute counts as no root, so the answer gives a kind and names no session. A configuration refresh that has moved the workspace's `.niwa` aside does the same to the session's name: the call reads the mappings as they are, never puts the directory back, and can only answer with less. `unattendedPerson` in `internal/cli` stays as it is and matches `EvidenceNoTerminal` exactly; the library doesn't call it.
 
 `internal/callerplace` stops importing `internal/testhook`. `walkReader` reads `testhook.AncestryStopPID` today; the stop becomes an unexported value set by one install function, whose only caller is the file in `internal/cli` built under `niwa_functional` that calls `testhook.Enable`. `recorded_test.go` and the functional suite set the variable that hook reads for niwa's own functional binary, which must still honor it.
 
-This step needs nothing of step 3, which changes some of the same files, so it keeps its additions apart: the outside program's part goes in `compat/consumer/standing.go` with one flag and one case in `main.go`, the overlap test is a function of its own in `standing_test.go`, and the guide's section goes directly before "Published formats".
+Step 3's `SessionAuthority` and `ReadLaunchRecords` are in, and this step changes neither. Its own parts stay apart from theirs: the outside program's part goes in `compat/consumer/standing.go` with one flag and one case in `main.go`, the overlap test is a function of its own in `standing_test.go`, and the guide's section goes directly before "Published formats".
 
 **Acceptance Criteria**:
 
@@ -191,17 +191,18 @@ This step needs nothing of step 3, which changes some of the same files, so it k
 - [ ] A source test fails when a file of `internal/callerplace` carries a build constraint other than operating system or architecture, or imports `internal/testhook`, and when a file outside the command package's functional-build one calls the install function.
 - [ ] A test over the exported names fails when `CallerStanding` has a parameter other than the workspace root and the claim, and when a covered package exports a package variable whose type isn't `error`.
 - [ ] A relative workspace root gives the kind the same call gives for no root, and names no session.
+- [ ] With the workspace's `.niwa` moved aside, as a refresh leaves it, a call from inside a dispatched session never gets a person and names no session its records don't show, and the call leaves the workspace's files as they were.
 - [ ] The outside program's standard output and standard error hold only what it wrote itself, and its exit status is the one its `main` returns.
 - [ ] The outside program still builds with `CGO_ENABLED=0`, the modules its build compiles packages from are on the committed list, and niwa's command package isn't compiled. The source tests cover each package this step brings in.
-- [ ] Under `go test -race`, `CallerStanding` overlaps itself, `ListSessions`, `LockInstance` with `Release`, and `RemovalVerdict`, on one instance and on two. No race is reported and every answer is one the call gives alone.
+- [ ] Under `go test -race`, `CallerStanding` overlaps itself, `ListSessions`, `LockInstance` with `Release`, `RemovalVerdict`, `SessionAuthority` and `ReadLaunchRecords`, on one instance and on two. No race is reported and every answer is one the call gives alone.
 - [ ] The existing tests of the caller's placement and of the stop, retire, destroy, reset, cleanup and dispatch commands pass with no expected output changed.
-- [ ] The doc comment of `ClaimPerson` says it is the widest claim and never changes an answer. The guide's section says what each kind means, how a claim narrows, what `Narrowed` tells, and that a session named from an agent's own session record is weaker evidence than one named by caller key.
+- [ ] The doc comment of `ClaimPerson` says it is the widest claim and never changes an answer. The guide's section says what each kind means, how a claim narrows, what `Narrowed` tells, and that a session named from an agent's own session record is weaker evidence than one named by caller key. Where `authority.go` and the guide say "the evidence in that standing", they name `CallerStanding`.
 
 **Check**: With the outside program built from the checkout and the fixture workspace's root: run it at a pseudo-terminal with no claim, which prints a person, then with a claim of unknown, which prints unknown and that the claim narrowed the answer. Then run it with an agent's environment variable set and a claim of person: it prints an agent it can't identify, not a person.
 
 **Dependencies**: Step 1
 
-**Files**: `standing.go`, `standing_test.go`, `internal/callerplace/`, `internal/cli/testhook_functional.go`, `internal/cli/`, `source_test.go`, `compat/consumer/standing.go`, `compat/consumer/main.go`, `docs/guides/library.md`
+**Files**: `standing.go`, `standing_test.go`, `authority.go`, `internal/callerplace/`, `internal/cli/testhook_functional.go`, `internal/cli/`, `source_test.go`, `compat/consumer/standing.go`, `compat/consumer/main.go`, `docs/guides/library.md`
 
 ### Step 5: renaming an exported function fails the compatibility check by name unless the change is declared breaking
 
