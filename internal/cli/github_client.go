@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/github"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/testhook"
@@ -30,8 +29,9 @@ var releaseAPIURLLoopbackHTTP = testhook.ReleaseAPIURLAcceptsLoopbackHTTP
 // no user, password, query, fragment or control character. The error names
 // the variable and the reason, never the value, which can hold a password.
 //
-// It is the one place a command checks the variable: newGitHubClient and
-// release add both go through it, so their rules can't drift apart.
+// newGitHubClient and release add both go through it, so their rules can't
+// drift apart. A scheduled niwa watch pass and niwa watch schedule call
+// watch's check themselves.
 func checkedGitHubAPIURL() (string, error) {
 	v := os.Getenv(gitHubAPIURLEnv)
 	if v == "" {
@@ -59,33 +59,21 @@ func loopbackHTTPURL(v string) bool {
 	return watch.CheckEndpointValue(gitHubAPIURLEnv, "https"+v[len("http"):]) == nil
 }
 
-// gitHubAPIURLError is a command's refusal to build a GitHub client for a
-// NIWA_GITHUB_API_URL that fails the check. Its text never holds the value.
-type gitHubAPIURLError struct{ err error }
-
-func (e *gitHubAPIURLError) Error() string {
-	return fmt.Sprintf("%v, so niwa sent it no request; correct it, or unset it to use GitHub's own API", e.err)
-}
-
-func (e *gitHubAPIURLError) Unwrap() error { return e.err }
-
-// RefusalReason is the word a --json refusal carries.
-func (e *gitHubAPIURLError) RefusalReason() string { return clidoc.ReasonGitHubAPIURLInvalid }
-
 // checkGitHubAPIURL refuses a NIWA_GITHUB_API_URL newGitHubClient would
 // refuse. A command that makes something before it needs the client calls it
 // first, on the paths that go on to build one, so a refusal leaves nothing
-// behind.
+// behind. A command with --json gives the refusal its reason word,
+// clidoc.ReasonGitHubAPIURLInvalid. The error never holds the value.
 func checkGitHubAPIURL() error {
 	if _, err := checkedGitHubAPIURL(); err != nil {
-		return &gitHubAPIURLError{err: err}
+		return fmt.Errorf("%w, so niwa sent it no request; correct it, or unset it to use GitHub's own API", err)
 	}
 	return nil
 }
 
 // newGitHubClient returns the GitHub client a command sends its token with,
-// or a *gitHubAPIURLError when NIWA_GITHUB_API_URL is set to an address that
-// fails the check. token is asked for only once the address has passed.
+// or checkGitHubAPIURL's error when NIWA_GITHUB_API_URL is set to an address
+// that fails the check. token is asked for only once the address has passed.
 //
 // Every command builds its client here. The callers that don't are listed,
 // each with its reason, in TestGitHubClientsAreBuiltInOnePlace.

@@ -458,7 +458,8 @@ and what is wrong with it, never the value. Unset, niwa uses
 pass checks the value ([watch-scheduling.md](watch-scheduling.md)). A
 `niwa watch` pass you start by hand, `niwa watch open` and the lookup of the
 account a review posts as use whatever the variable holds, and send the token
-there.
+there. When such a pass goes on to make an instance for a review, it is refused
+at that point, with the token already sent.
 
 A command that provisions or updates an instance checks the value even when
 nothing in the workspace is on GitHub. These build no GitHub client and don't

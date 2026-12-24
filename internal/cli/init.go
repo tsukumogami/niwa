@@ -1096,7 +1096,9 @@ func contextOrBackground(ctx context.Context) context.Context {
 // initFetchesFromGitHub reports whether an init in mode from source asks
 // GitHub anything: for the source it clones, or for the overlay named with
 // --overlay or derived from that source. An address that doesn't parse counts,
-// and the fetch reports what is wrong with it.
+// and the fetch reports what is wrong with it. It follows the choice of
+// overlay buildInitState makes; keep the two in step, or a refusal comes after
+// the workspace directory is made.
 func initFetchesFromGitHub(mode initMode, source string) bool {
 	if mode == modeClone {
 		if src, err := parseInitSource(source); err != nil || src.IsGitHub() {
@@ -1180,6 +1182,7 @@ func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*wo
 
 	default:
 		// Convention discovery in modeClone: derive URL from the workspace source.
+		// initFetchesFromGitHub makes the same choice before anything is made.
 		if mode == modeClone && source != "" {
 			conventionURL, ok := config.DeriveOverlayURL(source)
 			if ok {
