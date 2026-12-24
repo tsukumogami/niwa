@@ -1072,7 +1072,8 @@ many instances hold it, and sends at most 300 requests. It stops asking at that
 limit, and at the first answer that is a rate limit or refuses the login. The
 output then ends with why the run stopped and the names of the instances with a
 branch it didn't look up. Such an instance is normally kept, with a `forge`
-check saying its pull request wasn't checked. Two rare cases look different:
+check saying its pull request wasn't checked. Some rare cases look different,
+and in none of them does the missing lookup let an instance go:
 
 - The missing lookup wasn't needed. A recorded release covers the branch, or
   another branch on the remote holds its commits and GitHub had already
@@ -1080,6 +1081,10 @@ check saying its pull request wasn't checked. Two rare cases look different:
   prints as `reap` when nothing else keeps it, though it's named at the end.
 - The instance's own 30 seconds ran out. It prints as `not reached:` with what
   ran out of time, and without its checks. It counts as kept.
+- Another check reports the commits. A commit checked out without a branch (a
+  detached HEAD) is kept by a `scan` check answered `held`, whose text says the
+  pull request wasn't checked. When git refuses to count a branch's commits, a
+  `scan` check says that instead. The instance is kept.
 
 The pass takes instances in random order, so the next run leaves out different
 ones; `niwa reap --verdict-only <instance>` checks one of them. A 404, or a
