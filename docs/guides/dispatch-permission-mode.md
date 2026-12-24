@@ -347,8 +347,9 @@ A niwa older than this limit let a session start a worker in any mode.
   same record. To get a wider mode, dispatch the session's work again with that
   mode, or dispatch the worker yourself from a terminal at the workspace root.
 - With no mode from any source, a worker started by a dispatched session, or by
-  an agent session niwa can't tell apart from one, now starts in `default`, or in the dispatcher's mode when `default` isn't within it,
-  rather than in the mode your own Claude Code settings name, `plan` included.
+  an agent session niwa can't identify, now starts in `default`, or in the
+  dispatcher's mode when `default` isn't within it, rather than in the mode your
+  own Claude Code settings name, `plan` included.
   A dispatcher in `bypassPermissions` changes nothing.
 - Scheduled jobs and other programs with no terminal get workers in the mode
   your own dispatches give, which can be wider than the `default` some earlier

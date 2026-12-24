@@ -294,7 +294,9 @@ processes above it. So a dispatch from a program with no terminal (cron, a
 launchd job, a systemd unit, a CI runner, a desktop app) holds what the same
 dispatch would from your terminal, and needs no machine setting. One from an
 agent session is that session's, and holds no more than that session does.
-When niwa detects an agent but can't tell which session it is, the worker
+What niwa can't tell counts as the person's, and the launch record then says
+when there was no terminal, which program asked and which process couldn't be
+read. When niwa detects an agent but can't tell which session it is, the worker
 holds no authority, and asking for one by name is refused.
 
 Every worker's prompt starts with its authority block: its principal, its

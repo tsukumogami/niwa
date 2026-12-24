@@ -84,12 +84,12 @@ or a script with no terminal changes a grant as the person does. What niwa
 can't tell counts as the person's, and the history entry then says when there
 was no terminal, which program asked and which process couldn't be read. A
 person may change any dispatched session. A dispatched session its caller key
-identifies may change only the sessions it dispatched itself: changing itself is refused with self-change,
-and any other session (a grandchild, a sibling's child, a session a person
-started) with not-dispatcher, read from the target's record at the workspace
-root. An agent session niwa can't match to one it dispatched in this workspace
-is refused with caller-unplaced. Only a person gives
-the pass-on right: a session running --add-pass-on is refused with
+identifies may change only the sessions it dispatched itself: changing itself
+is refused with self-change, and any other session (a grandchild, a sibling's
+child, a session a person started) with not-dispatcher, read from the target's
+record at the workspace root. An agent session niwa can't match to one it
+dispatched in this workspace is refused with caller-unplaced. Only a person
+gives the pass-on right: a session running --add-pass-on is refused with
 person-only, after self-change and not-dispatcher. --remove-pass-on keeps
 the removal rule, so a session may take the right away from a session it
 dispatched.

@@ -968,10 +968,10 @@ func (c callerSession) attended(stderr io.Writer, command, target, route string)
 	return c
 }
 
-// atRoot identifies the caller of niwa watch decide, and of a dispatch niwa
-// detected an agent session behind, at the workspace root or inside an
-// instance. It decides whether the caller is held as an agent session
-// (RootAgent): an agent variable or a caller key is set, or, with neither, an
+// atRoot identifies the caller of niwa watch decide, whose check watch review
+// open and edit share, and of a dispatch niwa detected an agent session behind,
+// at the workspace root or inside an instance. It decides whether the caller is
+// held as an agent session (RootAgent): an agent variable or a caller key is set, or, with neither, an
 // ancestor process is an agent, its ancestors can't be read, or it has no
 // controlling terminal. The last is what an agent's child looks like once it
 // has left the agent's process tree and cleared its environment, and what

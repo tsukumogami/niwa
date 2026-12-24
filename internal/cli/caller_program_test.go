@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -170,7 +171,11 @@ func TestCallerProgramHelper_Launch(t *testing.T) {
 	wantPersonsAct(t, launch, "no controlling terminal", "asked by callerprogram")
 }
 
-// recordText is rec as niwa writes it, under one dispatch id.
+// recordTimes matches the times a record holds, such as a grant's since.
+var recordTimes = regexp.MustCompile(`"\d{4}-\d\d-\d\dT[^"]*Z"`)
+
+// recordText is rec as niwa writes it, under one dispatch id and with its
+// times evened out, since the dispatches it compares run one after the other.
 func recordText(t *testing.T, rec authority.Record) string {
 	t.Helper()
 	rec.DispatchID = parentDispatchID
@@ -178,7 +183,7 @@ func recordText(t *testing.T, rec authority.Record) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return recordTimes.ReplaceAllString(string(b), `"time"`)
 }
 
 // wantPersonsAct checks the launch record says the launch is a person's and
