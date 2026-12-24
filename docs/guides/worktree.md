@@ -996,8 +996,10 @@ which every read of the default failed the same way, with more than one read,
 says so once more at the end, so a network failure reads as one cause.
 
 A reap sweep sends GitHub at most 60 requests, and none after GitHub answers
-with a rate limit or refuses the login. A branch it didn't ask about is kept,
-and one line at the end says why the sweep stopped asking. The sweep in front of
+with a rate limit or refuses the login. After that it keeps each branch only a
+pull request could prove merged, and still deletes one it can prove without
+asking, by the default branch or a release. One line at the end says why the
+sweep stopped asking. The sweep in front of
 a launch (`niwa dispatch`, `niwa create` and `niwa watch`) asks GitHub nothing
 while free disk is under the [launch floor](launch-admission.md), unless the
 launch has `--skip-admission`: it still removes the worktrees, but keeps each

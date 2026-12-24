@@ -1069,15 +1069,23 @@ is a could-not-check item, never a removable instance. See
 
 One `niwa reap --verdict-only` run asks GitHub about a branch once, however
 many instances hold it, and sends at most 300 requests. It stops asking at that
-limit, and at the first answer that is a rate limit or refuses the login. An
-instance with a branch it didn't look up is kept as could not check, unless a
-recorded release covers that branch, and the output ends with why the run
-stopped and which instances those are. The pass
-takes instances in random order, so the next run leaves out different ones;
-`niwa reap --verdict-only <instance>` checks one of them. A 404, or a refusal
-that is about one repository, keeps the instances holding that repository's
-branches and stops nothing else. The answers last for the run only: a removal
-asks GitHub again.
+limit, and at the first answer that is a rate limit or refuses the login. The
+output then ends with why the run stopped and the names of the instances with a
+branch it didn't look up. Such an instance is normally kept, with a `forge`
+check saying its pull request wasn't checked. Two rare cases look different:
+
+- The missing lookup wasn't needed. A recorded release covers the branch, or
+  another branch on the remote holds its commits and GitHub had already
+  answered for that one. The instance has no `forge` check for the branch, and
+  prints as `reap` when nothing else keeps it, though it's named at the end.
+- The instance's own 30 seconds ran out. It prints as `not reached:` with what
+  ran out of time, and without its checks. It counts as kept.
+
+The pass takes instances in random order, so the next run leaves out different
+ones; `niwa reap --verdict-only <instance>` checks one of them. A 404, or a
+refusal that is about one repository, stops nothing else: only that
+repository's branches go unchecked. The answers last for the run only.
+`niwa destroy`, `niwa cleanup` and `niwa reset` ask GitHub again.
 
 `niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
 a person's direct request, and removes or resets the instance whatever these

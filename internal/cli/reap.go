@@ -278,8 +278,8 @@ printed as soon as the instance is judged; one whose time ran out is printed
 as not reached, naming the check that ran out of time, and one whose instance
 was removed after the pass listed it says so. One run asks GitHub about each
 branch once and sends it at most 300 requests. At that limit, at a rate limit
-or when GitHub refuses the login it stops asking, keeps every instance it
-couldn't check and names them at the end. --json prints the same as a niwa.verdicts/v1
+or when GitHub refuses the login it stops asking, and names at the end the
+instances with a branch it didn't look up. --json prints the same as a niwa.verdicts/v1
 document, in which a reader that ignores unknown members still reads every
 older field. When the workspace's removal settings are invalid, or the pass
 can't run, or the instances can't be listed or the working directory can't be

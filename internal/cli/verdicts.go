@@ -124,8 +124,10 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 
 // printLookupStop says, once and after every verdict, why a run stopped asking
 // GitHub and which units it left without that check. A branch's own line only
-// says it wasn't checked. The verdict stays on the instance's own line: one
-// named here is kept unless a recorded release covers the branch.
+// says it wasn't checked. A name here is no verdict, which stays on the
+// instance's own line: normally a keep, but the missing lookup keeps nothing
+// when a release or another live remote branch covers the commits, and an
+// instance whose time ran out prints as not reached.
 func printLookupStop(w io.Writer, s *lookupStop) {
 	if s == nil {
 		return

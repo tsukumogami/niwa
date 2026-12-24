@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -143,9 +144,25 @@ func TestRefusedLaunch_OneThatGoesAheadAsks(t *testing.T) {
 	}
 }
 
-// create passes its own --skip-admission to the sweep, as dispatch does.
+// create passes its own --skip-admission to the sweep, as dispatch does. The
+// new instance's lock is held, so create stops right after the disk check: a
+// create that went on would clone the fixture's repository from github.com.
 func TestRefusedLaunch_CreateSkippingTheCheckAsks(t *testing.T) {
-	_, _, sts := newRefusedLaunchFixture(t, 2)
+	shortLockWait(t, 100*time.Millisecond)
+	_, f, sts := newRefusedLaunchFixture(t, 2)
+	root, err := filepath.EvalSymlinks(filepath.Dir(f.root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "testws+held")
+	unlock, err := takeInstanceLock(target, "removal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	prevName := createName
+	createName = "held"
+	t.Cleanup(func() { createName = prevName })
 	stubFree(t, 1<<30, nil)
 	gh := newFakeGitHub(t, noPullRequests)
 	prev := createSkipAdmission
@@ -156,8 +173,13 @@ func TestRefusedLaunch_CreateSkippingTheCheckAsks(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetContext(context.Background())
-	// The sweep comes before anything create could fail on past the check.
-	captureOSStderr(t, func() { _ = runCreate(cmd, nil) })
+	stderr := captureOSStderr(t, func() { err = runCreate(cmd, nil) })
+	if err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("create didn't stop at the held lock: %v\n%s", err, stderr)
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Errorf("create went on past the held lock and made %s (%v)", target, statErr)
+	}
 	if got := gh.asked(); len(got) != len(sts) {
 		t.Errorf("the sweep sent %d requests, want one a branch: %q", len(got), got)
 	}
