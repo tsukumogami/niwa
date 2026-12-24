@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +160,26 @@ func TestReleaseLogDocumentNamesWhoReleasedEachItem(t *testing.T) {
 	item := r.Released[0]
 	if item.Name != "feature" || item.Check != "unchecked" || item.Cause != release.CauseNotGitHub || item.ReleasedBy != release.AttributionPerson {
 		t.Fatalf("released item = %+v", item)
+	}
+}
+
+// A commit the removal rule let go is in the log's document and its text
+// with the reason, and a removal that let only commits go is listed.
+func TestReleaseLogNamesTheCommitsLetGo(t *testing.T) {
+	at := time.Date(2026, 11, 2, 3, 4, 5, 0, time.UTC)
+	gone := release.LetGo{Repo: "tools/app", Commit: stubItemCommit, Subject: "work", Reason: "a held commit has the same files"}
+	bad := gone
+	bad.Repo = "bad\x1bname"
+	recs := []release.Removal{{Instance: "inst", RemovedAt: at, LetGo: []release.LetGo{gone, bad}}}
+	doc := releaseLogDocument(recs)
+	if len(doc.Removals) != 1 || len(doc.Removals[0].LetGo) != 1 || doc.Removals[0].LetGo[0] != gone || doc.Removals[0].Released == nil {
+		t.Fatalf("document = %+v", doc)
+	}
+	var b bytes.Buffer
+	writeReleaseLog(&b, recs[:1])
+	want := "2026-11-02T03:04:05Z  instance inst  tools/app commit " + stubItemCommit + "  let go: a held commit has the same files\n"
+	if !strings.HasPrefix(b.String(), want) || strings.Contains(b.String(), "\x1b") {
+		t.Errorf("text = %q; want it to start %q", b.String(), want)
 	}
 }
 

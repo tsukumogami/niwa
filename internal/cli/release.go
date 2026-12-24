@@ -223,6 +223,8 @@ type releaseLogRemoval struct {
 	Instance  string           `json:"instance"`
 	Released  []releaseLogItem `json:"released"`
 	Waived    []clidoc.Waived  `json:"waived,omitempty"`
+	// LetGo are the commits only a clone's logs held that the rule let go.
+	LetGo []release.LetGo `json:"let_go,omitempty"`
 }
 
 // releaseLogDoc is the niwa.release.log/v1 document, newest removal first.
@@ -281,10 +283,11 @@ document on a refusal.`,
 func newReleaseLogCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "log [<instance>]",
-		Short: "List the removals that let released work go",
-		Long: `List the record of every removal that let released work go, newest first,
-one line per released item. Records are kept for 30 days after the removal and
-outlive the instance they name.
+		Short: "List the removals that let released work or leftover commits go",
+		Long: `List the record of every removal that let released work go, or a commit only
+its clone's logs held, newest first: one line per released item, and one per
+commit with the reason it could go. Records are kept for 30 days after the
+removal and outlive the instance they name.
 
 --json prints one niwa.release.log/v1 document, or a niwa.refusal/v1 document
 on a refusal.`,
@@ -1015,16 +1018,24 @@ func releaseLogDocument(recs []release.Removal) releaseLogDoc {
 			}
 			rec.Waived = append(rec.Waived, entry)
 		}
+		for _, c := range r.LetGo {
+			repo, ok1 := clidoc.Clean(c.Repo)
+			commit, ok2 := clidoc.Clean(c.Commit)
+			reason, ok3 := clidoc.Clean(c.Reason)
+			if ok1 && ok2 && ok3 {
+				rec.LetGo = append(rec.LetGo, release.LetGo{Repo: repo, Commit: commit, Subject: cleanOrEmpty(c.Subject), Reason: reason})
+			}
+		}
 		doc.Removals = append(doc.Removals, rec)
 	}
 	return doc
 }
 
-// writeReleaseLog prints one line per released item of every record, newest
-// removal first.
+// writeReleaseLog prints one line per released item and per commit let go of
+// every record, newest removal first.
 func writeReleaseLog(w io.Writer, recs []release.Removal) {
 	if len(recs) == 0 {
-		fmt.Fprintln(w, "niwa: no removal let released work go in the last 30 days")
+		fmt.Fprintln(w, "niwa: no removal let released work go, or a leftover commit, in the last 30 days")
 		return
 	}
 	for _, r := range recs {
@@ -1036,6 +1047,11 @@ func writeReleaseLog(w io.Writer, recs []release.Removal) {
 			fmt.Fprintf(w, "%s  instance %s  %s %s %s at %s  %s  %s  released by %s\n",
 				r.RemovedAt.UTC().Format(time.RFC3339), r.Instance, rel.Item.Repo, rel.Item.Kind, rel.Item.Name,
 				rel.Commit, rel.Proof, check, rel.ReleasedBy.Kind)
+		}
+		for _, c := range r.LetGo {
+			fmt.Fprintf(w, "%s  instance %s  %s commit %s  let go: %s\n",
+				r.RemovedAt.UTC().Format(time.RFC3339), r.Instance, removal.ScrubEvidence(c.Repo, 200), removal.ScrubEvidence(c.Commit, 64),
+				removal.ScrubEvidence(c.Reason, 200))
 		}
 	}
 }

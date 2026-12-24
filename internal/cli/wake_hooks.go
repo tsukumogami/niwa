@@ -1506,14 +1506,23 @@ func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
 }
 
 // wakePersonTurnOf is the person's last turn in the session s names, at now,
-// by sessionlist.LastPersonTurn: the read the removal keep's activity window uses. The
+// by sessionlist.ScanPersonTurn: the read the removal keep's activity window uses. The
 // transcript and the ledger read are the ones under the id the session runs
 // under now, where a person's turn and the wake's ledger entry land.
+//
+// A last turn that could only sit before the part of a long transcript the
+// read reached is none here, once the first dated line read, and everything
+// read that could be a person's, are as old as the quiet period: the turn then
+// holds no wake, and with no time known it leaves the wake count as recorded.
+// Otherwise a long session nobody types in could never be woken.
 func wakePersonTurnOf(s workerSnapshot, now time.Time) activity.Activity {
 	v := s.View
 	c := sessionlist.NewCandidate(workspace.CanonicalPath(v.Root), v.Mapping, v.Record)
 	c.SessionID, c.InstancePath = v.running(), v.InstancePath
-	person, _ := sessionlist.LastPersonTurn(c, now)
+	person, _, res := sessionlist.ScanPersonTurn(c, now)
+	if activity.QuietBeyondRead(res, person, now, wakeQuietPeriod) {
+		return activity.Activity{State: activity.StateNone}
+	}
 	return person
 }
 

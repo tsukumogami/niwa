@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -195,7 +196,7 @@ func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJ
 // (while the gate ran, say). It also checks that the directory of every
 // session in chosen, the ones claude rm is about to be given, was judged: a
 // session can be mapped, or its mapping become readable, after the unit was.
-func (a *PassActor) RecheckJobDirs(unit removal.Unit, dirs UnitJobDirs, chosen []ClaudeSessionRow) KeepWhy {
+func (a *PassActor) RecheckJobDirs(unit removal.Unit, dirs UnitJobDirs, chosen []ClaudeSessionRow, letGo []release.LetGo) KeepWhy {
 	again := dirs.alone
 	if dirs.own.Dir != "" {
 		again = append([]DoomedJobDir{dirs.own}, again...)
@@ -227,6 +228,9 @@ func (a *PassActor) RecheckJobDirs(unit removal.Unit, dirs UnitJobDirs, chosen [
 		}
 		if c, ok := v.First(); ok {
 			return KeepWhy{Reason: "changed during the pass: " + c.Evidence, Answer: VerdictAnswer(v)}
+		}
+		if len(LetGoNotIn(v.LetGo, letGo)) > 0 {
+			return HeldWhy("changed during the pass: " + j.Label() + "a commit was left behind in it, which the removal record wouldn't list")
 		}
 	}
 	return KeepWhy{}

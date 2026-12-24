@@ -170,7 +170,7 @@ func holdsSession(rows []removalpass.ClaudeSessionRow, s removalpass.ClaudeSessi
 //     no command and keeps the mapping.
 //
 // A failed or timed-out on-reap run keeps the mapping, and the next reap that
-// finds the session gone runs the command again (see on_reap.go).
+// finds the session gone runs the command again (see removalpass.OnReapStep).
 //
 // Every failure is reported and swallowed, the same contract as destroy's
 // plugin-record and trust cleanup: by the time this runs the user has asked
@@ -193,14 +193,18 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 // deleted once the command succeeds, and a failed command keeps it for the
 // next reap. It runs after the instance's directory is removed, on every
 // route, so a command that looks at the instance's path sees it gone.
-func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []workspace.SessionMapping) {
+//
+// It reports whether a command was started, which is false when the workspace
+// declares none.
+func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []workspace.SessionMapping) bool {
 	if len(mappings) == 0 {
-		return
+		return false
 	}
 	onReap := removalpass.NewOnReapStep(workspaceRoot, out)
 	for _, m := range mappings {
 		onReap.Settle(m)
 	}
+	return onReap.Ran
 }
 
 // removeOwningSessionsListed is removeOwningSessions reading the sessions

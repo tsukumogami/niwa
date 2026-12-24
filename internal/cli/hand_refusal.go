@@ -400,7 +400,7 @@ var handNextSteps = map[string]string{
 
 	"check:" + string(removal.CheckHold):       "a hold marker: remove .niwa/dispatch-retain once the instance is no longer needed",
 	"check:" + string(removal.CheckRecords):    "unreadable records: make the instance's .niwa directory readable, then run " + stepVerb + " again",
-	"check:" + string(removal.CheckRepository): "work in a repository (a tag, a branch, an ignored file, an index flag): push it, or for a branch a merged pull request holds, run `niwa release add`; copy out a file and delete it",
+	"check:" + string(removal.CheckRepository): "work in a repository (a commit, a tag, a branch, an ignored file, an index flag): push it, or for a branch a merged pull request holds, run `niwa release add`; copy out a file and delete it",
 	"check:" + string(removal.CheckOutside):    "files outside every repository: copy them out of the instance, then delete them",
 
 	"loss:" + string(workspace.LossWorkingTreeDirty): "dirty or untracked files: " + stepCopyOut,

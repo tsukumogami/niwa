@@ -364,7 +364,7 @@ func TestJudgeJobDir_IgnoresDiscardedPaths(t *testing.T) {
 func TestRecheckJobDirs_AFailedListingIsCouldNotCheck(t *testing.T) {
 	failJobsRoot(t, 1, errors.New("input/output error"))
 	a := &removalpass.PassActor{JobsDir: t.TempDir()}
-	why := a.RecheckJobDirs(removal.Unit{}, removalpass.UnitJobDirs{}, []removalpass.ClaudeSessionRow{removalpass.MappedSessionRow(passSessionID)})
+	why := a.RecheckJobDirs(removal.Unit{}, removalpass.UnitJobDirs{}, []removalpass.ClaudeSessionRow{removalpass.MappedSessionRow(passSessionID)}, nil)
 	if want := removalpass.FailedWhy(why.Reason); why.Reason == "" || why != want {
 		t.Fatalf("recheck = %+v; want a could-not-check keep", why)
 	}

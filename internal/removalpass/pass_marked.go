@@ -392,16 +392,17 @@ func (a *PassActor) LastMarkedSessionCheck(t PassUnit, chosen []ClaudeSessionRow
 // first failure stops the rest and is returned as the disagreement. The
 // count is how many calls had removed a session before that, so the caller
 // knows whether anything is already gone.
-func (a *PassActor) removeMarkedSessions(chosen []ClaudeSessionRow) (int, *removal.Disagreement) {
-	removed := 0
+func (a *PassActor) removeMarkedSessions(chosen []ClaudeSessionRow) (removed int, ran bool, d *removal.Disagreement) {
 	for _, s := range chosen {
 		ctx := WithRemovalSession(WithClaudeCalls(a.Ctx, a.claude), s.SessionID)
-		if _, err := RemoveClaudeSessionFunc(ctx, s.ID); err != nil {
-			return removed, &removal.Disagreement{Step: MarkStepClaudeRm, Message: err.Error()}
+		_, err := RemoveClaudeSessionFunc(ctx, s.ID)
+		ran = ran || !ClaudeRmNeverRan(err)
+		if err != nil {
+			return removed, ran, &removal.Disagreement{Step: MarkStepClaudeRm, Message: err.Error()}
 		}
 		removed++
 	}
-	return removed, nil
+	return removed, ran, nil
 }
 
 // recordDisagreement records d against the unit's mark and returns it with
