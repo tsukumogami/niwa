@@ -150,6 +150,12 @@ git checkout -q main; put m.txt m; git commit -qm m; git push -q origin main; gi
 		{name: "made after the merge", script: `two; squash; git push -q origin main; git checkout -q topic; put c.txt c; git commit -qm mine; git checkout -q main; git branch -q -D topic`, lost: []string{"mine"}},
 		{name: "undone, then left", script: `git checkout -q --detach; put a.txt one; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git checkout -q topic`, lost: []string{"mine"}},
 		{name: "made in the same second as a held one", script: `put a.txt one; git commit -qm step; git checkout -q --detach HEAD~1; put b.txt b; git commit -qm step; git checkout -q topic; save`, lost: []string{"step"}},
+		{name: "two tries deleted together after other work", script: `put a.txt a; git commit -qm one; put a.txt b; put b.txt b; git commit -qm two; put c.txt c; git commit -qm c; git rm -q a.txt b.txt; git commit -qm clean; git reset -q --soft main; git commit -qm all; save`, lost: []string{"two"}},
+		{name: "two commits reverted as one", script: `put a.txt a; git commit -qm one; put b.txt b; git commit -qm two; put c.txt c; git commit -qm c; git revert -n HEAD~1 HEAD~2; git commit -q --no-edit; git reset -q --soft main; git commit -qm all; save`, lost: []string{"two"}},
+		{name: "undone together with pushed work", script: pushed + `put a.txt a; git commit -qm mine; git rm -q a.txt p.txt; git commit -qm clean; put c.txt c; git commit -qm c; git reset -q --soft origin/topic; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "reverted, then a like line elsewhere", script: `put a.txt "return nil"; git commit -qm mine; git revert --no-edit HEAD >/dev/null; put b.txt "return nil"; git commit -qm b; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "merged with nothing taken, then a like line elsewhere", script: pushed + `git checkout -q -b s main; put a.txt "return nil"; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; git branch -q -D s; put b.txt "return nil"; git commit -qm b; git reset -q --soft origin/topic; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "skipped in a rebase of a branch renamed after", script: conflict + `git rebase -q main >/dev/null 2>&1 || true; git rebase --skip >/dev/null 2>&1; put b.txt b; git commit -qm b; git branch -m topic other; git push -q origin other`, lost: []string{"one"}},
 		// Work its own line undid. The pushed commit has the files the line
 		// ends with, and nothing of the work.
 		{name: "tried, reverted and reset on a pushed branch", script: pushed + `put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git reset -q --hard origin/topic`, lost: []string{"mine"}},
@@ -338,6 +344,9 @@ func TestAnUnreachableRemoteLeavesALostCommitUnchecked(t *testing.T) {
 	v := Evaluate(context.Background(), h.unit(), h.policy(t))
 	if c := keepWith(t, v, `"mine"`, "couldn't be checked against the clone URL"); c.Class != KeepCouldNotCheck {
 		t.Errorf("class %v; want could not check", c.Class)
+	}
+	if len(v.Lost) != 1 || !v.Lost[0].Unasked {
+		t.Errorf("lost %+v; want one, marked as not asked about", v.Lost)
 	}
 }
 

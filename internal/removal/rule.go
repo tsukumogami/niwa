@@ -179,6 +179,10 @@ type Verdict struct {
 	// the flip read these same repositories and compare, so the unit
 	// is never walked a second time.
 	Repos []RepoRead
+	// Jobs are the verdicts of the job directories a hand removal judged on
+	// their own and added to this one. Their repositories aren't in Repos: two
+	// directories can hold one at the same path.
+	Jobs []Verdict
 	// Released are the items the repository check let go only because a
 	// release names them at their current commit, each once, in the order
 	// the check met them. A removal that acts on a reaping verdict writes

@@ -190,6 +190,9 @@ func judgeJobDirsAlone(ctx context.Context, env *removal.Env, workspaceRoot, ins
 func addJobVerdict(v, job removal.Verdict) removal.Verdict {
 	v.Checks = append(v.Checks, job.Checks...)
 	v.LetGo = append(v.LetGo, job.LetGo...)
+	if len(job.Repos) > 0 {
+		v.Jobs = append(v.Jobs, job)
+	}
 	if len(v.Checks) > 0 && v.Kind == removal.Reap {
 		v.Kind = removal.Keep
 	}

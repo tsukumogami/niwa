@@ -164,6 +164,151 @@ func TestDestroyWorkspace_WorkDoneWhileThePromptIsOpenKeepsEverything(t *testing
 	}
 }
 
+// The second judgment takes minutes, and only a comparison of each clone comes
+// after the session and worktree checks. A commit made in between must show.
+func TestDestroyWorkspace_ACommitAfterTheSecondLookKeepsEverything(t *testing.T) {
+	for _, tc := range []struct {
+		name, held string
+		work       func(t *testing.T, clone string) string
+		want       string
+	}{
+		{"on the branch", "", commitUnpushed, "ref refs/heads/main"},
+		{"left on a detached HEAD", "", func(t *testing.T, clone string) string {
+			passGit(t, clone, "checkout", "-q", "--detach")
+			id := commitUnpushed(t, clone)
+			passGit(t, clone, "checkout", "-q", "main")
+			return id
+		}, "git's logs in"},
+		{"amended and pushed", "", pushedAmendLeftover, "git's logs in"},
+		{"in an unlisted directory", "loose", commitUnpushed, "ref refs/heads/main"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lockTestHome(t)
+			root := destroyTestSetup(t, []string{"alpha"})
+			dir := filepath.Join("alpha", "tools")
+			if tc.held != "" {
+				dir = tc.held
+			}
+			cloneAt(t, root, root, dir)
+			prev := afterDestroyLook
+			afterDestroyLook = func(string) {
+				clone := filepath.Join(root, dir, "app")
+				if tc.held != "" {
+					found, _ := filepath.Glob(filepath.Join(root, workspace.HoldingPrefix+"*", "app"))
+					if len(found) != 1 {
+						t.Fatalf("held directories %v; want one", found)
+					}
+					clone = found[0]
+				}
+				tc.work(t, clone)
+			}
+			t.Cleanup(func() { afterDestroyLook = prev })
+
+			err, stderr := runWorkspaceDestroy(t, root)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("destroy --workspace = %v; want a refusal naming %q\n%s", err, tc.want, stderr)
+			}
+			assertInstancesExist(t, root, "alpha")
+			if recs := leftoverRecords(t, root); len(recs) != 0 {
+				t.Errorf("removal records %+v; want none", recs)
+			}
+			assertNoHolding(t, root)
+		})
+	}
+}
+
+// afterWorktrees removes worktrees for real and runs then once the nth is gone.
+type afterWorktrees struct {
+	left *int
+	then func()
+}
+
+func (r afterWorktrees) RemoveWorktree(instance, workTree, adminDir string) error {
+	err := removal.RemoveWorktree(instance, workTree, adminDir)
+	if *r.left--; *r.left == 0 {
+		r.then()
+	}
+	return err
+}
+
+// Removing the first instances can take long, and work can go on in a later
+// one, which is compared again right before it goes. Its own worktree is gone
+// by then, and that alone is no difference.
+func TestDestroyWorkspace_WorkInALaterInstanceKeepsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		loose      bool
+		work       func(t *testing.T, clone string)
+	}{
+		{name: "nothing done"},
+		{name: "a commit", want: "ref refs/heads/main", work: func(t *testing.T, clone string) { commitUnpushed(t, clone) }},
+		{name: "a commit left on a detached HEAD", want: "git's log logs/HEAD", work: func(t *testing.T, clone string) {
+			passGit(t, clone, "checkout", "-q", "--detach")
+			commitUnpushed(t, clone)
+			passGit(t, clone, "checkout", "-q", "main")
+		}},
+		{name: "a stash", want: "stash", work: func(t *testing.T, clone string) {
+			writeTestFile(t, filepath.Join(clone, "README"), "changed\n")
+			passGit(t, clone, "stash", "-q")
+		}},
+		{name: "an untracked file", want: "notes.txt", work: func(t *testing.T, clone string) {
+			writeTestFile(t, filepath.Join(clone, "notes.txt"), "mine\n")
+		}},
+		{name: "a commit in an unlisted directory", want: "ref refs/heads/main", loose: true,
+			work: func(t *testing.T, clone string) { commitUnpushed(t, clone) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lockTestHome(t)
+			root := destroyTestSetup(t, []string{"alpha", "beta"})
+			workspaceRuledWorktreeInstance(t, root, "alpha", "wt")
+			clone, _ := workspaceRuledWorktreeInstance(t, root, "beta", "wtb")
+			if tc.loose {
+				passGit(t, root, "clone", "-q", "file://"+root+"-app.git", filepath.Join(root, "loose", "app"))
+			}
+			left := 2
+			prev := worktreeRemover
+			worktreeRemover = afterWorktrees{left: &left, then: func() {
+				if tc.loose {
+					found, _ := filepath.Glob(filepath.Join(root, workspace.HoldingPrefix+"*", "app"))
+					if len(found) != 1 {
+						t.Fatalf("held directories %v; want one", found)
+					}
+					clone = found[0]
+				}
+				if tc.work != nil {
+					tc.work(t, clone)
+				}
+			}}
+			t.Cleanup(func() { worktreeRemover = prev })
+
+			err, stderr := runWorkspaceDestroy(t, root)
+			if left != 0 {
+				t.Fatalf("%d worktrees weren't removed: %v\n%s", left, err, stderr)
+			}
+			if tc.work == nil {
+				if _, statErr := os.Lstat(root); err != nil || !os.IsNotExist(statErr) {
+					t.Fatalf("destroy --workspace = %v; want the workspace gone\n%s", err, stderr)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "was kept") {
+				t.Fatalf("destroy --workspace = %v; want a refusal naming %q\n%s", err, tc.want, stderr)
+			}
+			if _, err := os.Lstat(filepath.Join(root, "alpha")); !os.IsNotExist(err) {
+				t.Errorf("alpha is still there: %v", err)
+			}
+			if tc.loose {
+				if _, err := os.Lstat(filepath.Join(root, "loose", "app", "work.txt")); err != nil {
+					t.Errorf("the unlisted directory lost its work: %v", err)
+				}
+			} else {
+				assertInstancesExist(t, root, "beta")
+			}
+			assertNoHolding(t, root)
+		})
+	}
+}
+
 // A root with no instance left still records what its directories let go.
 func TestDestroyEmptyRoot_AnUnlistedDirectorysLeftoverIsRecorded(t *testing.T) {
 	lockTestHome(t)

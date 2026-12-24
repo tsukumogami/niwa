@@ -265,7 +265,7 @@ var reasons = []Reason{
 	{ReasonReleaseAPIURLInvalid, "NIWA_GITHUB_API_URL is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so release add won't send the GitHub token there; the forge wasn't asked and nothing was recorded, --unchecked or not."},
 
 	// Cleanup and destroy.
-	{ReasonRemovalRecordUnwritten, "The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch."},
+	{ReasonRemovalRecordUnwritten, "The removal record of what the removal lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch."},
 
 	// Stop and cleanup with --workspace.
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},

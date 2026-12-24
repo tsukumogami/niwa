@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -115,6 +116,9 @@ type repoState struct {
 	worktrees map[string]string
 	stashes   []string
 	logs      string
+	// gitDir is where the repository was read, and logSums madeLogs.sums.
+	gitDir  string
+	logSums map[string]string
 }
 
 // Snapshot is a unit's repositories and records as one read saw them.
@@ -279,7 +283,7 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		return nil, err
 	}
 	key, _ := e.refusal(rc)
-	st := &repoState{workTree: dirs.WorkTree != "", program: key}
+	st := &repoState{workTree: dirs.WorkTree != "", program: key, gitDir: dirs.GitDir}
 	if key != "" {
 		// Nothing else runs in a repository whose configuration names a
 		// program; the flagged key is the difference.
@@ -360,7 +364,7 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		if err != nil {
 			return nil, err
 		}
-		st.logs = m.digest
+		st.logs, st.logSums = m.digest, m.sums
 	}
 	return st, nil
 }
@@ -605,6 +609,47 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 	}
 	out = append(out, mapDiffs("", "", before.records, after.records, nil)...)
 	return out
+}
+
+// WorkSince returns every difference between before, taken before a removal
+// began, and s, taken of the same unit after its worktrees in removed and its
+// sessions' job directories went. What those took with them is no difference,
+// and neither is a path git status no longer lists, nor a record under .niwa:
+// the removal changes those itself.
+func (s Snapshot) WorkSince(before Snapshot, removed []Worktree) []string {
+	var lost []string
+	for _, w := range removed {
+		lost = append(lost, w.Rel)
+	}
+	b, a := Snapshot{repos: map[string]*repoState{}}, Snapshot{repos: map[string]*repoState{}, failed: s.failed}
+	var logs []string
+	for rel, was := range before.repos {
+		if strings.HasPrefix(rel, jobPrefix) {
+			continue
+		}
+		now, ok := s.repos[rel]
+		then := *was
+		if ok {
+			gone := func(k string) bool { return !slices.Contains(now.status, k) }
+			then.status = slices.DeleteFunc(slices.Clone(was.status), gone)
+			// The logs are compared one by one: a removed worktree's is gone.
+			may := map[string]bool{}
+			for _, w := range removed {
+				if admin, err := filepath.Rel(was.gitDir, w.AdminDir); err == nil {
+					may[filepath.ToSlash(admin)+"/logs/HEAD"] = true
+				}
+			}
+			logs = append(logs, mapDiffs("git's log ", rel, was.logSums, now.logSums, may)...)
+			then.logs = now.logs
+		}
+		b.repos[rel] = &then
+	}
+	for rel, now := range s.repos {
+		if !strings.HasPrefix(rel, jobPrefix) {
+			a.repos[rel] = now
+		}
+	}
+	return append(CompareSnapshots(b, a, lost), logs...)
 }
 
 // failedNames reports whether a failed read names the repository rel.

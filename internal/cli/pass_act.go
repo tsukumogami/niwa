@@ -835,7 +835,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 		}, t.InstancePath)
 		if err != nil {
 			restoreMarker()
-			return fail(removalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error())
+			return fail(removalRecordUnwritten + ": the removal record of what it lets go couldn't be written, so the instance was kept: " + err.Error())
 		}
 		recordName = name
 	}

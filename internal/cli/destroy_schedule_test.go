@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // The watch schedule and `niwa destroy`: a whole-workspace destroy removes
@@ -67,6 +69,36 @@ func TestDestroySchedule_WorkspaceStopsWhenRemovalFails(t *testing.T) {
 		t.Errorf("schedule removal calls %v", *calls)
 	}
 	assertInstancesExist(t, root, "alpha", "beta")
+}
+
+// A destroy that keeps the workspace after the schedule went says so, with the
+// command that puts the same one back.
+func TestDestroySchedule_AKeptWorkspaceSaysHowToPutItBack(t *testing.T) {
+	const note = "niwa watch schedule install --every 10m0s --allow-endpoints"
+	for _, scheduled := range []bool{true, false} {
+		home := lockTestHome(t)
+		root := destroyTestSetup(t, []string{"alpha", "beta"})
+		stubScheduleRemoval(t, root, nil)
+		installFakeClaudeSessions(t, &fakeClaudeSessions{})
+		if scheduled {
+			rec := watch.ScheduleRecord{Schema: 1, ID: "testws-00000000", Root: root, Driver: "systemd", IntervalSeconds: 600, AllowEndpoints: true}
+			if err := watch.SaveScheduleRecord(home, root, rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clone := cloneAt(t, root, root, filepath.Join("alpha", "tools"))
+		prev := afterDestroyLook
+		afterDestroyLook = func(string) { commitUnpushed(t, clone) }
+		t.Cleanup(func() { afterDestroyLook = prev })
+
+		err, stderr := runWorkspaceDestroy(t, root)
+		if err == nil {
+			t.Fatalf("destroy --workspace went ahead:\n%s", stderr)
+		}
+		if strings.Contains(stderr, note) != scheduled {
+			t.Errorf("scheduled %v: stderr %q, want the note %q only with a schedule", scheduled, stderr, note)
+		}
+	}
 }
 
 func TestDestroySchedule_SingleInstanceLeavesIt(t *testing.T) {

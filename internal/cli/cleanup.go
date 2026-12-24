@@ -1139,15 +1139,15 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived, letGo)
 		if err != nil && !p.onDisk {
 			entry.Outcome = cleanupFailed
-			entry.Reason = "the removal record of the waived items couldn't be written, so the session was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": session %s was kept: the removal record of the waived items couldn't be written: %v", c.ShortID, err)
+			entry.Reason = "the removal record of what it lets go couldn't be written, so the session was kept"
+			detail := fmt.Sprintf(removalRecordUnwritten+": session %s was kept: the removal record of what it lets go couldn't be written: %v", c.ShortID, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		if err != nil {
 			instance.Outcome = cleanupFailed
 			restoreMarker()
-			instance.Reason = "the removal record of the released and waived items couldn't be written, so the instance was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released and waived items couldn't be written: %v", c.InstanceName, err)
+			instance.Reason = "the removal record of what it lets go couldn't be written, so the instance was kept"
+			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of what it lets go couldn't be written: %v", c.InstanceName, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		record = name

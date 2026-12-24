@@ -62,6 +62,22 @@ func leftoverRecords(t *testing.T, root string) []release.Removal {
 	return recs
 }
 
+// commitsOf is every leftover commit recs list, sorted.
+func commitsOf(recs []release.Removal) []string {
+	var out []string
+	for _, r := range recs {
+		for _, c := range r.LetGo {
+			out = append(out, c.Commit)
+		}
+	}
+	return sorted(out...)
+}
+
+func sorted(s ...string) []string {
+	slices.Sort(s)
+	return s
+}
+
 // failRecordWrites makes every removal record's write fail.
 func failRecordWrites(t *testing.T) {
 	t.Helper()
@@ -182,39 +198,75 @@ func TestWatchDiscard_RecordsTheLeftoversOfTheReviewAndItsJobDirectory(t *testin
 		}
 		assertRecorded(t, d.root, filepath.Base(rec.InstancePath), watch.DefaultCloneRelDir, old)
 	})
-	t.Run("the job directory's, before claude rm runs", func(t *testing.T) {
-		d, rec, inst, job := setup(t, true)
+	t.Run("all of it before claude rm runs, and nothing twice", func(t *testing.T) {
+		d, _, inst, job := setup(t, true)
 		fakeRm := removeClaudeSessionFunc
 		removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
-			assertRecorded(t, d.root, filepath.Base(rec.InstancePath), "job:tmp/app", job)
+			if got, want := commitsOf(leftoverRecords(t, d.root)), sorted(inst, job); !slices.Equal(got, want) {
+				t.Errorf("recorded before claude rm %v, want %v", got, want)
+			}
 			return fakeRm(ctx, short)
 		}
 		if out, err := runDiscard(t, "github", true, ""); err != nil {
 			t.Fatalf("discard: %v\n%s", err, out)
 		}
-		var got []string
-		for _, r := range leftoverRecords(t, d.root) {
-			for _, c := range r.LetGo {
-				got = append(got, c.Commit)
-			}
-		}
-		slices.Sort(got)
-		want := []string{inst, job}
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
+		if got, want := commitsOf(leftoverRecords(t, d.root)), sorted(inst, job); !slices.Equal(got, want) {
 			t.Errorf("recorded %v, want %v", got, want)
 		}
 	})
-	t.Run("niwa's check refuses claude rm, so the record is taken back", func(t *testing.T) {
-		d, _, _, _ := setup(t, true)
-		removeClaudeSessionFunc = func(context.Context, string) (string, error) { return "", &removal.VetError{} }
-		if out, err := runDiscard(t, "github", true, ""); err == nil {
-			t.Fatalf("discard went ahead:\n%s", out)
+	t.Run("a commit left behind while claude rm ran is recorded too", func(t *testing.T) {
+		d, rec, inst, _ := setup(t, false)
+		fakeRm := removeClaudeSessionFunc
+		var late string
+		removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+			clone := filepath.Join(rec.InstancePath, watch.DefaultCloneRelDir)
+			late = strings.TrimSpace(passGitOut(t, clone, "rev-parse", "HEAD"))
+			// Not amendLeftover: the same message in the same second makes the
+			// same commit again.
+			passGit(t, clone, "commit", "-q", "--amend", "-m", "amended late")
+			recordPRCloneHead(t, d.root, rec.InstancePath)
+			return fakeRm(ctx, short)
 		}
-		if recs := leftoverRecords(t, d.root); len(recs) != 0 {
-			t.Errorf("removal records %+v, want none", recs)
+		if out, err := runDiscard(t, "github", true, ""); err != nil {
+			t.Fatalf("discard: %v\n%s", err, out)
+		}
+		if got, want := commitsOf(leftoverRecords(t, d.root)), sorted(inst, late); !slices.Equal(got, want) {
+			t.Errorf("recorded %v, want %v", got, want)
 		}
 	})
+	// claude rm that never started leaves everything there, so the record goes.
+	// One that started may have deleted some of it, however it ended.
+	for _, tc := range []struct {
+		name  string
+		err   error
+		says  string
+		stays bool
+	}{
+		{"never started, the job directory refused", &removal.VetError{}, "niwa's check before Claude Code's removal refused it: ", false},
+		{"never started, the session running again", &claudeRemovalRefusal{msg: "running again"}, "niwa didn't start Claude Code's removal: ", false},
+		{"started and failed", errors.New("exit status 1"), "Claude Code's removal refused it: ", true},
+		{"killed halfway", errors.New("signal: killed"), "Claude Code's removal refused it: ", true},
+		{"cut off by its deadline", context.DeadlineExceeded, "Claude Code's removal refused it: ", true},
+	} {
+		t.Run("claude rm "+tc.name, func(t *testing.T) {
+			d, rec, inst, job := setup(t, true)
+			removeClaudeSessionFunc = func(context.Context, string) (string, error) { return "", tc.err }
+			out, err := runDiscard(t, "github", true, "")
+			if err == nil || !strings.Contains(out, tc.says) {
+				t.Fatalf("discard = %v, want it to say %q\n%s", err, tc.says, out)
+			}
+			var want []string
+			if tc.stays {
+				want = sorted(inst, job)
+			}
+			if got := commitsOf(leftoverRecords(t, d.root)); !slices.Equal(got, want) {
+				t.Errorf("recorded %v, want %v", got, want)
+			}
+			if slices.Contains(*d.destroyed, rec.InstancePath) {
+				t.Error("the instance was destroyed")
+			}
+		})
+	}
 	t.Run("a record that can't be written keeps the instance", func(t *testing.T) {
 		d, rec, _, _ := setup(t, false)
 		failRecordWrites(t)

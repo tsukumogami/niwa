@@ -49,6 +49,11 @@ type DestroyWorkspaceOpts struct {
 	// old behavior of removing whatever is enumerated at call time.
 	Instances []string
 
+	// BeforeInstanceRemoval, if set, runs right before each listed instance is
+	// removed. An error keeps that instance, the ones after it and the root,
+	// and is returned.
+	BeforeInstanceRemoval func(instanceDir string) error
+
 	// BeforeRootRemoval, if set, runs once every listed instance is gone and
 	// immediately before the workspace root is removed. An error keeps the
 	// root and is returned.
@@ -169,6 +174,12 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 			// root snuck in somehow) — abort rather than removing it.
 			return fmt.Errorf("validating instance %s: %w",
 				filepath.Base(instanceDir), err)
+		}
+
+		if opts.BeforeInstanceRemoval != nil {
+			if err := opts.BeforeInstanceRemoval(instanceDir); err != nil {
+				return err
+			}
 		}
 
 		// Prune the records this instance owns and withdraw its recorded

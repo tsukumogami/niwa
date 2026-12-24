@@ -586,7 +586,9 @@ and `HEAD`s hold, and lets it go when one of these is true:
 - The log says it was amended, squashed, fixed up or reworded, and what
   replaced it is held or was itself let go.
 - A rebase of a branch made a commit with its author, time and subject, and
-  that commit is held or was itself let go. A rebase that didn't finish doesn't
+  that commit is held or was itself let go. The branch's own log has to say
+  which commit the rebase started from, so a branch renamed or deleted since
+  doesn't count. A rebase that didn't finish doesn't
   count, and neither does one of a detached `HEAD`, a commit it skipped, one of
   two it moved that have the same author, time and subject, or a merge something
   was added in by hand.
@@ -599,8 +601,17 @@ can stay although its work is pushed. That happens after commits are squashed
 with `git reset --soft` or a fixup and the result is amended with more, after a
 conflict in a rebase is committed with `git commit` instead of `git rebase
 --continue`, after a rebase that isn't finished or ran on a detached `HEAD`,
-after a cherry-pick with a conflict, and when all that one side of a merge
+after a rebase with a conflict whose branch was renamed or deleted since,
+after a cherry-pick with a conflict, when a temporary file was edited in
+several commits and then deleted, when work was reverted and then done again in
+another way, and when all that one side of a merge
 changed was rewritten by hand in the merge. `niwa discard` or a push lets it go.
+
+`niwa destroy --workspace` judges everything again after the prompt, and
+compares each instance's repositories with that judgment right before it
+removes the instance. A new commit, ref, stash or file there keeps the
+instance and those after it. A repository cloned into an instance after the
+second judgment isn't seen.
 
 A branch let go on a [release](release-by-proof.md) still counts as holding a
 commit, so releasing an amended branch doesn't bring its older versions back.

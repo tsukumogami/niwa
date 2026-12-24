@@ -844,14 +844,22 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if afterDestroyJudgment != nil {
 		afterDestroyJudgment(workspaceRoot)
 	}
+	if err := judgment.lookAgain(context.Background()); err != nil {
+		return err
+	}
 	guard = judgment.appearedCheck(guard)
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy again once it is done")
 	}
-	if err := destroyRemoveSchedule(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
+	scheduleGone, err := removeScheduleFor(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot)
+	if err != nil {
 		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
 	}
-	if err := judgment.writeRecords(); err != nil {
+	defer scheduleGone()
+	if err := judgment.unchanged(context.Background()); err != nil {
+		return err
+	}
+	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	// An unknown home leaves the plugin store alone.
@@ -859,10 +867,15 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	// Read before the root goes, removed after: see destroyedRegistryEntries.
 	entries := registryEntriesFor(workspaceRoot)
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
-		Instances:         []string{},
-		BeforeRootRemoval: guard,
-		Home:              home,
-		StoreOut:          cmd.ErrOrStderr(),
+		Instances: []string{},
+		BeforeRootRemoval: func() error {
+			if err := guard(); err != nil {
+				return err
+			}
+			return judgment.unlistedUnchanged(context.Background())
+		},
+		Home:     home,
+		StoreOut: cmd.ErrOrStderr(),
 	}); err != nil {
 		return workspaceRemovalAnswer(err)
 	}
@@ -1094,6 +1107,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if afterDestroyJudgment != nil {
 		afterDestroyJudgment(workspaceRoot)
 	}
+	// The prompt may have been open for long, so everything is judged again.
+	if err := judgment.lookAgain(ctx); err != nil {
+		return err
+	}
 
 	parent := filepath.Dir(workspaceRoot)
 
@@ -1101,9 +1118,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// timer started now would run in a workspace being taken apart. A pass
 	// still running after the wait stops the destroy with the schedule
 	// disarmed and every instance kept.
-	if err := destroyRemoveSchedule(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
+	scheduleGone, err := removeScheduleFor(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot)
+	if err != nil {
 		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
 	}
+	defer scheduleGone()
 
 	// The locks above cover only the instances enumerated before the scan
 	// and the prompt. An instance restored or provisioned since (a resume
@@ -1142,15 +1161,14 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 			return err
 		}
 	}
-	// The prompt may have been open for long, so everything is judged again.
-	if err := judgment.lookAgain(ctx); err != nil {
+	if err := judgment.unchanged(ctx); err != nil {
 		return err
 	}
-	// The removal record of the released items is written after the last read
+	// The removal record of what it lets go is written after the last read
 	// and before the first removal, so no released work goes unrecorded; a
 	// write that fails keeps the workspace. The record stays if the removal
 	// then fails part way, since released work may already be gone.
-	if err := judgment.writeRecords(); err != nil {
+	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	for _, w := range worktrees {
@@ -1172,11 +1190,15 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// Read before the root goes, removed after: see destroyedRegistryEntries.
 	entries := registryEntriesFor(workspaceRoot)
 	err = workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
-		Reporter:    reporter,
-		ProgressOut: cmd.ErrOrStderr(),
-		Instances:   instances,
+		Reporter:              reporter,
+		ProgressOut:           cmd.ErrOrStderr(),
+		Instances:             instances,
+		BeforeInstanceRemoval: func(dir string) error { return judgment.instanceUnchanged(ctx, dir) },
 		BeforeRootRemoval: func() error {
 			if err := guard(); err != nil {
+				return err
+			}
+			if err := judgment.unlistedUnchanged(ctx); err != nil {
 				return err
 			}
 			// Every instance is gone and the root, with the on-reap

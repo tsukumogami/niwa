@@ -618,6 +618,13 @@ func TestDiscard_RefusesACommitThatKeepsNothing(t *testing.T) {
 		})
 	}
 
+	if _, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", id[:3]); err == nil || !strings.Contains(err.Error(), "at least 4 characters") {
+		t.Errorf("a short id: %v; want how much of it to give", err)
+	}
+	if got := discardCommitNotice(discardTarget{}, removal.LostCommit{Unasked: true}); strings.Contains(got, "or remote holds") || !strings.Contains(got, "A remote couldn't be read") {
+		t.Errorf("the prompt for a commit no remote was asked about: %q", got)
+	}
+
 	// An agent can't discard a commit either.
 	keptClearPlace = func(string) attribution.Attribution {
 		return attribution.Attribution{Kind: attribution.Agent, Evidence: "a test agent"}

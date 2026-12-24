@@ -81,6 +81,8 @@ var (
 type LostCommit struct {
 	Repo, Commit, Subject string
 	With                  []LostCommit
+	// Unasked is true when a remote that may hold it couldn't be read.
+	Unasked bool
 }
 
 // label names the commit in evidence: commit <short id> "<subject>".
@@ -147,6 +149,10 @@ type madeLogs struct {
 	// digest is a hash of every line read of the HEADs' and branches' logs,
 	// for the re-read to compare. The stashes are compared on their own.
 	digest string
+	// sums is the hash of each of those logs, by its path in the git
+	// directory, and of the clone's own commits under ownCommits when they
+	// were asked about.
+	sums map[string]string
 	// noHeadLog is set when a worktree has no log of HEAD.
 	noHeadLog bool
 }
@@ -224,7 +230,7 @@ func logAction(message string) (action, rest string) {
 // nothing: somebody else's branch checked out for a look isn't this clone's
 // work.
 func readMade(common string) (madeLogs, error) {
-	m := madeLogs{made: map[string]bool{}, amended: map[string][]string{}}
+	m := madeLogs{made: map[string]bool{}, amended: map[string][]string{}, sums: map[string]string{}}
 	var heads [][]logLine
 	finished := map[string]string{}
 	if _, err := os.Lstat(filepath.Join(common, "reftable")); err == nil {
@@ -246,8 +252,10 @@ func readMade(common string) (madeLogs, error) {
 			return false, fmt.Errorf("the log %s can't be read: %w", filepath.ToSlash(rel), err)
 		}
 		fmt.Fprintf(sum, "%s\x00", rel)
+		one := sha256.New()
+		both := io.MultiWriter(sum, one)
 		for i, line := range lines {
-			fmt.Fprintf(sum, "%s %s %s\n", line.old, line.new, line.message)
+			fmt.Fprintf(both, "%s %s %s\n", line.old, line.new, line.message)
 			if worktree && i == 0 && zeroID(line.old) && line.message == "" {
 				// git worktree add starts a worktree's log this way. In any
 				// other log, only git update-ref writes such a line.
@@ -265,6 +273,7 @@ func readMade(common string) (madeLogs, error) {
 				m.made[line.new] = true
 			}
 		}
+		m.sums[filepath.ToSlash(rel)] = hex.EncodeToString(one.Sum(nil))
 		if filepath.Base(filepath.Dir(p)) == "logs" {
 			heads = append(heads, lines)
 		}
@@ -307,6 +316,9 @@ func readMade(common string) (madeLogs, error) {
 	return m, nil
 }
 
+// ownCommits is the key of a clone's own commits in madeLogs.sums.
+const ownCommits = "its own commits"
+
 // readLogs is readMade for the rule and for its re-read. With no log of HEAD
 // nothing says what was made here, so every commit the clone itself stores is
 // asked about, and what it stores counts in the digest: a commit made since
@@ -326,6 +338,7 @@ func (e *Env) readLogs(ctx context.Context, dirs repoDirs, o callOpts, common st
 	}
 	sum := sha256.Sum256([]byte(logs.digest + "\n" + strings.Join(own, "\n")))
 	logs.digest = hex.EncodeToString(sum[:])
+	logs.sums[ownCommits] = logs.digest
 	return logs, nil
 }
 
@@ -1033,7 +1046,8 @@ func (e *Env) checkLeftovers(ctx context.Context, t repoTarget, o callOpts, refs
 	}
 	out.lost = named
 	var labels []string
-	for _, c := range named {
+	for i, c := range named {
+		named[i].Unasked = unread != nil
 		label := c.label()
 		if n := len(c.With); n > 0 {
 			label += fmt.Sprintf(" and %d more under it", n)

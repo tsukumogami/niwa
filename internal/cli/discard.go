@@ -69,7 +69,7 @@ instance is kept if the patch changes before then.
 --repo and --commit name one commit instead of paths: a commit no branch, tag,
 stash or remote holds, which niwa reap and niwa list name when it keeps the
 instance. --repo is the repository's path in the instance, and --commit the
-commit's id or the start of it. The lost commits in its history, and the
+commit's id or its first 4 characters or more. The lost commits in its history, and the
 versions an amend or a rebase replaced, go with it; the prompt says how many there are and
 names the newest. They then stop keeping the instance, and a commit that is
 lost later still keeps it. Nothing moves to the kept set: the removal deletes
@@ -334,13 +334,16 @@ func discardCommit(ctx context.Context, out io.Writer, root, target, repo, commi
 	if err := discardByPerson(root, t); err != nil {
 		return err
 	}
+	if len(commit) < discardCommitMin {
+		return t.refuse("%s is too short for a commit; give at least %d characters of its id", keptScrub(commit), discardCommitMin)
+	}
 	repo = filepath.ToSlash(filepath.Clean(repo))
 	env := newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	releases := release.Load(userHomeDir(), root, t.name, t.created)
 	verdict := handVerdict(ctx, env, root, t.base.Instance, t.created, releases, nil, nil)
 	named := func(c removal.LostCommit) bool {
-		return c.Repo == repo && len(commit) >= 4 && strings.HasPrefix(c.Commit, strings.ToLower(commit))
+		return c.Repo == repo && strings.HasPrefix(c.Commit, strings.ToLower(commit))
 	}
 	var found []removal.LostCommit
 	under := ""
@@ -397,6 +400,9 @@ func discardCommit(ctx context.Context, out io.Writer, root, target, repo, commi
 	return nil
 }
 
+// discardCommitMin is how much of a commit's id discard takes at least.
+const discardCommitMin = 4
+
 // discardShows is how many of the commits that go with the one named the
 // prompt lists.
 const discardShows = 10
@@ -416,9 +422,14 @@ func discardCommitNotice(t discardTarget, c removal.LostCommit) string {
 			fmt.Fprintf(&b, "  and %d older\n", n-discardShows)
 		}
 	}
-	fmt.Fprintf(&b, `No branch, tag, stash or remote holds %s when the
+	holds := "No branch, tag, stash or remote holds"
+	if c.Unasked {
+		b.WriteString("A remote couldn't be read, so niwa can't tell whether it holds the work.\n")
+		holds = "No branch, tag or stash holds"
+	}
+	fmt.Fprintf(&b, `%s %s when the
 instance is removed. Nothing is moved to the kept set, and nothing brings %s back.
-`, plural(1+len(c.With), "this commit. It goes", "these commits. They go"), plural(1+len(c.With), "it", "them"))
+`, holds, plural(1+len(c.With), "this commit. It goes", "these commits. They go"), plural(1+len(c.With), "it", "them"))
 	return b.String()
 }
 
