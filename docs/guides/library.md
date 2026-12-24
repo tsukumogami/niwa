@@ -721,7 +721,8 @@ program with the command.
 
 `prepare-release.yml` makes the release, and tags nothing until these have passed:
 
-- Both jobs above, on the release commit. A result that is missing there is run.
+- Both jobs above, on the release commit. A result that is missing there is run,
+  unless `ref` has moved past that commit: then the release stops.
 - The job `Library at the release commit`, which runs `compatibility` and
   `formats-frozen` on that commit again.
 - The job `Release notes`, which looks in the draft release for the names
@@ -736,10 +737,12 @@ those rules, change both. `compat/check/workflow_test.go` runs the script on the
 command's own cases.
 
 A commit from before `declared-breaks`, such as a patch release on an older line,
-stops in the first of these two jobs. Release it from a branch that still has the
-older `prepare-release.yml`: start the workflow on that branch, and give the
-branch as `ref` too. That file doesn't look at the draft notes, so
-[check them by hand](#checking-the-release-notes) first.
+stops in the first of these two jobs. Release it from a branch on GitHub that
+still has the older `prepare-release.yml`: start the workflow on that branch, and
+give the branch as `ref` too. That file runs none of the library's checks. If the
+commit has `compat/check`, run `compatibility`, `formats-frozen` and
+[`release-notes`](#checking-the-release-notes) by hand first. A commit without it
+is older than the library's checks and has nothing to compare.
 
 A job also passes when its log has a declared
 [did-not-run line](#when-a-check-doesnt-run), and then it compared nothing with a
