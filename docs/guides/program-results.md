@@ -1911,7 +1911,7 @@ id or handle, which can name several, it is a usage refusal.
 | `session` | The session whose authority changed |
 | `dispatch_id` | The dispatch whose authority record was changed |
 | `changed` | What the call changed: `added` and `removed`, each a list of authority names, possibly empty, and `level_from` and `level_to` when the level moved (left out when it didn't). `null` when the call changed nothing |
-| `entry` | The history entry the call appended to the record, as the record holds it: `at`, `by`, `via`, `evidence` when a person made the change with no terminal, `added`, `removed`, `level` with `from` and `to` when the level moved, and `reason` when one was given. `null` when the call changed nothing |
+| `entry` | The history entry the call appended to the record, as the record holds it: `at`, `by`, `via`, `evidence` when a person made the change with no terminal or niwa couldn't read a process above it, `added`, `removed`, `level` with `from` and `to` when the level moved, and `reason` when one was given. `null` when the call changed nothing |
 | `notice` | Whether the session was told: `{"state": "delivered"}`, `{"state": "pending", "reason": <word>}` with the word that kept it from being told now, or `{"state": "none"}` when nothing changed |
 | `instance_copy` | Present only when the instance's copy of the record didn't take the write: `{"state": "unwritten", "problem": <text>}` when it couldn't be written, or `{"state": "repaired"}` when a call that changed nothing brought it back in line with the root copy. Left out otherwise |
 

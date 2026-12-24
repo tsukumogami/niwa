@@ -339,6 +339,10 @@ An agent variable that is set but empty in the caller's own environment counts
 as not set. A program the session left running in the background is still in
 that session when either sign holds.
 
+`CLAUDE_CODE_SESSION_ID`, the variable that holds a session's id, counts as one
+of the variables for `niwa authority change`. `niwa dispatch` at a terminal
+holds a caller with only that variable to the dispatch of the session it names.
+
 The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
 at whether a variable's name is present in an ancestor's starting
 environment; it never reads, keeps or prints a value. Another user's
@@ -1796,8 +1800,8 @@ niwa decides whose act the change is as it does for a dispatch (see
 
 - **A person** may change any dispatched session. That's any caller with no
   agent detected. The history entry's `via` is `terminal`, or `no-terminal`
-  when there was none, and `evidence` then says which program asked and
-  whether a process above it couldn't be read.
+  when there was none. With no terminal, or a process above that couldn't be
+  read, `evidence` says so and names the program that asked.
 - **A dispatched session its caller key identifies** may change only its own
   direct children. Naming itself is refused with `self-change`, adding and
   removing alike. Naming any other session, a grandchild, a sibling's child

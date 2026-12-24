@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -331,7 +332,7 @@ func TestDispatch_AnAgentAboveAnUnreadProcess(t *testing.T) {
 // decides both the share and the launch record.
 func TestDispatch_ReadsTheProcessesAboveOnce(t *testing.T) {
 	resetParentFrom(t)
-	root, f := authorityWorkspace(t, r8aExample, "")
+	root, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
 	callerRow{above: noAgentAbove, terminal: true}.become(t)
 	prev := dispatchCaller
 	dispatchCaller = func(string) callerplace.Found {
@@ -346,8 +347,13 @@ func TestDispatch_ReadsTheProcessesAboveOnce(t *testing.T) {
 	requireAll(t, err.Error(), "this runs in an agent session (process 5 is claude)")
 
 	dispatchGrants = nil
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
 	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
 		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	if mode := argvMode(t, pass); mode != "default" {
+		t.Errorf("the worker launched in %q, want default: the machine's setting is the person's", mode)
 	}
 	rec := readRecord(t, f)
 	launch, err := workspace.ReadLaunchRecord(root, rec.DispatchID)
@@ -415,18 +421,24 @@ func TestAuthorityChange_BelowAnUnreadProcessIsThePersons(t *testing.T) {
 	for via, terminal := range map[string]bool{"terminal": true, "no-terminal": false} {
 		f := newChangeFixture(t)
 		callerRow{above: unreadAbove, terminal: terminal}.become(t)
-		if _, stderr, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root); err != nil {
-			t.Fatalf("%s: %v\n%s", via, err, stderr)
+		for _, change := range [][]string{{"--remove", "merge-pr"}, {"--add", "merge-pr"}} {
+			args := append([]string{"--session", modeTestSession, "-w", f.root}, change...)
+			if _, stderr, err := runChangeCommand(t, args...); err != nil {
+				t.Fatalf("%s %v: %v\n%s", via, change, err, stderr)
+			}
+			rec, _, err := workspace.ReadAuthorityRecord(f.instance)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if has := slices.ContainsFunc(rec.Grant, func(g authority.GrantEntry) bool { return g.Authority == authority.MergePR }); has != (change[0] == "--add") {
+				t.Errorf("%s: after %v the grant is %v", via, change, rec.Grant)
+			}
+			by := rec.Change.History[len(rec.Change.History)-1].By
+			if by.Kind != authority.ActorPerson || by.Via != via {
+				t.Errorf("by = %+v, want a person via %s", by, via)
+			}
+			requireAll(t, by.Evidence, "asked by ", unreadAbove.Detail)
 		}
-		rec, _, err := workspace.ReadAuthorityRecord(f.instance)
-		if err != nil {
-			t.Fatal(err)
-		}
-		by := rec.Change.History[len(rec.Change.History)-1].By
-		if by.Kind != authority.ActorPerson || by.Via != via {
-			t.Errorf("by = %+v, want a person via %s", by, via)
-		}
-		requireAll(t, by.Evidence, "asked by ", unreadAbove.Detail)
 	}
 }
 
