@@ -249,7 +249,7 @@ criteria test that. The other requirements hold whichever way they go.
 - **W3. The permission mode of a person's own launch.** Which mode niwa records for a
   session a person starts in a program, and how the program reports a change. Until then a
   registration records no mode, there is no call for reporting one, and `niwa resume` after
-  a a clear starts the session in Claude Code's default mode.
+  a clear starts the session in Claude Code's default mode.
 - **W4. Force once nothing runs.** Whether `--force` may delete a registered folder when
   its session isn't running. Until then it doesn't, since not running is a registered
   session's normal state between two uses of its program, and a careless `--force`
