@@ -48,7 +48,7 @@ type answerFixture struct {
 
 // newAnswerFixture builds the fixture. answers is appended to the workspace
 // configuration as is; "" declares no [session.answers] table.
-func newAnswerFixture(t *testing.T, answers string) *answerFixture {
+func newAnswerFixture(t testing.TB, answers string) *answerFixture {
 	t.Helper()
 	home := t.TempDir()
 	if err := hostdir.EnsureObserverTree(home); err != nil {
@@ -102,7 +102,7 @@ func newAnswerFixture(t *testing.T, answers string) *answerFixture {
 // registerAnswerWorkspace adds name at root to the workspace registry the
 // gate reads for home. The caller has pointed XDG_CONFIG_HOME at a temporary
 // directory, so nothing reaches this host's own registry.
-func registerAnswerWorkspace(t *testing.T, home, name, root string) {
+func registerAnswerWorkspace(t testing.TB, home, name, root string) {
 	t.Helper()
 	path := removalpass.GlobalConfigPathUnder(home)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -139,7 +139,7 @@ func (f *answerFixture) config() observe.Config {
 }
 
 // writeConfig replaces the workspace configuration.
-func (f *answerFixture) writeConfig(t *testing.T, answers string) {
+func (f *answerFixture) writeConfig(t testing.TB, answers string) {
 	t.Helper()
 	body := "[workspace]\nname = \"ws\"\n\n" + answers
 	if err := os.WriteFile(filepath.Join(f.root, ".niwa", "workspace.toml"), []byte(body), 0o644); err != nil {
@@ -150,7 +150,7 @@ func (f *answerFixture) writeConfig(t *testing.T, answers string) {
 // script writes an executable fixture script under the workspace's
 // .niwa/answers/ and returns the command that runs it, relative to the
 // workspace root.
-func (f *answerFixture) script(t *testing.T, name, body string) string {
+func (f *answerFixture) script(t testing.TB, name, body string) string {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(f.root, ".niwa", "answers", name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)

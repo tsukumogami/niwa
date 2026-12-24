@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,10 +73,15 @@ type stopRig struct {
 	reader     *fakeReader
 	transcript string
 	daemon     string
+	jobs       string
 	facts      SessionFacts
 	stop       StopFacts
 	holder     func(Marker) Holder
-	w          *Watcher
+	// boot is when the machine started, zero for one whose start can't be
+	// read. mode is the workspace's mode command, nil for none.
+	boot time.Time
+	mode func(finalSay bool, now time.Time) ModeAnswer
+	w    *Watcher
 }
 
 var stopRow = runner.Row{ID: sessA[:8], SessionID: sessA, State: "failed"}
@@ -87,8 +93,10 @@ func newStopRig(t *testing.T) *stopRig {
 		t: t, home: testHome(t, sessA), now: limitAt.Add(10 * time.Minute),
 		reader:     &fakeReader{listing: runner.Listing{Rows: []runner.Row{stopRow}}},
 		transcript: filepath.Join(dir, "t.jsonl"), daemon: filepath.Join(dir, "daemon.log"),
+		jobs:  filepath.Join(dir, "jobs"),
 		facts: readFacts(), stop: StopFacts{StopNote: NoteFact{Kind: NoteNone}, Over: OverNo, WakeRecord: WakeFact{Known: true}},
 	}
+	r.job(`"inFlight":{"queued":0}`)
 	r.write(r.transcript, errUserLine+"\n"+limitLine(limitAt, limitResets, "five_hour")+"\n")
 	r.log("claimed-spare "+sessA[:8]+" (shell)", "settled "+sessA[:8]+" (crashed): exit 1")
 	r.restart()
@@ -113,16 +121,42 @@ func (r *stopRig) log(lines ...string) {
 	r.write(r.daemon, text)
 }
 
+// job makes sessA's job state hold fields, the JSON members after its session
+// id. The rig's first one says nobody is asked anything and nothing is queued.
+func (r *stopRig) job(fields string) {
+	r.t.Helper()
+	dir := filepath.Join(r.jobs, sessA[:8])
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if fields != "" {
+		fields = "," + fields
+	}
+	r.write(filepath.Join(dir, "state.json"), `{"sessionId":"`+sessA+`"`+fields+`}`)
+}
+
 func (r *stopRig) rows(rows ...runner.Row) { r.reader.listing.Rows = rows }
 
 // restart puts a new watcher over the same home.
 func (r *stopRig) restart() {
 	r.w = NewWatcher(Config{
 		Home: r.home, Reader: r.reader, PID: 77, Now: func() time.Time { return r.now },
-		JobsDir: idleJobs(r.t), DaemonLog: r.daemon,
+		JobsDir: r.jobs, DaemonLog: r.daemon,
 		Transcript: func(Marker) string { return r.transcript },
 		Trees: func(context.Context, []TreeQuery) map[string]TreeReading {
 			return map[string]TreeReading{sessA: {Tree: TreeQuiet, Process: ProcessGone}}
+		},
+		BootTime: func() (time.Time, error) {
+			if r.boot.IsZero() {
+				return time.Time{}, errors.New("no boot time")
+			}
+			return r.boot, nil
+		},
+		BringBackMode: func(_ Marker, finalSay bool, now time.Time) ModeAnswer {
+			if r.mode == nil {
+				return ModeAnswer{}
+			}
+			return r.mode(finalSay, now)
 		},
 		Facts:     func(Marker, time.Time) SessionFacts { return r.facts },
 		StopFacts: func(Marker, time.Time) StopFacts { return r.stop },
@@ -538,7 +572,7 @@ func TestTheLastLiveClassFollowsTheSession(t *testing.T) {
 	var b BringBackState
 	see := func(r Reading, stall bool, want LastLive) {
 		t.Helper()
-		b.sawLive(r, stall, limitAt)
+		b.sawLive(stopReading{Reading: r, TurnEnd: sources.TurnEndClean, Now: limitAt}, stall)
 		want.At = limitAt
 		if *b.LastLive != want {
 			t.Fatalf("last live = %+v, want %+v", *b.LastLive, want)
@@ -658,6 +692,9 @@ func TestAStopIsDecidedOnItsOwnFacts(t *testing.T) {
 	if len(dialogs) != 1 || dialogs[0]["reason"] != string(WhyActivityUnreadable) || asked != 0 {
 		t.Fatalf("a dialog's lines = %v, with the bring-back facts asked %d times", dialogs, asked)
 	}
+	// Back at work, so nobody's answer is owed to it when it stops.
+	r.rows(busy(sessA, sessA[:8]))
+	r.at(limitAt.Add(time.Minute))
 	r.rows(stopRow)
 	r.at(limitAt.Add(2 * time.Minute))
 	r.want(beforeReset)
@@ -698,9 +735,17 @@ func benchWatcher(tb testing.TB) *Watcher {
 	var rows []runner.Row
 	var log strings.Builder
 	trees := map[string]TreeReading{}
+	jobs := filepath.Join(dir, "jobs")
 	for i := range benchSessions {
 		id := fmt.Sprintf("%08x-0000-4000-8000-000000000000", i+1)
 		if err := WriteMarker(hostdir.ObserverWatchedDir(home), testMarker(id)); err != nil {
+			tb.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(jobs, id[:8]), 0o700); err != nil {
+			tb.Fatal(err)
+		}
+		state := `{"sessionId":"` + id + `","inFlight":{"queued":0}}`
+		if err := os.WriteFile(filepath.Join(jobs, id[:8], "state.json"), []byte(state), 0o600); err != nil {
 			tb.Fatal(err)
 		}
 		row := runner.Row{ID: id[:8], SessionID: id, State: "failed"}
@@ -718,17 +763,22 @@ func benchWatcher(tb testing.TB) *Watcher {
 	now := limitAt
 	return NewWatcher(Config{
 		Home: home, Reader: &fakeReader{listing: runner.Listing{Rows: rows}}, PID: 77,
-		Now: func() time.Time { now = now.Add(time.Second); return now }, DaemonLog: daemon,
+		Now: func() time.Time { now = now.Add(time.Second); return now }, DaemonLog: daemon, JobsDir: jobs,
 		Transcript: func(Marker) string { return transcript },
 		Trees:      func(context.Context, []TreeQuery) map[string]TreeReading { return trees },
 		Facts:      func(Marker, time.Time) SessionFacts { return readFacts() },
-		StopFacts:  func(Marker, time.Time) StopFacts { return StopFacts{StopNote: NoteFact{Kind: NoteNone}, Over: OverNo} },
+		StopFacts: func(Marker, time.Time) StopFacts {
+			return StopFacts{StopNote: NoteFact{Kind: NoteNone}, Over: OverNo, WakeRecord: WakeFact{Known: true}}
+		},
 	}, "v")
 }
 
 // BenchmarkDeciding times benchPasses passes over benchSessions stopped and
 // stalled sessions none of which is due. It times the whole pass, which is
-// more than what deciding adds to one.
+// more than what deciding adds to one: the pass reads each session's
+// transcript, job state and kept state once as well. The facts package cli
+// reads for a stop, its transcript walk among them, are stand-ins here and
+// aren't timed.
 func BenchmarkDeciding(b *testing.B) {
 	w := benchWatcher(b)
 	for b.Loop() {

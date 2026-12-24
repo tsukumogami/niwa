@@ -42,7 +42,8 @@ const (
 const maxModeWord = 64
 
 // modeRequest is the mode question's request. Dialog is the dialog the
-// session stands on, null when the removal rule asks. Hold is always null.
+// session stands on, null when the removal rule asks or when the question is
+// about a stopped or stalled session. Hold is always null.
 // Record is niwa's own mode record, null when niwa holds none;
 // RecordUnreadable says niwa's record is there but couldn't be read. Activity
 // is when a person was last active, null when niwa read none.
@@ -147,6 +148,10 @@ func (g *AnswerGate) Mode(m observe.Marker, d *observe.Dialog, own func() (clido
 // an auto answer must give since, and AutoSince is when the mode last turned
 // auto (the answer's since, a future one read as now, or the time on niwa's
 // own record when niwa's record decides).
+//
+// A d with no kind is a stopped or stalled session, which stands on no dialog
+// (cli's bringBackMode): its request's dialog is null, and final_say's rules
+// hold.
 func (g *AnswerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.Time, own func() (clidoc.ModeFact, clidoc.Activity)) (observe.ModeAnswer, observe.AnswerVerdict) {
 	var v observe.AnswerVerdict
 	l := g.Load(m.WorkspaceRoot)
@@ -168,7 +173,7 @@ func (g *AnswerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 			DispatchID: req.DispatchID, WorkspaceRoot: req.WorkspaceRoot, Instance: req.Instance,
 			Activity: ModeActivityFor(act),
 		}
-		if d != nil {
+		if d != nil && d.Kind != "" {
 			mr.Dialog = &answerRequestDialog{Kind: d.Kind, CallID: d.CallID, FirstSeen: d.FirstSeen.UTC()}
 		}
 		mr.Record, mr.RecordUnreadable = ModeRecordFor(fact)
@@ -176,13 +181,14 @@ func (g *AnswerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 	}, callID)
 	out := observe.ModeAnswer{Configured: true, FinalSay: c.FinalSay, Command: answerCommandName(c), Answers: v.Answers}
 	if !ok {
-		out.Fail, out.Detail = v.Reason, v.Detail
+		out.Fail, out.Skipped, out.Detail = v.Reason, v.Skipped, v.Detail
 		return out, v
 	}
 	out.Mode, out.Basis, out.Holder = a.Answer, deref(a.Basis), deref(a.Holder)
-	// final_say governs dialogs only: the removal rule (d nil) reads the
-	// answer the same with or without it, and without it since is never
-	// read, so an answer reads byte for byte as before.
+	// final_say governs what the observer asks, about a dialog or a stop:
+	// the removal rule (d nil) reads the answer the same with or without it,
+	// and without it since is never read, so an answer reads byte for byte
+	// as before.
 	if !c.FinalSay || d == nil {
 		return out, v
 	}

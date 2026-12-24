@@ -85,3 +85,55 @@ Feature: the session watcher records why a session stopped, and leaves alone one
     When the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "stopped-on-purpose" for session "e3e3e3e3-0000-4000-8000-000000000003", stopped by "stopped-on-purpose"
     And the fake runner was asked for 0 stops and no wake or resume
+
+  @critical
+  Scenario: a session that died on a server error waits before it is tried again
+    Given a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000004"
+    When I run "niwa dispatch hit-an-error --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000004" shows class "working" and runner "2.1.332 (Claude Code)"
+    When the dispatch session "e3e3e3e3-0000-4000-8000-000000000004" has exited
+    And session "e3e3e3e3-0000-4000-8000-000000000004" left a transcript whose last turn is a server error
+    And the runner lists session "e3e3e3e3-0000-4000-8000-000000000004" as failed with no process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000004" being given a process
+    And the daemon log settles session "e3e3e3e3-0000-4000-8000-000000000004" as "crashed"
+    And the session watcher is restarted
+    Then the session watcher's next pass decides "leave" with reason "backing-off" for session "e3e3e3e3-0000-4000-8000-000000000004", stopped by "request-failed"
+    And the fake runner was asked for 0 stops and no wake or resume
+
+  # The question was asked while the session was last seen at work, so only
+  # the runner's job record says that somebody's answer is owed.
+  @critical
+  Scenario: a session that died with a question open waits for the person it asked
+    Given a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000005"
+    When I run "niwa dispatch ask-something --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000005" shows class "working" and runner "2.1.332 (Claude Code)"
+    When the dispatch session "e3e3e3e3-0000-4000-8000-000000000005" has exited
+    And session "e3e3e3e3-0000-4000-8000-000000000005" left a transcript whose last turn ended normally
+    And session "e3e3e3e3-0000-4000-8000-000000000005" has a question open in its job record
+    And the runner lists session "e3e3e3e3-0000-4000-8000-000000000005" as failed with no process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000005" being given a process
+    And the daemon log settles session "e3e3e3e3-0000-4000-8000-000000000005" as "crashed"
+    And the session watcher is restarted
+    Then the session watcher's next pass decides "leave" with reason "waiting-on-person" for session "e3e3e3e3-0000-4000-8000-000000000005", stopped by "waiting-on-person"
+    And the fake runner was asked for 0 stops and no wake or resume
+
+  # The error the session stalled on is still its last line. The runner's own
+  # stop leaves no note, so niwa can't tell who made it.
+  @critical
+  Scenario: a session that stalled on a server error and was then stopped with the runner's own stop is left alone
+    Given a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000006"
+    When I run "niwa dispatch hit-an-error --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000006" shows class "working" and runner "2.1.332 (Claude Code)"
+    When session "e3e3e3e3-0000-4000-8000-000000000006" left a transcript whose last turn is a server error
+    And the runner lists session "e3e3e3e3-0000-4000-8000-000000000006" as idle with a live process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000006" being given a process
+    And the session watcher is restarted
+    Then the session watcher's next pass decides "leave" with reason "backing-off" for session "e3e3e3e3-0000-4000-8000-000000000006", stopped by "request-failed"
+    When the runner's own stop is run on session "e3e3e3e3-0000-4000-8000-000000000006"
+    And the session watcher is restarted
+    Then the session watcher's next pass decides "cant-tell" with reason "stop-not-ruled-out" for session "e3e3e3e3-0000-4000-8000-000000000006", stopped by "cause-unknown"
+    And that line about session "e3e3e3e3-0000-4000-8000-000000000006" carries the settle word "killed"
+    And the fake runner was asked for 1 stop and no wake or resume
