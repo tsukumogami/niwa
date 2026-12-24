@@ -1618,7 +1618,7 @@ next pass tries again. An apply from inside one instance doesn't take it.
 
 Above the mapping-keyed rule sits a second, mapping-**independent** liveness
 guard that both the primary sweep and the name+TTL backstop consult:
-`instanceHasLiveJob`. A dispatched worker launches rooted in its instance
+`InstanceHasLiveJob`. A dispatched worker launches rooted in its instance
 (`cmd.Dir == <instance>`), so its Claude Code job-state records that directory as
 its `cwd`. Before destroying any instance, the reaper scans the jobs dir and
 spares any instance a present job's `cwd` resolves inside, whichever spelling of
@@ -4163,10 +4163,10 @@ root, and the root config installs again.
   is validated against the UUID pattern on every path construction; don't relax
   that check — it guards path traversal from untrusted hook input.
 - The job-state read (`internal/jobstate/state.go`) is shared by three
-  consumers (`internal/cli/job_state.go`): the SessionStart guard keys on
+  consumers (`job_state.go` in `internal/cli` and `internal/removalpass`): the SessionStart guard keys on
   `template == "bg"`; the reaper's mapping-keyed liveness rule (`sessionLive`)
   keys on the job entry being present (live) vs gone (deleted); and the reaper's
-  mapping-independent guard (`instanceHasLiveJob`) keys on any present job's
+  mapping-independent guard (`InstanceHasLiveJob`) keys on any present job's
   `cwd` resolving inside the instance, sparing an instance a live session is
   rooted in even when it has no usable mapping (the backstop's case). `state.json`
   is an undocumented Claude Code file, so absent fields decode to zero. Not
@@ -4176,7 +4176,7 @@ root, and the root config installs again.
   gone. `sessionLive` (`removal.SessionListed`), which `niwa list`,
   `niwa watch`, the over command's choice of units to ask about and the
   SessionStart hook use, still reads a missing entry, one that won't decode and one that
-  names another session alike as not live, and `instanceHasLiveJob` skips an
+  names another session alike as not live, and `InstanceHasLiveJob` skips an
   entry that won't decode, so it spares nothing on that entry's account; the
   removal rule's own checks still run after it. `JobEntryGone`, the worktree sweep's read, does fail toward
   keeping: an unset or unreadable jobs directory, or an entry that won't

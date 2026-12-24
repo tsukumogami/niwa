@@ -186,16 +186,16 @@ func changedReason(diffs []string) string {
 // recorded.
 type PassActor struct {
 	Ctx context.Context
-	// passCtx, when set, is the pass's own context while ctx is a unit's
-	// budget: the unit is judged under ctx and acted on under passCtx.
+	// passCtx, when set, is the pass's own context while Ctx is a unit's
+	// budget: the unit is judged under Ctx and acted on under passCtx.
 	passCtx context.Context
 	Root    string
 	JobsDir string
-	// now is the pass's one clock reading, the rule's Policy.Now.
+	// Now is the pass's one clock reading, the rule's Policy.Now.
 	Now         time.Time
 	verdictOnly bool
 	LockHolder  string
-	// out and grace are the pass's own (PassScope.Out, PassScope.Grace).
+	// Out and Grace are the pass's own (PassScope.Out, PassScope.Grace).
 	Out   io.Writer
 	Grace *sessionlist.GraceWarning
 	// LockHeld is set when the caller holds each unit's instance lock
