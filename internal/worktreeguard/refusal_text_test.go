@@ -77,7 +77,7 @@ func TestDecide_ArchiveCopyPasses(t *testing.T) {
 		"mkdir /tmp/job/niwa-copy",
 		"git -C " + instance + "/public/niwa archive HEAD | tar -x -C /tmp/job/niwa-copy",
 		"mkdir /tmp/job/niwa-copy && git -C public/niwa archive HEAD | tar -x -C /tmp/job/niwa-copy",
-		"git -C public/niwa archive HEAD -- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' | tar -x -C /tmp/job/niwa-copy",
+		"git -C public/niwa archive HEAD -- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' ':(exclude,glob)**/.mcp.json' | tar -x -C /tmp/job/niwa-copy",
 		// Text with the words the hook looks closer at.
 		"git -C .niwa/worktrees/niwa-abc archive HEAD | tar -x -C /tmp/job/niwa-clone",
 	} {

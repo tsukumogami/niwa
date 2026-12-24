@@ -727,8 +727,8 @@ Some tests need a commit's files somewhere outside the instance, because the
 script under test refuses to run from inside one. A session may export them with
 `git archive` and unpack them in a new folder in its own temporary folder. For a
 background Claude Code session that's `$CLAUDE_JOB_DIR/tmp`, or a folder the
-session makes with `mktemp -d` when the script won't run from under `~/.claude`
-either. Such a copy has no `.git`, so it isn't a second checkout:
+session makes with `mktemp -d -p /tmp` when the script won't run from under
+`~/.claude` either. Such a copy has no `.git`, so it isn't a second checkout:
 
 ```bash
 mkdir /path/to/your-temp/myrepo-copy
@@ -739,17 +739,18 @@ The copy is there to read and to run, for tests or a build:
 
 - The work is never done in it. Edit, commit and push from a niwa worktree.
 - It's never turned into a repository or given the project's remote.
-- It isn't a way round a refusal: if something refused a step, exporting the
-  files to carry on with that step breaks the rule too.
+- It isn't a way round a refusal. After one, export the files only when tests or
+  a build are all you need them for, never to carry on with the refused step.
 
 The guard doesn't inspect `git archive`, so nothing enforces this. The session
 has to keep to it.
 
 Delete the copy when you're done. A permission gate may refuse that when the
-repo tracks a `.claude` or `.niwa` folder, since the copy then holds one too, and
-in niwa's own gate no role lifts that refusal. Leave the copy where it is in that
-case and say so in your report. Leaving those folders out of the export avoids
-the refusal: add `-- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**'`
+repo tracks a `.claude` or `.niwa` folder or a `.mcp.json` file, since the copy
+then holds one too, and in niwa's own gate no role lifts that refusal. Leave the
+copy where it is in that case and say so in your report. Leaving them out of the
+export avoids the refusal: add
+`-- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' ':(exclude,glob)**/.mcp.json'`
 after `<commit>`. That's safe only when the tests don't read them.
 
 ### Claude Code's own isolation checks
