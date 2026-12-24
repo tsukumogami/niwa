@@ -316,8 +316,8 @@ func TestResolveHookSecretsRedactsValuesNoNameGot(t *testing.T) {
 		values: map[string]string{"a": teamValue},
 		errs:   map[string]error{"b": errors.New("fake-provider-text quoting " + teamValue)},
 	}}, teamAndMine, "")
-	if h.Resolved() != 0 {
-		t.Fatalf("resolved %d names; the test needs a value no name got", h.Resolved())
+	if len(h.values) != 0 {
+		t.Fatalf("resolved %d names; the test needs a value no name got", len(h.values))
 	}
 	if !strings.Contains(h.Problem, "fake-provider-text") || strings.Contains(h.Problem, teamValue) {
 		t.Errorf("problem = %q, want the vault's text without the value", h.Problem)

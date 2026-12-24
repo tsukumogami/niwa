@@ -76,14 +76,15 @@ type HookSecrets struct {
 	Stale []string
 	// causes says why each name in Missing has no value.
 	causes map[string]MissingSecretCause
-	// unused holds the values a vault or the store gave that no name got.
-	// They reach no command; Redact and Holds know them all the same.
-	unused []secret.Value
+	// arrived holds every value a vault or the store gave, whether a name got
+	// it or not. It reaches no command; it is there for Redact and Holds.
+	arrived []secret.Value
 }
 
-// known is every value the resolution met, used or not.
+// known is every value the resolution met: those that arrived, and those of
+// the names, which a configuration can also give as text. One can be in both.
 func (h *HookSecrets) known() []secret.Value {
-	return slices.AppendSeq(slices.Clone(h.unused), maps.Values(h.values))
+	return slices.AppendSeq(slices.Clone(h.arrived), maps.Values(h.values))
 }
 
 // Env returns NAME=value for each resolved secret, in the order names were
@@ -138,14 +139,6 @@ func (h *HookSecrets) Redact(text string) string {
 		text = strings.ReplaceAll(text, v, "***")
 	}
 	return text
-}
-
-// Resolved reports how many names have a value.
-func (h *HookSecrets) Resolved() int {
-	if h == nil {
-		return 0
-	}
-	return len(h.values)
 }
 
 // ResolveHookSecrets finds the value of each listed secret the way apply
@@ -258,7 +251,7 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 			miss(n, CauseSecretAbandoned)
 		}
 	}
-	out.unused = got.unused
+	out.arrived = got.arrived
 	for _, line := range got.stale {
 		out.Stale = append(out.Stale, out.Redact(redactor.Scrub(line)))
 	}
@@ -270,12 +263,12 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 
 // hookSecretLayersResult is what one walk of the layers found: the values,
 // why each name without one has none, what to say about stored values, and
-// every other value that came in.
+// every value that arrived, whether a name got it or not.
 type hookSecretLayersResult struct {
-	values map[string]secret.Value
-	causes map[string]MissingSecretCause
-	stale  []string
-	unused []secret.Value
+	values  map[string]secret.Value
+	causes  map[string]MissingSecretCause
+	stale   []string
+	arrived []secret.Value
 }
 
 // resolveHookSecretLayers is ResolveHookSecrets's work. Nothing asks a
@@ -376,7 +369,9 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 
 	// The tables by precedence: every layer's [claude.env.secrets] before any
 	// layer's [env.secrets], and within each the personal config, the
-	// workspace config, then the overlay.
+	// workspace config, then the overlay. The values below come from the
+	// merged config, the causes and stale notices from this order: a change to
+	// what the merges let win has to be made here too.
 	var claudeTables, envTables []hookSecretLayer
 	if personal != nil {
 		claude, env := personalTables(personal, req.Config.Workspace.Name)

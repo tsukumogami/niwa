@@ -213,7 +213,10 @@ func (h *hookProviders) start(b *vault.Bundle, layer string, tables []hookSecret
 
 // wrap returns b as layer's walk reads it: its providers answer from the calls
 // already started, fallback stands in for one that couldn't be asked, and what
-// comes out of the two is noted.
+// comes out of the two is noted. The time bound sits under fallback, which so
+// judges a call that ran out of time as it does any other failure. fallback
+// keeps its values by vault project, so a provider that names none (no
+// vault.StoreIdentifier) has no stored values and goes without it.
 func (h *hookProviders) wrap(b *vault.Bundle, layer string, fallback func(vault.Provider) vault.Provider) *vault.Bundle {
 	return b.Wrap(func(p vault.Provider) vault.Provider {
 		var asked vault.Provider
@@ -312,7 +315,8 @@ func timedOut(provider string) (secret.Value, vault.VersionToken, error) {
 // cutOff reports whether err, returned after the time ended, says only that
 // the call was stopped: it carries neither a class nor a definite answer. A
 // backend can't start its client once the time has ended, and reports that as
-// a client that isn't installed; the context's error in it tells the two apart.
+// a client that isn't installed. The context's error tells the two apart, so a
+// backend has to wrap it there (%w), as infisical does.
 func cutOff(err error) bool {
 	var class *vault.FailureClass
 	switch {

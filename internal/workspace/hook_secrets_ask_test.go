@@ -182,8 +182,8 @@ func TestResolveHookSecretsBelievesTheProviderBesideASlowOne(t *testing.T) {
 	body := strings.NewReplacer("FROM_SLOW", "A_SLOW", "FROM_FAST", "B_FAST").Replace(twoProjects)
 	h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}, "fast": {}}, 300*time.Millisecond, body, "A_SLOW", "B_FAST")
 	want := "A_SLOW (" + string(CauseSecretTimedOut) + "), B_FAST (" + string(CauseSecretNotFound) + ")"
-	if got := h.DescribeMissing(); got != want || h.Resolved() != 0 {
-		t.Errorf("resolved %d and described as\n  %s\nwant\n  %s", h.Resolved(), got, want)
+	if got := h.DescribeMissing(); got != want || len(h.values) != 0 {
+		t.Errorf("resolved %d and described as\n  %s\nwant\n  %s", len(h.values), got, want)
 	}
 }
 
@@ -261,8 +261,8 @@ func TestResolveHookSecretsNeverServesAnotherProjectsOrKeysValue(t *testing.T) {
 	storeProjectValue(t, "fast", "shared-key", "fake-stored-fast-2b")
 	storeProjectValue(t, "slow", "other-key", "fake-stored-other-4d")
 	h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}}, 200*time.Millisecond, twoProjects, "FROM_SLOW")
-	if h.Resolved() != 0 || len(h.Stale) != 0 {
-		t.Errorf("resolved %d names with stale notices %q; nothing was stored for this one", h.Resolved(), h.Stale)
+	if len(h.values) != 0 || len(h.Stale) != 0 {
+		t.Errorf("resolved %d names with stale notices %q; nothing was stored for this one", len(h.values), h.Stale)
 	}
 	if want := "FROM_SLOW (" + string(CauseSecretTimedOut) + ")"; h.DescribeMissing() != want {
 		t.Errorf("described as %q, want %q", h.DescribeMissing(), want)

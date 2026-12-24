@@ -241,8 +241,8 @@ STORE_ACCESS_KEY = "vault://team/store-access"
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("resolution took %s with a 150ms bound", took)
 	}
-	if !slices.Equal(h.Missing, []string{"STORE_ACCESS_KEY"}) || h.Resolved() != 0 {
-		t.Errorf("missing = %v, resolved = %d", h.Missing, h.Resolved())
+	if !slices.Equal(h.Missing, []string{"STORE_ACCESS_KEY"}) || len(h.values) != 0 {
+		t.Errorf("missing = %v, resolved = %d", h.Missing, len(h.values))
 	}
 	if want := "STORE_ACCESS_KEY (" + string(CauseSecretTimedOut) + ")"; h.DescribeMissing() != want {
 		t.Errorf("described as %q, want %q", h.DescribeMissing(), want)
