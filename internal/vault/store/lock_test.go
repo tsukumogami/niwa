@@ -33,9 +33,9 @@ const (
 // the data file it marks itself as having read, and what it waits for next
 // depends on the lock. A limit that runs out ends it with an error.
 //
-// With the lock, the helper that reads first goes on once the other is seen
-// waiting for the lock, so it holds the lock no longer than that takes. The
-// other reading meanwhile is an error: the lock didn't keep it out.
+// With the lock, the helper that reads first goes on soon after the other is
+// seen waiting for the lock, however late that is. The other reading meanwhile
+// is an error: the lock didn't keep it out.
 //
 // Without it, each waits for the other to have read too, and the writes are
 // put in order: Y doesn't go on until X's update has returned. Writers that
@@ -81,6 +81,9 @@ func runHelper() int {
 				fmt.Fprintf(os.Stderr, "helper %s: the other helper wasn't waiting for the lock after %s\n", key, pause)
 				os.Exit(2)
 			}
+			// It has been refused once. A few more tries, well inside its
+			// limit, also catch one that waits a moment and goes on.
+			time.Sleep(5 * lockPoll)
 			if has(other + ".read") {
 				fmt.Fprintf(os.Stderr, "helper %s: the other helper read the store while this one held the lock\n", key)
 				os.Exit(2)
@@ -184,7 +187,7 @@ func runWriters(t *testing.T, dir string, noLock bool, pause time.Duration) map[
 
 func TestConcurrentWritersKeepBothKeys(t *testing.T) {
 	dir := isolate(t)
-	// The first writer writes only once the second is waiting for its lock,
+	// The first writer writes only after the second was seen waiting for its lock,
 	// so the second has to read what the first wrote.
 	got := runWriters(t, dir, false, 20*time.Second)
 	assertKeys(t, got, "X", "Y")
