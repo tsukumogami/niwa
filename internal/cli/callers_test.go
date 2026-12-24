@@ -2,8 +2,8 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -236,30 +236,55 @@ func (r callerRow) change(t *testing.T, before bool) string {
 	return ""
 }
 
-// Codex's thread variable is one of the signs of an agent session both
-// commands look at.
+// Codex's thread variable is a sign of an agent session for both commands,
+// whatever else is set or found: the caller holds nothing, unless its caller
+// key identifies its session.
 func TestCallers_CodexVariable(t *testing.T) {
-	codex := map[string]string{callerplace.CodexThreadEnv: callerSessionID}
-	for _, r := range []callerRow{
-		{name: "set, a terminal", env: codex, above: noAgentAbove, terminal: true, dispatchIs: getsNothing, changeIs: getsNothing},
-		{name: "set, no terminal", env: codex, above: noAgentAbove, dispatchIs: getsNothing, changeIs: getsNothing},
-		{name: "set, a process above unread", env: codex, above: unreadAbove, terminal: true, dispatchIs: getsNothing, changeIs: getsNothing},
-		{name: "set but empty", env: map[string]string{callerplace.CodexThreadEnv: ""}, above: noAgentAbove, terminal: true, dispatchIs: getsPerson, changeIs: getsPerson},
-		{name: "set, codex above", env: codex, above: callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "process 5 is codex"}, terminal: true, dispatchIs: getsNothing, changeIs: getsNothing},
+	const undispatched = "0e0e0e0e-1111-4111-8111-0e0e0e0e0e0e"
+	codexAbove := callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "process 5 is codex"}
+	for _, beside := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"alone", nil, getsNothing},
+		{"Claude Code's marker", map[string]string{"CLAUDECODE": "1"}, getsNothing},
+		{"the session variable", map[string]string{"CLAUDE_CODE_SESSION_ID": callerSessionID}, getsNothing},
+		{"the session variable of a session niwa didn't dispatch", map[string]string{"CLAUDE_CODE_SESSION_ID": undispatched}, getsNothing},
+		{"the marker and the session variable", map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": callerSessionID}, getsNothing},
+		{"a caller key that matches no session", map[string]string{config.CallerKeyEnv: otherTestKey}, getsNothing},
+		{"its session's caller key", map[string]string{config.CallerKeyEnv: callerTestKey}, getsSession},
+		{"its session's caller key and the session variable", map[string]string{config.CallerKeyEnv: callerTestKey, "CLAUDE_CODE_SESSION_ID": callerSessionID}, getsSession},
 	} {
-		t.Run(r.name, func(t *testing.T) {
-			t.Run("dispatch", func(t *testing.T) {
-				if got := r.dispatch(t, false); got != r.dispatchIs {
-					t.Errorf("dispatch gives it %s, want %s", got, r.dispatchIs)
-				}
-			})
-			t.Run("authority change", func(t *testing.T) {
-				if got := r.change(t, false); got != r.changeIs {
-					t.Errorf("authority change gives it %s, want %s", got, r.changeIs)
-				}
-			})
-		})
+		for above, verdict := range map[string]callerplace.AncestryVerdict{"no agent above": noAgentAbove, "an agent above": codexAbove, "a process above unread": unreadAbove} {
+			for from, r := range map[string]callerRow{"a terminal": {terminal: true}, "no terminal": {}, "no terminal, dispatch listed": {listed: true}} {
+				r.name, r.above = beside.name+", "+above+", "+from, verdict
+				r.env = map[string]string{callerplace.CodexThreadEnv: "t"}
+				maps.Copy(r.env, beside.env)
+				t.Run(r.name, func(t *testing.T) { r.getsBoth(t, beside.want, beside.want) })
+			}
+		}
 	}
+	// Set but empty, it counts as not set.
+	empty := callerRow{name: "empty", env: map[string]string{callerplace.CodexThreadEnv: ""}, above: noAgentAbove, terminal: true}
+	t.Run("set but empty", func(t *testing.T) { empty.getsBoth(t, getsPerson, getsPerson) })
+	empty.env["CLAUDE_CODE_SESSION_ID"] = callerSessionID
+	t.Run("set but empty, the session variable", func(t *testing.T) { empty.getsBoth(t, getsSession, getsNothing) })
+}
+
+// getsBoth runs both commands as the caller.
+func (r callerRow) getsBoth(t *testing.T, dispatch, change string) {
+	t.Helper()
+	t.Run("dispatch", func(t *testing.T) {
+		if got := r.dispatch(t, false); got != dispatch {
+			t.Errorf("dispatch gives it %s, want %s", got, dispatch)
+		}
+	})
+	t.Run("authority change", func(t *testing.T) {
+		if got := r.change(t, false); got != change {
+			t.Errorf("authority change gives it %s, want %s", got, change)
+		}
+	})
 }
 
 // What a dispatch may ask for from a terminal, and what is refused where
@@ -282,15 +307,16 @@ func TestCallers_CodexVariableAsks(t *testing.T) {
 		{"the level supervised", func() { dispatchLevel, dispatchLevelSet = "supervised", true }, true},
 		{"a wider mode", func() { dispatchPermissionMode = "acceptEdits" }, true},
 	} {
-		for _, codex := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, variable set %v", ask.name, codex), func(t *testing.T) {
+		for where, env := range map[string]map[string]string{
+			"no variable":          nil,
+			"Codex's":              {callerplace.CodexThreadEnv: "t"},
+			"with the session one": {callerplace.CodexThreadEnv: "t", "CLAUDE_CODE_SESSION_ID": callerSessionID},
+		} {
+			t.Run(ask.name+", "+where, func(t *testing.T) {
+				codex := env != nil
 				resetParentFrom(t)
 				_, f := authorityWorkspace(t, r8aExample+servers, hostModeTOML("bypassPermissions"))
-				r := callerRow{above: noAgentAbove, terminal: true}
-				if codex {
-					r.env = map[string]string{callerplace.CodexThreadEnv: callerSessionID}
-				}
-				r.become(t)
+				callerRow{env: env, above: noAgentAbove, terminal: true}.become(t)
 				ask.set()
 				var pass []string
 				captureLaunchPassthrough(f, &pass)

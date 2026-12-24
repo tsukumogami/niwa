@@ -408,13 +408,14 @@ niwa dispatch: warning: the calling session isn't verified, so the parent sessio
 After upgrading, restart every live session that dispatches (a coordinator,
 say) by dispatching it again, so it carries a key.
 
-One case is newly refused: a terminal opened from inside Codex that still
-carries its thread variable counts as an agent's session. There,
-`niwa authority change` is refused, and so is a `niwa dispatch` that asks for an
-authority, a role, a tool server, the pass-on right, a level above `strict` or
-a permission mode wider than `default`. A dispatch that asks for none of these
-still launches; its worker gets none of them and starts in `default`, even when
-your settings name a wider mode. Run the command from a terminal of your own.
+One case is newly refused: a caller that still carries Codex's thread variable,
+such as a terminal opened from inside Codex, counts as an agent's session. For
+such a caller, `niwa authority change` is refused, and so is a `niwa dispatch`
+that asks for an authority, a role, a tool server, the pass-on right, a level
+above `strict` or a permission mode wider than `default`. A dispatch that asks
+for none of these still launches; its worker gets none of them and starts in
+`default`, even when your settings name a wider mode. Run the command from a
+terminal of your own.
 
 **A resumed session is still the same session.** When Claude Code resumes a
 background job, the session runs under a new id: `CLAUDE_CODE_SESSION_ID`

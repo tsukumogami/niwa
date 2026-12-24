@@ -226,7 +226,8 @@ type callerSession struct {
 	// Key is NIWA_CALLER_KEY's raw value, "" when it is unset.
 	Key string
 	// RootAgent, KeySession, RootReason and Unattended are set by atRoot;
-	// asAgent sets RootAgent and RootReason itself for an agent ancestor.
+	// asAgent sets RootAgent and RootReason itself for an agent ancestor or
+	// Codex's variable.
 	// RootAgent says the caller is held as an agent session: an agent
 	// variable or a caller key is set, an ancestor is an agent process (or
 	// the ancestors can't be read), or it has no controlling terminal.
