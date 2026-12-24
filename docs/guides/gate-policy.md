@@ -2061,13 +2061,22 @@ own `cd`s lead to, in any order, so `f() { cd .claude; rm -f settings.json;
 as a `cd` does here. The rule is `gate-write`, the reason says the gate can't
 tell the directory, and no role lifts it.
 
+A line that is one function of plain commands and one call to it, with no
+arguments, before or after other plain commands, is let through when the same
+line with the body in place of the call is. `f() { cd repo && rm -f *.json; };
+f` is read as `cd repo && rm -f *.json`. That holds when each `cd` is the
+first command of its statement and leads to a directory that exists. A
+function with a loop, an `if` or a subshell in it is judged as above.
+
 This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied, as
 `rm -rf *.json` outside the function is, and so is `for d in a b; do cd
-"$d"; rm -rf tmp*; cd ..; done`, since `cd ..` may lead above the instance.
-Write the full path (`rm -rf /path/to/build/*`), or run the `cd` as its own
-call first. A line with more than 256 moves, 64 directories to judge from or
-2,048 judgments can have each relative write of this kind refused; a full
-path on it is checked as usual.
+"$d"; rm -f *.json; cd ..; done`. Write a path that names its folder, in
+place of the `cd` and the bare pattern: `rm -f src/**/*.json`, or `for d in a
+b; do rm -f "src/$d"/*.json; done`. A pattern that takes reading more than
+10,000 directory entries is refused as well, so name a smaller folder in it.
+A line with more than 256 moves, 64 directories to judge from or 2,048
+judgments can have each relative write of this kind refused; a full path on
+it is checked as usual.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any

@@ -953,7 +953,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		writes := gate.ResolveWrites(targets, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
 		// A second reading that can only add a refusal. Its operations come
 		// after all others, so a line refused without them stays refused.
-		added := gate.LineDirWrites(res, targets, env, g.lineDirLimit())
+		added := gate.LineDirWrites(text, opts, res, targets, env, g.lineDirLimit())
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {

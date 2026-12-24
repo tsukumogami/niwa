@@ -77,7 +77,7 @@ func decideLineDirs(t *testing.T, cmd, shell, dir string, env PathEnv, b Binding
 		return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
 	}
 	first = decide(ops)
-	both = decide(append(ops, LineDirWrites(r, ws, env, time.Minute)...))
+	both = decide(append(ops, LineDirWrites(cmd, o, r, ws, env, time.Minute)...))
 	rank := map[string]int{VerdictNone: 0, VerdictAsk: 1, VerdictDeny: 2}
 	if rank[both.Verdict] < rank[first.Verdict] {
 		t.Errorf("%s: %q is less strict after the second reading: %q, was %q", shell, cmd, both.Verdict, first.Verdict)
@@ -462,7 +462,7 @@ func TestLineDirectoryWithRunLookup(t *testing.T) {
 			r := shellops.Classify(cmd, o)
 			ops := append([]shellops.Operation{{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
 				Reason: shellops.ReasonUnlistedWorkflow, Run: &shellops.RunTarget{ID: "123", Repo: "o/r"}}}, r.Operations...)
-			added := LineDirWrites(r, append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...), env, time.Minute)
+			added := LineDirWrites(cmd, o, r, append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...), env, time.Minute)
 			if len(added) == 0 {
 				t.Fatalf("%s, %s: the second reading adds nothing to %q", shell, pn, cmd)
 			}
@@ -528,25 +528,25 @@ func TestLineDirWritesGivesUp(t *testing.T) {
 	t.Cleanup(func() { lineDirsStarted = nil })
 	b := bound(authority.Autonomous, authority.PermissionModeNone)
 	const missed, refused = `f() { rm -f .claude/set*; }; f`, `rm -f .claude/set*; f() { rm -f .claude/set*; }; f`
+	o := Floor().ShellopsOptions()
+	o.Cwd, o.Shell = inst, "/bin/bash"
 	read := func(cmd string) (shellops.Result, []shellops.WriteTarget) {
-		o := Floor().ShellopsOptions()
-		o.Cwd, o.Shell = inst, "/bin/bash"
 		r := shellops.Classify(cmd, o)
 		return r, append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
 	}
 	for _, cmd := range []string{missed, refused} {
 		r, ws := read(cmd)
 		lineDirsStarted = nil
-		if got := LineDirWrites(r, ws, env, time.Minute); len(got) == 0 {
+		if got := LineDirWrites(cmd, o, r, ws, env, time.Minute); len(got) == 0 {
 			t.Fatalf("%q: nothing found with time to spare", cmd)
 		}
-		if got := LineDirWrites(r, ws, env, 0); got != nil {
+		if got := LineDirWrites(cmd, o, r, ws, env, 0); got != nil {
 			t.Errorf("%q: %v found with no time left", cmd, got)
 		}
 		release, ended := make(chan struct{}), make(chan struct{})
 		lineDirsStarted = func() { defer close(ended); <-release }
 		start := time.Now()
-		if got := LineDirWrites(r, ws, env, 20*time.Millisecond); got != nil {
+		if got := LineDirWrites(cmd, o, r, ws, env, 20*time.Millisecond); got != nil {
 			t.Errorf("%q: %v found past the limit", cmd, got)
 		}
 		if took := time.Since(start); took > 5*time.Second {
@@ -555,7 +555,7 @@ func TestLineDirWritesGivesUp(t *testing.T) {
 		close(release)
 		<-ended
 		lineDirsStarted = func() { panic("planted") }
-		if got := LineDirWrites(r, ws, env, time.Minute); got != nil {
+		if got := LineDirWrites(cmd, o, r, ws, env, time.Minute); got != nil {
 			t.Errorf("%q: %v found by a reading that panicked", cmd, got)
 		}
 		first, both := decideLineDirs(t, cmd, "/bin/bash", inst, env, b)
@@ -619,7 +619,7 @@ func TestLineDirectoryEachRule(t *testing.T) {
 		for i := range n {
 			b.WriteString("cd " + strings.Repeat("./", i%17+1) + "." + strings.Repeat("/", i/17) + "; ")
 		}
-		return `f() { ` + b.String() + `rm -f a.txt; }; f`
+		return `f() { ` + b.String() + `rm -f a.txt; }; f a`
 	}
 	// judged makes n writes, each judged from 32 directories.
 	judged := func(n int) string {
@@ -630,18 +630,18 @@ func TestLineDirectoryEachRule(t *testing.T) {
 		for i := range 31 {
 			b.WriteString("cd " + filepath.Join(inst, "most", strconv.Itoa(i)) + "; ")
 		}
-		return `f() { ` + b.String() + `}; f`
+		return `f() { ` + b.String() + `}; f a`
 	}
 	for _, c := range []struct{ rule, dir, cmd, want string }{
 		{"a pattern is each protected name it matches", "docs", `cd "$X"; rm -f .niw*/authority.json`, VerdictDeny},
 		{"parallel's names count as well", "docs", `cd "$X"; cp x .paralle*rc`, VerdictDeny},
-		{"parallel's names count as well", "docs", `f() { cp x .config/paral*/config; }; f`, VerdictDeny},
+		{"parallel's names count as well", "docs", `f() { cp x .config/paral*/config; }; f a`, VerdictDeny},
 		{"interpreter code may only read a directory", "docs", `f() { python3 -c "import os; os.listdir('.claude')"; }; f`, VerdictNone},
 		{"a directory commands are placed in counts", "", `cd "$PWD"/.claude; f() { rm -f settings.json; }; f`, VerdictDeny},
 		{"chdir moves", "", `f() { chdir .claude; rm -f settings.json; }; f`, VerdictDeny},
 		{"a cd on its own goes to the home", "docs", `f() { cp x .config/niwa/config.toml; }; f; cd`, VerdictDeny},
 		{"a cd on its own goes to the home", "docs", `for i in a b; do cp x .config/niwa/config.toml; cd; done`, VerdictDeny},
-		{"a .. after a link is read both ways", "", `f() { cd docs/link/..; rm -f settings.json; }; f`, VerdictDeny},
+		{"a .. after a link is read both ways", "", `f() { cd docs/link/..; rm -f settings.json; }; f a`, VerdictDeny},
 		{"a .. leads back from a directory not there", "", `f() { cd new; cd ../docs/link; rm -f a.sh; }; f`, VerdictDeny},
 		{"the way down from a directory above is read", "", `f() { cd ../..; cp x */.config/niwa/config.toml; }; f`, VerdictDeny},
 		{"and nothing else there is", "", `f() { cd ../..; cp x **/notes.md; }; f`, VerdictNone},
@@ -661,6 +661,107 @@ func TestLineDirectoryEachRule(t *testing.T) {
 			first, both := decideLineDirs(t, c.cmd, shell, filepath.Join(inst, c.dir), env, bound(authority.Autonomous, authority.PermissionModeNone))
 			if first.Verdict != VerdictNone || both.Verdict != c.want {
 				t.Errorf("%s: %s: %.120q gives %q and then %q (%s), want none and then %q", shell, c.rule, c.cmd, first.Verdict, both.Verdict, both.Reason, c.want)
+			}
+		}
+	}
+}
+
+// A line that is one function of plain commands and one call to it gets the
+// answer the line without the function gets. Any other keeps its refusal.
+func TestLineDirectoryAsPlainLine(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	writeFile(t, filepath.Join(inst, "a", "b", "x"), "")
+	if err := os.Symlink(filepath.Join(inst, "repo", "build"), filepath.Join(inst, "docs", "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ rule, dir, cmd, want string }{
+		{"a cd to a directory there moves the line", "", `f() { cd repo && rm -f *.json; }; f`, VerdictNone},
+		{"a cd to a directory there moves the line", "", `f() { cd repo; rm -f *.json; }; f;`, VerdictNone},
+		{"a cd to a directory there moves the line", "", `f() { cd docs && rm -rf *; }; f`, VerdictNone},
+		{"a cd to a directory there moves the line", "", `f() { cd docs || return 1; rm -rf *; }; f`, VerdictNone},
+		{"a cd to a directory there moves the line", "", "function f {\n  cd docs &&\n    rm -rf *\n}\nf", VerdictNone},
+		{"a cd to a directory there moves the line", "repo", `f() { cd .. && rm -f ../**/*.o; }; f`, VerdictNone},
+		{"the call may come last", "", `f() { rm -f *.json; }; cd repo && f`, VerdictNone},
+		{"the call may come last", "", `f() { rm -f *.json; }; cd repo; f`, VerdictNone},
+		{"or first", "", `f() { echo hi; }; f; cd repo && rm -f *.json`, VerdictNone},
+		{"or first", "", `f() { cd repo; }; f && rm -f *.json`, VerdictNone},
+		{"a pattern is judged where the line is", "docs", `f() { rm -rf .??*; }; f`, VerdictNone},
+		{"through a link as well", "", `f() { cd docs/link; rm -f *.json; }; f`, VerdictNone},
+
+		{"the plain line is refused", "", `f() { rm -f *.json; }; f`, VerdictDeny},
+		{"the plain line is refused", "", `f() { cd repo; cd ..; rm -f *.json; }; f`, VerdictDeny},
+		{"the plain line is refused", "", `f() { cd repo; rm -rf *; }; f`, VerdictDeny},
+		{"a directory known only at run time", "", `f() { cd "$X"; rm -f *.json; }; f`, VerdictDeny},
+		{"a directory known only at run time", "", `f() { cd "$(x)"; rm -f *.json; }; f`, VerdictDeny},
+		{"a directory that isn't there", "", `f() { cd new; rm -f *.json; }; f`, VerdictDeny},
+		{"a directory that isn't there", "", `f() { cd new; cd ../docs; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that may not run", "", `f() { false && cd repo; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that may not run", "", "f() { false &&\ncd repo; rm -f *.json; }; f", VerdictDeny},
+		{"a cd that may not run", "", `f() { cd repo; rm -f *.json; }; false && f; rm -f *.json`, VerdictDeny},
+		{"a cd that may not run", "", `f() { return; cd repo; }; f; rm -f *.json`, VerdictDeny},
+		{"a cd that may not run", "", `f() { if x; then cd repo; fi; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that may not run", "", `f() { for d in $X; do cd repo; done; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that may not run", "", `f() { false && eval "x; cd repo; x"; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that moves another shell", "", `f() { (cd repo); rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that moves another shell", "", `f() { cd repo & rm -f *.json; }; f`, VerdictDeny},
+		{"a cd that moves another shell", "", `f() { cd repo | cat; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd of another shape", "", `f() { ! cd repo; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd of another shape", "", `f() { cd repo extra; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd of another shape", "", `f() { cd -; rm -f *.json; }; f`, VerdictDeny},
+		{"a cd of another shape", "", `f() { cd a && cd b; rm -f *.json; }; f`, VerdictDeny},
+		{"a call that moves another shell", "", `f() { cd repo; }; f & rm -f *.json`, VerdictDeny},
+		{"a call that moves another shell", "", `f() { cd repo; }; f | cat; rm -f *.json`, VerdictDeny},
+		{"a call that moves another shell", "", `f() { cd repo; }; (f); rm -f *.json`, VerdictDeny},
+		{"a call that moves another shell", "", `f() { cd repo; }; echo $(f); rm -f *.json`, VerdictDeny},
+		{"a call of another shape", "", `f() { cd repo; }; f >x; rm -f *.json`, VerdictDeny},
+		{"a call of another shape", "", `f() { cd repo; }; f a; rm -f *.json`, VerdictDeny},
+		{"a call of another shape", "", `f() { cd repo; }; echo f; rm -f *.json`, VerdictDeny},
+		{"a call of another shape", "", `f() { cd repo; }; x && f || rm -f *.json`, VerdictDeny},
+		{"the name of a command the line uses", "", `cd() { echo; }; cd; cd repo; rm -f *.json`, VerdictDeny},
+		{"the name of a command the line uses", "", `rm() { cd repo; rm -f *.json; }; rm`, VerdictDeny},
+		{"a second function", "", `f() { cd repo; }; g() { f; rm -f *.json; }; g`, VerdictDeny},
+		{"CDPATH on the line", "", `f() { CDPATH=docs; cd repo; rm -f *.json; }; f`, VerdictDeny},
+		{"CDPATH on the line", "", `f() { CDPATH=docs cd repo; rm -f *.json; }; f`, VerdictDeny},
+		{"a comment", "", "f() { cd docs # x; }; f\nrm -f *.json; }; f", VerdictDeny},
+	} {
+		for _, shell := range sedWriteShells {
+			first, both := decideLineDirs(t, c.cmd, shell, filepath.Join(inst, c.dir), env, bound(authority.Autonomous, authority.PermissionModeNone))
+			if both.Verdict != c.want {
+				t.Errorf("%s: %s: %q gives %q and then %q (%s), want %q", shell, c.rule, c.cmd, first.Verdict, both.Verdict, both.Reason, c.want)
+			}
+		}
+	}
+}
+
+// The way the refusal offers works for the lines it refuses, common ones that
+// do no harm among them.
+func TestLineDirectoryWayOffered(t *testing.T) {
+	env, inst := lineDirectoryFixture(t)
+	writeFile(t, filepath.Join(inst, "a", "b", "x"), "")
+	if !strings.Contains(reasonLineDir, "src/**/*.o") {
+		t.Fatalf("the reason offers another way than this test tries: %s", reasonLineDir)
+	}
+	for _, c := range []struct{ refused, offered string }{
+		{`f() { rm -f *.json; }; f`, `f() { rm -f src/**/*.json; }; f`},
+		{`f() { rm -rf *; }; f`, `f() { rm -rf src/*; }; f`},
+		{`f() { cd repo && rm -rf *; }; f`, `f() { rm -rf repo/src/*; }; f`},
+		{`cd "$X" && rm -f *.json`, `rm -f src/**/*.json`},
+		{`f() { for d in a docs; do rm -f "$d"/x *.json; done; }; f`, `f() { for d in a docs; do rm -f "$d"/x src/*.json; done; }; f`},
+		{`f() { for d in a docs; do cd "$d"; rm -f *.json; cd ..; done; }; f`, `f() { for d in a docs; do rm -f src/"$d"/*.json; done; }; f`},
+		{`for d in a docs; do cd "$d"; rm -f *.json; cd ..; done`, `for d in a docs; do rm -f "src/$d"/*.json; done`},
+		{`f() { if [ -d repo ]; then rm -f *.json; fi; }; f`, `f() { if [ -d repo ]; then rm -f repo/**/*.json; fi; }; f`},
+		{`f() { if [ -d repo ]; then cd repo; rm -f *.json; fi; }; f`, `f() { if [ -d repo ]; then rm -f repo/**/*.json; fi; }; f`},
+		{`f() { cd "$1" && rm -f *.json; }; f repo`, `f() { rm -f repo/**/*.json; }; f repo`},
+		{`a() { cd repo; }; b() { a; rm -f *.json; }; b`, `a() { cd repo; }; b() { a; rm -f src/**/*.json; }; b`},
+		{`f() { cd a && cd b && rm -f *.json; }; f`, `f() { rm -f a/b/*.json; }; f`},
+	} {
+		for _, shell := range sedWriteShells {
+			b := bound(authority.Autonomous, authority.PermissionModeNone)
+			if _, v := decideLineDirs(t, c.refused, shell, inst, env, b); v.Verdict != VerdictDeny || v.Reason != reasonLineDir {
+				t.Errorf("%s: %q gives %q (%s), want a refusal with the way out", shell, c.refused, v.Verdict, v.Reason)
+			}
+			if _, v := decideLineDirs(t, c.offered, shell, inst, env, b); v.Verdict != VerdictNone {
+				t.Errorf("%s: the way offered for %q doesn't work: %q gives %q (%s)", shell, c.refused, c.offered, v.Verdict, v.Reason)
 			}
 		}
 	}

@@ -2,6 +2,8 @@ package gate
 
 import (
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -34,20 +36,15 @@ var lineDirsStarted func()
 // relative target of ws that ResolveWrites passed only because the line reader
 // doesn't know its directory: one in a function body, which runs wherever its
 // caller is, after a function call, or after a directory change known only at
-// run time. ws are the targets ResolveWrites was given and res the line they
-// came from.
+// run time. ws are the targets ResolveWrites was given and res what
+// ClassifyLine read from text and opts. Nothing is returned for a line that is
+// as good as one without a function (plainAllows).
 //
 // The operations are only ever added to the line's others, so the verdict
 // with them is never less strict than the one without. When the work isn't
 // done within limit, or panics, nothing is added and the first answer stands.
-func LineDirWrites(res shellops.Result, ws []shellops.WriteTarget, env PathEnv, limit time.Duration) []shellops.Operation {
-	var open []shellops.WriteTarget
-	for _, w := range ws {
-		if w.Dir == "" && w.Path != "" && !filepath.IsAbs(w.Path) && !strings.Contains(w.Path, shellops.NonLiteral) {
-			open = append(open, w)
-		}
-	}
-	if len(open) == 0 || limit <= 0 {
+func LineDirWrites(text string, opts shellops.Options, res shellops.Result, ws []shellops.WriteTarget, env PathEnv, limit time.Duration) []shellops.Operation {
+	if len(ws) == 0 || limit <= 0 {
 		return nil
 	}
 	done := make(chan []shellops.Operation, 1)
@@ -63,7 +60,9 @@ func LineDirWrites(res shellops.Result, ws []shellops.WriteTarget, env PathEnv, 
 		if lineDirsStarted != nil {
 			lineDirsStarted()
 		}
-		ops = judgeLineDirs(res.Commands, open, env, &stop)
+		if ops = judgeLineDirs(res.Commands, ws, env, &stop); len(ops) > 0 && plainAllows(text, opts, env, &stop) {
+			ops = nil
+		}
 	}()
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
@@ -77,6 +76,48 @@ func LineDirWrites(res shellops.Result, ws []shellops.WriteTarget, env PathEnv, 
 	}
 }
 
+var (
+	oneFunc  = regexp.MustCompile(`(?s)^\s*(?:function\s+)?([A-Za-z_]\w*)\s*(?:\(\s*\)\s*)?\{\s(.*?)[;\n]\s*\}\s*[;\n]\s*(.*?)[;\s]*$`)
+	joined   = regexp.MustCompile(`(&&|\|\|?)\s*\n`)
+	callEnd  = regexp.MustCompile(`^\s*(;|\n|&&|\|\||$)`)
+	callHead = regexp.MustCompile(`(^|;|\n|&&|\|\|)\s*$`)
+	anyCd    = regexp.MustCompile(`\b(cd|chdir|pushd|popd)\b`)
+	sureCd   = regexp.MustCompile(`^\s*cd\s+[^\s;&|<>+-][^\s;&|<>]*\s*((&&|\|\|).*)?$`)
+)
+
+// plainAllows reports whether text is one function of plain commands and one
+// bare call to it, before or after other plain commands, and is let through
+// with the body written in place of the call. Each cd has to be sure to run,
+// and to lead to a directory that is there or known only at run time.
+func plainAllows(text string, opts shellops.Options, env PathEnv, stop *atomic.Bool) bool {
+	m := oneFunc.FindStringSubmatch(joined.ReplaceAllString(text, "$1 "))
+	if m == nil || strings.ContainsAny(text, "#\\") {
+		return false
+	}
+	before, last := strings.CutSuffix(m[3], m[1])
+	after, first := strings.CutPrefix(m[3], m[1])
+	if last && callHead.MatchString(before) {
+		after = ""
+	} else if before = ""; !first || !callEnd.MatchString(after) || strings.Contains(m[2], "return") {
+		return false
+	}
+	all, cds := m[2]+";"+m[3], 0
+	for _, s := range strings.FieldsFunc(all, func(r rune) bool { return r == ';' || r == '\n' }) {
+		if strings.TrimSpace(s) != "" && !shellops.PlainCalls(s) {
+			return false
+		} else if sureCd.MatchString(s) {
+			cds++
+		}
+	}
+	if cds != len(anyCd.FindAllString(all, -1)) || regexp.MustCompile(`(^|[^\w.-])`+m[1]+`([^\w.-]|$)`).MatchString(m[2]+" "+before+" "+after) {
+		return false
+	}
+	r := ClassifyLine(before+"{ "+m[2]+"\n}"+after, opts)
+	gone := slices.ContainsFunc(r.Commands, func(c shellops.Command) bool { return c.Dir != "" && !isDir(c.Dir, env) })
+	ws := append(append([]shellops.WriteTarget(nil), r.Writes...), LineGlobWrites(r)...)
+	return !gone && !r.Unresolved() && len(ResolveWrites(ws, nil, env)) == 0 && len(judgeLineDirs(r.Commands, ws, env, stop)) == 0
+}
+
 func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathEnv, stop *atomic.Bool) []shellops.Operation {
 	env.built = newAnchors(env)
 	var l *lineDirs
@@ -86,7 +127,7 @@ func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathE
 		if stop.Load() {
 			return nil
 		}
-		if asked[w] {
+		if asked[w] || w.Dir != "" || w.Path == "" || filepath.IsAbs(w.Path) || strings.Contains(w.Path, shellops.NonLiteral) {
 			continue
 		}
 		asked[w] = true

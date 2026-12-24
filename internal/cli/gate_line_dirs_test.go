@@ -53,6 +53,7 @@ func TestGateHookRelativePatterns(t *testing.T) {
 // and the plain reads only while the second reading finds no write either.
 func TestGateHookRelativePatternsPolicyFailure(t *testing.T) {
 	inst, _ := policyFailureWorkspace(t, gateBadOperation, "")
+	writeFileForCLITest(t, filepath.Join(inst, ".claude/settings.json"), "{}")
 	watchdog := gateWatchdog
 	gateWatchdog = time.Minute
 	t.Cleanup(func() { gateWatchdog = watchdog })
