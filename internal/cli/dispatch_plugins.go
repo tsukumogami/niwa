@@ -87,6 +87,9 @@ func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, s
 // internal/workspace/provisioned_prewarm.go, where an apply decides whether the
 // file holds only niwa's own settings. Change the two together: a write that
 // model doesn't know makes the removal rule keep every instance it lands in.
+// pluginrecord.CheckPinnedInstall reads the same writes back: a changed write
+// makes these commands run on every apply, and an added one goes unchecked until
+// it is added there.
 func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
 	if skipInstall {
 		return
@@ -104,7 +107,7 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// registry (~/.claude/plugins/known_marketplaces.json), never in the project
 	// settings that declare it, and only an interactive session registers those.
 	//
-	// A github source is cloned on every pre-warm -- the clone needs the network
+	// Adding a github source clones it -- the clone needs the network
 	// and is what races a session's startup. A directory source is already on
 	// disk, so it is only registered, and only when the registry has no entry by
 	// that name (#385): an add under a registered name with a different path
@@ -138,7 +141,12 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// pins is the worse outcome, and inline warnings scroll past during a dispatch.
 	// It does not fail the apply -- pre-warming is best-effort by contract and the
 	// instance is otherwise usable -- and niwa still never edits user settings.
+	//
+	// A pinned marketplace whose plugins this instance already has at the pin gets
+	// none of its commands, here or below, since they should have nothing to
+	// do. Marketplaces don't share commands, so each is decided on its own.
 	pinned := map[string]bool{}
+	skipped := map[string]bool{}
 	var registered map[string]bool
 	for _, name := range sortedKeys(marketplaceNames(settings.ExtraKnownMarketplaces)) {
 		mkt := settings.ExtraKnownMarketplaces[name]
@@ -157,6 +165,10 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 			continue
 		}
 		if mkt.Source.Source != "github" || mkt.Source.Repo == "" {
+			continue
+		}
+		if pinnedInstallProven(ctx, instanceRoot, name, settings) {
+			skipped[name] = true
 			continue
 		}
 		target := marketplaceAddTarget(mkt.Source)
@@ -197,6 +209,9 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// marketplaces keep install-only behaviour, so an apply does not start silently
 	// upgrading them to the branch tip.
 	for _, plugin := range sortedKeys(pluginNames(settings.EnabledPlugins)) {
+		if skipped[pluginMarketplace(plugin)] {
+			continue
+		}
 		if err := runClaudePluginCmd(ctx, instanceRoot, "install", plugin, "--scope", "local"); err != nil {
 			warnPrewarm(reporter, "pre-warming plugin %q: %v; it will install on startup instead", plugin, err)
 			continue
@@ -208,6 +223,21 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 			warnPrewarm(reporter, "moving plugin %q to its pinned version: %v", plugin, err)
 		}
 	}
+}
+
+// pinnedInstallProven reports whether files on disk prove that the instance
+// already has every plugin it enables from the marketplace called name, at the
+// ref its settings pin. Anything missing, different or unreadable is false. The
+// reason is dropped: running the commands is the normal case, not a fault.
+func pinnedInstallProven(ctx context.Context, instanceRoot, name string, settings *instanceSettings) bool {
+	source := settings.ExtraKnownMarketplaces[name].Source
+	m := pluginrecord.PinnedMarketplace{Name: name, Repo: source.Repo, Ref: source.Ref}
+	for _, plugin := range pluginNames(settings.EnabledPlugins) {
+		if pluginMarketplace(plugin) == name {
+			m.Plugins = append(m.Plugins, plugin)
+		}
+	}
+	return pluginrecord.CheckPinnedInstall(ctx, instanceRoot, m) == nil
 }
 
 // declaredSourceConflictPhrases are the substrings Claude Code has used when it
