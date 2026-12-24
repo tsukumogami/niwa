@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,12 +11,38 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// What outsideFiles notes for a directory with a .git entry, and how its note
-// for a path it couldn't read starts.
-const (
-	outsideRepository = "repository"
-	outsideUnreadable = "unreadable: "
-)
+// plainFiles names every file under dir, niwa's own .niwa included. ok is false
+// when a repository is there, bare or not, or something can't be read.
+func plainFiles(dir string) (files []string, ok bool) {
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if isRepository(p) {
+				return errors.New("a repository")
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
+	return files, err == nil
+}
+
+// isRepository reports whether dir has a .git entry, or what git looks for in
+// a bare repository. A path that can't be looked at counts as there.
+func isRepository(dir string) bool {
+	there := func(name string) bool {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	return there(".git") || there("HEAD") && there("objects") && there("refs")
+}
 
 // outsideFiles is what lies in dir outside every work tree, by path: each file
 // with its size, mode and times, and each directory with a .git entry, which it
@@ -31,7 +58,7 @@ func outsideFiles(dir string) map[string]string {
 			return relErr
 		}
 		if err != nil {
-			out[rel] = outsideUnreadable + errText(err)
+			out[rel] = "unreadable: " + errText(err)
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
@@ -42,14 +69,14 @@ func outsideFiles(dir string) map[string]string {
 				return fs.SkipDir
 			}
 			if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
-				out[rel] = outsideRepository
+				out[rel] = "repository"
 				return fs.SkipDir
 			}
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
-			out[rel] = outsideUnreadable + errText(err)
+			out[rel] = "unreadable: " + errText(err)
 			return nil
 		}
 		out[rel] = fmt.Sprintf("%s %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())

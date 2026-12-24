@@ -1198,13 +1198,19 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		BeforeRootRemoval: func() error {
 			// Every instance is gone and the root, with the on-reap
 			// configuration, is not yet: the command and the records. The
-			// commands take time, so the checks of the root come after them.
-			judgment.instancesGone = true
-			settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
+			// commands take time, so the root is checked again after them.
 			if err := guard(); err != nil {
 				return err
 			}
-			return judgment.unlistedUnchanged(ctx)
+			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
+			if err := guard(); err != nil {
+				return err
+			}
+			if err := judgment.unlistedUnchanged(ctx); err != nil {
+				return err
+			}
+			judgment.reportLeftByOnReap(cmd.ErrOrStderr())
+			return nil
 		},
 		Home:     home,
 		StoreOut: cmd.ErrOrStderr(),

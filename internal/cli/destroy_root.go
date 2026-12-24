@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -71,8 +72,12 @@ type rootJudgment struct {
 	records []instanceRecordPlan
 	// clean holds what was judged safe to remove, for lookAgain.
 	clean []judgedDir
-	// instancesGone is set once every listed instance was removed.
-	instancesGone bool
+	// onReapRan is set once the instances are gone, nothing else was in the
+	// root, and an on-reap command ran.
+	onReapRan bool
+	// left are the files found at removed instances' paths after that, by the
+	// instance's name.
+	left map[string][]string
 }
 
 // judgedDir is an instance or directory with nothing to keep.
@@ -354,17 +359,44 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 // leftByOnReap reports whether dir is a removed instance's path that an on-reap
 // command, which is handed that path, made again to write files in. Those go
 // with the root, or such a command would keep every root. A repository there,
-// or a path that can't be read, still keeps it.
+// or a path that can't be read, still keeps it. What was there before the
+// commands ran isn't theirs: the check before them refused it.
 func (j *rootJudgment) leftByOnReap(dir string) bool {
-	if !j.instancesGone || !slices.ContainsFunc(j.clean, func(d judgedDir) bool { return !d.unlisted && d.name == filepath.Base(dir) }) {
+	name := filepath.Base(dir)
+	if !j.onReapRan || !slices.ContainsFunc(j.clean, func(d judgedDir) bool { return !d.unlisted && d.name == name }) {
 		return false
 	}
-	for _, what := range outsideFiles(dir) {
-		if what == outsideRepository || strings.HasPrefix(what, outsideUnreadable) {
-			return false
-		}
+	files, ok := plainFiles(dir)
+	if !ok {
+		return false
 	}
+	if j.left == nil {
+		j.left = map[string][]string{}
+	}
+	j.left[name] = files
 	return true
+}
+
+// maxLeftNamed is how many files reportLeftByOnReap names for one instance.
+const maxLeftNamed = 10
+
+// reportLeftByOnReap says which files at removed instances' paths go with the
+// root: niwa can't tell whether a command wrote them or somebody else did.
+func (j *rootJudgment) reportLeftByOnReap(w io.Writer) {
+	for _, name := range slices.Sorted(maps.Keys(j.left)) {
+		files := j.left[name]
+		if len(files) == 0 {
+			continue
+		}
+		what := fmt.Sprintf("%d files", len(files))
+		if len(files) <= maxLeftNamed {
+			for i, f := range files {
+				files[i] = removal.ScrubEvidence(f, 200)
+			}
+			what = strings.Join(files, ", ")
+		}
+		fmt.Fprintf(w, "niwa: removing with the workspace what was written in %s while the on-reap commands ran: %s\n", removal.ScrubEvidence(name, 80), what)
+	}
 }
 
 // lookAgain judges everything the judgment let go once more, and refuses all of
@@ -442,6 +474,9 @@ func (j *rootJudgment) unchanged(ctx context.Context) error {
 // before it is removed: the worktrees, the sessions and the instances before it
 // went in the meantime.
 func (j *rootJudgment) instanceUnchanged(ctx context.Context, instanceDir string) error {
+	if beforeInstanceGoes != nil {
+		beforeInstanceGoes(instanceDir)
+	}
 	for _, d := range j.clean {
 		if !d.unlisted && d.name == filepath.Base(instanceDir) {
 			return j.stillUnchanged(ctx, d, d.worktrees.toRemove())
@@ -449,6 +484,10 @@ func (j *rootJudgment) instanceUnchanged(ctx context.Context, instanceDir string
 	}
 	return withAnswer(fmt.Errorf("instance %s was kept: destroy didn't judge it", removal.ScrubEvidence(filepath.Base(instanceDir), 80)), clidoc.AnswerCouldNotCheck)
 }
+
+// beforeInstanceGoes, when set, runs before instanceUnchanged compares an
+// instance. A variable so a test can change the root while its instances go.
+var beforeInstanceGoes func(instanceDir string)
 
 // unlistedUnchanged is instanceUnchanged for the directories niwa doesn't list,
 // which go with the root.
@@ -494,8 +533,14 @@ func (j *rootJudgment) stillUnchanged(ctx context.Context, d judgedDir, gone []r
 		return nil
 	}
 	why := changeKeep(diffs, snap.Failed())
-	return withAnswer(fmt.Errorf("%s was kept, with everything not removed before it: it had changed or couldn't be read right before its removal: %s; clean worktrees may be gone and sessions removed already, in every instance; run the same command again",
-		removal.ScrubEvidence(d.name, 80), strings.TrimPrefix(why.Reason, "changed during the pass: ")), why.Answer)
+	// With no instance in the workspace, nothing went before.
+	rest, mayBeGone := "", ""
+	if slices.ContainsFunc(j.clean, func(d judgedDir) bool { return !d.unlisted }) {
+		rest = ", with everything not removed before it"
+		mayBeGone = "clean worktrees may be gone and sessions removed already, in every instance; "
+	}
+	return withAnswer(fmt.Errorf("%s was kept%s: it had changed or couldn't be read right before its removal: %s; %srun the same command again",
+		removal.ScrubEvidence(d.name, 80), rest, strings.TrimPrefix(why.Reason, "changed during the pass: "), mayBeGone), why.Answer)
 }
 
 // writeRecords writes the removal record of each instance or directory whose

@@ -43,13 +43,15 @@ import (
 // repeat their lines. So work that was taken back and then done again in
 // another way keeps, and so does everything when a read fails or doesn't parse.
 //
-// Nothing else counts, so one kind goes unseen: a commit that takes out part of
-// an earlier one, or takes work out while it does something else, and doesn't
-// say so. One that takes out several commits at once, of which a later changed
-// lines of an earlier, is the same when the file was changed elsewhere since. In an ordinary line that looks the same as a commit that rewrites an
-// earlier one's lines, so taking it for one would keep most squash merges. What
-// it took out then goes with the line, and the removal record has its id and
-// subject.
+// These are signs, not proof that nothing was missed: merges, squashes and
+// reverts mixed together can hide a take-back. And one kind goes unseen by
+// choice: a commit that takes out part of an earlier one, or takes work out
+// while it does something else, and doesn't say so. In an ordinary line that
+// looks the same as a commit that rewrites an earlier one's lines, so taking it
+// for one would keep most squash merges. What it took out then goes with the
+// line, and the removal record has its id and subject. One that takes out
+// several commits at once, of which a later changed lines of an earlier, is the
+// same when the file was changed elsewhere since.
 
 // takeBack is what is read of one leftover to find what it took back.
 type takeBack struct {
@@ -58,6 +60,8 @@ type takeBack struct {
 	takes []string
 	// only is set when what it takes back is all it does.
 	only bool
+	// size is how many lines it changes, repeated ones counted each time.
+	size int
 	// reverts are the leftovers its message says it reverts.
 	reverts []string
 	// dropped are, for a merge, the leftovers of a side it has nothing of.
@@ -66,8 +70,12 @@ type takeBack struct {
 
 // lineSet is a change as a sorted set of hashes: of each line it adds and each
 // it removes, with the file and the direction. Two lines with one hash can
-// only make more commits look taken back, which keeps.
-type lineSet struct{ does, undoes []uint64 }
+// only make more commits look taken back, which keeps. size counts the lines
+// before equal ones were made one.
+type lineSet struct {
+	does, undoes []uint64
+	size         int
+}
 
 // undone are the commits of line whose change the line's end doesn't have,
 // because a later one took it back and none made it again. One that only took
@@ -151,6 +159,8 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 			by[c] = nil
 			set(c, false)
 		}
+		// One of these may have marked another as taken back just now, and id
+		// has the files of them all.
 		for _, c := range again {
 			by[c], out[c] = nil, false
 		}
@@ -179,8 +189,7 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		before[id] = true
 	}
 	for id := range out {
-		tb := j.takeBacks[id]
-		if len(j.files.fresh[id]) == 0 && len(j.facts[id].parents) < 2 || tb.only && slices.ContainsFunc(tb.reverts, func(c string) bool { return slices.Contains(took[id], c) }) {
+		if len(j.files.fresh[id]) == 0 && len(j.facts[id].parents) < 2 || j.onlyReverts(id, took[id]) {
 			delete(out, id)
 		}
 	}
@@ -190,6 +199,33 @@ func (j *leftoverJudge) undone(ctx context.Context, line []string) (map[string]b
 		}
 	}
 	return out, nil
+}
+
+// onlyReverts reports whether id did nothing but revert, in git's words, commits
+// among took. Its lines all fitting theirs isn't enough: work amended into a
+// revert can repeat one of those lines elsewhere in the file. So it may not
+// change more lines than they did.
+func (j *leftoverJudge) onlyReverts(id string, took []string) bool {
+	tb := j.takeBacks[id]
+	if !tb.only {
+		return false
+	}
+	lines, merges := 0, 0
+	for _, c := range tb.reverts {
+		if !slices.Contains(took, c) {
+			continue
+		}
+		// A merge's own lines are those of all it brought.
+		if len(j.facts[c].parents) > 1 {
+			merges += j.takeBacks[c].size
+		} else {
+			lines += j.takeBacks[c].size
+		}
+	}
+	if merges > 0 {
+		lines = merges
+	}
+	return lines > 0 && tb.size <= lines
 }
 
 // readTakeBacks reads takeBacks for every leftover, once.
@@ -229,7 +265,7 @@ func (j *leftoverJudge) readTakeBacks(ctx context.Context) error {
 	}
 	all := map[string]takeBack{}
 	for _, id := range j.left {
-		tb := takeBack{reverts: said[id]}
+		tb := takeBack{reverts: uniq(said[id]), size: sets[id].size}
 		// What a merge took back, a commit on one of its sides did, or it has
 		// the files of an earlier one.
 		if len(j.facts[id].parents) < 2 {
@@ -491,6 +527,7 @@ func readLineSets(r io.Reader) (map[string]lineSet, error) {
 	var cur lineSet
 	flush := func() {
 		if id != "" {
+			cur.size = len(cur.does)
 			for _, s := range []*[]uint64{&cur.does, &cur.undoes} {
 				slices.Sort(*s)
 				*s = slices.Clip(slices.Compact(*s))

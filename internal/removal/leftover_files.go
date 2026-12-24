@@ -39,6 +39,9 @@ type fileStates struct {
 	// merged are the states worked out for a merge that doesn't change the
 	// file, by commit and path.
 	merged map[[2]string]*fileState
+	// lines are the leftovers in the history of the parents dropTakenBack asked
+	// about.
+	lines map[string]map[string]bool
 }
 
 // fileChange is one file's mode and content id on both sides of a diff.
@@ -85,9 +88,38 @@ func (j *leftoverJudge) mergedState(id, path string) *fileState {
 		for _, a := range all {
 			maps.Copy(s.has, a.has)
 		}
+		for _, p := range j.past[id].parents {
+			j.dropTakenBack(s.has, p, j.state(p, path))
+		}
 	}
 	j.files.merged[key] = s
 	return s
+}
+
+// dropTakenBack takes out of has, the work in one file of a merge, what parent
+// p took back. was is the file at p, and the merge left it as it was there. So
+// work that is in p's history and not in was isn't in the merge either, though
+// another parent that never saw it taken back still has it.
+func (j *leftoverJudge) dropTakenBack(has map[string]bool, p string, was *fileState) {
+	if was == nil {
+		return
+	}
+	for c := range has {
+		if was.has[c] {
+			continue
+		}
+		if j.files.lines[p] == nil {
+			// Kept, since the other files of a merge ask for the same one.
+			line := map[string]bool{}
+			for _, id := range j.line(p) {
+				line[id] = true
+			}
+			j.files.lines[p] = line
+		}
+		if j.files.lines[p][c] {
+			delete(has, c)
+		}
+	}
 }
 
 // gone reports whether nothing of what c did to its files is in tip.
@@ -99,8 +131,12 @@ func (j *leftoverJudge) gone(c, tip string) bool {
 	})
 }
 
-// madeAgain reports whether commit id gave back every file of c as c left it.
+// madeAgain reports whether commit id gave back every file of c as c left it. A
+// merge never did: it can only have it from a parent.
 func (j *leftoverJudge) madeAgain(id, c string) bool {
+	if len(j.past[id].parents) > 1 {
+		return false
+	}
 	did, touched := j.files.at[c], false
 	// What id itself changed is looked up at once, so it goes first.
 	for f, now := range j.files.at[id] {
@@ -148,7 +184,8 @@ func (j *leftoverJudge) readFiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	fs := &fileStates{at: map[string]map[string]*fileState{}, fresh: map[string][]string{}, merged: map[[2]string]*fileState{}}
+	fs := &fileStates{at: map[string]map[string]*fileState{}, fresh: map[string][]string{}, merged: map[[2]string]*fileState{},
+		lines: map[string]map[string]bool{}}
 	j.files = fs
 	for _, id := range order {
 		if err := ctx.Err(); err != nil {
@@ -227,17 +264,23 @@ func (j *leftoverJudge) addStates(id string, sides []map[string]fileChange, ours
 	// whole is set when a merge has all the files of one parent.
 	whole := merge && slices.ContainsFunc(parents, func(p string) bool { return j.past[p].tree == j.past[id].tree })
 	for f, s := range states {
-		switch {
-		case only, whole, merge && returned[f] && s.blob != "":
+		if only || whole || merge && returned[f] && s.blob != "" {
 			s.has = back[f]
-			continue
+		} else {
+			s.has = map[string]bool{}
+			for _, p := range s.prev {
+				maps.Copy(s.has, p.has)
+			}
+			maps.Copy(s.has, back[f])
 		}
-		s.has = map[string]bool{}
-		for _, p := range s.prev {
-			maps.Copy(s.has, p.has)
+		if merge {
+			for i, p := range parents {
+				if s.prev[i].blob == s.blob {
+					j.dropTakenBack(s.has, p, s.prev[i])
+				}
+			}
 		}
-		maps.Copy(s.has, back[f])
-		if !returned[f] && j.isMy[id] {
+		if !only && !whole && !returned[f] && j.isMy[id] {
 			s.has[id] = true
 			j.files.fresh[id] = append(j.files.fresh[id], f)
 		}

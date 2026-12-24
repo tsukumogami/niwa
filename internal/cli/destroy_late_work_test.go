@@ -173,12 +173,17 @@ func TestDestroyWorkspace_WorkDuringTheOnReapCommandKeepsTheRoot(t *testing.T) {
 // An on-reap command is handed the removed instance's path. What it does there
 // must not keep every root, but a repository it leaves does.
 func TestDestroyWorkspace_AnOnReapCommandAtTheInstancesPath(t *testing.T) {
-	for _, tc := range []struct{ name, command, want string }{
-		{name: "writes a file", command: `echo done > "$NIWA_INSTANCE_PATH/done.txt"`},
-		{name: "makes the directory again and writes a file", command: `mkdir -p "$NIWA_INSTANCE_PATH/out" && echo done > "$NIWA_INSTANCE_PATH/out/done.txt"`},
+	const told = "niwa: removing with the workspace what was written in alpha while the on-reap commands ran: "
+	for _, tc := range []struct{ name, command, want, says string }{
+		{name: "writes a file where nothing is", command: `echo done > "$NIWA_INSTANCE_PATH/done.txt"`},
+		{name: "makes the directory again and writes a file", command: `mkdir -p "$NIWA_INSTANCE_PATH/out" && echo done > "$NIWA_INSTANCE_PATH/out/done.txt"`, says: told + "out/done.txt\n"},
+		{name: "writes under .niwa", command: `mkdir -p "$NIWA_INSTANCE_PATH/.niwa" && echo done > "$NIWA_INSTANCE_PATH/.niwa/done.txt"`, says: told + ".niwa/done.txt\n"},
+		{name: "writes many files", command: `mkdir -p "$NIWA_INSTANCE_PATH" && for i in 1 2 3 4 5 6 7 8 9 10 11; do echo done > "$NIWA_INSTANCE_PATH/$i.txt"; done`, says: told + "11 files\n"},
 		{name: "commits", command: `git -C "$NIWA_INSTANCE_PATH/app" commit -q --allow-empty -m done`},
 		{name: "writes a file in the root", command: `echo done > done.txt`},
 		{name: "makes a repository", command: `git init -q "$NIWA_INSTANCE_PATH/new"`, want: "directory alpha appeared"},
+		{name: "makes a bare repository", command: `git init -q --bare "$NIWA_INSTANCE_PATH/new"`, want: "directory alpha appeared"},
+		{name: "makes a repository under .niwa", command: `git init -q "$NIWA_INSTANCE_PATH/.niwa/new"`, want: "directory alpha appeared"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lockTestHome(t)
@@ -194,6 +199,9 @@ func TestDestroyWorkspace_AnOnReapCommandAtTheInstancesPath(t *testing.T) {
 			if _, statErr := os.Lstat(ran); statErr != nil {
 				t.Fatalf("the command didn't run: %v\n%s", statErr, stderr)
 			}
+			if !strings.Contains(stderr, tc.says) || tc.says == "" && strings.Contains(stderr, told) {
+				t.Errorf("stderr %q; want it to say %q", stderr, tc.says)
+			}
 			_, statErr := os.Lstat(root)
 			if tc.want == "" {
 				if err != nil || !os.IsNotExist(statErr) {
@@ -203,6 +211,45 @@ func TestDestroyWorkspace_AnOnReapCommandAtTheInstancesPath(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) || statErr != nil {
 				t.Fatalf("destroy --workspace = %v; want the root kept, %q\n%s", err, tc.want, stderr)
+			}
+		})
+	}
+}
+
+// A file written at a removed instance's path before any on-reap command ran is
+// somebody's work, whatever the workspace declares.
+func TestDestroyWorkspace_AFileAtARemovedInstancesPathKeepsTheRoot(t *testing.T) {
+	for _, command := range []string{"", "true"} {
+		t.Run("command "+command, func(t *testing.T) {
+			lockTestHome(t)
+			root := destroyTestSetup(t, []string{"alpha", "beta"})
+			writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
+			installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
+			sessionJobDir(t, "11111111")
+			if command != "" {
+				appendOnReapConfig(t, root, fmt.Sprintf("command = %q", command))
+			}
+			notes := filepath.Join(root, "alpha", "notes.txt")
+			beforeInstanceGoes = func(dir string) {
+				if filepath.Base(dir) != "beta" {
+					return
+				}
+				if _, err := os.Lstat(filepath.Dir(notes)); !os.IsNotExist(err) {
+					t.Fatalf("alpha is still there: %v", err)
+				}
+				if err := os.Mkdir(filepath.Dir(notes), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, notes, "mine\n")
+			}
+			t.Cleanup(func() { beforeInstanceGoes = nil })
+
+			err, stderr := runWorkspaceDestroy(t, root)
+			if err == nil || !strings.Contains(err.Error(), "directory alpha appeared") {
+				t.Fatalf("destroy --workspace = %v; want the root kept for alpha\n%s", err, stderr)
+			}
+			if _, err := os.Lstat(notes); err != nil {
+				t.Errorf("the file is gone: %v", err)
 			}
 		})
 	}

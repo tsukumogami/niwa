@@ -93,8 +93,8 @@ var writeRemovalRecordFunc = func(root string, r release.Removal) (string, error
 }
 
 // removalRecordUnwritten is the word every removal path reports when it
-// kept the instance because the removal record of its released items
-// couldn't be written.
+// kept the instance because the removal record of what it lets go couldn't be
+// written.
 const removalRecordUnwritten = clidoc.ReasonRemovalRecordUnwritten
 
 // removalRecordStays reports whether a reap that keeps a unit after its

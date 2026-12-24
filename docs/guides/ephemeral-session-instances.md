@@ -580,9 +580,9 @@ and `HEAD`s hold, and lets it go when one of these is true:
   white space included, wherever in the file it sits.
 - All it changes since it left the default branch is in one held commit, as
   after a squash merge, or in one held branch. As with the same files, the
-  commits before it on its line go with it. What the line did and then undid
-  doesn't: a commit that was reverted, or a branch merged with nothing taken
-  from it, isn't in the result, so it's judged on its own.
+  commits before it on its line go with it, except those niwa finds a sign were
+  [taken back](#work-that-was-taken-back) later. Those aren't in the result, so
+  each is judged on its own.
 - The log says it was amended, squashed, fixed up or reworded, and what
   replaced it is held or was itself let go.
 - A rebase of a branch made a commit with its author, time and subject, and
@@ -617,9 +617,14 @@ and sessions removed, in every instance. The refusal says so.
 Those comparisons don't see a repository cloned into a directory that git
 already ignored, or a file written under the instance's own `.niwa/`. And
 work that arrives in the moment between a comparison and the removal it
-guards is lost. The on-reap commands run once the instances are gone. Files one
-of them writes at a removed instance's path go with the workspace, but a
-repository there keeps the root, and so does a new directory elsewhere in it.
+guards is lost.
+
+The on-reap commands run once the instances are gone. A new directory found in
+the root before they run keeps the root, at a removed instance's path too.
+After a command has run, plain files at such a path go with the workspace,
+since the command may have written them. niwa names them first, or gives their
+number when there are more than ten. A repository there still keeps the root,
+and so does a new directory anywhere else in it.
 
 A branch let go on a [release](release-by-proof.md) still counts as holding a
 commit, so releasing an amended branch doesn't bring its older versions back.
@@ -674,23 +679,32 @@ and what a person discarded are never remembered. The last look `niwa reap` and
 `niwa retire` take before a removal reads git again and doesn't use the
 remembered answer.
 
-Some lost work gets past this check. If you want to keep work that one of these
-cases covers, make a branch at a commit that still has it before the instance is
-removed (`git branch <name> <id>`), and push it:
+#### Work that was taken back
+
+Work can be committed and then taken out again on the same branch. A squash
+merge of that branch doesn't have it, so the leftover commit may be its only
+copy. niwa looks for signs that work was taken back, and keeps the instance when
+it finds one. The plain cases are:
+
+- a commit reverted with `git revert`
+- a commit that does nothing but delete the files earlier ones added
+- a merge that took nothing from one side, as `git merge -s ours` makes
+
+niwa can't recognise every history. Merges, squashes and reverts mixed together
+can hide that work was taken back, and so does a commit that takes work out
+while it does something else. niwa then removes the instance, and the content of
+that work goes with it.
+
+**Work you want to keep belongs on a branch that is pushed.** For work that was
+taken back, make the branch at a commit that still has it
+(`git branch <name> <id>`), and push it before the instance is removed.
+
+#### Other work this check misses
+
+The same advice holds for these:
 
 - An amend that drops a file or a change. niwa trusts an amend, so what the
   new commit left out goes with the old one.
-- Something written in one commit and taken out in a later one of the same
-  line, when the line's end result is held and the later commit doesn't show
-  that it took the work back. niwa sees that it did when its message has git's
-  words `This reverts commit <id>`, or when all it does is put back the whole
-  change of one or more earlier commits. A commit that takes out only part of
-  one, or takes work out while doing something else, and doesn't say so, isn't
-  seen, and the removed work's content is gone with the instance. Neither is one
-  that takes out several commits at once, when one of them had changed another's
-  lines and the file was also edited elsewhere in between. The same goes for a
-  merge that takes only part of a side. A merge that takes nothing from a side
-  is seen.
 - A stash that was dropped. Only the stashes still listed are looked at.
 - A change dropped or altered while resolving a conflict in a rebase, or by a
   rebase option that settles conflicts, such as `-X ours`. The rebased commit
