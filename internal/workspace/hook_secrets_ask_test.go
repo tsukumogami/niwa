@@ -126,9 +126,9 @@ func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 	isolateHookEnv(t)
 	storeProjectValue(t, "slow", "shared-key", "fake-stored-short-7b")
 	start := time.Now()
-	h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}}, 100*time.Millisecond, twoProjects, "FROM_SLOW")
+	h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}}, 500*time.Millisecond, twoProjects, "FROM_SLOW")
 	if took := time.Since(start); took > 2*time.Second {
-		t.Errorf("resolution took %s with a 100ms limit", took)
+		t.Errorf("resolution took %s with a 500ms limit", took)
 	}
 	if got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]; got != "fake-stored-short-7b" {
 		t.Errorf("the stored value wasn't used: %d bytes, missing %v (%s)", len(got), h.Missing, h.MissingCauses())

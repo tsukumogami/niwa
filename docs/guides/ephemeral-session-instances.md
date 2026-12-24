@@ -2834,6 +2834,14 @@ rules apply and dispatch use, and prints one line for the project:
 niwa: warning: before_remove: using stored values that may be stale for infisical project 1234 (env dev, path /, https://app.infisical.com): the provider timed out; the oldest value is 3 hours old. Run `infisical login` to refresh them.
 ```
 
+A command that asks `before_remove` prints that line on standard error, also
+when it then removes the instance: `niwa cleanup`, `niwa destroy`,
+`niwa reset`, a removal pass, `niwa retire`, and `niwa reap --verdict-only`,
+which prints each such line once however many instances it judges. `niwa watch`
+prints it among its own lines. A forced reset doesn't ask the command, so it
+has no such line. The list a launch refused for low disk space prints leaves
+it out and names `niwa reap --verdict-only` instead.
+
 A provider that answers is believed: a key it says doesn't exist, or refuses
 access to, gets no stored value.
 
@@ -2852,9 +2860,11 @@ wrong one could remove an instance. So:
   It is read even when niwa's own `config.toml` can't be loaded.
 - When your personal config sets a listed key that `[vault].team_only` locks
   and the workspace sets too, none of the listed names your personal config
-  sets gets a value.
+  sets gets a value. A name the workspace has in `[claude.env.secrets]` and
+  yours only in `[env.secrets]` keeps the workspace's value here too.
 - A workspace made with `niwa init --skip-global` uses no personal config here,
-  as in `niwa apply`, so nothing wrong with that file matters. The choice is in
+  so nothing wrong with that file matters. `niwa create` skips it too; a later
+  `niwa apply` on an instance it made still reads it. The choice is in
   the workspace's `.niwa/instance.json`; when that file can't be read, niwa
   treats the personal config as one it can't locate.
 - A `[claude.env.secrets]` entry decides over an `[env.secrets]` one even when
@@ -2881,7 +2891,8 @@ fails with it in an error, doesn't get it into niwa's output.
 
 **Once per step, bounded.** niwa resolves the list the first time a step runs
 the command and reuses the values for the step's other runs, so a reap of
-many sessions asks each provider once. niwa reads no terminal while it
+many sessions asks each provider once. `niwa reap --verdict-only` resolves
+again for each instance it judges, within that instance's own time. niwa reads no terminal while it
 resolves, and the vault tools it drives run with none, so they can't prompt
 there. A dialog outside niwa's control, such as an operating system keyring
 asking to unlock, can still appear; nothing waits on it past the bound

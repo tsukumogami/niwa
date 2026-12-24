@@ -970,7 +970,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	defer cc.close()
 	ctx := withClaudeCalls(context.Background(), cc)
 	listSessions := listClaudeSessionsOnce(cc)
-	if kept := destroyPreflight(workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
+	if kept := destroyPreflight(cmd.ErrOrStderr(), workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, false)
 		answers := make([]string, 0, len(kept))
 		for _, k := range kept {

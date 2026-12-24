@@ -457,7 +457,7 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 	// its own, so every instance is judged or named as cut short however
 	// many there are. The text form prints each verdict as soon as it is
 	// judged, so a person watching sees the pass move.
-	scope := passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), Instance: instance, NoPassDeadline: true}
+	scope := passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), Instance: instance, NoPassDeadline: true, GateWarnings: reapStderr}
 	streamed := 0
 	if !reapJSON {
 		scope.OnVerdict = func(v unitVerdict) {

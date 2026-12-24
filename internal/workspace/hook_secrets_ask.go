@@ -420,12 +420,9 @@ func (h *hookProviders) arrived() []secret.Value {
 
 // unread is the cause for a call the walk never got to, when its own answer is
 // one no stored value could stand in for: the user has that key to fix too.
+// key is one refOf gave, so its call was started.
 func (h *hookProviders) unread(key hookSecretRef) (MissingSecretCause, bool) {
-	c := h.calls[key]
-	if c == nil {
-		return "", false
-	}
-	if _, _, err := h.answer(key.provider, c); err != nil {
+	if _, _, err := h.answer(key.provider, h.calls[key]); err != nil {
 		switch cause := missingCauseOf(err); cause {
 		case CauseSecretRefused, CauseSecretNotFound, CauseSecretNoClient, CauseSecretOther:
 			return cause, true

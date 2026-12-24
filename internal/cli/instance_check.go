@@ -23,10 +23,12 @@ import (
 // refuseStillNeeded refuses while something still needs the instance: a
 // running session, or the workspace's [session.before_remove] command, which
 // is asked under destroy's step for either verb, so a command that branches
-// on the step answers both alike. Each reason is printed to w. With force the
-// reasons are printed as overridden and nothing is refused.
+// on the step answers both alike. Each reason is printed to w, and so is what
+// resolving that command's secrets warns of, also when nothing keeps the
+// instance. With force the reasons are printed as overridden and nothing is
+// refused.
 func refuseStillNeeded(w io.Writer, v instanceVerb, workspaceRoot, instanceDir string, list claudeSessionLister, force bool) error {
-	kept := destroyPreflight(workspaceRoot, []string{instanceDir}, removeStepDestroy, list)
+	kept := destroyPreflight(w, workspaceRoot, []string{instanceDir}, removeStepDestroy, list)
 	if len(kept) == 0 {
 		return nil
 	}

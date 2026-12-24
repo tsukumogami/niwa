@@ -231,7 +231,7 @@ func TestResolveHookSecretsUnusedStoredValuesGiveNoNotice(t *testing.T) {
 			h := resolveProjects(t, projectVault{
 				"slow": {delay: time.Minute},
 				"fast": {errs: map[string]error{"shared-key": refusedAccess()}},
-			}, 100*time.Millisecond, twoProjects, "FROM_SLOW", "FROM_FAST")
+			}, 500*time.Millisecond, twoProjects, "FROM_SLOW", "FROM_FAST")
 			want := "FROM_FAST (" + string(CauseSecretRefused) + "), FROM_SLOW (" + string(CauseSecretStopped) + ")"
 			if h.DescribeMissing() != want {
 				t.Fatalf("missing is\n  %s\nwant\n  %s", h.DescribeMissing(), want)

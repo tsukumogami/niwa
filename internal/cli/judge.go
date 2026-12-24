@@ -164,6 +164,24 @@ func readInstanceLock(instancePath string) (held bool, holder string, err error)
 	return held, holder, err
 }
 
+// onceWriter passes each distinct write on to w once. A verdict-only pass
+// builds a gate per unit, and each one's secrets warn of the same thing.
+type onceWriter struct {
+	w    io.Writer
+	seen map[string]bool
+}
+
+func (o *onceWriter) Write(p []byte) (int, error) {
+	if o.seen[string(p)] {
+		return len(p), nil
+	}
+	if o.seen == nil {
+		o.seen = map[string]bool{}
+	}
+	o.seen[string(p)] = true
+	return o.w.Write(p)
+}
+
 // askQuestion runs the question's stages 1 to 5 on one unit of a verdict-only
 // pass and returns the rule's verdict with every item the other stages found
 // added to its checks. A verdict that keeps for any item is a keep. The
@@ -191,7 +209,7 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		// takes no second one.
 		jobsRoot:  func() (string, error) { return a.jobsDir, nil },
 		processes: func() *removal.Listing { return a.policy.Processes },
-		out:       io.Discard,
+		out:       a.gateWarnings,
 	}
 	if d, ok := a.ctx.Deadline(); ok {
 		run.deadline = d

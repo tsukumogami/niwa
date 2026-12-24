@@ -1295,13 +1295,14 @@ each name must be declared in this file's `[env.secrets]` or
 `[claude.env.secrets]` and can't also be in the table's `env`; the names
 resolve from the same layers, once per pass or act for each table, inside the
 pass's or act's budget, with one warning line naming any that didn't resolve
-(the command then runs without them, also when your personal config sets the
-name and can't give its value, when the workspace's value isn't used in its
-place, or can't be read, when no listed name gets a value) and one for each vault project whose
-stored values were used in its place; the values reach only the command's
-process environment, never its command line or request; and every value is
-replaced by `***` in what niwa keeps of the command's stderr, in any detail
-or reason a line or the kept state carries, and in a question-owner's lists.
+and one for each vault project whose stored values were used in its place. The
+command runs without a name that didn't resolve. When your personal config sets
+a name and can't give its value, the workspace's value isn't used in its place;
+when your personal config can't be read, no listed name gets a value. The
+values reach only the command's process environment, never its command line or
+request; and every value is replaced by `***` in what niwa keeps of the
+command's stderr, in any detail or reason a line or the kept state carries, and
+in a question-owner's lists.
 A table with no `command` is the same as no table. A key the observer doesn't
 know, a timeout over 20s, an `env` name that's malformed, repeated or also
 declared in `[session.env]`, or a `secrets` name that isn't declared,

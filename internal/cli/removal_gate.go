@@ -218,7 +218,7 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 // can't answer without it: started anyway, it would fail and its failure would
 // read as a refusal. So it isn't started, and the gate couldn't check.
 func (g *removalGate) missingSecrets() string {
-	reason := g.secrets.missingReason("[session.before_remove]")
+	reason := g.secrets.missingReason()
 	if reason != "" {
 		g.lastCouldNotCheck = true
 	}

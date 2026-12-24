@@ -84,7 +84,9 @@ type stepSecrets struct {
 // get resolves names once and returns the result. what names the table for
 // the warning lines ("on-reap", "before_remove"); warn prints them, once: one
 // for each vault project whose stored values were used in its place, and one
-// when a name didn't resolve. The lines name keys and why, never a value.
+// when a name didn't resolve. That one names the keys and why; when they are
+// required it says only what niwa ran into, if anything, since missingReason
+// has the rest. No line holds a value.
 func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, names []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
 	if len(names) == 0 || cfg == nil {
 		return nil
@@ -125,19 +127,17 @@ func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, nam
 // longest line the notice's own field limits allow in practice.
 const maxStaleNoticeBytes = 1200
 
-// missingReason is why a command that needs every listed value isn't started,
-// or empty when it has them all or none was resolved yet. table names the
-// command's table. It depends only on what resolving found, never on a run of
-// the command, so a preview that doesn't run the command can give the same
-// reason. Every part is niwa's own words or a listed name, which config load
+// missingReason is why [session.before_remove], which needs every listed
+// value, isn't started, or empty when it has them all or none was resolved
+// yet. Every part is niwa's own words or a listed name, which config load
 // checked against the name pattern.
-func (s *stepSecrets) missingReason(table string) string {
+func (s *stepSecrets) missingReason() string {
 	if !s.done || s.secrets == nil || len(s.secrets.Missing) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s was not started: its secrets list names keys with no value: %s. "+
+	return fmt.Sprintf("[session.before_remove] was not started: its secrets list names keys with no value: %s. "+
 		"Either store a value (`niwa apply` does once the vault gives one) or take the key off that list",
-		table, s.secrets.DescribeMissing())
+		s.secrets.DescribeMissing())
 }
 
 // secretsRedactor returns the secrets' Redact, or nil when none were resolved

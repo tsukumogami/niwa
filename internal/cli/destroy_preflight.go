@@ -61,10 +61,12 @@ type preflightItem struct {
 // never reads as no session. And so is a session record that can't be read or
 // parsed, for an instance no readable record names (unreadMayName).
 //
-// It prints nothing; the caller reports the result.
-func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
+// It prints none of what it found: the caller reports that. w takes only the
+// warnings the gate's secrets give, such as stored values that may be stale,
+// which the caller couldn't know of otherwise.
+func destroyPreflight(w io.Writer, workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
 	return preflightKept(preflightRun{
-		root: workspaceRoot, dirs: instanceDirs, step: step, list: list,
+		root: workspaceRoot, dirs: instanceDirs, step: step, list: list, out: w,
 		jobsRoot: oneUnitJobsRoot,
 		processes: func() *removal.Listing {
 			return listProcessesFunc(context.Background(), removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot))
@@ -77,8 +79,9 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 // never hears that the sessions ended), Claude Code's jobs root, the process
 // listing (taken at most once, and only for a command that is declared and an
 // instance with a mapped session) and, for a caller that sets them, the
-// pass's deadline and the writer the gate's spare lines go to. A caller that
-// sets list sets jobsRoot and processes too: the reading calls both.
+// pass's deadline and the writer the gate's warnings go to (nil prints none).
+// A caller that sets list sets jobsRoot and processes too: the reading calls
+// both.
 type preflightRun struct {
 	root      string
 	dirs      []string

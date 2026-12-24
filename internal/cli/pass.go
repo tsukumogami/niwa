@@ -85,6 +85,11 @@ type passScope struct {
 	// only its pull request can decide is kept as one that couldn't be
 	// checked.
 	NoPullLookups bool
+	// GateWarnings, when set, takes what the secrets of a verdict-only pass's
+	// before_remove questions warn of. Unset, as in the list a refused launch
+	// prints, they are dropped; the verdicts still give every reason. An
+	// acting pass ignores it and always warns on reapStderr.
+	GateWarnings io.Writer
 }
 
 // passUnit is one unit a pass takes in turn. never, when set, says why the
@@ -324,6 +329,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		a.lookups = newPullLookups(verdictRequestLimit)
 		if scope.NoPullLookups {
 			a.lookups.off()
+		}
+		if scope.GateWarnings != nil {
+			a.gateWarnings = &onceWriter{w: scope.GateWarnings}
 		}
 	}
 	if len(targets) > 0 {

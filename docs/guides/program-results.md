@@ -2114,10 +2114,10 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   load or carries a bad dispatch mode or authority key, and cleanup's
   `removal-gate` when it can't read the workspace's before-removal gate
   setting (no gate ran then; the configuration's path and the message are
-  scrubbed and each cut at 400 bytes). For a workspace configuration that
-  doesn't parse, `removal-gate` gives only the file and the line, never the
-  parser's message. Workspace check's warning that
-  registry names were left out quotes the same message.
+  scrubbed and each cut at 400 bytes). Workspace check's warning that
+  registry names were left out quotes the same message. `removal-gate` is the
+  exception for a workspace configuration that doesn't parse: it gives only the
+  file and the line, never the parser's message.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
 retask and stop leave out one that fails it. Ids niwa checks before it uses

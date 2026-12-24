@@ -152,18 +152,21 @@ func TestReapNeverQuotesAnUnquotedValue(t *testing.T) {
 
 			var texts []string
 			for _, args := range [][]string{{"--verdict-only"}, {"--verdict-only", "--json"}, nil} {
+				f.stderr.Reset()
 				out, errOut, err := runReapCommand(t, f.root, args...)
-				texts = append(texts, out, errOut)
+				run := []string{out, errOut, f.stderr.String()}
 				if err != nil {
-					texts = append(texts, err.Error())
+					run = append(run, err.Error())
 				}
+				// Each run says it by itself: joined, one that is silent
+				// would hide behind the others.
+				assertSaysWhere(t, strings.Join(run, "\n"), c.says)
+				texts = append(texts, run...)
 			}
-			texts = append(texts, f.stderr.String())
 			assertCommandNotStarted(t, log)
 			if len(*f.destroyed) != 0 {
 				t.Errorf("destroyed %v; a gate that couldn't check removes nothing", *f.destroyed)
 			}
-			assertSaysWhere(t, strings.Join(texts, "\n"), c.says)
 			assertUnquotedNowhere(t, texts, f.root, os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_STATE_HOME"))
 		})
 	}
