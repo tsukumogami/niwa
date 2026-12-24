@@ -57,8 +57,12 @@ type Session struct {
 	InstancePath  string
 	HasInstance   bool // InstancePath is on disk
 
-	// Exists says whether the session's agent still has it: yes, no, or
-	// unknown when niwa can't tell. It doesn't say that a process runs.
+	// Exists is yes, no, or unknown when niwa can't tell. For a Claude Code
+	// session it says whether its job entry is still there. Codex never
+	// removes a session's record, so for a Codex session it is no once
+	// nothing has been written to the record for a day, which
+	// NIWA_REAP_IDLE_GRACE can lengthen, and no process is writing to it.
+	// A yes doesn't prove that a process runs.
 	Exists  string
 	Created time.Time
 

@@ -1154,7 +1154,9 @@ which applies the scrubbing `niwa reap` applies to its own errors
 (credentials redacted, terminal escapes removed) and a length limit. It
 covers every error message, every warning, and the free text that came from
 a file or a child process: record names, holder lines, version labels,
-evidence. Paths, ids and instance names come back as they are. A result
+evidence. Paths, ids and instance names come back as they are, except a
+verdict's instance name, which the verdicts document already holds cleaned
+and cut to 80 characters. A result
 struct may gain a slice or map field later, so the documentation tells
 callers not to compare results with `==`.
 
@@ -1381,8 +1383,7 @@ refused ahead of the tag (AC34, whose comparison the first pull request
 builds and tests), the checks running on a pull request that changes only
 the consumer, a definition or a check's files (AC51), the required checks
 (AC52), and the workflow half of the rule against conditional steps (AC56).
-Every other criterion is the first pull request's; the plan's table gives
-each one its step. Until the follow-up
+Every other criterion is the first pull request's. Until the follow-up
 merges, no workflow runs either comparison with the last release or the
 notes check. niwa's existing test jobs do run the checks' own tests and the
 format tests that need no history, on a change to a path they start for.

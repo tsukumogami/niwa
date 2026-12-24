@@ -117,10 +117,13 @@ the registry itself, from `$XDG_CONFIG_HOME/niwa/config.toml` or
 Set `SessionsOptions.Workspace` to list one workspace, by the absolute path of
 its root. A root that isn't registered is refused, and so is a relative path.
 
-A session another program holds reads like one whose process has exited: no
-field says that the other program runs it, and `Exists` says only whether the
-agent still has the session. So don't take the listing as proof that nobody is
-using a session.
+No field says that another program runs a session. For a Claude Code session,
+`Exists` says whether its job entry is still there, whether or not a process
+runs. Codex never removes a session's record, so for a Codex session `Exists` is
+`no` once nothing has been written to the record for a day
+(`NIWA_REAP_IDLE_GRACE` can lengthen that) and no process is writing to it. For
+either agent it is `unknown` when niwa can't tell. So don't take the listing as
+proof that nobody is using a session.
 
 `WriteJSON` writes the listing as the document `niwa sessions --json` prints:
 
@@ -361,9 +364,10 @@ your program has to survive any file it finds, make the calls in a process of
 their own. A warning the command prints to standard error
 comes back in `Warnings`. Error messages, warnings and names other than an
 instance's have credentials and terminal escapes removed and are cut to a fixed
-length. Paths, ids and instance names come back as they are, and so does
-everything in the documents `WriteJSON` writes, which have to equal the
-commands'.
+length. Paths, ids and instance names come back as they are, except that
+`Verdict.Instance` is cleaned the same way and cut to 80 characters, as it is in
+the command's document. `WriteJSON` writes the text the command's document has
+and cleans nothing further.
 
 A later release may add a field to any exported struct, which is why
 [the promise](#the-compatibility-promise) asks you to name the fields when you
