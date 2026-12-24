@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -143,10 +144,9 @@ var watchOpenContainedFunc = checkOpenContained
 // The errors of the settings checks can quote a value, so the refusal names
 // the file instead.
 func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watch.KotoStore) error {
-	const badSettings = "the settings in its .claude/settings.json aren't the ones this niwa gives a session"
 	merged, err := readReviewSettings(rec.InstancePath)
 	if err != nil {
-		return errors.New("its .claude/settings.json can't be read")
+		return fmt.Errorf("its .claude/settings.json %w", errCannotRead)
 	}
 	if err := acceptRecordedGuardPath(rec, merged); err != nil {
 		return err
@@ -157,7 +157,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 			if staged := watch.StagedKotoHome(merged, rec.InstancePath, *store); staged != "" {
 				return fmt.Errorf("%w: %s", errOtherKotoHome, otherKotoHomeAdvice(staged, store.KotoHome, "open"))
 			}
-			return errors.New(badSettings)
+			return errOtherSettings
 		}
 	} else {
 		plan, err := reviewFollowupPlanFunc(ctx)
@@ -165,7 +165,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 			return fmt.Errorf("%w (%v)", errPostureUnresolved, err)
 		}
 		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox) != nil {
-			return errors.New(badSettings + " (if watch_sandbox was changed after it was staged, change it back to open it)")
+			return errOtherSettings
 		}
 		checkOptions = func(opts []string) error { return watch.CheckReviewSavedOptions(opts, plan.sandbox) }
 	}
@@ -175,14 +175,18 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	local, err := os.Lstat(filepath.Join(rec.InstancePath, ".claude", "settings.local.json"))
 	empty := err == nil && local.Mode().IsRegular() && local.Size() == 0
 	if !empty && watch.CheckReviewSettingsSources(rec.InstancePath) != nil {
-		return errors.New("its .claude/settings.local.json can't be read, turns hooks off or names another permission mode")
+		refusal := errors.New("its .claude/settings.local.json can't be read, turns hooks off or names another permission mode")
+		if localSettingsAdded(rec) {
+			return fmt.Errorf("%w, and %w", refusal, errLocalSettingsAdded)
+		}
+		return refusal
 	}
 	if !safeShortID(rec.ShortID) {
 		return nil
 	}
 	opts, err := readSavedOptionsFunc(defaultJobsDir(), rec.SessionID)
 	if err != nil {
-		return errors.New("the options saved with its session can't be read")
+		return fmt.Errorf("the options saved with its session %w", errCannotRead)
 	}
 	if err := checkOptions(opts); err != nil {
 		return errors.New(savedOptionsReason(err))
@@ -209,6 +213,60 @@ func otherKotoHomeAdvice(staged, current, command string) string {
 // errRecordedNiwaGone is acceptRecordedGuardPath's refusal when the niwa a
 // session's hooks run is gone. Only open needs that niwa: decide runs no hook.
 var errRecordedNiwaGone = errors.New("is gone or can't be run, so they would refuse every tool call")
+
+// errOtherSettings is checkOpenContained's refusal for a .claude/settings.json
+// that isn't what this niwa writes.
+var errOtherSettings = errors.New("the settings in its .claude/settings.json aren't the ones this niwa gives a session")
+
+// errCannotRead is checkOpenContained's refusal for a file it couldn't read.
+// Another program may be writing it, so the way on is to try again.
+var errCannotRead = errors.New("can't be read")
+
+// errLocalSettingsAdded is checkOpenContained's refusal over a
+// .claude/settings.local.json added after staging, or turned into a link since.
+// Open goes on without that file, and discard keeps a session that has it.
+var errLocalSettingsAdded = errors.New("the file was added or replaced since the session was staged")
+
+// localSettingsAdded reports whether .claude/settings.local.json was added to
+// rec's instance after staging, or turned into a link since.
+func localSettingsAdded(rec watch.StagedRecord) bool {
+	current, err := watch.ReviewSettingsDigest(rec.InstancePath)
+	if err != nil {
+		return false
+	}
+	// A digest that can't be compared gives no paths.
+	added, _ := watch.ReviewSettingsDigestNewPaths(rec.SettingsDigest, current)
+	return slices.Contains(added, reviewLocalSettingsRel)
+}
+
+// openRefusalAdvice is what to do about a refusal of checkOpenContained:
+// what may repair the session first, and discard, the caller's words for it,
+// only for when that doesn't.
+func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string {
+	again := "niwa watch open " + rec.Handle
+	switch {
+	case errors.Is(err, errCannotRead):
+		return fmt.Sprintf("Run %s again first. If it still can't be read: %s", again, discard)
+	case errors.Is(err, errLocalSettingsAdded):
+		return fmt.Sprintf("Look at the file first: someone may have put it there on purpose. Once it's moved out of the instance or deleted, run %s again", again)
+	case rec.IsDocument() && errors.Is(err, errRecordedNiwaGone):
+		return fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", rec.Handle, discard)
+	case rec.IsDocument():
+		return discard
+	case errors.Is(err, errRecordedNiwaGone):
+		return "First, " + retaskFirst(rec, discard)
+	case errors.Is(err, errOtherSettings):
+		return "If watch_sandbox was changed after it was staged, change it back to open it. Otherwise, " + retaskFirst(rec, discard)
+	}
+	return discard
+}
+
+// retaskFirst is the advice for a review whose settings an earlier niwa wrote.
+// A follow-up writes this niwa's own in their place before it wakes the review
+// (reviewFollowup.preWake), and refuses a review it can't do that for.
+func retaskFirst(rec watch.StagedRecord, discard string) string {
+	return fmt.Sprintf("try niwa retask %s \"<text>\": it gives the review this niwa's settings and sends it the text as its next turn. If retask refuses: %s", rec.Handle, discard)
+}
 
 // acceptRecordedGuardPath lets the settings check pass guard hooks that name
 // niwa by the path the staged record holds, as after an upgrade, while
@@ -292,11 +350,7 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 			if errors.Is(err, errOtherKotoHome) {
 				return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w", label, handle, err)
 			}
-			advice := discardDocumentAdvice(rec)
-			if errors.Is(err, errRecordedNiwaGone) {
-				advice = fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", handle, advice)
-			}
-			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w. %s", label, handle, err, advice)
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w. %s", label, handle, err, openRefusalAdvice(rec, err, discardDocumentAdvice(rec)))
 		}
 		release()
 		if !safeShortID(rec.ShortID) {
@@ -332,7 +386,8 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		if errors.Is(err, errPostureUnresolved) {
 			return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w; the review is kept: fix that, then run niwa watch open %s again", pr, handle, err, handle)
 		}
-		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w; read its draft in %s, then %s, and %s", pr, handle, err, rec.InstancePath, dismissReviewHint(rec), freshReviewAfterDiscard)
+		discard := fmt.Sprintf("Read its draft in %s, then %s, and %s", rec.InstancePath, dismissReviewHint(rec), freshReviewAfterDiscard)
+		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w. %s", pr, handle, err, openRefusalAdvice(rec, err, discard))
 	}
 
 	release()

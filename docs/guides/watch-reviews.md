@@ -436,13 +436,23 @@ review as it was, when:
 - GitHub can't be read, because you aren't logged in or the network is down,
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged, and
-  for a review staged under the other value of `watch_sandbox`. The message
-  names the `niwa watch discard` command for it,
+  for a review staged under the other value of `watch_sandbox`: change that
+  back to open it. Otherwise the message says what to try first, and names the
+  `niwa watch discard` command for when that doesn't help,
+- one of those files can't be read; run open again first,
+- a `.claude/settings.local.json` that turns hooks off, names another
+  permission mode or can't be read was added after the session was staged, or
+  replaced by a link. Look at it first, since someone may have put it there
+  on purpose. Once it's moved out of the instance or deleted, run open again.
+  `niwa watch discard` keeps a session that has such a file,
 - the niwa that the session's hooks run is gone, as when an upgrade removed
   the version that staged it. Its hooks would refuse every tool call. For a
-  document session whose question is open, try `niwa watch decide` first: it
-  doesn't need that version. While that version is still installed, open
-  attaches as before, and the session keeps running that version's checks.
+  review, try `niwa retask <handle> "<text>"` first: it gives the review the
+  running niwa's settings and sends it the text as its next turn. Discard the
+  review only if retask refuses. For a document session whose question is
+  open, try `niwa watch decide` first: it doesn't need that version. While
+  that version is still installed, open attaches as before, and the session
+  keeps running that version's checks.
 
 ### Where the check runs
 

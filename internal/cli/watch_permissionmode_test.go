@@ -295,9 +295,6 @@ func TestCheckOpenContained_Review(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "settings.json") {
 		t.Errorf("settings without the mode and tool list: %v, want a refusal naming the file", err)
 	}
-	if err == nil || !strings.Contains(err.Error(), "watch_sandbox") {
-		t.Errorf("%v, want the refusal to say a watch_sandbox change can cause it", err)
-	}
 	if err := check(t, true, nil, func(f *watchContinueFixture) {
 		writeTestFile(t, filepath.Join(f.inst, ".claude", "settings.local.json"), "")
 	}); err != nil {
@@ -331,7 +328,7 @@ func TestWatchOpen_RefusesAnUncontainedReview(t *testing.T) {
 		requested:           requestedPR(7),
 	}
 	_, err := f.open(t, client)
-	if err == nil || !strings.Contains(err.Error(), "niwa watch discard rev0001") || !strings.Contains(err.Error(), "read its draft in") || !strings.Contains(err.Error(), os.ErrInvalid.Error()) {
+	if err == nil || !strings.Contains(err.Error(), "niwa watch discard rev0001") || !strings.Contains(err.Error(), "Read its draft in") || !strings.Contains(err.Error(), os.ErrInvalid.Error()) {
 		t.Fatalf("err = %v, want the check's refusal and the discard command", err)
 	}
 	if len(f.attached) != 0 || !f.recordKept(t) || len(f.destroyed) != 0 {
