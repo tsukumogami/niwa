@@ -180,6 +180,9 @@ an older git skip there.
 `internal/verificationmap` fails when the job, its trigger, the steps that run these suites or the
 scripts that decide what the unit step runs change, when the workflow's path filter could leave out
 a path that selects one of the three, when `koto-tests` isn't selected beside them, and when a test named above as skipping there no longer
-exists. It doesn't read the Makefile or what the job's setup steps do, and can't notice a unit test
+exists. It also runs two of the Makefile's targets with a stand-in `go`: on Linux `test-functional`
+has to check the deciding time and run the suite, and fail when either does, and
+`test-deciding-time` has to fail when its test skips or is gone. It checks nothing else in the
+Makefile, nor what the job's setup steps do, and can't notice a unit test
 that newly skips (the functional suite itself fails in CI on a skip it doesn't declare). A change to
 either of these two files, to the workflow or to `scripts/ci/**` starts the workflow, which runs it.

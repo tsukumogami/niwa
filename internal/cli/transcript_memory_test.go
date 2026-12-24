@@ -230,9 +230,11 @@ func TestTranscriptMemoryKeepsWhatEveryPassAsksFor(t *testing.T) {
 }
 
 // A kept result is judged at the pass's own time. The first dated line of the
-// part read is 10 minutes old at first, so a person's turn before it could
-// still count; 40 minutes later none can, though the file wasn't read again.
-// It was rewritten unseen with newer lines, which a fresh read would show.
+// part read is 10 minutes old at first, so a person's turn before it, or an
+// unattributed one, could still count; 40 minutes later none can, though the
+// file wasn't read again. It was rewritten unseen with newer lines, which a
+// fresh read would show. The ledger holds an outside resume, without which no
+// turn could be unattributed however far back the read reached.
 func TestObserverJudgesAKeptReadAtThePassTime(t *testing.T) {
 	f := newModeFixture(t, "auto")
 	setConfigDir(t, false)
@@ -240,11 +242,16 @@ func TestObserverJudgesAKeptReadAtThePassTime(t *testing.T) {
 	later := now.Add(40 * time.Minute)
 	long := func(at time.Time) string { return fillerAt(int(activity.MaxRead)+1000, at) }
 	path := f.writeTranscript(t, long(now.Add(-10*time.Minute)))
+	f.appendLedger(t, workspace.LedgerKindOutsideResume, now.Add(-3*time.Hour))
 	m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}
 	cfg := observerConfig(userHomeDir(), "", io.Discard)
 
-	if got := cfg.BringBackFacts(m, now).LastPersonActivity; got.OK {
+	first := cfg.BringBackFacts(m, now)
+	if got := first.LastPersonActivity; got.OK {
 		t.Fatalf("activity at first = %+v, want it unreadable", got)
+	}
+	if got := first.LastUnattributedActivity; got.OK {
+		t.Fatalf("unattributed activity at first = %+v, want it unreadable", got)
 	}
 
 	was, body := modTime(t, path), long(later.Add(-10*time.Minute))
@@ -254,11 +261,54 @@ func TestObserverJudgesAKeptReadAtThePassTime(t *testing.T) {
 	f.writeTranscript(t, body)
 	setModTime(t, path, was)
 	cfg.PassEnd()
-	if got := cfg.BringBackFacts(m, later).LastPersonActivity; !got.OK || !got.Value.IsZero() {
+	kept, fresh := cfg.BringBackFacts(m, later), observerBringBackFacts(nil)(m, later)
+	if got := kept.LastPersonActivity; !got.OK || !got.Value.IsZero() {
 		t.Errorf("activity 40 minutes later = %+v, want none", got)
 	}
-	if got := observerBringBackFacts(nil)(m, later).LastPersonActivity; got.OK {
+	if got := kept.LastUnattributedActivity; !got.OK || !got.Value.IsZero() {
+		t.Errorf("unattributed activity 40 minutes later = %+v, want none", got)
+	}
+	if got := fresh.LastPersonActivity; got.OK {
 		t.Errorf("activity read afresh = %+v, want it unreadable", got)
+	}
+	if got := fresh.LastUnattributedActivity; got.OK {
+		t.Errorf("unattributed activity read afresh = %+v, want it unreadable", got)
+	}
+}
+
+// Whether a niwa stop still stands is judged at the pass's own time too. A
+// turn typed after the stop is dated 30 minutes ahead at first, which can't
+// count yet and leaves the stop unknown; 40 minutes later it releases the
+// stop, though the file wasn't read again. It was rewritten unseen with a turn
+// dated ahead of the later pass, which a fresh read would show.
+func TestObserverJudgesAKeptStopAtThePassTime(t *testing.T) {
+	f := newModeFixture(t, "auto")
+	setConfigDir(t, false)
+	now := time.Now().UTC().Truncate(time.Second)
+	later, opening := now.Add(40*time.Minute), now.Add(-3*time.Hour)
+	path := f.writeTranscript(t, typedTurns(opening, now.Add(30*time.Minute)))
+	if err := workspace.WriteStopNote(f.root, workspace.StopNote{SessionID: modeTestSession, PriorClass: stopPriorIdle, By: workspace.StopNoteByNiwaStop, WrittenAt: now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode")}
+	cfg := observerConfig(userHomeDir(), "", io.Discard)
+
+	if got := cfg.StopFacts(m, now).StopNote.Kind; got != observe.NoteReleaseUnknown {
+		t.Fatalf("stop note at first = %v, want %v", got, observe.NoteReleaseUnknown)
+	}
+
+	was, body := modTime(t, path), typedTurns(opening, later.Add(30*time.Minute))
+	if len(body) != len(typedTurns(opening, now.Add(30*time.Minute))) {
+		t.Fatal("the rewritten transcript has another size")
+	}
+	f.writeTranscript(t, body)
+	setModTime(t, path, was)
+	cfg.PassEnd()
+	if got := cfg.StopFacts(m, later).StopNote.Kind; got != observe.NoteNone {
+		t.Errorf("stop note 40 minutes later = %v, want %v", got, observe.NoteNone)
+	}
+	if got := observerStopFacts(userHomeDir(), nil)(m, later).StopNote.Kind; got != observe.NoteReleaseUnknown {
+		t.Errorf("stop note read afresh = %v, want %v", got, observe.NoteReleaseUnknown)
 	}
 }
 

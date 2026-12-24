@@ -90,7 +90,9 @@ func theRunnersOwnStopIsRun(ctx context.Context, sessionID string) error {
 		return err
 	}
 	cmd := exec.Command(filepath.Join(s.pathPrefix, "claude"), "stop", sessionID)
-	cmd.Env = []string{"HOME=" + s.homeDir, "PATH=/usr/local/bin:/usr/bin:/bin"}
+	// The suite's gh first: a machine can have a real one in /usr/bin.
+	cmd.Env = []string{"HOME=" + s.homeDir, "PATH=" + ghStubDir + ":/usr/local/bin:/usr/bin:/bin"}
+	noteStrayGh(cmd.Env)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("the fake's stop failed: %w: %s", err, out)
 	}
