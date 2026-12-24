@@ -970,11 +970,11 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// file, and the failure still reaches the user as a named error (R20).
 	// Returning it from the pipeline instead would discard an instance whose
 	// only problem is outside it.
-	if result.procedureErr != nil {
-		return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, result.procedureErr
+	made := CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}
+	if !folder.owned {
+		made.KeepFound = folder.keep
 	}
-
-	return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, nil
+	return made, result.procedureErr
 }
 
 // Apply runs the full apply pipeline on an existing instance: discover repos,

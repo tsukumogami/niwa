@@ -1,5 +1,5 @@
 // Package checkrun is how a check says it did not run. A check that can't do
-// its work reports so by name, with one of four reasons, and never passes
+// its work reports so by name, with one of five reasons, and never passes
 // quietly. In CI that fails, unless the check and the reason are one of the
 // declared pairs in compat/did-not-run.txt.
 package checkrun
@@ -28,19 +28,23 @@ const (
 	ToolMissing Condition = "tool-missing"
 	// NoPTY: the host gave no pseudo-terminal.
 	NoPTY Condition = "no-pty"
+	// SessionAbove: an agent session, or a process that could be one, is
+	// above every program the check can start.
+	SessionAbove Condition = "session-above"
 )
 
-// Conditions are the four reasons.
+// Conditions are the five reasons.
 func Conditions() []Condition {
-	return []Condition{NoEarlierRelease, ReleaseUnfetchable, ToolMissing, NoPTY}
+	return []Condition{NoEarlierRelease, ReleaseUnfetchable, ToolMissing, NoPTY, SessionAbove}
 }
 
 // Checks are the names a check reports itself under. Each says which part of
 // a check didn't run: compatibility is the whole of compat/check's command of
 // that name, compat-last-release its comparison with the last release alone,
-// and standing-terminal the library's tests that run a program at a terminal.
+// standing-terminal the library's tests that run a program at a terminal, and
+// standing-alone the ones that run a program with no agent above it.
 func Checks() []string {
-	return []string{"compatibility", "compat-last-release", "formats-frozen", "standing-terminal"}
+	return []string{"compatibility", "compat-last-release", "formats-frozen", "standing-terminal", "standing-alone"}
 }
 
 // ListFile is the list of declared pairs, relative to the checkout's root.

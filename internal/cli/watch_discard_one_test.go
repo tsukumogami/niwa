@@ -244,7 +244,7 @@ func TestWatchDiscardOne_ARecordThatChangedUnderItsHandle(t *testing.T) {
 	writeTestFile(t, path, strings.Replace(string(data), `"`+rec.Handle+`"`, `"`+other.Handle+`"`, 1))
 
 	out, errOut, err := d.discardNamed(t, rec.SessionID, discardOpts{yes: true})
-	if discardExit(err) != 1 || !strings.Contains(out, "isn't the review you named") {
+	if discardExit(err) != 1 || !strings.Contains(out, "isn't the one you named") {
 		t.Errorf("exit %d (%v)\n%s%s", discardExit(err), err, out, errOut)
 	}
 	if len(d.claude.stops) != 0 || len(*d.destroyed) != 0 {

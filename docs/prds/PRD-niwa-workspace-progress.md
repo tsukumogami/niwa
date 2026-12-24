@@ -490,7 +490,8 @@ from the niwa release before the change.
   behaves as it does today.
 - Two retries of the same instance at once.
 - A time limit on a clone that stalls. Clones keep today's behaviour.
-- Cleaning up after an interrupt (Ctrl-C, a signal). It behaves as a kill does.
+- Cleaning up after a kill. A Ctrl-C or a SIGTERM behaved as one when this was
+  written; since then it cleans up as a failure does (#1818).
 - Progress for niwa's other long-running commands, such as `niwa apply` and
   `niwa dispatch`. They can adopt the same form later.
 - Keeping going after a failure other than a clone.
@@ -507,7 +508,7 @@ from the niwa release before the change.
   git error, and today that text is mostly filtered out before niwa sees it.
   The stream may give the anything-else word where a person would have
   recognised the cause.
-- If the process is killed or interrupted mid-run, the stream simply stops; the
+- If the process is killed mid-run, the stream simply stops; the
   reader sees a progress line last and must treat the outcome as unknown. What's
   left on disk then is the general case #303 and #516 describe.
 - `niwa reap` never removes a person-made instance, complete or not, so a kept

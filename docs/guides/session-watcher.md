@@ -501,10 +501,13 @@ isn't a person's. When one entry's window holds two or more human-labelled
 turns, which one was the program's can't be told, and `niwa sessions` reads
 the activity as `unknown` with `ambiguous-claim` whenever the latest
 unclaimed turn is among them. A person's answer to a permission prompt
-(`permissionDecision.source` beginning with `user_`) isn't a turn and is
-never claimed: it counts as activity as it stands. A watcher that answers
-prompts in a way Claude Code records with a `user_` source would read as a
-person. The full contract, writing included, is in
+isn't a turn and is never claimed: it counts as activity as it stands. In an
+entry whose `entrypoint` starts with `sdk-`, an answer counts as a person's
+only when `permissionDecision.source` is `user_temporary`, `reasonType` is
+absent and `grantScope` is `once`. In any other entry, it counts as a
+person's when `permissionDecision.source` begins with `user_`, so a watcher
+that answers prompts there in a way Claude Code records with a `user_` source
+would read as a person. The full contract, writing included, is in
 `docs/guides/program-results.md` under "The session-state file".
 
 A resume starts a human-labelled turn too. Every Claude Code session
