@@ -64,6 +64,10 @@ func SwapSnapshotAtomic(target, staging string, reporter *Reporter) error {
 		return fmt.Errorf("swap: %w", err)
 	}
 	if restored {
+		// A plain "niwa: " line, not the warning restoreInterruptedSwap
+		// gives: it's what this swap has always printed. It goes to the
+		// reporter's writer so a program using the library gets it, and
+		// not on its own stderr.
 		var out io.Writer = os.Stderr
 		if reporter != nil {
 			out = reporter.Writer()

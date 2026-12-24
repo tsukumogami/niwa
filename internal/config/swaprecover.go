@@ -53,8 +53,8 @@ func RestoredSwapNotice(dir string) string {
 	return fmt.Sprintf("restored %s from %s%s, left by a config refresh that was interrupted mid-swap", dir, dir, PrevSuffix)
 }
 
-// ReportRestoredSwap prints RestoredSwapNotice on w, for callers with no
-// reporter of their own.
+// ReportRestoredSwap prints RestoredSwapNotice on w as a "niwa: " line, for
+// callers that don't print it as a reporter's warning.
 func ReportRestoredSwap(w io.Writer, dir string) {
 	fmt.Fprintf(w, "niwa: %s\n", RestoredSwapNotice(dir))
 }
