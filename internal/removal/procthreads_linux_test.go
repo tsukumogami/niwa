@@ -235,25 +235,35 @@ func TestSessionOwnsProcess_AnEndedFirstThreadsEmptyEnvironmentIsReadFromAnother
 	}
 }
 
-// A look that gives no clear answer is followed by a wait and another look.
+// A look that gives no clear answer is followed by a wait and another look. A
+// file that stays missing while stat shows the process isn't the end of it.
 func TestSessionOwnsProcess_AnUnclearLookIsRepeated(t *testing.T) {
 	_, cmd := threadChild(t, firstThreadEnds, SessionEnvVar+"=sess-a")
 	start, err := processStart(cmd.Process.Pid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pauses := countPauses(t)
-	orig := procReadFile
-	t.Cleanup(func() { procReadFile = orig })
-	procReadFile = func(path string) ([]byte, error) {
-		if *pauses == 0 && strings.HasSuffix(path, "/environ") {
-			return nil, syscall.ESRCH
-		}
-		return orig(path)
-	}
-	got, why := SessionOwnsProcess(Process{PID: cmd.Process.Pid, Start: start}, []string{"sess-a"})
-	if got != OwnedBySession || *pauses != 1 {
-		t.Errorf("got %v (%s) after %d waits, want owned after one", got, why, *pauses)
+	p := Process{PID: cmd.Process.Pid, Start: start}
+	for _, file := range []string{"/environ", "/status"} {
+		t.Run(file[1:], func(t *testing.T) {
+			pauses := countPauses(t)
+			missingFor := 1
+			orig := procReadFile
+			t.Cleanup(func() { procReadFile = orig })
+			procReadFile = func(path string) ([]byte, error) {
+				if *pauses < missingFor && strings.HasSuffix(path, file) {
+					return nil, syscall.ESRCH
+				}
+				return orig(path)
+			}
+			if got, why := SessionOwnsProcess(p, []string{"sess-a"}); got != OwnedBySession || *pauses != 1 {
+				t.Errorf("got %v (%s) after %d waits, want owned after one", got, why, *pauses)
+			}
+			missingFor = 1000
+			if got, why := SessionOwnsProcess(p, []string{"sess-a"}); got != NotOwned {
+				t.Errorf("a file that stays missing: got %v (%s), want not owned", got, why)
+			}
+		})
 	}
 }
 

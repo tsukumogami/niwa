@@ -61,10 +61,19 @@ func readProcessIdentity(pid int) (processIdentity, error) {
 	}
 	dir := filepath.Join("/proc", strconv.Itoa(pid))
 	status, err := procReadFile(filepath.Join(dir, "status"))
-	if err != nil {
-		if procVanished(err) {
-			return processIdentity{}, ErrNoProcess
+	for look := 1; err != nil && procVanished(err); look++ {
+		// Only its stat says that a process is gone. That it is the same
+		// process throughout is SessionOwnsProcess's to check.
+		if _, err := readTaskStat(dir, pid); err != nil {
+			return processIdentity{}, err
 		}
+		if look == threadLooks {
+			return processIdentity{}, errUnclear
+		}
+		pauseThreads()
+		status, err = procReadFile(filepath.Join(dir, "status"))
+	}
+	if err != nil {
 		return processIdentity{}, err
 	}
 	uids, err := parseStatusUids(status)
@@ -76,6 +85,9 @@ func readProcessIdentity(pid int) (processIdentity, error) {
 		st, statErr := readTaskStat(dir, pid)
 		if errors.Is(statErr, ErrNoProcess) {
 			return processIdentity{}, ErrNoProcess
+		}
+		if err == nil {
+			err = statErr
 		}
 		for look := 1; statErr == nil; look++ {
 			err = readRunning(dir, pid, st.ticks, func(from string) (whole bool, err error) {

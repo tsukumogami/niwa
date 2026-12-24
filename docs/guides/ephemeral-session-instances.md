@@ -2378,7 +2378,7 @@ first thread has ended. One limit: a process niwa isn't allowed to read isn't
 seen by this check and doesn't keep the unit, whether it belongs to another
 user or, as some key agents and browsers do on Linux, refuses to have its
 working directory read. While niwa can't tell whether a process still runs, it
-doesn't remove the unit.
+doesn't remove the unit, and names that process.
 
 Run it from inside the instance, right after starting the process, from the
 program that started it:

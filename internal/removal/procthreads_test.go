@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -159,6 +160,126 @@ func TestReadProcFindsAThreadMissingFromTheList(t *testing.T) {
 	wantListed(t, root, "/ws")
 }
 
+// While an exec replaces the first thread, the process's stat can count no
+// threads and the list be empty. That isn't a process that has ended.
+func TestReadProcDoesNotTakeACountOfNoneForTheEnd(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 0))
+	removeAll(t, filepath.Join(dir, "task", "501"))
+	pauses := countPauses(t)
+	onProcRead(t, func(name string) error {
+		if *pauses == 1 {
+			rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 2))
+			fakeThread(t, dir, 602, statLine(602, "make", 500, 9), "/ws")
+			*pauses++
+		}
+		return nil
+	})
+	wantListed(t, root, "/ws")
+}
+
+// Only stat says that a process is gone. Any other file of it that is missing
+// in the first look, while stat shows the same start time, is read again, and
+// one that stays missing fails the listing.
+func TestReadProcTakesOnlyStatForTheEnd(t *testing.T) {
+	const running, ended = false, true
+	cases := map[string]struct {
+		firstThreadEnded bool
+		file             string
+	}{
+		"working directory":            {running, "cwd"},
+		"descriptor list":              {running, "fd"},
+		"user":                         {ended, "status"},
+		"thread list":                  {ended, "task"},
+		"a thread's stat":              {ended, filepath.Join("task", "601", "stat")},
+		"a thread's working directory": {ended, filepath.Join("task", "601", "cwd")},
+		"a thread's descriptor list":   {ended, filepath.Join("task", "601", "fd")},
+	}
+	for name, c := range cases {
+		for _, stays := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stays missing %v", name, stays), func(t *testing.T) {
+				if name == "user" && os.Geteuid() == 0 {
+					t.Skip("root's reads don't depend on the process's user")
+				}
+				root, dir := endedFirstThread(t, os.Geteuid())
+				if c.firstThreadEnded {
+					rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 2))
+					fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+				} else {
+					removeAll(t, dir)
+					fakeProc(t, root, endedPID, statLine(endedPID, "make", 500, endedTicks), "/ws", map[string]string{"3": "/ws/out.o"})
+				}
+				file, away := filepath.Join(dir, c.file), filepath.Join(t.TempDir(), "away")
+				if err := os.Rename(file, away); err != nil {
+					t.Fatal(err)
+				}
+				orig := pauseThreads
+				t.Cleanup(func() { pauseThreads = orig })
+				pauses := 0
+				pauseThreads = func() {
+					if pauses++; pauses == 1 && !stays {
+						if err := os.Rename(away, file); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				if stays {
+					wantFailed(t, root, "process 501 (\"make\") after 10 looks")
+					return
+				}
+				wantListed(t, root, "/ws")
+				if pauses != 1 {
+					t.Errorf("waited %d times, want once", pauses)
+				}
+			})
+		}
+	}
+}
+
+// A process counts as gone only when two looks say so. In each case the first
+// look wrongly says it, and the second, which starts over from the table of
+// processes, finds it.
+func TestReadProcFindsAProcessTheFirstLookTookForGone(t *testing.T) {
+	// The reads of its stat that a look makes: before its files, before its
+	// user, before its threads, and after one of them has answered.
+	for read := 1; read <= 4; read++ {
+		t.Run(fmt.Sprintf("stat read %d missing", read), func(t *testing.T) {
+			root, dir := endedFirstThread(t, os.Geteuid())
+			rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 2))
+			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+			reads := 0
+			onProcRead(t, func(name string) error {
+				if name == filepath.Join(dir, "stat") {
+					if reads++; reads == read {
+						return syscall.ESRCH
+					}
+				}
+				return nil
+			})
+			wantListed(t, root, "/ws")
+			if reads != read+4 {
+				t.Errorf("read its stat %d times, want %d: a second look from the start", reads, read+4)
+			}
+		})
+	}
+	// The kernel doesn't fill in a stat line in one step, so its thread count
+	// can be older than the mark that the first thread has ended.
+	t.Run("thread count too low", func(t *testing.T) {
+		root, dir := endedFirstThread(t, os.Geteuid())
+		reads := 0
+		onProcRead(t, func(name string) error {
+			if name == filepath.Join(dir, "task", "501", "stat") {
+				if reads++; reads == 2 {
+					rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 2))
+					fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+				}
+			}
+			return nil
+		})
+		wantListed(t, root, "/ws")
+	})
+}
+
 // The same when a thread that ended has gone since: the count then fits the
 // list although a running thread is missing from it.
 func TestReadProcTrustsTheCountOnlyWhileTheEndedThreadsAreThere(t *testing.T) {
@@ -273,7 +394,7 @@ func TestReadProcWaitsOnceForAllUnclearProcessesAndThenFails(t *testing.T) {
 	}
 	pauses := countPauses(t)
 	procs, err := readProc(root, time.Unix(0, 0), 100)
-	if err == nil || !strings.Contains(err.Error(), "its threads kept changing") {
+	if err == nil || !strings.Contains(err.Error(), "it is still there but gives no clear answer") {
 		t.Fatalf("read %+v with error %v, want the listing to fail", procs, err)
 	}
 	if *pauses != threadLooks-1 {
@@ -302,12 +423,33 @@ func TestReadProcLeavesOutARefusingProcessWhoseThreadsChange(t *testing.T) {
 	wantListed(t, root, "")
 }
 
+// The message about an unclear process names its program. The process sets that
+// name, so nothing in it reaches a terminal as it is.
+func TestProgramName(t *testing.T) {
+	for stat, want := range map[string]string{
+		"7 (make) S 1":        ` ("make")`,
+		"7 (a) (b) S 1":       ` ("a) (b")`,
+		"7 (a\x1b[2J\nb) S 1": ` ("a\x1b[2J\nb")`,
+		"":                    "",
+		"7 make":              "",
+	} {
+		dir := t.TempDir()
+		rewrite(t, filepath.Join(dir, "stat"), stat)
+		if got := programName(dir); got != want {
+			t.Errorf("name in %q reads %q, want %q", stat, got, want)
+		}
+	}
+	if got := programName(t.TempDir()); got != "" {
+		t.Errorf("name of a process that is gone reads %q, want none", got)
+	}
+}
+
 // A thread that runs and whose directory reads as gone is no answer.
 func TestReadProcFailsWhenARunningThreadGivesNoAnswer(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	thread := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
 	failProcRead(t, filepath.Join(thread, "cwd"), syscall.ENOENT)
-	wantFailed(t, root, "process 501 after 10 looks: its threads kept changing")
+	wantFailed(t, root, "process 501 (\"make\") after 10 looks: it is still there but gives no clear answer")
 }
 
 // The kernel lets a user read a process only when its real, effective and
@@ -332,20 +474,52 @@ func TestReadProcReadsOnlyAProcessWhollyOfItsUser(t *testing.T) {
 	}
 }
 
-// A process whose stat is refused isn't niwa's to read.
+// A process whose stat is refused isn't niwa's to read, at whichever read that
+// begins: one can change its user, by running sudo say, while it is looked at.
 func TestReadProcLeavesOutAProcessWhoseStatIsRefused(t *testing.T) {
+	for _, from := range []int{2, 3, 4} {
+		t.Run(fmt.Sprintf("from read %d", from), func(t *testing.T) {
+			root, dir := endedFirstThread(t, os.Geteuid())
+			reads := 0
+			onProcRead(t, func(name string) error {
+				if name == filepath.Join(dir, "stat") {
+					if reads++; reads >= from {
+						return syscall.EACCES
+					}
+				}
+				return nil
+			})
+			wantListed(t, root, "")
+			if reads != from {
+				t.Errorf("read its stat %d times, want %d", reads, from)
+			}
+		})
+	}
+}
+
+// A thread that calls exec takes over the pid, and its own stat can show that
+// already. The process then runs, and the next look reads it.
+func TestReadProcLooksAgainWhenAThreadHasTakenOverThePid(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
-	refused := false
+	removeAll(t, dir)
+	running := statLine(endedPID, "cc", 500, endedTicks)
+	fakeProc(t, root, endedPID, endedLineOf(endedPID, endedTicks, 2), "/ws", map[string]string{"3": "/ws/out.o"})
+	rewrite(t, filepath.Join(dir, "status"), fmt.Sprintf("Uid:\t%d\t%[1]d\t%[1]d\t%[1]d\n", os.Geteuid()))
+	thread := fakeThread(t, dir, 601, running, "/ws")
+	taken := false
 	onProcRead(t, func(name string) error {
-		if name == filepath.Join(dir, "cwd") {
-			refused = true
-		}
-		if refused && filepath.Dir(name) == dir {
-			return syscall.EACCES
+		switch name {
+		case filepath.Join(thread, "stat"):
+			taken = true
+			rewrite(t, filepath.Join(dir, "stat"), running)
+		case filepath.Join(dir, "cwd"):
+			if !taken {
+				return syscall.ENOENT
+			}
 		}
 		return nil
 	})
-	wantListed(t, root, "")
+	wantListed(t, root, "/ws")
 }
 
 // A thread that ends once its working directory has been read loses its
@@ -397,6 +571,25 @@ func TestReadProcReadsAProcessAgainWhenItsDescriptorsAreGone(t *testing.T) {
 		return nil
 	})
 	wantListed(t, root, "/ws")
+}
+
+// A process whose file is missing in the first look and there in the second
+// is listed with its files.
+func TestReadProcListsAProcessThatAnswersInTheSecondLook(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	removeAll(t, dir)
+	fakeProc(t, root, endedPID, statLine(endedPID, "cc", 500, endedTicks), "/ws", map[string]string{"3": "/ws/out.o"})
+	pauses := countPauses(t)
+	onProcRead(t, func(name string) error {
+		if *pauses == 0 && name == filepath.Join(dir, "cwd") {
+			return syscall.ENOENT
+		}
+		return nil
+	})
+	wantListed(t, root, "/ws")
+	if *pauses != 1 {
+		t.Errorf("waited %d times, want once", *pauses)
+	}
 }
 
 // The first thread can end during the read and an exec take over the pid
@@ -487,7 +680,7 @@ func TestReadProcFailsWhenTheThreadsChangeUnderEveryLook(t *testing.T) {
 		}
 		return nil
 	})
-	wantFailed(t, root, "process 501 after 10 looks: its threads kept changing")
+	wantFailed(t, root, "process 501 (\"make\") after 10 looks: it is still there but gives no clear answer")
 	if looks != threadLooks {
 		t.Errorf("looked %d times, want %d", looks, threadLooks)
 	}
@@ -510,23 +703,32 @@ func TestReadProcFindsAProcessWhoseThreadTookOverThePidByExec(t *testing.T) {
 	wantListed(t, root, "/ws")
 }
 
-// A process that is gone, or whose pid has gone to a later process, has
-// exited: it is left out, and the listing stands.
+// A process that is gone is left out, and the listing stands. When its pid has
+// gone to a later process, that one is listed, with its own start time and
+// nothing of the earlier one.
 func TestReadProcLeavesOutAProcessThatGoesDuringTheLook(t *testing.T) {
-	stages := map[string]string{
-		"before its threads are listed": "status",
-		"as a thread is looked at":      filepath.Join("task", "601", "stat"),
-		"as a thread is read":           filepath.Join("task", "601", "cwd"),
+	// The file whose read finds the process gone, and which read of it that is.
+	stages := map[string]struct {
+		file string
+		read int
+	}{
+		"before it is read again":     {"stat", 2},
+		"before its user is read":     {"status", 1},
+		"after it was read again":     {"stat", 3},
+		"as a thread is looked at":    {filepath.Join("task", "601", "stat"), 1},
+		"as a thread is read":         {filepath.Join("task", "601", "cwd"), 1},
+		"after a thread has answered": {"stat", 4},
 	}
 	for name, stage := range stages {
 		t.Run("gone "+name, func(t *testing.T) {
 			root, dir := endedFirstThread(t, os.Geteuid())
 			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
-			gone := false
+			reads := 0
 			onProcRead(t, func(name string) error {
-				if name == filepath.Join(dir, stage) && !gone {
-					gone = true
-					removeAll(t, dir)
+				if name == filepath.Join(dir, stage.file) {
+					if reads++; reads == stage.read {
+						removeAll(t, dir)
+					}
 				}
 				return nil
 			})
@@ -535,13 +737,31 @@ func TestReadProcLeavesOutAProcessThatGoesDuringTheLook(t *testing.T) {
 		t.Run("reused "+name, func(t *testing.T) {
 			root, dir := endedFirstThread(t, os.Geteuid())
 			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+			reads := 0
 			onProcRead(t, func(name string) error {
-				if name == filepath.Join(dir, stage) {
-					rewrite(t, filepath.Join(dir, "stat"), endedLine(endedPID, endedTicks+1))
+				if name == filepath.Join(dir, stage.file) {
+					if reads++; reads == stage.read {
+						removeAll(t, dir)
+						fakeProc(t, root, endedPID, statLine(endedPID, "cc", 1, 900), "/later", map[string]string{"3": "/later/out.o"})
+					}
 				}
 				return nil
 			})
-			wantListed(t, root, "")
+			got, err := readProc(root, time.Unix(0, 0), 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 {
+				t.Fatalf("read %+v, want processes 500 and 501", got)
+			}
+			want := Process{PID: endedPID, PPID: 1, Start: time.Unix(9, 0), Cwd: "/later", Files: []string{"/later/out.o"}}
+			if !got[1].Start.Equal(want.Start) {
+				t.Errorf("started %v, want %v", got[1].Start, want.Start)
+			}
+			got[1].Start = want.Start
+			if !reflect.DeepEqual(got[1], want) {
+				t.Errorf("read %+v, want %+v", got[1], want)
+			}
 		})
 	}
 }

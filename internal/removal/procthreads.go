@@ -15,8 +15,9 @@ import (
 // zombie under /proc/<pid>: its state is Z, its working directory is gone and
 // its descriptors and environment are refused. A process that has fully
 // exited and isn't reaped yet reads exactly the same. Only the directories
-// under /proc/<pid>/task tell the two apart, and a thread that still runs
-// answers there for the whole process (niwa#1778).
+// under /proc/<pid>/task tell the two apart, and the first thread found
+// running there answers for the process (niwa#1778). A thread that took a
+// working directory or descriptors of its own isn't told apart.
 
 const (
 	// threadLooks is how often a process that gives no clear answer is looked
@@ -36,87 +37,100 @@ const (
 // waits.
 var pauseThreads = func() { time.Sleep(threadPause) }
 
-// errWithheld means a process runs and refuses to have itself read. errUnclear
+// errWithheld means a process isn't niwa's to read: it belongs to another
+// user, or runs as niwa's and refuses to have itself read. errUnclear
 // means it is still there and one look couldn't tell whether it still runs.
 var (
-	errWithheld = errors.New("the process runs and refuses the read")
-	errUnclear  = errors.New("its threads kept changing, so it can't be told whether it still runs")
+	errWithheld = errors.New("the process refuses the read")
+	errUnclear  = errors.New("it is still there but gives no clear answer")
 )
 
 // readHeldAgain reads the working directory and open files of process pid,
 // which started at ticks and whose /proc directory dir didn't give them in
-// one read. ok is false when the process is to be left out: it is gone, or it
-// isn't niwa's to read. An error means the process is still there and gave no
-// clear answer; one that is errUnclear is worth another look.
-func readHeldAgain(dir string, pid int, ticks uint64) (cwd string, files []string, ok bool, err error) {
+// one read. ErrNoProcess means the process is gone, errWithheld that it isn't
+// niwa's to read, and errUnclear that another look may tell more. Any other
+// error means it is still there and can't be read.
+func readHeldAgain(dir string, pid int, ticks uint64) (cwd string, files []string, err error) {
 	st, err := readTaskStat(dir, pid)
 	switch {
-	case errors.Is(err, ErrNoProcess), errors.Is(err, fs.ErrPermission):
-		return "", nil, false, nil
 	case err != nil:
-		return "", nil, false, err
+		return "", nil, err
 	case st.ticks != ticks:
-		return "", nil, false, nil
+		return "", nil, ErrNoProcess
 	}
 	if st.ending {
 		// Another user's process is settled before its threads are looked
 		// at, so nothing it does with them can fail the listing.
-		ours, err := readableByUser(dir, pid)
-		if err != nil || !ours {
-			return "", nil, false, err
+		if err := readableByUser(dir, pid, ticks); err != nil {
+			return "", nil, err
 		}
 	} else if _, err := procReadlink(filepath.Join(dir, "cwd")); errors.Is(err, fs.ErrPermission) {
 		// The common case, a process that runs and isn't ours to read. An
 		// ended thread of ours has no working directory to refuse.
-		return "", nil, false, nil
+		return "", nil, errWithheld
 	}
+	// A process that runs as niwa's user can still refuse the read, as a key
+	// agent or a browser does that turned off reading of itself. It may well
+	// work in an instance, and niwa can't know. That errWithheld is left out of
+	// the listing too, whether its first thread lives or has ended, because
+	// failing there would stop every removal on the machine for as long as one
+	// such program runs. Any other unclear answer fails the listing.
 	err = readRunning(dir, pid, ticks, func(from string) (whole bool, err error) {
 		cwd, files, whole, err = readHeld(from, pid)
 		return whole, err
 	})
-	switch {
-	case err == nil:
-		return cwd, files, true, nil
-	case errors.Is(err, ErrNoProcess):
-		return "", nil, false, nil
-	case errors.Is(err, errWithheld):
-		// The process runs as niwa's user and still refuses the read, as a
-		// key agent or a browser does that turned off reading of itself. It
-		// may well work in an instance, and niwa can't know. This one case is
-		// left out, whether its first thread lives or has ended, because
-		// failing here would stop every removal on the machine for as long as
-		// one such program runs. Any other unclear answer fails the listing.
-		return "", nil, false, nil
+	if err != nil {
+		return "", nil, err
 	}
-	return "", nil, false, err
+	return cwd, files, nil
 }
 
-// readableByUser reports whether the user niwa runs as may read process pid's
-// links: root may, and otherwise the process's real, effective and saved user
-// must all be that user. A process that is gone, or whose status is refused,
-// isn't.
-func readableByUser(dir string, pid int) (bool, error) {
+// goneOrUnclear settles what it means that a file of process pid, or its list
+// of threads, reads as gone. Only the stat of the process says that the
+// process is gone: while a thread calls exec, the others can read so for a
+// moment too. It returns ErrNoProcess when stat is gone or shows another start
+// time than ticks, and errUnclear when the process is still there.
+func goneOrUnclear(dir string, pid int, ticks uint64) error {
+	st, err := readTaskStat(dir, pid)
+	switch {
+	case err != nil:
+		return err
+	case st.ticks != ticks:
+		return ErrNoProcess
+	}
+	return errUnclear
+}
+
+// readableByUser returns nil when the user niwa runs as may read process pid's
+// links, and errWithheld when not: root may, and otherwise the process's real,
+// effective and saved user must all be that user. A process whose status is
+// refused isn't readable, and one whose status reads as gone is
+// goneOrUnclear's to settle.
+func readableByUser(dir string, pid int, ticks uint64) error {
 	euid := os.Geteuid()
 	if euid == 0 {
-		return true, nil
+		return nil
 	}
 	status, err := procReadFile(filepath.Join(dir, "status"))
-	if err != nil {
-		if procSkippable(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("reading process %d user: %w", pid, err)
+	switch {
+	case err == nil:
+	case procVanished(err):
+		return goneOrUnclear(dir, pid, ticks)
+	case errors.Is(err, fs.ErrPermission):
+		return errWithheld
+	default:
+		return fmt.Errorf("reading process %d user: %w", pid, err)
 	}
 	uids, err := parseStatusUids(status)
 	if err != nil {
-		return false, fmt.Errorf("process %d: %w", pid, err)
+		return fmt.Errorf("process %d: %w", pid, err)
 	}
 	for _, uid := range uids[:3] {
 		if uid != uint32(euid) {
-			return false, nil
+			return errWithheld
 		}
 	}
-	return true, nil
+	return nil
 }
 
 // readRunning calls read with dir, the /proc directory of process pid, or
@@ -125,10 +139,10 @@ func readableByUser(dir string, pid int) (bool, error) {
 // one that isn't counts only from a process or thread that hasn't ended.
 //
 // ErrNoProcess means the process is gone: every thread has ended, or the pid
-// is free or belongs to a process with another start time. A process that runs
-// and is reported gone by runningReads reads in a row counts as gone too, as a
-// single such read did before threads were looked at. errWithheld means
-// it runs and refuses the read, and errUnclear that another look may tell more.
+// is free or belongs to a process with another start time. A process whose
+// stat shows it running isn't gone, whatever its other files answer.
+// errWithheld means it runs and refuses the read, and errUnclear that another
+// look may tell more.
 // Any other error means the process is still there and can't be read.
 func readRunning(dir string, pid int, ticks uint64, read func(from string) (whole bool, err error)) error {
 	for reads := 1; ; reads++ {
@@ -150,7 +164,7 @@ func readRunning(dir string, pid int, ticks uint64, read func(from string) (whol
 		case readErr == nil:
 			return nil
 		case procVanished(readErr):
-			return ErrNoProcess
+			return errUnclear
 		default:
 			return fmt.Errorf("%w: %w", errWithheld, readErr)
 		}
@@ -162,7 +176,10 @@ func readRunning(dir string, pid int, ticks uint64, read func(from string) (whol
 func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string) (whole bool, err error)) error {
 	taskDir := filepath.Join(dir, "task")
 	tids, err := readThreadIDs(taskDir, pid)
-	if err != nil {
+	switch {
+	case err != nil && procVanished(err):
+		return goneOrUnclear(dir, pid, ticks)
+	case err != nil:
 		return err
 	}
 	var ended []int
@@ -170,7 +187,7 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 	unclear := false
 	for _, tid := range tids {
 		thread := filepath.Join(taskDir, strconv.Itoa(tid))
-		st, err := readTaskStat(thread, tid)
+		st, err := readThreadStat(taskDir, pid, tid)
 		if errors.Is(err, ErrNoProcess) {
 			continue
 		}
@@ -187,7 +204,7 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 		}
 		// A thread that ended during the read refuses it, or answers with
 		// files missing, so its answer counts only if it still runs.
-		st, err = readTaskStat(thread, tid)
+		st, err = readThreadStat(taskDir, pid, tid)
 		switch {
 		case errors.Is(err, ErrNoProcess):
 		case err != nil:
@@ -227,9 +244,11 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 	// an ending thread may have started another first. The process's own
 	// count is the proof. The threads seen ending that are still there now
 	// were all in that count, so when it is no higher there was no other,
-	// and an ending thread starts none.
+	// and an ending thread starts none. A count of none is no proof: a stat
+	// that catches the old first thread while an exec replaces it says so, and
+	// a process that has ended counts its first thread until it is reaped.
 	for _, tid := range ended {
-		st, err := readTaskStat(filepath.Join(taskDir, strconv.Itoa(tid)), tid)
+		st, err := readThreadStat(taskDir, pid, tid)
 		if errors.Is(err, ErrNoProcess) || (err == nil && !st.ending) {
 			return errUnclear
 		}
@@ -237,20 +256,16 @@ func lookThroughThreads(dir string, pid int, ticks uint64, read func(from string
 			return err
 		}
 	}
-	if now.threads > len(ended) {
+	if now.threads < 1 || now.threads > len(ended) {
 		return errUnclear
 	}
 	return ErrNoProcess
 }
 
-// readThreadIDs lists the thread ids in a process's task directory. The
-// kernel says that directory doesn't exist only once the process is gone.
+// readThreadIDs lists the thread ids in a process's task directory.
 func readThreadIDs(taskDir string, pid int) ([]int, error) {
-	entries, err := os.ReadDir(taskDir)
+	entries, err := procReadDir(taskDir)
 	if err != nil {
-		if procVanished(err) {
-			return nil, ErrNoProcess
-		}
 		return nil, fmt.Errorf("reading process %d threads: %w", pid, err)
 	}
 	tids := make([]int, 0, len(entries))
@@ -275,18 +290,48 @@ type taskStat struct {
 	ending bool
 }
 
-// readTaskStat reads the stat file of process or thread id in its /proc
-// directory dir, which the kernel leaves readable by every user to the end.
-// ErrNoProcess means it is gone.
-func readTaskStat(dir string, id int) (taskStat, error) {
-	stat, err := procReadFile(filepath.Join(dir, "stat"))
+// readTaskStat reads the stat file of process pid in its /proc directory dir.
+// The kernel leaves it readable by every user to the end, except where /proc
+// is mounted to hide other users' processes. ErrNoProcess means the process is
+// gone, and errWithheld that its stat is refused.
+func readTaskStat(dir string, pid int) (taskStat, error) {
+	stat, err := readStat(dir, pid)
 	if err != nil {
-		if procVanished(err) {
-			return taskStat{}, ErrNoProcess
-		}
-		return taskStat{}, fmt.Errorf("reading process %d status: %w", id, err)
+		return taskStat{}, err
 	}
+	return parseTaskStat(pid, stat)
+}
+
+// readThreadStat is readTaskStat for thread tid of process pid, whose task
+// directory is taskDir. A thread that calls exec takes over the pid, and for a
+// moment its stat shows that instead of tid. No thread tid is left then.
+func readThreadStat(taskDir string, pid, tid int) (taskStat, error) {
+	stat, err := readStat(filepath.Join(taskDir, strconv.Itoa(tid)), tid)
+	if err != nil {
+		return taskStat{}, err
+	}
+	if tid != pid && strings.HasPrefix(string(stat), strconv.Itoa(pid)+" (") {
+		return taskStat{}, ErrNoProcess
+	}
+	return parseTaskStat(tid, stat)
+}
+
+func readStat(dir string, id int) ([]byte, error) {
+	stat, err := procReadFile(filepath.Join(dir, "stat"))
+	switch {
+	case err == nil:
+		return stat, nil
+	case procVanished(err):
+		return nil, ErrNoProcess
+	case errors.Is(err, fs.ErrPermission):
+		return nil, fmt.Errorf("%w: reading process %d status: %w", errWithheld, id, err)
+	}
+	return nil, fmt.Errorf("reading process %d status: %w", id, err)
+}
+
+func parseTaskStat(id int, stat []byte) (taskStat, error) {
 	var st taskStat
+	var err error
 	if _, st.ticks, err = parseProcStat(id, stat); err != nil {
 		return taskStat{}, err
 	}

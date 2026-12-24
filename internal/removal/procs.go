@@ -390,17 +390,19 @@ func parseBootTime(procStat []byte) (time.Time, error) {
 	return time.Time{}, errors.New("no boot time in the system statistics")
 }
 
-// procReadFile and procReadlink are the reads niwa makes of a process's own
-// files under /proc. Variables so a test can make one process vanish
-// mid-read.
+// procReadFile, procReadlink and procReadDir are the reads niwa makes of a
+// process's own files under /proc, procReadDir that of its list of threads.
+// Variables so a test can make one process vanish mid-read.
 var (
 	procReadFile = os.ReadFile
 	procReadlink = os.Readlink
+	procReadDir  = os.ReadDir
 )
 
-// procVanished reports whether a /proc read error means the process exited
-// while it was being read. Linux reports that as ENOENT or, for a read of a
-// file already open, ESRCH.
+// procVanished reports whether a /proc read error can mean that the process
+// exited while it was being read. Linux reports that as ENOENT or, for a read
+// of a file already open, ESRCH. Only for the process's stat is it the answer:
+// the others can read so while the process runs (see goneOrUnclear).
 func procVanished(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
@@ -444,10 +446,11 @@ func parseProcStat(pid int, stat []byte) (ppid int, startTicks uint64, err error
 }
 
 // readProc lists the processes in a /proc tree at root. A process that
-// vanished during the read, or whose working directory or descriptors aren't
+// is gone by two looks at it, or whose working directory or descriptors aren't
 // readable, is left out; any other error, or a status line that doesn't
-// parse, fails the whole listing. One whose first thread has ended is read
-// from a thread that still runs.
+// parse, fails the whole listing, and so does a process that is still there
+// and gives no clear answer in threadLooks looks. One whose first thread has
+// ended is read from a thread that still runs.
 func readProc(root string, bootTime time.Time, ticksPerSec int64) ([]Process, error) {
 	if ticksPerSec <= 0 {
 		return nil, fmt.Errorf("clock ticks per second %d is not positive", ticksPerSec)
@@ -467,61 +470,96 @@ func readProc(root string, bootTime time.Time, ticksPerSec int64) ([]Process, er
 		}
 		pids = append(pids, pid)
 	}
-	var procs []Process
+	procs, gone, err := readPids(root, pids, bootTime, ticksPerSec)
+	if err != nil {
+		return nil, err
+	}
+	// A wrong "gone" would let an instance be removed under a process that
+	// works in it, and the kernel can give one for a moment while a thread
+	// calls exec. So every process that was in the table and reads as gone is
+	// looked at a second time from the start, with nothing kept from the first
+	// look, and only one that both looks say is gone is left out. One with
+	// another start time by then is a later process under the same pid, and is
+	// listed as that.
+	again, _, err := readPids(root, gone, bootTime, ticksPerSec)
+	if err != nil {
+		return nil, err
+	}
+	return append(procs, again...), nil
+}
+
+// readPids reads the processes pids in the /proc tree at root. gone holds
+// those that read as gone. One that isn't niwa's to read is in neither result.
+func readPids(root string, pids []int, bootTime time.Time, ticksPerSec int64) (procs []Process, gone []int, err error) {
 	for look := 1; ; look++ {
 		// The processes that gave no clear answer are looked at again
 		// together, so the listing waits as long for many as for one.
 		var unclear []int
 		for _, pid := range pids {
-			p, ok, err := readProcOne(filepath.Join(root, strconv.Itoa(pid)), pid, bootTime, ticksPerSec)
+			p, err := readProcOne(filepath.Join(root, strconv.Itoa(pid)), pid, bootTime, ticksPerSec)
 			switch {
+			case err == nil:
+				procs = append(procs, p)
+			case errors.Is(err, ErrNoProcess):
+				gone = append(gone, pid)
+			case errors.Is(err, errWithheld):
 			case errors.Is(err, errUnclear):
 				unclear = append(unclear, pid)
-			case err != nil:
-				return nil, err
-			case ok:
-				procs = append(procs, p)
+			default:
+				return nil, nil, err
 			}
 		}
 		if len(unclear) == 0 {
-			return procs, nil
+			return procs, gone, nil
 		}
 		if look == threadLooks {
-			return nil, fmt.Errorf("process %d after %d looks: %w", unclear[0], look, errUnclear)
+			return nil, nil, fmt.Errorf("process %d%s after %d looks: %w",
+				unclear[0], programName(filepath.Join(root, strconv.Itoa(unclear[0]))), look, errUnclear)
 		}
 		pids = unclear
 		pauseThreads()
 	}
 }
 
-// readProcOne reads one /proc/<pid> directory. ok is false when the process
-// is to be left out. An error that is errUnclear is worth another look.
-func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p Process, ok bool, err error) {
+// programName is the name in the stat file of a process, for a message to the
+// person who has to find it, or nothing when that can't be read. The process
+// can set the name itself, so it is quoted.
+func programName(dir string) string {
 	stat, err := procReadFile(filepath.Join(dir, "stat"))
 	if err != nil {
-		if procSkippable(err) {
-			return Process{}, false, nil
-		}
-		return Process{}, false, fmt.Errorf("reading process %d status: %v", pid, err)
+		return ""
+	}
+	s := string(stat)
+	open, end := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
+	if open < 0 || end <= open {
+		return ""
+	}
+	return fmt.Sprintf(" (%q)", s[open+1:end])
+}
+
+// readProcOne reads one /proc/<pid> directory. ErrNoProcess means the process
+// is gone, errWithheld that it isn't niwa's to read, and errUnclear that
+// another look may tell more.
+func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (Process, error) {
+	stat, err := readStat(dir, pid)
+	if err != nil {
+		return Process{}, err
 	}
 	ppid, ticks, err := parseProcStat(pid, stat)
 	if err != nil {
-		return Process{}, false, err
+		return Process{}, err
 	}
 	cwd, files, whole, err := readHeld(dir, pid)
 	if (err == nil && !whole) || (err != nil && procSkippable(err)) {
 		// The process exited, isn't ours to read, or has lost only its first
 		// thread.
-		cwd, files, ok, err = readHeldAgain(dir, pid, ticks)
-		if err == nil && !ok {
-			return Process{}, false, nil
-		}
+		cwd, files, err = readHeldAgain(dir, pid, ticks)
 	}
 	if err != nil {
-		return Process{}, false, err
+		return Process{}, err
 	}
 	start := startFromTicks(bootTime, ticks, ticksPerSec)
-	return Process{PID: pid, PPID: ppid, Start: start, Cwd: cwd, Files: files}, true, nil
+	return Process{PID: pid, PPID: ppid, Start: start, Cwd: cwd, Files: files}, nil
 }
 
 // readHeld reads the working directory and the open files of process pid from

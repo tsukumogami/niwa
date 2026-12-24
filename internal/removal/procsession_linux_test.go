@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -81,19 +83,30 @@ func TestSessionOwnsProcess_AProcessThatExitedButIsNotReapedIsGone(t *testing.T)
 
 // standInProc makes procReadFile answer for pid's /proc files for the rest
 // of the test: status reads as given, environ is refused with EACCES, and
-// stat reads as given, or is gone when stat is empty.
+// stat reads as given, or is gone when stat is empty. Its only thread is the
+// first, with the same stat.
 func standInProc(t *testing.T, pid int, status, stat string) {
 	t.Helper()
-	orig := procReadFile
-	t.Cleanup(func() { procReadFile = orig })
+	orig, origDir := procReadFile, procReadDir
+	t.Cleanup(func() { procReadFile, procReadDir = orig, origDir })
 	base := fmt.Sprintf("/proc/%d/", pid)
+	threads := t.TempDir()
+	if err := os.Mkdir(filepath.Join(threads, strconv.Itoa(pid)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	procReadDir = func(name string) ([]os.DirEntry, error) {
+		if name == base+"task" {
+			name = threads
+		}
+		return origDir(name)
+	}
 	procReadFile = func(name string) ([]byte, error) {
 		switch name {
 		case base + "status":
 			return []byte(status), nil
 		case base + "environ":
 			return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EACCES}
-		case base + "stat":
+		case base + "stat", base + fmt.Sprintf("task/%d/stat", pid):
 			if stat == "" {
 				return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.ENOENT}
 			}
