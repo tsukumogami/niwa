@@ -115,6 +115,13 @@ func runReset(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// Every reset builds a GitHub client for its create, so an address the
+	// check refuses stops it here, before the lock and before anything is
+	// written.
+	if err := checkGitHubAPIURL(); err != nil {
+		return err
+	}
+
 	// Reset holds the instance's lock once, from before it judges the
 	// instance until the new one is ready: it destroys and then creates under
 	// the one hold, neither taking the lock again (that would block on this

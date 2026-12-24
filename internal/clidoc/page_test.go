@@ -237,8 +237,8 @@ func TestPageListsEveryWakeUnknownReason(t *testing.T) {
 		pkg = append(pkg, r.Word)
 	}
 	compareSets(t, "wake unknown reason", pkg, tableWords(lines))
-	if len(pkg) != 14 {
-		t.Errorf("%d wake unknown reasons, want the 14 the wake pass gives", len(pkg))
+	if len(pkg) != 15 {
+		t.Errorf("%d wake unknown reasons, want the 15 the wake pass gives", len(pkg))
 	}
 	onPage := pageRowMeanings(lines)
 	for _, r := range WakeUnknownReasons() {

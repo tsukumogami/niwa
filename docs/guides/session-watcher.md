@@ -2388,8 +2388,9 @@ unknown `no-token`. A `NIWA_GITHUB_API_URL` that fails the check in
 leaves them unknown `api-url-invalid`: the pass sends that address nothing,
 starts no spacing window and prints the reason once on stderr, never the
 value. Waits on anything else go on as usual, and the item is read by the
-next pass after the variable is fixed. How often the token is used is bounded on the host, not by
-whoever runs `niwa wake run`, by constants with no configuration key:
+next pass after the variable is fixed. How often the token is used is bounded
+on the host, not by whoever runs `niwa wake run`, by constants with no
+configuration key:
 
 - The pass reads the forge only when the last pass that read it started 120
   seconds ago or more, by the stamp `~/.niwa/wake/forge.json`. A pass inside
