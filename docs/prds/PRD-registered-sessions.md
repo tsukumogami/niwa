@@ -72,6 +72,8 @@ niwa, without its setup, its command gate and its record of who may do what.
   keep folders forever.
 - As a coordinating session, I want a refusal that names the program when I retask a
   registered session, so that I ask the person instead of making a copy.
+- As a person with two such programs, or two copies of one, I want each to manage only
+  its own sessions, so that opening one doesn't take over or end the other's.
 - As an operator, I want a grant change to apply while the program is closed, so
   that I don't have to wait for it.
 
@@ -240,8 +242,9 @@ criteria test that. The other requirements hold whichever way they go.
   answer says that no anchor was opened, with or without koto installed. The same decision
   covers whose act a call is, which R15's first check uses.
 - **W3. The permission mode of a person's own launch.** Which mode niwa records for a
-  session a person starts in a program, and how the program reports a change. There is no
-  call for reporting one until then.
+  session a person starts in a program, and how the program reports a change. Until then a
+  registration records no mode, there is no call for reporting one, and `niwa resume` after
+  a clear starts the session in Claude Code's default mode, the strictest.
 - **W4. Force once nothing runs.** Whether `--force` may delete a registered folder when
   its session isn't running. Until then it doesn't, since not running is a registered
   session's normal state between two uses of its program, and a careless `--force`
@@ -336,8 +339,8 @@ stands in for the session's process, as held sessions' tests do.
 - [ ] **AC18.** With nothing running, the command `niwa sessions` printed clears the hold,
   prints the program, copy and start, and changes no other file. The Go call does the
   same. The next `niwa reap` removes the folder when its work is pushed, and keeps it for
-  the ordinary reason when it isn't. `niwa resume` is no longer refused for a hold. (R14,
-  R16)
+  the ordinary reason when it isn't. `niwa resume` then starts the session, in
+  the default mode. (R14, R16, and W3's state until it is decided)
 - [ ] **AC19.** For each stop in AC2 that left a hold, without registering again and with
   the clock a year on, `niwa reap` still keeps the folder. (R17)
 
