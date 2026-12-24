@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -167,6 +168,10 @@ func unpushedRefusal(t *testing.T, lifecycle string) string {
 // refusal names the repository and the unpushed commit, and it is the very
 // refusal a ready instance gets.
 func TestRunDestroy_HalfMadeInstanceKeepsUnpushedWork(t *testing.T) {
+	// The refusal names the commit, so both instances' commits need one date.
+	now := time.Now().Format(time.RFC3339)
+	t.Setenv("GIT_AUTHOR_DATE", now)
+	t.Setenv("GIT_COMMITTER_DATE", now)
 	half := unpushedRefusal(t, workspace.LifecycleProvisioning)
 	for _, want := range []string{"myrepo: branch main: 1 commit not on origin/main", "1 commit beyond origin/main not pushed", "niwa release add"} {
 		if !strings.Contains(half, want) {

@@ -377,10 +377,9 @@ or the instance holds is judged exactly as before.
 Before deleting the instance, the removal writes a removal record listing the
 released items it let go, and it keeps the instance if that write fails.
 Reap and retire write it after the last check that could still keep the
-instance and before the worktree walk; a later failure that puts the
-instance back takes the record back with it, so the log never names a
-removal that didn't happen. The
-pieces fit because they share one key (repository, item, commit) and one
+instance and before the worktree walk. A later failure that puts the
+instance back takes the record back only while everything it lists is surely
+still there; once `claude rm` ran, for one, the record stays. The pieces fit because they share one key (repository, item, commit) and one
 store, and because the only network call happens when the person runs `niwa
 release add`, never at removal time.
 

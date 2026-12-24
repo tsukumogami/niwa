@@ -32,6 +32,9 @@ type destroyWorktrees struct {
 	// removedAny is set once a worktree has been removed: from then on a
 	// stopped removal can't be backed out.
 	removedAny bool
+	// before, if set, runs right before each worktree goes in an unforced
+	// removal, with the ones already gone; an error stops it there.
+	before func(gone []removal.Worktree) error
 }
 
 // findWorktreesFunc is removal.FindWorktrees, a walk of the whole instance,
@@ -248,7 +251,8 @@ func (d *destroyWorktrees) recheck(ctx context.Context) error {
 
 // removeChecked is remove's removing half, run only after recheck passed:
 // each worktree goes through the no-follow walk, with no git call in
-// between, and a stop the walk makes stops the destroy there. Under --force
+// between but those of before, and a stop the walk makes stops the destroy
+// there. Under --force
 // a worktree the walk won't remove is left to go with the instance
 // directory, with a line on out naming it.
 func (d *destroyWorktrees) removeChecked(out io.Writer) error {
@@ -260,7 +264,13 @@ func (d *destroyWorktrees) removeChecked(out io.Writer) error {
 		}
 		return nil
 	}
-	for _, w := range deepestFirst(d.toRemove()) {
+	ws := deepestFirst(d.toRemove())
+	for i, w := range ws {
+		if d.before != nil {
+			if err := d.before(ws[:i]); err != nil {
+				return err
+			}
+		}
 		if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
 			// A walk that deleted something before it stopped leaves its
 			// begun mark: the instance has started to lose files, so the
