@@ -268,15 +268,16 @@ and none of them starts a subagent.
 
 Its limits:
 
-- With `watch_sandbox = off`, Bash runs only commands Claude Code runs without
-  approval, but nothing keeps those off the local inbox, so the hook is accident
-  prevention only.
+- In a review staged with `watch_sandbox = off`, Bash runs only commands Claude
+  Code runs without approval, but nothing keeps those off the local inbox, so
+  the hook is accident prevention only.
 - In sandbox mode, Bash is kept off the local inbox by niwa's no-egress stanza,
   which grants no unix-socket allowance of any kind.
 - It covers the built-in tools named above. It does not cover MCP tools.
 - Hooks load when a session starts, so a review staged before this shipped runs
-  without the hook until watch re-stages or resumes it. Let in-flight reviews
-  re-stage before you turn the behavior on.
+  without the hook, and watch doesn't resume it. Discard such a review with
+  `niwa watch discard <handle>` before you turn the behavior on. A later pass
+  stages a fresh review once the pull request's head moves.
 - It runs only while hooks are on. niwa sets `disableAllHooks` to `false` in the
   review instance's `.claude/settings.json`, and refuses to launch a review whose
   `.claude/settings.json` or `.claude/settings.local.json` sets it to anything
