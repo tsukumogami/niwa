@@ -223,12 +223,14 @@ var errOtherSettings = errors.New("the settings in its .claude/settings.json are
 var errCannotRead = errors.New("can't be read")
 
 // errLocalSettingsAdded is checkOpenContained's refusal over a
-// .claude/settings.local.json added after staging, or turned into a link since.
+// .claude/settings.local.json added after staging, or replaced since by a link
+// or another kind of file.
 // Open goes on without that file, and discard keeps a session that has it.
 var errLocalSettingsAdded = errors.New("the file was added or replaced since the session was staged")
 
 // localSettingsAdded reports whether .claude/settings.local.json was added to
-// rec's instance after staging, or turned into a link since.
+// rec's instance after staging, or replaced since by a link or another kind of
+// file.
 func localSettingsAdded(rec watch.StagedRecord) bool {
 	current, err := watch.ReviewSettingsDigest(rec.InstancePath)
 	if err != nil {
@@ -254,7 +256,8 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 	case rec.IsDocument():
 		return discard
 	case errors.Is(err, errRecordedNiwaGone):
-		return "First, " + retaskFirst(rec, discard)
+		// Retask refuses a review staged with watch_sandbox off while it's on.
+		return "First, if watch_sandbox was changed after it was staged, change it back. Then, " + retaskFirst(rec, discard)
 	case errors.Is(err, errOtherSettings):
 		return "If watch_sandbox was changed after it was staged, change it back to open it. Otherwise, " + retaskFirst(rec, discard)
 	}
@@ -263,9 +266,10 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 
 // retaskFirst is the advice for a review whose settings an earlier niwa wrote.
 // A follow-up writes this niwa's own in their place before it wakes the review
-// (reviewFollowup.preWake), and refuses a review it can't do that for.
+// (reviewFollowup.preWake). Some of its refusals pass or can be put right, such
+// as the one for a review at work, so discard is for what stays refused.
 func retaskFirst(rec watch.StagedRecord, discard string) string {
-	return fmt.Sprintf("try niwa retask %s \"<text>\": it gives the review this niwa's settings and sends it the text as its next turn. If retask refuses: %s", rec.Handle, discard)
+	return fmt.Sprintf("try niwa retask %s \"<text>\": it gives the review this niwa's settings and sends it the text as its next turn. If retask refuses, its message says why: wait until a review at work is idle, or fix what it names, and try again. Only if that doesn't help: %s", rec.Handle, discard)
 }
 
 // acceptRecordedGuardPath lets the settings check pass guard hooks that name
