@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -205,6 +206,32 @@ func TestSessionOwnsProcess_AProcessWhoseFirstThreadEndedIsRead(t *testing.T) {
 	killUnreaped(t, cmd)
 	if got, why := SessionOwnsProcess(p, []string{"sess-a"}); got != ProcessGone {
 		t.Errorf("once it has exited: got %v (%s), want gone", got, why)
+	}
+}
+
+// Root isn't refused the environment of an ended first thread: it reads empty,
+// or as no such process on newer kernels.
+func TestSessionOwnsProcess_AnEndedFirstThreadsEmptyEnvironmentIsReadFromAnother(t *testing.T) {
+	for name, answer := range map[string]error{"empty": nil, "no such process": syscall.ESRCH} {
+		t.Run(name, func(t *testing.T) {
+			_, cmd := threadChild(t, firstThreadEnds, SessionEnvVar+"=sess-a")
+			start, err := processStart(cmd.Process.Pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			orig := procReadFile
+			t.Cleanup(func() { procReadFile = orig })
+			procReadFile = func(path string) ([]byte, error) {
+				if path == fmt.Sprintf("/proc/%d/environ", cmd.Process.Pid) {
+					return nil, answer
+				}
+				return orig(path)
+			}
+			got, why := SessionOwnsProcess(Process{PID: cmd.Process.Pid, Start: start}, []string{"sess-a"})
+			if got != OwnedBySession {
+				t.Errorf("got %v (%s), want owned", got, why)
+			}
+		})
 	}
 }
 

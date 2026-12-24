@@ -390,8 +390,8 @@ func parseBootTime(procStat []byte) (time.Time, error) {
 	return time.Time{}, errors.New("no boot time in the system statistics")
 }
 
-// procReadFile and procReadlink are the reads readProcOne makes of a
-// process's own files. Variables so a test can make one process vanish
+// procReadFile and procReadlink are the reads niwa makes of a process's own
+// files under /proc. Variables so a test can make one process vanish
 // mid-read.
 var (
 	procReadFile = os.ReadFile
@@ -488,11 +488,11 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 	if err != nil {
 		return Process{}, false, err
 	}
-	cwd, files, err := readHeld(dir, pid)
-	if err != nil && procSkippable(err) {
+	cwd, files, whole, err := readHeld(dir, pid)
+	if (err == nil && !whole) || (err != nil && procSkippable(err)) {
 		// The process exited, isn't ours to read, or has lost only its first
 		// thread.
-		cwd, files, ok, err = readHeldByThread(dir, pid, ticks)
+		cwd, files, ok, err = readHeldAgain(dir, pid, ticks)
 		if err == nil && !ok {
 			return Process{}, false, nil
 		}
@@ -505,27 +505,30 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 }
 
 // readHeld reads the working directory and the open files of process pid from
-// dir, its /proc directory or that of one of its threads. A failed read is
-// returned as it came, for the caller to put to procSkippable.
-func readHeld(dir string, pid int) (cwd string, files []string, err error) {
+// dir, its /proc directory or that of one of its threads. whole is false when
+// files may be missing because the process or thread was ending. A failed read
+// is returned as it came, for the caller to put to procSkippable.
+func readHeld(dir string, pid int) (cwd string, files []string, whole bool, err error) {
 	cwd, err = procReadlink(filepath.Join(dir, "cwd"))
 	if err != nil {
-		return "", nil, fmt.Errorf("reading process %d working directory: %w", pid, err)
+		return "", nil, false, fmt.Errorf("reading process %d working directory: %w", pid, err)
 	}
 	fdDir := filepath.Join(dir, "fd")
 	fds, err := os.ReadDir(fdDir)
 	if err != nil {
-		return "", nil, fmt.Errorf("reading process %d descriptors: %w", pid, err)
+		return "", nil, false, fmt.Errorf("reading process %d descriptors: %w", pid, err)
 	}
+	// One that is ending lists no descriptors, or loses those it listed.
+	whole = len(fds) > 0
 	for _, fd := range fds {
 		target, err := procReadlink(filepath.Join(fdDir, fd.Name()))
 		if errors.Is(err, fs.ErrNotExist) {
-			// The descriptor closed since the directory was read; if the
-			// whole process is gone, its other reads say so.
+			// The descriptor closed since the directory was read.
+			whole = false
 			continue
 		}
 		if err != nil {
-			return "", nil, fmt.Errorf("reading process %d descriptor %s: %w", pid, fd.Name(), err)
+			return "", nil, false, fmt.Errorf("reading process %d descriptor %s: %w", pid, fd.Name(), err)
 		}
 		// Pipes, sockets and anonymous inodes read as text like
 		// socket:[123]; only paths are files.
@@ -533,5 +536,5 @@ func readHeld(dir string, pid int) (cwd string, files []string, err error) {
 			files = append(files, target)
 		}
 	}
-	return cwd, files, nil
+	return cwd, files, whole, nil
 }
