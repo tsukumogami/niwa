@@ -22,8 +22,9 @@ Several goroutines may make any of these calls at once.
 ## The compatibility promise
 
 A program that builds against one release of niwa builds against the next, as
-long as it names the fields when it writes a struct literal and doesn't compare
-results with `==`. A release keeps every name the root package exports, with
+long as it names the fields when it writes a struct literal, doesn't compare
+results with `==`, and doesn't convert one of niwa's structs to a type of its
+own. A release keeps every name the root package exports, with
 the same signature, type or value, on every platform niwa releases for. It may
 add a function, a type, a field or a constant.
 
@@ -419,9 +420,10 @@ github.com/tsukumogami/niwa.SomeType.Field: removed; read Other instead.
 
 One line covers the name on every platform. A line for a type covers its fields
 and methods, and a line for a field or a method covers that one alone. A name has
-one line. The check prints each declared break it passes over. When a declared
-name is one the last release's program uses, that program may fail to build, and
-the check says that too.
+one line, and a type may have a line beside one of its members'. The check prints
+each declared break it passes over. When a declared name is one the last
+release's program uses, that program may fail to build, and the check says that
+too.
 
 A line that covers no break fails the check, so take it out when you undo the
 change. Once a release holds a line, the line has done its work: it covers no
@@ -453,6 +455,14 @@ exist yet: that a definition is unchanged since the last release.
 
 - The compatibility check compares what a caller compiles against. It can't tell
   when a call does something else than it did, or gives a value it didn't.
+- It refuses a few changes that break no caller: a type renamed with an alias
+  left under the old name, a method moved from a pointer receiver to a value one,
+  and a vet check that a newer Go version turns on and the last release's program
+  doesn't meet. The first two can be declared. The third can't, because no name
+  broke.
+- It doesn't list the members of a type another package declares or of an
+  unexported one, so a removal there goes unseen. The root package exports
+  neither today.
 - Nothing holds a release's notes to the breaks `compat/breaking.txt` declares.
 - The format check covers the session-state file. The session mapping and the
   lineage entry aren't defined yet. It doesn't show that niwa's files between
