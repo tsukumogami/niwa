@@ -15,7 +15,7 @@ import (
 // retask ones in retask_declared_copy_test.go do for retask: the record keeps
 // the path apply listed, and resume resolves it as it stands then and runs
 // dispatch's check on what it resolves to before it launches anything. The
-// fixture's HOME and userHomeDir seam are a temporary directory, so the host
+// fixture's HOME and enginebase.HomeDir seam are a temporary directory, so the host
 // plugin store these tests build lives there.
 
 // recordDeclaredCopy rewrites the fixture's launch record to carry the launch

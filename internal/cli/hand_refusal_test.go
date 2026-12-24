@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -30,13 +31,13 @@ func handRefusalFixture() *handRefusal {
 }
 
 // A check's line is byte for byte what reap's kept line prints after the
-// instance's name, because both come from keptCheckLine.
+// instance's name, because both come from removalpass.KeptCheckLine.
 func TestHandRefusalCheckLinesAreReapsKeptLines(t *testing.T) {
 	r := handRefusalFixture()
 	text := r.Text(false)
 	for _, c := range r.verdict.Checks {
 		var kept bytes.Buffer
-		reportKeptUnit(&kept, keptUnit{Name: "alpha", Check: c})
+		reportKeptUnit(&kept, removalpass.KeptUnit{Name: "alpha", Check: c})
 		want := strings.TrimSuffix(strings.TrimPrefix(kept.String(), "niwa: kept alpha: "), "\n")
 		if !strings.Contains("\n"+text+"\n", "\n"+want+"\n") {
 			t.Errorf("refusal has no line %q:\n%s", want, text)
@@ -187,9 +188,9 @@ func TestDestroyInstance_TheForceLineNamesTheDirectory(t *testing.T) {
 	if err := workspace.SaveState(held, state); err != nil {
 		t.Fatal(err)
 	}
-	worktrees := newDestroyWorktrees(context.Background(), root, held, false)
-	defer worktrees.close()
-	_, err = judgeInstanceWork(context.Background(), io.Discard, verbDestroy, root, held, worktrees, nil, false)
+	worktrees := removalpass.NewDestroyWorktrees(context.Background(), root, held, false)
+	defer worktrees.Close()
+	_, err = judgeInstanceWork(context.Background(), io.Discard, removalpass.VerbDestroy, root, held, worktrees, nil, false)
 	var refused *handRefusalError
 	if !errors.As(err, &refused) {
 		t.Fatalf("judgeInstanceWork = %v, want a refusal", err)
@@ -202,11 +203,11 @@ func TestDestroyInstance_TheForceLineNamesTheDirectory(t *testing.T) {
 // Every next step names the command the refusal is worded for.
 func TestHandRefusal_NextStepsNameTheCommand(t *testing.T) {
 	v := removal.Verdict{Checks: []removal.Check{{Name: removal.CheckRecords, Paths: []string{".niwa"}, Evidence: "unreadable"}}}
-	for _, verb := range []instanceVerb{verbDestroy, verbReset} {
+	for _, verb := range []removalpass.InstanceVerb{removalpass.VerbDestroy, verbReset} {
 		r := newHandRefusal("alpha", workspace.InstanceScan{InstanceName: "alpha"}, v).forVerb(verb, "alpha")
 		steps := strings.Join(r.nextSteps(), "\n")
-		if !strings.Contains(steps, "run "+verb.cmd+" again") || strings.Contains(steps, stepVerb) {
-			t.Errorf("%s: next steps = %q", verb.cmd, steps)
+		if !strings.Contains(steps, "run "+verb.Cmd+" again") || strings.Contains(steps, stepVerb) {
+			t.Errorf("%s: next steps = %q", verb.Cmd, steps)
 		}
 	}
 }

@@ -133,7 +133,7 @@ Key assumptions:
 #### Chosen: Narrow the record in bindToRecord from the existing NoRecordLevel, on one policy load
 
 `BindReader` already has `NoRecordLevel(dir) (Level, Layer, error)`, which
-the not-dispatched path uses and which `cliBindReader` answers with
+the not-dispatched path uses and which `authcheck.BindReader` answers with
 `BuildPolicyReport(policy).NoFlagLevel` and its source, that is
 `EffectivePolicy(policy).LevelCeiling` and `LevelCeilingSource`. That is
 exactly the ceiling this design needs, so no new interface method is added.
@@ -144,11 +144,11 @@ and `Layer`, so no conversion) before calling `CheckBound`. When it isn't
 stricter the record passes through untouched, so the output is
 byte-identical. An error fails the lookup the way an error from `Grant` does.
 
-To keep the grant and the level on one snapshot, `cliBindReader` loads the
-policy at most once per lookup. The gate already builds its reader with the
+To keep the grant and the level on one snapshot, `authcheck.BindReader`
+loads the policy at most once per lookup. The gate already builds its reader with the
 policy it loaded (`gateBindReader` in `internal/cli/gate.go` passes
-`cliBindReader{policy: p}`); the check's reader, built as `cliBindReader{}`
-in `authority_check.go`, gets a per-lookup memo, so `Grant` and
+`authcheck.BindReader{Policy: p}`); the check's reader, built by `NewBindReader`
+in `internal/authcheck`, gets a per-lookup memo, so `Grant` and
 `NoRecordLevel` read the same loaded policy.
 
 #### Alternatives Considered
@@ -245,7 +245,7 @@ the gate chooses a verdict changes.
   than `rec.Level`, sets `rec.Level, rec.LevelSource` to it and its layer.
   `BindReader`'s interface doesn't change; the comment on `NoRecordLevel`
   gains that the bound path narrows with it too.
-- `internal/cli/authority_check.go`, `cliBindReader`: when built without a
+- `internal/authcheck/bind.go`, `BindReader`: when built without a
   policy, it memoizes the first `loadPolicy` result per directory for the
   life of the reader, so `Grant` and `NoRecordLevel` in one lookup share one
   load and one error. `EffectivePolicy` returns autonomous from `built-in`
@@ -307,7 +307,7 @@ as it does now.
 ### Phase 1: Live level in the bound lookup
 
 Narrow in `bindToRecord` from `NoRecordLevel`, and memoize the policy load in
-the check's `cliBindReader`. Add tests for lowering through the machine,
+the check's `authcheck.BindReader`. Add tests for lowering through the machine,
 overlay and workspace, for both tie orders, for raising, and for every
 record level against every machine level. Add gate tests showing `gh pr
 merge` denied with `level strict; merge-pr settled by person` after the

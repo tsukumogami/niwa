@@ -62,16 +62,16 @@ launcher may give, and `authority.CapByDispatcher`
 The second reads it again on every later read, and for a parentless session
 that has to stop:
 
-- `grantResolver` in `internal/cli/grant_resolve.go` resolves a session's
-  grant by walking up the lineage. `dispatchersOf` lists the dispatches that
-  started a session, `dispatchersCap` intersects what each of them holds now,
+- `authcheck.GrantResolver` in `internal/authcheck/grant.go` resolves a session's
+  grant by walking up the lineage. `DispatchersOf` lists the dispatches that
+  started a session, `DispatchersCap` intersects what each of them holds now,
   and `authority.CurrentGrant` keeps only what that cap allows. The check, the
   gate, `niwa authority show` and a dispatch the session runs all read it.
-- `dispatcherShare` and `rightDispatcherShare` in the same file bound what
+- `DispatcherShare` and `RightDispatcherShare` in the same file bound what
   `niwa authority change` may add by the target's dispatchers, and `levelOf`
   bounds the level the same way. A person who adds an authority the launcher
   lacks is refused with `past-dispatcher`.
-- `passable`, also there, holds a session's pass-on right inside what its
+- `Passable`, also there, holds a session's pass-on right inside what its
   dispatchers hold.
 
 The third reads the link as "reports to", and has to stop as well:
@@ -339,26 +339,26 @@ nothing new. For a child dispatch the design neither blocks nor enables the
 right: `passOnCaller`'s `person-only` refusal stays as it is today, the
 simplest build, and the owner accepts that.
 
-**After launch, the live walk stops at the session.** `dispatchersOf` in
-`internal/cli/grant_resolve.go` is the one function that lists the dispatches
+**After launch, the live walk stops at the session.** `DispatchersOf` in
+`internal/authcheck/grant.go` is the one function that lists the dispatches
 above a session. It asks `IsParentless` first and, when true, returns none.
 Its three callers then behave as they do for a session a person dispatched:
 
-- `dispatchersCap` returns no cap, so `CurrentGrant` keeps the session's
+- `DispatchersCap` returns no cap, so `CurrentGrant` keeps the session's
   recorded grants and its roles as configured now, inside the current grant
   ceiling, and consults nothing above it;
-- `targetDispatcherShare`, behind `dispatcherShare` and
-  `rightDispatcherShare`, returns the root share and its level as the bound on
+- `targetDispatcherShare`, behind `DispatcherShare` and
+  `RightDispatcherShare`, returns the root share and its level as the bound on
   a change, so the launcher's grant and the launcher's level (`levelOf`) drop
   out together and a person can add an authority the launcher lacks. Its
   refusal text says the root share "bounds a session no other session
   dispatched", which becomes "a session with no parent session", since a
   session did dispatch this one;
-- `passable`, with no dispatchers, today bounds the right by the root share.
+- `Passable`, with no dispatchers, today bounds the right by the root share.
   For a parentless session whose link names a launcher it keeps the right
   inside the current grant ceiling only, as `CurrentGrant` keeps its grants,
   so a right given at launch stays (R5, R16a). A right a person adds later was
-  held to the root share when it was added, by `rightDispatcherShare` above.
+  held to the root share when it was added, by `RightDispatcherShare` above.
   A parentless session with no launcher, from a plain terminal or with a
   stripped link, keeps today's root-share bound, so R3's "no reader's answer
   changes" holds.
@@ -366,8 +366,8 @@ Its three callers then behave as they do for a session a person dispatched:
 The mark is read for the dispatch id in the lineage entry, from the root, and
 never from the record the caller passed in, which on some paths is the
 instance copy. The session's own children are untouched: their walk reaches
-the parentless session, reads what it holds through `held`, and stops there,
-because the parentless session has no dispatchers of its own. `held` passes
+the parentless session, reads what it holds through `Held`, and stops there,
+because the parentless session has no dispatchers of its own. `Held` passes
 over a retired dispatch that has no root record to that dispatch's own
 dispatchers. A new dispatch always writes a root copy, so only records from
 before this feature reach that pass-over. Only a dispatch that reads as a
@@ -383,8 +383,8 @@ alone (R15).
   `internal/authority/bind.go`); a dispatched session goes through
   `CheckBound` (`internal/authority/check.go`), which calls `Decide` directly.
   `BindReader.Parent` changes to return a launcher beside the `*CheckParent`.
-  Its CLI implementation, `cliBindReader.Parent` in
-  `internal/cli/authority_check.go`, which hands off to `checkParent`, calls
+  Its CLI implementation, `BindReader.Parent` in
+  `internal/authcheck/bind.go`, which hands off to `checkParent`, calls
   `workspace.IsParentless` and, when it's true, returns no parent and the
   launcher. `CheckBound` takes the launcher, and when it is set wraps each
   `Decide` answer in its per-point loop in `WithoutDispatcher`, so decider
@@ -437,9 +437,9 @@ reader ignores, and every reader still changes to read it.
 the same entry and would lose the launcher, and the walk would read a damaged
 entry the same way as a parentless one.
 
-**Check `IsParentless` in `dispatchersCap` and `targetDispatcherShare`
-separately.** Rejected: `passable` would be a third place to remember, and a
-later caller of `dispatchersOf` a fourth.
+**Check `IsParentless` in `DispatchersCap` and `targetDispatcherShare`
+separately.** Rejected: `Passable` would be a third place to remember, and a
+later caller of `DispatchersOf` a fourth.
 
 **Cap the session by a snapshot of what the launcher held at launch.**
 Rejected: the launch check already applied that, and a standing copy would
@@ -687,7 +687,7 @@ niwa dispatch --no-parent
 
 later reads (IsParentless: true unless both root copies say child
              or neither carries the member)
-  grant:      dispatchersOf -> none: ceiling + own role + own record
+  grant:      DispatchersOf -> none: ceiling + own role + own record
   its child:  walk reaches this session and stops here
   change:     person: bounded by ceiling + root share
               launcher: checkTarget -> not-dispatcher
@@ -718,11 +718,11 @@ later reads (IsParentless: true unless both root copies say child
 - **`internal/workspace`**: `IsParentless(root, dispatchID)`, reading the two
   root copies by Decision 1's table; `RewriteAuthorityRecord` refusing a
   change to `relation`.
-- **`internal/cli/grant_resolve.go`**: `dispatchersOf` returning none for a
-  parentless session, which stops `dispatchersCap`, `targetDispatcherShare`
-  (so `dispatcherShare`, `rightDispatcherShare` and the level bound) and
-  `passable` there; `passable` keeping a parentless session's right inside
-  the ceiling only; `held` passing over only a dispatch that reads as a
+- **`internal/authcheck/grant.go`**: `DispatchersOf` returning none for a
+  parentless session, which stops `DispatchersCap`, `targetDispatcherShare`
+  (so `DispatcherShare`, `RightDispatcherShare` and the level bound) and
+  `Passable` there; `Passable` keeping a parentless session's right inside
+  the ceiling only; `Held` passing over only a dispatch that reads as a
   child.
 - **`internal/cli/authority_change.go`**: `checkTarget` refusing a session
   changer on a parentless target.
@@ -852,21 +852,21 @@ authority show`, the block, `niwa lineage show` and `niwa list` print today's
 answer for a session a person dispatched, apart from the `relation` member in
 JSON.
 
-**A read of the session's grant.** `resolve` calls `dispatchersCap`, which
-calls `dispatchersOf`, which answers none. `CurrentGrant` runs with no cap:
+**A read of the session's grant.** `resolve` calls `DispatchersCap`, which
+calls `DispatchersOf`, which answers none. `CurrentGrant` runs with no cap:
 grants recorded with source `dispatch` stay, each role grants what it declares
 now, what a person withheld is dropped, and all of it is kept inside the
 current grant ceiling. The effective level is the stricter of the recorded one
 and the current level ceiling.
 
-**A read of its child's grant.** The child's `dispatchersOf` names the
-parentless session. `childShare` reads what that session holds as above and
+**A read of its child's grant.** The child's `DispatchersOf` names the
+parentless session. `ChildShare` reads what that session holds as above and
 what it may pass on, and the child is capped by both. Nothing above the
 parentless session is reached.
 
 **A person changes it.** `niwa authority change` places the caller as a person,
 so `checkTarget` passes. The bounds are the current ceilings and, since
-`dispatchersOf` answers none, the root share. An authority the launcher lacks
+`DispatchersOf` answers none, the root share. An authority the launcher lacks
 is added when both allow it. The rewrite keeps `relation`.
 
 **The launcher is narrowed, retired or removed.** Nothing reads it for the
@@ -1040,7 +1040,7 @@ before parentless dispatch is announced in the guides (step 6).
 
 ### Phase 3: The readers
 
-- `dispatchersOf` answering none for a parentless session, with tests through
+- `DispatchersOf` answering none for a parentless session, with tests through
   each of its three callers: the live grant, the bounds on a change and the
   pass-on right. A test where the parentless session's child is capped by it
   and not by the launcher.

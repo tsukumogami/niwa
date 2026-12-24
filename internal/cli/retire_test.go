@@ -16,8 +16,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -36,12 +38,12 @@ func newRetireFixture(t *testing.T, withRecord bool) retireFixture {
 	t.Setenv("NIWA_REAP_KEY", "")
 
 	prevJobs, prevTTY, prevCode := oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc
-	prevCwd, prevPPID, prevProcs := guardGetwd, guardParentPID, listProcessesFunc
-	prevPlace, prevInstances, prevReadProc, prevLock := retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc
+	prevCwd, prevPPID, prevProcs := guardGetwd, guardParentPID, removalpass.ListProcessesFunc
+	prevPlace, prevInstances, prevReadProc, prevLock := retirePlace, guardInstances, guardReadProc, instancelock.TryFunc
 	t.Cleanup(func() {
 		oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc = prevJobs, prevTTY, prevCode
-		guardGetwd, guardParentPID, listProcessesFunc = prevCwd, prevPPID, prevProcs
-		retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc = prevPlace, prevInstances, prevReadProc, prevLock
+		guardGetwd, guardParentPID, removalpass.ListProcessesFunc = prevCwd, prevPPID, prevProcs
+		retirePlace, guardInstances, guardReadProc, instancelock.TryFunc = prevPlace, prevInstances, prevReadProc, prevLock
 	})
 	// The guard never reads a real process: a process the listing leaves out
 	// can't be read unless a test says otherwise.
@@ -224,8 +226,8 @@ func TestRetire_AGateRefusalIsADisagreement(t *testing.T) {
 	if st.Kind != removal.MarkValid {
 		t.Fatalf("mark = %s %q; want it valid", st.Kind, st.Reason)
 	}
-	if d := st.Disagreement(); d == nil || d.Step != markStepGate {
-		t.Fatalf("disagreement %+v; want one for %s", d, markStepGate)
+	if d := st.Disagreement(); d == nil || d.Step != removalpass.MarkStepGate {
+		t.Fatalf("disagreement %+v; want one for %s", d, removalpass.MarkStepGate)
 	}
 }
 
@@ -304,7 +306,7 @@ func TestRetire_RefusesFromAWorkingDirectoryInsideTheTarget(t *testing.T) {
 func TestRetire_RefusesUnderAProcessInsideAnInstance(t *testing.T) {
 	f := newRetireFixture(t, true)
 	guardParentPID = func() int { return 700 }
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{
 			{PID: 700, PPID: 701, Cwd: "/"},
 			{PID: 701, PPID: 1, Cwd: filepath.Join(f.inst, "tools")},
@@ -326,12 +328,12 @@ func TestRetire_TheGuardRefusesWhenItCantTell(t *testing.T) {
 		want  string
 	}{
 		{"an unreadable listing", func() {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Err: errors.New("no listing")}
 			}
 		}, "the process listing can't be read: no listing"},
 		{"no listing at all", func() {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return nil }
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return nil }
 		}, "the process listing can't be read"},
 		{"instances that can't be enumerated", func() {
 			guardInstances = func(string) ([]string, error) { return nil, errors.New("no instances") }
@@ -340,24 +342,24 @@ func TestRetire_TheGuardRefusesWhenItCantTell(t *testing.T) {
 			guardGetwd = func() (string, error) { return "", errors.New("no cwd") }
 		}, "the working directory can't be read: no cwd"},
 		{"an ancestor missing from the listing", func() {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}}}
 			}
 		}, "process 701, which this command runs under, can't be read"},
 		{"a missing ancestor this user may read", func() {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}}}
 			}
 			guardReadProc = func(int) (callerplace.ProcInfo, error) { return callerplace.ProcInfo{PPid: 1}, nil }
 		}, "the process listing has no working directory for process 701"},
 		{"an ancestor with no working directory", func() {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 1}}}
 			}
 			guardReadProc = func(int) (callerplace.ProcInfo, error) { return callerplace.ProcInfo{PPid: 1}, nil }
 		}, "the process listing has no working directory for process 700"},
 		{"a tree deeper than the cap", func() {
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				var procs []removal.Process
 				for pid := 700; pid < 700+maxGuardAncestors+1; pid++ {
 					procs = append(procs, removal.Process{PID: pid, PPID: pid + 1, Cwd: "/"})
@@ -394,7 +396,7 @@ func TestRetire_TheGuardWalksPastAWithheldAncestor(t *testing.T) {
 		f := newRetireFixture(t, true)
 		guardParentPID = func() int { return 700 }
 		guardReadProc = withheld
-		listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+		removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 			return &removal.Listing{Procs: []removal.Process{
 				{PID: 700, PPID: 701, Cwd: "/"},
 				{PID: 702, PPID: 1, Cwd: "/"},
@@ -408,7 +410,7 @@ func TestRetire_TheGuardWalksPastAWithheldAncestor(t *testing.T) {
 		f := newRetireFixture(t, true)
 		guardParentPID = func() int { return 700 }
 		guardReadProc = withheld
-		listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+		removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 			return &removal.Listing{Procs: []removal.Process{
 				{PID: 700, PPID: 701, Cwd: "/"},
 				{PID: 702, PPID: 1, Cwd: f.inst},
@@ -426,7 +428,7 @@ func TestRetire_TheGuardWalksPastAWithheldAncestor(t *testing.T) {
 func TestRetire_TheGuardEndsCleanAtASeenPID(t *testing.T) {
 	f := newRetireFixture(t, true)
 	guardParentPID = func() int { return 700 }
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{
 			{PID: 700, PPID: 701, Cwd: "/"},
 			{PID: 701, PPID: 700, Cwd: "/"},
@@ -441,8 +443,8 @@ func TestRetire_TheGuardEndsCleanAtASeenPID(t *testing.T) {
 func TestRetire_TheGuardRunsUnderTheInstanceLock(t *testing.T) {
 	f := newRetireFixture(t, true)
 	held := false
-	lock := tryInstanceLockFunc
-	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+	lock := instancelock.TryFunc
+	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		release, err := lock(instancePath, holder)
 		if err != nil {
 			return nil, err

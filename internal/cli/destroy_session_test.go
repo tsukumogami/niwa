@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -23,7 +25,7 @@ const (
 // agents listing returns (or listErr); rmErr and rmOut shape every rm. It
 // returns pointers to the recorded calls.
 type fakeClaudeSessions struct {
-	rows      []claudeSessionRow
+	rows      []removalpass.ClaudeSessionRow
 	listErr   error
 	rmOut     string
 	rmErr     error
@@ -33,16 +35,16 @@ type fakeClaudeSessions struct {
 
 func installFakeClaudeSessions(t *testing.T, f *fakeClaudeSessions) {
 	t.Helper()
-	prevList, prevRemove := listClaudeSessionsFunc, removeClaudeSessionFunc
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	prevList, prevRemove := removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		f.listCalls++
 		return f.rows, f.listErr
 	}
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		f.removed = append(f.removed, id)
 		return f.rmOut, f.rmErr
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc, removeClaudeSessionFunc = prevList, prevRemove })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevRemove })
 }
 
 func writeTestMapping(t *testing.T, root, sid, instanceDir, agentName string) {
@@ -78,7 +80,7 @@ func TestRemoveOwningSessions(t *testing.T) {
 	}{
 		{
 			name:        "finished session is removed",
-			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}},
+			fake:        fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}},
 			wantList:    true,
 			wantRemoved: []string{"11111111"},
 			wantMapping: false,
@@ -86,28 +88,28 @@ func TestRemoveOwningSessions(t *testing.T) {
 		},
 		{
 			name:        "session with a live pid is kept",
-			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}},
+			fake:        fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}},
 			wantList:    true,
 			wantMapping: true,
 			wantOut:     []string{"kept Claude session 11111111: it is still running; stop it with niwa stop 11111111, then remove it with niwa cleanup 11111111"},
 		},
 		{
 			name:        "session with only a status is kept",
-			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, Status: "busy"}}},
+			fake:        fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID, Status: "busy"}}},
 			wantList:    true,
 			wantMapping: true,
 			wantOut:     []string{"kept Claude session 11111111"},
 		},
 		{
 			name:        "session already gone only loses its mapping",
-			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "22222222", SessionID: otherSID}}},
+			fake:        fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "22222222", SessionID: otherSID}}},
 			wantList:    true,
 			wantMapping: false,
 		},
 		{
 			name: "failed rm is reported and keeps the mapping",
 			fake: fakeClaudeSessions{
-				rows:  []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}},
+				rows:  []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}},
 				rmOut: "kept 11111111 — 2 unpushed commits on feature/x\nmore detail\n",
 				rmErr: errors.New("exit status 1"),
 			},
@@ -119,7 +121,7 @@ func TestRemoveOwningSessions(t *testing.T) {
 		{
 			name: "failed rm with no output reports the error",
 			fake: fakeClaudeSessions{
-				rows:  []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}},
+				rows:  []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}},
 				rmErr: errors.New("exit status 1"),
 			},
 			wantList:    true,
@@ -136,7 +138,7 @@ func TestRemoveOwningSessions(t *testing.T) {
 		},
 		{
 			name:        "unsafe id is never passed to rm",
-			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "--discard-unpushed x", SessionID: ownerSID}}},
+			fake:        fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "--discard-unpushed x", SessionID: ownerSID}}},
 			wantList:    true,
 			wantMapping: true,
 			wantOut:     []string{"unusable id"},
@@ -144,13 +146,13 @@ func TestRemoveOwningSessions(t *testing.T) {
 		{
 			name:        "codex mapping is not a Claude session",
 			agent:       "codex",
-			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}},
+			fake:        fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}},
 			wantMapping: true,
 		},
 		{
 			name:        "mapping for another instance is ignored",
 			mapOther:    true,
-			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}},
+			fake:        fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}},
 			wantMapping: true,
 		},
 	}
@@ -208,13 +210,13 @@ func TestRemoveOwningSessions_OnReap(t *testing.T) {
 		wantWarnings int
 		wantWarning  string
 	}{
-		{name: "removed session runs the command", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}, wantRuns: 1},
+		{name: "removed session runs the command", fake: fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}, wantRuns: 1},
 		{name: "already gone runs the command", fake: fakeClaudeSessions{rows: nil}, wantRuns: 1},
 		{name: "instance directory already gone", fake: fakeClaudeSessions{rows: nil}, removeDir: true, wantRuns: 1},
-		{name: "failed run keeps the mapping", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}, command: "exit 1", wantRuns: 1, wantMapping: true, wantWarnings: 1, wantWarning: "exited with status 1"},
+		{name: "failed run keeps the mapping", fake: fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}, command: "exit 1", wantRuns: 1, wantMapping: true, wantWarnings: 1, wantWarning: "exited with status 1"},
 		{name: "timed-out run keeps the mapping", fake: fakeClaudeSessions{rows: nil}, command: "sleep 10", wantRuns: 1, wantMapping: true, wantWarnings: 1, wantWarning: "timed out after 1s"},
-		{name: "failed removal runs nothing", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}, rmErr: errors.New("exit status 1")}, wantRuns: 0, wantMapping: true},
-		{name: "running session runs nothing", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 9}}}, wantRuns: 0, wantMapping: true},
+		{name: "failed removal runs nothing", fake: fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}, rmErr: errors.New("exit status 1")}, wantRuns: 0, wantMapping: true},
+		{name: "running session runs nothing", fake: fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 9}}}, wantRuns: 0, wantMapping: true},
 		{name: "unreadable configuration keeps the mapping", fake: fakeClaudeSessions{rows: nil}, breakConfig: true, wantRuns: 0, wantMapping: true, wantWarnings: 1, wantWarning: "could not read [session.on_reap]"},
 	}
 	for _, tc := range cases {
@@ -230,7 +232,7 @@ func TestRemoveOwningSessions_OnReap(t *testing.T) {
 			}
 			appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"1s\"", command))
 			if tc.breakConfig {
-				if err := os.WriteFile(workspaceConfigPath(root), []byte("[workspace\n"), 0o644); err != nil {
+				if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte("[workspace\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -287,7 +289,7 @@ func TestRemoveOwningSessions_FailedRunThenReapSucceeds(t *testing.T) {
 	flag := filepath.Join(t.TempDir(), "succeed")
 	logPath := filepath.Join(t.TempDir(), "runs.log")
 	appendOnReapConfig(t, root, fmt.Sprintf(`command = "echo run >> '%s'; [ -e '%s' ]"`, logPath, flag))
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
 
 	var out bytes.Buffer
 	removeOwningSessions(workspace.NewReporterWithTTY(&out, false), root, []string{instance})
@@ -335,7 +337,7 @@ func TestRemoveOwningSessions_EveryOwnerOfTheInstance(t *testing.T) {
 	instance := filepath.Join(root, "alpha")
 	writeTestMapping(t, root, ownerSID, instance, "")
 	writeTestMapping(t, root, otherSID, instance, "claude")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{
 		{ID: "11111111", SessionID: ownerSID},
 		{ID: "22222222", SessionID: otherSID, PID: 7},
 	}}
@@ -361,7 +363,7 @@ func TestRunDestroy_WorkspaceRemovesEveryOwningSession(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha", "beta"})
 	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
 	writeTestMapping(t, root, otherSID, filepath.Join(root, "beta"), "")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{
 		{ID: "11111111", SessionID: ownerSID},
 		{ID: "22222222", SessionID: otherSID},
 	}}
@@ -391,7 +393,7 @@ func TestRunDestroy_WorkspaceRemovesEveryOwningSession(t *testing.T) {
 // instance is removed anyway.
 func TestRunDestroy_FailedRemovalStillDestroys(t *testing.T) {
 	for name, fake := range map[string]fakeClaudeSessions{
-		"rm fails":   {rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}, rmErr: errors.New("exit status 1")},
+		"rm fails":   {rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}, rmErr: errors.New("exit status 1")},
 		"list fails": {listErr: errors.New("claude binary not found in PATH")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -428,7 +430,7 @@ func TestRunDestroy_FailedRemovalStillDestroys(t *testing.T) {
 func TestRunDestroy_RefusedDestroyNeverReachesClaude(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha"})
 	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	quietDestroyCmd()
@@ -458,7 +460,7 @@ func TestRunDestroy_UnpushedRefusalKeepsSession(t *testing.T) {
 	gitRunForCLITest(t, repoDir, "commit", "-m", "ahead")
 
 	writeTestMapping(t, root, ownerSID, instance, "")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	quietDestroyCmd()
@@ -488,7 +490,7 @@ func TestRunDestroy_RemovesOwningSession(t *testing.T) {
 			root := destroyTestSetup(t, []string{"alpha", "beta"})
 			instance := filepath.Join(root, "alpha")
 			writeTestMapping(t, root, ownerSID, instance, "")
-			fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
+			fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
 			installFakeClaudeSessions(t, &fake)
 			chdirTo(t, root)
 			stderr := quietDestroyCmd()

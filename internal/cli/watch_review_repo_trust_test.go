@@ -77,17 +77,17 @@ func assertRepoTrustWithdrawn(t *testing.T, file, inst, newKey, oldKey string) {
 	}
 }
 
-// TestResolveAskPosture_WithdrawsRepoGrants checks seeding a sandboxed
+// TestSeedReviewInstanceTrust_WithdrawsRepoGrants checks seeding a sandboxed
 // review's trust withdraws every workspace grant for a repository directory
 // and clears the records, while trusting the root.
-func TestResolveAskPosture_WithdrawsRepoGrants(t *testing.T) {
+func TestSeedReviewInstanceTrust_WithdrawsRepoGrants(t *testing.T) {
 	home, file := stubReviewHome(t)
 	inst := makeReviewInstance(t)
 	newKey, oldKey := reviewRepoGrants(t, home, file, inst)
 
 	var stderr bytes.Buffer
-	if !resolveAskPosture(&stderr, inst, true) {
-		t.Fatalf("resolveAskPosture = false, want true; stderr: %s", stderr.String())
+	if !seedReviewInstanceTrust(&stderr, inst, true) {
+		t.Fatalf("seedReviewInstanceTrust = false, want true; stderr: %s", stderr.String())
 	}
 	if stderr.Len() != 0 {
 		t.Errorf("unexpected warnings: %s", stderr.String())

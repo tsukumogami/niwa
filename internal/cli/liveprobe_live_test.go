@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
@@ -90,7 +92,7 @@ func startLiveProbe(t *testing.T, budget time.Duration, permissionMode string) *
 	t.Logf("Claude Code version: %s; %s", strings.TrimSpace(string(out)), run.Mode)
 	// livegate put the process on the run's environment, so this is the
 	// run's CLAUDE_CONFIG_DIR.
-	p.jobsDir = recordStoreRoot(claudeLaunchSpec().Records, p.home, os.Getenv)
+	p.jobsDir = removal.RecordStoreRoot(claudeLaunchSpec().Records, p.home, os.Getenv)
 	if !run.Root.Contains(p.jobsDir) {
 		t.Fatalf("refusing to start: Claude Code's jobs directory resolves to %q, outside the probe's own root; no session was started", p.jobsDir)
 	}
@@ -112,12 +114,12 @@ func (p *liveProbe) claudeCmd(args ...string) *exec.Cmd {
 }
 
 // list reads Claude Code's listing with the decoder retask uses.
-func (p *liveProbe) list() ([]claudeSessionRow, error) {
+func (p *liveProbe) list() ([]removalpass.ClaudeSessionRow, error) {
 	out, err := p.claudeCmd("agents", "--json", "--all").Output()
 	if err != nil {
 		return nil, fmt.Errorf("claude agents --json --all: %v", err)
 	}
-	rows, err := decodeClaudeRows(out)
+	rows, err := removalpass.DecodeClaudeRows(out)
 	if err != nil {
 		return nil, fmt.Errorf("claude agents --json --all can't be decoded: %v", err)
 	}

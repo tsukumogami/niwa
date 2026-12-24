@@ -42,7 +42,7 @@ func TestWakeStatusSaysWhatReleasesAHold(t *testing.T) {
 		want   string
 	}{
 		{wakeReasonSwitchOff, nil, "; sent once niwa wake on is run"},
-		{wakeReasonQuietPeriod, &quiet, "; quiet until 2026-12-18T10:09:00Z, 15 minutes after a person's last turn in it"},
+		{wakeReasonQuietPeriod, &quiet, "; quiet until 2026-12-18T10:09:00Z, 15 minutes after the last turn in it that is, or may be, a person's"},
 		{wakeReasonStoppedOnPurpose, nil, "; stopped with niwa stop; a turn a person types in the session, niwa retask or niwa resume releases it"},
 		{wakeReasonReleaseUnknown, nil, "; stopped with niwa stop, and niwa can't tell whether anybody has taken it up again since; a turn a person types in the session, niwa retask or niwa resume releases it"},
 		{wakeReasonWakeLimit, nil, "; woken 10 times since a person last typed in it, and their next turn in the session releases it"},

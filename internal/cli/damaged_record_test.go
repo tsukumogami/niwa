@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -100,7 +101,7 @@ func TestDamagedRecord_TheQuestionCouldNotCheck(t *testing.T) {
 	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
 		f := newMarkedPass(t, 0, true)
 		addFreeInstance(t, f.root, "test-ws-free")
-		f.fake.rows = []claudeSessionRow{{ID: passSessionID[:8], SessionID: passSessionID, Cwd: "/", PID: 4242, Status: "busy"}}
+		f.fake.rows = []removalpass.ClaudeSessionRow{{ID: passSessionID[:8], SessionID: passSessionID, Cwd: "/", PID: 4242, Status: "busy"}}
 		ask := func() (answers, checks map[string]string) {
 			t.Helper()
 			out, errOut, err := runReapCommand(t, f.root, "--verdict-only", "--json")
@@ -139,10 +140,10 @@ func TestDamagedRecord_ReapKeeps(t *testing.T) {
 	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
 		f := newMarkedPass(t, 0, true)
 		inst := addFreeInstance(t, f.root, dispInstOld)
-		writeDispatchMarkerAt(t, inst, time.Now().Add(-2*dispatchBackstopTTL))
+		writeDispatchMarkerAt(t, inst, time.Now().Add(-2*removalpass.DispatchBackstopTTL))
 		damage(f.root, otherMappedID)
 
-		targets, spared, err := selectBackstopTargets(f.root, f.jobsDir, time.Now())
+		targets, spared, err := removalpass.SelectBackstopTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
 		if err != nil || len(targets) != 0 {
 			t.Errorf("the sweep would remove %v (%v), want could-not-check", targets, err)
 		}
@@ -172,14 +173,14 @@ func TestDamagedRecord_StopsTheLastReads(t *testing.T) {
 		}
 
 		read := func(sessionID, inst string) (removal.Liveness, string) {
-			return rereadLiveness(f.root, reapTarget{SessionID: sessionID, InstancePath: inst, Agent: "claude"}, t.TempDir(), time.Now())
+			return removalpass.RereadLiveness(f.root, removalpass.ReapTarget{SessionID: sessionID, InstancePath: inst, Agent: "claude"}, t.TempDir(), time.Now(), idleGraceWarning)
 		}
 		l, why := read(passSessionID, f.inst)
 		if l != removal.LivenessUnreadable {
 			t.Errorf("rereadLiveness = %v (%s), want unreadable (could-not-check)", l, why)
 		}
 		assertNamesDamage(t, "the re-read", why, passSessionID)
-		if !backstopMapped(f.root, f.inst) {
+		if !removalpass.BackstopMapped(f.root, f.inst) {
 			t.Error("an instance a damaged record may name reads as unmapped")
 		}
 		if l, why := read(otherMappedID, free); l != removal.LivenessGone {
@@ -198,8 +199,8 @@ func TestDamagedRecord_DestroyRefuses(t *testing.T) {
 		if _, serr := os.Stat(f.inst); serr != nil {
 			t.Fatalf("an unforced destroy removed an instance a damaged record may name: %v\n%s", serr, stderr)
 		}
-		if err == nil || refusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
-			t.Errorf("destroy: %v (answer %q), want could-not-check", err, refusalAnswerOf(err))
+		if err == nil || removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
+			t.Errorf("destroy: %v (answer %q), want could-not-check", err, removalpass.RefusalAnswerOf(err))
 		}
 		assertNamesDamage(t, "destroy's refusal", stderr, passSessionID)
 
@@ -273,8 +274,8 @@ func TestDamagedRecord_WorkspaceDestroyRefuses(t *testing.T) {
 					assertLetGo(t, "beta", filepath.Join(root, "beta"))
 					return
 				}
-				if err == nil || refusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
-					t.Errorf("destroy --workspace: %v (answer %q), want could-not-check", err, refusalAnswerOf(err))
+				if err == nil || removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
+					t.Errorf("destroy --workspace: %v (answer %q), want could-not-check", err, removalpass.RefusalAnswerOf(err))
 				}
 				assertInstancesExist(t, root, "alpha", "beta")
 				said := stderr.String()
@@ -303,8 +304,8 @@ func TestDamagedRecord_CleanupRefuses(t *testing.T) {
 		if _, serr := os.Stat(f.inst); serr != nil {
 			t.Fatalf("cleanup removed an instance a damaged record may name: %v\n%s", serr, errOut)
 		}
-		if err == nil || refusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
-			t.Fatalf("cleanup: %v (answer %q), want could-not-check", err, refusalAnswerOf(err))
+		if err == nil || removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
+			t.Fatalf("cleanup: %v (answer %q), want could-not-check", err, removalpass.RefusalAnswerOf(err))
 		}
 		assertNamesDamage(t, "cleanup's refusal", err.Error(), tgtAlpha.sessionID)
 		assertStateUnknown(t, "cleanup", err)
@@ -406,8 +407,8 @@ func TestDamagedRecord_ForcedResetDeletesNothing(t *testing.T) {
 		damage(f.root, ownerSID)
 		// The session works outside the instance, so its record is all that
 		// ties it there.
-		list := listClaudeSessionsFunc
-		listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+		list := removalpass.ListClaudeSessionsFunc
+		removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 			rows, err := list(ctx)
 			for i := range rows {
 				rows[i].Cwd = "/"
@@ -451,7 +452,7 @@ func TestDamagedRecord_ForcedResetAsksBeforeTheRefresh(t *testing.T) {
 	}
 }
 
-// What each kind of store says about an instance: unreadMayName and the
+// What each kind of store says about an instance: removalpass.UnreadMayName and the
 // reason's shape, beside the commands above that read it.
 func TestDamagedRecord_UnreadMayName(t *testing.T) {
 	const inst = "/ws/inst"
@@ -472,7 +473,7 @@ func TestDamagedRecord_UnreadMayName(t *testing.T) {
 		{"no readable record", nil, two, []string{"x.json", damagedStep, "1 more like it"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := unreadMayName(tc.mappings, tc.unread, inst)
+			got := removalpass.UnreadMayName(tc.mappings, tc.unread, inst)
 			if (got == "") != (tc.want == nil) {
 				t.Fatalf("got %q", got)
 			}

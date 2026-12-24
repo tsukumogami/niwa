@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -73,9 +76,9 @@ func ageTrimTree(t *testing.T, dir string, age time.Duration) {
 	}
 }
 
-func runActingPass(t *testing.T, f passFixture) passResult {
+func runActingPass(t *testing.T, f passFixture) removalpass.PassResult {
 	t.Helper()
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +87,7 @@ func runActingPass(t *testing.T, f passFixture) passResult {
 
 // wantTreeKept checks the pass kept the unit and every file of target, and
 // trimmed nothing; the stderr line names why when reason is set.
-func wantTreeKept(t *testing.T, f passFixture, res passResult, target, reason string) {
+func wantTreeKept(t *testing.T, f passFixture, res removalpass.PassResult, target, reason string) {
 	t.Helper()
 	if res.Trimmed != 0 {
 		t.Errorf("trimmed %d; want 0\n%s", res.Trimmed, f.stderr.String())
@@ -140,18 +143,20 @@ func TestPassTrim_UnresolvedAgentStoreTrimsNothing(t *testing.T) {
 	_, records := activityAgent(t)
 	f, target := newTrimFixture(t)
 	t.Setenv(records.HomeEnv, "rel-agent-home")
-	var res passResult
-	// The spared-instance report goes to the process's own stderr, not the
-	// pass's writer, so wantTreeKept checks no reason and the report is
-	// captured here.
-	spared := captureOSStderr(t, func() { res = runActingPass(t, f) })
+	var res removalpass.PassResult
+	// The spared-instance report isn't a kept line, so wantTreeKept checks no
+	// reason and the report is read here. Nothing goes past the pass's writer.
+	if past := captureOSStderr(t, func() { res = runActingPass(t, f) }); past != "" {
+		t.Errorf("the pass wrote %q to the process's own stderr", past)
+	}
+	spared := f.stderr.String()
 	wantTreeKept(t, f, res, target, "")
 	if !strings.Contains(spared, "test-ws-pass") || !strings.Contains(spared, records.HomeEnv) {
 		t.Errorf("spared report %q doesn't name the unit and %s", spared, records.HomeEnv)
 	}
 	// The reason is the store's, not a worker nobody saw.
-	if strings.Contains(spared+f.stderr.String(), "still rooted") {
-		t.Errorf("report claims a rooted worker: %q %q", spared, f.stderr.String())
+	if strings.Contains(spared, "still rooted") {
+		t.Errorf("report claims a rooted worker: %q", spared)
 	}
 }
 
@@ -167,7 +172,7 @@ func TestPassTrim_TrimsNothingWithTrimOff(t *testing.T) {
 
 func TestPassTrim_TrimsNothingWhileApplyHoldsItsLock(t *testing.T) {
 	f, target := newTrimFixture(t)
-	release, err := workspace.TryFileLock(workspace.ApplyLockPath(userHomeDir(), f.root), instanceLockHolder("apply"))
+	release, err := workspace.TryFileLock(workspace.ApplyLockPath(enginebase.HomeDir(), f.root), instancelock.Holder("apply"))
 	if err != nil {
 		t.Fatalf("holding the apply lock: %v", err)
 	}
@@ -185,18 +190,18 @@ func TestPassTrim_TrimsNothingWhileApplyHoldsItsLock(t *testing.T) {
 // other half of the lock order, and neither side may block on the other.
 func TestPassTrim_TriesTheApplyLockWhileHoldingTheInstanceLock(t *testing.T) {
 	f, target := newTrimFixture(t)
-	prev := tryApplyLockFunc
+	prev := removalpass.TryApplyLockFunc
 	var tried, instanceHeld bool
-	tryApplyLockFunc = func(root string) (func(), error) {
+	removalpass.TryApplyLockFunc = func(root string) (func(), error) {
 		tried = true
-		if rel, err := tryInstanceLock(f.inst, "probe"); err == nil {
+		if rel, err := instancelock.Try(f.inst, "probe"); err == nil {
 			rel()
 		} else {
 			instanceHeld = errors.Is(err, workspace.ErrLockHeld)
 		}
 		return nil, workspace.ErrLockHeld
 	}
-	t.Cleanup(func() { tryApplyLockFunc = prev })
+	t.Cleanup(func() { removalpass.TryApplyLockFunc = prev })
 	res := runActingPass(t, f)
 	if !tried {
 		t.Fatal("the trim never tried the apply lock")
@@ -209,33 +214,33 @@ func TestPassTrim_TriesTheApplyLockWhileHoldingTheInstanceLock(t *testing.T) {
 
 func TestPassTrim_KeepsATreeAProcessUses(t *testing.T) {
 	f, target := newTrimFixture(t)
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{{PID: 4242, Cwd: filepath.Join(target, "debug")}}}
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 	res := runActingPass(t, f)
 	wantTreeKept(t, f, res, target, "")
 }
 
 func TestPassTrim_KeepsATreeWithAFileOpen(t *testing.T) {
 	f, target := newTrimFixture(t)
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{{PID: 4243, Cwd: "/", Files: []string{filepath.Join(target, "debug", "deps", "app.o")}}}}
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 	res := runActingPass(t, f)
 	wantTreeKept(t, f, res, target, "")
 }
 
 func TestPassTrim_TrimsNothingWhenTheListingFails(t *testing.T) {
 	f, target := newTrimFixture(t)
-	prev := listProcessesFunc
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Err: errors.New("no /proc")}
 	}
-	t.Cleanup(func() { listProcessesFunc = prev })
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
 	res := runActingPass(t, f)
 	wantTreeKept(t, f, res, target, "")
 }
@@ -308,15 +313,15 @@ func TestPassTrim_AStoppedRemovalKeepsTheUnitAndCarriesOn(t *testing.T) {
 	ageTrimTree(t, secondTarget, 48*time.Hour)
 
 	calls := 0
-	prev := trimTreeFunc
-	trimTreeFunc = func(instance, rel string) error {
+	prev := removalpass.TrimTreeFunc
+	removalpass.TrimTreeFunc = func(instance, rel string) error {
 		calls++
 		if calls == 1 {
 			return &removal.WalkStop{Path: rel, Reason: "a repository at " + rel + "late/.git"}
 		}
 		return prev(instance, rel)
 	}
-	t.Cleanup(func() { trimTreeFunc = prev })
+	t.Cleanup(func() { removalpass.TrimTreeFunc = prev })
 
 	res := runActingPass(t, f)
 	if calls != 2 || res.Trimmed != 1 {

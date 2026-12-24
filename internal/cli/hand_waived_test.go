@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // A forced removal lists every item the refusal would have named: a waived
@@ -57,14 +60,14 @@ func TestPrintWaivedPrintsOneScrubbedLinePerItem(t *testing.T) {
 
 // waivedFixture is a destroy instance, alpha, with a clone whose HEAD is
 // pushed, a tag only the clone holds and a notes.txt at the instance's top
-// level: the repository and outside checks keep it. userHomeDir is a
+// level: the repository and outside checks keep it. enginebase.HomeDir is a
 // temporary directory, where the removal records go.
 func waivedFixture(t *testing.T) (root, home, clone string) {
 	t.Helper()
 	home = canonicalTempDir(t)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 
 	root, clone = destroyScanInstance(t, nil)
 	passGit(t, clone, "tag", "v1")
@@ -148,16 +151,16 @@ func TestRunDestroy_UnforcedWaivesNothing(t *testing.T) {
 // no waived line for what it didn't let go.
 func TestRunDestroy_ForceKeepsTheInstanceWhenTheRecordCantBeWritten(t *testing.T) {
 	root, home, _ := waivedFixture(t)
-	prev := writeRemovalRecordFunc
-	writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
-	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+	prev := removalpass.WriteRemovalRecordFunc
+	removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+	t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 	stderr := quietDestroyCmd()
 	setDestroyFlags(t, true, false, "")
 
 	err := runDestroy(destroyCmd, []string{"alpha"})
 	var rr refusalReasoner
-	if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten {
-		t.Fatalf("destroy --force = %v, want %s", err, removalRecordUnwritten)
+	if !errors.As(err, &rr) || rr.RefusalReason() != removalpass.RemovalRecordUnwritten {
+		t.Fatalf("destroy --force = %v, want %s", err, removalpass.RemovalRecordUnwritten)
 	}
 	assertInstancesExist(t, root, "alpha")
 	if strings.Contains(stderr.String(), "waived ") {
@@ -172,7 +175,7 @@ func TestRunDestroy_ForceKeepsTheInstanceWhenTheRecordCantBeWritten(t *testing.T
 // no record is written.
 func TestRunDestroy_ForceStillRefusesAHeldLockAndWritesNoRecord(t *testing.T) {
 	root, home, _ := waivedFixture(t)
-	unlock, err := takeInstanceLock(filepath.Join(root, "alpha"), "other command")
+	unlock, err := instancelock.Take(filepath.Join(root, "alpha"), "other command")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,15 +214,15 @@ func TestRunDestroy_ForceWritesTheRecordBeforeTheFirstDeletion(t *testing.T) {
 	setDestroyFlags(t, true, false, "")
 
 	var seen []release.Removal
-	prev := worktreeRemover
-	worktreeRemover = failingRemover{read: func() {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = failingRemover{read: func() {
 		recs, err := release.Removals(home, root, time.Now(), "")
 		if err != nil {
 			t.Errorf("reading the records: %v", err)
 		}
 		seen = append(seen, recs...)
 	}}
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
 		t.Fatalf("destroy --force: %v\n%s", err, stderr.String())
@@ -279,17 +282,17 @@ func TestCleanupDiscardListsAndRecordsWhatItWaives(t *testing.T) {
 	writeTestFile(t, filepath.Join(f.inst, "notes.txt"), "mine\n")
 	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
 
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	var seen []release.Removal
-	prev := worktreeRemover
-	worktreeRemover = failingRemover{read: func() {
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = failingRemover{read: func() {
 		recs, err := release.Removals(home, f.root, time.Now(), "")
 		if err != nil {
 			t.Errorf("reading the records: %v", err)
 		}
 		seen = append(seen, recs...)
 	}}
-	t.Cleanup(func() { worktreeRemover = prev })
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	// Its first deletion fails, so cleanup stops there with the record kept.
 	_, errOut, err := f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
@@ -302,7 +305,7 @@ func TestCleanupDiscardListsAndRecordsWhatItWaives(t *testing.T) {
 	assertWaivedRecord(t, seen[0].Waived, errOut)
 
 	// The unforced run refuses on the same sandbox and names both items.
-	worktreeRemover = prev
+	removalpass.WorktreeRemover = prev
 	_, _, err = f.run(t, tgtAlpha.sessionID)
 	var he *handRefusalError
 	if !errors.As(err, &he) {
@@ -320,7 +323,7 @@ func TestCleanupDiscardListsAndRecordsWhatItWaives(t *testing.T) {
 func TestCleanupDiscardWaivesNothingWhenNothingKeepsTheInstance(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 
 	_, errOut, err := f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
 	if err != nil {

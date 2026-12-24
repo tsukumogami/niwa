@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -291,16 +292,16 @@ func TestRetaskObserveHookRefusals(t *testing.T) {
 func TestRetaskObserveLockHolder(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
 	var holders []string
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(inst, holder string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(inst, holder string) (func(), error) {
 		holders = append(holders, holder)
 		return prev(inst, holder)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 	if _, err := retaskCore(context.Background(), observeView(t, rf), observeCaller()); err != nil {
 		t.Fatalf("core: %v", err)
 	}
-	if want := instanceLockHolder("observe"); len(holders) != 1 || holders[0] != want {
+	if want := instancelock.Holder("observe"); len(holders) != 1 || holders[0] != want {
 		t.Errorf("lock holders = %q, want only %q", holders, want)
 	}
 	if retaskLockCommand(retaskCallerObserve) != "observe" || retaskLedgerKind(retaskCallerObserve) != workspace.LedgerKindObserve {

@@ -319,25 +319,25 @@ func TestApplyReviewSettings_SessionCommandDenyEveryMode(t *testing.T) {
 	for _, mode := range reviewModes {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
-			if err := ApplyReviewSettings(inst, mode.sandbox, mode.ask); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			got := readSettings(t, inst)
 			if n := countPreToolUseHook(got, sessionCommandDenyMatcher, sessionCommandDenyCommand()); n != 1 {
 				t.Errorf("session-command deny must be present exactly once, got %d", n)
 			}
-			if err := VerifyReviewSettings(got, inst, mode.sandbox, mode.ask); err != nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
 				t.Fatalf("applied settings must verify: %v", err)
 			}
-			without := fullReviewDoc(t, inst, mode.sandbox, mode.ask, "session-command deny")
-			err := VerifyReviewSettings(without, inst, mode.sandbox, mode.ask)
+			without := fullReviewDoc(t, inst, mode.sandbox, "session-command deny")
+			err := VerifyReviewSettings(without, inst, mode.sandbox)
 			if err == nil || !strings.Contains(err.Error(), `session-command deny PreToolUse hook (matcher "Bash") missing`) {
 				t.Errorf("settings without the deny: error = %v", err)
 			}
 
 			pre := t.TempDir()
-			writeSettingsDoc(t, pre, fullReviewDoc(t, pre, mode.sandbox, mode.ask, "session-command deny"))
-			if err := ApplyReviewSettings(pre, mode.sandbox, mode.ask); err != nil {
+			writeSettingsDoc(t, pre, fullReviewDoc(t, pre, mode.sandbox, "session-command deny"))
+			if err := ApplyReviewSettings(pre, mode.sandbox); err != nil {
 				t.Fatalf("ApplyReviewSettings on pre-hook settings: %v", err)
 			}
 			if n := countPreToolUseHook(readSettings(t, pre), sessionCommandDenyMatcher, sessionCommandDenyCommand()); n != 1 {

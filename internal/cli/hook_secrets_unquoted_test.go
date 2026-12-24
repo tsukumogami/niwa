@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -52,7 +54,7 @@ func placeUnquotedProviderAuth(t *testing.T, _ string) {
 
 func placeUnquotedWorkspaceConfig(t *testing.T, root string) {
 	t.Helper()
-	writeTestFile(t, workspaceConfigPath(root), "[workspace]\nname = \"ws\"\n\n[env.vars]\nSTORE_ACCESS_KEY = "+unquotedValue+"\n")
+	writeTestFile(t, sessionlist.WorkspaceConfigPath(root), "[workspace]\nname = \"ws\"\n\n[env.vars]\nSTORE_ACCESS_KEY = "+unquotedValue+"\n")
 }
 
 // placeUnquotedPersonalConfig replaces the personal config the test has.
@@ -262,7 +264,7 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
 			c.place(t, root)
 
 			var buf bytes.Buffer
-			newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+			removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
 			assertSaysWhere(t, buf.String(), c.says)
 			assertUnquotedNowhere(t, []string{buf.String()})
 		})
@@ -280,7 +282,7 @@ func TestOnReapSaysWhyAFileWithALongPathCannotBeRead(t *testing.T) {
 		says string
 	}{
 		{"workspace.toml", func(_ *testing.T, root string) string {
-			return workspaceConfigPath(root)
+			return sessionlist.WorkspaceConfigPath(root)
 		}, "could not read [session.on_reap]: is a directory (/"},
 		{"workspace state", func(_ *testing.T, root string) string {
 			return filepath.Join(root, workspace.StateDir, workspace.StateFile)
@@ -325,7 +327,7 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
 			}
 
 			var buf bytes.Buffer
-			newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+			removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
 			assertSaysWhere(t, buf.String(), []string{c.says})
 		})
 	}

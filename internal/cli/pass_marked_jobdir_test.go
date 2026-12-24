@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // A unit marked by an earlier pass is judged again in the pass that reaps
@@ -31,14 +32,14 @@ func TestPassMarked_WorkInTheJobDirectoryAfterTheMarkKeepsTheUnit(t *testing.T) 
 	writeTestFile(t, gateStatus, "0")
 	f.stderr.Reset()
 	var judged []string
-	prev := evaluateFunc
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	prev := removalpass.EvaluateFunc
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		if u.Marked {
 			judged = append(judged, u.JobDir)
 		}
 		return prev(ctx, u, p)
 	}
-	t.Cleanup(func() { evaluateFunc = prev })
+	t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 
 	res := f.run(t)
 	assertJobDirWorkKept(t, clone, nil)
@@ -81,7 +82,7 @@ func TestPassMarked_WorkInEitherSessionsJobDirectoryKeepsTheUnit(t *testing.T) {
 			if err := os.Chtimes(state, old, old); err != nil {
 				t.Fatal(err)
 			}
-			f.fake.rows = append(f.fake.rows, claudeSessionRow{ID: second[:8], SessionID: second})
+			f.fake.rows = append(f.fake.rows, removalpass.ClaudeSessionRow{ID: second[:8], SessionID: second})
 			clone := f.jobDirClone(t, filepath.Join(f.jobsDir, withWork[:8]))
 
 			res := f.run(t)

@@ -421,6 +421,14 @@ func TestDiscover_DoesNotRestoreOverLiveSwap(t *testing.T) {
 // for .niwa and its look for .niwa.prev, so neither is found. The workspace is
 // still this directory, and Discover must not walk up past it.
 func TestDiscover_SwapFinishedBetweenLooks(t *testing.T) {
+	testSwapFinishedBetweenLooks(t, Discover)
+}
+
+func TestDiscoverReadOnly_SwapFinishedBetweenLooks(t *testing.T) {
+	testSwapFinishedBetweenLooks(t, DiscoverReadOnly)
+}
+
+func testSwapFinishedBetweenLooks(t *testing.T, discover func(string) (string, string, error)) {
 	root := t.TempDir()
 	configDir := filepath.Join(root, ConfigDir)
 	prevDir := configDir + PrevSuffix
@@ -439,7 +447,7 @@ func TestDiscover_SwapFinishedBetweenLooks(t *testing.T) {
 	got := make(chan found, 1)
 	done := make(chan error, 1)
 	go func() {
-		path, dir, err := Discover(root)
+		path, dir, err := discover(root)
 		got <- found{path, dir}
 		done <- err
 	}()

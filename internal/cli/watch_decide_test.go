@@ -200,7 +200,7 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 		`{"schema_version":1,"template_path":"`+store.Live+`/cache/t.json"}`+"\n")
 	writeDecideFile(t, filepath.Join(store.Live, "cache", "t.json"), "{}")
 
-	if err := watch.ApplyDocumentSettings(f.inst, false, store); err != nil {
+	if err := watch.ApplyDocumentSettings(f.inst, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	digest, err := watch.ReviewSettingsDigest(f.inst)
@@ -824,6 +824,9 @@ func TestDecideNotWaiting(t *testing.T) {
 			_, _, err := runDecide(t, false, decideTestHandle, "accept")
 			if decideWord(err) != decideNotWaiting {
 				t.Fatalf("err = %v, want not-waiting", err)
+			}
+			if name == "no question" && !strings.Contains(err.Error(), "it won't ask. In that case: "+discardDocumentAdvice(f.rec)) {
+				t.Errorf("the refusal doesn't say how to end a session that won't ask: %v", err)
 			}
 			if stopped {
 				t.Errorf("the session was stopped although it wasn't waiting")

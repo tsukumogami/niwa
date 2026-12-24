@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // retire and list print a keep's paths, and "job:notes.txt" alone doesn't say
@@ -14,7 +15,7 @@ import (
 // Any other path still prints as a path.
 func TestKeptLines_AJobPathPrintsItsSessionAndDirectory(t *testing.T) {
 	const job = "session 77777777's job directory /jobs/77777777: job scratch counted as unique: job:notes.txt"
-	o := unitOutcome{Kind: outcomeKept, Judged: true, Checks: []removal.Check{
+	o := removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Judged: true, Checks: []removal.Check{
 		{Name: removal.CheckOutside, Class: removal.KeepHeld, Paths: []string{"job:notes.txt"}, Evidence: job},
 		{Name: removal.CheckOutside, Class: removal.KeepHeld, Paths: []string{"loose.txt"}, Evidence: "files outside every repository: loose.txt"},
 	}}
@@ -40,7 +41,7 @@ func TestKeptLines_AJobPathPrintsItsSessionAndDirectory(t *testing.T) {
 
 // A check with a job path and no evidence still prints something.
 func TestKeptLines_AJobPathWithNoEvidencePrintsThePath(t *testing.T) {
-	o := unitOutcome{Kind: outcomeKept, Judged: true, Checks: []removal.Check{
+	o := removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Judged: true, Checks: []removal.Check{
 		{Name: removal.CheckOutside, Class: removal.KeepHeld, Paths: []string{"job:notes.txt"}},
 	}}
 	rec := removal.UnitRecord{State: removal.UnitRetired, KeptBy: retireKeeps(o)}

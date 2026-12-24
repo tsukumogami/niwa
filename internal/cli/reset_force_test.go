@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // What --force does to a session running in the instance, and what an
@@ -45,7 +46,7 @@ func newResetStop(t *testing.T) *resetStop {
 	t.Cleanup(func() { resetPlace = prevPlace })
 	resetPlace = func(string) attribution.Attribution { return testPerson }
 
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		if f.listErr != nil {
 			return nil, f.listErr
 		}
@@ -57,7 +58,7 @@ func newResetStop(t *testing.T) *resetStop {
 		if f.stopped {
 			row.PID, row.Status = 0, ""
 		}
-		return []claudeSessionRow{row}, nil
+		return []removalpass.ClaudeSessionRow{row}, nil
 	}
 	stopSessionFunc = func(_ context.Context, shortID string) error {
 		if _, err := os.Stat(filepath.Join(held, "app", "README")); err != nil {
@@ -226,11 +227,11 @@ func TestReset_ASessionThatStartsAfterTheCheckKeepsTheInstance(t *testing.T) {
 	mapNamedSession(t, root, ownerSID, held, "fix-thing")
 	fake := &fakeClaudeSessions{}
 	installFakeClaudeSessions(t, fake)
-	prev := atFlipFunc
-	t.Cleanup(func() { atFlipFunc = prev })
-	atFlipFunc = func(dir string) {
+	prev := removalpass.AtFlipFunc
+	t.Cleanup(func() { removalpass.AtFlipFunc = prev })
+	removalpass.AtFlipFunc = func(dir string) {
 		if dir == held {
-			fake.rows = []claudeSessionRow{runningRow(ownerSID)}
+			fake.rows = []removalpass.ClaudeSessionRow{runningRow(ownerSID)}
 		}
 	}
 
@@ -243,7 +244,7 @@ func TestReset_ASessionThatStartsAfterTheCheckKeepsTheInstance(t *testing.T) {
 		t.Errorf("the refused reset removed part of the instance: %v", err)
 	}
 	fake.rows = nil
-	atFlipFunc = prev
+	removalpass.AtFlipFunc = prev
 	assertResetDeletes(t, root, "free")
 	assertResetDeletes(t, root, "held")
 }
@@ -255,9 +256,9 @@ func TestReset_AWorktreeThatChangesAfterTheCheckKeepsTheInstance(t *testing.T) {
 	held := filepath.Join(root, "held")
 	wt := filepath.Join(held, ".niwa", "worktrees", "wt")
 	passGit(t, filepath.Join(held, "app"), "worktree", "add", "-q", "--detach", wt)
-	prev := atFlipFunc
-	t.Cleanup(func() { atFlipFunc = prev })
-	atFlipFunc = func(dir string) {
+	prev := removalpass.AtFlipFunc
+	t.Cleanup(func() { removalpass.AtFlipFunc = prev })
+	removalpass.AtFlipFunc = func(dir string) {
 		if dir == held {
 			writeTestFile(t, filepath.Join(wt, "late.txt"), "written after the check\n")
 		}
@@ -270,7 +271,7 @@ func TestReset_AWorktreeThatChangesAfterTheCheckKeepsTheInstance(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "late.txt")); err != nil {
 		t.Errorf("the refused reset removed the worktree's new file: %v", err)
 	}
-	atFlipFunc = prev
+	removalpass.AtFlipFunc = prev
 	assertResetDeletes(t, root, "free")
 	// The new file is all that kept it.
 	if err := os.Remove(filepath.Join(wt, "late.txt")); err != nil {
@@ -286,18 +287,18 @@ func TestReset_ReleasedWorkIsRecordedBeforeItIsDeleted(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".niwa", ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prevForce, prevSeam, prevWrite := resetForce, resetBetweenDestroyAndCreate, writeRemovalRecordFunc
+	prevForce, prevSeam, prevWrite := resetForce, resetBetweenDestroyAndCreate, removalpass.WriteRemovalRecordFunc
 	t.Cleanup(func() {
-		resetForce, resetBetweenDestroyAndCreate, writeRemovalRecordFunc = prevForce, prevSeam, prevWrite
+		resetForce, resetBetweenDestroyAndCreate, removalpass.WriteRemovalRecordFunc = prevForce, prevSeam, prevWrite
 	})
 	resetForce = false
 	resetBetweenDestroyAndCreate = func(string) error { return errResetSeam }
 
-	writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+	removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
 	err, _ := runResetCheckNamed(t, "alpha")
 	var rr refusalReasoner
-	if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten {
-		t.Fatalf("reset = %v; want %s", err, removalRecordUnwritten)
+	if !errors.As(err, &rr) || rr.RefusalReason() != removalpass.RemovalRecordUnwritten {
+		t.Fatalf("reset = %v; want %s", err, removalpass.RemovalRecordUnwritten)
 	}
 	if !strings.Contains(err.Error(), "niwa reset --force alpha") {
 		t.Errorf("the refusal doesn't name the way to force: %v", err)
@@ -306,7 +307,7 @@ func TestReset_ReleasedWorkIsRecordedBeforeItIsDeleted(t *testing.T) {
 		t.Fatalf("the instance wasn't kept whole: %v", err)
 	}
 
-	writeRemovalRecordFunc = prevWrite
+	removalpass.WriteRemovalRecordFunc = prevWrite
 	stderr := assertResetDeletes(t, root, "alpha")
 	if !strings.Contains(stderr, "lets go") {
 		t.Errorf("reset doesn't say what the release let go:\n%s", stderr)

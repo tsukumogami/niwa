@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -235,7 +236,7 @@ func (s *documentSource) recordLive(handle string) bool {
 	if err != nil {
 		return false
 	}
-	return instanceHasLiveJob(s.jobsDir, rec.InstancePath)
+	return removalpass.InstanceHasLiveJob(s.jobsDir, rec.InstancePath)
 }
 
 // settleLaunching resolves every entry an earlier pass left launching: a
@@ -245,7 +246,7 @@ func (s *documentSource) recordLive(handle string) bool {
 // at all sends it back to pending.
 func (s *documentSource) settleLaunching() error {
 	changed := false
-	var gate *removalGate
+	var gate *removalpass.RemovalGate
 	for _, key := range s.state.LaunchingDocuments() {
 		e := s.state.Documents[key]
 		changed = true
@@ -254,7 +255,7 @@ func (s *documentSource) settleLaunching() error {
 			e.State = watch.DocPending
 			continue
 		}
-		if rec.Launched || instanceHasLiveJob(s.jobsDir, rec.InstancePath) {
+		if rec.Launched || removalpass.InstanceHasLiveJob(s.jobsDir, rec.InstancePath) {
 			if !rec.Launched {
 				rec.Launched = true
 				if err := saveStagedRecordFunc(s.root, rec); err != nil {
@@ -270,7 +271,7 @@ func (s *documentSource) settleLaunching() error {
 		// pre-removal command refuses, the record stays and so does the
 		// entry, and the next pass asks again.
 		if gate == nil {
-			gate = newRemovalGate(s.root, removeStepWatchDiscard, s.out)
+			gate = removalpass.NewRemovalGate(s.root, removeStepWatchDiscard, s.out)
 		}
 		discardStagedRecord(s.out, s.root, e.Handle, rec, "its staging was cut short before the session launched", gate)
 		if _, err := watch.LoadStagedRecord(s.root, e.Handle); err == nil {
@@ -469,11 +470,11 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return err
 	}
 	storeCreated = true
-	askPosture := resolveAskPosture(stderr, instancePath, true)
+	seedReviewInstanceTrust(stderr, instancePath, true)
 	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
 		return err
 	}
-	if err := watch.ApplyDocumentSettings(instancePath, askPosture, store); err != nil {
+	if err := watch.ApplyDocumentSettings(instancePath, store, s.layout.Plugin()); err != nil {
 		return err
 	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
@@ -493,6 +494,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		InstancePath:   instancePath,
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
+		GuardPath:      watch.GuardPath(),
 		Kind:           watch.RecordKindDocument,
 		Source:         watch.SourceDocuments,
 		Path:           p.entry.Path,
@@ -521,7 +523,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	// acceptance stages it again. A launch the host's setup stopped
 	// (launchSetupError, wrapped here) is rolled back the same way but never
 	// recorded, so nothing backs it off.
-	if err := dispatchLaunch(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
+	if err := launchContainedSession(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
 	success = true
@@ -538,7 +540,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		fmt.Fprintf(stderr, "niwa watch: warning: the document session for %s:%s launched, but its record couldn't be updated: %v\n", p.entry.Repo, p.entry.Path, err)
 	}
 	fmt.Fprintf(s.out, "niwa watch: staged document session for %s:%s at %s (handle %s)%s\n",
-		p.entry.Repo, p.entry.Path, shortSHA(p.entry.Commit), handle, reviewWritePosture(true, askPosture))
+		p.entry.Repo, p.entry.Path, shortSHA(p.entry.Commit), handle, reviewWritePosture(true))
 	printOpenHint(s.out, handle)
 	return nil
 }

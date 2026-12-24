@@ -18,6 +18,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -118,7 +120,7 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 	}
 	var spent func(workspace.SessionState) []bool
 	if target == p.SessionID {
-		if m, err := authorityReadSessionMapping(found.WorkspaceRoot, target); err == nil && m.InstancePath != "" {
+		if m, err := removalpass.AuthorityReadSessionMapping(found.WorkspaceRoot, target); err == nil && m.InstancePath != "" {
 			spent = spentHookEntries(m.InstancePath, target, now)
 		}
 	}
@@ -154,13 +156,13 @@ func spentHookEntries(instancePath, sessionID string, now time.Time) func(worksp
 	}
 	// Not Deep: the hook runs in the session's start, and reads only where
 	// the instance root and the job state under that same home point.
-	path := transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, nil), Instance: instancePath, SessionID: sessionID})
+	path := sessionlist.TranscriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, nil), Instance: instancePath, SessionID: sessionID})
 	res, err := activity.Scan(path, activity.MaxRead)
 	if err != nil {
 		return nil
 	}
 	return func(st workspace.SessionState) []bool {
-		return activity.Spent(res, now, activityLedger(st))
+		return activity.Spent(res, now, sessionlist.ActivityLedger(st))
 	}
 }
 
@@ -179,7 +181,7 @@ var resumedHookHomeDir = func() (string, error) {
 // resumedHookTarget is the id the state of the session sessionID, running in
 // instance under the workspace at root, lives under: sessionID itself when a
 // dispatch-written mapping keyed by it names the instance, or else the
-// recorded id the resume tie (resumedTie) leads to, which is where a
+// recorded id the resume tie (removalpass.ResumedTie) leads to, which is where a
 // prompted niwa resume writes its entry before it moves the state to a new
 // id. ok is false when neither resolves, and then nothing is written: a
 // state file is never created under an id no mapping holds, so a hook that
@@ -188,13 +190,13 @@ var resumedHookHomeDir = func() (string, error) {
 // It resolves through mappings and the resume tie only, never through
 // NIWA_RESUMED_FROM: no writer follows that variable.
 func resumedHookTarget(root, instance, sessionID string) (string, bool) {
-	if m, err := authorityReadSessionMapping(root, sessionID); err == nil {
-		if m.Origin == workspace.MappingOriginDispatch && mappingNamesInstance(m, instance) {
+	if m, err := removalpass.AuthorityReadSessionMapping(root, sessionID); err == nil {
+		if m.Origin == workspace.MappingOriginDispatch && removalpass.MappingNamesInstance(m, instance) {
 			return sessionID, true
 		}
 		return "", false
 	}
-	if original, _, ok := resumedTie(sessionID, instance, root); ok {
+	if original, _, ok := removalpass.ResumedTie(sessionID, instance, root); ok {
 		return original, true
 	}
 	return "", false

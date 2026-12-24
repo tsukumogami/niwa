@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -114,12 +117,12 @@ func TestCleanupNamesOnlyTheMissingSecret(t *testing.T) {
 func TestCleanupGateWithoutSecretsAsksNoProvider(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	prev := resolveHookSecrets
-	resolveHookSecrets = func(workspace.HookSecretsRequest) *workspace.HookSecrets {
+	prev := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(context.Context, workspace.HookSecretsRequest) *workspace.HookSecrets {
 		t.Error("secrets were resolved for a command that lists none")
 		return nil
 	}
-	t.Cleanup(func() { resolveHookSecrets = prev })
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 	log := filepath.Join(t.TempDir(), "ran.log")
 	appendConfigText(t, f.root, failingVaultDecls)
 	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf(`command = "echo ran >> '%s'"`, log))
@@ -252,7 +255,7 @@ func TestMissingSecretReasonIsNeverCutShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dir := range dirs {
-		r := removal.ReadUnit(removal.NewLedgerStore(userHomeDir(), f.root), dir)
+		r := removal.ReadUnit(removal.NewLedgerStore(enginebase.HomeDir(), f.root), dir)
 		if r.Kind != removal.UnitValid || r.Record.KeptReason == "" {
 			continue
 		}
@@ -310,7 +313,7 @@ func TestRetireAndListGiveTheWholeMissingSecretReason(t *testing.T) {
 		}
 		assertWholeMissingReason(t, fmt.Sprintf("niwa retire %v", args), out, names)
 	}
-	r := removal.ReadUnit(removal.NewLedgerStore(userHomeDir(), f.root), filepath.Join(f.root, "test-ws-pass"))
+	r := removal.ReadUnit(removal.NewLedgerStore(enginebase.HomeDir(), f.root), filepath.Join(f.root, "test-ws-pass"))
 	if r.Kind != removal.UnitValid || r.Record.Disagreement == nil {
 		t.Fatalf("retire recorded no disagreement: %+v", r)
 	}
@@ -326,8 +329,40 @@ func TestRetireAndListGiveTheWholeMissingSecretReason(t *testing.T) {
 // output as in the unit record.
 func TestRetireKeptReasonIsNotCutLikeEvidence(t *testing.T) {
 	long := strings.Repeat("word ", 200) + "end"
-	if got := retireKeptReason(unitOutcome{Reason: long}); got != long {
+	if got := retireKeptReason(removalpass.UnitOutcome{Reason: long}); got != long {
 		t.Errorf("the reason was cut to %d of %d bytes", len(got), len(long))
+	}
+}
+
+// The kept lines leave out no part of a gate's reason either, whether the gate
+// comes as the reason or as the check that keeps the unit.
+func TestKeptLinesGiveAGateReasonWhole(t *testing.T) {
+	long := strings.Repeat("word ", 200) + "end"
+	byCheck := removal.Check{Name: removal.CheckGate, Evidence: long}
+	for what, k := range map[string]removalpass.KeptUnit{
+		"the reason": {Name: "test-ws-1", Reason: long},
+		"the check":  {Name: "test-ws-1", Check: byCheck},
+	} {
+		var out bytes.Buffer
+		reportKeptUnit(&out, k)
+		if !strings.HasSuffix(out.String(), long+"\n") {
+			t.Errorf("%s was cut: %d bytes printed for a reason of %d", what, out.Len(), len(long))
+		}
+	}
+}
+
+// The trim asks the same gate, and the line for a build tree it keeps gives
+// the reason whole.
+func TestTrimLineGivesTheWholeMissingSecretReason(t *testing.T) {
+	f, target := newTrimFixture(t)
+	names := declareManyMissingSecrets(t, f.root)
+	res := runActingPass(t, f)
+	const kept = "niwa: kept build tree tools/app/target/ in test-ws-pass"
+	wantTreeKept(t, f, res, target, kept)
+	for line := range strings.Lines(f.stderr.String()) {
+		if strings.HasPrefix(line, kept) {
+			assertWholeMissingReason(t, "the build tree's line", line, names)
+		}
 	}
 }
 
@@ -336,21 +371,21 @@ func TestRetireKeptReasonIsNotCutLikeEvidence(t *testing.T) {
 func TestRemovalGateRepeatsTheMissingSecretReason(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	useFailingVault(t, failingVault{err: loggedOut()}, 300*time.Millisecond)
-	inner, asked := resolveHookSecrets, 0
-	resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	inner, asked := removalpass.ResolveHookSecrets, 0
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
 		asked++
-		return inner(req)
+		return inner(ctx, req)
 	}
 	body, _ := lengthsGate(t)
 	appendConfigText(t, root, failingVaultDecls)
 	appendBeforeRemoveConfig(t, root, body)
 
 	var buf bytes.Buffer
-	gate := newRemovalGate(root, "reap", &buf)
+	gate := removalpass.NewRemovalGate(root, "reap", &buf)
 	for i := range 2 {
-		allowed, reason := gate.check(filepath.Join(root, "test-ws-1"), nil)
-		if allowed || !gate.lastCouldNotCheck {
-			t.Errorf("ask %d: allowed %v, could not check %v", i, allowed, gate.lastCouldNotCheck)
+		allowed, reason := gate.Check(filepath.Join(root, "test-ws-1"), nil)
+		if answer := removalpass.GateAnswerOf(gate); allowed || answer != clidoc.AnswerCouldNotCheck {
+			t.Errorf("ask %d: allowed %v, answer %q", i, allowed, answer)
 		}
 		assertMissingReason(t, reason, workspace.CauseSecretLoggedOut)
 	}
@@ -371,7 +406,7 @@ func TestOnReapRunsWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) {
 secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
 
 	var buf bytes.Buffer
-	newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+	removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
 	want := fmt.Sprintf("%d %d\n", len(storedAccessValue), len(storedSecretValue))
 	if got := readCleanupLog(t, log); got != want {
 		t.Errorf("the command saw secrets of lengths %q, want the stored values' %q", got, want)
@@ -402,7 +437,7 @@ func TestOnReapStillRunsWithoutAMissingSecret(t *testing.T) {
 secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
 
 			var buf bytes.Buffer
-			if got := newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != onReapSucceeded {
+			if got := removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != removalpass.OnReapSucceeded {
 				t.Fatalf("the run did not succeed: %s", buf.String())
 			}
 			if got := readCleanupLog(t, log); got != "0 0\n" {
@@ -422,23 +457,68 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
 	}
 }
 
-// The reason holds fixed words only, so what resolving ran into, such as a file
-// that couldn't be read, is on a warning line of its own, once.
-func TestRemovalGateWarnsWhatResolvingRanInto(t *testing.T) {
+// With one secret missing the command still gets the other, and what it prints
+// of that one is redacted, on its output line and in the warning when it fails.
+func TestOnReapRedactsASecretWhileAnotherIsMissing(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	prev := resolveHookSecrets
-	resolveHookSecrets = func(workspace.HookSecretsRequest) *workspace.HookSecrets {
-		return &workspace.HookSecrets{Missing: []string{"STORE_ACCESS_KEY", "STORE_SECRET_KEY"}, Problem: "the personal config could not be parsed (line 3)"}
+	useFailingVault(t, failingVault{err: loggedOut()}, 300*time.Millisecond)
+	storeValues(t, time.Hour, map[string]string{"store-access": storedAccessValue})
+	appendConfigText(t, root, failingVaultDecls)
+	appendOnReapConfig(t, root, `command = "echo out $STORE_ACCESS_KEY; echo err $STORE_ACCESS_KEY >&2; exit 1"
+secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
+
+	var buf bytes.Buffer
+	step := removalpass.NewOnReapStep(root, &buf)
+	step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+	out := buf.String()
+	for _, want := range []string{"no value for STORE_SECRET_KEY", "out ***", "err ***"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q", want)
+		}
 	}
-	t.Cleanup(func() { resolveHookSecrets = prev })
+	if strings.Contains(out+step.LastWarning, storedAccessValue) {
+		t.Error("the secret's value reached niwa's output")
+	}
+}
+
+// A line about stored values names the vault project, how old the values are and
+// what to do, so it has room for more than a reason an on-reap line quotes.
+func TestRemovalGatePrintsALongStaleLineWhole(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	stale := "using stored values that may be stale for " + strings.Repeat("long-project-name ", 60) + "end of the line"
+	prev := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(context.Context, workspace.HookSecretsRequest) *workspace.HookSecrets {
+		return &workspace.HookSecrets{Stale: []string{stale}}
+	}
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 	body, _ := lengthsGate(t)
 	appendConfigText(t, root, failingVaultDecls)
 	appendBeforeRemoveConfig(t, root, body)
 
 	var buf bytes.Buffer
-	gate := newRemovalGate(root, "reap", &buf)
+	removalpass.NewRemovalGate(root, "reap", &buf).Check(filepath.Join(root, "test-ws-1"), nil)
+	if want := "niwa: warning: before_remove: " + stale + "\n"; !strings.Contains(buf.String(), want) {
+		t.Errorf("printed %q, want the whole line %q", buf.String(), want)
+	}
+}
+
+// The reason holds fixed words only, so what resolving ran into, such as a file
+// that couldn't be read, is on a warning line of its own, once.
+func TestRemovalGateWarnsWhatResolvingRanInto(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	prev := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(context.Context, workspace.HookSecretsRequest) *workspace.HookSecrets {
+		return &workspace.HookSecrets{Missing: []string{"STORE_ACCESS_KEY", "STORE_SECRET_KEY"}, Problem: "the personal config could not be parsed (line 3)"}
+	}
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
+	body, _ := lengthsGate(t)
+	appendConfigText(t, root, failingVaultDecls)
+	appendBeforeRemoveConfig(t, root, body)
+
+	var buf bytes.Buffer
+	gate := removalpass.NewRemovalGate(root, "reap", &buf)
 	for range 2 {
-		_, reason := gate.check(filepath.Join(root, "test-ws-1"), nil)
+		_, reason := gate.Check(filepath.Join(root, "test-ws-1"), nil)
 		assertMissingReason(t, reason, workspace.CauseSecretOther)
 	}
 	if got, want := buf.String(), "niwa: warning: before_remove: the personal config could not be parsed (line 3)\n"; got != want {

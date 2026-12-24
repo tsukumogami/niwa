@@ -47,7 +47,7 @@ const maxGlobAlternatives = 256
 // filesystem guard does.
 //
 // It returns the hook's exit code: 0 to let the call go on, 2 to block. It
-// prints no decision object, so in the operator-approval posture the
+// prints no decision object, so the
 // auto-allow hook's allow stands for a permitted read and the block wins for
 // a refused one. Every path it can't decide is a block: unreadable or
 // unparseable input, a call naming no path, a relative path with no working
@@ -74,6 +74,11 @@ func GuardReadDecision(stdin io.Reader, stderr io.Writer, storeLive, storesRoot,
 	var in guardReadInput
 	if err := json.Unmarshal(data, &in); err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-read: parsing hook input: %v\n", err)
+		return 2
+	}
+	in.ToolInput.FilePath, in.ToolInput.Path, in.ToolInput.Pattern = "", "", ""
+	if err := readToolInput(data, &in.ToolInput, "file_path", "path", "pattern"); err != nil {
+		fmt.Fprintf(stderr, "niwa watch guard-read: %v; denying\n", err)
 		return 2
 	}
 	targets, err := readTargets(in)

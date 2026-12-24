@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // These tests cover the wait for a stopped worker's own process. Claude Code
@@ -56,7 +58,7 @@ func dirMode(t *testing.T, p string) os.FileMode {
 // countSessions is how many sessions the stub lists.
 func countSessions(t *testing.T) int {
 	t.Helper()
-	rows, err := realListClaudeSessions(t.Context())
+	rows, err := removalpass.RealListClaudeSessions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

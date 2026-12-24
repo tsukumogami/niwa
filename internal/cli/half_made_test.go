@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -91,7 +92,7 @@ func TestMarkBeingMade(t *testing.T) {
 	removing := seedInstance(t, root, "removing", 4)
 	setLifecycle(t, removing, workspace.LifecycleRemoving)
 
-	hold, err := takeInstanceLock(held, "create")
+	hold, err := instancelock.Take(held, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestMarkBeingMade(t *testing.T) {
 	_ = ready
 
 	// The probe released its try: the lock is takeable again.
-	release, err := takeInstanceLock(free, "check")
+	release, err := instancelock.Take(free, "check")
 	if err != nil {
 		t.Fatalf("the list probe kept the lock: %v", err)
 	}

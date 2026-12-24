@@ -46,17 +46,17 @@ func setLeaveUserConfig(t *testing.T, inst string) {
 	}
 }
 
-// TestResolveAskPosture_LeaveUserConfig checks a sandboxed review in an
-// instance applied with the setting on writes no trust, falls back to the
-// hard-deny posture, and says why.
-func TestResolveAskPosture_LeaveUserConfig(t *testing.T) {
+// TestSeedReviewInstanceTrust_LeaveUserConfig checks a sandboxed review in an
+// instance applied with the setting on writes no trust, reports the root
+// not trusted, and says why.
+func TestSeedReviewInstanceTrust_LeaveUserConfig(t *testing.T) {
 	_, file := stubReviewHome(t)
 	inst := makeReviewInstance(t)
 	setLeaveUserConfig(t, inst)
 
 	var stderr bytes.Buffer
-	if resolveAskPosture(&stderr, inst, true) {
-		t.Fatal("resolveAskPosture = true, want the hard-deny fallback")
+	if seedReviewInstanceTrust(&stderr, inst, true) {
+		t.Fatal("seedReviewInstanceTrust = true, want false")
 	}
 	if !strings.Contains(stderr.String(), "leave_user_config") {
 		t.Errorf("stderr %q does not name leave_user_config", stderr.String())

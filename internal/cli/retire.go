@@ -16,7 +16,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -194,7 +198,7 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 
 	name := c.InstanceName
 	if jsonOut {
-		return clidoc.Encode(out, retireDocument(sessionIdentity(c), res, time.Now()))
+		return clidoc.Encode(out, retireDocument(sessionlist.Identity(c), res, time.Now()))
 	}
 	for _, l := range retireLines(name, res) {
 		fmt.Fprintln(out, l)
@@ -245,7 +249,7 @@ func retireCallerRefusal(root, name string, place attribution.Attribution, sessi
 // last over answer, asks a person for a confirmation when an override needs
 // one, writes the mark with the caller's attribution and takes the unit
 // through the pass's acting path for one unit.
-func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet, override bool, place attribution.Attribution) (retireResult, error) {
+func retireSession(ctx context.Context, c sessionlist.Candidate, target string, wsSet, override bool, place attribution.Attribution) (retireResult, error) {
 	refuse := func(state, format string, args ...any) (retireResult, error) {
 		return retireResult{}, workerRefuse(verbRetire, target, state, format, args...)
 	}
@@ -265,14 +269,14 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	// A staged review is removed only by niwa watch discard, which also
 	// settles its record and its session. Retire names what keeps it, and
 	// keeps it too when niwa can't tell whether a staged record names it.
-	if keep, kept := readReviewKeeps(root, mappings).keeps(c.InstancePath); kept {
-		return refuse(clidoc.ReasonNotDispatched, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(keep.Reason, unitEvidenceMax))
+	if keep, kept := removalpass.ReadReviewKeeps(root, mappings).Keeps(c.InstancePath); kept {
+		return refuse(clidoc.ReasonNotDispatched, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(keep.Reason, removalpass.UnitEvidenceMax))
 	}
-	onInstance := mappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
-	if why := unreadMayName(mappings, unread, c.InstancePath); why != "" {
-		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(why, unitEvidenceMax))
+	onInstance := removalpass.MappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
+	if why := removalpass.UnreadMayName(mappings, unread, c.InstancePath); why != "" {
+		return refuse(retaskStateUnknown, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(why, removalpass.UnitEvidenceMax))
 	}
-	m, ok := firstEphemeral(onInstance)
+	m, ok := removalpass.FirstEphemeral(onInstance)
 	if !ok {
 		return refuse(clidoc.ReasonNotDispatched, "no dispatched session is mapped to instance %s; retire removes only an instance niwa made for a session", name)
 	}
@@ -287,9 +291,9 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		return refuse(retaskInstanceGone, "instance %s is gone", name)
 	}
 
-	release, err := takeInstanceLock(c.InstancePath, verbRetire)
+	release, err := instancelock.Take(c.InstancePath, verbRetire)
 	if err != nil {
-		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instanceLockReason(err))
+		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instancelock.Reason(err))
 	}
 	defer release()
 
@@ -310,24 +314,24 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err != nil {
 		return refuse(retaskStateUnknown, "the jobs root can't be resolved: %v; no mark was written", err)
 	}
-	t := reapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}
-	switch live, reason := stoppedLiveness(root, t, jobsDir, time.Now()); live {
+	t := removalpass.ReapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}
+	switch live, reason := removalpass.StoppedLiveness(root, t, jobsDir, time.Now(), idleGraceWarning); live {
 	case removal.LivenessLive:
-		reason = namedReason(reason)
+		reason = removalpass.NamedReason(reason)
 		stopHint := "niwa stop " + m.SessionID
 		if wsSet {
 			stopHint = "niwa stop --" + stopWorkspaceFlag + " " + shellToken(root) + " " + m.SessionID
 		}
 		return retireResult{}, retireRefuse(cleanupSessionRunning, "cannot retire %s: %s; stop it first with %s", name, reason, stopHint)
 	case removal.LivenessUnreadable:
-		return refuse(retaskStateUnknown, "niwa can't tell whether instance %s's session is stopped: %s; no mark was written", name, removal.ScrubEvidence(reason, unitEvidenceMax))
+		return refuse(retaskStateUnknown, "niwa can't tell whether instance %s's session is stopped: %s; no mark was written", name, removal.ScrubEvidence(reason, removalpass.UnitEvidenceMax))
 	}
 
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	ledger := removal.NewLedgerStore(home, root)
 	if u := removal.ReadUnit(ledger, c.InstancePath); u.Kind == removal.UnitValid && u.Record.Answer == removal.UnitAnswerNotOver {
 		said := ""
-		if r := removal.ScrubEvidence(u.Record.Reason, unitReasonMax); r != "" {
+		if r := removal.ScrubEvidence(u.Record.Reason, removalpass.UnitReasonMax); r != "" {
 			said = " (" + r + ")"
 		}
 		if !override {
@@ -354,13 +358,13 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		}
 	}
 
-	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 	branches, err := env.ReadBranches(ctx, c.InstancePath)
 	var variant *removal.GitVariantError
 	if errors.As(err, &variant) {
 		// Said here in full, not in the shared reason: a reap pass prints
 		// that one too, and its reader has no retire to run again.
-		return refuse(clidoc.ReasonFailed, "it holds a git entry not spelled .git: %s; no mark was written. Rename it to .git, or remove it if it isn't a repository, then run niwa retire again: renaming alone doesn't retire the instance, and once renamed the clone is checked like any other", removal.ScrubEvidence(variant.Path, unitEvidenceMax))
+		return refuse(clidoc.ReasonFailed, "it holds a git entry not spelled .git: %s; no mark was written. Rename it to .git, or remove it if it isn't a repository, then run niwa retire again: renaming alone doesn't retire the instance, and once renamed the clone is checked like any other", removal.ScrubEvidence(variant.Path, removalpass.UnitEvidenceMax))
 	}
 	if err != nil {
 		return refuse(clidoc.ReasonFailed, "the instance's branches can't be read, so no mark was written: %v", err)
@@ -369,7 +373,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	for _, om := range onInstance {
 		ids = append(ids, om.SessionID)
 	}
-	mark, err := removal.NewMark(c.InstancePath, removal.WriterRetire, buildinfo.Version(), validSessionIDs(ids), branches, time.Now())
+	mark, err := removal.NewMark(c.InstancePath, removal.WriterRetire, buildinfo.Version(), removalpass.ValidSessionIDs(ids), branches, time.Now())
 	if err != nil {
 		return refuse(clidoc.ReasonFailed, "the mark can't be built: %v", err)
 	}
@@ -417,27 +421,27 @@ type retireEnd struct {
 // session that started working again during the removal steps, or a mapping
 // written since, gets no unchecked run. Nothing is run, and nothing returned, when the workspace
 // declares no command.
-func endRetiredSessions(root string, t reapTarget, jobsDir string) []retireEnd {
-	step := newOnReapStep(root, reapStderr)
-	if !step.declared() {
+func endRetiredSessions(root string, t removalpass.ReapTarget, jobsDir string) []retireEnd {
+	step := removalpass.NewOnReapStep(root, reapStderr)
+	if !step.Declared() {
 		return nil
 	}
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
-		return []retireEnd{{SessionID: t.SessionID, Reason: "not run: the session records can't be read again: " + removal.ScrubEvidence(err.Error(), unitEvidenceMax)}}
+		return []retireEnd{{SessionID: t.SessionID, Reason: "not run: the session records can't be read again: " + removal.ScrubEvidence(err.Error(), removalpass.UnitEvidenceMax)}}
 	}
-	onInstance := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
+	onInstance := removalpass.MappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
 	if len(onInstance) == 0 {
 		return nil
 	}
 	notRun := func(reason string) []retireEnd {
 		ends := make([]retireEnd, 0, len(onInstance))
 		for _, m := range onInstance {
-			ends = append(ends, retireEnd{SessionID: m.SessionID, Reason: "not run: " + removal.ScrubEvidence(reason, unitEvidenceMax)})
+			ends = append(ends, retireEnd{SessionID: m.SessionID, Reason: "not run: " + removal.ScrubEvidence(reason, removalpass.UnitEvidenceMax)})
 		}
 		return ends
 	}
-	switch live, reason := stoppedLivenessOf(root, t, mappings, jobsDir, time.Now()); live {
+	switch live, reason := removalpass.StoppedLivenessOf(root, t, mappings, jobsDir, time.Now(), idleGraceWarning); live {
 	case removal.LivenessLive:
 		return notRun(reason)
 	case removal.LivenessUnreadable:
@@ -445,11 +449,11 @@ func endRetiredSessions(root string, t reapTarget, jobsDir string) []retireEnd {
 	}
 	ends := make([]retireEnd, 0, len(onInstance))
 	for _, m := range onInstance {
-		step.lastWarning = ""
-		outcome := step.run(removedSession{SessionID: m.SessionID, ReapKey: reapKeyFor(m), InstancePath: m.InstancePath})
-		e := retireEnd{SessionID: m.SessionID, Ran: outcome == onReapSucceeded}
+		step.LastWarning = ""
+		outcome := step.Run(removalpass.RemovedSession{SessionID: m.SessionID, ReapKey: removalpass.ReapKeyFor(m), InstancePath: m.InstancePath})
+		e := retireEnd{SessionID: m.SessionID, Ran: outcome == removalpass.OnReapSucceeded}
 		if !e.Ran {
-			e.Reason = step.lastWarning
+			e.Reason = step.LastWarning
 			if e.Reason == "" {
 				e.Reason = "the command didn't succeed"
 			}
@@ -465,7 +469,7 @@ func endRetiredSessions(root string, t reapTarget, jobsDir string) []retireEnd {
 func retireEndLines(ends []retireEnd) []string {
 	var lines []string
 	for _, e := range ends {
-		id := scrubOnReapText(e.SessionID, 80)
+		id := removalpass.ScrubOnReapText(e.SessionID, 80)
 		if e.Ran {
 			lines = append(lines, fmt.Sprintf("niwa: ran the on-reap command for session %s: its session is over, though its instance is kept", id))
 			continue
@@ -477,19 +481,19 @@ func retireEndLines(ends []retireEnd) []string {
 
 // retireKeeps is every check that kept the unit, in rule order, capped and
 // scrubbed the way the unit record stores them.
-func retireKeeps(o unitOutcome) []removal.UnitKeep {
+func retireKeeps(o removalpass.UnitOutcome) []removal.UnitKeep {
 	keeps := []removal.UnitKeep{}
 	for i, c := range o.Checks {
-		if i == unitKeepsMax {
+		if i == removalpass.UnitKeepsMax {
 			break
 		}
 		k := removal.UnitKeepOf(c)
-		k.Evidence = removal.ScrubEvidence(k.Evidence, unitEvidenceMax)
-		if len(k.Paths) > unitKeepPathsMax {
-			k.Paths = k.Paths[:unitKeepPathsMax]
+		k.Evidence = removal.ScrubEvidence(k.Evidence, removalpass.UnitEvidenceMax)
+		if len(k.Paths) > removalpass.UnitKeepPathsMax {
+			k.Paths = k.Paths[:removalpass.UnitKeepPathsMax]
 		}
 		for j, p := range k.Paths {
-			k.Paths[j] = removal.ScrubEvidence(p, unitEvidenceMax)
+			k.Paths[j] = removal.ScrubEvidence(p, removalpass.UnitEvidenceMax)
 		}
 		keeps = append(keeps, k)
 	}
@@ -499,12 +503,12 @@ func retireKeeps(o unitOutcome) []removal.UnitKeep {
 // retireKeptReason is the acting step's refusal that kept a unit the rule
 // let go, or why the pass didn't finish with it; empty when a check or a
 // disagreement kept it.
-func retireKeptReason(o unitOutcome) string {
+func retireKeptReason(o removalpass.UnitOutcome) string {
 	if o.Disagreement != nil || len(o.Checks) > 0 {
 		return ""
 	}
 	if o.Reason != "" {
-		return removal.ScrubEvidence(o.Reason, gateReasonMax)
+		return removal.ScrubEvidence(o.Reason, removalpass.GateReasonMax)
 	}
 	return "the removal didn't reach the unit; the next reap pass carries on from the mark"
 }
@@ -514,7 +518,7 @@ func retireKeptReason(o unitOutcome) string {
 func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc {
 	doc := retireDoc{Schema: clidoc.KindRetire, Session: s, Removed: res.Removed, KeptBy: []clidoc.UnitKeep{}, Attribution: res.MarkedBy}
 	if res.Removed {
-		doc.Released = releasedDocs(res.Outcome.Released)
+		doc.Released = removalpass.ReleasedDocs(res.Outcome.Released)
 		return doc
 	}
 	o := res.Outcome
@@ -527,7 +531,7 @@ func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc
 			Due:      k.Due(now),
 		})
 	}
-	if g := scrubDisagreement(o.Disagreement); g != nil {
+	if g := removalpass.ScrubDisagreement(o.Disagreement); g != nil {
 		doc.Disagreement = &clidoc.UnitDisagreement{Step: g.Step, Message: g.Message}
 		if !g.At.IsZero() {
 			doc.Disagreement.At = g.At.UTC().Format(time.RFC3339)
@@ -549,7 +553,7 @@ func retireLines(name string, res retireResult) []string {
 	}
 	o := res.Outcome
 	retired := "niwa: retired " + name + markedByPhrase(res.MarkedBy)
-	if g := scrubDisagreement(o.Disagreement); g != nil {
+	if g := removalpass.ScrubDisagreement(o.Disagreement); g != nil {
 		return []string{fmt.Sprintf("%s; kept by a disagreement: %s refused: %s", retired, g.Step, g.Message)}
 	}
 	if keeps := retireKeeps(o); len(keeps) > 0 {
@@ -560,7 +564,7 @@ func retireLines(name string, res retireResult) []string {
 		// of a keep in a job directory: it names the session and the
 		// directory.
 		detail := func(k removal.UnitKeep) string {
-			if (k.Check == removal.CheckRepository || jobPaths(k.Paths)) && k.Evidence != "" {
+			if (k.Check == removal.CheckRepository || removalpass.JobPaths(k.Paths)) && k.Evidence != "" {
 				return k.Evidence
 			}
 			if len(k.Paths) > 0 {

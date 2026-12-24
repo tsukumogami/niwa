@@ -17,7 +17,10 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -681,7 +684,7 @@ func TestDispatch_Concurrent_DistinctMappings(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return "", "", err
 		}
-		body, err := json.Marshal(jobState{SessionID: sid, Template: bgJobTemplate})
+		body, err := json.Marshal(sessionlist.JobState{SessionID: sid, Template: bgJobTemplate})
 		if err != nil {
 			return "", "", err
 		}
@@ -883,7 +886,7 @@ func TestSanitizeInstanceSlug_CapsLength(t *testing.T) {
 // assertSlugShape asserts a slug only ever contains [a-z0-9_], never a dash, and
 // never leads or trails with an underscore (an empty slug is allowed).
 //
-// The dash-free property is LOAD-BEARING for isDispatchInstanceName: the dispatch
+// The dash-free property is LOAD-BEARING for removalpass.IsDispatchInstanceName: the dispatch
 // signature regex ("\+[a-z0-9_]*-[0-9a-f]{8}$") treats the "-" before the 8 hex
 // as the sole dash after the "+". If a slug could contain a dash, that structural
 // signature would be ambiguous. This helper pins the invariant.
@@ -892,7 +895,7 @@ func assertSlugShape(t *testing.T, slug string) {
 	if slug == "" {
 		return
 	}
-	// Explicit dash check first: this is the invariant isDispatchInstanceName
+	// Explicit dash check first: this is the invariant removalpass.IsDispatchInstanceName
 	// depends on, so assert it unambiguously rather than only via the charset loop.
 	if strings.Contains(slug, "-") {
 		t.Fatalf("slug %q must NEVER contain a dash (isDispatchInstanceName's structural signature relies on slugs being dash-free)", slug)
@@ -909,7 +912,7 @@ func assertSlugShape(t *testing.T, slug string) {
 
 // TestDispatch_Name_SlugInInstanceAndSession verifies that --name "My Thing"
 // (1) produces an instance name that contains the underscore slug AND still ends
-// with the structural "-<8hex>" signature isDispatchInstanceName recognizes (the
+// with the structural "-<8hex>" signature removalpass.IsDispatchInstanceName recognizes (the
 // end-anchored regex is unaffected by underscores inside the slug), and (2)
 // forwards "--name my_thing-<token>" to the launched worker, where <token> is
 // the instance name's trailing 8 hex. It runs on the real random source, so a
@@ -949,10 +952,10 @@ func TestDispatch_Name_SlugInInstanceAndSession(t *testing.T) {
 	if !regexp.MustCompile(`^test-ws\+my_thing-[0-9a-f]{8}$`).MatchString(gotName) {
 		t.Errorf("instance name %q should be <config>+my_thing-<8hex>", gotName)
 	}
-	if !isDispatchInstanceName(gotName) {
+	if !removalpass.IsDispatchInstanceName(gotName) {
 		t.Errorf("instance name %q must still match isDispatchInstanceName (preserve the +<slug>-<8hex> signature)", gotName)
 	}
-	if !dispatchInstanceNameRe.MatchString(gotName) {
+	if !removalpass.DispatchInstanceNameRe.MatchString(gotName) {
 		t.Errorf("instance name %q must still end with -<8hex> after a +slug", gotName)
 	}
 	// The dispatch signature is purely structural (regex "\+[a-z0-9_]*-[0-9a-f]{8}$"):
@@ -972,7 +975,7 @@ func TestDispatch_Name_SlugInInstanceAndSession(t *testing.T) {
 		"tsuku-9333f04fbe4e":      false, // hook 12-hex (<config>-<sessionhex>, no "+")
 	}
 	for name, want := range matches {
-		if got := isDispatchInstanceName(name); got != want {
+		if got := removalpass.IsDispatchInstanceName(name); got != want {
 			t.Errorf("isDispatchInstanceName(%q) = %v, want %v", name, got, want)
 		}
 	}
@@ -983,8 +986,8 @@ func TestDispatch_Name_SlugInInstanceAndSession(t *testing.T) {
 	if forwarded != wantForwarded {
 		t.Errorf("launcher passthrough %v should contain \"--name %s\" (the instance's token)", gotPass, wantForwarded)
 	}
-	if !dispatchSessionNameRe.MatchString(forwarded) {
-		t.Errorf("forwarded name %q does not match %s", forwarded, dispatchSessionNamePattern)
+	if !authcheck.SessionNameRe.MatchString(forwarded) {
+		t.Errorf("forwarded name %q does not match %s", forwarded, authcheck.SessionNamePattern)
 	}
 }
 
@@ -1135,7 +1138,7 @@ func TestDispatch_EnvPassthroughUnsetAndReapKey(t *testing.T) {
 			req := reqs[0]
 			mapping := readSingleMappingJSON(t, root)
 			dispatchID, _ := mapping["dispatch_id"].(string)
-			if !validReapKey(dispatchID) {
+			if !removalpass.ValidReapKey(dispatchID) {
 				t.Fatalf("mapping dispatch_id = %q", dispatchID)
 			}
 
@@ -1203,7 +1206,7 @@ func TestDispatch_EnvDeclaredButAbsent(t *testing.T) {
 	if _, ok := envValue(t, reqs[0].Env, "ABSENT_PASS"); ok {
 		t.Error("an absent pass-through name reached the launch environment")
 	}
-	if !validReapKey(env[config.ReapKeyEnv]) {
+	if !removalpass.ValidReapKey(env[config.ReapKeyEnv]) {
 		t.Errorf("settings NIWA_REAP_KEY = %q", env[config.ReapKeyEnv])
 	}
 }
@@ -1328,7 +1331,7 @@ func TestDispatch_EnvCodexProcessOnly(t *testing.T) {
 	if _, ok := envValue(t, req.Env, "DROP_MARK"); ok {
 		t.Error("an unset name reached a Codex launch environment")
 	}
-	if v, _ := envValue(t, req.Env, config.ReapKeyEnv); !validReapKey(v) || v == "inherited-fake-key" {
+	if v, _ := envValue(t, req.Env, config.ReapKeyEnv); !removalpass.ValidReapKey(v) || v == "inherited-fake-key" {
 		t.Errorf("launch NIWA_REAP_KEY = %q, want the dispatch id", v)
 	}
 }

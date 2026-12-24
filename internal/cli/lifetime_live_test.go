@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
@@ -261,7 +262,7 @@ func (p *lifetimeProbe) read(j *lifetimeJob, at time.Duration) (lifetimeRead, er
 
 // classify is the class the wake would give j: retask's classify, run as the
 // wake's caller on this listing.
-func (p *lifetimeProbe) classify(j *lifetimeJob, rows []claudeSessionRow) string {
+func (p *lifetimeProbe) classify(j *lifetimeJob, rows []removalpass.ClaudeSessionRow) string {
 	run := &retaskRun{
 		ctx:     context.Background(),
 		v:       workerView{SessionID: j.session, ShortID: j.short, InstancePath: j.dir, Root: p.root},
@@ -319,7 +320,7 @@ func (j *lifetimeJob) changes(of func(lifetimeRead) string) string {
 
 // logAfterStop logs what j's job reads once claude stop has settled.
 func (p *lifetimeProbe) logAfterStop(t *testing.T, j *lifetimeJob) {
-	list := func(context.Context) ([]claudeSessionRow, error) { return p.list() }
+	list := func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return p.list() }
 	if waitSessionStopped(context.Background(), list, j.session, j.short, 15*time.Second, time.Second) == waitTimedOut {
 		t.Logf("%s: the stop didn't settle within 15s", j.name)
 	}

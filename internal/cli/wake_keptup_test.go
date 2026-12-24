@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -37,9 +39,9 @@ func stubKeptUp(t *testing.T, keptUp bool) {
 
 func stubFreeLock(t *testing.T) {
 	t.Helper()
-	old := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) { return func() {}, nil }
-	t.Cleanup(func() { tryInstanceLockFunc = old })
+	old := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) { return func() {}, nil }
+	t.Cleanup(func() { instancelock.TryFunc = old })
 }
 
 // A kept-up session with a met item is held kept-up with the wait and its
@@ -92,9 +94,9 @@ func TestWakeKeptUpHoldsOnlyWhatItShould(t *testing.T) {
 	t.Run("lock held", func(t *testing.T) {
 		w, home := wakeTestRun(t)
 		stubKeptUp(t, true)
-		old := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
-		t.Cleanup(func() { tryInstanceLockFunc = old })
+		old := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+		t.Cleanup(func() { instancelock.TryFunc = old })
 		if got := w.settleKeptUp(context.Background(), wakeTestSnapshot(liveIdle).View, retaskBusy); got != "" {
 			t.Fatalf("reason = %q, want none", got)
 		}
@@ -131,16 +133,16 @@ func TestWakePassHoldsAKeptUpSession(t *testing.T) {
 // keptUpObserved requires a turn that is over and every in-flight kind a
 // background shell or Monitor.
 func TestKeptUpObserved(t *testing.T) {
-	good := func() (workerObservation, jobState) {
+	good := func() (workerObservation, sessionlist.JobState) {
 		obs := workerObservation{Listed: true, ShortIDMatches: true, LiveProcess: true, JobStateKind: jobStateReadable}
 		obs.Row.Status = "busy"
 		obs.JobActivity.Readable = true
 		obs.JobActivity.Tempo = "idle"
-		js := jobState{InFlight: jobstate.InFlight{Tasks: 1, Kinds: []string{"local_bash"}, NothingQueued: true}}
+		js := sessionlist.JobState{InFlight: jobstate.InFlight{Tasks: 1, Kinds: []string{"local_bash"}, NothingQueued: true}}
 		return obs, js
 	}
 	type ob = workerObservation
-	type st = jobState
+	type st = sessionlist.JobState
 	cases := map[string]struct {
 		edit func(*ob, *st)
 		want bool

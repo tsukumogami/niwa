@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -136,7 +137,7 @@ func reclaimIfDeadClaim(dir string) bool {
 	if !isDeadClaim(dir) {
 		return false
 	}
-	release, err := tryInstanceLockFunc(dir, instanceLockHolder("create"))
+	release, err := instancelock.TryFunc(dir, instancelock.Holder("create"))
 	if err != nil {
 		return false
 	}

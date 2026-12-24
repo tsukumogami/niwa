@@ -6,6 +6,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 func TestFactsFromDocumentMapsEachField(t *testing.T) {
@@ -31,7 +32,7 @@ func TestFactsFromDocumentMapsEachField(t *testing.T) {
 		{
 			name: "mode not recorded reads interactive, a hold, activity at a time",
 			doc: clidoc.SessionFacts{
-				Mode:     clidoc.ModeFact{Value: "interactive", SetBy: clidoc.ModeSetByNotRecorded, Reason: modeNotRecordedReason},
+				Mode:     clidoc.ModeFact{Value: "interactive", SetBy: clidoc.ModeSetByNotRecorded, Reason: sessionlist.ModeNotRecordedReason},
 				Wait:     &clidoc.HeldForPerson{Reason: "asked", SetAt: at.Format(time.RFC3339)},
 				Activity: clidoc.Activity{State: clidoc.ActivityAt, At: at.Format(time.RFC3339)},
 			},

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -28,7 +30,7 @@ import (
 // workspace config under root. body is the table's lines.
 func appendBeforeRemoveConfig(t *testing.T, root, body string) {
 	t.Helper()
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +44,7 @@ func appendBeforeRemoveConfig(t *testing.T, root, body string) {
 // table with one holding command, by rewriting the file from its base.
 func setBeforeRemoveCommand(t *testing.T, root, base, command string) {
 	t.Helper()
-	if err := os.WriteFile(workspaceConfigPath(root), []byte(base), 0o644); err != nil {
+	if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte(base), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q", command))
@@ -74,7 +76,7 @@ func keptLines(out string) []string {
 // repeated reaps; once the command exits 0, the next reap removes it.
 func TestRemovalGate_RefusalSparesAndExitZeroRemoves(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	base, err := os.ReadFile(workspaceConfigPath(root))
+	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,9 +147,9 @@ func TestRemovalGate_NothingDeclaredStartsNoProcess(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho run >> '"+log+"'\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prev := onReapShell
-	onReapShell = stub
-	t.Cleanup(func() { onReapShell = prev })
+	prev := removalpass.OnReapShell
+	removalpass.OnReapShell = stub
+	t.Cleanup(func() { removalpass.OnReapShell = prev })
 
 	n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 	if err != nil {
@@ -209,7 +211,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, envOut, cwdOut, stdinOut))
 	}
 	delete(got, "NIWA_SESSION_IDS")
 	want := map[string]string{
-		"PATH":             configuredCommandPATH(root),
+		"PATH":             removalpass.ConfiguredCommandPATH(root),
 		"HOME":             os.Getenv("HOME"),
 		"NIWA_REMOVE_PATH": inst,
 		"NIWA_REMOVE_STEP": "reap",
@@ -265,8 +267,8 @@ func TestRemovalGate_ReasonIsBoundedAndSanitized(t *testing.T) {
 		t.Errorf("a control character or bidi override reached the line: %q", kept[0])
 	}
 	unquoted := strings.Trim(reason, `"`)
-	if len(unquoted) > maxRemovalGateReasonBytes {
-		t.Errorf("reason is %d bytes, want at most %d", len(unquoted), maxRemovalGateReasonBytes)
+	if len(unquoted) > removalpass.MaxRemovalGateReasonBytes {
+		t.Errorf("reason is %d bytes, want at most %d", len(unquoted), removalpass.MaxRemovalGateReasonBytes)
 	}
 	if !strings.HasSuffix(unquoted, "...") {
 		t.Errorf("a cut reason should end with ...: %q", unquoted)
@@ -303,9 +305,9 @@ func TestRemovalGate_TimeoutAndStartFailureSpare(t *testing.T) {
 		destroyed := stubDestroyAll(t)
 		out := captureReapStderr(t)
 		appendBeforeRemoveConfig(t, root, `command = "exit 0"`)
-		prev := onReapShell
-		onReapShell = filepath.Join(t.TempDir(), "no-such-shell")
-		t.Cleanup(func() { onReapShell = prev })
+		prev := removalpass.OnReapShell
+		removalpass.OnReapShell = filepath.Join(t.TempDir(), "no-such-shell")
+		t.Cleanup(func() { removalpass.OnReapShell = prev })
 
 		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatal(err)
@@ -328,8 +330,8 @@ func TestRemovalGate_CheckReturnsTheReasonWithoutPrinting(t *testing.T) {
 	inst := filepath.Join(root, "test-ws-check")
 
 	var out strings.Builder
-	gate := newRemovalGate(root, removeStepDestroy, &out)
-	allowed, reason := gate.check(inst, nil)
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepDestroy, &out)
+	allowed, reason := gate.Check(inst, nil)
 	if allowed {
 		t.Fatal("check allowed a path the command refused")
 	}
@@ -339,7 +341,7 @@ func TestRemovalGate_CheckReturnsTheReasonWithoutPrinting(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("check printed %q; it must print nothing", out.String())
 	}
-	if gate.ask(inst, nil) {
+	if gate.Ask(inst, nil) {
 		t.Fatal("ask allowed a path the command refused")
 	}
 	if want := "niwa: kept test-ws-check: " + reason + "\n"; out.String() != want {
@@ -355,12 +357,12 @@ func TestRemovalGate_SpentBudgetKeepsWithoutRunning(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "runs.log")
 	appendBeforeRemoveConfig(t, root, fmt.Sprintf(`command = "echo run >> '%s'; sleep 1; exit 0"`, log))
 
-	gate := newRemovalGate(root, removeStepReap, &strings.Builder{})
-	gate.budget = 500 * time.Millisecond
-	if allowed, _ := gate.check(filepath.Join(root, "first"), nil); allowed {
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &strings.Builder{})
+	gate.Budget = 500 * time.Millisecond
+	if allowed, _ := gate.Check(filepath.Join(root, "first"), nil); allowed {
 		t.Fatal("the first run outlived the budget and should have been cut")
 	}
-	allowed, reason := gate.check(filepath.Join(root, "second"), nil)
+	allowed, reason := gate.Check(filepath.Join(root, "second"), nil)
 	if allowed || !strings.Contains(reason, "time ran out") {
 		t.Errorf("second check = %v, %q; want kept because the time ran out", allowed, reason)
 	}
@@ -373,11 +375,11 @@ func TestRemovalGate_SpentBudgetKeepsWithoutRunning(t *testing.T) {
 // exists but doesn't parse keeps every path and says why.
 func TestRemovalGate_UnreadableConfigKeeps(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	if err := os.WriteFile(workspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
+	if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gate := newRemovalGate(root, removeStepReap, &strings.Builder{})
-	allowed, reason := gate.check(filepath.Join(root, "any"), nil)
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &strings.Builder{})
+	allowed, reason := gate.Check(filepath.Join(root, "any"), nil)
 	if allowed || !strings.Contains(reason, "could not read [session.before_remove]") {
 		t.Errorf("check = %v, %q; want kept because the configuration can't be read", allowed, reason)
 	}
@@ -407,7 +409,7 @@ func TestRemovalGate_SilentNonZeroNamesTheStatus(t *testing.T) {
 func backstopInstance(t *testing.T, root, name string) string {
 	t.Helper()
 	inst := makeReapInstance(t, root, name)
-	writeDispatchMarkerAt(t, inst, time.Now().Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, time.Now().Add(-2*removalpass.DispatchBackstopTTL))
 	return inst
 }
 
@@ -423,7 +425,7 @@ func gateLogCommand(t *testing.T) (command, logPath string) {
 	return forgeEnded(t) + fmt.Sprintf(`printf '%%s|%%s\n' "$NIWA_REMOVE_STEP" "$NIWA_SESSION_IDS" >> '%s'`, logPath), logPath
 }
 
-// stubShellLogging points onReapShell at a script that logs each start and
+// stubShellLogging points removalpass.OnReapShell at a script that logs each start and
 // exits 1, and returns the log, which exists only if something started.
 func stubShellLogging(t *testing.T) string {
 	t.Helper()
@@ -432,9 +434,9 @@ func stubShellLogging(t *testing.T) string {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho run >> '"+log+"'\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prev := onReapShell
-	onReapShell = stub
-	t.Cleanup(func() { onReapShell = prev })
+	prev := removalpass.OnReapShell
+	removalpass.OnReapShell = stub
+	t.Cleanup(func() { removalpass.OnReapShell = prev })
 	return log
 }
 
@@ -444,7 +446,7 @@ func stubShellLogging(t *testing.T) string {
 // no session ids. Once the command exits 0, the backstop removes it.
 func TestRemovalGate_BackstopRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	base, err := os.ReadFile(workspaceConfigPath(root))
+	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,8 +470,8 @@ func TestRemovalGate_BackstopRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 	if kept := keptLines(out.String()); len(kept) != 1 || kept[0] != want {
 		t.Errorf("spare lines = %q, want [%q]", kept, want)
 	}
-	if runs := onReapRuns(t, log); len(runs) != 1 || runs[0] != removeStepReapBackstop+"|" {
-		t.Errorf("gate runs = %q, want one with step %s and no session ids", runs, removeStepReapBackstop)
+	if runs := onReapRuns(t, log); len(runs) != 1 || runs[0] != removalpass.RemoveStepReapBackstop+"|" {
+		t.Errorf("gate runs = %q, want one with step %s and no session ids", runs, removalpass.RemoveStepReapBackstop)
 	}
 
 	setBeforeRemoveCommand(t, root, string(base), logCmd+"; exit 0")
@@ -483,8 +485,8 @@ func TestRemovalGate_BackstopRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 	if _, err := os.Stat(inst); !os.IsNotExist(err) {
 		t.Errorf("instance still on disk after an allowing gate: %v", err)
 	}
-	if runs := onReapRuns(t, log); len(runs) != 2 || runs[1] != removeStepReapBackstop+"|" {
-		t.Errorf("gate runs = %q, want a second with step %s and no session ids", runs, removeStepReapBackstop)
+	if runs := onReapRuns(t, log); len(runs) != 2 || runs[1] != removalpass.RemoveStepReapBackstop+"|" {
+		t.Errorf("gate runs = %q, want a second with step %s and no session ids", runs, removalpass.RemoveStepReapBackstop)
 	}
 }
 
@@ -498,7 +500,7 @@ func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 	root := setupDispatchWorkspace(t)
 	onReapCmd, onReapLog := onReapLogCommand(t)
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q", onReapCmd))
-	base, err := os.ReadFile(workspaceConfigPath(root))
+	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,9 +626,9 @@ func TestRemovalGate_BackstopWithinTimeoutAndStartFailure(t *testing.T) {
 		destroyed := stubDestroyAll(t)
 		out := captureReapStderr(t)
 		appendBeforeRemoveConfig(t, root, `command = "exit 0"`)
-		prev := onReapShell
-		onReapShell = filepath.Join(t.TempDir(), "no-such-shell")
-		t.Cleanup(func() { onReapShell = prev })
+		prev := removalpass.OnReapShell
+		removalpass.OnReapShell = filepath.Join(t.TempDir(), "no-such-shell")
+		t.Cleanup(func() { removalpass.OnReapShell = prev })
 
 		n, err := reapBackstop(root, t.TempDir(), time.Now())
 		if err != nil {
@@ -661,7 +663,7 @@ func checkBackstopBudget(t *testing.T, root, firstTimeout, thirdTimeout string, 
 	destroyed := stubDestroyAll(t)
 	out := captureReapStderr(t)
 
-	before := configuredCommandStarts.Load()
+	before := removalpass.ConfiguredCommandStarts.Load()
 	start := time.Now()
 	n, err := reapBackstop(root, t.TempDir(), time.Now())
 	if err != nil {
@@ -697,7 +699,7 @@ func checkBackstopBudget(t *testing.T, root, firstTimeout, thirdTimeout string, 
 	if timedOut != 3 || ranOut != 1 || !strings.Contains(kept[3], "time ran out") {
 		t.Errorf("timed out %d, time ran out %d, want 3 then 1:\n%s", timedOut, ranOut, out.String())
 	}
-	if runs := configuredCommandStarts.Load() - before; runs != 3 {
+	if runs := removalpass.ConfiguredCommandStarts.Load() - before; runs != 3 {
 		t.Errorf("the command started %d times, want 3 (the fourth must not start)", runs)
 	}
 }
@@ -729,12 +731,12 @@ func TestRemovalGate_BackstopBudget(t *testing.T) {
 // the elapsed time only tells a pass that cut its runs from one that waited
 // for a 300-second sleep.
 func TestRemovalGate_BackstopBudgetScaled(t *testing.T) {
-	prev := defaultRemovalGateBudget
-	defaultRemovalGateBudget = 2500 * time.Millisecond
-	t.Cleanup(func() { defaultRemovalGateBudget = prev })
-	base, before := time.Now(), configuredCommandStarts.Load()
+	prev := removalpass.DefaultRemovalGateBudget
+	removalpass.DefaultRemovalGateBudget = 2500 * time.Millisecond
+	t.Cleanup(func() { removalpass.DefaultRemovalGateBudget = prev })
+	base, before := time.Now(), removalpass.ConfiguredCommandStarts.Load()
 	stubRemovalGateClock(t, func() time.Time {
-		return base.Add(time.Duration(configuredCommandStarts.Load()-before) * time.Second)
+		return base.Add(time.Duration(removalpass.ConfiguredCommandStarts.Load()-before) * time.Second)
 	})
 	root := setupHookWorkspace(t, true)
 	backstopBudgetInstances(t, root)
@@ -745,9 +747,9 @@ func TestRemovalGate_BackstopBudgetScaled(t *testing.T) {
 // stubRemovalGateClock counts gates' budgets on now for the test.
 func stubRemovalGateClock(t *testing.T, now func() time.Time) {
 	t.Helper()
-	prev := removalGateNow
-	removalGateNow = now
-	t.Cleanup(func() { removalGateNow = prev })
+	prev := removalpass.RemovalGateNow
+	removalpass.RemovalGateNow = now
+	t.Cleanup(func() { removalpass.RemovalGateNow = prev })
 }
 
 // TestRemovalGate_BudgetCountsTimeBetweenRuns: the budget is wall time from
@@ -760,18 +762,18 @@ func TestRemovalGate_BudgetCountsTimeBetweenRuns(t *testing.T) {
 	stubRemovalGateClock(t, func() time.Time { return now })
 	root := setupHookWorkspace(t, true)
 	appendBeforeRemoveConfig(t, root, `command = "exit 0"`)
-	gate := newRemovalGate(root, removeStepReap, &bytes.Buffer{})
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &bytes.Buffer{})
 
-	if allowed, reason := gate.check(filepath.Join(root, "test-ws-first"), nil); !allowed {
+	if allowed, reason := gate.Check(filepath.Join(root, "test-ws-first"), nil); !allowed {
 		t.Fatalf("the first path was kept: %s", reason)
 	}
-	now = now.Add(defaultRemovalGateBudget)
-	before := configuredCommandStarts.Load()
-	allowed, reason := gate.check(filepath.Join(root, "test-ws-late"), nil)
+	now = now.Add(removalpass.DefaultRemovalGateBudget)
+	before := removalpass.ConfiguredCommandStarts.Load()
+	allowed, reason := gate.Check(filepath.Join(root, "test-ws-late"), nil)
 	if allowed || !strings.Contains(reason, "time ran out") {
 		t.Errorf("late path: allowed %v, reason %q; want it kept because the time ran out", allowed, reason)
 	}
-	if runs := configuredCommandStarts.Load() - before; runs != 0 {
+	if runs := removalpass.ConfiguredCommandStarts.Load() - before; runs != 0 {
 		t.Errorf("the command started %d times after the budget was spent, want 0", runs)
 	}
 }
@@ -800,8 +802,8 @@ func TestRemovalGate_ExitZeroDuringTheKillKeeps(t *testing.T) {
 				"command = \"while [ ! -e '%s' ]; do sleep 0.05; done; exit 0\"\ntimeout = \"1s\"", release))
 
 			var reaped atomic.Bool
-			prev := killConfiguredCommand
-			killConfiguredCommand = func(shellPid int) error {
+			prev := removalpass.KillConfiguredCommand
+			removalpass.KillConfiguredCommand = func(shellPid int) error {
 				if err := os.WriteFile(release, nil, 0o644); err != nil {
 					t.Error(err)
 				}
@@ -813,7 +815,7 @@ func TestRemovalGate_ExitZeroDuringTheKillKeeps(t *testing.T) {
 				}
 				return prev(shellPid)
 			}
-			t.Cleanup(func() { killConfiguredCommand = prev })
+			t.Cleanup(func() { removalpass.KillConfiguredCommand = prev })
 
 			n, err := reapBackstop(root, t.TempDir(), time.Now())
 			if err != nil {
@@ -843,8 +845,8 @@ func TestRemovalGate_TimeoutKillsTheGroup(t *testing.T) {
 	appendBeforeRemoveConfig(t, root, fmt.Sprintf(
 		"command = \"(: > '%s'; exec sleep 300) & exec sleep 300\"\ntimeout = \"1s\"", up))
 	var shell atomic.Int64
-	shipped := killConfiguredCommand
-	killConfiguredCommand = func(shellPid int) error {
+	shipped := removalpass.KillConfiguredCommand
+	removalpass.KillConfiguredCommand = func(shellPid int) error {
 		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			if _, err := os.Stat(up); err == nil {
 				shell.Store(int64(shellPid))
@@ -853,10 +855,10 @@ func TestRemovalGate_TimeoutKillsTheGroup(t *testing.T) {
 		}
 		return shipped(shellPid)
 	}
-	t.Cleanup(func() { killConfiguredCommand = shipped })
-	gate := newRemovalGate(root, removeStepReap, &bytes.Buffer{})
+	t.Cleanup(func() { removalpass.KillConfiguredCommand = shipped })
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &bytes.Buffer{})
 
-	if allowed, reason := gate.check(filepath.Join(root, "test-ws-slow"), nil); allowed || !strings.Contains(reason, "timed out after 1s") {
+	if allowed, reason := gate.Check(filepath.Join(root, "test-ws-slow"), nil); allowed || !strings.Contains(reason, "timed out after 1s") {
 		t.Errorf("allowed %v, reason %q; want it kept on the timeout", allowed, reason)
 	}
 	pgid := int(shell.Load())

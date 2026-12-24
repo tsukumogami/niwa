@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/store"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -79,16 +81,16 @@ func useFailingVault(t *testing.T, v failingVault, limit time.Duration) {
 	if err := reg.Register(v); err != nil {
 		t.Fatal(err)
 	}
-	prev := resolveHookSecrets
-	resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	prev := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
 		req.Registry = reg
 		req.GlobalConfigDir = ""
 		req.ConfigSourceURL = ""
 		req.SkipCredentialSync = true
 		req.Timeout = limit
-		return workspace.ResolveHookSecrets(context.Background(), req)
+		return workspace.ResolveHookSecrets(ctx, req)
 	}
-	t.Cleanup(func() { resolveHookSecrets = prev })
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 }
 
@@ -129,7 +131,7 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log), log
 
 func appendConfigText(t *testing.T, root, text string) {
 	t.Helper()
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}

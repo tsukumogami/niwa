@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -88,7 +89,7 @@ func runProfileFixtureDispatch(t *testing.T, c profileFixtureCase, prep func(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	for i, el := range argv {
 		el = strings.ReplaceAll(el, got.root, profileFixtureRoot)
 		if home != "" {

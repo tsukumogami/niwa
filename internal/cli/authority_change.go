@@ -11,8 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -368,7 +370,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 	// read leaves the no-op test to the recorded grant and refuses any
 	// change a bound would have to hold.
 	policy, _, perr := loadAuthorityPolicy(root)
-	grants := grantResolver{root: root, policy: policy}
+	grants := authcheck.GrantResolver{Root: root, Policy: policy}
 	var entry authority.HistoryEntry
 	err = workspace.RewriteAuthorityRecord(root, c.InstancePath, c.DispatchID, func(rec *authority.Record) error {
 		// Every check that reads the target's record reads the copy at
@@ -387,7 +389,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		}
 		r := req
 		if perr == nil {
-			r.Held = authority.HeldAuthorities(grants.grant(*rec))
+			r.Held = authority.HeldAuthorities(grants.Grant(*rec))
 		}
 		added, removed, move := authority.Delta(*rec, r)
 		passAdded, passRemoved := authority.PassOnDelta(*rec, r)
@@ -418,7 +420,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 	}
 	doc := authorityChangeDoc{
 		Schema:     clidoc.KindAuthorityChange,
-		Session:    sessionIdentity(c),
+		Session:    sessionlist.Identity(c),
 		DispatchID: c.DispatchID,
 		Entry:      json.RawMessage("null"),
 	}
@@ -585,20 +587,20 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 // session dispatched. A grant addition's two shares count what the changer
 // and the target's dispatchers pass on to rec without holding, so a carrier
 // may add what it passes on. A pass-on right given is held to what the
-// target's dispatchers hold themselves (rightDispatcherShare), never what
+// target's dispatchers hold themselves (RightDispatcherShare), never what
 // they only pass on, so the right stays one hop.
-func changeBounds(grants grantResolver, changer *authorityChanger, rec authority.Record) authority.ChangeBounds {
-	e := authority.EffectivePolicy(grants.policy)
+func changeBounds(grants authcheck.GrantResolver, changer *authorityChanger, rec authority.Record) authority.ChangeBounds {
+	e := authority.EffectivePolicy(grants.Policy)
 	b := authority.ChangeBounds{
 		Ceiling:            e.GrantCeiling,
 		CeilingSource:      e.GrantCeilingSource,
 		LevelCeiling:       e.LevelCeiling,
 		LevelCeilingSource: e.LevelCeilingSource,
-		Dispatcher:         grants.dispatcherShare(rec),
-		RightDispatcher:    grants.rightDispatcherShare(rec),
+		Dispatcher:         grants.DispatcherShare(rec),
+		RightDispatcher:    grants.RightDispatcherShare(rec),
 	}
 	if changer != nil {
-		share := grants.changerShare(changer.sessionID, changer.dispatchID, rec)
+		share := grants.ChangerShare(changer.sessionID, changer.dispatchID, rec)
 		b.Changer = &share
 	}
 	return b

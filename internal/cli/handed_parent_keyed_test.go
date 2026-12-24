@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -107,8 +108,8 @@ func olderHandedStopFixture(t *testing.T) *stopFixture {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	seedOlderHandedWorker(t, f.root, tgtAlpha)
 	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 	return f
@@ -290,7 +291,7 @@ func TestHandedParentOfAKeyedSession_WaitSetCountsTheWorker(t *testing.T) {
 	giveCallerKey(t, f.root, waitTestSession, lineageManagerBKey)
 	f.linkedMapping(t, waitTestChild, "", workspace.MappingOriginDispatch, waitTestSession, linksource.None)
 	asOlderHandedEntry(t, f.root, waitTestDispatchID(waitTestChild), waitTestSession)
-	f.rows = []claudeSessionRow{{ID: waitTestChild[:8], SessionID: waitTestChild}}
+	f.rows = []removalpass.ClaudeSessionRow{{ID: waitTestChild[:8], SessionID: waitTestChild}}
 	out, err := f.run(t, "set", "--reason", "need the API key", "--json")
 	assertWaitRefused(t, err, out, waitSetCommand, clidoc.ReasonHasDependants)
 	if _, serr := os.Stat(f.holdFile(waitTestSession)); !errors.Is(serr, fs.ErrNotExist) {

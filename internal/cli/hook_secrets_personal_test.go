@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -96,13 +97,13 @@ func useTwoVaults(t *testing.T, personal string) {
 	if err := reg.Register(twoVaults{}); err != nil {
 		t.Fatal(err)
 	}
-	prev := resolveHookSecrets
-	resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	prev := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
 		req.Registry = reg
 		req.SkipCredentialSync = true
-		return workspace.ResolveHookSecrets(context.Background(), req)
+		return workspace.ResolveHookSecrets(ctx, req)
 	}
-	t.Cleanup(func() { resolveHookSecrets = prev })
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	if personal == "" {
 		return
@@ -236,7 +237,7 @@ func TestOnReapRunsWithoutASecretThePersonalConfigCannotGive(t *testing.T) {
 secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
 
 			var buf bytes.Buffer
-			if got := newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != onReapSucceeded {
+			if got := removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != removalpass.OnReapSucceeded {
 				t.Fatalf("the run did not succeed: %s", buf.String())
 			}
 			if got := readCleanupLog(t, log); got != lengths[c.name] {
@@ -255,6 +256,29 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, log))
 	}
 }
 
+// onReapSecretsRequest is what an on-reap command listing STORE_ACCESS_KEY, in
+// a new workspace that breaks has changed, asks the resolver for.
+func onReapSecretsRequest(t *testing.T, breaks func(root string)) workspace.HookSecretsRequest {
+	t.Helper()
+	root := setupHookWorkspace(t, true)
+	appendConfigText(t, root, teamVaultDecls)
+	appendOnReapConfig(t, root, "command = \"true\"\nsecrets = [\"STORE_ACCESS_KEY\"]")
+	breaks(root)
+	var got []workspace.HookSecretsRequest
+	prev := removalpass.ResolveHookSecrets
+	defer func() { removalpass.ResolveHookSecrets = prev }()
+	removalpass.ResolveHookSecrets = func(_ context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		got = append(got, req)
+		return nil
+	}
+	var buf bytes.Buffer
+	removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+	if len(got) != 1 {
+		t.Fatalf("the resolver was asked %d times, want once:\n%s", len(got), buf.String())
+	}
+	return got[0]
+}
+
 // The personal config has its own file. One niwa can't load beside it doesn't
 // make the resolver pass it over.
 func TestHookSecretsRequestKeepsThePersonalConfigBesideABrokenOne(t *testing.T) {
@@ -266,7 +290,7 @@ func TestHookSecretsRequestKeepsThePersonalConfigBesideABrokenOne(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := hookSecretsRequest(t.TempDir(), &config.WorkspaceConfig{}, []string{"A_KEY"}, time.Second).GlobalConfigDir; got != want {
+	if got := onReapSecretsRequest(t, func(string) {}).GlobalConfigDir; got != want {
 		t.Errorf("personal config directory = %q, want %q", got, want)
 	}
 }
@@ -280,13 +304,7 @@ func TestHookSecretsHaveNoValueWhenThePersonalConfigCannotBeLookedFor(t *testing
 	if _, err := config.GlobalConfigDir(); err == nil {
 		t.Skip("this system finds a home directory without HOME")
 	}
-	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, ".niwa", "workspace.toml"), "[workspace]\nname = \"ws\"\n"+teamVaultDecls)
-	res, err := config.Load(filepath.Join(root, ".niwa", "workspace.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := resolveHookSecrets(hookSecretsRequest(root, res.Config, []string{"STORE_ACCESS_KEY"}, time.Second))
+	h := removalpass.ResolveHookSecrets(context.Background(), onReapSecretsRequest(t, func(string) {}))
 	if want := "STORE_ACCESS_KEY (" + string(workspace.CauseSecretUnreadable) + ")"; h.DescribeMissing() != want {
 		t.Errorf("missing is %q, want %q", h.DescribeMissing(), want)
 	}
@@ -315,8 +333,11 @@ exit 1
 
 			var warned []string
 			g := newAnswerGate(f.home, answerPassBudget)
-			g.warn = func(line string) { warned = append(warned, line) }
-			g.answerSecrets(f.root, "leave-standing", config.SessionAnswerCommand{Secrets: []string{"STORE_ACCESS_KEY", "STORE_SECRET_KEY"}})
+			g.Warn = func(line string) { warned = append(warned, line) }
+			m := observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}
+			if v, err := actAnswers(g, m, observe.UnstickRequest{Class: f.class}, f.now); err == nil {
+				t.Errorf("a command that failed settled something: %+v", v)
+			}
 			names, _, _ := strings.Cut(c.missing, " (")
 			out := strings.Join(warned, "\n")
 			for _, want := range []string{"no value for " + names, c.warned, "the command runs without them"} {

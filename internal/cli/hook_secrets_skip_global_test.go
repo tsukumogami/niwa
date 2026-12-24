@@ -41,13 +41,9 @@ func TestCleanupUsesNoPersonalValueWithSkipGlobal(t *testing.T) {
 // When the state that holds the choice can't be read, niwa can't tell whether
 // the personal config counts, so no listed name gets a value.
 func TestHookSecretsRequestWithAnUnreadableStateFindsNoPersonalConfig(t *testing.T) {
-	root := setupHookWorkspace(t, true)
-	cfg, err := loadWorkspaceConfig(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, filepath.Join(root, workspace.StateDir, workspace.StateFile), "{")
-	req := hookSecretsRequest(root, cfg, nil, 0)
+	req := onReapSecretsRequest(t, func(root string) {
+		writeTestFile(t, filepath.Join(root, workspace.StateDir, workspace.StateFile), "{")
+	})
 	if req.GlobalConfigErr == nil || req.GlobalConfigDir != "" {
 		t.Errorf("dir %q, error %v; want an error and no directory", req.GlobalConfigDir, req.GlobalConfigErr)
 	}

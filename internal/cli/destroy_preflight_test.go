@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,8 +62,8 @@ func gateRuns(t *testing.T, log string) []string {
 	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
 
-func runningRow(sid string) claudeSessionRow {
-	return claudeSessionRow{ID: sid[:8], SessionID: sid, PID: 4242, Status: "busy"}
+func runningRow(sid string) removalpass.ClaudeSessionRow {
+	return removalpass.ClaudeSessionRow{ID: sid[:8], SessionID: sid, PID: 4242, Status: "busy"}
 }
 
 func TestDestroyPreflight_RunningSessionRefuses(t *testing.T) {
@@ -70,7 +71,7 @@ func TestDestroyPreflight_RunningSessionRefuses(t *testing.T) {
 		root := destroyTestSetup(t, []string{"alpha", "beta"})
 		instance := filepath.Join(root, "alpha")
 		mapNamedSession(t, root, ownerSID, instance, "fix-thing")
-		fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+		fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}}
 		installFakeClaudeSessions(t, &fake)
 		chdirTo(t, root)
 		stderr := quietDestroyCmd()
@@ -96,7 +97,7 @@ func TestDestroyPreflight_RunningSessionRefuses(t *testing.T) {
 		root := destroyTestSetup(t, []string{"alpha"})
 		instance := filepath.Join(root, "alpha")
 		writeTestMapping(t, root, ownerSID, instance, "claude")
-		fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+		fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}}
 		installFakeClaudeSessions(t, &fake)
 		chdirTo(t, root)
 		stderr := quietDestroyCmd()
@@ -117,7 +118,7 @@ func TestDestroyPreflight_RunningSessionAndGateBothListed(t *testing.T) {
 	instance := filepath.Join(root, "alpha")
 	mapNamedSession(t, root, ownerSID, instance, "fix-thing")
 	log := declareLoggingGate(t, root, "/alpha")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	stderr := quietDestroyCmd()
@@ -144,7 +145,7 @@ func TestDestroyPreflight_ForceOverridesAndRemoves(t *testing.T) {
 	instance := filepath.Join(root, "alpha")
 	mapNamedSession(t, root, ownerSID, instance, "fix-thing")
 	declareLoggingGate(t, root, "/alpha")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	stderr := quietDestroyCmd()
@@ -173,7 +174,7 @@ func TestDestroyPreflight_WorkspaceRefusesAsAWhole(t *testing.T) {
 	beta := filepath.Join(root, "beta")
 	mapNamedSession(t, root, ownerSID, alpha, "fix-thing")
 	log := declareLoggingGate(t, root, "/beta")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{runningRow(ownerSID)}}
 	installFakeClaudeSessions(t, &fake)
 	chdirTo(t, root)
 	stderr := quietDestroyCmd()
@@ -237,8 +238,8 @@ func TestDestroyPreflight_ListingFailure(t *testing.T) {
 		}
 		// A keep that holds nothing: the answer is could-not-check and the
 		// way out is running destroy again, never --force.
-		var ar *answeredRefusal
-		if !errors.As(err, &ar) || ar.answer != clidoc.AnswerCouldNotCheck {
+		var ar *removalpass.AnsweredRefusal
+		if !errors.As(err, &ar) || ar.Answer != clidoc.AnswerCouldNotCheck {
 			t.Errorf("error %v carries no could-not-check answer", err)
 		}
 		if strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "run niwa destroy again") {
@@ -288,7 +289,7 @@ func TestDestroyPreflight_NothingNeedsItBehavesAsBefore(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha", "beta"})
 	instance := filepath.Join(root, "alpha")
 	writeTestMapping(t, root, ownerSID, instance, "claude")
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}}
 	installFakeClaudeSessions(t, &fake)
 
 	log := filepath.Join(t.TempDir(), "shell.log")
@@ -296,9 +297,9 @@ func TestDestroyPreflight_NothingNeedsItBehavesAsBefore(t *testing.T) {
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho run >> '"+log+"'\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prev := onReapShell
-	onReapShell = stub
-	t.Cleanup(func() { onReapShell = prev })
+	prev := removalpass.OnReapShell
+	removalpass.OnReapShell = stub
+	t.Cleanup(func() { removalpass.OnReapShell = prev })
 
 	chdirTo(t, root)
 	stderr := quietDestroyCmd()
@@ -338,8 +339,8 @@ func TestDestroyPreflight_WorkspaceListingFailureIsCouldNotCheck(t *testing.T) {
 	if err == nil {
 		t.Fatal("destroy --workspace succeeded")
 	}
-	var ar *answeredRefusal
-	if !errors.As(err, &ar) || ar.answer != clidoc.AnswerCouldNotCheck {
+	var ar *removalpass.AnsweredRefusal
+	if !errors.As(err, &ar) || ar.Answer != clidoc.AnswerCouldNotCheck {
 		t.Errorf("error %v carries no could-not-check answer", err)
 	}
 	if strings.Contains(err.Error(), "still needed") || !strings.Contains(err.Error(), "a check couldn't run") {

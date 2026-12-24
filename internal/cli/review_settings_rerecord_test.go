@@ -110,7 +110,7 @@ func TestReviewSettingsRerecord_NiwasOwnWriteDoesNotKeep(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, inst := newRerecordInstance(t, tc.provisioned)
-			if err := watch.ApplyReviewSettings(inst, true, false); err != nil {
+			if err := watch.ApplyReviewSettings(inst, true); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			kept, out := rerecordVerdict(t, root, inst)
@@ -141,14 +141,14 @@ func TestReviewSettingsRerecord_ALaterChangeStillKeeps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, inst := newRerecordInstance(t, tc.provisioned)
-			if err := watch.ApplyReviewSettings(inst, true, false); err != nil {
+			if err := watch.ApplyReviewSettings(inst, true); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			if !tc.reapply {
 				appendByte(t, inst)
 			} else {
 				addForeignKey(t, inst)
-				if err := watch.ApplyReviewSettings(inst, true, false); err != nil {
+				if err := watch.ApplyReviewSettings(inst, true); err != nil {
 					t.Fatalf("re-applying the review settings: %v", err)
 				}
 			}

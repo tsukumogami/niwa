@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -109,7 +110,7 @@ func TestSessionsListCarriesModeAndActivity(t *testing.T) {
 	if l := listLine(t, out, listTestPlain); strings.Contains(l, "interactive") || strings.Contains(l, "auto") {
 		t.Errorf("plain session's line has a mode: %q", l)
 	}
-	if strings.Contains(out, inSessionMarker) || strings.Contains(out, modeNotRecordedReason) {
+	if strings.Contains(out, inSessionMarker) || strings.Contains(out, sessionlist.ModeNotRecordedReason) {
 		t.Errorf("listing prints message text or a reason:\n%s", out)
 	}
 }

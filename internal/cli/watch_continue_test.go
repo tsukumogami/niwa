@@ -20,6 +20,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -147,6 +149,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			SessionID:     watchCharSessionID,
 			ShortID:       watchCharShortID,
 			ReapKey:       watchContinueReapKey,
+			GuardPath:     watch.GuardPath(),
 			// The order fields as a stage writes them, matching the pass
 			// fixture's search listing, so a pass's prune finds nothing to
 			// refresh and a test that a pass leaves the record alone still
@@ -170,8 +173,8 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	if setup.BeforeApply != nil {
 		setup.BeforeApply(t, f.inst)
 	}
-	ask := resolveAskPosture(io.Discard, f.inst, sandbox)
-	if err := watch.ApplyReviewSettings(f.inst, sandbox, ask); err != nil {
+	seedReviewInstanceTrust(io.Discard, f.inst, sandbox)
+	if err := watch.ApplyReviewSettings(f.inst, sandbox); err != nil {
 		t.Fatalf("staging the review settings: %v", err)
 	}
 	f.stageDigest, err = watch.ReviewSettingsDigest(f.inst)
@@ -236,15 +239,15 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 // to record events, and replaces the head fetch and the stage's capture.
 // installWatchCharFakes' cleanup restores the fetch, capture and stop seams.
 func (f *watchContinueFixture) installSeams(t *testing.T) {
-	prevList, prevWake := listClaudeSessionsFunc, retaskWakeFunc
-	t.Cleanup(func() { listClaudeSessionsFunc, retaskWakeFunc = prevList, prevWake })
+	prevList, prevWake := removalpass.ListClaudeSessionsFunc, retaskWakeFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, retaskWakeFunc = prevList, prevWake })
 
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
-		rows, err := realListClaudeSessions(ctx)
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		rows, err := removalpass.RealListClaudeSessions(ctx)
 		state := "absent"
 		if row, ok := findSessionRow(rows, watchCharSessionID); ok {
 			state = "stopped"
-			if row.running() {
+			if row.Running() {
 				state = "running"
 			}
 		}
@@ -648,9 +651,9 @@ func TestContinueReview_LockHeldDefers(t *testing.T) {
 
 	t.Run("unsupported", func(t *testing.T) {
 		f := newWatchContinueFixture(t, false, nil)
-		prev := tryInstanceLockFunc
-		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
-		t.Cleanup(func() { tryInstanceLockFunc = prev })
+		prev := instancelock.TryFunc
+		instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockUnsupported }
+		t.Cleanup(func() { instancelock.TryFunc = prev })
 		before := f.recordBytes(t)
 
 		out, _, err := f.run(t)

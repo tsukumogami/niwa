@@ -107,7 +107,7 @@ func TestDocGateRefusalsAreNiwas(t *testing.T) {
 		StoresRoot: storesRoot,
 		KotoHome:   filepath.Join(t.TempDir(), ".koto"),
 	}
-	if err := watch.ApplyDocumentSettings(inst, false, store); err != nil {
+	if err := watch.ApplyDocumentSettings(inst, store, "flow"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))
@@ -159,7 +159,7 @@ func TestDocGateRefusalsAreNiwas(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr strings.Builder
-	if code := watch.GuardFSDecisionStore(strings.NewReader(string(input)), &stdout, &stderr, inst, store.Live, false); code != 2 {
+	if code := watch.GuardFSApprove(strings.NewReader(string(input)), &stdout, &stderr, inst, store.Live, watch.ApproveInside); code != 2 {
 		t.Fatalf("the filesystem guard let a Write outside the instance through: exit %d, want 2", code)
 	}
 	if !strings.Contains(stderr.String(), docGateWriteRefusal) {

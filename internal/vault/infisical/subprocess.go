@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
@@ -101,7 +102,8 @@ func childEnv(base, extras []string) []string {
 // with the niwa-specific subprocess hygiene invariants:
 //
 //   - cmd.Env = nil (inherit the parent's environment unchanged)
-//     unless the call passes env extras. Only the export passes any:
+//     unless the call passes env extras or NIWA_RESPONSE_FILE is set,
+//     which the child never gets. Only the export passes extras:
 //     the token niwa minted, as universalAuthTokenEnvVar. Extras
 //     replace same-name inherited entries and touch nothing else; with
 //     none, the Infisical CLI reads its own auth from INFISICAL_TOKEN /
@@ -145,10 +147,15 @@ func (defaultCommander) Run(ctx context.Context, name string, args []string, env
 
 	cmd := exec.CommandContext(ctx, name, args...)
 	// With no extras, Env stays nil and the child inherits the parent's
-	// environment unchanged, so the Infisical CLI sees INFISICAL_TOKEN
+	// environment unchanged (but see below for NIWA_RESPONSE_FILE), so
+	// the Infisical CLI sees INFISICAL_TOKEN
 	// (or equivalent) as the user set it. Extras go to this child only:
 	// niwa's own environment is never modified.
 	cmd.Env = childEnv(os.Environ(), env)
+	if _, set := os.LookupEnv(enginebase.ResponseFileEnv); set {
+		// Only a program that uses niwa as a library still has it here.
+		cmd.Env = append(enginebase.ChildEnviron(), env...)
+	}
 	cmd.Stdin = devNull
 	stdout := &cappedBuffer{limit: maxStdoutBytes}
 	stderr := &cappedBuffer{limit: maxStderrBytes, keepStatusLine: true}

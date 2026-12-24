@@ -57,7 +57,10 @@ main() {
     # Get latest release tag
     printf "Fetching latest release...\n"
     if [ -n "${GITHUB_TOKEN:-}" ]; then
-        LATEST=$(curl -fsSL -H "Authorization: token $GITHUB_TOKEN" "$API_URL" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+        # The header goes to curl on standard input: as an argument, anyone on
+        # this machine could read the token in the process list. printf is a
+        # shell builtin, so it starts no process that would show it either.
+        LATEST=$(printf 'header = "Authorization: token %s"\n' "$GITHUB_TOKEN" | curl -fsSL --config - "$API_URL" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
     else
         LATEST=$(curl -fsSL "$API_URL" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
     fi

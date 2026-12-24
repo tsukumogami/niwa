@@ -15,7 +15,7 @@ import (
 const testConvID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 // writeJobStateFile writes a fake ~/.claude/jobs/<short>/state.json with the
-// given fields so the continuation readers (readJobState / instanceHasLiveJob)
+// given fields so the continuation readers (readJobState / removalpass.InstanceHasLiveJob)
 // resolve it. Only the fields the classifier reads are set from js; sessionId and
 // cwd are always written so both the prefix scan and the cwd scan match.
 func writeJobStateFile(t *testing.T, jobsDir, short, sessionID, cwd string, extra map[string]any) {
@@ -81,11 +81,11 @@ const testRecordDigest = `{"v":1,"f":{}}`
 
 // testRespawn is the saved options of an unsandboxed review stage: what
 // watchReviewLaunch passes, minus the sandbox's --strict-mcp-config.
-var testRespawn = []any{"--name", "watch_acme_api_42", "--settings", `{"env":{"NIWA_REAP_KEY":"k"}}`}
+var testRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--settings", `{"env":{"NIWA_REAP_KEY":"k"}}`}
 
 // testSandboxedRespawn is what a sandboxed review stage saves: its settings
 // document carries the strictAllowlist setting beside env.
-var testSandboxedRespawn = []any{"--name", "watch_acme_api_42", "--strict-mcp-config", "--settings", `{"env":{"NIWA_REAP_KEY":"k"},"sandbox":{"network":{"strictAllowlist":true}}}`}
+var testSandboxedRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--strict-mcp-config", "--settings", `{"env":{"NIWA_REAP_KEY":"k"},"sandbox":{"network":{"strictAllowlist":true}}}`}
 
 // idleJob is the job state of a detached-idle review session with saved
 // options respawn.

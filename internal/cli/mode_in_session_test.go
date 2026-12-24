@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -393,7 +394,7 @@ func TestModeSetInSessionBusyLock(t *testing.T) {
 // appendTranscript adds content to the end of the fixture's transcript.
 func (f *modeFixture) appendTranscript(t *testing.T, content string) {
 	t.Helper()
-	p := sessionattach.TranscriptPath(userHomeDir(), filepath.Join(f.root, "inst-mode"), modeTestSession)
+	p := sessionattach.TranscriptPath(enginebase.HomeDir(), filepath.Join(f.root, "inst-mode"), modeTestSession)
 	fh, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -3,8 +3,11 @@ package cli
 import (
 	"fmt"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // The act's side of the needs read (answers_needs.go): the same sources the
@@ -15,7 +18,7 @@ import (
 // read asked through the hook's gate, and the pending calls its transcript
 // leaves open now.
 type actDialog struct {
-	gate       *answerGate
+	gate       *removalpass.AnswerGate
 	m          observe.Marker
 	class      observe.Class
 	want       observe.NeedsCase
@@ -24,19 +27,19 @@ type actDialog struct {
 
 // newActDialog is the read for one hook on the session view v. want is the
 // case the pass decided on.
-func newActDialog(g *answerGate, m observe.Marker, v workerView, req observe.UnstickRequest) *actDialog {
+func newActDialog(g *removalpass.AnswerGate, m observe.Marker, v workerView, req observe.UnstickRequest) *actDialog {
 	return &actDialog{
 		gate:       g,
 		m:          m,
 		class:      req.Class,
 		want:       req.Case,
-		transcript: sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID),
+		transcript: sessionlist.TranscriptPath(enginebase.HomeDir(), v.InstancePath, v.running(), v.SessionID),
 	}
 }
 
 // read is the dialog's case now, and the needs read it came from.
 func (d *actDialog) read() (observe.NeedsCase, observe.Needs, error) {
-	n := d.gate.needs(d.m)
+	n := d.gate.Needs(d.m)
 	calls, err := readPendingCallsFunc(d.transcript)
 	return observe.DialogCase(d.class, calls, err, n), n, err
 }
@@ -92,14 +95,14 @@ func caseWord(c observe.NeedsCase) string {
 // dialogs stand.
 func observerAdmitHeld(m observe.Marker, req observe.UnstickRequest) func([]sources.PendingCall, error) holdVerdict {
 	return func(open []sources.PendingCall, readErr error) holdVerdict {
-		g := newActAnswerGate(userHomeDir(), req.Finish)
-		if req.Finish || !g.needsConnected(m.WorkspaceRoot) {
+		g := newActAnswerGate(enginebase.HomeDir(), req.Finish)
+		if req.Finish || !g.NeedsConnected(m.WorkspaceRoot) {
 			if req.Class == observe.ClassPermissionPrompt {
 				return admitNoQuestion(open, readErr)
 			}
 			return holdVerdict{}
 		}
-		switch observe.DialogCase(req.Class, open, readErr, g.needs(m)) {
+		switch observe.DialogCase(req.Class, open, readErr, g.Needs(m)) {
 		case observe.CaseUnreadable:
 			return holdVerdict{Reason: retaskHoldUnreadable}
 		case observe.CaseBlocking:

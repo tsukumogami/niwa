@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The order of a reap's last steps: no on-reap command runs until every keep
@@ -28,12 +29,12 @@ func laterKeepFixture(t *testing.T) (passFixture, string, *fakeClaudeSessions, s
 	home := lockTestHome(t)
 	log := filepath.Join(t.TempDir(), "on-reap.log")
 	appendOnReapConfig(t, f.root, fmt.Sprintf(`command = "echo ran >> '%s'"`, log))
-	fake := &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
+	fake := &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}}
 	installFakeClaudeSessions(t, fake)
 	return f, home, fake, log
 }
 
-// assertNoSessionStep checks that removeClaudeSessionFunc was never called
+// assertNoSessionStep checks that removalpass.RemoveClaudeSessionFunc was never called
 // and no on-reap command ran.
 func assertNoSessionStep(t *testing.T, fake *fakeClaudeSessions, log string) {
 	t.Helper()
@@ -51,9 +52,9 @@ func assertNoSessionStep(t *testing.T, fake *fakeClaudeSessions, log string) {
 func TestPassOrder_ALaterKeepRemovesNoSessionAndRunsNoOnReap(t *testing.T) {
 	t.Run("flip refused", func(t *testing.T) {
 		f, _, fake, log := laterKeepFixture(t)
-		prev := markRemovingFunc
-		markRemovingFunc = func(string) (string, error) { return "", errors.New("the marker can't be written") }
-		t.Cleanup(func() { markRemovingFunc = prev })
+		prev := removalpass.MarkRemovingFunc
+		removalpass.MarkRemovingFunc = func(string) (string, error) { return "", errors.New("the marker can't be written") }
+		t.Cleanup(func() { removalpass.MarkRemovingFunc = prev })
 		keptAtActing(t, f, "its marker couldn't be written")
 		assertNoSessionStep(t, fake, log)
 	})
@@ -79,10 +80,10 @@ func TestPassOrder_OnReapRunsAfterTheRemovalWithTheOriginalPath(t *testing.T) {
 	lockTestHome(t)
 	log := filepath.Join(t.TempDir(), "on-reap.log")
 	appendOnReapConfig(t, f.root, fmt.Sprintf(`command = "test ! -e \"$NIWA_INSTANCE_PATH\" && echo \"$NIWA_INSTANCE_PATH\" >> '%s'"`, log))
-	fake := &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
+	fake := &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}}
 	installFakeClaudeSessions(t, fake)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,17 +145,17 @@ func TestPassOrder_AConfigurationReasonKeepsTheUnitBeforeItsWorktreeGoes(t *test
 			wt := worktreeUnit(t, f)
 			// A listing that doesn't hold the unit's session: the session was
 			// deleted, so the session step lets the unit through.
-			fake := &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
+			fake := &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}}
 			installFakeClaudeSessions(t, fake)
 			// The pass's one listing is taken at the session step, after the
 			// re-read and before the worktree step.
-			list := listClaudeSessionsFunc
-			listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+			list := removalpass.ListClaudeSessionsFunc
+			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 				c.plant(t, f.clone)
 				return list(ctx)
 			}
 			removed := realRemoval(t)
-			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -221,11 +222,11 @@ func TestDestroyOrder_AConfigurationReasonStopsTheDestroyBeforeAWorktreeGoes(t *
 		{
 			name: "failed read",
 			plant: func(t *testing.T, clone string) {
-				prev := newRemovalEnv
-				newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+				prev := removalpass.NewRemovalEnv
+				removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
 					return removal.NewEnv(r, home, "", removal.WithFileRemotes())
 				}
-				t.Cleanup(func() { newRemovalEnv = prev })
+				t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 			},
 			want: "no git on the filtered PATH",
 		},

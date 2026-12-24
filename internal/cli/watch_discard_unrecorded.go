@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -46,8 +48,8 @@ func (r *discardRun) findUnrecordedSessions(root string, rows []discardRow) {
 		}
 		if ctx == nil {
 			cc := newClaudeCalls(root)
-			defer cc.close()
-			ctx = withClaudeCalls(r.cmd.Context(), cc)
+			defer cc.Close()
+			ctx = removalpass.WithClaudeCalls(r.cmd.Context(), cc)
 		}
 		row.refused = keptForListedSessions(ctx, root, row.rec)
 	}
@@ -56,24 +58,24 @@ func (r *discardRun) findUnrecordedSessions(root string, rows []discardRow) {
 // keptForListedSessions is why a review whose record holds no session id is
 // kept: a session is listed in its instance or below it, stopped ones
 // included, or the listing couldn't be read in full.
-func keptForListedSessions(ctx context.Context, root string, rec watch.StagedRecord) keepWhy {
+func keptForListedSessions(ctx context.Context, root string, rec watch.StagedRecord) removalpass.KeepWhy {
 	sessions, unread := sessionsInReview(ctx, rec)
 	if unread != "" {
-		return failedWhy(noSessionID + ", and " + unread)
+		return removalpass.FailedWhy(noSessionID + ", and " + unread)
 	}
 	if len(sessions) == 0 {
-		return keepWhy{}
+		return removalpass.KeepWhy{}
 	}
 	named, wayOut := sessionsAtStake(root, rec.InstancePath, sessions)
-	return heldWhy(noSessionID + ", and niwa can't prove which session Claude Code lists in its instance is the review's: " + named + "; " + wayOut + ", then run discard again")
+	return removalpass.HeldWhy(noSessionID + ", and niwa can't prove which session Claude Code lists in its instance is the review's: " + named + "; " + wayOut + ", then run discard again")
 }
 
 // sessionsInReview is every session Claude Code lists in the review's
 // instance or below it, stopped ones included. unread is why niwa can't tell,
 // empty when it can: the listing can't be read in full, or it has a session
 // with no directory niwa can place, which could be in the instance.
-func sessionsInReview(ctx context.Context, rec watch.StagedRecord) (sessions []claudeSessionRow, unread string) {
-	rows, err := listClaudeSessionsFunc(ctx)
+func sessionsInReview(ctx context.Context, rec watch.StagedRecord) (sessions []removalpass.ClaudeSessionRow, unread string) {
+	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return nil, "Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400)
 	}
@@ -81,16 +83,16 @@ func sessionsInReview(ctx context.Context, rec watch.StagedRecord) (sessions []c
 		if !filepath.IsAbs(row.Cwd) {
 			return nil, "Claude Code lists session " + listedID(row) + " with no directory niwa can read, so it may be the review's"
 		}
-		if err := unplacedDirectory(row.Cwd, rec.InstancePath); err != nil {
+		if err := removalpass.UnplacedDirectory(row.Cwd, rec.InstancePath); err != nil {
 			return nil, "Claude Code lists session " + listedID(row) + " in a directory niwa can't resolve, so it may be the review's (" + removal.ScrubEvidence(err.Error(), 400) + ")"
 		}
 	}
-	return sessionsRootedAtInstance(rows, rec.InstancePath, ""), ""
+	return removalpass.SessionsRootedAtInstance(rows, rec.InstancePath, ""), ""
 }
 
 // listedID names a listed session by its id, or by its short id when the
 // listing gives none.
-func listedID(row claudeSessionRow) string {
+func listedID(row removalpass.ClaudeSessionRow) string {
 	if row.SessionID == "" {
 		return safeText(row.ID)
 	}
@@ -101,7 +103,7 @@ func listedID(row claudeSessionRow) string {
 // found in it, and gives the way to remove them by hand. Claude Code deletes
 // a removed session's job directory and asks about nothing in it, so where
 // one holds work, or niwa couldn't tell, the way out is to save that first.
-func sessionsAtStake(root, instance string, sessions []claudeSessionRow) (named, wayOut string) {
+func sessionsAtStake(root, instance string, sessions []removalpass.ClaudeSessionRow) (named, wayOut string) {
 	var names, save []string
 	for _, s := range sessions {
 		dir, problem := jobDirProblem(root, instance, s)
@@ -132,18 +134,18 @@ func sessionsAtStake(root, instance string, sessions []claudeSessionRow) (named,
 // print, and what is wrong with deleting it: the work the removal rule finds
 // there, or why niwa couldn't tell. Both are empty when there is no directory;
 // only problem is empty when the directory holds nothing the rule keeps.
-func jobDirProblem(root, instance string, s claudeSessionRow) (dir, problem string) {
+func jobDirProblem(root, instance string, s removalpass.ClaudeSessionRow) (dir, problem string) {
 	const unknown = "niwa couldn't check it for unpushed work: "
 	jobsRoot, err := passJobsRoot()
 	if err != nil {
-		return "its job directory", unknown + removal.ScrubEvidence(jobsRootReason(err), 400)
+		return "its job directory", unknown + removal.ScrubEvidence(removalpass.JobsRootReason(err), 400)
 	}
 	entries, err := os.ReadDir(jobsRoot)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", ""
 	}
 	if err != nil {
-		return "its job directory in " + safeText(jobsRoot), unknown + errText(err)
+		return "its job directory in " + safeText(jobsRoot), unknown + removalpass.ErrText(err)
 	}
 	// The directory is named by the session id, or by a leading slice of it.
 	var found []string
@@ -180,13 +182,13 @@ func jobDirProblem(root, instance string, s claudeSessionRow) (dir, problem stri
 // off the label those commands print, since discard's line already names the
 // session and the directory. It reads the job directory and changes nothing
 // in it.
-func judgeListedJobDir(root, instance string, s claudeSessionRow, jobDir string) []removal.Check {
-	env := newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
+func judgeListedJobDir(root, instance string, s removalpass.ClaudeSessionRow, jobDir string) []removal.Check {
+	env := removalpass.NewRemovalEnv(root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
-	j := doomedJobDir{session: s, dir: jobDir}
-	checks := judgeJobDirsAlone(context.Background(), env, root, instance, []doomedJobDir{j}).Checks
+	j := removalpass.DoomedJobDir{Session: s, Dir: jobDir}
+	checks := judgeJobDirsAlone(context.Background(), env, root, instance, []removalpass.DoomedJobDir{j}).Checks
 	for i := range checks {
-		checks[i].Evidence = strings.TrimPrefix(checks[i].Evidence, j.label())
+		checks[i].Evidence = strings.TrimPrefix(checks[i].Evidence, j.Label())
 	}
 	return checks
 }

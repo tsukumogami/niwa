@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -144,9 +145,9 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	shortenRetaskBounds(t, 5*time.Second, 5*time.Second)
-	prevList := listClaudeSessionsFunc
-	listClaudeSessionsFunc = realListClaudeSessions
-	t.Cleanup(func() { listClaudeSessionsFunc = prevList })
+	prevList := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = removalpass.RealListClaudeSessions
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prevList })
 
 	repoDir, sha := watchInboundSourceRepo(t)
 	client := watchInboundGitHub(t, repoDir, sha)
@@ -158,7 +159,7 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	// root is a workspace.
 	writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"test-ws\"\n")
 	pr := github.PRRef{Owner: "acme", Repo: "widgets", Number: 7, URL: "https://example.test/pr/7"}
-	// The uncontained plan: resolveAskPosture returns false straight away, so
+	// The uncontained plan: seedReviewInstanceTrust returns false straight away, so
 	// nothing reaches the real ~/.claude.json trust file. Containment is not
 	// what this test is about -- the argv is.
 	plan := reviewPlan{sandbox: false}

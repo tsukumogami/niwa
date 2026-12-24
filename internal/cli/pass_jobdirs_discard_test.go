@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // sortsFirstSessionID is a second session whose mapping sorts before the
@@ -79,18 +80,18 @@ func TestPassJobDirs_ADiscardStaysWithItsSessionWhenTheKeepRecordNamesAnother(t 
 func takenFor(t *testing.T) *removal.Unit {
 	t.Helper()
 	got := &removal.Unit{}
-	prev := evaluateFunc
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	prev := removalpass.EvaluateFunc
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		*got = u
 		return prev(ctx, u, p)
 	}
-	t.Cleanup(func() { evaluateFunc = prev })
+	t.Cleanup(func() { removalpass.EvaluateFunc = prev })
 	return got
 }
 
 // assertJobFileKept asserts the unit was kept, its first line naming session
 // id's copy of job:notes.md, and that the file is still there.
-func (f discardCmdFixture) assertJobFileKept(t *testing.T, res passResult, id string) {
+func (f discardCmdFixture) assertJobFileKept(t *testing.T, res removalpass.PassResult, id string) {
 	t.Helper()
 	dir := filepath.Join(f.jobsDir, id[:8])
 	f.kept(t, res, "niwa: kept test-ws-pass: held: outside check: session "+id[:8]+"'s job directory ")
@@ -230,10 +231,10 @@ func TestPlaceJobDirs_TheSessionAndGoneFollowTheDirectory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newMarkedPass(t, 0, true)
 			tc.setup(t, f)
-			a := &passActor{root: f.root, jobsDir: f.jobsDir}
+			a := &removalpass.PassActor{Root: f.root, JobsDir: f.jobsDir}
 			// The earlier read of the jobs root found no directory.
 			unit := removal.Unit{InstancePath: f.inst, Marked: tc.marked, SessionID: passSessionID, JobDirGone: true}
-			a.placeJobDirs(passUnit{reapTarget: reapTarget{SessionID: passSessionID, InstancePath: f.inst}}, &unit)
+			a.PlaceJobDirs(removalpass.PassUnit{ReapTarget: removalpass.ReapTarget{SessionID: passSessionID, InstancePath: f.inst}}, &unit)
 			want := tc.want
 			if want.dir != "" {
 				want.dir = filepath.Join(f.jobsDir, want.dir)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 )
@@ -114,9 +115,9 @@ func TestWorktreeBranchProver_RecordedReleaseProves(t *testing.T) {
 		ReleasedAt: time.Now(),
 	}
 	home, root := t.TempDir(), t.TempDir()
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	p := newTestProver(f, "", "", rel)
 	p.root = root
 	ok, kept := proveTestBranch(p)

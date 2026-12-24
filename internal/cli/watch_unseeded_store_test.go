@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -36,12 +37,12 @@ func (f *watchDecideFixture) openDocument(t *testing.T) (string, []string, error
 	if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
 		t.Fatal(err)
 	}
-	origLive, origLock, origAttach := stagedInstanceLiveFunc, tryInstanceLockFunc, watchOpenAttachFunc
+	origLive, origLock, origAttach := stagedInstanceLiveFunc, instancelock.TryFunc, watchOpenAttachFunc
 	t.Cleanup(func() {
-		stagedInstanceLiveFunc, tryInstanceLockFunc, watchOpenAttachFunc = origLive, origLock, origAttach
+		stagedInstanceLiveFunc, instancelock.TryFunc, watchOpenAttachFunc = origLive, origLock, origAttach
 	})
 	stagedInstanceLiveFunc = func(_, p string) bool { return p == f.inst }
-	tryInstanceLockFunc = func(string, string) (func(), error) { return func() {}, nil }
+	instancelock.TryFunc = func(string, string) (func(), error) { return func() {}, nil }
 	var attached []string
 	watchOpenAttachFunc = func(_ context.Context, id string) error {
 		attached = append(attached, id)
@@ -74,6 +75,11 @@ func TestWatchOpen_UnseededDocumentStoreRefused(t *testing.T) {
 // A seeded store, the kind every current niwa stages, still attaches.
 func TestWatchOpen_SeededDocumentStoreAttaches(t *testing.T) {
 	f := setupDecide(t)
+	prev := readSavedOptionsFunc
+	readSavedOptionsFunc = func(string, string) ([]string, error) {
+		return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", launchEnvShape{}).Passthrough, nil
+	}
+	t.Cleanup(func() { readSavedOptionsFunc = prev })
 	_, attached, err := f.openDocument(t)
 	if err != nil || len(attached) != 1 || attached[0] != "ab12cd34" {
 		t.Fatalf("watch open didn't attach to a seeded document session: attached %v, err %v", attached, err)

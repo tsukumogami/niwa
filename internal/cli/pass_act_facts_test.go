@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -14,7 +16,7 @@ import (
 const raceSession = passSessionID
 
 // mapRaceSession marks the fixture's mapping as one niwa dispatch wrote, so
-// unitSessionFacts reads its session's facts.
+// removalpass.UnitSessionFacts reads its session's facts.
 func mapRaceSession(t *testing.T, f passFixture) {
 	t.Helper()
 	m, err := workspace.ReadSessionMapping(f.root, raceSession)
@@ -37,19 +39,19 @@ func mapRaceSession(t *testing.T, f passFixture) {
 func onSecondFactsRead(t *testing.T, fn func()) *int {
 	t.Helper()
 	calls := 0
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		calls++
 		if calls == 2 && fn != nil {
 			fn()
 		}
-		facts, ok := prev(ctx, root, inst, jobsDir, now)
+		facts, ok := prev(ctx, root, inst, jobsDir, now, warn)
 		for i := range facts {
 			facts[i].Deleted = false
 		}
 		return facts, ok
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 	return &calls
 }
 
@@ -61,7 +63,7 @@ func TestPassAct_ReReadsFactsAndRemovesAUnitStillWithoutThem(t *testing.T) {
 	mapRaceSession(t, f)
 	calls := onSecondFactsRead(t, nil)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,15 +111,15 @@ func TestPassAct_AFactsReReadCutShortKeepsTheUnit(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
 	calls := 0
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		calls++
 		if calls == 2 {
 			return nil, false
 		}
-		return prev(ctx, root, inst, jobsDir, now)
+		return prev(ctx, root, inst, jobsDir, now, warn)
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 	keptAtActing(t, f, "its sessions' facts could not be read")
 }
 
@@ -126,13 +128,13 @@ func TestPassAct_AFactsReReadCutShortKeepsTheUnit(t *testing.T) {
 func TestPassAct_AFactsReadCutShortCountsAsUnreached(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

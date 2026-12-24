@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -45,7 +48,7 @@ func TestRemovalIgnoresCompactSummary(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newMarkedPass(t, 0, true)
 			writePassTranscript(t, f, tc.transcript, start)
-			facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+			facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 			if !read || len(facts) != 1 {
 				t.Fatalf("facts = %+v, read %v", facts, read)
 			}
@@ -69,7 +72,7 @@ func TestUnreadableStateKeepsTurnAfterLeadingSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	person, _ := resolveActivity(res, wakeTestNow, workspace.SessionState{}, false)
+	person, _ := sessionlist.ResolveActivity(res, wakeTestNow, workspace.SessionState{}, false)
 	if person.State != activity.StateUnknown || person.Reason != activity.ReasonAmbiguousClaim {
 		t.Errorf("activity = %+v, want an ambiguous claim", person)
 	}

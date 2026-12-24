@@ -20,8 +20,8 @@ const patternWatchdog = 1500 * time.Millisecond
 // processorTime runs work and returns the processor time this process used
 // meanwhile, user and system, the garbage collector's included. Waiting for a
 // busy processor isn't in it: beside other packages' tests on a macOS runner,
-// lines of the test below took up to 2.4 s by the clock and under 0.6 s of
-// processor time.
+// lines of TestPatternWordsSecondReadBounded took up to 2.4 s by the clock and
+// under 0.6 s of processor time.
 //
 // It counts the whole process, not the calling test. So a test that uses it
 // must not call t.Parallel, and no test in this package may end with work
@@ -48,6 +48,20 @@ func processorTime(t *testing.T, work func()) time.Duration {
 		t.Fatalf("the processor time can't be read: getrusage says the work took %v", took)
 	}
 	return took
+}
+
+// fiveTries measures until a time is within the limit, five times at most. It
+// returns every time taken and whether the last one was within the limit. A
+// slow stretch of the runner has to cover all five to turn a test red. Code
+// that is past the limit every time still does; code near the limit, or slow
+// only now and then, passes with its first try within it.
+func fiveTries(limit time.Duration, measure func() time.Duration) (tries []time.Duration, within bool) {
+	for len(tries) < 5 && !within {
+		took := measure()
+		tries = append(tries, took)
+		within = took <= limit
+	}
+	return tries, within
 }
 
 // repeatTo joins stmt(0), stmt(1) and so on up to size bytes at most.
@@ -105,8 +119,8 @@ func patternHasKind(r shellops.Result, k shellops.Kind) bool {
 // macOS with the detector was 707 ms, with twice as many busy threads beside
 // it as processors, and 141 ms without. The watchdog itself runs by the clock:
 // a reading that only waits, for a lock or in a sleep, uses no processor time
-// and isn't noticed here. The reading opens a directory or two and starts
-// nothing.
+// and isn't noticed here (TestPatternWordsCountBounded goes by the clock). The
+// reading opens a directory or two and starts nothing.
 //
 // A runner can also be slower in itself for a while. So a line fails on time
 // only when five tries in a row are past the limit, and what the second read
@@ -153,14 +167,10 @@ func TestPatternWordsSecondReadBounded(t *testing.T) {
 		{"dense functions", functions.String(), 2.5, false},
 	} {
 		var r shellops.Result
-		var tries []time.Duration
-		for len(tries) < 5 {
-			tries = append(tries, processorTime(t, func() { r = patternLine(inst, c.line) }))
-			if tries[len(tries)-1] <= patternWatchdog {
-				break
-			}
-		}
-		if tries[len(tries)-1] > patternWatchdog {
+		tries, within := fiveTries(patternWatchdog, func() time.Duration {
+			return processorTime(t, func() { r = patternLine(inst, c.line) })
+		})
+		if !within {
 			t.Errorf("%s (%d bytes) took %v of processor time, every try past %v", c.name, len(c.line), tries, patternWatchdog)
 		}
 		if got := patternHasReason(r, shellops.ReasonLimit); got != c.limit {
@@ -229,6 +239,17 @@ func TestClassifyTimeGrowsWithLength(t *testing.T) {
 // words are expanded, each in a directory of thousands of entries, within
 // the watchdog; one more makes the line unresolved with ReasonLimit, as a
 // glob write past its bounds is a write.
+//
+// This is the one time check in this file that goes by the clock, as the
+// watchdog does. The others measure processor time, which a reading that only
+// waits, for the disk, for a lock or in a sleep, doesn't use, so without this
+// one nothing here would notice such a wait. It notices one only when it takes
+// a reading past the watchdog's 1.5 s, in all five tries: a shorter wait added
+// to every reading passes, and so does one only the first try has. It is this
+// test because it times whole readings, directories included, and has the most
+// room: on macOS under the race detector the slowest of five runs took 49 ms.
+// A busy runner alone would have to make five tries in a row take about 30
+// times as long.
 func TestPatternWordsCountBounded(t *testing.T) {
 	_, inst := protectFixture(t)
 	dir := filepath.Join(inst, "wide")
@@ -250,17 +271,20 @@ func TestPatternWordsCountBounded(t *testing.T) {
 		n     int
 		limit bool
 	}{{2, false}, {maxPatternWords, true}} {
-		start := time.Now()
-		r := patternLine(inst, words(c.n))
-		took := time.Since(start)
+		var r shellops.Result
+		tries, within := fiveTries(patternWatchdog, func() time.Duration {
+			start := time.Now()
+			r = patternLine(inst, words(c.n))
+			return time.Since(start)
+		})
 		if got := patternHasReason(r, shellops.ReasonLimit); got != c.limit {
 			t.Errorf("%d pattern words over %d entries: limit %v, want %v", c.n, entries, got, c.limit)
 		}
 		// A loose sanity bound only; the budget is what bounds the work.
-		if took > patternWatchdog {
-			t.Errorf("%d pattern words over %d entries took %v, past the watchdog", c.n, entries, took)
+		if !within {
+			t.Errorf("%d pattern words over %d entries took %v by the clock, every try past the watchdog's %v", c.n, entries, tries, patternWatchdog)
 		}
-		t.Logf("%d pattern words over %d entries: %v", c.n, entries, took)
+		t.Logf("%d pattern words over %d entries: %v by the clock", c.n, entries, tries)
 	}
 	if r := patternLine(inst, words(maxPatternWords+1)); !patternHasReason(r, shellops.ReasonLimit) {
 		t.Errorf("%d pattern words: not unresolved limit", maxPatternWords+1)
@@ -284,6 +308,10 @@ func TestPatternWordsCountBounded(t *testing.T) {
 // the name: about the name's length times the piece's. Long names under such
 // patterns are charged for it, so the line reaches the limit long before
 // its time is near the watchdog, as a few names under a short pattern don't.
+//
+// What it times is matching, so it goes by processor time (processorTime). By
+// the clock, one try on a hosted macOS runner took 566 ms and failed (#1808),
+// where the slowest of five earlier runs took 36 ms.
 func TestPatternWordsLongNamesCharged(t *testing.T) {
 	_, inst := protectFixture(t)
 	long := filepath.Join(inst, "long")
@@ -295,17 +323,18 @@ func TestPatternWordsLongNamesCharged(t *testing.T) {
 		for i := 0; i < maxPatternWords; i++ {
 			ws = append(ws, "a#"+strings.Repeat("b", piece)+fmt.Sprintf("c%d", i))
 		}
-		start := time.Now()
-		r := patternLine(inst, "cd long && ls "+strings.Join(ws, " "))
-		took := time.Since(start)
+		var r shellops.Result
+		tries, within := fiveTries(patternWatchdog/4, func() time.Duration {
+			return processorTime(t, func() { r = patternLine(inst, "cd long && ls "+strings.Join(ws, " ")) })
+		})
 		if !patternHasReason(r, shellops.ReasonLimit) {
 			t.Errorf("64 words with a %d-byte piece after a star over 300 names of 253 bytes: not unresolved limit", piece)
 		}
 		// A loose sanity bound only, which holds under -race too.
-		if took > patternWatchdog/4 {
-			t.Errorf("64 words with a %d-byte piece over 300 long names took %v", piece, took)
+		if !within {
+			t.Errorf("64 words with a %d-byte piece over 300 long names took %v of processor time, every try past %v", piece, tries, patternWatchdog/4)
 		}
-		t.Logf("64 words with a %d-byte piece over 300 long names: %v", piece, took)
+		t.Logf("64 words with a %d-byte piece over 300 long names: %v", piece, tries)
 	}
 	// Just under the budget, with as much matching as it lets through: one
 	// word with a 250-byte piece over 70 such names.
@@ -314,16 +343,20 @@ func TestPatternWordsLongNamesCharged(t *testing.T) {
 		writeFile(t, filepath.Join(few, strings.Repeat("b", 250)+fmt.Sprintf("%03d", i)), "")
 	}
 	pat := "*" + strings.Repeat("b", 250) + "c"
-	start := time.Now()
-	_, over, cost := resolvePatternWords([]shellops.PatternWord{{Word: "a#" + pat[1:], Pattern: pat, Dir: few}})
-	took := time.Since(start)
+	var over bool
+	var cost int
+	tries, within := fiveTries(patternWatchdog/4, func() time.Duration {
+		return processorTime(t, func() {
+			_, over, cost = resolvePatternWords([]shellops.PatternWord{{Word: "a#" + pat[1:], Pattern: pat, Dir: few}})
+		})
+	})
 	if want := globOpenCost + 1 + 70*(1+len(pat)*253/globMatchUnit); over || cost != want {
 		t.Errorf("one word with a 250-byte piece over 70 long names: over %v, cost %d, want not over, cost %d", over, cost, want)
 	}
-	if took > patternWatchdog/4 {
-		t.Errorf("one word with a 250-byte piece over 70 long names took %v", took)
+	if !within {
+		t.Errorf("one word with a 250-byte piece over 70 long names took %v of processor time, every try past %v", tries, patternWatchdog/4)
 	}
-	t.Logf("one word with a 250-byte piece over 70 long names: cost %d, %v", cost, took)
+	t.Logf("one word with a 250-byte piece over 70 long names: cost %d, %v", cost, tries)
 }
 
 // TestPatternWordsWorkCounted: the work of a line's pattern words is counted
@@ -331,7 +364,8 @@ func TestPatternWordsLongNamesCharged(t *testing.T) {
 // and one, and each name checked costs one, against maxPatternCost for the
 // whole line; a scan can pass it by one directory at most, which
 // MaxGlobEntries bounds. A directory several words read is read once, so
-// its entries count once against MaxGlobEntries.
+// its entries count once against MaxGlobEntries. The time checked beside the
+// count is processor time (processorTime).
 func TestPatternWordsWorkCounted(t *testing.T) {
 	_, inst := protectFixture(t)
 	wide := filepath.Join(inst, "wide")
@@ -385,9 +419,11 @@ func TestPatternWordsWorkCounted(t *testing.T) {
 		{"64 words walking a tree", in(tree, maxPatternWords, func(i int) string { return fmt.Sprintf("*/*/f%d*", i) })},
 		{"64 words walking a tree with **", in(tree, maxPatternWords, func(i int) string { return fmt.Sprintf("**/f%d*", i) })},
 	} {
-		start := time.Now()
-		_, over, cost := resolvePatternWords(c.ws)
-		took := time.Since(start)
+		var over bool
+		var cost int
+		tries, within := fiveTries(patternWatchdog/4, func() time.Duration {
+			return processorTime(t, func() { _, over, cost = resolvePatternWords(c.ws) })
+		})
 		if cost > ceiling {
 			t.Errorf("%s: cost %d, past %d", c.name, cost, ceiling)
 		}
@@ -395,9 +431,9 @@ func TestPatternWordsWorkCounted(t *testing.T) {
 			t.Errorf("%s: cost %d past maxPatternCost and not over", c.name, cost)
 		}
 		// A loose sanity bound only.
-		if took > patternWatchdog/4 {
-			t.Errorf("%s took %v", c.name, took)
+		if !within {
+			t.Errorf("%s took %v of processor time, every try past %v", c.name, tries, patternWatchdog/4)
 		}
-		t.Logf("%s: over %v, cost %d, %v", c.name, over, cost, took)
+		t.Logf("%s: over %v, cost %d, %v", c.name, over, cost, tries)
 	}
 }

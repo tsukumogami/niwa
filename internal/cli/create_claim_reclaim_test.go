@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -254,11 +255,11 @@ func TestReclaimDeadClaims_LeavesADirectoryWhoseLockIsHeld(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "ws")
 	writeMarker(t, dir, claimMarker{PID: deadPID(t), StartTime: 1, Host: host})
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) {
+	prev := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) {
 		return nil, fmt.Errorf("%w by niwa destroy", workspace.ErrLockHeld)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	t.Cleanup(func() { instancelock.TryFunc = prev })
 
 	reclaimDeadClaims("ws", root)
 	if _, err := os.Stat(dir); err != nil {

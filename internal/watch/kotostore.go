@@ -241,7 +241,8 @@ func (s KotoStore) HasSeed() bool {
 // UnseededStoreReason says why a document session whose store fails HasSeed
 // can't go on, and what clears it. Every such store was staged before
 // niwa watch decide's settings check took its current form too, so decide
-// refuses the session as store-tampered whatever its config holds.
+// refuses the session whatever its config holds: as staged-earlier, or as
+// store-tampered when its settings changed since.
 func (s KotoStore) UnseededStoreReason() string {
 	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run niwa watch discard --source " + SourceDocuments + " to clear it"
 }

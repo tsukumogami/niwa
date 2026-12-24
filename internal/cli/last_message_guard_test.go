@@ -13,7 +13,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/linksource"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // niwa sessions <target> --last-message reads what a session said, so it
@@ -139,7 +141,7 @@ func TestSessionsLastMessageRefusesAnotherHome(t *testing.T) {
 	t.Run("HOME", func(t *testing.T) {
 		f := newModeFixture(t, "auto")
 		f.writeTranscript(t, lastMessageTranscript)
-		home := userHomeDir()
+		home := enginebase.HomeDir()
 		prev := lastMessageAccountHome
 		t.Cleanup(func() { lastMessageAccountHome = prev })
 		lastMessageAccountHome = func() (string, error) { return home, nil }
@@ -188,15 +190,15 @@ const claudeOutputMarker = "SESSION-HELD-TEXT"
 
 // stubFailingRemoval lists rows, stops nothing and fails every removal with
 // output carrying claudeOutputMarker.
-func stubFailingRemoval(t *testing.T, rows []claudeSessionRow) {
+func stubFailingRemoval(t *testing.T, rows []removalpass.ClaudeSessionRow) {
 	t.Helper()
-	prevList, prevStop, prevRemove := listClaudeSessionsFunc, stopSessionFunc, removeClaudeSessionFunc
+	prevList, prevStop, prevRemove := removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc
 	t.Cleanup(func() {
-		listClaudeSessionsFunc, stopSessionFunc, removeClaudeSessionFunc = prevList, prevStop, prevRemove
+		removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevStop, prevRemove
 	})
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return rows, nil }
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, nil }
 	stopSessionFunc = func(context.Context, string) error { return nil }
-	removeClaudeSessionFunc = func(context.Context, string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
 		return claudeOutputMarker + "\n", errors.New(claudeOutputMarker + ": exit status 1")
 	}
 }
@@ -205,7 +207,7 @@ func stubFailingRemoval(t *testing.T, rows []claudeSessionRow) {
 // niwa's words and quotes nothing Claude Code printed.
 func TestResumeWithdrawalQuotesNoClaudeOutput(t *testing.T) {
 	const newID, handle = "21212121-2121-4212-8212-212121212121", "21212121"
-	stubFailingRemoval(t, []claudeSessionRow{{ID: handle, SessionID: newID}})
+	stubFailingRemoval(t, []removalpass.ClaudeSessionRow{{ID: handle, SessionID: newID}})
 	got := withdrawResumedJob(context.Background(), canonicalTempDir(t), newID, handle)
 	if !strings.Contains(got, "Claude Code's removal") {
 		t.Fatalf("reason %q doesn't say the removal failed", got)
@@ -220,8 +222,8 @@ func TestResumeWithdrawalQuotesNoClaudeOutput(t *testing.T) {
 func TestRetaskCopyRemovalQuotesNoClaudeOutput(t *testing.T) {
 	const worker, copyID, handle = "31313131-3131-4313-8313-313131313131", "32323232-3232-4323-8323-323232323232", "32323232"
 	inst := canonicalTempDir(t)
-	cp := claudeSessionRow{ID: handle, SessionID: copyID, Cwd: inst}
-	stubFailingRemoval(t, []claudeSessionRow{cp})
+	cp := removalpass.ClaudeSessionRow{ID: handle, SessionID: copyID, Cwd: inst}
+	stubFailingRemoval(t, []removalpass.ClaudeSessionRow{cp})
 	r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: worker, InstancePath: inst}}
 	removed, got := r.removeCopy(cp, map[string]bool{})
 	if removed || !strings.Contains(got, "Claude Code's removal") {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -201,10 +202,10 @@ func verdictsByInstance(t *testing.T, out string) map[string]string {
 // instance's verdict is what it was with the line, which changes none.
 func assertSameVerdictsUnwarned(t *testing.T, c askingCommand, root, warned string) {
 	t.Helper()
-	resolve := resolveHookSecrets
-	defer func() { resolveHookSecrets = resolve }()
-	resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
-		h := resolve(req)
+	resolve := removalpass.ResolveHookSecrets
+	defer func() { removalpass.ResolveHookSecrets = resolve }()
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		h := resolve(ctx, req)
 		h.Stale = nil
 		return h
 	}

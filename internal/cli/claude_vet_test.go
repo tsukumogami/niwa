@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The pass lists Claude Code's sessions for every unit with a mapped Claude
@@ -20,7 +21,7 @@ import (
 // test reaches a claude binary through it. A test that wants the real lister
 // sets it explicitly, as before.
 func init() {
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return nil, nil }
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return nil, nil }
 }
 
 // vetHome points HOME at a fresh directory with ~/.claude/jobs/<id> in it,
@@ -138,15 +139,15 @@ func claudeLog(t *testing.T, log string) []string {
 
 func TestDecodeClaudeRowsIsStrict(t *testing.T) {
 	for _, bad := range []string{"", "null", "{}", "[null]", "[1]", `["x"]`, "[] []", "[]x", `[{"id":1}]`, `[{"pid":"x"}]`} {
-		if rows, err := decodeClaudeRows([]byte(bad)); err == nil {
+		if rows, err := removalpass.DecodeClaudeRows([]byte(bad)); err == nil {
 			t.Errorf("decoded %q as %+v", bad, rows)
 		}
 	}
-	rows, err := decodeClaudeRows([]byte(" [] \n"))
+	rows, err := removalpass.DecodeClaudeRows([]byte(" [] \n"))
 	if err != nil || rows == nil || len(rows) != 0 {
 		t.Fatalf("an empty listing: %+v %v", rows, err)
 	}
-	rows, err = decodeClaudeRows([]byte(`[{"id":"abcdef12","sessionId":"s","kind":"background","state":"done"}]`))
+	rows, err = removalpass.DecodeClaudeRows([]byte(`[{"id":"abcdef12","sessionId":"s","kind":"background","state":"done"}]`))
 	if err != nil || len(rows) != 1 || rows[0].ID != "abcdef12" {
 		t.Fatalf("a listing with fields niwa doesn't read: %+v %v", rows, err)
 	}
@@ -154,7 +155,7 @@ func TestDecodeClaudeRowsIsStrict(t *testing.T) {
 
 func TestRealRemoveClaudeSessionRefusesWithoutItsCheckedDirectory(t *testing.T) {
 	log := loggingClaude(t, "", 0)
-	if _, err := realRemoveClaudeSession(context.Background(), "abcdef12"); err == nil {
+	if _, err := removalpass.RealRemoveClaudeSession(context.Background(), "abcdef12"); err == nil {
 		t.Fatal("claude rm ran with no checked directory to run from")
 	}
 	if got := claudeLog(t, log); got != nil {
@@ -166,31 +167,31 @@ func TestRealRemoveClaudeSessionRefusesWithoutItsCheckedDirectory(t *testing.T) 
 // abcdef12.
 const abcdefSID = "abcdef12-0000-4000-8000-000000000000"
 
-// listedForRemoval stands in for the listing realRemoveClaudeSession takes
+// listedForRemoval stands in for the listing removalpass.RealRemoveClaudeSession takes
 // right before claude rm: it returns rows, or err, and fails the test when
 // the call carries no checked directory.
-func listedForRemoval(t *testing.T, err error, rows ...claudeSessionRow) {
+func listedForRemoval(t *testing.T, err error, rows ...removalpass.ClaudeSessionRow) {
 	t.Helper()
-	prev := listClaudeSessionsFunc
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
-		if claudeCallsFrom(ctx) == nil {
+	prev := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		if removalpass.ClaudeCallsFrom(ctx) == nil {
 			t.Error("the sessions were listed without the checked directory")
 		}
 		return rows, err
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
 }
 
 func TestRealRemoveClaudeSessionVetsThenRunsFromTheScratchDirectory(t *testing.T) {
 	home, _, jobDir := vetHome(t, "abcdef12")
-	listedForRemoval(t, nil, claudeSessionRow{ID: "abcdef12", SessionID: abcdefSID})
+	listedForRemoval(t, nil, removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: abcdefSID})
 	log := loggingClaude(t, "removed", 0)
 	root := canonicalTempDir(t)
 	cc := newClaudeCalls(root)
-	defer cc.close()
-	ctx := withRemovalSession(withClaudeCalls(context.Background(), cc), abcdefSID)
+	defer cc.Close()
+	ctx := removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID)
 
-	if _, err := realRemoveClaudeSession(ctx, "abcdef12"); err != nil {
+	if _, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12"); err != nil {
 		t.Fatalf("claude rm on a clean job directory: %v", err)
 	}
 	calls := claudeLog(t, log)
@@ -206,7 +207,7 @@ func TestRealRemoveClaudeSessionVetsThenRunsFromTheScratchDirectory(t *testing.T
 	}
 
 	link, marker := innerLink(t, jobDir)
-	_, err := realRemoveClaudeSession(ctx, "abcdef12")
+	_, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12")
 	if err == nil || !strings.Contains(err.Error(), link) {
 		t.Fatalf("claude rm with a link in the job directory: %v; want the link named", err)
 	}
@@ -220,11 +221,11 @@ func TestRealRemoveClaudeSessionVetsThenRunsFromTheScratchDirectory(t *testing.T
 
 func TestRealRemoveClaudeSessionReportsClaudesMessage(t *testing.T) {
 	vetHome(t, "abcdef12")
-	listedForRemoval(t, nil, claudeSessionRow{ID: "abcdef12", SessionID: abcdefSID})
+	listedForRemoval(t, nil, removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: abcdefSID})
 	loggingClaude(t, "error: the worktree of the session holds changes", 1)
 	cc := newClaudeCalls(canonicalTempDir(t))
-	defer cc.close()
-	_, err := realRemoveClaudeSession(withRemovalSession(withClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12")
+	defer cc.Close()
+	_, err := removalpass.RealRemoveClaudeSession(removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12")
 	if err == nil || !strings.Contains(err.Error(), "the worktree of the session holds changes") {
 		t.Fatalf("a failing claude rm: %v; want Claude Code's message", err)
 	}
@@ -238,8 +239,8 @@ func TestRealRemoveClaudeSessionRefusesAnInvalidConfigDirectory(t *testing.T) {
 	for _, v := range []string{"relative/cfg", "/tmp/../cfg", "/tmp//cfg", "~/cfg"} {
 		t.Setenv("CLAUDE_CONFIG_DIR", v)
 		cc := newClaudeCalls(canonicalTempDir(t))
-		_, err := realRemoveClaudeSession(withClaudeCalls(context.Background(), cc), "abcdef12")
-		cc.close()
+		_, err := removalpass.RealRemoveClaudeSession(removalpass.WithClaudeCalls(context.Background(), cc), "abcdef12")
+		cc.Close()
 		if err == nil || !strings.Contains(err.Error(), "CLAUDE_CONFIG_DIR") {
 			t.Errorf("CLAUDE_CONFIG_DIR=%q: %v; want the variable named", v, err)
 		}
@@ -249,27 +250,27 @@ func TestRealRemoveClaudeSessionRefusesAnInvalidConfigDirectory(t *testing.T) {
 	}
 }
 
-// Right before claude rm, realRemoveClaudeSession lists the sessions again:
+// Right before claude rm, removalpass.RealRemoveClaudeSession lists the sessions again:
 // a session that now reads running, one the listing no longer holds, one
 // listed twice under its id, and a listing that can't be read each refuse,
 // with no claude call, though the job directory is clean.
 func TestRealRemoveClaudeSessionChecksTheListingAgainRightBeforeClaudeRm(t *testing.T) {
-	stopped := claudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
+	stopped := removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
 	running := stopped
 	running.PID = 4242
 	resumed := stopped
 	resumed.Status = "busy"
-	other := claudeSessionRow{ID: "abcdef12", SessionID: "abcdef12-1111-4111-8111-111111111111"}
+	other := removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: "abcdef12-1111-4111-8111-111111111111"}
 	cases := []struct {
 		name string
-		rows []claudeSessionRow
+		rows []removalpass.ClaudeSessionRow
 		err  error
 		want string
 	}{
-		{"a live pid", []claudeSessionRow{running}, nil, "still running"},
-		{"a status", []claudeSessionRow{resumed}, nil, "still running"},
+		{"a live pid", []removalpass.ClaudeSessionRow{running}, nil, "still running"},
+		{"a status", []removalpass.ClaudeSessionRow{resumed}, nil, "still running"},
 		{"gone from the listing", nil, nil, "no longer lists"},
-		{"listed twice under its id", []claudeSessionRow{stopped, other}, nil, "more than one session"},
+		{"listed twice under its id", []removalpass.ClaudeSessionRow{stopped, other}, nil, "more than one session"},
 		{"a listing that fails", nil, errors.New("claude agents: exit status 2"), "could not be listed"},
 	}
 	for _, tc := range cases {
@@ -278,8 +279,8 @@ func TestRealRemoveClaudeSessionChecksTheListingAgainRightBeforeClaudeRm(t *test
 			listedForRemoval(t, tc.err, tc.rows...)
 			log := loggingClaude(t, "removed", 0)
 			cc := newClaudeCalls(canonicalTempDir(t))
-			defer cc.close()
-			_, err := realRemoveClaudeSession(withRemovalSession(withClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12")
+			defer cc.Close()
+			_, err := removalpass.RealRemoveClaudeSession(removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID), "abcdef12")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v; want it to say %q", err, tc.want)
 			}
@@ -293,7 +294,7 @@ func TestRealRemoveClaudeSessionChecksTheListingAgainRightBeforeClaudeRm(t *test
 // The vet finds the job directory by the full session id, the id the rule
 // walks, not the short id claude rm takes: with only a group-writable
 // directory under the full id, both the vet before the first removal step
-// and the one inside realRemoveClaudeSession check the full id's and keep,
+// and the one inside removalpass.RealRemoveClaudeSession check the full id's and keep,
 // with no claude call.
 func TestTheVetFindsTheJobDirectoryByTheFullSessionID(t *testing.T) {
 	_, jobs, short := vetHome(t, "abcdef12")
@@ -308,17 +309,17 @@ func TestTheVetFindsTheJobDirectoryByTheFullSessionID(t *testing.T) {
 	if err := os.Chmod(full, 0o757); err != nil {
 		t.Fatal(err)
 	}
-	row := claudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
+	row := removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
 	listedForRemoval(t, nil, row)
 	log := loggingClaude(t, "removed", 0)
 	cc := newClaudeCalls(canonicalTempDir(t))
-	defer cc.close()
-	ctx := withRemovalSession(withClaudeCalls(context.Background(), cc), abcdefSID)
+	defer cc.Close()
+	ctx := removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID)
 
-	if err := vetBeforeRemoval(ctx, cc, []claudeSessionRow{row}); err == nil || !names(err.Error(), full) {
+	if err := removalpass.VetBeforeRemoval(ctx, cc, []removalpass.ClaudeSessionRow{row}); err == nil || !names(err.Error(), full) {
 		t.Fatalf("the vet before removal: %v; want %s named", err, full)
 	}
-	if _, err := realRemoveClaudeSession(ctx, "abcdef12"); err == nil || !names(err.Error(), full) {
+	if _, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12"); err == nil || !names(err.Error(), full) {
 		t.Fatalf("realRemoveClaudeSession: %v; want %s named", err, full)
 	}
 	if got := claudeLog(t, log); got != nil {
@@ -341,18 +342,18 @@ func TestTheVetRefusesAFullIDDirectoryBesideTheShortIDOne(t *testing.T) {
 	if err := os.Chmod(decoy, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	row := claudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
+	row := removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
 	listedForRemoval(t, nil, row)
 	log := loggingClaude(t, "removed", 0)
 	cc := newClaudeCalls(canonicalTempDir(t))
-	defer cc.close()
-	ctx := withRemovalSession(withClaudeCalls(context.Background(), cc), abcdefSID)
+	defer cc.Close()
+	ctx := removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID)
 
 	want := "more than one job directory in " + jobs
-	if err := vetBeforeRemoval(ctx, cc, []claudeSessionRow{row}); err == nil || !strings.Contains(err.Error(), want) {
+	if err := removalpass.VetBeforeRemoval(ctx, cc, []removalpass.ClaudeSessionRow{row}); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("the vet before removal: %v; want %q", err, want)
 	}
-	if _, err := realRemoveClaudeSession(ctx, "abcdef12"); err == nil || !strings.Contains(err.Error(), want) {
+	if _, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12"); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("realRemoveClaudeSession: %v; want %q", err, want)
 	}
 	if got := claudeLog(t, log); got != nil {
@@ -395,18 +396,18 @@ func TestTheVetRefusesACaseOnlyRenamedShortIDDirectory(t *testing.T) {
 	if err := os.Chmod(decoy, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	row := claudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
+	row := removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: abcdefSID}
 	listedForRemoval(t, nil, row)
 	log := loggingClaude(t, "removed", 0)
 	cc := newClaudeCalls(canonicalTempDir(t))
-	defer cc.close()
-	ctx := withRemovalSession(withClaudeCalls(context.Background(), cc), abcdefSID)
+	defer cc.Close()
+	ctx := removalpass.WithRemovalSession(removalpass.WithClaudeCalls(context.Background(), cc), abcdefSID)
 
 	const want = "isn't the job directory the vet checked"
-	if err := vetBeforeRemoval(ctx, cc, []claudeSessionRow{row}); err == nil || !strings.Contains(err.Error(), want) || !names(err.Error(), short) {
+	if err := removalpass.VetBeforeRemoval(ctx, cc, []removalpass.ClaudeSessionRow{row}); err == nil || !strings.Contains(err.Error(), want) || !names(err.Error(), short) {
 		t.Fatalf("the vet before removal: %v; want %s named", err, short)
 	}
-	if _, err := realRemoveClaudeSession(ctx, "abcdef12"); err == nil || !strings.Contains(err.Error(), want) || !names(err.Error(), short) {
+	if _, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12"); err == nil || !strings.Contains(err.Error(), want) || !names(err.Error(), short) {
 		t.Fatalf("realRemoveClaudeSession: %v; want %s named", err, short)
 	}
 	if got := claudeLog(t, log); got != nil {
@@ -422,15 +423,15 @@ func TestTheVetRefusesACaseOnlyRenamedShortIDDirectory(t *testing.T) {
 // and a call that names no full id, refuse with no claude call, though the
 // job directory is clean.
 func TestRealRemoveClaudeSessionConfirmsTheFullSessionID(t *testing.T) {
-	other := claudeSessionRow{ID: "abcdef12", SessionID: "abcdef12-1111-4111-8111-111111111111"}
+	other := removalpass.ClaudeSessionRow{ID: "abcdef12", SessionID: "abcdef12-1111-4111-8111-111111111111"}
 	cases := []struct {
 		name    string
-		rows    []claudeSessionRow
+		rows    []removalpass.ClaudeSessionRow
 		withSID bool
 		want    string
 	}{
-		{"listed under another full id", []claudeSessionRow{other}, true, "under full id " + other.SessionID},
-		{"no full id named", []claudeSessionRow{{ID: "abcdef12", SessionID: abcdefSID}}, false, "no full session id"},
+		{"listed under another full id", []removalpass.ClaudeSessionRow{other}, true, "under full id " + other.SessionID},
+		{"no full id named", []removalpass.ClaudeSessionRow{{ID: "abcdef12", SessionID: abcdefSID}}, false, "no full session id"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -438,12 +439,12 @@ func TestRealRemoveClaudeSessionConfirmsTheFullSessionID(t *testing.T) {
 			listedForRemoval(t, nil, tc.rows...)
 			log := loggingClaude(t, "removed", 0)
 			cc := newClaudeCalls(canonicalTempDir(t))
-			defer cc.close()
-			ctx := withClaudeCalls(context.Background(), cc)
+			defer cc.Close()
+			ctx := removalpass.WithClaudeCalls(context.Background(), cc)
 			if tc.withSID {
-				ctx = withRemovalSession(ctx, abcdefSID)
+				ctx = removalpass.WithRemovalSession(ctx, abcdefSID)
 			}
-			_, err := realRemoveClaudeSession(ctx, "abcdef12")
+			_, err := removalpass.RealRemoveClaudeSession(ctx, "abcdef12")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v; want it to say %q", err, tc.want)
 			}
@@ -457,40 +458,40 @@ func TestRealRemoveClaudeSessionConfirmsTheFullSessionID(t *testing.T) {
 func TestClaudeCallsVetKeepsWhenItsContextEnds(t *testing.T) {
 	vetHome(t, "abcdef12")
 	cc := newClaudeCalls(canonicalTempDir(t))
-	defer cc.close()
+	defer cc.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := cc.vet(ctx, "abcdef12", "abcdef12"); err == nil || !strings.Contains(err.Error(), "ran out of time") {
+	if err := cc.Vet(ctx, "abcdef12", "abcdef12"); err == nil || !strings.Contains(err.Error(), "ran out of time") {
 		t.Fatalf("a vet under an ended context: %v", err)
 	}
 	// Its own bound is ten seconds, whatever the caller's.
-	if claudeVetTimeout != 10*time.Second {
-		t.Fatalf("the vet's own bound is %s", claudeVetTimeout)
+	if removalpass.ClaudeVetTimeout != 10*time.Second {
+		t.Fatalf("the vet's own bound is %s", removalpass.ClaudeVetTimeout)
 	}
 }
 
 func TestNewClaudeCallsMakesNoScratchDirectoryWithoutAClaudeCall(t *testing.T) {
 	home, _, _ := vetHome(t, "abcdef12")
 	cc := newClaudeCalls(canonicalTempDir(t))
-	if err := cc.vet(context.Background(), "abcdef12", "abcdef12"); err != nil {
+	if err := cc.Vet(context.Background(), "abcdef12", "abcdef12"); err != nil {
 		t.Fatal(err)
 	}
-	cc.close()
+	cc.Close()
 	if _, err := os.Lstat(filepath.Join(home, ".niwa")); !os.IsNotExist(err) {
 		t.Fatalf("a vet alone made %s: %v", filepath.Join(home, ".niwa"), err)
 	}
 }
 
 // passRow is the listing's row for the pass fixture's session.
-func passRow() claudeSessionRow {
-	return claudeSessionRow{ID: passSessionID[:8], SessionID: passSessionID}
+func passRow() removalpass.ClaudeSessionRow {
+	return removalpass.ClaudeSessionRow{ID: passSessionID[:8], SessionID: passSessionID}
 }
 
 // unrelatedRow is a listing row for a session nothing in the pass fixture
 // maps. A listing holding only it doesn't hold the fixture's session, so the
 // session reads deleted and the pass goes on past its session steps.
-func unrelatedRow() claudeSessionRow {
-	return claudeSessionRow{ID: "99999999", SessionID: "99999999-9999-4999-8999-999999999999"}
+func unrelatedRow() removalpass.ClaudeSessionRow {
+	return removalpass.ClaudeSessionRow{ID: "99999999", SessionID: "99999999-9999-4999-8999-999999999999"}
 }
 
 // passJobDir makes the pass fixture's session's job directory, 0700, under
@@ -526,7 +527,7 @@ func TestPassSessionStep_ARunningListedSessionKeepsTheUnit(t *testing.T) {
 	lockTestHome(t)
 	row := passRow()
 	row.PID = 4242
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{row}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{row}}
 	installFakeClaudeSessions(t, &fake)
 	keptAtActing(t, f, "Claude session "+row.ID+" is still running")
 	if len(fake.removed) != 0 {
@@ -541,24 +542,24 @@ func TestPassSessionStep_ARunningListedSessionKeepsTheUnit(t *testing.T) {
 func TestPassSessionStep_ListsTwiceAndRemovesNoSession(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	prevList, prevRemove := listClaudeSessionsFunc, removeClaudeSessionFunc
+	prevList, prevRemove := removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc
 	listCalls := 0
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		listCalls++
-		if claudeCallsFrom(ctx) == nil {
+		if removalpass.ClaudeCallsFrom(ctx) == nil {
 			t.Error("the pass listed sessions without its checked directory")
 		}
-		return []claudeSessionRow{unrelatedRow()}, nil
+		return []removalpass.ClaudeSessionRow{unrelatedRow()}, nil
 	}
 	var rmCalls []string
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		rmCalls = append(rmCalls, id)
 		return "", nil
 	}
-	t.Cleanup(func() { listClaudeSessionsFunc, removeClaudeSessionFunc = prevList, prevRemove })
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevRemove })
 	removed := realRemoval(t)
 
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,10 +577,10 @@ func TestPassSessionStep_ListsTwiceAndRemovesNoSession(t *testing.T) {
 func TestPassSessionStep_ASessionAbsentFromTheListingGetsNoCall(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{unrelatedRow()}}
 	installFakeClaudeSessions(t, &fake)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +601,7 @@ func destroyVetSetup(t *testing.T, force, wholeWorkspace bool, confirm string) (
 	_, _, jobDir := vetHome(t, ownerSID[:8])
 	root := destroyTestSetup(t, []string{"alpha", "beta"})
 	mapNamedSession(t, root, ownerSID, filepath.Join(root, "alpha"), "fix-thing")
-	fake := &fakeClaudeSessions{rows: []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
+	fake := &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
 	installFakeClaudeSessions(t, fake)
 	chdirTo(t, root)
 	quietDestroyCmd()
@@ -798,15 +799,15 @@ func TestRetaskRemoveCopy_AFailingVetLeavesTheCopyWithThePathNamed(t *testing.T)
 	if err := os.Mkdir(inst, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	copyRow := claudeSessionRow{ID: "cccccccc", SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", Cwd: inst}
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{copyRow}}
+	copyRow := removalpass.ClaudeSessionRow{ID: "cccccccc", SessionID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", Cwd: inst}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{copyRow}}
 	installFakeClaudeSessions(t, &fake)
-	removeClaudeSessionFunc = realRemoveClaudeSession
+	removalpass.RemoveClaudeSessionFunc = removalpass.RealRemoveClaudeSession
 
 	cc := newClaudeCalls(root)
-	defer cc.close()
+	defer cc.Close()
 	r := &retaskRun{
-		ctx: withClaudeCalls(context.Background(), cc),
+		ctx: removalpass.WithClaudeCalls(context.Background(), cc),
 		v:   workerView{SessionID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", ShortID: "dddddddd", InstancePath: inst, Root: root},
 	}
 	ok, why := r.removeCopy(copyRow, map[string]bool{})
