@@ -355,7 +355,7 @@ window instead of 72 hours. That read moves into one shared function,
 as a person typing. They differ on one unknown. When the person's turn could
 only sit before the part of a long transcript that was read, the wake pass
 takes the quiet period as over once everything it read that could be a
-person's, and the first dated line, are 15 minutes old
+person's, and the first dated line, are as old as the quiet period
 (`activity.QuietBeyondRead`).
 
 #### Alternatives Considered

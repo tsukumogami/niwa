@@ -1825,17 +1825,22 @@ refused `cant-tell`, nothing is held and the count is left as it stands.
 
 A long transcript has one exception. niwa reads its last 8 MiB, and a
 person's turn could sit further back. That turn is no newer than the first
-dated line niwa did read, so once that line is 15 minutes old the quiet
+dated line niwa did read, so once that line is as old as the quiet period, the
 period is over and the wake goes on, with the count left as it stands. A
 newer first line, one dated in the future or no dated line at all is still
 refused `cant-tell`. So is a wake while the part niwa read holds something
-that could be a person's and may be under 15 minutes old: a line niwa can't
-read, a permission answer with no time or one in the future, or any turn with
-a person's label. That includes a prompt niwa sent itself, since a read that
-starts after niwa's prompt can take the person's next turn for it. So a wake
-of such a session can wait until 15 minutes after niwa's last prompt. The
-session watcher doesn't use this rule: when it can't tell when a person last
-typed, it leaves the session alone.
+that could be a person's and may be newer than the quiet period: a line niwa
+can't read, a permission answer dated in the future, or any turn with a
+person's label. A permission answer with no time refuses the wake for as long
+as it's in the part niwa reads.
+
+The prompts niwa sends carry a person's label too, and a read that starts
+after one of them can take the person's next turn for it. So niwa's own last
+prompt also holds a session like this: it can't be woken until a full quiet
+period after that prompt.
+
+The session watcher doesn't use this rule: when it can't tell when a person
+last typed, it leaves the session alone.
 
 Just before the claim, the wake reads the wake limit and the quiet period
 once more.

@@ -71,9 +71,9 @@ type Turn struct {
 	At       time.Time
 	Human    bool
 	Readable bool
-	// By is set on an unreadable line only: the time of the next dated line,
-	// which it was written no later than. It is zero when none follows, and
-	// the line may then be as new as the read.
+	// By is set on an unreadable line only: the time of the next dated line
+	// that could be decoded, which it was written no later than. It is zero
+	// when none follows, and the line may then be as new as the read.
 	By time.Time
 }
 
@@ -89,8 +89,8 @@ type Result struct {
 	// Start is the offset the read began at: 0 for a whole read, Size minus
 	// the read's limit otherwise. Every byte from Start to Size was read.
 	Start int64
-	// FirstAt is the time of the first dated line the read reached, whatever
-	// kind of line it is; zero when none is dated.
+	// FirstAt is the time of the first dated line the scan could decode,
+	// whatever kind of line it is; zero when there is none.
 	FirstAt time.Time
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
@@ -98,8 +98,8 @@ type Result struct {
 	// exists at all.
 	Whole bool
 	// Continued is true when a compaction summary comes before the first
-	// human-labelled turn. The summary covers the opening turn, which this
-	// transcript then doesn't hold.
+	// human-labelled turn. In a whole read, that turn is then not the opening
+	// turn. It means nothing for a read that isn't whole.
 	Continued bool
 	// UndatedAnswer is true when a person's answer to a permission prompt
 	// carries no usable time, so it isn't in Answers.
@@ -511,7 +511,8 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 // QuietBeyondRead reports whether a, the person's activity resolved from the
 // scan res, is unknown only because the person's turn could sit before the part
 // the scan read, and any such turn is at least within old at now. A line dated
-// exactly within ago is old enough, as a known turn that old is.
+// exactly within ago is old enough. a may also be the unattributed activity of
+// the same scan (Unattributed): what makes this false covers both.
 //
 // It relies on a transcript's lines being in time order, so that everything
 // the scan didn't reach was written no later than the first dated line it did
@@ -523,10 +524,11 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 // It is also false when the part that was read holds something newer than
 // within that Resolve passed over but could be a person's: a line that can't be
 // read, unless a later line shows it is old (Turn.By); a turn or answer dated
-// ahead; an answer with no time; and a human-labelled turn a ledger entry
-// claimed. A claim can be wrong here: when the read starts between a program's
-// turn and a person's, the entry for the first claims the second. So a
-// program's own recent turn makes it false too.
+// ahead; and a human-labelled turn a ledger entry claimed. A claim can be
+// wrong here: when the read starts between a program's turn and a person's,
+// the entry for the first claims the second. So a program's own recent turn
+// makes it false too. An answer with no time makes it false for as long as the
+// read holds it.
 func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration) bool {
 	if a.State != StateUnknown || a.Reason != ReasonBeyondRead || res.UndatedAnswer {
 		return false

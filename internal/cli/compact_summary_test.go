@@ -56,6 +56,25 @@ func TestRemovalIgnoresCompactSummary(t *testing.T) {
 	}
 }
 
+// With no ledger to read, a person's first turn after a leading summary is a
+// turn niwa can't place, not the opening turn.
+func TestUnreadableStateKeepsTurnAfterLeadingSummary(t *testing.T) {
+	start := wakeTestNow.Add(-time.Hour)
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	body := compactSummary(start) + transcriptTurn(start.Add(time.Minute).Format(time.RFC3339Nano), "human", "hi")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := activity.Scan(path, activity.MaxRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person, _ := resolveActivity(res, wakeTestNow, workspace.SessionState{}, false)
+	if person.State != activity.StateUnknown || person.Reason != activity.ReasonAmbiguousClaim {
+		t.Errorf("activity = %+v, want an ambiguous claim", person)
+	}
+}
+
 // writeRaw writes the session's transcript as given.
 func (s stopNoteSession) writeRaw(t *testing.T, body string) {
 	t.Helper()
