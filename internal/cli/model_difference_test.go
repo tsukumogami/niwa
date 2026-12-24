@@ -368,3 +368,39 @@ func TestModelHelp(t *testing.T) {
 		}
 	}
 }
+
+// TestRetaskComparesTheModelSavedWhenItWakes: a switch Claude Code saves while
+// the worker stops is what the wake runs on, so it is no difference. Saved
+// options that can't be read at that point say nothing and refuse nothing.
+func TestRetaskComparesTheModelSavedWhenItWakes(t *testing.T) {
+	for _, unreadable := range []bool{false, true} {
+		t.Run(map[bool]string{false: "saved during the stop", true: "unreadable"}[unreadable], func(t *testing.T) {
+			rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+				s.Record.Model = "sonnet"
+				s.Session.Respawn = recordRespawn(s.Record)
+			})
+			rf.writeTranscriptLines(t, tUserPrompt("first task"), tAssistantEnd("claude-opus-5-5"))
+			prevStop, prevRead := stopSessionFunc, readSavedOptionsFunc
+			t.Cleanup(func() { stopSessionFunc, readSavedOptionsFunc = prevStop, prevRead })
+			stopSessionFunc = func(ctx context.Context, id string) error {
+				err := prevStop(ctx, id)
+				if !unreadable {
+					rf.setJobFields(t, map[string]any{"respawnFlags": withSavedModel(recordRespawn(rf.rec), "opus")})
+					return err
+				}
+				// The first read after the stop is the comparison's; the
+				// check after the wake reads the real options again.
+				readSavedOptionsFunc = func(string, string) ([]string, error) {
+					readSavedOptionsFunc = prevRead
+					return nil, os.ErrPermission
+				}
+				return err
+			}
+			stdout, stderr, code, err := runRetaskCommandLine(t, []string{"--" + retaskJSONFlag, resumeTestInstance, retaskTestPrompt})
+			if err != nil || code != 0 {
+				t.Fatalf("retask exited %d (%v)\n%s", code, err, stderr)
+			}
+			checkModelsJSON(t, stdout, nil)
+		})
+	}
+}

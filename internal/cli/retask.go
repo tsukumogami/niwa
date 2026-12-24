@@ -1383,9 +1383,14 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	if retaskSendsResumeLine(c.Kind) {
 		task = withResumeLine(r.res.Stopped, task)
 	}
-	// Read here, after the stop and before the woken session adds its turns.
-	if saved, _, ok := savedModel(snap.Options); ok {
-		r.res.Models = readModelDifference(saved, r.transcript, v.Spec.KnownModels)
+	// Both models are read here, after the stop and before the woken session
+	// adds its turns. The saved options are read again, since a switch saved
+	// while the worker stopped is the model the wake runs on; options that
+	// can't be read say nothing.
+	if opts, err := readSavedOptionsFunc(r.jobsDir, v.SessionID); err == nil {
+		if saved, _, ok := savedModel(opts); ok {
+			r.res.Models = readModelDifference(saved, r.transcript, v.Spec.KnownModels)
+		}
 	}
 	r.wakeOut = newWakeTail()
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)

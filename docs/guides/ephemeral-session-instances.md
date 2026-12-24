@@ -2655,7 +2655,8 @@ recorded model isn't always the one the session last ran on, since a switch
 made while it ran isn't in the record; when niwa can tell the two differ, or
 can't tell whether they do, resume prints both on a `model:` line and changes
 nothing else (see [the models
-object](program-results.md#the-models-object)). If Claude Code reports the conversation under a new id, the mapping and the
+object](program-results.md#the-models-object)).
+If Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
 the new id and nothing is left under the old one. The state file moves first,
@@ -3337,8 +3338,9 @@ its own, starts a copy under a new session id. That copy keeps only the flags
 on its resume command line, so the dispatched name, settings and permission
 mode are gone, and with no `--model` it runs on the machine's default model.
 A hand resume also skips every check above. Retask waits for the stop to
-settle, wakes with no flags, removes a copy if one starts anyway, and says so
-when the worker comes back on another model than it last ran on.
+settle, wakes with no flags, removes a copy if one starts anyway, and names
+both models when the saved one isn't, or may not be, the one the worker last
+ran on.
 
 Every refusal names one state word, right after the target:
 `niwa: error: cannot retask "<target>": <state>: ...`. The words are stable,

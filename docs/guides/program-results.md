@@ -321,8 +321,10 @@ another model while it ran can come back on the earlier one, so a delivered
 | `comparison` | `different` when they are two models; `unknown` when niwa can't tell whether the two names are one model, as with an alias such as `opusplan`, a provider's own id or two snapshot dates of one version |
 
 The object only reports: it never comes with a refusal and never changes the
-exit code, and niwa doesn't change the model. No `models` means niwa can tell
-no difference, not that the models are the same:
+exit code, and niwa doesn't change the model. Only these results carry it: a
+wake from `niwa authority change`, the session watcher or `niwa wake` reports
+no models. No `models` means niwa can tell no difference, not that the models
+are the same:
 
 - A short name such as `opus` counts as the same model as any version in its
   family. A full id is compared by family and version, and a snapshot date on
