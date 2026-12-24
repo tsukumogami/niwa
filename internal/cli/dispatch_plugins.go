@@ -87,8 +87,9 @@ func prewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, s
 // internal/workspace/provisioned_prewarm.go, where an apply decides whether the
 // file holds only niwa's own settings. Change the two together: a write that
 // model doesn't know makes the removal rule keep every instance it lands in.
-// pluginrecord.CheckPinnedInstall reads the same writes back, so a change it
-// doesn't know makes these commands run on every apply.
+// pluginrecord.CheckPinnedInstall reads the same writes back: a changed write
+// makes these commands run on every apply, and an added one goes unchecked until
+// it is added there.
 func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
 	if skipInstall {
 		return
@@ -142,8 +143,8 @@ func prewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 	// instance is otherwise usable -- and niwa still never edits user settings.
 	//
 	// A pinned marketplace whose plugins this instance already has at the pin gets
-	// none of its commands, here or below, since they would change nothing.
-	// Marketplaces don't share commands, so each is decided on its own.
+	// none of its commands, here or below, since they should have nothing to
+	// do. Marketplaces don't share commands, so each is decided on its own.
 	pinned := map[string]bool{}
 	skipped := map[string]bool{}
 	var registered map[string]bool

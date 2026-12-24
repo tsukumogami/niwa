@@ -93,6 +93,20 @@ func TestCheckPinnedInstall_InstanceReachedThroughALink(t *testing.T) {
 	}
 }
 
+// A record under the path of a link to the instance isn't this instance's.
+func TestCheckPinnedInstall_RecordUnderALinksPath(t *testing.T) {
+	f := pinnedplugin.New(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(f.Instance, link); err != nil {
+		t.Fatal(err)
+	}
+	pinnedplugin.Replace(t, f.Installed, f.Instance, link)
+	err := CheckPinnedInstall(context.Background(), link, demoMarketplace(), WithBaseDir(f.Home))
+	if err == nil || !strings.Contains(err.Error(), "not installed for this instance") {
+		t.Errorf("got %v, want the record passed over", err)
+	}
+}
+
 // Each case breaks one condition, and the message has to name that one, so no
 // case passes for another's reason.
 func TestCheckPinnedInstall_NotProven(t *testing.T) {
@@ -114,6 +128,9 @@ func TestCheckPinnedInstall_NotProven(t *testing.T) {
 		{"local settings at another pin", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			replace(t, f.LocalSettings, pinnedplugin.Ref, "v0.9.0")
 		}, "settings.local.json doesn't declare"},
+		{"local settings with another repository", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			replace(t, f.LocalSettings, pinnedplugin.Repo, "testorg/other")
+		}, "settings.local.json doesn't declare"},
 		{"plugin disabled in local settings", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			replace(t, f.LocalSettings, `"demo@demo": true`, `"demo@demo": false`)
 		}, "doesn't enable"},
@@ -122,6 +139,9 @@ func TestCheckPinnedInstall_NotProven(t *testing.T) {
 		}, "isn't registered at"},
 		{"registered at another pin", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			replace(t, f.Registry, pinnedplugin.Ref, "v0.9.0")
+		}, "isn't registered at"},
+		{"registered from another repository", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			replace(t, f.Registry, pinnedplugin.Repo, "testorg/other")
 		}, "isn't registered at"},
 		{"registry not JSON", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			pinnedplugin.Write(t, f.Registry, `{not json`)
@@ -145,6 +165,9 @@ func TestCheckPinnedInstall_NotProven(t *testing.T) {
 		}, "reading tag"},
 		{"plugin cache moved by its variable", func(t *testing.T, _ *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", t.TempDir())
+		}, "plugin folder"},
+		{"plugin folder moved by its variable", func(t *testing.T, _ *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			t.Setenv("CLAUDE_CODE_USE_COWORK_PLUGINS", "1")
 		}, "plugin folder"},
 		{"relative configuration directory", func(t *testing.T, _ *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			t.Setenv("CLAUDE_CONFIG_DIR", "elsewhere")
@@ -177,7 +200,10 @@ func TestCheckPinnedInstall_NotProven(t *testing.T) {
 		}, "isn't as released"},
 		{"plugin with dependencies", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			replace(t, filepath.Join(f.Copy, ".claude-plugin", "plugin.json"), `"name": "demo"`, `"name": "demo", "dependencies": ["other"]`)
-		}, "declares dependencies"},
+		}, "it declares dependencies"},
+		{"marketplace entry with dependencies", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			rerelease(t, f, `[{"name": "demo"`, `[{"name": "demo", "dependencies": ["other"]`)
+		}, "marketplace entry declares dependencies"},
 		{"plugin from another repository", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			rerelease(t, f, `"./plugins/demo"`, `{"source": "github", "repo": "org/other"}`)
 		}, "marketplace's own files"},

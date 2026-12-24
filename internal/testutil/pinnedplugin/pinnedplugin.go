@@ -75,6 +75,7 @@ func Install(t testing.TB, home, instance string) *Fixture {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", "")
+	t.Setenv("CLAUDE_CODE_USE_COWORK_PLUGINS", "")
 	plugins := filepath.Join(home, ".claude", "plugins")
 	clone := filepath.Join(plugins, "marketplaces", Marketplace)
 	f := &Fixture{

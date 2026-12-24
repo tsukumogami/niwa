@@ -1,7 +1,7 @@
 // This file answers, from files on disk alone, whether an instance already
 // has a pinned marketplace's plugins installed, so that plugin pre-warming can
-// leave out the `claude plugin` commands that would change nothing. It only
-// reads.
+// leave out the `claude plugin` commands that should have nothing to do. It
+// only reads.
 package pluginrecord
 
 import (
@@ -73,15 +73,16 @@ type installRecord struct {
 //
 // The tag is read from the local clone, so one moved on the remote afterwards
 // isn't noticed: a pin names a release, whose tag isn't expected to move. A
-// plugin whose plugin.json declares dependencies is never proven, since those
-// aren't checked.
+// plugin that declares dependencies, in its plugin.json or in its marketplace
+// entry, is never proven, since those aren't checked.
 func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarketplace, opts ...Option) error {
 	if m.Repo == "" || m.Ref == "" {
 		return errors.New("the marketplace isn't pinned")
 	}
-	// Either one may send Claude Code to a plugin folder other than the one
+	// Any of these may send Claude Code to a plugin folder other than the one
 	// read here.
-	if os.Getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR") != "" || claudeconfig.IgnoredRelative(os.Getenv) {
+	if os.Getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR") != "" || os.Getenv("CLAUDE_CODE_USE_COWORK_PLUGINS") != "" ||
+		claudeconfig.IgnoredRelative(os.Getenv) {
 		return errors.New("the environment moves Claude Code's plugin folder")
 	}
 	want := githubSource{Source: "github", Repo: m.Repo, Ref: m.Ref}
@@ -152,8 +153,9 @@ func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarket
 func checkPluginFiles(ctx context.Context, clone, commit, plugin string, copies []string) error {
 	var marketplace struct {
 		Plugins []struct {
-			Name   string          `json:"name"`
-			Source json.RawMessage `json:"source"`
+			Name         string          `json:"name"`
+			Source       json.RawMessage `json:"source"`
+			Dependencies json.RawMessage `json:"dependencies"`
 		} `json:"plugins"`
 	}
 	// Read from disk, not from the commit: a session needs this file too.
@@ -164,6 +166,9 @@ func checkPluginFiles(ctx context.Context, clone, commit, plugin string, copies 
 	for _, p := range marketplace.Plugins {
 		if p.Name != plugin {
 			continue
+		}
+		if p.Dependencies != nil {
+			return errors.New("its marketplace entry declares dependencies")
 		}
 		// A source that isn't a string is another repository or a package.
 		if err := json.Unmarshal(p.Source, &dir); err != nil {
@@ -231,7 +236,7 @@ func checkInstallRecords(instanceRoot string, records []installRecord, commit st
 	local := false
 	var copies []string
 	for _, r := range records {
-		if r.ProjectPath != instanceRoot && r.ProjectPath != resolved {
+		if r.ProjectPath != resolved {
 			continue
 		}
 		if r.GitCommitSha != commit {
