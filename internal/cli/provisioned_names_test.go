@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -18,9 +19,9 @@ import (
 // provisions a real instance and checks that every file or directory it
 // writes at the top level, and every file at the top of a group, that
 // instance.json doesn't list in managed_files is one of the names
-// provisionedNamesFromConfig gives. A directory with no record is judged by
-// those names alone, so a name provisioning starts writing and the list lacks
-// would keep every interrupted provision's directory.
+// removalpass.ProvisionedNamesFromConfig gives. A directory with no record is
+// judged by those names alone, so a name provisioning starts writing and the
+// list lacks would keep every interrupted provision's directory.
 func TestProvisionedNames_CoverWhatProvisioningWritesOutsideTheManagedFiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -92,7 +93,7 @@ source = "public.md"
 		}
 	}
 	files, dirs := map[string]bool{}, map[string]bool{}
-	for _, n := range provisionedNamesFromConfig(cfg) {
+	for _, n := range removalpass.ProvisionedNamesFromConfig(cfg) {
 		if d, ok := strings.CutSuffix(n, "/"); ok {
 			dirs[d] = true
 		} else {
@@ -149,18 +150,18 @@ source = "public.md"
 		t.Fatal(err)
 	}
 	if !files["CLAUDE.md"] && !files["workspace-context.md"] {
-		t.Errorf("the provisioned names %v lack the context files", provisionedNamesFromConfig(cfg))
+		t.Errorf("the provisioned names %v lack the context files", removalpass.ProvisionedNamesFromConfig(cfg))
 	}
 }
 
 func TestProvisionedNamesFromConfig(t *testing.T) {
-	names := provisionedNamesFromConfig(nil)
+	names := removalpass.ProvisionedNamesFromConfig(nil)
 	if len(names) == 0 {
 		t.Fatal("no names without a configuration")
 	}
 	cfg := &config.WorkspaceConfig{Groups: map[string]config.GroupConfig{"public": {}, "bad/name": {}}}
 	cfg.Instance.Files = map[string]string{"a": "notes/README.md", "b": "dir/", "c": "../escape", "d": "/abs", "e": ""}
-	got := strings.Join(provisionedNamesFromConfig(cfg), " ")
+	got := strings.Join(removalpass.ProvisionedNamesFromConfig(cfg), " ")
 	for _, want := range []string{"public/CLAUDE.md", "notes/README.md"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("names %q lack %q", got, want)
