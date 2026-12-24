@@ -275,13 +275,13 @@ criteria test that. The other requirements hold whichever way they go.
 - **W1. The grant.** What authority a registered session may be given. Until then a
   new session's registration records no named authority, the level `strict`,
   dispatching withheld and no tool servers. The gate refuses what a session with no
-  grant is refused. So a newly registered session can't start workers with `niwa
-  dispatch`, and no command changes that. A session that could dispatch before it was
-  registered keeps that right, and its workers. A person can still change the
-  authority and the level with `niwa authority change`. If a registration may ask for
-  authority, the call gains a way to ask, and R7's first sentence changes with it.
-  What stays either way: a session can't register itself with a grant, and registering
-  again never changes a recorded one.
+  grant is refused. So `niwa dispatch` is refused in a newly registered session's
+  instance, and no command changes that. A session that could dispatch before it was
+  registered keeps its record and its workers, as long as the workspace's authority
+  record is there. A person can still change the authority and the level with `niwa
+  authority change`. If a registration may ask for authority, the call gains a way to
+  ask, and R7's first sentence changes with it. What stays either way: a session can't
+  register itself with a grant, and registering again never changes a recorded one.
 - **W2. The session a call acts for.** How a program says that a registration is
   made for another session, which would be the new session's parent. Until then a
   registered session has no parent, and niwa doesn't open a koto anchor for it, since
@@ -380,8 +380,9 @@ stands in for the session's process, as held sessions' tests do.
   records it as open elsewhere, and a worker whose parent it is waits past the
   missing-parent time with its question still addressed to it. In the same pass an
   unregistered twin's wait is woken, and its worker is treated as orphaned. The
-  registered session and its twin are sessions niwa dispatched, each of which started
-  its worker and finished before it was registered. (R11)
+  registered session and its twin are sessions niwa dispatched. Each started its
+  worker, then finished and left Claude Code's background list, before the first was
+  registered. (R11)
 - [ ] **AC15.** A hold with its program line damaged, one cut off after two lines, one over
   1,024 bytes and one that can't be opened each keep the folder in AC9's removals and
   AC12's forced ones, and refuse `resume` and `retask`. `niwa sessions` says held and
@@ -429,9 +430,10 @@ stands in for the session's process, as held sessions' tests do.
   `--no-mcp-server` whose launch record was deleted resumes with them disabled too. In
   a session niwa has no record of, neither the check nor the gate gives the id. (R18,
   and W1's state until it is decided)
-- [ ] **AC28.** The guide says what a program does on each of yes, no and can't tell, what
-  v0.67.15 can still remove inside a held folder, what earlier releases do, and that
-  neither name may be a credential. (R19, R23, R25)
+- [ ] **AC28.** The guide says what a program does on each of yes, no and can't tell,
+  what v0.67.15 can still remove inside a held folder, what earlier releases do, that
+  niwa's limit on tool servers covers only a start by niwa, and that neither name may
+  be a credential. (R19, R23, R25)
 
 ## Out of Scope
 

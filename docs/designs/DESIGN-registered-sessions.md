@@ -399,8 +399,10 @@ that isn't an instance's name is `instance-unknown`.
 The Go calls return the same word in the library's refusal error. An error that isn't a
 refusal, such as a failed write or a record with another dispatch id, has no word of its
 own. After a failed write, make the same call again. After a dispatch id error, don't: a
-person has to look at the record it names. `instance-in-use`, `not-in-workspace` and
-`session-context` exist already, and their descriptions in `internal/clidoc` gain this use.
+person has to look at the record it names. When niwa can't read or list the instance's
+approved servers, fix the file the error names first. `instance-in-use`, `not-in-workspace`
+and `session-context` exist already, and their descriptions in `internal/clidoc` gain this
+use.
 
 **The answer.** `sessionhold.Answer` gains `Registration`, and `open_elsewhere` gains it in
 JSON:
@@ -490,17 +492,17 @@ instance's copy is missing, niwa writes it back from the workspace's.
 The launch record is what `niwa resume` needs after a clear. The first registration builds
 it from what the prepare call settled. niwa reads that file only when the session has no
 mapping, isn't running and has no transcript, so before its first start. Where niwa can't
-tell, it doesn't read the file. An instance made without that call gets a record with the
-ids, agent and name only, with a warning. So does a session that has already run, and a
-repair of one whose record was lost.
+tell, it doesn't read the file. An instance made without that call gets a record with only
+the ids, the agent, the name and the tool server limits below, with a warning. So does a
+session that has already run, and a repair of one whose record was lost.
 
 A session's tool servers are limited by its launch settings. So every launch record that
 registering writes, a repair included, lists under `disabledMcpjsonServers` each server the
 instance approves that the authority record doesn't hold, and approves only those it does.
-This is added to what the prepare call left, and wins over it. If niwa can't read which servers
-the instance approves, or can't list one, that's an error found before the hold is written. This
-limits a start by niwa. A program that starts the session itself chooses its own settings, and
-the guide says so.
+This is added to what the prepare call left, and wins over it. If niwa can't read which
+servers the instance approves, or can't list one, that's an error found before the hold is
+written. This limits a start by niwa. A program that starts the session itself chooses its
+own settings, and the guide says so.
 
 **Clearing**, under the instance lock:
 
@@ -622,11 +624,11 @@ The rest of the design holds whichever way these are answered.
 
 - **Authority.** Until it's decided a registration records no named authority, the level
   `strict`, dispatching withheld and no tool servers, and the gate refuses what it refuses
-  to any session with none. So a newly registered session can't start workers yet. One that
-  niwa dispatched earlier keeps its record and its workers. An answer adds a field to the
-  call and a check before step 4 that refuses a session asking for a grant for itself.
-  Registering without the field stays open to agent sessions, and registering again still
-  changes no recorded grant.
+  to any session with none. So `niwa dispatch` is refused in a newly registered session's
+  instance. A session that niwa dispatched earlier keeps its record and its workers. An
+  answer adds a field to the call and a check before step 4 that refuses a session asking
+  for a grant for itself. Registering without the field stays open to agent sessions, and
+  registering again still changes no recorded grant.
 - **The session a call acts for.** A program may register a session on behalf of another one,
   which would be its parent. Until it's decided a registered session has no parent. koto
   records who launched a session only when it first opens the session's anchor, so niwa opens
