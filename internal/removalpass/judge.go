@@ -183,7 +183,7 @@ func (a *PassActor) askQuestion(t PassUnit, unit removal.Unit) removal.Verdict {
 		Root: a.Root,
 		Dirs: []string{dir},
 		// The step name destroy's preflight asks the gate under. Cleanup's
-		// own gate uses the same step (see NewRemovalGate in cleanup.go), so
+		// own gate uses the same step (see NewRemovalGate in removal_gate.go), so
 		// one before_remove command sees one step for all three routes.
 		Step: RemoveStepDestroy,
 		List: listing,
