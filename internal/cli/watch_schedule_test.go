@@ -15,6 +15,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/watch/scheduler"
@@ -613,6 +615,59 @@ func TestScheduleInstall_NoVerdictArms(t *testing.T) {
 	}
 	if !strings.Contains(out, "first verdict will show") || e.fake.writes != 1 {
 		t.Errorf("output %s, writes %d", out, e.fake.writes)
+	}
+}
+
+// TestScheduleInstall_FirstPassByCaller: on cron the first pass is install's
+// own child, so install says why it doesn't run one for an agent session, and
+// arms at once. A person, and systemd whoever installs, get the pass as before.
+func TestScheduleInstall_FirstPassByCaller(t *testing.T) {
+	agent := callerplace.Found{Terminal: true, Agent: attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}}
+	for _, tc := range []struct {
+		name    string
+		systemd bool
+		caller  callerplace.Found
+		skipped bool
+	}{
+		{"cron, agent", false, agent, true},
+		{"cron, person", false, callerplace.Found{Terminal: true}, false},
+		{"cron, no terminal", false, callerplace.Found{}, false},
+		{"systemd, agent", true, agent, false},
+		{"systemd, person", true, callerplace.Found{Terminal: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newScheduleTestEnv(t)
+			e.fake.systemd = tc.systemd
+			e.fake.proof = watch.OutcomeOK
+			prev := watchCaller
+			watchCaller = func(string) callerplace.Found { return tc.caller }
+			t.Cleanup(func() { watchCaller = prev })
+			before := e.fake.clock.Now()
+			out, _, err := runSchedule(t, runScheduleInstall)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireAll(t, out, "Installed schedule ")
+			calls := strings.Join(e.fake.calls, "\n")
+			if armed := e.fake.writes == 1 || strings.Contains(calls, "enable --now"); !armed {
+				t.Errorf("not armed:\n%s", calls)
+			}
+			ran := len(e.fake.started) == 1 || strings.Contains(calls, "start --no-block")
+			if ran == tc.skipped {
+				t.Errorf("first pass ran = %v:\n%s", ran, calls)
+			}
+			if tc.skipped {
+				requireAll(t, out, "Not running the first pass: this runs in an agent session (CLAUDECODE is set)", "from a plain terminal", "set up without a first pass")
+				if strings.Contains(out, "waiting up to") || !e.fake.clock.Now().Equal(before) {
+					t.Errorf("install waited:\n%s", out)
+				}
+				return
+			}
+			requireAll(t, out, "Running the first pass (waiting up to", "The first pass completed")
+			if strings.Contains(out, "agent session") {
+				t.Errorf("names an agent session:\n%s", out)
+			}
+		})
 	}
 }
 

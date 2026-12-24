@@ -26,24 +26,33 @@ var dispatchCaller = findCaller
 // for the same reason.
 var authorityChangeCaller = findCaller
 
-// watchCaller is findCaller for niwa watch --once and niwa watch discard, a
-// variable for the same reason.
+// watchCaller is findCaller for niwa watch --once, niwa watch discard and the
+// first pass of niwa watch schedule install, a variable for the same reason.
 var watchCaller = findCaller
+
+// watchAgent says whether an agent session, identified or not, is behind the
+// caller, and what shows it. The caller isn't looked up in a workspace: which
+// session it is changes nothing.
+func watchAgent() (evidence string, agent bool) {
+	a := callerplace.WhoseAct(watchCaller(""))
+	if a.Kind != attribution.Agent {
+		return "", false
+	}
+	if a.Evidence == callerplace.EvidenceUnmatchedKey {
+		// No workspace was asked, so "identifies no session" would be a claim
+		// nobody checked.
+		return callerplace.EvidenceCallerKey, true
+	}
+	return a.Evidence, true
+}
 
 // refuseAgentCaller refuses command to an agent session, identified or not,
 // and returns nil for anyone else, with or without a terminal. runBy says
-// where the command is run from and undone what the refusal left undone. The
-// caller isn't looked up in a workspace: which session it is changes nothing.
+// where the command is run from and undone what the refusal left undone.
 func refuseAgentCaller(command, runBy, undone string) error {
-	a := callerplace.WhoseAct(watchCaller(""))
-	if a.Kind != attribution.Agent {
+	evidence, agent := watchAgent()
+	if !agent {
 		return nil
-	}
-	evidence := a.Evidence
-	if evidence == callerplace.EvidenceUnmatchedKey {
-		// No workspace was asked, so "identifies no session" would be a claim
-		// nobody checked.
-		evidence = callerplace.EvidenceCallerKey
 	}
 	return waitRefuse(command, clidoc.ReasonPersonOnly,
 		"this runs in an agent session (%s), and niwa %s is run %s; %s", evidence, command, runBy, undone)

@@ -70,6 +70,9 @@ It waits up to 90 seconds for that pass's outcome:
 - No verdict within 90 seconds arms the timer anyway, and the first verdict
   shows in `niwa watch schedule status` once it lands.
 
+On cron, an install run by an agent session arms the timer with no first pass
+(see [cron](#cron)).
+
 The last line names the schedule, its driver, its interval and where its
 output goes:
 
@@ -279,11 +282,13 @@ it looks like this, where `<log>` stands for the absolute path of
 Before every rewrite it saves the crontab it read to
 `~/.niwa/w-<key>/crontab.bak` (mode 0600). For the proof pass it runs the
 block's own command under `env -i`, as cron would, before it adds the block.
-Run install from a plain terminal: on cron the proof pass is a process install
-starts itself, so when an agent session runs install, that pass is refused with
-`person-only`, and install waits its 90 seconds and then arms the schedule
-unproven. Remove deletes only the lines between the block's own
-markers.
+
+Run install from a plain terminal. On cron the proof pass is a process install
+starts itself, and a pass refuses an agent session. So when an agent session
+runs install, install says so, runs no proof pass, and adds the block without
+one. The passes cron starts run as usual.
+
+Remove deletes only the lines between the block's own markers.
 
 Output is appended to `~/.niwa/w-<key>/watch.log` (mode 0600). A scheduled
 pass that finds it over 1 MiB renames it to `watch.log.1`, replacing an

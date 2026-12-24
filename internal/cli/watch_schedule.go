@@ -367,14 +367,27 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	fmt.Fprintf(out, "Running the first pass (waiting up to %s for its verdict)...\n", scheduler.FormatInterval(scheduler.ProofWait))
+	// On cron the first pass is install's own child process, so an agent
+	// session behind install is behind that pass too, and it would be refused.
+	// The other drivers start it themselves.
+	var evidence string
+	var skipProof bool
+	if driver.Name() == watch.DriverCron {
+		evidence, skipProof = watchAgent()
+	}
+	if skipProof {
+		fmt.Fprintf(out, "Not running the first pass: this runs in an agent session (%s), and a pass is run from a plain terminal or by a schedule. To see a first pass run, run install again from a plain terminal.\n", evidence)
+	} else {
+		fmt.Fprintf(out, "Running the first pass (waiting up to %s for its verdict)...\n", scheduler.FormatInterval(scheduler.ProofWait))
+	}
 	in := scheduler.Installer{
 		Driver: driver,
 		Clock:  scheduleClock,
 		ReadStatus: func() (*watch.PassStatus, error) {
 			return watch.LoadPassStatusForKey(ws.home, ws.key)
 		},
-		Wait: scheduleProofWait,
+		Wait:      scheduleProofWait,
+		SkipProof: skipProof,
 	}
 	res, err := in.Install(ctx, spec)
 	if err != nil {
@@ -389,6 +402,8 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(out, "The first pass completed: staged %d review(s), deferred %d.\n", res.Status.Staged, res.Status.Deferred)
 	case scheduler.VerdictWaiting:
 		fmt.Fprintln(out, "The first pass found Claude Code not running; reviews start once Claude Code is open.")
+	case scheduler.VerdictSkipped:
+		fmt.Fprintln(out, "The schedule is set up without a first pass; the first verdict will show in `niwa watch schedule status`.")
 	case scheduler.VerdictNone:
 		fmt.Fprintf(out, "The first pass gave no verdict within %s; the first verdict will show in `niwa watch schedule status`.\n", scheduler.FormatInterval(scheduler.ProofWait))
 	}
