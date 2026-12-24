@@ -464,7 +464,7 @@ can't. Resume and reset put the record back from the workspace-root copy.
 | Record type | `internal/authority/record.go` | `Change` type and `change` member in the v1 optional set; marshalling without HTML escaping; `Change` keeps unknown inner members and unreadable history entries raw |
 | Projection | `internal/authority/change.go` (new) | `Apply(rec, req) (entry, error)` mutates the change state and calls `project`; `Pending(rec)`; `Notice(rec)` composes the notice text |
 | Live grant | `internal/authority/current.go` | `CurrentGrant` gains the `change` branch (`change.roles` live, minus `withheld`) |
-| Recorded held set | `internal/cli/grant_resolve.go` | the fallback that reads a stored grant becomes "stored grant, plus `change.roles`' authorities, minus `withheld`" |
+| Recorded held set | `internal/authcheck/grant.go` | the fallback that reads a stored grant becomes "stored grant, plus `change.roles`' authorities, minus `withheld`" |
 | Rewrite helper | `internal/workspace` (`authority_rewrite.go`, new) | `RewriteAuthorityRecord` as the peer dispatch design specifies it (lock, raw-object merge, root copy then instance copy, each atomic); the launch writers move onto its write path, with a guard test that fails when code writes the record another way; adds a merged-size check that refuses past 65,536 bytes |
 | Change command | `internal/cli/authority_change.go` (new) | flags, placement, bounds, the call to the helper, the retask, output |
 | Retask core | `internal/cli/retask.go` | caller kind `authority-change`; the core itself prepends a pending notice for every caller kind, advancing `noticed` after the caller's `PreDeliver` and rolling it back on a later refusal |
@@ -570,7 +570,7 @@ Deliverables:
 - `internal/authority/record.go`: the `Change` type, the optional member,
   marshalling without HTML escaping.
 - `internal/authority/change.go`: `Apply`, `project`, `Pending`, `Notice`.
-- `internal/authority/current.go` and `internal/cli/grant_resolve.go`: the
+- `internal/authority/current.go` and `internal/authcheck/grant.go`: the
   `change` branch and the recorded-held fallback.
 - Tests: golden fixtures unchanged for unchanged records; a reader frozen at
   the release before this feature, fed `project(state)` under random states

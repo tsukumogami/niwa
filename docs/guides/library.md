@@ -5,12 +5,15 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-Three calls exist so far:
+Five calls exist so far:
 
 - `ListSessions` lists sessions, as `niwa sessions` does.
 - `LockInstance` takes the lock niwa's commands take on an instance.
 - `RemovalVerdict` says whether anything still needs an instance, as
   `niwa reap --verdict-only` does.
+- `SessionAuthority` says what a session may settle, as `niwa authority check`
+  does.
+- `ReadLaunchRecords` reads which sessions niwa dispatched in a workspace.
 
 Several goroutines may make any of these calls at once.
 
@@ -143,6 +146,90 @@ verdict still waiting then gets the reason `lock-released`.
 `WriteJSON` writes the document `niwa reap --verdict-only --json` prints for the
 instance.
 
+## A session's authority
+
+```go
+a, err := niwa.SessionAuthority(ctx, instanceRoot, sessionID, niwa.AuthorityOptions{
+	Points: []string{"merge-pr"},
+})
+if err != nil {
+	return err
+}
+if a.State == niwa.AuthorityBound {
+	for _, g := range a.Grant {
+		fmt.Println(g.Authority, g.Sources)
+	}
+}
+for _, p := range a.Points {
+	fmt.Println(p.Point, "is settled by the", p.Decider)
+}
+```
+
+`SessionAuthority` gives the answer `niwa authority check` gives for the
+session, and [that command's guide](authority-grants.md#niwa-authority-check)
+says what each state, authority and point means. It takes the absolute path of
+the instance's root, where the command's `-C` takes any directory in the
+instance. A session niwa has no record of isn't an error: its `State` is
+`AuthorityNotDispatched`. Only a session whose `State` is `AuthorityBound`
+holds a grant.
+
+`WriteJSON` writes the document `niwa authority check --json` prints for the
+same session, instance and points in the same environment. It holds more than
+the fields do.
+
+### The permission mode
+
+`PermissionMode` is the agent permission mode the session was last launched
+with, `none` when that launch passed no mode, and `PermissionModeSource` says
+where niwa read it. Both describe the launch and grant nothing. A mode someone
+switches to inside the session isn't seen. An empty `PermissionMode` means "not
+known", never "no limit": niwa has no usable launch record for the session, or
+didn't dispatch it.
+
+### What the answer rests on
+
+The session id is your program's word for which session it asks about. The
+answer doesn't show who is asking. An id that came from niwa's caller key is
+better evidence than one read from an agent's own session record, which any
+program of the same account can write. Where niwa placed the caller, the
+evidence in that standing shows which of the two named the session.
+
+The answer reads your program's environment as the command reads its own:
+
+- `HOME` and `XDG_CONFIG_HOME` say where niwa's settings are.
+- An agent's own variable, such as `CLAUDE_CONFIG_DIR`, says where its session
+  records are.
+- `CLAUDE_PROJECT_DIR` and niwa's dispatch-mode variable, `NIWA_DISPATCH_MODE`,
+  decide what a session niwa didn't dispatch is told about the machine and its
+  roles. When `CLAUDE_PROJECT_DIR` names the instance's root, that answer also
+  looks at the processes above yours.
+
+## Launch records
+
+`ReadLaunchRecords` takes the absolute path of a workspace's root, which needn't
+be registered, and returns one record for each session niwa dispatched there:
+the dispatch id, the instance's name, the agent and the session's id. niwa keeps
+more about a launch, the worker's environment among it, and the library leaves
+that out. A workspace that has launched nothing gives no records and no error.
+
+A file in the launch store that gives no record is in `Unread`, with one of
+these reasons:
+
+| Reason | The file |
+|--------|----------|
+| `name` | isn't named as a launch record is |
+| `file-checks` | is a symlink, or isn't a file only your account can read and write |
+| `too-large` | is larger than a launch record can be |
+| `malformed` | holds no launch record |
+| `later-version` | was written by a later niwa; `LaterNiwa` is true too |
+| `read-failed` | couldn't be read |
+
+The reason never quotes the file. A store that is itself a symlink, or that
+another account can open, gives an error and no list.
+
+Neither this call nor `SessionAuthority` writes anything or sets a time limit.
+End `ctx` to stop either.
+
 ## Errors and warnings
 
 Every error is a `*niwa.Error`, but for the two the lock has of its own. Its
@@ -151,10 +238,11 @@ or one only the library has:
 
 | Reason | When |
 |--------|------|
-| `workspace-unknown` | `Workspace` isn't registered, or isn't an absolute path |
+| `workspace-unknown` | `Workspace` isn't registered, or isn't an absolute path; for `ReadLaunchRecords`, no workspace is at the path |
 | `global-config-unreadable` | the registry file can't be read |
 | `global-config-invalid` | the registry file doesn't parse |
 | `not-instance-root` | the path isn't the absolute path of an instance's root |
+| `session-id-invalid` | the session id isn't a lowercase UUID |
 | `holder-name-invalid` | `LockInstance` doesn't take the holder's name |
 | `lock-other-instance` | the lock given to `RemovalVerdict` is another instance's |
 | `lock-released` | the lock given to `RemovalVerdict` has been released |
@@ -243,7 +331,9 @@ exist yet: that a definition is unchanged since the last release.
   or is on the `documentOnly` list in `sessions_test.go`. Give it a field when a
   program needs it to act on the answer correctly. List it, with the reason,
   when it only describes the document. `TestEveryVerdictMemberIsProjectedOrListed`
-  and `verdictOnlyInDocument` in `verdict_test.go` do the same for the verdict.
+  and `verdictOnlyInDocument` in `verdict_test.go` do the same for the verdict, and
+  `TestEveryAuthorityMemberIsProjectedOrListed` and `authorityOnlyInDocument` in
+  `authority_test.go` for a session's authority.
 - A new module in the library's build fails `TestOutsideProgramModules`, which
   names it. Add it to `compat/consumer/modules.txt` only when the library can't
   do without it: every caller compiles it.

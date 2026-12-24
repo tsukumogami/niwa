@@ -640,8 +640,8 @@ treats a relative root as no root: it works out the kind and names no
 session.
 
 The reads take a `context.Context` and stop when it ends; the command keeps its own
-two-second limit on the authority check by passing a context with that
-deadline. Warnings the command prints to
+two-second limit on the authority check, the watchdog it runs under, and
+passes a context that never ends. Warnings the command prints to
 standard error are returned as a `Warnings` field of the result. A source
 test holds that the exported package and the engines reference no
 `os.Stdout`, `os.Stderr` or `os.Exit`.
@@ -920,8 +920,10 @@ it holds files, not code.
   a writer from its caller, the command passes its standard error, and the
   library passes a buffer whose lines come back as `Warnings`.
 - `internal/authcheck`: the session check, the reader the binding rule binds
-  against, policy loading, grant resolution and the encoder for the
-  `niwa authority check --json` document.
+  against, policy loading, grant resolution, the reading of a launch's
+  permission mode, and the one entry point the command and the library ask.
+  The `niwa authority check --json` document and its encoder stay in
+  `internal/authority`.
 - `internal/removalpass`: the whole removal pass, unsplit, with the verdict
   document's types and its encoder. Its scope gains an optional held lock.
   It already takes a context; the programs it starts are started under it
@@ -1001,14 +1003,22 @@ type ListedWorkspace struct {
 
 func ReadLaunchRecords(ctx context.Context, workspaceRoot string) (*LaunchRecords, error)
 type LaunchRecords struct {
-    Records []LaunchRecord
-    Unread  []UnreadRecord
+    Records []LaunchRecord // ordered by dispatch id
+    Unread  []UnreadRecord // ordered by name
 }
 type LaunchRecord struct{ DispatchID, Instance, Agent, SessionID string }
 type UnreadRecord struct {
-    Name, Reason string
+    Name, Reason string // Reason is one of the Unread constants
     LaterNiwa    bool
 }
+const (
+    UnreadName       = "name"
+    UnreadFileChecks = "file-checks"
+    UnreadTooLarge   = "too-large"
+    UnreadMalformed  = "malformed"
+    UnreadLater      = "later-version"
+    UnreadFailed     = "read-failed"
+)
 
 // instancePath, in the three calls that take one, is the absolute path of the
 // instance's root directory; anything else is refused as not-instance-root.
@@ -1052,7 +1062,26 @@ type Authority struct {
     State, Reason, DispatchID, Level string
     Grant  []Grant
     Points []PointAnswer
+    // How the session was last launched. They grant nothing, and empty means
+    // "not known", never "no limit".
+    PermissionMode, PermissionModeSource string
     // unexported: the document `niwa authority check --json` prints
+}
+const ( // Authority.State
+    AuthorityBound          = "bound"
+    AuthorityRecordUnusable = "record-unusable"
+    AuthorityNotDispatched  = "not-dispatched"
+)
+type Grant struct {
+    Authority            string
+    Sources              []string
+    Reason, ReasonSource string
+    Since                time.Time // zero: not known
+    SinceAtOrBefore      bool
+}
+type PointAnswer struct {
+    Point, Decider, Source              string
+    AuthorExclusion, Refused, MayPassOn bool
 }
 
 func LockInstance(instancePath, holderName string) (*InstanceLock, error)

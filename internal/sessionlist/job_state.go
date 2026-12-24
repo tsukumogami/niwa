@@ -30,7 +30,7 @@ import (
 //
 // The dispatch capture path no longer reads this file. Correlating a launched
 // worker to its instance is one behavior for whichever agent was launched, so
-// it moved to internal/cli's session_records.go, which is driven by the
+// it moved to MatchRecordByCwd in internal/authcheck, which is driven by the
 // agent's own declaration of where its records sit and what shape they are.
 //
 // The reaper's liveness rule (sessionLive in internal/cli) keys on the job

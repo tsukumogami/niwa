@@ -572,7 +572,7 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 // session dispatched. A grant addition's two shares count what the changer
 // and the target's dispatchers pass on to rec without holding, so a carrier
 // may add what it passes on. A pass-on right given is held to what the
-// target's dispatchers hold themselves (rightDispatcherShare), never what
+// target's dispatchers hold themselves (RightDispatcherShare), never what
 // they only pass on, so the right stays one hop.
 func changeBounds(grants authcheck.GrantResolver, changer *authorityChanger, rec authority.Record) authority.ChangeBounds {
 	e := authority.EffectivePolicy(grants.Policy)

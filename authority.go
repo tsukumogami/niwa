@@ -40,9 +40,10 @@ type Authority struct {
 	Grant      []Grant
 	Points     []PointAnswer // one for each point asked, in that order
 
-	// PermissionMode is the agent permission mode the session was launched
-	// with, none when the launch passed none, and PermissionModeSource where
-	// niwa read it: launch-record, or unrecorded when it found none.
+	// PermissionMode is the agent permission mode the session was last
+	// launched with, "none" when that launch passed no mode, and
+	// PermissionModeSource where niwa read it: "launch-record", or
+	// "unrecorded" when no usable launch record gives the mode.
 	//
 	// They describe the launch and grant nothing. A mode switched inside the
 	// session isn't seen. An empty PermissionMode means niwa doesn't know the

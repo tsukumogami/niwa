@@ -15,8 +15,8 @@ import (
 // still name the first id, while the agent lists the session, writes its
 // transcript and runs its commands under the new one. The functions here tie
 // the two ids together, with the same checks wherever niwa does it: `niwa
-// authority check` (resumedDispatch), and retask and resume (ResumedRunningID
-// and the running-id match in resolveLaunchRecord).
+// authority check` (resumedDispatch in internal/authcheck), and retask and
+// resume (ResumedRunningID and the running-id match in resolveLaunchRecord).
 
 // ResumedOriginal is the id sessionID resumes, by the agent's own record, and
 // that record's working directory, normalized. It holds only when exactly one
