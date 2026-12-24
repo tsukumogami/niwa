@@ -253,13 +253,13 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		label := rec.Owner + "/" + rec.Repo + ":" + rec.Path
 		_, store, ok := documentStoreFor(root, handle, rec)
 		if !ok {
-			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): its koto store can't be placed, so its settings can't be checked; %s", label, handle, dismissReviewHint(rec))
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): its koto store can't be placed, so its settings can't be checked. %s", label, handle, discardDocumentAdvice(rec))
 		}
 		if !store.HasSeed() {
 			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %s", label, handle, store.UnseededStoreReason())
 		}
 		if err := watchOpenContainedFunc(ctx, rec, &store); err != nil {
-			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w; read what it wrote in %s, then %s", label, handle, err, rec.InstancePath, dismissReviewHint(rec))
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w. %s", label, handle, err, discardDocumentAdvice(rec))
 		}
 		release()
 		if !safeShortID(rec.ShortID) {

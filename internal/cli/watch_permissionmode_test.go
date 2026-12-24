@@ -272,7 +272,7 @@ func TestDocumentStagedEarlier(t *testing.T) {
 		if decideWord(err) != decideStagedEarlier {
 			t.Fatalf("err = %v, want %s", err, decideStagedEarlier)
 		}
-		for _, want := range []string{"older niwa", f.inst, "niwa watch discard " + decideTestHandle} {
+		for _, want := range []string{"older niwa", f.inst, discardDocumentAdvice(f.rec)} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the refusal doesn't say %q: %v", want, err)
 			}
@@ -286,8 +286,8 @@ func TestDocumentStagedEarlier(t *testing.T) {
 	t.Run("open", func(t *testing.T) {
 		f := stagedEarlier(t)
 		_, attached, err := f.openDocument(t)
-		if err == nil || len(attached) != 0 || !strings.Contains(err.Error(), "niwa watch discard "+decideTestHandle) {
-			t.Fatalf("attached %v, err %v; want a refusal naming discard", attached, err)
+		if err == nil || len(attached) != 0 || !strings.Contains(err.Error(), discardDocumentAdvice(f.rec)) {
+			t.Fatalf("attached %v, err %v; want a refusal giving the discard advice", attached, err)
 		}
 	})
 }

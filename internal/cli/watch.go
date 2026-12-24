@@ -1662,6 +1662,16 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 	return "discard it with niwa watch discard and the handle niwa watch staged lists"
 }
 
+// discardDocumentAdvice is how a refusal tells the reader to end a document
+// session. The handle doesn't name one to niwa watch discard, which takes them
+// only by their source, and the removal rule keeps a session whose draft is
+// still in its instance.
+func discardDocumentAdvice(rec watch.StagedRecord) string {
+	return fmt.Sprintf("Read the draft in %s. Move it out of the instance if you want to keep it, or delete it. "+
+		"Then run niwa watch discard --source %s. That command discards every undecided document session that has no unsaved work, "+
+		"one that's still running included, not only this one", rec.InstancePath, watch.SourceDocuments)
+}
+
 // freshReviewAfterDiscard is what follows dismissReviewHint where a line
 // promises the next review.
 const freshReviewAfterDiscard = "a later pass stages a fresh review once the pull request's head moves"

@@ -1091,8 +1091,14 @@ No session can use an agent. A document session whose stage needs one, such
 as a reviewer, is told not to do that agent's part itself. It keeps what it has
 written, says which agent the stage needs, and stops without raising its
 question. `niwa watch decide` can't settle it, since decide needs one open
-question. Read what the session wrote in its instance, then run
-`niwa watch discard <handle>`.
+question.
+
+Read the draft. Move it out of the instance if you want to keep it, or delete
+it. Then run `niwa watch discard --source documents`. That command discards
+every undecided document session that has no unsaved work, one that's still
+running included, not only this one.
+[Pausing and discarding document sessions](#pausing-and-discarding-document-sessions)
+says what counts as unsaved work.
 
 ## The staged cap: watch_max_staged
 
@@ -1525,10 +1531,10 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 |---|---|---|
 | `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started that isn't the record's eligible coordinator, or can't be told apart from one | Run decide from a plain terminal outside the instance |
 | `busy` | A pass held the watch lock for the whole 60 seconds | Run decide again when the pass finishes |
-| `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open`. If it stopped because its stage needs an agent, it won't ask: read what it wrote in its instance, then run `niwa watch discard <handle>` |
+| `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open`. If it stopped because its stage needs an agent, it won't ask. Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run `niwa watch discard --source documents`. That command discards every undecided document session that has no unsaved work, one that's still running included, not only this one |
 | `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded. The message says what the stop did first: how many of the session's processes it sent SIGKILL to, so some can already be gone, or that it killed none after Claude Code's stop ran or failed, or that it did neither and the session was left as it is | Find and end the process, then run decide again |
 | `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard --source documents` (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
-| `staged-earlier` | An older niwa staged the session, and its settings aren't the ones this niwa requires. They are as they were staged | Read what it wrote in its instance, then run `niwa watch discard <handle>`; the record stays undecided until you do |
+| `staged-earlier` | An older niwa staged the session, and its settings aren't the ones this niwa requires. They are as they were staged | Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run `niwa watch discard --source documents`. That command discards every undecided document session that has no unsaved work, one that's still running included, not only this one. The record stays undecided until then |
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
@@ -1644,8 +1650,28 @@ no open time, so they rank after the ready pull requests that have one.
 `niwa watch discard --source documents` discards every undecided document
 session the way it discards reviews, and removes each one's koto store with
 its record. It leaves a decided one untouched, and the next pass cleans it
-up by its outcome. The removal rule is asked first here too, so a session it
-keeps is left whole. A session's decision can only be read once the session
+up by its outcome. It's the only form that takes a document session:
+`niwa watch discard <handle>` finds reviews only.
+
+The removal rule is asked first here too, so a session it keeps is left whole,
+and the line about it names what was found. Unsaved work in the session's
+instance is:
+
+- a new or changed file in the repository's clone: move the file out or delete
+  it, or restore the tracked one;
+- a commit on a local branch that isn't pushed: save it, then delete the
+  branch;
+- a file the session added outside the clone, such as a note at the instance
+  root: move it out or delete it.
+
+A session that has written nothing yet has no unsaved work, so the command
+stops and discards it even while it's running. The koto store goes too. The
+workflow can keep text there that is in no file of the instance, such as its
+notes, its recorded decisions and the wording of a question, and discard
+doesn't check it. Read it first in
+`~/.niwa/w-<key>/watch-koto/<handle>/live/` if you may want it.
+
+A session's decision can only be read once the session
 has stopped, so discard stops and removes the session next. If the store
 then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
@@ -1660,14 +1686,21 @@ Decide any waiting document sessions, and finish the staged reviews you want,
 before upgrading to the release that adds
 [The permission mode and the tool list](#the-permission-mode-and-the-tool-list)
 to this guide.
-A session staged before that upgrade has to be discarded with
-`niwa watch discard <handle>`: `niwa watch open` refuses it, a pass defers its
-continuation with the `saved-options` reason, and `niwa watch decide` refuses
-a document session as `staged-earlier`. A session that's running at the
-upgrade isn't changed by it; discard it too. Read or copy
-the draft first (`niwa watch draft <handle>` prints a review's). A later pass
-stages a fresh review once the pull request's head moves. A document is staged
-again only if it leaves Accepted and is accepted again in a new commit.
+A session staged before that upgrade has to be discarded: `niwa watch open`
+refuses it, a pass defers a review's continuation with the `saved-options`
+reason, and `niwa watch decide` refuses a document session as
+`staged-earlier`. A session that's running at the upgrade isn't changed by it;
+discard it too.
+
+For a review, read or copy the draft first (`niwa watch draft <handle>` prints
+it), then run `niwa watch discard <handle>`. A later pass stages a fresh review
+once the pull request's head moves.
+
+For a document session, read the draft. Move it out of the instance if you want
+to keep it, or delete it. Then run `niwa watch discard --source documents`.
+That command discards every undecided document session that has no unsaved work,
+one that's still running included, not only this one. A document is staged again
+only if it leaves Accepted and is accepted again in a new commit.
 
 Decide any waiting document sessions before upgrading to the release that
 write-denies an instance's `.niwa/` to its session. A document session
