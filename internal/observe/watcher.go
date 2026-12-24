@@ -144,7 +144,8 @@ type Config struct {
 	// activity) from the session-facts document as of now, the pass's time,
 	// for a session a pass classes as standing on a dialog. Package cli
 	// supplies it, since those records aren't the watcher's to read. Nil
-	// reads every fact as unreadable, so every decision is cant-tell.
+	// reads every fact as unreadable, so every decision on a dialog is
+	// cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
 	// BringBackFacts is Facts for the decision about a stopped or stalled
 	// session. Package cli's differs in one thing: activity that could only

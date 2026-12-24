@@ -784,10 +784,11 @@ the order mode, wait record, attempt count, person activity, unattributed
 turn, dialog age. The unattributed turn reads as unreadable when the
 document carries `unattributed_reason`, or a `last_unattributed_at` that
 doesn't parse; a document carrying neither has no unattributed turn. In a
-transcript longer than the 8 MiB niwa reads, with no person's turn in that
-part, person activity stays unreadable however old the part is, so a session
-on a dialog there is `cant-tell` with `activity-unreadable` and is left alone.
-The rows after `nobody-there`, the last one it checks, are written outside it:
+transcript longer than the 8 MiB niwa reads, with no person's turn or
+permission answer in that part, person activity is unreadable however old the
+part is, unless niwa saved the session's activity earlier and the part reaches
+back to where it did. While it is unreadable, a session on a dialog is
+`cant-tell` with `activity-unreadable` and is left alone. The rows after `nobody-there`, the last one it checks, are written outside it:
 by the acting path, for an idle worker, or for a stopped or stalled session,
 which has an order of its own ([Stopped and stalled
 sessions](#stopped-and-stalled-sessions)). A
@@ -2051,6 +2052,7 @@ doesn't, and neither does the summary Claude Code writes when it compacts a
 conversation. When niwa can't tell when a person last typed, the wake is
 refused `cant-tell`, nothing is held and the count is left as it stands.
 
+<a id="long-transcripts"></a>
 A long transcript has one exception. niwa reads its last 8 MiB, and a
 person's turn could sit further back. That turn is no newer than the first
 dated line niwa did read, so once that line is as old as the quiet period, the
@@ -2073,7 +2075,6 @@ says where it came from. So a wake can arrive while someone is in the session
 and has only typed commands
 ([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
 
-<a id="long-transcripts"></a>
 The session watcher uses the same rule only when it decides about a [stopped
 or stalled session](#stopped-and-stalled-sessions), with 30 minutes in place of
 the quiet period, for the last unattributed turn as well as a person's. Once no
