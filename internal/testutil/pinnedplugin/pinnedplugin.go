@@ -27,6 +27,13 @@ var files = map[string]string{
 	"skills/demo/SKILL.md":       "# Demo\n",
 }
 
+// Link is a symlink among the plugin's files, by its path in the plugin's
+// directory, and linkTarget what it points to. Released plugins hold links.
+const (
+	Link       = "skills/demo/alias.md"
+	linkTarget = "SKILL.md"
+)
+
 // Fixture is a home and an instance with Plugin installed at Ref. Its files
 // can be edited to break one condition at a time.
 type Fixture struct {
@@ -86,6 +93,11 @@ func Install(t testing.TB, home, instance string) *Fixture {
 	for name, body := range files {
 		Write(t, filepath.Join(f.Source, filepath.FromSlash(name)), body)
 		Write(t, filepath.Join(f.Copy, filepath.FromSlash(name)), body)
+	}
+	for _, dir := range []string{f.Source, f.Copy} {
+		if err := os.Symlink(linkTarget, filepath.Join(dir, filepath.FromSlash(Link))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.Git(t, "init", "-q", "-b", "main")
 	f.Git(t, "add", "-A")

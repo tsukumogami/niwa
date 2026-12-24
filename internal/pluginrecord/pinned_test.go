@@ -155,6 +155,20 @@ func TestCheckPinnedInstall_NotProven(t *testing.T) {
 		{"a file changed in the clone", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			pinnedplugin.Write(t, filepath.Join(f.Source, skill), "# Edited by hand\n")
 		}, "isn't as released"},
+		{"marketplace manifest deleted from the clone", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			pinnedplugin.Remove(t, filepath.Join(f.Clone, ".claude-plugin", "marketplace.json"))
+		}, "marketplace.json"},
+		{"marketplace manifest cut short in the clone", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			pinnedplugin.Write(t, filepath.Join(f.Clone, ".claude-plugin", "marketplace.json"), "{")
+		}, "marketplace.json"},
+		{"installed copy missing a link", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			pinnedplugin.Remove(t, filepath.Join(f.Copy, pinnedplugin.Link))
+		}, "alias.md"},
+		{"installed copy with a file in place of a link", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
+			// As long as the link's target, so only its type differs.
+			pinnedplugin.Remove(t, filepath.Join(f.Copy, pinnedplugin.Link))
+			pinnedplugin.Write(t, filepath.Join(f.Copy, pinnedplugin.Link), "SKILL.md")
+		}, "isn't as released"},
 		{"installed copy missing a file", func(t *testing.T, f *pinnedplugin.Fixture, _ *PinnedMarketplace) {
 			pinnedplugin.Remove(t, filepath.Join(f.Copy, "skills"))
 		}, "SKILL.md"},

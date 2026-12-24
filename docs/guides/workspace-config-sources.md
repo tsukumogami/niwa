@@ -947,8 +947,9 @@ every plugin it enables from that marketplace installed there, niwa runs none
 of the marketplace's `claude plugin` commands. Anything missing, different or
 unreadable runs them. The check reads Claude Code's own records and its clone
 of the marketplace. The whole machine shares that clone, so an instance also
-runs the commands when another one has moved the clone to a different ref. A
-tag that moves on the remote after the install isn't noticed.
+runs the commands when another one has moved the clone to a different ref. Two
+changes aren't noticed: a plugin file edited without changing its size, and a
+tag that moves on the remote after the install.
 
 > **When the pin doesn't apply.** Claude Code keeps one registration per
 > marketplace name for the whole machine. It refuses to add a source that

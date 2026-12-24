@@ -70,8 +70,8 @@ type installRecord struct {
 //
 // The tag is read from the local clone, so one moved on the remote afterwards
 // isn't noticed: a pin names a release, whose tag isn't expected to move. A
-// plugin that declares dependencies is never proven, since those aren't
-// checked.
+// plugin whose plugin.json declares dependencies is never proven, since those
+// aren't checked.
 func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarketplace, opts ...Option) error {
 	if m.Repo == "" || m.Ref == "" {
 		return errors.New("the marketplace isn't pinned")
@@ -147,18 +147,15 @@ func CheckPinnedInstall(ctx context.Context, instanceRoot string, m PinnedMarket
 // checkPluginFiles checks that the plugin's directory in the clone, and each
 // of copies, has every file the commit has in that directory, at its size.
 func checkPluginFiles(ctx context.Context, clone, commit, plugin string, copies []string) error {
-	manifest, err := gitOutput(ctx, clone, "cat-file", "blob", commit+":.claude-plugin/marketplace.json")
-	if err != nil {
-		return fmt.Errorf("reading the marketplace manifest: %w", err)
-	}
 	var marketplace struct {
 		Plugins []struct {
 			Name   string          `json:"name"`
 			Source json.RawMessage `json:"source"`
 		} `json:"plugins"`
 	}
-	if err := json.Unmarshal(manifest, &marketplace); err != nil {
-		return fmt.Errorf("parsing the marketplace manifest: %w", err)
+	// Read from disk, not from the commit: a session needs this file too.
+	if err := readJSON(filepath.Join(clone, ".claude-plugin", "marketplace.json"), &marketplace); err != nil {
+		return err
 	}
 	dir := ""
 	for _, p := range marketplace.Plugins {
@@ -190,15 +187,26 @@ func checkPluginFiles(ctx context.Context, clone, commit, plugin string, copies 
 		// "<mode> <type> <object> <size>\t<path>"
 		meta, name, ok := strings.Cut(entry, "\t")
 		fields := strings.Fields(meta)
-		if !ok || len(fields) != 4 || !strings.HasPrefix(fields[0], "100") {
-			return fmt.Errorf("the plugin holds something other than plain files: %s", name)
+		if !ok || len(fields) != 4 {
+			return errors.New("git listed the plugin's files in an unknown format")
+		}
+		var kind os.FileMode // a regular file
+		switch fields[0] {
+		case "100644", "100755":
+		case "120000":
+			kind = os.ModeSymlink
+		default:
+			return fmt.Errorf("the plugin holds something other than files and links: %s", name)
 		}
 		for _, root := range roots {
 			info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name)))
 			if err != nil {
 				return err
 			}
-			if !info.Mode().IsRegular() || strconv.FormatInt(info.Size(), 10) != fields[3] {
+			// Sizes alone catch a missing or cut-short file without reading
+			// every one. The commands may not notice a same-size edit either.
+			// A link's size is the length of its target, as in the commit.
+			if info.Mode().Type() != kind || strconv.FormatInt(info.Size(), 10) != fields[3] {
 				return fmt.Errorf("%s isn't as released in %s", name, root)
 			}
 		}
