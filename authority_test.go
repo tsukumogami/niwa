@@ -236,6 +236,11 @@ func TestAuthorityDuringARefresh(t *testing.T) {
 			must(t, os.Rename(prev, config))
 		}
 		before, after = nothing, nothing
+		aside()
+		if doc, err := standing(t.Context(), s, points...); doc != "" || reasonOf(err) != "not-instance-root" {
+			t.Errorf("aside before the call: got %q and %v, want the reason not-instance-root", doc, err)
+		}
+		must(t, os.Rename(prev, config))
 		got, err := standing(t.Context(), s, points...)
 		must(t, err)
 		if got != want {
