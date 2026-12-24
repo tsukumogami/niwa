@@ -37,7 +37,7 @@ func TestEveryMemberNiwaCanWriteIsDefined(t *testing.T) {
 			}
 		}
 		if got := undefined(written[format], definitions, ""); !slices.Equal(got, unwritten[format]) {
-			t.Errorf("%s, the newest version niwa writes: niwa's type has the members %q that neither it nor an earlier written version defines, want %q: a new member needs a version that defines it", last, got, unwritten[format])
+			t.Errorf("%s, the newest version niwa writes: niwa's type has the members %q that neither it nor an earlier written version defines, want %q: define a member in a version niwa writes, or take it out of the type", last, got, unwritten[format])
 		}
 
 		outer, inner, _ := strings.Cut(closed[format], ".")

@@ -223,22 +223,27 @@ func TestWhatNoFileHoldsFails(t *testing.T) {
 	}
 }
 
-// closed is a member of each format whose values are a closed set. Every
-// version niwa writes has to define it.
+// closed is a member of each format whose values are a closed set. These tests
+// need it in every version niwa writes. That is a limit of theirs, not a rule
+// for the formats: when a version drops the member, name another here.
 var closed = map[string]string{lineageEntry: "principal.trust", sessionMapping: "dispatch_mode", sessionState: "mode.set_by"}
 
-// required is a member of each format that every file holds, whatever its
-// version.
+// required is a member of each format that every file of every version holds.
+// It is a limit of these tests in the same way.
 var required = map[string]string{lineageEntry: "instance", sessionMapping: "instance_name", sessionState: "session_id"}
 
 // defined is the member at path in e's definition. The path is from table,
 // closed or required, which has one for all versions of a format.
 func defined(t *testing.T, e *formatdef.Entry, path, table string) *formatdef.Definition {
 	t.Helper()
+	needs := "whose values are a closed set in every version niwa writes"
+	if table == "required" {
+		needs = "that every file of every version holds"
+	}
 	d := e.Definition
 	for _, m := range strings.Split(path, ".") {
 		if d = d.Properties[m]; d == nil {
-			t.Fatalf("%s: its definition has no member %s, which these tests change: give the format another member in the table %s in formatcheck_test.go, one that this version and the others define", name(e), path, table)
+			t.Fatalf("%s: its definition has no member %s, which these tests change. That is a limit of the tests, not of the format: in the table %s in formatcheck_test.go, name another member of %s %s", name(e), path, table, e.Format, needs)
 		}
 	}
 	return d
