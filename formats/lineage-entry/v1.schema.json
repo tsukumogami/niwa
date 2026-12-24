@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "Who dispatched a session and for whom it acts, version 1. niwa dispatch writes it before the session starts, and removing the instance later leaves it in place. Any program of the same user can change the file, so nothing in it is proof. An absent member says nothing unless its own description says what that means.",
+  "description": "What niwa recorded about a dispatch: who ran it and for whom, version 1. Any program of the same user can change the file, so nothing in it is proof. An absent member says nothing unless its own description says what that means.",
   "properties": {
     "schema": {
       "type": "string",
@@ -15,7 +15,7 @@
     },
     "instance": {
       "type": "string",
-      "description": "The name of the instance the session was given."
+      "description": "The name of the dispatch's instance."
     },
     "agent": {
       "type": "string",
@@ -23,7 +23,7 @@
         "claude",
         "codex"
       ],
-      "description": "The coding agent that was dispatched."
+      "description": "The coding agent the dispatch was for."
     },
     "origin": {
       "type": "string",
@@ -38,7 +38,7 @@
     },
     "session_id": {
       "type": "string",
-      "description": "The dispatched session's id, as niwa first learned it. A resume that gives the session another id doesn't change it."
+      "description": "The dispatched session's id, as niwa first recorded it. It can be out of date."
     },
     "parent_session": {
       "type": "object",
@@ -46,7 +46,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "The session's id. Empty when the source is stripped or none."
+          "description": "The session's id, or empty when the source is stripped or none. It can be out of date."
         },
         "source": {
           "type": "string",
@@ -58,11 +58,11 @@
             "stripped",
             "none"
           ],
-          "description": "How niwa came by the id. observed: niwa checked it against its own records. handed: niwa took it as given. keyed: the caller held that session's key. unverified: niwa's records name another session for the caller's instance. stripped: niwa couldn't verify the caller, so it recorded no id. none: niwa had no session to name."
+          "description": "How niwa came by the id. observed: it matched niwa's own records. handed: niwa took it as given. keyed: the caller held that session's key. unverified: niwa's records name another session for the caller's instance. stripped: niwa couldn't verify the caller, so it recorded no id. none: niwa had no session to name."
         },
         "mapped_session_id": {
           "type": "string",
-          "description": "The session niwa's records name for the caller's instance. Present when the source is unverified."
+          "description": "The session id niwa's records held for the caller's instance."
         }
       },
       "required": [
@@ -77,7 +77,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "The dispatch's id. Empty when the source is none."
+          "description": "The dispatch's id, or empty when the source is none."
         },
         "source": {
           "type": "string",
@@ -88,7 +88,7 @@
             "keyed",
             "none"
           ],
-          "description": "How niwa came by the id. observed: from the record of the instance the caller was in. handed: the caller said so. mapped: from the mapping of a session niwa didn't verify as the caller. keyed: from the mapping of a session whose key the caller held. none: niwa had no dispatch to name."
+          "description": "How niwa came by the id. observed: from the record of the instance the caller was in. handed: from what the caller named as the parent. mapped: from the mapping of a session niwa didn't verify as the caller. keyed: from the mapping of a session whose key the caller held. none: niwa had no dispatch to name."
         }
       },
       "required": [
@@ -99,11 +99,11 @@
     },
     "principal": {
       "type": "object",
-      "description": "The person the session acts for.",
+      "description": "The person the session acts for, as niwa recorded it.",
       "properties": {
         "name": {
           "type": "string",
-          "description": "The person's name as declared in their niwa configuration. Empty when trust is none."
+          "description": "The person's name. Empty when trust is none."
         },
         "source": {
           "type": "string",
@@ -112,7 +112,7 @@
             "declared",
             "none"
           ],
-          "description": "Where the name is from. inherited: the parent dispatch's entry, which may have had an empty one. declared: the configuration. none: there is no name."
+          "description": "Where the name is from. inherited: the parent dispatch's entry. declared: the niwa configuration. none: there is no name."
         },
         "trust": {
           "type": "string",
@@ -121,7 +121,7 @@
             "handed",
             "none"
           ],
-          "description": "Whether niwa observed how the name got here. observed: it observed every step. handed: it didn't observe them all. none: there is no name."
+          "description": "Whether niwa saw for itself how the name came to this entry. observed: it did. handed: it didn't see all of it. none: there is no name."
         }
       },
       "required": [
