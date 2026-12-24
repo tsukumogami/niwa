@@ -84,6 +84,51 @@ error and nothing to standard output.
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
 
+A SIGINT or SIGTERM stops `niwa workspace make` and `niwa workspace retry`
+with the git commands they run, and niwa then ends by that signal, which a
+shell reads as 130 or 143. Before that it cleans up as for any other failure: a
+make takes back what it made, and a retry leaves the repository recorded not
+cloned, so the same command can run again. Under `--json` the last line is the
+`failed` refusal, and a repository whose clone was cut short has a
+`repo-started` line and no `repo-finished`.
+
+A make leaves an instance folder that something else was already using, and
+anything else it finds in the workspace folder that isn't its own, as
+[`niwa.refusal/v1`](#niwarefusalv1) describes. The same make is then refused
+until that is gone.
+
+A signal that comes once a retry has started to record its clone changes
+nothing: the retry prints its result. In the moment between the end of the work
+and the result, a signal ends niwa at once: the workspace or the clone is
+complete and stays, and no result is printed. One that comes while a run is
+cleaning up after another failure lets it finish, and niwa then ends by the
+signal or exits 1. niwa ends at once, with nothing more cleaned up or printed,
+on a second signal, on a SIGKILL, or when the run hasn't stopped and cleaned up
+10 seconds after the first signal, as when a retry is in a repository's setup
+script. A git that ignores SIGTERM can then go on running.
+
+A program that starts `niwa workspace make` or `niwa workspace retry` and stops
+it with SIGTERM should wait more than 10 seconds before it sends SIGKILL, because
+niwa can need that time to stop git and remove what it made, and ends by itself
+10 seconds after the first signal if it hasn't finished by then.
+
+A make that was cut off before it had cleaned up can leave the workspace folder,
+its `.niwa`, the registry entry and a half-made instance whose repositories are
+partly deleted. The same make is then refused with `folder-not-empty`. A person
+clears it from a terminal, in the workspace folder, with two commands:
+
+1. `niwa destroy --force <instance>` deletes the instance and everything in it.
+   The instance has the workspace's name.
+2. `niwa destroy` then deletes the workspace folder and its registry entry.
+
+If the first command doesn't find the instance, its record was already deleted:
+delete the instance's folder by hand, then run the second. If niwa no longer
+takes the folder for a workspace, delete the folder by hand.
+
+A retry that was cut off can leave the repository's directory behind, and the
+next one is then refused with `repo-path-occupied` until that directory is
+deleted. Files niwa wrote outside the repository directories can stay too.
+
 Exits 7, 8 and 9 each mean one thing because no other niwa command uses them:
 7 was the lowest free value when `niwa workspace make` and `niwa workspace
 retry` took it, 8 the next, which `niwa watch draft` took, and 9 the next,
@@ -2059,10 +2104,12 @@ root, the folder itself when the run made it and nothing else is in it, and the
 registry entry. The registry gets back the bytes it held before the run when
 nothing else has written it since; otherwise only the entry comes out, and only
 while it still names the folder. Nothing else is touched: a file or folder
-something else put in the folder during the run stays, and so does the folder.
-When a folder with the instance's name was already there, or the create failed
-and kept the one the run made because something else had put a file in it first,
-that folder stays, with the clones and files the run put there. Files niwa
+something else put in the folder during the run stays, and so does the folder,
+except what is put in `.niwa` or in the instance directory once the create has
+started there, which goes with them.
+When a folder with the instance's name was already there, or something else had
+put a file in the one the run made before the create started in it, that folder
+stays, with the clones and files the run put there. Files niwa
 writes, such as `CLAUDE.md`, may have replaced ones already in it. When the
 workspace folder is no longer the directory the run claimed (moved away, or
 replaced by a symlink) nothing in it is removed. Without `--json` the same

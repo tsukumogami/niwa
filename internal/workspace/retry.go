@@ -39,17 +39,17 @@ import (
 // than retrySnapshotLimit. It also logs what niwa's own steps write or remove
 // outside the repository directories as they do it (retryWrites). When the
 // pipeline fails, after the clone (a content or materializer step) or before
-// it, that log is undone and the snapshot is only compared with: a
-// path niwa wrote goes back to what it was just before the write, but only
-// while it is still what niwa left. A path something else added, changed or
-// deleted during the run stays as it is, one niwa wrote first included, and
-// so does a file a setup script wrote there, which niwa can't tell from
-// anyone else's. The returned error is the pipeline's own followed by the
-// names of the paths kept that way, the first keptPathsNamed of them and a
-// count of the rest. The retried repository's directory goes
-// only when the run made it, a group directory the run made goes once it is
-// empty, and the state file is left as it was, so it still records the
-// repository not cloned.
+// it, or ctx is cancelled by the time it ends, that log is undone and the
+// snapshot is only compared with: a path niwa wrote goes back to what it was
+// just before the write, but only while it is still what niwa left. A path
+// something else added, changed or deleted during the run stays as it is, one
+// niwa wrote first included, and so does a file a setup script wrote there,
+// which niwa can't tell from anyone else's. The returned error is the
+// pipeline's own followed by the names of the paths kept that way, the first
+// keptPathsNamed of them and a count of the rest. The retried repository's
+// directory goes only when the run made it, a group directory the run made goes
+// once it is empty, and the state file is left as it was, so it still records
+// the repository not cloned.
 //
 // Two failures take nothing back when no other step fails. When niwa's own
 // plugin or the launch plugin list can't be delivered, the state is saved with
@@ -110,6 +110,12 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		writes:               writes,
 		reviewEnv:            existing.isReviewInstance(),
 	})
+	if err == nil {
+		// The steps after the clone can finish without an error though ctx
+		// was cancelled. Such a run fails here, before its clone is
+		// recorded, and what niwa wrote is taken back below.
+		err = ctx.Err()
+	}
 	if err != nil {
 		// A step after the clone failed, or the run stopped before it: what
 		// niwa wrote is taken back, the retried directory goes when the run

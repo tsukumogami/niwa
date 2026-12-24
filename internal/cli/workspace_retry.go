@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -59,7 +60,9 @@ The retry writes no Claude Code trust and approves no MCP server, for the
 retried repository or any other, and runs no git command in another
 repository's directory. A clone that fails again leaves the repository
 recorded as not cloned; the result lists it failed with a reason, and the run
-exits 7. The run also exits 7 when another repository still isn't cloned.
+exits 7. The run also exits 7 when another repository still isn't cloned. A
+Ctrl-C or a SIGTERM stops the clone and leaves the repository recorded as not
+cloned, so the same retry can run again.
 
 --json prints niwa.create.progress/v1 lines as the run goes, then one
 niwa.workspace.retry/v1 document, or a niwa.refusal/v1 document on a refusal.
@@ -183,7 +186,9 @@ type retryEntry struct {
 // retryRepository runs the retry: the workspace, instance and repository
 // checks under the instance's lock, then the clone, content and state steps,
 // then the result. A retryIncomplete it returns comes after the result; every
-// other error is the refusal runWorkspaceRetry reports.
+// other error is the refusal runWorkspaceRetry reports. A SIGINT or SIGTERM
+// before the retry starts to record its clone is such an error, and niwa then
+// ends by that signal (see Execute).
 func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut, wsSet bool, wsValue, instanceName, repo string) error {
 	root, err := sessionWorkspaceRoot(verbWorkspaceRetry, workspaceRetryWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
@@ -424,13 +429,22 @@ func retryEntries(configPath string, cfg *config.WorkspaceConfig) []retryEntry {
 
 // runRetryClone runs the clone, content and state steps for repo in the
 // instance at instancePath, and returns the repositories that didn't clone.
-// RetryRepo reports every step to sink.
+// RetryRepo reports every step to sink. A signal that comes before RetryRepo
+// starts to save the clone fails the retry, which leaves the repository
+// recorded as not cloned; one that comes later is too late to stop anything,
+// and the retry reports its result. When that save itself fails after such a
+// signal, the error is the signal's, with the save's in it, and the clone
+// stays on disk, as RetryRepo says. Once this function returns, a signal ends
+// niwa at once: one that falls between here and the result leaves a finished
+// retry whose result wasn't printed.
 func runRetryClone(cmd *cobra.Command, sink progressSink, gh *github.APIClient, loaded *config.ParseResult, niwaDir, instancePath, repo string) ([]workspace.RepoFailure, error) {
 	// A program may have started this run and nobody may be there to answer:
 	// every git process it starts runs with the unattended settings, each
 	// clone has a deadline, and each git process stops with its whole
 	// process group.
-	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(contextOrBackground(cmd.Context())))
+	signalled, releaseInterrupt := interruptOnSignal(contextOrBackground(cmd.Context()))
+	defer releaseInterrupt()
+	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(signalled))
 	globalCfg, err := config.LoadGlobalConfig()
 	if err != nil {
 		return nil, fmt.Errorf("reading niwa's global config: %w", err)
@@ -453,6 +467,11 @@ func runRetryClone(cmd *cobra.Command, sink progressSink, gh *github.APIClient, 
 
 	outcome, err := applier.RetryRepo(ctx, loaded.Config, niwaDir, instancePath, repo, workspace.CreateOptions{Progress: sink, WithholdTrust: true})
 	if err != nil {
+		// An outcome that names the instance comes with a failure reported
+		// after the clone was recorded, which no signal caused.
+		if dispatchInterrupted(ctx) && outcome.InstanceRoot == "" {
+			return nil, fmt.Errorf("niwa: error: %s %w; %s is still recorded as not cloned (%v)", verbWorkspaceRetry, context.Cause(ctx), repo, err)
+		}
 		return nil, err
 	}
 	return outcome.Failed, nil
