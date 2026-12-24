@@ -597,7 +597,7 @@ folder.
 | `session_id`, `dispatch_id` | the session |
 | `instance` | the instance's absolute path |
 | `plugin_dirs` | the program's own plugin folders. They're in no other record |
-| `prepared_at` | when the wait began |
+| `prepared_at` | when the wait began, which is when prepare ended |
 | `registered_at` | absent until registering finished |
 
 It's outside the instance, so a session doesn't find it among its own files. The
@@ -638,7 +638,7 @@ without them are removed as today.
 
 | The program dies | Left behind | Taken by |
 |------------------|-------------|----------|
-| during prepare | an instance with a pending marker, perhaps partial | the ordinary pass, after the wait. If a setup script had left a file of its own there, a person |
+| during prepare | an instance with a pending marker, perhaps partial | the ordinary pass, after the wait. When a file niwa has no record of writing, or one changed since, is there, a person |
 | after prepare | a prepared instance | the ordinary pass, after the wait |
 | registering, after write 1 | the same, and an unfinished holder record | the next pass after the wait clears the record and takes the folder |
 | registering, after writes 2 to 6 | the same, held, with some records | the same. Clearing removes the records, then the hold, then the holder record |
@@ -663,23 +663,24 @@ id and session id both match the holder record's.
 the removal rule would count it as somebody's work. An older niwa doesn't have the
 name and keeps such a folder once its hold is gone.
 
-A create writes the list of files it made when it ends. A prepare killed late in the
-create has none, so the rule would count niwa's own files as somebody's work and keep
-the folder for good. The pending marker therefore says that prepare wrote it, and the
-rule accepts niwa's own files in an instance when all of this holds: its lifecycle is
-`provisioning`, or `removing` after a removal that stopped part of the way; it carries
-that marker; the wait is over; no session mapping or holder record names it; and the
-pass, which holds its lock while it judges, found the lock free.
+Prepare records the files it writes, each with a hash of its content, as it goes, in
+the list a finished create leaves today. So a prepare killed on the way leaves a list
+too, and the removal rule judges the folder by it as it judges any other. A file whose
+content is still what niwa wrote doesn't keep the folder. `.mcp.json` is one of these in
+a workspace that declares tool servers: it's niwa's for as long as its content is.
 
-Niwa's own files are those with the names it generates for this workspace's
-configuration, by two lists the code already has (`provisionedNamesFromConfig`, which
-moves from `internal/cli` to `internal/removalpass`, and `provisionedClaudeFiles` in
-`internal/removal`). Today the first list is set aside once the instance has recorded
-its files; here it still counts. Any other file outside the repositories keeps the
-folder, one a setup script left included. What can be lost is a person's edit to a generated file in
-a folder no program was ever given. The rule's other checks still apply, a live process
-and unpushed commits among them. A dispatch's leftovers are judged as today, and an
-older niwa keeps such a folder.
+Everything else keeps the folder, and then a person removes it: a file somebody changed,
+one a setup script left, the settings file that fetching a plugin writes, and one niwa
+had written and not yet recorded when it was killed. The rule's other checks still
+apply, a live process and unpushed commits among them. A dispatch records its files when
+it ends, as it does today, so its leftovers are judged as they are today. An older niwa
+reads the same list and takes a killed prepare's folder by the same rule.
+
+The wait begins when prepare ends. The last thing prepare does is write the pending
+marker again with the time, before it lets go of the instance's lock. A pass that picked
+the folder while prepare still ran reads the marker again once it has the lock, so an
+instance prepare has just returned isn't taken however long prepare took. An older niwa
+doesn't read it again.
 
 ### Every value a dispatch works out
 

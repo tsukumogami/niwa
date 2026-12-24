@@ -219,7 +219,29 @@ Start the program from a terminal with that folder first on its PATH:
 started with, so after that it puts the trial's folder first again, in its own PATH and
 in the PATH it passes in `Env`. The two have to be equal.
 
-**Use a workspace of its own.** Read against release v0.67.17, nothing the trial writes
+**First, make a workspace root of its own.** Only the trial's build is ever run in it.
+The installed niwa runs its removal pass, and its sweep of the worktrees niwa's worktree
+hook made, by itself before every create, dispatch and staged review in a workspace, and
+that sweep doesn't look at the hold, so it can take a worktree a held session needs. In
+a folder that is in no other workspace:
+
+```bash
+mkdir -p "$HOME/niwa-trial/work" && cd "$HOME/niwa-trial/work"
+d="$PWD"; while [ "$d" != / ]; do ls "$d/.niwa/workspace.toml" 2>/dev/null; d="$(dirname "$d")"; done
+"$HOME/niwa-trial/bin/niwa" init trial
+```
+
+1. The second line has to print nothing. If it names a file, the folder is inside that
+   workspace: use another one. `niwa init` refuses a folder inside an instance, and not
+   one that is only below another workspace's root.
+2. `niwa init` makes `trial/`, which is the root the program passes as `WorkspaceRoot`,
+   and registers the name `trial`. If that name is taken, use another. Don't pass
+   `--rebind`, which takes the name from the workspace that has it.
+3. Declare the repositories to try it on in `trial/.niwa/workspace.toml`.
+4. From then on, run the installed niwa neither in that folder nor with that
+   workspace's name (`niwa create trial`), and install no `niwa watch schedule` for it.
+
+**Why it needs its own.** Read against release v0.67.17, nothing the trial writes
 makes the release fail for another session, as long as each file is well formed. A
 fault in a trial build could write one that isn't: a malformed session mapping blocks
 the removal of some other folders, and a launch record that others can read makes
@@ -230,7 +252,7 @@ from real work.
 | The trial writes | What v0.67.17 does with it |
 |------------------|----------------------------|
 | `.niwa-launch/holders/`, `starts/` and `hook-niwa/` | skips folders it doesn't know, and never deletes them |
-| a prepared folder whose prepare was killed late | keeps it for good. The trial's niwa takes it after the wait |
+| a prepared folder, one whose prepare was killed included | takes it after the wait, and keeps it when it holds a file niwa has no record of writing or one changed since. It can also take one whose prepare lasted longer than the wait and has just ended, which the trial's niwa doesn't |
 | the hold marker | every removal pass, `niwa retire`, a trim, and `niwa destroy` and `niwa reset` without `--force` leave the folder. With `--force` they delete it |
 | authority record and its root copy | reads them. The source word can't be `none`, `newer-version` or `unrecorded` |
 | lineage entry | reads it, if each `source` in it says `none` and isn't empty |
@@ -242,9 +264,19 @@ from real work.
 **Its cleanup deletes a held session's launch record** when the record is over an hour old
 and the session has no conversation yet. With one, the record stays. So in a workspace
 the release also works in, start a session within the hour. **Its removal pass leaves the
-held folder alone.** But it may still remove an unchanged worktree that niwa's worktree
-hook made in a held instance, and a session whose worktree is gone can't be resumed. So
-never run the installed `niwa reap` in the trial's workspace.
+held folder alone.** But its sweep may still remove an unchanged worktree that niwa's worktree
+hook made in a held instance, and a session whose worktree is gone can't be resumed. The
+sweep runs with `niwa reap` and by itself with the commands above.
+
+**The trial's build has the same sweep.** A session that works in a worktree niwa's
+worktree hook made can lose it while it's unchanged, even while the session runs. That
+takes two things: the worktree's record is a day old, and the session, when it has no
+Claude Code job entry, has written nothing to its transcript for a day. The session then
+can't be resumed. No work is lost, since a worktree with changes is kept. So don't leave
+such a session quiet for 24 hours if you mean to resume it, or run no `niwa create`,
+`niwa dispatch`, staged review or `niwa reap` in that root meanwhile, with the trial's
+build either. `PrepareInstance`, `RegisterSession` and `ComposeLaunch` run no removal
+pass and no worktree sweep.
 
 **Cleaning up afterwards,** for each session, in this order. `<session>` and
 `<dispatch>` are its two ids.

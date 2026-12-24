@@ -255,12 +255,12 @@ program is uninstalled too. The next removal then judges the folder like any
 other, and a file niwa didn't write or an unpushed commit still keeps it.
 
 An instance that was never registered is taken by the first removal pass that
-runs more than 30 minutes after it was prepared.
+runs more than 30 minutes after `PrepareInstance` returned.
 
 | The program is killed | What it leaves | What takes it |
 |-----------------------|----------------|---------------|
 | while cloning | a folder with the clones it got, a half-made one included | a pass after the wait |
-| late in the create | a folder with niwa's files | a pass after the wait. A person, when a file niwa doesn't generate is in it, such as one a setup script wrote |
+| late in the create | a folder with niwa's files | a pass after the wait. A person, when it holds a file niwa has no record of writing, such as one a setup script left, or one changed since niwa wrote it |
 | after `PrepareInstance` returned | the instance | a pass after the wait |
 | while registering | the instance, perhaps held, and some records | registering the same id and holder with a new instance clears the records and the hold. Otherwise a person deletes the hold |
 
@@ -278,8 +278,20 @@ The three calls are for throwaway sessions in a workspace of their own.
 - **Some niwa commands could start a second copy of a session.** `niwa resume`,
   `niwa retask`, `niwa wake run`, an armed session watcher and a change to a
   session's authority don't check yet whether a program holds the session.
-- **Don't run an installed niwa's `niwa reap` there.** It may remove an unchanged
-  worktree that niwa's worktree hook made in a held instance.
+- **Give the trial a workspace root of its own, where an installed niwa never
+  runs.** An installed niwa runs its removal pass, and its sweep of the worktrees
+  niwa's worktree hook made, before every create, dispatch and staged review in a
+  workspace, and the sweep doesn't look at the hold. Make the root first, with
+  the build you try. Check that no folder above it has a `.niwa/workspace.toml`,
+  and that nobody runs the installed niwa there or with that workspace's name.
+- **A quiet session can lose its worktree to the build you try, too.** It has the
+  same sweep. A worktree niwa's worktree hook made is removed while it is
+  unchanged, even while its session runs, once its record is a day old and, for a
+  session with no Claude Code job entry, the transcript has been quiet for a day.
+  The session can't be resumed after that. No work is lost, since a changed
+  worktree is kept. Don't leave such a session quiet for 24 hours if you mean to
+  resume it, or run no `niwa create`, `niwa dispatch`, staged review or
+  `niwa reap` in that root meanwhile.
 - **A program that runs in an agent's session is refused**, and so is one niwa
   can't place. niwa looks at the names of the process's variables, then at the
   processes above it. A test an agent runs is refused too, unless it starts your
@@ -298,8 +310,8 @@ The three calls are for throwaway sessions in a workspace of their own.
   Nothing tells it so at its start.
 - **Another niwa command can act between two calls.** Each call takes the
   instance's lock only while it writes.
-- **`PrepareInstance` runs no removal pass.** Finished instances wait for the
-  next niwa command that runs one.
+- **The three calls run no removal pass and no worktree sweep.** Finished
+  instances wait for the next niwa command that runs one.
 - **Some records of a removed instance stay**: the holder record, and the folder
   under `.niwa-launch/hook-niwa/`.
 
