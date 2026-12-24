@@ -79,7 +79,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` (which has no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review has, one more than one review has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` (which has no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
@@ -1755,8 +1755,8 @@ uses is held in memory only.
 
 ### niwa.watch.discard/v1
 
-`niwa watch discard <name> --json` discards the one staged review the name
-names (its handle, its session id or its short id, looked up in every
+`niwa watch discard <name> --json` discards the one staged review or document
+session the name names (its handle, its session id or its short id, looked up in every
 registered workspace), and `niwa watch discard --source <name> --json` every
 one from a source. Both ask nothing and print this document, with the lines a
 person reads on standard error.
@@ -1809,7 +1809,7 @@ it:
 Running the same command again does only the steps whose target is still
 there. The exit code is 0 when every review was discarded, or nothing was
 staged, and 1 when any was kept; the document is printed either way. A name
-that matches no review (`unknown-target`) or more than one
+that matches no review or document session (`unknown-target`) or more than one
 (`ambiguous-target`) prints a `niwa.refusal/v1` document instead and exits 2,
 as does a usage error. `request`, `title`, `edited_files`, `left_job_dirs`
 and `reason` are display text; don't treat them as trusted.
@@ -2592,7 +2592,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `not-waiting` | watch decide | The staged session has no open question addressed to it, or koto can't read one |
 | `stop-unconfirmed` | watch decide | niwa can't confirm the staged session stopped: the process listing failed, or a process still uses its instance or koto store |
 | `store-tampered` | watch decide | The staged instance's settings changed, or its koto store holds a link, a hard-linked or non-regular file, a denied name, or a decision or answer niwa didn't record |
-| `staged-earlier` | watch decide | An older niwa staged the session, and its settings aren't the ones this niwa requires; they are as they were staged. Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run niwa watch discard --source documents. That command discards every undecided document session that has no unsaved work, one that's still running included, not only this one. If it keeps this one, the line it prints says why |
+| `staged-earlier` | watch decide | An older niwa staged the session, and its settings aren't the ones this niwa requires; they are as they were staged. Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run niwa watch discard with the session's handle. If it keeps the session, the line it prints says why |
 | `copy-limit` | watch decide | The koto store or the exported docs/ tree is over 4096 entries or 64 MiB |
 | `koto-failed` | watch decide | koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read |
 | `already-decided` | watch decide | The staged document was decided already; decide finished any step left undone and recorded no new decision |
