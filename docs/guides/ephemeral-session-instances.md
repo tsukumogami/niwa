@@ -785,6 +785,8 @@ keeps the unit for any of these:
   ends with the window and is never shown due. The transcript read is
   bounded: a person's turn earlier than the last 8 MiB of the transcript
   isn't seen, unless a writing command saved a checkpoint the read reaches.
+  The summary Claude Code writes when it compacts a conversation isn't a
+  person's turn, though it carries the label of the turn it interrupted.
 - **An unattributed turn.** The session had an unattributed turn within the
   last 72 hours: a human-labelled turn a resume carried, which niwa can't
   tell from a person's (see [the resumed-turn
