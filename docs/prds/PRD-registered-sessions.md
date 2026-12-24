@@ -205,13 +205,14 @@ niwa, without its setup, its command gate and its record of who may do what.
 - **R7. The grant.** A registration can name authorities, a level and a right to pass
   authorities on, and can leave dispatching out.
   - *With no agent detected*, niwa takes them as `niwa dispatch` takes them from a
-    person, within the machine's and the workspace's limits. A call made inside an
-    instance that a dispatch made is also held to that instance's grant, as a dispatch
-    from there is.
+    person, within the machine's and the workspace's limits, and for a right to pass on,
+    within what a session with no parent can have. A call made inside an instance that a
+    dispatch made is also held to that instance's grant, as a dispatch from there is.
   - *With an agent's session detected*, they are at most what that session may give a
     session it dispatches. So it can't name a right to pass on, which only a person
     gives. One whose own grant leaves out dispatching can give nothing, since `niwa
-    dispatch` refuses it too.
+    dispatch` refuses it too. Neither can one that has no caller key and that niwa
+    matches only by Claude Code's own record of it, though it can be the parent.
   - *An agent niwa can't match, and a session registering itself*, are refused when they
     name a grant. They may register without one.
 
@@ -238,10 +239,11 @@ niwa, without its setup, its command gate and its record of who may do what.
   else the workspace's, or none when neither is set. The dispatch the call runs under
   limits it, by the rules `niwa dispatch` has: the one that started the detected
   session, and the one that made the instance the caller's folder is in. So does the
-  mode of the session's recorded parent. How an agent niwa can't match counts is `niwa
-  dispatch`'s rule too. niwa narrows a wider setting, as `niwa dispatch` does, and the
-  answer says so. A mode of `auto` or `dontAsk` is refused, since `niwa resume` can't
-  bring such a session back.
+  mode of the session's recorded parent. The session's own dispatch never limits it, so
+  a call made from its own folder isn't held to its own mode. How an agent niwa can't
+  match counts is `niwa dispatch`'s rule too. niwa narrows a wider setting, as `niwa
+  dispatch` does, and the answer says so. A mode of `auto` or `dontAsk` is refused,
+  since `niwa resume` can't bring such a session back.
 
   Only the program that holds the session reports a change, naming itself and its copy,
   through a Go call or `niwa sessions report-mode`. The session itself never can, and
@@ -255,8 +257,8 @@ niwa, without its setup, its command gate and its record of who may do what.
   that prompts doesn't by itself turn the gate's denial into a question: the mode Claude
   Code sends with the call has to prompt too.
 - **R31. How a registration came about.** The launch record that registering writes says
-  which program and copy asked, when the caller had no terminal, and when a process
-  above the caller couldn't be read, or both.
+  which program and copy asked, and whether the caller had no terminal, a process above
+  it couldn't be read, or both.
 - **R8. No silent gap.** When something a registration would use isn't there, the answer
   says what was left out. It never reports plain success.
 
@@ -266,9 +268,9 @@ niwa, without its setup, its command gate and its record of who may do what.
   the reason `open-elsewhere` and the source `registered`, whether or not it is
   running. No passage of time changes that. This extends held sessions, whose R19 has a
   session answer not held once its process ends.
-- **R10. What niwa says.** The listing and every refusal a registration causes give the
-  program, its copy, since when, whether the session is running, and what clears the
-  hold. The process is named too when there is one.
+- **R10. What niwa says.** The listing and every refusal to remove, start or stop a
+  registered session give the program, its copy, since when, whether the session is
+  running, and what clears the hold. The process is named too when there is one.
 - **R11. Commands and passes** do what this table says. "Running" is about the session's
   process, not the program's window. Where niwa can't tell whether it runs, every row
   does what it does for a running session, except that `unregister` has a way through
@@ -324,15 +326,16 @@ niwa, without its setup, its command gate and its record of who may do what.
   remove its own workers. The held session and unrelated sessions may not. The shell
   command takes the session's id or its instance's name.
 - **R15. What it checks.** In this order:
-  1. *The caller.* When niwa detects an agent's session (R29), and a registration is
-     there to compare it with, the shell command goes on only if that session launched
+  1. *The caller.* The shell command refuses an agent niwa can't match (R29), with a
+     registration or without. When niwa detects an agent's session and there's a
+     registration to compare it with, the command goes on only if that session launched
      the held one and the rule `niwa destroy` has for a session's own workers would let
-     it remove this instance. It refuses the held session, any other session, and an
-     agent it can't match, with `session-context`. The refusal names the command, and
-     the program when the hold can be read, and doesn't say that only a person can clear
-     a hold. With no agent detected, it goes on. The Go call has to name the program and
-     its copy, so it's that program's act, whoever opened the program. It refuses only
-     the held session itself and an agent niwa can't match, which could be that session,
+     it remove this instance. It refuses the held session and any other. The word is
+     `session-context` for all of these. The refusal names the command, and the program
+     when the hold can be read, and doesn't say that only a person can clear a hold.
+     With no agent detected, it goes on. The Go call has to name the program and its
+     copy, so it's that program's act, whoever opened the program. It refuses only the
+     held session itself and an agent niwa can't match, which could be that session,
      with the same word. Next come the call's own faults, in R6's order and with its
      words, from a missing field to an instance another command has. Two holds that name
      the session are `request-invalid`. The shell command takes a target that isn't a
@@ -503,17 +506,17 @@ stands in for the session's process, as held sessions' tests do.
   session with no parent can't have with `past-dispatcher`. Inside a dispatched
   instance, a person's grant past that instance's own is refused with `past-dispatcher`.
   From an agent's session, a grant within its own is recorded, and one past it is
-  refused with `past-dispatcher`, as is any grant from a session that may not dispatch.
-  A right to pass on is refused with `person-only`. An agent niwa can't match is refused
-  with `caller-unplaced` when it names a grant, and registers without one. Every refusal
-  writes nothing. A call cut short straight after the hold and repeated records the
-  grant the repeat names. When an agent's call was cut short after the parent was
-  recorded, a person's repeat that names more than that parent may give is refused with
-  `past-dispatcher`. `niwa authority change` run by the parent changes the level. With
-  the prepare call's file, a worker the session dispatches can get an authority the
-  session holds. Without the file it gets none, and the registration said so. Once a
-  complete registration's record in the workspace is deleted, the same call records
-  none. (R7)
+  refused with `past-dispatcher`, as is any grant from a session that may not dispatch
+  or that niwa matches without a caller key. A right to pass on is refused with
+  `person-only`. An agent niwa can't match is refused with `caller-unplaced` when it
+  names a grant, and registers without one. Every refusal writes nothing. A call cut
+  short straight after the hold and repeated records the grant the repeat names. When an
+  agent's call was cut short after the parent was recorded, a person's repeat that names
+  more than that parent may give is refused with `past-dispatcher`. `niwa authority
+  change` run by the parent changes the level. With the prepare call's file, a worker
+  the session dispatches can get an authority the session holds. Without the file it
+  gets none, and the registration said so. Once a complete registration's record in the
+  workspace is deleted, the same call records none. (R7)
 - [ ] **AC31.** `niwa lineage list --json` gives the agent's session that registered a
   session as its parent, when only the environment shows it and when only a process
   above does. A registration with no agent detected has no parent, with a terminal,
@@ -540,9 +543,10 @@ stands in for the session's process, as held sessions' tests do.
   `session-context` from the session itself and from an agent niwa can't match, with
   `registered-to-another` for another program or copy, with `session-not-registered`
   with no hold, with `permission-mode-unsupported` for `auto` and `dontAsk`, and with
-  `permission-mode-too-loose` past the call's own dispatch or the session's parent.
-  After each refusal the record is as it was. The Go call and the shell command answer
-  the same. (R30)
+  `permission-mode-too-loose` past the call's own dispatch or the session's parent. With
+  no parent, a report of a wider mode made from the session's own folder succeeds. After
+  each refusal the record is as it was. The Go call and the shell command answer the
+  same. (R30)
 - [ ] **AC7.** Registering answers that no koto anchor was opened, with koto installed
   and without it, and koto's store shows none before the session starts. For an instance
   the prepare call didn't make, and for a session whose launch record was lost and
@@ -720,7 +724,8 @@ stands in for the session's process, as held sessions' tests do.
   dispatch it runs under narrows the mode to one niwa can bring back.
 - niwa has the permission mode a program last reported. If the program changed the mode
   without a report, or after a refused one, the session runs in a mode niwa doesn't
-  know. Its workers are still held to the mode on record.
+  know. Its workers are still held to the mode on record, or to `default` when the
+  session has no caller key.
 - Whether a session runs is read from Claude Code's process records alone. A process
   that writes none, hasn't written it yet, or runs on another machine reads as not
   running. niwa gives no lease, so a program has to look for its own leftover process.
