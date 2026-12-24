@@ -385,7 +385,7 @@ know.
 
 ## Running the checks by hand
 
-Run both from the root of a clone of niwa.
+Run each from the root of a clone of niwa.
 
 The compatibility check needs the full history and the release tags:
 
@@ -415,6 +415,11 @@ The error names each broken name with its import path, the platforms it broke on
 and what it was and is now. If the newest release has no `compat/consumer` and an
 older one has, the check fails rather than compare with the older one.
 
+A release tag on the commit itself is left out, because that is the release being
+made. So on a tagged commit, commit your edits before you run the check. Until
+you do, it compares them with the release before that one, and asks again for
+breaks the tagged release has shipped.
+
 ### Declaring a break
 
 Add a line to `compat/breaking.txt` for each broken name, as the check's error
@@ -436,6 +441,35 @@ A line that covers no break fails the check, so take it out when you undo the
 change. Once a release holds a line, the line has done its work: it covers no
 later break and it can be deleted. Breaking the same name again needs a line with
 a new sentence.
+
+The notes of the release that ships a line carry the line's name, under a
+`## Breaking changes` heading.
+
+### Checking the release notes
+
+Run this on the release commit before you tag it, with the draft notes in a
+file:
+
+```bash
+go run ./compat/check release-notes --notes draft.md
+```
+
+It fails, and lists what is missing, unless the notes name every break declared
+since the last release:
+
+- Write each name as `compat/breaking.txt` has it, import path included. The
+  sentence can be your own.
+- A name counts anywhere under `## Breaking changes`, in backquotes or a list or
+  under a deeper heading, up to the next heading that starts with `#` or `##`.
+  Headings underlined with `=` or `-` aren't seen, and a name in an HTML comment
+  counts.
+- A longer name doesn't stand in for a shorter one: `SomeType.Field` in the notes
+  doesn't carry a line for `SomeType`.
+
+With nothing declared, any notes pass, and so does a file that doesn't exist.
+Until a release holds `compat/consumer`, every line of `compat/breaking.txt`
+counts as declared since the last release. The command needs the full history and
+the release tags too, and fails without them. It builds nothing.
 
 ### The format check
 
@@ -472,13 +506,14 @@ exist yet: that a definition is unchanged since the last release.
 - It doesn't list the members of a type another package declares or of an
   unexported one, so a removal there goes unseen. The root package exports
   neither today.
-- Nothing holds a release's notes to the breaks `compat/breaking.txt` declares.
 - The format check covers the session-state file. The session mapping and the
   lineage entry aren't defined yet. It doesn't show that niwa's files between
   them use every member and value a definition lists, that niwa's reader takes
   every version, or that a definition is unchanged since the last release.
-- No workflow runs the compatibility check. `go test ./...` runs the format
-  check and the tests that compare the outside program with the command.
+- No workflow runs the compatibility check or the check of the release notes, so
+  nothing stops a release whose notes leave out a declared break. `go test ./...`
+  runs the format check and the tests that compare the outside program with the
+  command.
 
 ## Changing the library
 
