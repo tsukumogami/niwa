@@ -181,3 +181,19 @@ func TestQuietBeyondReadEnds(t *testing.T) {
 		}
 	}
 }
+
+// Beside an ambiguous claim, an older answer niwa can date isn't an entry it
+// can't count.
+func TestMaybeNewerAnswerBesideAnAmbiguousClaim(t *testing.T) {
+	sent := ago(5 * time.Minute)
+	res := scanWritten(t, typedAt(ago(5*time.Hour))+answeredAt(ago(time.Hour))+
+		typedAt(sent.Add(3*time.Second))+typedAt(sent.Add(time.Minute)), readNow)
+	ledger := ProgramEntries(sent)
+	a := Resolve(res, readNow, ledger...)
+	if a.State != StateUnknown || a.Reason != ReasonAmbiguousClaim {
+		t.Fatalf("activity = %+v, want an ambiguous claim", a)
+	}
+	if got := MaybeNewer(res, a, readNow, ledger...); !got.IsZero() {
+		t.Errorf("got %v, want none", got)
+	}
+}
