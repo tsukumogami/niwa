@@ -1669,7 +1669,8 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 func discardDocumentAdvice(rec watch.StagedRecord) string {
 	return fmt.Sprintf("Read the draft in %s. Move it out of the instance if you want to keep it, or delete it. "+
 		"Then run niwa watch discard --source %s. That command discards every undecided document session that has no unsaved work, "+
-		"one that's still running included, not only this one", rec.InstancePath, watch.SourceDocuments)
+		"one that's still running included, not only this one. "+
+		"If it keeps this one, the line it prints says what else to save, move or delete first", rec.InstancePath, watch.SourceDocuments)
 }
 
 // freshReviewAfterDiscard is what follows dismissReviewHint where a line

@@ -289,6 +289,9 @@ func TestDocumentStagedEarlier(t *testing.T) {
 		if err == nil || len(attached) != 0 || !strings.Contains(err.Error(), discardDocumentAdvice(f.rec)) {
 			t.Fatalf("attached %v, err %v; want a refusal giving the discard advice", attached, err)
 		}
+		if strings.Contains(err.Error(), "watch decide") {
+			t.Errorf("open points at decide, which refuses this session too: %v", err)
+		}
 	})
 }
 

@@ -181,7 +181,7 @@ func TestDiscardDocument_TheHandleNamesNone(t *testing.T) {
 	if inst, rec, store := f.left(t); !inst || !rec || !store {
 		t.Errorf("instance %v, record %v, store %v; want nothing touched", inst, rec, store)
 	}
-	for _, want := range []string{f.rec.InstancePath, "niwa watch discard --source documents", "not only this one", "still running included"} {
+	for _, want := range []string{f.rec.InstancePath, "niwa watch discard --source documents", "not only this one", "still running included", "If it keeps this one"} {
 		if advice := discardDocumentAdvice(f.rec); !strings.Contains(advice, want) {
 			t.Errorf("the advice lacks %q: %s", want, advice)
 		}

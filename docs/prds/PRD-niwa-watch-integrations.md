@@ -26,9 +26,10 @@ Done
 Absorbed [BRIEF-niwa-watch-integrations](docs/briefs/BRIEF-niwa-watch-integrations.md); carried in Absorbed Brief.
 
 Amended after release: no staged session can use an agent, so a stage that
-needs one no longer runs to its acceptance question (R13 and AC30 changed).
-Where another requirement or criterion here has the session reach that
-question, it means a stage that needs no agent.
+needs one no longer runs to its acceptance question, and neither does one a
+refused call keeps from being finished (R13 and AC30 changed). Where another
+requirement or criterion here has the session reach that question, it means a
+stage the session could finish.
 
 ## Absorbed Brief
 
@@ -260,7 +261,9 @@ threw it away and no later pass stages the same acceptance again.
   The session does this unless its stage needs an agent, such as a reviewer,
   which no staged session can use. It then doesn't do the agent's part
   itself: it keeps what it has written, says in it which agent the stage
-  needs, and stops without raising the acceptance question.
+  needs, and stops without raising the acceptance question. It does the same,
+  with the reason in what it wrote, when a refused call keeps it from
+  finishing the draft.
 - **R14. Identifiers only.** The staged session's launch instructions carry
   only identifiers: the repository, the document path, the commit at which it
   was found Accepted, and the fact of acceptance. They carry none of the
@@ -485,11 +488,13 @@ decision record in the plugin's format.
 - [ ] **AC29.** Each workflow-plugin change named in R23 has its own tracked
   issue in the workflow plugin's repository, and niwa's plan lists it as a
   blocker of the niwa issue that needs it.
-- [ ] **AC30 [plugin].** A staged session whose stage needs no agent raises
+- [ ] **AC30 [plugin].** A staged session that finishes its stage raises
   exactly one question, its acceptance question, and every decision its
   workflow took before that point appears in the workflow's record as
   provisional. One whose stage needs an agent raises no question, and what it
-  wrote is still in its instance and says which agent the stage needs.
+  wrote is still in its instance and says which agent the stage needs. One a
+  refused call kept from finishing the draft raises none either, and what it
+  wrote says why.
 - [ ] **AC31 [plugin].** After the developer accepts one staged draft and
   discards another, and a pass runs, the drafted document is at the export
   path the decision command printed, outside the instance, and the

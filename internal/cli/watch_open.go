@@ -180,6 +180,10 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	return nil
 }
 
+// errRecordedNiwaGone is acceptRecordedGuardPath's refusal when the niwa a
+// session's hooks run is gone. Only open needs that niwa: decide runs no hook.
+var errRecordedNiwaGone = errors.New("is gone or can't be run, so they would refuse every tool call")
+
 // acceptRecordedGuardPath lets the settings check pass guard hooks that name
 // niwa by the path the staged record holds, as after an upgrade, while
 // .claude/settings.json is still the file recorded with it. An edited file is
@@ -197,7 +201,7 @@ func acceptRecordedGuardPath(rec watch.StagedRecord, merged map[string]any) erro
 		return nil
 	}
 	if _, err := exec.LookPath(rec.GuardPath); err != nil {
-		return fmt.Errorf("the niwa its hooks run, %s, is gone or can't be run, so they would refuse every tool call", rec.GuardPath)
+		return fmt.Errorf("the niwa its hooks run, %s, %w", rec.GuardPath, errRecordedNiwaGone)
 	}
 	watch.RenameGuardPath(merged, rec.GuardPath)
 	return nil
@@ -253,13 +257,17 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		label := rec.Owner + "/" + rec.Repo + ":" + rec.Path
 		_, store, ok := documentStoreFor(root, handle, rec)
 		if !ok {
-			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): its koto store can't be placed, so its settings can't be checked. %s", label, handle, discardDocumentAdvice(rec))
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): its koto store can't be placed, so its settings can't be checked, and niwa watch discard keeps it for the same reason. What it wrote is in %s", label, handle, rec.InstancePath)
 		}
 		if !store.HasSeed() {
 			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %s", label, handle, store.UnseededStoreReason())
 		}
 		if err := watchOpenContainedFunc(ctx, rec, &store); err != nil {
-			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w. %s", label, handle, err, discardDocumentAdvice(rec))
+			advice := discardDocumentAdvice(rec)
+			if errors.Is(err, errRecordedNiwaGone) {
+				advice = fmt.Sprintf("If its question is open, niwa watch decide %s still settles it. If not: %s", handle, advice)
+			}
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w. %s", label, handle, err, advice)
 		}
 		release()
 		if !safeShortID(rec.ShortID) {

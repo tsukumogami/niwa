@@ -207,3 +207,42 @@ func TestReviewFollowup_ReplacesTheRecordedGuardPath(t *testing.T) {
 		t.Errorf("the record holds %q, want the running niwa's path", rec.GuardPath)
 	}
 }
+
+// Where discard isn't the way on, open's refusal says so: decide still settles
+// a session whose recorded niwa is gone, and discard keeps one whose koto
+// store can't be placed.
+func TestWatchOpenDocument_RefusalsDecideOrDiscardCantFollow(t *testing.T) {
+	t.Run("recorded niwa gone", func(t *testing.T) {
+		old := installedNiwa(t)
+		t.Cleanup(watch.SetGuardBinPath(old))
+		f := setupDecide(t)
+		f.rec.GuardPath = old
+		if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(old); err != nil {
+			t.Fatal(err)
+		}
+		watch.SetGuardBinPath("/new/niwa")
+		_, attached, err := f.openDocument(t)
+		if err == nil || len(attached) != 0 {
+			t.Fatalf("attached %v, err %v; want a refusal", attached, err)
+		}
+		decide := strings.Index(err.Error(), "niwa watch decide "+decideTestHandle+" still settles it")
+		if decide < 0 || strings.Index(err.Error(), discardDocumentAdvice(f.rec)) < decide {
+			t.Errorf("the refusal doesn't name decide before discard: %v", err)
+		}
+	})
+	t.Run("store can't be placed", func(t *testing.T) {
+		f := setupDecide(t)
+		f.rec.KotoRoot = filepath.Join(t.TempDir(), "elsewhere")
+		if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+			t.Fatal(err)
+		}
+		_, attached, err := f.openDocument(t)
+		if err == nil || len(attached) != 0 || !strings.Contains(err.Error(), "niwa watch discard keeps it for the same reason") ||
+			!strings.Contains(err.Error(), f.inst) || strings.Contains(err.Error(), "--source documents") {
+			t.Errorf("attached %v, err %v; want a refusal that doesn't send the reader to discard", attached, err)
+		}
+	})
+}

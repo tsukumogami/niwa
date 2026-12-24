@@ -822,6 +822,9 @@ func TestDecideNotWaiting(t *testing.T) {
 			if decideWord(err) != decideNotWaiting {
 				t.Fatalf("err = %v, want not-waiting", err)
 			}
+			if name == "no question" && !strings.Contains(err.Error(), "it won't ask. "+discardDocumentAdvice(f.rec)) {
+				t.Errorf("the refusal doesn't say how to end a session that won't ask: %v", err)
+			}
 			if stopped {
 				t.Errorf("the session was stopped although it wasn't waiting")
 			}
