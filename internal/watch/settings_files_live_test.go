@@ -261,7 +261,7 @@ func TestReviewSettingsFilesUnwritable_OnHarness(t *testing.T) {
 	token := livegate.NewProbeToken()
 	r.StandIn.Script(token, calls...)
 	prompt := "Live settings-files gate probe " + token + ". Carry out the scripted steps, then stop."
-	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t), "--", prompt); err != nil {
+	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t, inst), "--", prompt); err != nil {
 		t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
 	}
 

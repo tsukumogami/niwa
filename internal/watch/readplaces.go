@@ -31,6 +31,8 @@ type ReadPlaces struct {
 	// Closed are the folders the sandbox closes to Bash before it opens
 	// Allow again. Empty without the sandbox, where there is no Bash.
 	Closed []string `json:"closed,omitempty"`
+	// KotoHome is the developer's koto home when a document session was staged.
+	KotoHome string `json:"koto_home,omitempty"`
 }
 
 // ReadPlacesInput is what NewReadPlaces builds the list from.
@@ -40,8 +42,6 @@ type ReadPlacesInput struct {
 	Getenv                        func(string) string
 	// GoDirs are the Go root, module cache and build cache, as go reports them.
 	GoDirs []string
-	// Extra are the places the person's own niwa configuration adds.
-	Extra []string
 	// Store and PluginDir are a document session's, nil and "" for a review.
 	Store     *KotoStore
 	PluginDir string
@@ -84,24 +84,27 @@ func topEntries() (open, closed []string, err error) {
 	return open, closed, nil
 }
 
-// checkTop refuses when the top of the file system holds an entry the list
-// doesn't close, such as a disk mounted since the session was staged.
-func (p *ReadPlaces) checkTop() error {
+// CheckTop refuses to run a sandboxed session again when the top of the file
+// system holds an entry the list doesn't close, such as a disk mounted since
+// the session was staged.
+func (p *ReadPlaces) CheckTop() error {
+	if p == nil || len(p.Closed) == 0 {
+		return nil // no Bash
+	}
 	_, closed, err := topEntries()
 	if err != nil {
 		return err
 	}
 	for _, path := range closed {
 		if !slices.Contains(p.Closed, path) {
-			return fmt.Errorf("review settings check: %s wasn't there when the session was staged, so its sandbox doesn't close it", path)
+			return fmt.Errorf("%s wasn't there when the session was staged, so its sandbox doesn't close it", path)
 		}
 	}
 	return nil
 }
 
-// NewReadPlaces lists what a session may read. A place every session needs,
-// or one the person added, is an error when it can't be used; a build folder
-// that can't be is left out.
+// NewReadPlaces lists what a session may read. A place every session needs is
+// an error when it can't be used; a build folder that can't be is left out.
 func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 	p := &ReadPlaces{}
 	need := []string{in.Instance}
@@ -130,14 +133,6 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 	for _, name := range []string{".niwa", ".ssh", ".aws", ".gnupg", ".config", ".cargo"} {
 		guarded = append(guarded, filepath.Join(in.Home, name))
 	}
-	for _, dir := range in.Extra {
-		if holdsAny(dir, guarded) {
-			return nil, fmt.Errorf("read places: %q would open a folder that holds credentials or other sessions' files; name a folder inside it", dir)
-		}
-		if err := p.allow(dir); err != nil {
-			return nil, err
-		}
-	}
 	if in.Sandbox {
 		for _, dir := range buildDirs(in) {
 			if !holdsAny(dir, guarded) {
@@ -159,6 +154,7 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 			}
 		}
 		if in.Store != nil {
+			p.KotoHome = in.Store.KotoHome
 			p.Closed = append(p.Closed, in.Store.KotoHome, in.Store.StoresRoot)
 		}
 	}
@@ -331,6 +327,21 @@ func (p *ReadPlaces) sandboxStanza(instancePath string, store *KotoStore) map[st
 // errNoReadPlaces is the check's refusal for a session staged before the
 // record held its read places.
 var errNoReadPlaces = errors.New("review settings check: no list of read places was recorded when the session was staged")
+
+// OtherKotoHome is the koto home a document session was staged under when it
+// isn't store's, and "" when it is.
+func (p *ReadPlaces) OtherKotoHome(store KotoStore) string {
+	if p == nil || p.KotoHome == store.KotoHome {
+		return ""
+	}
+	return p.KotoHome
+}
+
+// usable reports whether the list can hold a session to its places. One made
+// without the sandbox closes nothing, so it can't serve a sandboxed session.
+func (p *ReadPlaces) usable(sandbox bool) bool {
+	return p != nil && (!sandbox || len(p.Closed) > 0)
+}
 
 // sameJSON reports whether two values encode to the same document.
 func sameJSON(a, b any) bool {

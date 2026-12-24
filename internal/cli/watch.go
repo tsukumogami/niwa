@@ -1050,7 +1050,7 @@ func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sa
 	if err != nil {
 		return false
 	}
-	return watch.CheckReviewSavedOptions(opts, sandbox) == nil
+	return watch.CheckReviewSavedOptions(opts, rec.InstancePath, sandbox, rec.ReadPlaces) == nil
 }
 
 // recordJobActivity reads the Claude Code job state for a staged record and
@@ -1133,19 +1133,19 @@ func captureReviewSession(instancePath string) (sessionID, shortID string) {
 // pass watch.CheckReviewSavedOptions for the stage's posture, record none,
 // and so does a capture miss; a later pass records one once the saved options
 // pass (backfillLaunchOptionsDigest).
-func stagedLaunchOptionsDigest(sessionID string, sandbox bool) string {
+func stagedLaunchOptionsDigest(sessionID, instancePath string, sandbox bool, places *watch.ReadPlaces) string {
 	if !workspace.ValidSessionID(sessionID) {
 		return ""
 	}
-	return launchOptionsDigestFor(defaultJobsDir(), sessionID, sandbox)
+	return launchOptionsDigestFor(defaultJobsDir(), sessionID, instancePath, sandbox, places)
 }
 
 // launchOptionsDigestFor is the launch options digest of the options saved
 // for sessionID under jobsDir, or "" when they can't be read, don't pass
 // watch.CheckReviewSavedOptions for the posture, or can't be digested.
-func launchOptionsDigestFor(jobsDir, sessionID string, sandbox bool) string {
+func launchOptionsDigestFor(jobsDir, sessionID, instancePath string, sandbox bool, places *watch.ReadPlaces) string {
 	opts, err := readSavedOptionsFunc(jobsDir, sessionID)
-	if err != nil || watch.CheckReviewSavedOptions(opts, sandbox) != nil {
+	if err != nil || watch.CheckReviewSavedOptions(opts, instancePath, sandbox, places) != nil {
 		return ""
 	}
 	d, err := watch.LaunchOptionsDigest(opts)
@@ -1179,7 +1179,7 @@ func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, s
 	if err != nil || cur.LaunchOptionsDigest != "" || cur.SessionID != rec.SessionID || cur.InstancePath != rec.InstancePath {
 		return rec
 	}
-	d := launchOptionsDigestFor(jobsDir, cur.SessionID, sandbox)
+	d := launchOptionsDigestFor(jobsDir, cur.SessionID, cur.InstancePath, sandbox, cur.ReadPlaces)
 	if d == "" {
 		return rec
 	}
@@ -2054,7 +2054,11 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName); err != nil {
 		return err
 	}
-	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox); err != nil {
+	places, err := newSessionPlaces(ctx, root, instancePath, plan.sandbox, nil, "")
+	if err != nil {
+		return err
+	}
+	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, places); err != nil {
 		return err
 	}
 	// The digest of what Claude Code loads from the instance root, taken right
@@ -2083,7 +2087,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// nil once Claude Code backgrounds the worker.
 	// One the host's setup stopped (no claude, a launcher that crashed) is
 	// a setup failure, never a refusal (see launchSetupError).
-	if err := launchContainedSession(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
+	if err := launchContainedSession(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, places, watchLaunchEnv(root, reapKey))); err != nil {
 		var setup *launchSetupError
 		if errors.As(err, &setup) {
 			return &launchSetupFailedError{err: err}
@@ -2100,7 +2104,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// CLI argument in continueReview): the UUID against workspace.ValidSessionID,
 	// the short id against isSafeHandle.
 	sessionID, shortID := captureReviewSession(instancePath)
-	launchDigest := stagedLaunchOptionsDigest(sessionID, plan.sandbox)
+	launchDigest := stagedLaunchOptionsDigest(sessionID, instancePath, plan.sandbox, places)
 
 	// The staged record is saved only on success. A failed stage whose
 	// instance the removal rule passes records nothing, so a re-attempt isn't
@@ -2123,6 +2127,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
 		GuardPath:      watch.GuardPath(),
+		ReadPlaces:     places,
 		Source:         watch.SourceGitHub,
 		CreatedAt:      pr.CreatedAt,
 		Draft:          pr.Draft,
@@ -2208,14 +2213,14 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) erro
 // model is the already-resolved --model value (see resolveDispatchModel), or
 // "" for none. Claude Code saves it with the job, so a continuation's wake
 // keeps it.
-func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, env launchEnvShape) launchRequest {
+func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, env launchEnvShape) launchRequest {
 	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, watch.ReviewPermissionMode)
 	if sandbox {
 		// Belt-and-suspenders: reduce MCP server loading so the egress-deny hook
 		// is not the only thing standing between an MCP tool and the network.
 		passthrough = append(passthrough, "--strict-mcp-config")
 	}
-	return watchLaunchRequest(instancePath, prompt, passthrough, sandbox, env)
+	return watchLaunchRequest(instancePath, prompt, passthrough, watch.ReviewLaunchSettings(instancePath, sandbox, nil, places), env)
 }
 
 // launchContainedSession is the one way niwa watch launches a review or a
@@ -2235,11 +2240,11 @@ func launchContainedSession(ctx context.Context, req launchRequest) error {
 // a document launch carries a plugin directory. A review is woken later with
 // the options this launch saved, and its saved-options check refuses a
 // plugin directory, while a document session is never continued.
-func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, env launchEnvShape) launchRequest {
+func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, store watch.KotoStore, places *watch.ReadPlaces, env launchEnvShape) launchRequest {
 	spec := claudeLaunchSpec()
 	passthrough := buildDispatchPassthrough(spec.Flags, slug, model, watch.ReviewPermissionMode)
 	passthrough = append(passthrough, "--strict-mcp-config", spec.Flags.PluginDir, pluginDir)
-	return watchLaunchRequest(instancePath, prompt, passthrough, true, env)
+	return watchLaunchRequest(instancePath, prompt, passthrough, watch.ReviewLaunchSettings(instancePath, true, &store, places), env)
 }
 
 // watchLaunchEnv is the environment shaping a review launch gets: the
@@ -2267,18 +2272,17 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
 // applyLaunchEnv, the path `niwa dispatch` uses, and the settings document it
-// produces is the only one the launch carries. A sandboxed review's document
-// also carries watch.ReviewLaunchSettings' strictAllowlist, so a request to a
-// host off the allowlist is refused rather than asked about; Claude Code saves
-// the document with the session, and a continuation's saved-options check
-// requires the setting on every wake.
-func watchLaunchRequest(instancePath, prompt string, passthrough []string, sandbox bool, env launchEnvShape) launchRequest {
+// produces is the only one the launch carries. launch is watch.ReviewLaunchSettings'
+// sandbox block, nil without the sandbox; Claude Code saves the document with
+// the session, and a continuation's saved-options check requires the block on
+// every wake.
+func watchLaunchRequest(instancePath, prompt string, passthrough []string, launch map[string]any, env launchEnvShape) launchRequest {
 	spec := claudeLaunchSpec()
 	settings := map[string]any{}
 	workerEnv := applyLaunchEnv(spec, settings, os.Environ(), env)
 	// The env object the saved-options check requires beside the sandbox key
 	// is always there: a review launch carries its reap key in it.
-	for k, v := range watch.ReviewLaunchSettings(sandbox) {
+	for k, v := range launch {
 		settings[k] = v
 	}
 	if doc, ok := renderLaunchSettings(settings); ok {

@@ -29,20 +29,35 @@ func toolPayload(t *testing.T, name string) string {
 }
 
 func TestSessionTools(t *testing.T) {
-	if got := SessionTools(false); !slices.Equal(got, wantReviewTools) {
+	if got := SessionTools(false, true); !slices.Equal(got, wantReviewTools) {
 		t.Errorf("a review's tools = %v, want %v", got, wantReviewTools)
 	}
 	want := append(slices.Clone(wantReviewTools), "Skill")
 	slices.Sort(want)
-	if got := SessionTools(true); !slices.Equal(got, want) {
+	if got := SessionTools(true, true); !slices.Equal(got, want) {
 		t.Errorf("a document session's tools = %v, want %v", got, want)
+	}
+}
+
+// Without the sandbox nothing limits what a command reads, so Bash is off.
+func TestNoBashWithoutTheSandbox(t *testing.T) {
+	want := slices.DeleteFunc(slices.Clone(wantReviewTools), func(n string) bool { return n == "Bash" })
+	if got := SessionTools(false, false); !slices.Equal(got, want) {
+		t.Errorf("tools = %v, want %v", got, want)
+	}
+	var stderr bytes.Buffer
+	if got := GuardToolsDecision(strings.NewReader(toolPayload(t, "Bash")), &stderr, false, false); got != 2 {
+		t.Errorf("Bash: exit %d, want 2", got)
+	}
+	if cmd := toolListCommand(false, false); !strings.Contains(cmd, " --no-bash ") {
+		t.Errorf("the hook command %q doesn't take Bash off the list", cmd)
 	}
 }
 
 func TestGuardToolsAllowsOnlyTheList(t *testing.T) {
 	for _, name := range wantReviewTools {
 		var stderr bytes.Buffer
-		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false); got != 0 {
+		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false, true); got != 0 {
 			t.Errorf("%s: exit %d, want 0 (%s)", name, got, stderr.String())
 		}
 	}
@@ -55,7 +70,7 @@ func TestGuardToolsAllowsOnlyTheList(t *testing.T) {
 	}
 	for _, name := range refused {
 		var stderr bytes.Buffer
-		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false); got != 2 {
+		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false, true); got != 2 {
 			t.Errorf("%q: exit %d, want 2", name, got)
 		}
 		if !strings.Contains(stderr.String(), name) || !strings.Contains(stderr.String(), "isn't on the list") {
@@ -79,7 +94,7 @@ func TestGuardToolsRefusesInputItCannotRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
-			if got := GuardToolsDecision(strings.NewReader(in), &stderr, false); got != 2 {
+			if got := GuardToolsDecision(strings.NewReader(in), &stderr, false, true); got != 2 {
 				t.Errorf("exit %d, want 2", got)
 			}
 			if stderr.Len() == 0 {
@@ -93,12 +108,12 @@ func TestGuardToolsRefusesInputItCannotRead(t *testing.T) {
 // the person who reads it what happened and what to do.
 func TestGuardToolsDocumentSession(t *testing.T) {
 	var stderr bytes.Buffer
-	if got := GuardToolsDecision(strings.NewReader(toolPayload(t, "Skill")), &stderr, true); got != 0 {
+	if got := GuardToolsDecision(strings.NewReader(toolPayload(t, "Skill")), &stderr, true, true); got != 0 {
 		t.Errorf("Skill: exit %d, want 0", got)
 	}
 	for _, name := range []string{"Agent", "Task"} {
 		stderr.Reset()
-		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, true); got != 2 {
+		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, true, true); got != 2 {
 			t.Errorf("%s: exit %d, want 2", name, got)
 		}
 		for _, want := range []string{"agent", "stop", "don't do the agent's part"} {
@@ -113,16 +128,16 @@ func TestGuardToolsDocumentSession(t *testing.T) {
 // and whatever the field holds. The same call from the session itself passes.
 func TestGuardToolsRefusesEveryCallAnAgentMakes(t *testing.T) {
 	for _, document := range []bool{false, true} {
-		for _, name := range SessionTools(document) {
+		for _, name := range SessionTools(document, true) {
 			own := `{"session_id":"s","agent_type":"reviewer","tool_name":"` + name + `","tool_input":{"note":"agent_id"}}`
 			var stderr bytes.Buffer
-			if got := GuardToolsDecision(strings.NewReader(own), &stderr, document); got != 0 {
+			if got := GuardToolsDecision(strings.NewReader(own), &stderr, document, true); got != 0 {
 				t.Errorf("document=%v %s: the session's own call exits %d, want 0 (%s)", document, name, got, stderr.String())
 			}
 			for _, id := range []string{`"agent-abc123"`, `""`, `null`, `0`, `false`, `{}`, `[]`} {
 				stderr.Reset()
 				in := `{"session_id":"s","agent_id":` + id + `,"tool_name":"` + name + `","tool_input":{}}`
-				if got := GuardToolsDecision(strings.NewReader(in), &stderr, document); got != 2 {
+				if got := GuardToolsDecision(strings.NewReader(in), &stderr, document, true); got != 2 {
 					t.Errorf("document=%v %s with agent_id %s: exit %d, want 2", document, name, id, got)
 				}
 				for _, want := range []string{"agent", "must not do the agent's part itself", "stops"} {
@@ -298,7 +313,7 @@ func TestGuideListsTheSessionTools(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := SessionTools(true); !slices.Equal(got, want) {
+	if want := SessionTools(true, true); !slices.Equal(got, want) {
 		t.Errorf("the guide's table lists %v, the tool list is %v", got, want)
 	}
 }

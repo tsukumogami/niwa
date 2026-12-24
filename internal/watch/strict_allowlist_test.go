@@ -15,10 +15,11 @@ func TestCheckReviewSavedOptionsRequiresStrictAllowlist(t *testing.T) {
 	// refusal may print it.
 	const secret = "s3cr3t-marker"
 	envOnly := `{"env":{"NIWA_REAP_KEY":"` + secret + `"}}`
-	withStanza := `{"env":{"NIWA_REAP_KEY":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true}}}`
+	inst := t.TempDir()
+	withStanza := testLaunchDoc(inst, `{"NIWA_REAP_KEY":"`+secret+`"}`)
 
 	refused := []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", envOnly}
-	err := CheckReviewSavedOptions(refused, true)
+	err := CheckReviewSavedOptions(refused, inst, true, testReadPlaces(inst))
 	var soe *SavedOptionsError
 	if err == nil {
 		t.Fatalf("sandboxed saved options whose --settings lacks sandbox.network.strictAllowlist=true were accepted, so a wake leaves Claude Code asking about an unlisted host")
@@ -31,7 +32,7 @@ func TestCheckReviewSavedOptionsRequiresStrictAllowlist(t *testing.T) {
 	}
 
 	accepted := []string{"--name", "watch_acme_widget_7", "--permission-mode", "dontAsk", "--strict-mcp-config", "--settings", withStanza}
-	if err := CheckReviewSavedOptions(accepted, true); err != nil {
+	if err := CheckReviewSavedOptions(accepted, inst, true, testReadPlaces(inst)); err != nil {
 		var got *SavedOptionsError
 		flag := ""
 		if errors.As(err, &got) {

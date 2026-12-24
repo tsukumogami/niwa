@@ -475,7 +475,11 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
 		return err
 	}
-	if err := watch.ApplyDocumentSettings(instancePath, store, s.layout.Plugin()); err != nil {
+	places, err := newSessionPlaces(ctx, s.root, instancePath, true, &store, pluginDir)
+	if err != nil {
+		return err
+	}
+	if err := watch.ApplyDocumentSettings(instancePath, store, places, s.layout.Plugin()); err != nil {
 		return err
 	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
@@ -496,6 +500,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
 		GuardPath:      watch.GuardPath(),
+		ReadPlaces:     places,
 		Kind:           watch.RecordKindDocument,
 		Source:         watch.SourceDocuments,
 		Path:           p.entry.Path,
@@ -524,7 +529,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	// acceptance stages it again. A launch the host's setup stopped
 	// (launchSetupError, wrapped here) is rolled back the same way but never
 	// recorded, so nothing backs it off.
-	if err := launchContainedSession(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
+	if err := launchContainedSession(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, store, places, env)); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
 	success = true

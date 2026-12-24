@@ -84,6 +84,9 @@ func init() {
 // guardToolsDocument selects a document session's tool list.
 var guardToolsDocument bool
 
+// guardToolsNoBash takes Bash off the list, for a session with no sandbox.
+var guardToolsNoBash bool
+
 // guardToolsCmd is the PreToolUse hook that holds a review or document session
 // to its tool list (see watch.GuardToolsDecision). It reads the hook payload
 // from stdin and exits 2 for a tool off the list. It is hidden from help.
@@ -95,7 +98,7 @@ var guardToolsCmd = &cobra.Command{
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	Run: func(_ *cobra.Command, _ []string) {
-		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument))
+		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument, !guardToolsNoBash))
 	},
 }
 
@@ -120,6 +123,8 @@ var guardSkillCmd = &cobra.Command{
 func init() {
 	guardToolsCmd.Flags().BoolVar(&guardToolsDocument, "document", false,
 		"use a document session's tool list")
+	guardToolsCmd.Flags().BoolVar(&guardToolsNoBash, "no-bash", false,
+		"take Bash off the list: the session has no sandbox")
 	guardSkillCmd.Flags().StringVar(&guardSkillRoot, "root", "",
 		"the session's instance root")
 	guardSkillCmd.Flags().StringVar(&guardSkillPlugin, "plugin", "",
@@ -127,40 +132,31 @@ func init() {
 	addWatchGuards(guardToolsCmd, guardSkillCmd)
 }
 
-// The read guard's paths, baked in by the document-session hook: the
-// session's own koto store live/ directory, the stores root every handle's
-// store sits under, and the developer's koto home.
-var (
-	guardReadStore      string
-	guardReadStoresRoot string
-	guardReadKotoHome   string
-)
+// guardReadPlaces is the session's list of places, baked in by its hook.
+var guardReadPlaces watch.ReadPlaces
 
-// guardReadCmd is the PreToolUse read guard for staged document sessions. It
-// is not a user-facing verb: the document-session settings wire it as the
-// Read/Glob/Grep PreToolUse hook. It reads the hook payload from stdin and
-// exits 2 for a read that reaches the developer's koto home, another
-// handle's koto store or this handle's decided/, and 0 otherwise. It is
-// hidden from help.
+// guardReadCmd is the PreToolUse read guard of review and document sessions.
+// It is not a user-facing verb: the settings niwa writes wire it as the
+// Read/Glob/Grep PreToolUse hook. It reads the hook payload from stdin, prints
+// an allow decision for a read inside the session's places and exits 2 for
+// every other (watch.GuardReadDecision). It is hidden from help.
 var guardReadCmd = &cobra.Command{
 	Use:           "guard-read",
-	Short:         "internal: PreToolUse read guard for staged document sessions",
+	Short:         "internal: PreToolUse read guard for review and document sessions",
 	Hidden:        true,
 	Args:          cobra.NoArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	Run: func(_ *cobra.Command, _ []string) {
-		os.Exit(watch.GuardReadDecision(os.Stdin, os.Stderr, guardReadStore, guardReadStoresRoot, guardReadKotoHome))
+		os.Exit(watch.GuardReadDecision(os.Stdin, os.Stdout, os.Stderr, guardReadPlaces))
 	},
 }
 
 func init() {
-	guardReadCmd.Flags().StringVar(&guardReadStore, "store", "",
-		"the session's koto store live/ directory, the one store it may read")
-	guardReadCmd.Flags().StringVar(&guardReadStoresRoot, "stores-root", "",
-		"the directory every handle's koto store sits under")
-	guardReadCmd.Flags().StringVar(&guardReadKotoHome, "koto-home", "",
-		"the developer's own koto home")
+	guardReadCmd.Flags().StringArrayVar(&guardReadPlaces.Allow, "allow", nil,
+		"a folder or file the session may read, with everything under it (repeatable)")
+	guardReadCmd.Flags().StringArrayVar(&guardReadPlaces.Refuse, "refuse", nil,
+		"a file inside those the session may not read (repeatable)")
 	addWatchGuards(guardReadCmd)
 }
 

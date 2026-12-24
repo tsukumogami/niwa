@@ -621,7 +621,7 @@ func ApplyDocumentSettings(instancePath string, store KotoStore, places *ReadPla
 }
 
 func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore, places *ReadPlaces, plugin, recordedGuard string) error {
-	if places == nil {
+	if !places.usable(sandbox) {
 		return errNoReadPlaces
 	}
 	// The instance's project .claude, not Claude Code's config directory, so
@@ -1063,7 +1063,7 @@ func VerifyDocumentSettings(merged map[string]any, instancePath string, store Ko
 }
 
 func verifyContainedSettings(merged map[string]any, instancePath string, sandbox bool, store *KotoStore, places *ReadPlaces) error {
-	if places == nil {
+	if !places.usable(sandbox) {
 		return errNoReadPlaces
 	}
 	if err := refuseDisableAllHooks(merged); err != nil {
@@ -1121,9 +1121,6 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 			if _, ok := noEgressSandboxStanza()[key]; !ok && key != "filesystem" && key != "credentials" {
 				return fmt.Errorf("review settings check: sandbox.%s must not be set", key)
 			}
-		}
-		if err := places.checkTop(); err != nil {
-			return err
 		}
 		deny, _ := perms["deny"].([]any)
 		if !slices.Contains(deny, any(WebFetchDenyRule)) {
@@ -1583,7 +1580,7 @@ func (e *SavedOptionsError) Error() string {
 // that don't are refused. Everything else is refused: --mcp-config, --setting-sources, --add-dir, --plugin-dir, any
 // --dangerously-* name, unknown flags, and positional elements.
 func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, places *ReadPlaces) error {
-	if places == nil {
+	if !places.usable(sandbox) {
 		return errNoReadPlaces
 	}
 	sawStrict, sawSettings := false, false
@@ -1632,7 +1629,7 @@ func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, p
 			return &SavedOptionsError{Flag: name, Why: "was saved with a value that starts with a dash"}
 		}
 		if name == "--settings" {
-			if why := checkSavedSettingsDoc(value, ReviewLaunchSettings(instancePath, sandbox, nil, places)); why != "" {
+			if why := checkSavedSettingsDoc(value, sandbox, instancePath, nil, places); why != "" {
 				return &SavedOptionsError{Flag: name, Why: why}
 			}
 		}
@@ -1647,11 +1644,12 @@ func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, p
 }
 
 // checkSavedSettingsDoc returns why a saved --settings value is refused, or
-// "" when it is a JSON object holding an "env" object and exactly the keys of
-// want (ReviewLaunchSettings) beside it. The reason never quotes the document.
-// Decoding into a map keeps key matching exact (a struct would match "ENV" or
-// "Env" too).
-func checkSavedSettingsDoc(value string, want map[string]any) string {
+// "" when it is a JSON object holding an "env" object and, beside it, nothing
+// but the sandbox block the session was staged with (ReviewLaunchSettings).
+// The block must be there when required is true; it only narrows, so one is
+// accepted without. The reason never quotes the document. Decoding into a map
+// keeps key matching exact (a struct would match "ENV" or "Env" too).
+func checkSavedSettingsDoc(value string, required bool, instancePath string, store *KotoStore, places *ReadPlaces) string {
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(value), &doc); err != nil || doc == nil {
 		return "its value isn't a JSON object"
@@ -1659,10 +1657,13 @@ func checkSavedSettingsDoc(value string, want map[string]any) string {
 	if _, ok := doc["env"].(map[string]any); !ok {
 		return "its value must hold env, a JSON object"
 	}
-	if want != nil && !sameJSON(doc["sandbox"], want["sandbox"]) {
+	block, has := doc["sandbox"]
+	want := ReviewLaunchSettings(instancePath, len(places.Closed) > 0, store, places)
+	if required && !has || has && !sameJSON(block, want["sandbox"]) {
 		return "its sandbox key isn't the one niwa launches the session with"
 	}
-	if len(doc) != 1+len(want) {
+	delete(doc, "sandbox")
+	if len(doc) != 1 {
 		return "its value must hold env and the sandbox key niwa passes and nothing else"
 	}
 	return ""
@@ -1687,7 +1688,7 @@ func ReviewLaunchSettings(instancePath string, sandbox bool, store *KotoStore, p
 // options, as a launch passes them or a job saved them: there once, and
 // exactly the one ReviewLaunchSettings gives beside env.
 func CheckLaunchSettings(opts []string, instancePath string, store *KotoStore, places *ReadPlaces) error {
-	if places == nil {
+	if !places.usable(true) {
 		return errNoReadPlaces
 	}
 	seen := 0
@@ -1701,7 +1702,7 @@ func CheckLaunchSettings(opts []string, instancePath string, store *KotoStore, p
 			i++
 			value = opts[i]
 		}
-		if why := checkSavedSettingsDoc(value, ReviewLaunchSettings(instancePath, true, store, places)); why != "" {
+		if why := checkSavedSettingsDoc(value, true, instancePath, store, places); why != "" {
 			return &SavedOptionsError{Flag: "--settings", Why: why}
 		}
 	}

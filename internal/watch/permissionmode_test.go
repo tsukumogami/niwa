@@ -115,7 +115,7 @@ func TestCheckSessionPermissionMode(t *testing.T) {
 // A continuation re-applies the saved options, so they have to name the mode.
 func TestSavedOptionsRequireTheMode(t *testing.T) {
 	base := []string{"--name", "watch_acme_widget_7", "--settings", `{"env":{}}`}
-	if err := CheckReviewSavedOptions(append(base[:len(base):len(base)], "--permission-mode", "dontAsk"), false); err != nil {
+	if err := CheckReviewSavedOptions(append(base[:len(base):len(base)], "--permission-mode", "dontAsk"), "/i", false, &ReadPlaces{}); err != nil {
 		t.Errorf("saved options with the mode are refused: %v", err)
 	}
 	for _, extra := range [][]string{
@@ -124,7 +124,7 @@ func TestSavedOptionsRequireTheMode(t *testing.T) {
 		{"--permission-mode=bypassPermissions"},
 		{"--permission-mode", "dontAsk", "--permission-mode", "dontAsk"},
 	} {
-		err := CheckReviewSavedOptions(append(base[:len(base):len(base)], extra...), false)
+		err := CheckReviewSavedOptions(append(base[:len(base):len(base)], extra...), "/i", false, &ReadPlaces{})
 		if err == nil || !strings.Contains(err.Error(), "--permission-mode") {
 			t.Errorf("saved options with %q: %v, want a refusal naming --permission-mode", extra, err)
 		}

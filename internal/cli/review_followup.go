@@ -299,7 +299,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 	if err != nil {
 		return fu.refuse(retaskOptionsDrift, "the options saved with the review session can't be read")
 	}
-	if err := watch.CheckReviewSavedOptions(opts, fu.sandbox); err != nil {
+	if err := watch.CheckReviewSavedOptions(opts, cur.InstancePath, fu.sandbox, cur.ReadPlaces); err != nil {
 		return fu.refuse(retaskOptionsDrift, "%s", savedOptionsReason(err))
 	}
 	// From here the hooks work on the record as read under the lock: a

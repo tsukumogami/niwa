@@ -940,8 +940,23 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 	const secret = "s3cr3t-marker"
 	doc := `{"env":{"NIWA_REAP_KEY":"` + secret + `"}}`
 	// sdoc is what a sandboxed review launch saves: env plus the
-	// strictAllowlist stanza.
-	sdoc := `{"env":{"NIWA_REAP_KEY":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true}}}`
+	// sandbox block.
+	inst := t.TempDir()
+	sdoc := testLaunchDoc(inst, `{"NIWA_REAP_KEY":"`+secret+`"}`)
+	// edited is sdoc with one change to its sandbox block.
+	edited := func(edit func(block, network, files map[string]any)) string {
+		var d map[string]any
+		if err := json.Unmarshal([]byte(sdoc), &d); err != nil {
+			t.Fatal(err)
+		}
+		block := d["sandbox"].(map[string]any)
+		edit(block, block["network"].(map[string]any), block["filesystem"].(map[string]any))
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
 	cases := []struct {
 		name     string
 		opts     []string
@@ -969,10 +984,16 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		// its one shape.
 		{"sandboxed_env_only", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "--settings", true},
 		{"sandboxed_no_settings", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config"}, true, "--settings", true},
-		{"stanza_false", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":false}}}`}, true, "--settings", true},
-		{"stanza_string_true", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":"true"}}}`}, true, "--settings", true},
-		{"stanza_extra_network_key", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true,"allowedDomains":["` + secret + `"]}}}`}, true, "--settings", true},
-		{"stanza_extra_sandbox_key", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true},"enabled":false}}`}, true, "--settings", true},
+		{"stanza_of_an_earlier_release", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true}}}`}, true, "--settings", true},
+		{"stanza_false", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["strictAllowlist"] = false })}, true, "--settings", true},
+		{"stanza_string_true", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["strictAllowlist"] = "true" })}, true, "--settings", true},
+		{"stanza_extra_network_key", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["allowedDomains"] = []any{secret} })}, true, "--settings", true},
+		{"stanza_disabled", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { block["enabled"] = false })}, true, "--settings", true},
+		{"stanza_excluded_commands", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { block["excludedCommands"] = []any{"git"} })}, true, "--settings", true},
+		{"stanza_weaker_nested", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { block["enableWeakerNestedSandbox"] = true })}, true, "--settings", true},
+		{"stanza_more_to_read", []string{"--strict-mcp-config", "--settings", edited(func(_, _, files map[string]any) { files["allowRead"] = append(files["allowRead"].([]any), "/") })}, true, "--settings", true},
+		{"stanza_without_deny_read", []string{"--strict-mcp-config", "--settings", edited(func(_, _, files map[string]any) { delete(files, "denyRead") })}, true, "--settings", true},
+		{"stanza_without_credentials", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { delete(block, "credentials") })}, true, "--settings", true},
 		{"stanza_not_object", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":true}`}, true, "--settings", true},
 		{"stanza_without_env", []string{"--strict-mcp-config", "--settings", `{"sandbox":{"network":{"strictAllowlist":true}}}`}, true, "--settings", true},
 		{"stanza_plus_other_key", []string{"--strict-mcp-config", "--settings", `{"env":{},"sandbox":{"network":{"strictAllowlist":true}},"permissions":{"allow":["` + secret + `"]}}`}, true, "--settings", true},
@@ -1010,7 +1031,7 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 				// miss it are in TestSavedOptionsRequireTheMode.
 				opts = append(slices.Clone(opts), "--permission-mode", "dontAsk")
 			}
-			err := CheckReviewSavedOptions(opts, tc.sandbox)
+			err := CheckReviewSavedOptions(opts, inst, tc.sandbox, testReadPlaces(inst))
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("refused: %v", err)

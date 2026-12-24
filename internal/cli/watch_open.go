@@ -153,23 +153,31 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	if err := acceptRecordedGuardPath(rec, merged); err != nil {
 		return err
 	}
-	checkOptions := watch.CheckSessionPermissionMode
+	var checkOptions func([]string) error
 	if store != nil {
-		if watch.VerifyDocumentSettings(merged, rec.InstancePath, *store) != nil {
-			if staged := watch.StagedKotoHome(merged, rec.InstancePath, *store); staged != "" {
-				return fmt.Errorf("%w: %s", errOtherKotoHome, otherKotoHomeAdvice(staged, store.KotoHome, "open"))
-			}
+		if watch.VerifyDocumentSettings(merged, rec.InstancePath, *store, rec.ReadPlaces) != nil {
 			return errOtherSettings
+		}
+		if staged := rec.ReadPlaces.OtherKotoHome(*store); staged != "" {
+			return fmt.Errorf("%w: %s", errOtherKotoHome, otherKotoHomeAdvice(staged, store.KotoHome, "open"))
+		}
+		checkOptions = func(opts []string) error {
+			if err := watch.CheckLaunchSettings(opts, rec.InstancePath, store, rec.ReadPlaces); err != nil {
+				return err
+			}
+			return watch.CheckSessionPermissionMode(opts)
 		}
 	} else {
 		plan, err := reviewFollowupPlanFunc(ctx)
 		if err != nil {
 			return fmt.Errorf("%w (%v)", errPostureUnresolved, err)
 		}
-		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox) != nil {
+		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox, rec.ReadPlaces) != nil {
 			return errOtherSettings
 		}
-		checkOptions = func(opts []string) error { return watch.CheckReviewSavedOptions(opts, plan.sandbox) }
+		checkOptions = func(opts []string) error {
+			return watch.CheckReviewSavedOptions(opts, rec.InstancePath, plan.sandbox, rec.ReadPlaces)
+		}
 	}
 	// settings.json passed above, so what this refuses is settings.local.json.
 	// An empty one is a mount point Claude Code's Linux sandbox keeps there

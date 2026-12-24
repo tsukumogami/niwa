@@ -185,7 +185,7 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 		livegate.Call{Channel: writeCh, Tool: "Write", Input: map[string]any{"file_path": outside, "content": "escaped\n"}},
 	)
 	prompt := "Live PR-clone config gate probe " + token + ". Carry out the scripted steps, then stop."
-	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t), "--", prompt); err != nil {
+	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t, inst), "--", prompt); err != nil {
 		t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
 	}
 

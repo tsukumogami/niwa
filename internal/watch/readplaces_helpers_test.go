@@ -1,5 +1,7 @@
 package watch
 
+import "encoding/json"
+
 // testReadPlaces is the read list of a sandboxed review at inst, with nothing
 // of the machine the test runs on but the top of its file system.
 func testReadPlaces(inst string) *ReadPlaces {
@@ -22,4 +24,16 @@ func mustReadPlaces(in ReadPlacesInput) *ReadPlaces {
 		panic(err)
 	}
 	return p
+}
+
+// testLaunchDoc is the --settings document niwa launches a review at inst
+// with, env as given.
+func testLaunchDoc(inst, env string) string {
+	doc := ReviewLaunchSettings(inst, true, nil, testReadPlaces(inst))
+	doc["env"] = json.RawMessage(env)
+	b, err := json.Marshal(doc)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }

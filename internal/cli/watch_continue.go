@@ -369,7 +369,7 @@ func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) err
 	if err != nil {
 		return watchDefer(watchDeferSavedOptions, "the options saved with the review session can't be read")
 	}
-	if err := watch.CheckReviewSavedOptions(opts, wc.sandbox); err != nil {
+	if err := watch.CheckReviewSavedOptions(opts, cur.InstancePath, wc.sandbox, cur.ReadPlaces); err != nil {
 		return watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
 	}
 	// From here the hooks work on the record as read under the lock: the
@@ -595,11 +595,11 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 
 	// The errors of the re-apply and the verify can quote a settings value,
 	// so the defer line names the file and the kinds of cause instead.
-	if err := watch.ReapplyReviewSettings(inst, sandbox, rec.GuardPath); err != nil {
+	if err := watch.ReapplyReviewSettings(inst, sandbox, rec.ReadPlaces, rec.GuardPath); err != nil {
 		return "", watchDefer(watchDeferReviewSettings, reapplyRefusedText)
 	}
 	merged, err := readReviewSettings(inst)
-	if err != nil || watch.VerifyReviewSettings(merged, inst, sandbox) != nil {
+	if err != nil || watch.VerifyReviewSettings(merged, inst, sandbox, rec.ReadPlaces) != nil {
 		return "", watchDefer(watchDeferReviewSettings,
 			"the review settings in .claude/settings.json don't verify after re-applying them")
 	}
@@ -617,7 +617,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 		return "", err
 	}
 
-	if err := watch.CheckReviewSavedOptions(opts, sandbox); err != nil {
+	if err := watch.CheckReviewSavedOptions(opts, inst, sandbox, rec.ReadPlaces); err != nil {
 		return "", watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
 	}
 
