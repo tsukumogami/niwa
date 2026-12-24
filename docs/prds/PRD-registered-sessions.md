@@ -81,43 +81,57 @@ niwa, without its setup, its command gate and its record of who may do what.
 
 - **R1. One call.** A program registers a session by naming the workspace, the
   instance, the session, the program and its copy. A Go call and a shell command do
-  the same thing and answer the same way, except for R7's check, which is the shell
-  command's. The shell command prints one JSON document when asked.
-- **R2. The hold comes first.** The hold is on disk before any other record of the
-  registration. When the call succeeds, all of its records are on disk.
-- **R3. A crash loses nothing.** A crash at any point leaves either a folder as it
-  was before the call, or a held folder that `niwa sessions` lists with its program.
+  the same thing and answer the same way. The shell command prints one JSON document
+  when asked. A program name is 1 to 64 letters, digits, spaces and `.`, `_`, `-`. A
+  copy id is the same without spaces.
+- **R2. The hold comes first.** A registration's records are the hold, the authority
+  record, the lineage entry, the launch record and the session mapping, in that order.
+  When the call succeeds, all of them are on disk.
+- **R3. A crash loses nothing.** A crash or a failed write at any point leaves either a
+  folder as it was before the call, or a held folder that `niwa sessions` lists with its
+  program.
 - **R4. Registering again.** The same call for the same session, instance, program
   and copy succeeds. It writes what is missing, changes nothing that is there, and
-  keeps the session's dispatch id. The answer says whether the session is running,
-  so a restarted program knows not to start it again. When the session was known and
-  its hold was missing, the answer says that the hold was missing and has been put
-  back.
+  keeps the session's dispatch id. When the session was known and had no hold, the
+  answer says the hold was missing and has been put back, starting now. It says so after
+  a deliberate clear too, since niwa can't tell the two apart.
+- **R25. Whether it runs.** Every answer says whether the session is running: yes, no
+  or can't tell, with held sessions' causes. The guide tells a program to start or
+  resume the session only on no. Registering a session that already runs in the program
+  succeeds and says yes.
 - **R5. Another program's session.** A registration that names a different program
   or copy from the hold's is refused. The refusal names the program and copy that
   have it.
-- **R6. Other refusals.** niwa refuses a session that is registered or mapped to
-  another instance, one that Claude Code lists as a background session, an instance
-  that has another session or any other hold, and a name or id it can't accept. Each
-  has its own reason word and changes nothing on disk.
-- **R7. A session can't register itself.** The shell commands that register and clear
-  are refused when an agent session runs them, from its shell or from a hook. niwa
-  tells by the caller's environment naming a Claude Code session, or by a process above
-  it being one. When it sees neither, it goes on. The call has no way to ask for a
-  grant, and registering again never changes a recorded one. How niwa tells rests on W2.
-- **R8. No silent gap.** When something a registration would use isn't there, such as
-  koto, the answer says what was left out. It never reports plain success.
+- **R6. Refusals.** Each has its reason word and changes no record on disk:
+
+| Case | Reason word |
+|---|---|
+| A field is missing or malformed, or only one of program and copy is given | `request-invalid` |
+| The program or copy breaks R1's limits | `holder-name-invalid` |
+| No such workspace, or no such instance | `workspace-unknown`, `instance-unknown` |
+| Another niwa command has the instance, a removal included | `instance-locked` |
+| The session is mapped to another instance, or Claude Code lists it as a background session | `session-id-in-use` |
+| The instance has another session, a `niwa watch` review, or a hold that isn't a readable registration | `instance-in-use` |
+| The hold names another program or copy | `registered-to-another` |
+
+- **R7. A session can't widen its own record.** The call has no way to ask for a grant,
+  and registering again never changes a recorded one. So it's open to any caller, agent
+  sessions included.
+- **R8. No silent gap.** When something a registration would use isn't there, the answer
+  says what was left out. It never reports plain success.
 
 ### While a session is registered
 
 - **R9. Held with or without a process.** A registered session answers held, with
   the reason `open-elsewhere` and the source `registered`, whether or not it is
-  running. No passage of time changes that.
+  running. No passage of time changes that. This extends held sessions, whose R19 has a
+  session answer not held once its process ends.
 - **R10. What niwa says.** The listing and every refusal give the program, its copy,
   since when, whether the session is running, and what clears the hold. The process
   is named too when there is one.
-- **R11. Commands and passes** do what this table says. "Program" columns are about
-  the session's process, not the program's window.
+- **R11. Commands and passes** do what this table says. "Running" is about the session's
+  process, not the program's window. Where niwa can't tell whether it runs, every row
+  does what it does for a running session, except that `unregister` has a way through (R15).
 
 | Command or pass | Running | Not running | With force |
 |---|---|---|---|
@@ -126,7 +140,7 @@ niwa, without its setup, its command gate and its record of who may do what.
 | `niwa stop` | refuses | refuses | no force |
 | `niwa resume` | refuses | refuses | no force |
 | `niwa retask` | refuses | refuses | `--interrupt` doesn't override |
-| Grant change | applies, notice pending | same | no force |
+| Grant change | applies, notice pending (R26) | same | no force |
 | `niwa mode set` | records the mode, as today | same | no force |
 | `niwa reap`, `--verdict-only`, the pass before a launch | keeps the folder and its build trees | same | no force |
 | `niwa retire` | refuses, no mark | same | its override doesn't help |
@@ -145,25 +159,40 @@ niwa, without its setup, its command gate and its record of who may do what.
 - **R12. Force.** Force never deletes a registered session's folder, whether or not the
   session runs, as held sessions' R12 has it. The refusal names the command that clears
   the hold, and after that an ordinary removal works. This rests on W4.
-- **R13. An unreadable hold still holds.** When niwa finds a program's hold and
-  can't read all of it, the folder is kept, the session answers can't tell, and the
-  output names the file to look at.
+- **R13. A damaged hold still holds.** A hold niwa can't read, or can read only in part,
+  answers held like any other and gets the same table. The output leaves out what it
+  can't read and names the file. Only a readable hold of a single line, such as the one
+  `niwa dispatch` writes, isn't a registration.
+- **R26. A grant change reaches the session late.** The gate applies the change at once.
+  niwa starts nothing to announce it, so the notice stays pending, and the session learns
+  of it from the next launch niwa builds for its program.
 
 ### Ending a registration
 
 - **R14. One command.** `niwa sessions unregister <session>` clears a hold, and so does
   a Go call. The program runs it when its user ends the session. A person runs it when
-  the program is gone. It takes the session's id or its instance's name, and clears a
-  hold whose text is damaged too.
-- **R15. What it checks.** It refuses while the session is running, naming the process
-  and saying to end it first, and when niwa can't tell. A program names itself and its
-  copy, and is refused when they aren't the hold's, so one program or copy doesn't clear
-  another's hold. The Go call requires both names. A person leaves them out. An agent
-  session is refused for every hold, by R7: another session's hold isn't its to clear,
-  and its own can't be cleared while it runs. These are guards against mistakes only.
+  the program is gone. The shell command takes the session's id or its instance's name.
+- **R15. What it checks.** In this order:
+  1. *The caller.* The shell command refuses an agent session, for every hold, with
+     `session-context`. Another session's hold isn't its to clear, and its own can't be
+     cleared while it runs. niwa tells by the caller's environment naming a Claude Code
+     session, or by a process above it being one. When it sees neither, it goes on. The
+     Go call doesn't check: a program started from an agent's shell would look like one
+     and could never end its own sessions. This check rests on W2.
+  2. *The hold.* It refuses a session with no registration, with `session-not-registered`.
+  3. *The names.* A program names itself and its copy, and is refused when they aren't the
+     hold's, or can't be compared because the hold is damaged. The Go call requires both
+     names. A person leaves both out, and can clear any registration, a damaged one
+     included.
+  4. *The process.* It refuses while the session is running, with `open-elsewhere`,
+     naming the process and saying to end it first. When niwa can't tell, it refuses with
+     `open-elsewhere-unknown` and names `--unverified`. With that flag the shell command
+     clears the hold on the person's word. The flag never gets past a running session.
+
+  These are guards against mistakes only.
 - **R16. What follows.** It prints whose hold it cleared and since when it was held.
-  It deletes nothing else. From then on the folder follows the ordinary rules, so
-  unpushed work still keeps it, and `niwa resume` can start the session.
+  It deletes nothing but the hold. From then on the session is like any that finished:
+  unpushed work still keeps the folder, and `niwa resume` can start it.
 - **R17. Nothing else clears it.** No pass clears a hold, and neither does a
   program's absence, its uninstall or an unfinished registration.
 
@@ -183,7 +212,10 @@ niwa, without its setup, its command gate and its record of who may do what.
   program, then delete the file.
 - **R20. Room for later.** The hold names the program and copy, so that a later niwa
   can find the program and ask it about the session. A niwa that finds information
-  in a hold it doesn't know still honors the hold.
+  in a hold it doesn't know still honors the hold. A program finds its own sessions by
+  the program and copy in the listing.
+- **R27. One at a time.** Registering, clearing and removing take the instance's lock, so
+  a folder is never removed in the middle of a registration that then succeeds.
 
 ### Quality
 
@@ -195,8 +227,8 @@ niwa, without its setup, its command gate and its record of who may do what.
 
 ### Waiting for a decision
 
-niwa's maintainer decides these before the parts that depend on them are built.
-The other requirements hold whichever way they go.
+niwa's maintainer decides these. Until then niwa does what each entry says, and the
+criteria test that. The other requirements hold whichever way they go.
 
 - **W1. The grant.** What authority a registered session may be given. Until then a
   registration gives none, so the gate refuses what a session with no grant is
@@ -204,9 +236,12 @@ The other requirements hold whichever way they go.
 - **W2. The session a call acts for.** How a program says that a registration is
   made for another session, which would be the new session's parent. Until then a
   registered session has no parent, and niwa doesn't open a koto anchor for it, since
-  koto records who launched a session only when its anchor is first opened.
+  koto records who launched a session only when its anchor is first opened. Every
+  answer says that no anchor was opened, with or without koto installed. The same decision
+  covers whose act a call is, which R15's first check uses.
 - **W3. The permission mode of a person's own launch.** Which mode niwa records for a
-  session a person starts in a program, and how the program reports a change.
+  session a person starts in a program, and how the program reports a change. There is no
+  call for reporting one until then.
 - **W4. Force once nothing runs.** Whether `--force` may delete a registered folder when
   its session isn't running. Until then it doesn't, since not running is a registered
   session's normal state between two uses of its program, and a careless `--force`
@@ -221,83 +256,106 @@ stands in for the session's process, as held sessions' tests do.
 
 - [ ] **AC1.** The Go call and the shell command, each on its own prepared instance,
   leave the same records and give the same answer, apart from ids and times. (R1)
-- [ ] **AC2.** With the call stopped after each write in turn, the instance is either
-  unchanged or is kept by `niwa reap` and listed by `niwa sessions` with its program
-  and copy. Registering again then succeeds, and there is one dispatch id and one
-  lineage entry. (R2, R3, R4, R18)
-- [ ] **AC3.** Registering again while the session runs succeeds, reports the process
-  id, and leaves every record byte for byte as it was. (R4)
+- [ ] **AC2.** With the call stopped after each of R2's five writes in turn, and once with
+  each write failing, the folder is kept by `niwa reap` and listed by `niwa sessions` with
+  its program and copy. Stopped before the first, it is unchanged. Registering again then
+  succeeds, and there is one dispatch id and one lineage entry. (R2, R3, R4, R18)
+- [ ] **AC3.** Registering again while the session runs answers yes with the process id,
+  and leaves every record byte for byte as it was. With the process records unreadable it
+  answers can't tell with the cause, and never no. With neither, it answers no. (R4, R25)
 - [ ] **AC23.** After the hold's file is deleted, registering again succeeds, says the
   hold was missing, and puts it back with the same dispatch id. (R4)
-- [ ] **AC4.** Registering a held session with the same program and another copy is
-  refused, names the first copy, and changes no file. Each copy finds only its own
-  sessions when it filters the listing by program and copy. (R5)
-- [ ] **AC5.** Each case in R6 is refused with its own reason word and no file in the
-  workspace changes. (R6)
-- [ ] **AC6.** The shell commands that register and clear are refused from a shell under
-  an agent session, for its own session and for another, and from a hook. The same
-  commands succeed from a shell with neither sign, in the same folder. The recorded
-  grant is unchanged. (R7, R15)
-- [ ] **AC7.** With no koto on the path, registering succeeds and its answer says no
-  anchor was opened. (R8)
+- [ ] **AC4.** Registering a held session is refused for another copy of the same program,
+  and for another program with the same copy id. Each refusal names the hold's program
+  and copy, and no record changes. (R5)
+- [ ] **AC5.** Each case in R6's table is refused with its word, and no file in the
+  workspace or in niwa's own records changes, logs aside. Names of 64 characters are
+  accepted and of 65 refused. (R1, R6)
+- [ ] **AC6.** The shell's `unregister` is refused with `session-context` when only its
+  environment names a Claude Code session, when only a process above it is one, and from a
+  hook, for the caller's own session and for another. For a session that isn't running, it
+  succeeds with neither sign, and the Go call succeeds with either. (R15)
+- [ ] **AC25.** After a grant change, registering again leaves the changed grant as it is,
+  from a shell and from inside the session. (R7)
+- [ ] **AC7.** Registering answers that no koto anchor was opened, with koto installed and
+  without it, and koto's store shows none. (R8, and W2's state until it is decided)
+- [ ] **AC26.** With a removal holding the instance's lock, registering is refused with
+  `instance-locked`. With a registration holding it, `niwa reap` leaves the folder. Of two
+  programs registering one instance at once, one succeeds and one is refused. (R27)
 
 ### Holding
 
 - [ ] **AC8.** For a registered session that isn't running, `niwa sessions` shows the
   program, copy, start of the hold and clearing command. `--json` has state `yes`,
   reason `open-elsewhere`, source `registered`. The same is true with the clock a
-  year on. While it runs, the process id is there too. (R9, R10)
-- [ ] **AC9.** With two registered sessions with pushed work, one of them cleared, and
-  neither running: `niwa reap`, the pass before a dispatch, and unforced `destroy`,
-  `cleanup`, `reset` and `retire` each keep the registered folder and remove or remake
-  the cleared one. Every refusal names the program and what clears the hold. A refused
-  `retire` leaves no mark. (R11, R21)
-- [ ] **AC10.** `stop`, `resume`, `retask` and `retask --interrupt` are refused, name
-  the program and start no process, running and not running. (R11)
-- [ ] **AC11.** A grant change on a registered session succeeds, reports its notice as
-  pending with the reason word, and starts and signals no process. (R11)
+  year on. While it runs, the process id is there too. The `niwa list --json` row says
+  held. (R9, R10, R11)
+- [ ] **AC9.** For each of `niwa reap`, the pass before a dispatch, and unforced
+  `destroy`, `cleanup`, `reset` and `retire`, on a fresh pair of instances with pushed
+  work and nothing running: the registered folder is kept and the unregistered one is
+  removed or remade. `reap --verdict-only` says the same of the pair. A refused `retire`
+  leaves no mark. `destroy --workspace` refuses a workspace with one registered session and
+  removes a second workspace without one. (R11, R21)
+- [ ] **AC10.** `stop`, `resume`, `retask` and `retask --interrupt` are refused and start
+  and signal no process, running and not running. (R11)
+- [ ] **AC27.** Every refusal in AC9, AC10 and AC12 gives the program, copy, start of the
+  hold, whether the session runs, the process when it does, and the clearing
+  command. (R10)
+- [ ] **AC11.** Lowering a registered session's authority level succeeds, starts and
+  signals no process, and reports its notice as pending. The gate uses the new level on
+  the next call. `niwa mode set` records the mode as it does today. (R11, R26)
 - [ ] **AC12.** `destroy --force`, `reset --force` and `cleanup --discard-unpushed` refuse
-  a registered session's folder, running and not running, and name the clearing command.
-  A running process is still alive after. Once the hold is cleared, `destroy` without
-  force removes the folder. (R12)
+  a registered session's folder, running and not running, and go ahead on an unregistered
+  twin. A running process is still alive after. Once the hold is cleared, `destroy`
+  without force removes the folder. (R12)
 - [ ] **AC13.** A reap leaves a registered session's idle build tree, its hook-made
   worktree and its launch record in place, though the launch record is over an hour
   old and there is no transcript. It removes those of an unregistered twin. (R11)
 - [ ] **AC14.** The wake pass leaves a registered session's wait unspent. The watcher
   records it as open elsewhere, and a worker whose parent it is waits past the
-  missing-parent time with its question still addressed to it. (R11)
-- [ ] **AC15.** A hold with its program line damaged still keeps the folder in every
-  removal of AC9, and `niwa sessions` reports `unknown` and names the file. A hold with
-  an extra line niwa doesn't know reads as if the line weren't there. (R13, R20)
+  missing-parent time with its question still addressed to it. In the same pass an
+  unregistered twin's wait is woken, and its worker is treated as orphaned. (R11)
+- [ ] **AC15.** A hold with its program line damaged, one cut off after two lines, one over
+  its size limit and one that can't be opened each keep the folder in AC9's removals and
+  AC12's forced ones, and refuse `resume` and `retask`. `niwa sessions` says held and
+  names the file. A hold with an extra line niwa doesn't know reads as if the line weren't
+  there. (R13, R20)
 - [ ] **AC16.** The one-line hold `niwa dispatch` writes keeps its folder as today,
-  isn't shown as a registration, and refuses a registration on its instance. (R6)
+  isn't shown as a registration, and refuses a registration on its instance. (R6, R13)
 
 ### Ending
 
 - [ ] **AC17.** `niwa sessions unregister` refuses while the session runs and names
-  the process, refuses when the process records can't be read, and refuses a caller that
-  names another program or another copy. The hold is unchanged each time. The Go call
-  without a program or copy is refused. (R15)
-- [ ] **AC24.** Without the program's names, and by instance name, it clears a hold whose
-  text is damaged, and one left by AC2's crash straight after the hold. (R14)
-- [ ] **AC18.** With nothing running it prints the program, copy and start of the
-  hold. The command is the one `niwa sessions` printed. The next `niwa reap` removes the folder when its work is pushed, and keeps it
-  for the ordinary reason when it isn't. (R14, R16)
-- [ ] **AC19.** After AC2's crash cases, with the clock a year on, `niwa reap` still
-  keeps the folder. (R17)
+  the process, with and without `--unverified`. With the process records unreadable it
+  refuses and names `--unverified`, and clears the hold with it. It refuses another
+  program, another copy, one name without the other, and a session with no registration.
+  The Go call without names is refused. The hold is unchanged after each refusal. (R15)
+- [ ] **AC24.** Without names, and by instance name, it clears each damaged hold of AC15,
+  and one left by a crash straight after the hold. With names it refuses the damaged
+  ones. (R14, R15)
+- [ ] **AC18.** With nothing running, the command `niwa sessions` printed clears the hold,
+  prints the program, copy and start, and changes no other file. The Go call does the
+  same. The next `niwa reap` removes the folder when its work is pushed, and keeps it for
+  the ordinary reason when it isn't. `niwa resume` is no longer refused for a hold. (R14,
+  R16)
+- [ ] **AC19.** For each stop in AC2 that left a hold, without registering again and with
+  the clock a year on, `niwa reap` still keeps the folder. (R17)
 
 ### Records and older releases
 
 - [ ] **AC20.** The dispatch id in the registration's answer is the one in `niwa list
   --json` and `niwa lineage list --json`. (R18)
 - [ ] **AC21.** With the released v0.67.15 binary, reap, the pass before a dispatch,
-  and unforced destroy, cleanup and reset keep a registered folder and remove an
-  unregistered twin. Its refusal shows the hold's first line whole, with the program,
-  the copy and what to do, for a program name and copy id of the longest length.
-  (R19, R24)
-- [ ] **AC22.** Inside a registered session, `niwa authority check` reports no named
-  grant, and the gate denies a guarded command and logs it. (W1's state until it is
-  decided)
+  and unforced destroy, cleanup, reset and retire keep a registered folder and remove or
+  remake an unregistered twin. Its refusal shows the hold's first line whole, with the
+  program, the copy and what to do, for names of 64 characters. (R19, R24)
+- [ ] **AC22.** Inside a registered session, `niwa authority check` answers bound, with
+  the registration's dispatch id and no named grant. The gate denies a guarded command and
+  logs it with that id. In a session niwa has no record of, neither gives the id. (R18, and
+  W1's state until it is decided)
+- [ ] **AC28.** The guide says what a program does on each of yes, no and can't tell, what
+  v0.67.15 can still remove inside a held folder, what earlier releases do, and that
+  neither name may be a credential. (R19, R23, R25)
 
 ## Out of Scope
 
@@ -319,8 +377,11 @@ stands in for the session's process, as held sessions' tests do.
   on disk says a program had it. Unsaved work still keeps the folder. The loss shows in
   two places: `niwa sessions` no longer lists the session as the program's, and
   registering again says the hold was missing and puts it back.
-- A program that uses the shell command and was itself started by an agent session is
-  refused. It has to be started some other way, or use the Go call.
+- A program that uses the shell's `unregister` and was itself started by an agent session
+  is refused. It has to be started some other way, or use the Go call.
+- A program could start its session in the moment between `unregister`'s check and the
+  clearing. The hold is then gone while the session runs, and held sessions' own rule
+  protects the folder until the process ends.
 - A program that loses its copy id can't take its sessions back. A person clears the
   hold, and the program registers again.
 - A folder whose program was uninstalled stays until someone clears it.
@@ -345,8 +406,13 @@ stands in for the session's process, as held sessions' tests do.
 - **A session can't clear its own hold.** It would be clearing it while it runs, which
   is refused for everyone, and only the person or the program knows that nobody will come
   back to it.
-- **Clearing refuses when niwa can't tell.** Running it again later costs little. If
-  the records stay unreadable, their message says how to fix that.
+- **Clearing refuses when niwa can't tell, and `--unverified` gets past it.** Running it
+  again later usually costs little. Where niwa can never tell, a hold with no way through
+  would keep the folder for good, so a person can choose to take the risk.
+- **A damaged hold answers held, not can't tell.** Something put a hold there, and only its
+  text is in doubt. One answer means one set of rules for every command.
+- **An agent session may register.** Refusing it was considered. The call can't ask for
+  anything an agent shouldn't have, so there's nothing to guard.
 - **One oldest release for the whole promise.** v0.67.15 is the first in which every
   unforced removal keeps the folder. A date per command would be more exact and harder
   to rely on.
