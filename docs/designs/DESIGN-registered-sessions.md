@@ -401,7 +401,7 @@ commands. A refusal is the usual `niwa.refusal/v1`. The first that applies gives
 | `instance-unknown` | both | the folder is there, no other niwa command has it, and it isn't a finished instance of this workspace |
 | `instance-locked` | both | another niwa command has the instance, a removal included, or is registering this session id |
 | `session-id-in-use` | register | held in another instance or mapped to one, or on Claude Code's list of background sessions |
-| `state-unknown` | register | otherwise, niwa can't read what would tell whether the id is in use, or whether the instance has another session: that list, a mapping, or the session in another instance's damaged hold |
+| `state-unknown` | register | otherwise, niwa can't read what would tell whether the id is in use, or whether the instance has another session: that list, this session's mapping or job entry, any other mapping when no readable one names the instance, or the session in another instance's damaged hold |
 | `registered-to-another` | both | the hold names another program or copy, or is damaged and can't be compared with the names given to `unregister` |
 | `instance-in-use` | register | otherwise, the instance has another session or a `niwa watch` review, or its hold is damaged or isn't a registration |
 | `session-not-registered` | unregister | no registration to clear |
@@ -409,8 +409,8 @@ commands. A refusal is the usual `niwa.refusal/v1`. The first that applies gives
 | `open-elsewhere-unknown` | unregister | niwa can't tell; the text names `--unverified` |
 
 The text of `state-unknown` names the file, and for a hold the instance to clear, since one
-damaged hold refuses every first registration in the workspace. A one-line hold names no
-session and doesn't count.
+damaged hold or mapping can refuse every first registration in the workspace. A one-line hold
+names no session and doesn't count.
 
 A repeat, where this instance's readable hold already names the same session, program and
 copy, isn't refused for Claude Code's list or for another instance's hold, readable or not.
@@ -515,10 +515,10 @@ too: the next registration still answers `unknown` for as long as the cause is t
    Read the process records and answer.
 
 The session id's lock is the one niwa's session-start hook already takes for an id, always
-before an instance's. Its key moves to `internal/workspace`, so that both use the same one.
-The hook waits for it, and registering tries once. It settles two calls that register one session in two instances at the
-same moment. The second finds the lock taken, or then the first one's hold, and is refused
-with nothing written.
+before an instance's. Its key moves to `internal/workspace`, so that both use the same one. The
+hook waits for it, and registering tries once. It settles two calls that register one session
+in two instances at the same moment. The second finds the lock taken, or then the first one's
+hold, and is refused with nothing written.
 
 A failed write returns an error and undoes nothing. The folder is then held, and the same call
 finishes it. Nothing marks a registration as half finished. It's finished when the hold and

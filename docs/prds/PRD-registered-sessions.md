@@ -148,7 +148,7 @@ niwa, without its setup, its command gate and its record of who may do what.
 | The folder is there, no other niwa command has it, and it isn't a finished instance of this workspace | `instance-unknown` |
 | Another niwa command has the instance, a removal included, or is registering this session | `instance-locked` |
 | The session is held in another instance or mapped to one, or Claude Code lists it as a background session | `session-id-in-use` |
-| Otherwise, niwa can't read what would tell whether the session is in use, or whether the instance has another session: that list, a mapping, or which session another instance's damaged hold is for. The text names the file | `state-unknown` |
+| Otherwise, niwa can't read what would tell whether the session is in use, or whether the instance has another session: that list, this session's mapping or job entry, any other mapping when no readable one names the instance, or which session another instance's damaged hold is for. The text names the file | `state-unknown` |
 | The hold names another program or copy, for this session or any other | `registered-to-another` |
 | Otherwise, the instance has another session, a `niwa watch` review, or a hold that isn't a readable registration | `instance-in-use` |
 
@@ -221,16 +221,17 @@ niwa, without its setup, its command gate and its record of who may do what.
   not. The shell command takes the session's id or its instance's name.
 - **R15. What it checks.** In this order:
   1. *The caller.* For now the shell command refuses every agent session, with
-     `session-context`. Registering records no launcher yet, so niwa can't tell the
-     session that launched the held one from an unrelated one. The refusal names the
-     command, and the program when the hold can be read, and doesn't say that only a
-     person can clear a hold. niwa tells by the caller's environment naming a Claude Code
-     session, or by a process above it being one. When it sees neither, it goes on. The Go call doesn't check: a program started from an agent's shell would look
-     like one and could never end its own sessions. This check rests on W2, which ends it
-     for a launcher. Next come the call's own faults, in R6's order and with its words,
-     from a missing field to an instance another command has. Two holds that name the
-     session are `request-invalid`. The shell command takes a target that isn't a session
-     id for an instance's name.
+     `session-context`. Registering records no launcher yet, so niwa can't tell the session that launched
+     the held one from an unrelated one. The refusal names the command, and the program
+     when the hold can be read, and doesn't say that only a person can clear a hold.
+     niwa tells by the caller's environment naming a Claude Code session, or by a
+     process above it being one. When it sees neither, it goes on. The Go call doesn't
+     check: a program started from an agent's shell would look like one and could never
+     end its own sessions. This check rests on W2, which ends it for a launcher. Next
+     come the call's own faults, in R6's order and with its words, from a missing field
+     to an instance another command has. Two holds that name the session are
+     `request-invalid`. The shell command takes a target that isn't a session id for an
+     instance's name.
   2. *The hold.* It refuses a session with no registration, with `session-not-registered`.
   3. *The names.* A program names itself and its copy, and is refused when they aren't
      the hold's, or can't be compared because the hold is damaged, with
@@ -347,9 +348,9 @@ stands in for the session's process, as held sessions' tests do.
   and copy, and no record changes. (R5)
 - [ ] **AC5.** Each case in R6's table is refused with its word, and no file in the
   workspace or in niwa's own records changes, logs aside. Names of 64 characters are
-  accepted. Names of 65 and names with a space are refused. A
-  damaged hold in another instance, whose session can't be read, refuses a first
-  registration and the refusal names its file. A one-line hold there doesn't refuse it. (R1, R6, R13)
+  accepted. Names of 65 and names with a space are refused. A damaged hold in another
+  instance, whose session can't be read, refuses a first registration and the refusal
+  names its file. A one-line hold there doesn't refuse it. (R1, R6, R13)
 - [ ] **AC6.** The shell's `unregister` is refused with `session-context` when only its
   environment names a Claude Code session, when only a process above it is one, and from a
   hook, for the caller's own session and for another. For a session that isn't running, it
