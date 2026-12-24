@@ -915,8 +915,8 @@ func gateWorktreeRepo(instance string) func(string) (string, bool) {
 
 // lineDirLimit is the time gate.LineDirWrites may take: a fifth of the
 // watchdog's, and never more than half of what the watchdog leaves, so that a
-// slow second reading costs its own findings and not the verdict already
-// reached.
+// slow second reading costs its own findings and leaves the decision after it
+// time of its own.
 func (g *gateContext) lineDirLimit() time.Duration {
 	return min(gateWatchdog/5, (gateWatchdog-time.Since(g.started))/2)
 }

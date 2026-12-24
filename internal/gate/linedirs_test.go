@@ -773,7 +773,7 @@ func TestLineDirectoryWayOffered(t *testing.T) {
 	writeFile(t, filepath.Join(inst, "a", "b", "x"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", "x", "a.json"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", ".cache", "a"), "")
-	if !strings.Contains(reasonLineDir, `in front of the pattern (/path/repo/src/**/*.o, "${tmp:?}"/*) or instead of the . (gofmt -w "$root")`) {
+	if !strings.Contains(reasonLineDir, `in front of the path (/path/repo/src/**/*.o, "${tmp:?}"/*) or instead of the . (gofmt -w "$root")`) {
 		t.Fatalf("the reason offers another way than this test tries: %s", reasonLineDir)
 	}
 	// /path stands for the instance.

@@ -2065,24 +2065,26 @@ A line that starts with one function of plain commands and has one call to it,
 with no arguments, before or after other plain commands, is let through when
 the same line with the body in place of the call is. `f() { cd repo && rm -f
 *.json; }; f` is read as `cd repo && rm -f *.json`. That holds when each `cd`
-is the first command of its statement and leads to a directory that exists. A
-function with a loop, an `if` or a subshell in it is judged as above, and so is
-a line that uses an argument of its own (`$1`, `$@` and the like), one with a
-comment or a backslash in it, and one with a `return` in the function and
-commands after the call.
+is the first command of its statement and leads to a directory that exists or
+is known only at run time. A function with a loop, an `if` or a subshell in it
+is judged as above, and so is a line that uses an argument of its own (`$1`,
+`$@` and the like), one with a comment or a backslash in it, and one with a
+`return` in the function and commands after the call.
 
 This can refuse a harmless line. `f() { rm -rf *.json; }; f` is denied where
 `rm -rf *.json` outside the function is, at the instance root for one, and so
-is `for d in a b; do cd "$d"; rm -f *.json; cd ..; done`. Write the folder in
-front of the pattern, in place of the `cd`: `rm -f /path/repo/src/**/*.json`,
-or `for d in a b; do rm -f "/path/repo/$d"/*.json; done`. Where the path is
-`.`, write the folder instead of it: `gofmt -w "$root"`, not `cd "$root" &&
-gofmt -w .`. For a pattern in a folder known only at run time, write
-`tmp=$(mktemp -d); rm -rf "${tmp:?}"/*`; the `:?` stops the command when the
-name is empty. A pattern can be refused for taking more than 10,000 directory
-entries to read, so name a smaller folder in it. A line with more than 256
-moves, 64 directories to judge from or 2,048 judgments can have each relative
-write of this kind refused; a full path on it is checked as usual.
+is `for d in a b; do cd "$d"; rm -f *.json; cd ..; done`. In place of the `cd`,
+write the folder in front of the path: `rm -f /path/repo/src/**/*.json`, or
+`for d in a b; do rm -f "/path/repo/$d"/*.json; done`. In a worktree a plain
+name can be refused too, as in `for d in a b; do cd "$d"; rm -f out.o; cd ..;
+done`; write `(cd "$d" && rm -f out.o)` or `rm -f "$d/out.o"` in the loop.
+Where the path is `.`, write the folder instead of it: `gofmt -w "$root"`, not
+`cd "$root" && gofmt -w .`. For a pattern in a folder known only at run time,
+write `tmp=$(mktemp -d); rm -rf "${tmp:?}"/*`; the `:?` stops the command when
+the name is empty. A pattern can be refused for taking more than 10,000
+directory entries to read, so name a smaller folder in it. A line with more
+than 256 moves, 64 directories to judge from or 2,048 judgments can have each
+relative write of this kind refused; a full path on it is checked as usual.
 
 A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
 `--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any

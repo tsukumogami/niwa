@@ -521,7 +521,7 @@ func closeBrackets(p string) string {
 }
 
 // parallelMayBeNamed is parallelNamed with each component one that could be
-// the name asked for.
+// the name asked for, so one that names nothing doesn't end the search.
 func parallelMayBeNamed(cs []string) bool {
 	last := len(cs) - 1
 	for i, c := range cs {
