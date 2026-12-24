@@ -1098,7 +1098,8 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// removed after all: cleanup stopped before claude rm, or no worktree was due
 	// to go and the directory's removal failed before it began. Otherwise
 	// it stays, since released work may already be gone. It stays too once
-	// claude rm was run, even one that kept the entry (rollback_rule.go).
+	// claude rm was run, even one that kept the entry
+	// (internal/removalpass/record_stays.go).
 	var record string
 	takeBack := func() {
 		if !p.removeEntry || entry.Outcome == cleanupNotAttempted {

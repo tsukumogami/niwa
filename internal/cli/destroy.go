@@ -478,8 +478,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// its sessions. The record is taken back only when nothing was removed
 	// after all: no worktree was due to go and the directory's removal
 	// failed before it began, and no claude rm, which comes first, was due
-	// (rollback_rule.go). Otherwise it stays, since the work may already be
-	// gone.
+	// (internal/removalpass/record_stays.go). Otherwise it stays, since the
+	// work may already be gone.
 	var record string
 	if len(releasedRels) > 0 || len(waived) > 0 || len(judged.letGo) > 0 {
 		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels, waived, judged.letGo)
