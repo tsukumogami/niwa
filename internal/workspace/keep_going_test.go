@@ -35,7 +35,8 @@ func (m *recordingMaterializer) Materialize(ctx *MaterializeContext) ([]string, 
 
 // failClones makes the harness's clones of the named repositories fail with
 // a repository-not-found error whose URL carries user information, and every
-// other clone find its repository already there. The harness makes every
+// other clone find its repository already there. A failed clone leaves a file
+// behind, as one cut short does. The harness makes every
 // repository a clone, so the named ones are removed first: only a repository
 // that isn't there is cloned. Retries are off, so a failed clone fails once.
 func failClones(t *testing.T, h *setupVerdictHarness, names ...string) {
@@ -51,6 +52,7 @@ func failClones(t *testing.T, h *setupVerdictHarness, names ...string) {
 	h.applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
 		name := filepath.Base(dir)
 		if slices.Contains(names, name) {
+			putFile(t, filepath.Join(dir, "partial"))
 			return false, errors.New("cloning " + name + ": exit status 128\nfatal: repository 'https://u:s3cret@host/o/" + name + ".git/' not found")
 		}
 		return false, nil

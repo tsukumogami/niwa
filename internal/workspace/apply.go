@@ -527,7 +527,8 @@ type pipelineOpts struct {
 	onlyRepos map[string]bool
 	// cloneTargets, when set, gets each directory a run limited by onlyRepos
 	// clones into, mapped to what was there before, so RetryRepo can take back
-	// what a failed run put there. nil for every caller but RetryRepo.
+	// what a failed run put there. A directory a failed clone left clear isn't
+	// in it. nil for every caller but RetryRepo.
 	cloneTargets map[string]cloneTarget
 	// reviewEnv is true for an instance niwa watch stages a review in:
 	// Applier.ReviewInstance on create, the state's review marker on apply
@@ -2026,9 +2027,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// to cloneWorkers: workers must always be able to send without blocking so
 	// the cancel-then-drain path in the orchestrator cannot deadlock.
 	//
-	// If a partially-written .git dir survives a cancelled niwa apply, the next
+	// If a partially-written .git dir survives a killed niwa apply, the next
 	// apply will attempt git fetch on it via SyncRepo. Remove the affected repo
-	// directory and re-run apply to recover.
+	// directory and re-run apply to recover. A clone that fails, or that another
+	// repository's failure cancels, is cleared below.
 	repoStates := map[string]RepoState{}
 	// failed is what a keepGoing run records about each clone that failed;
 	// failedNames holds the same names for repoSteps below.
@@ -2152,7 +2154,14 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				}
 				r = next()
 			}
-			if opts.cloneTargets != nil {
+			if r.err != nil {
+				r.target.clear(r.targetDir)
+			}
+			if opts.cloneTargets != nil && (r.err == nil || checkStillFresh(r.targetDir) != nil) {
+				// A failed clone is recorded only when something is left, so
+				// the restore tries once more. A directory that is clear
+				// already isn't the run's to clear again: what appears there
+				// later isn't niwa's.
 				opts.cloneTargets[r.targetDir] = r.target
 			}
 			if r.err != nil && opts.keepGoing && ctx.Err() == nil {
@@ -2162,7 +2171,6 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				// cancelled the run: then the clone error ends the run below,
 				// as it does without keepGoing, rather than counting every
 				// clone the cancellation cut short as a failed repository.
-				r.target.clear(r.targetDir)
 				repoStates[r.name] = RepoState{URL: r.cloneURL, Cloned: false}
 				reason, detail := classifyCloneFailure(r.err)
 				failed = append(failed, RepoFailure{Name: r.name, Reason: reason, Detail: detail})
@@ -4195,26 +4203,39 @@ func (a *Applier) cloneWorker(ctx context.Context, jobs <-chan cloneJob, results
 // Context cancellation aborts the wait and returns ctx.Err().
 //
 // Only a target that was missing or empty when the worker looked is cleared
-// (job.target), and before each attempt it is checked to be so still
-// (checkStillFresh), so a file that appeared while niwa waited is kept.
+// (job.target). It is checked to be so still (checkStillFresh) before each
+// attempt, when the wait for one is cut short, and when git says the directory
+// isn't empty, so a file that appeared while no clone was running is kept.
 func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter) (cloned bool, retries int, err error) {
 	cloneOnce := a.cloneRepo
 	if cloneOnce == nil {
 		cloneOnce = a.Cloner.CloneWithBranch
 	}
+	// stillFresh is checkStillFresh for a target that was missing or empty,
+	// with the last attempt's failure, if any, added to its error.
+	stillFresh := func(before error) error {
+		if !job.target.fresh {
+			return nil
+		}
+		freshErr := checkStillFresh(job.targetDir)
+		if freshErr != nil && before != nil {
+			return fmt.Errorf("%w; the last attempt failed: %v", freshErr, before)
+		}
+		return freshErr
+	}
 	attempts := len(cloneBackoff) + 1
 	for i := 0; i < attempts; i++ {
-		if job.target.fresh {
-			if freshErr := checkStillFresh(job.targetDir); freshErr != nil {
-				if err != nil {
-					freshErr = fmt.Errorf("%w; the attempt before failed: %v", freshErr, err)
-				}
-				return false, i, freshErr
-			}
+		if freshErr := stillFresh(err); freshErr != nil {
+			return false, i, freshErr
 		}
 		cloned, err = cloneOnce(ctx, job.cloneURL, job.targetDir, job.branch, r)
 		if err == nil {
 			return cloned, i, nil
+		}
+		if gitFoundTargetOccupied(err) {
+			if freshErr := stillFresh(err); freshErr != nil {
+				return false, i, freshErr
+			}
 		}
 		if isPermanentCloneError(err) || i == attempts-1 || ctx.Err() != nil {
 			return false, i, err
@@ -4225,6 +4246,11 @@ func (a *Applier) cloneWithRetry(ctx context.Context, job cloneJob, r *Reporter)
 		select {
 		case <-time.After(cloneBackoff[i]):
 		case <-ctx.Done():
+			// The caller clears a target whose clone failed, so what turned
+			// up during the wait is looked for here too.
+			if freshErr := stillFresh(err); freshErr != nil {
+				return false, i, freshErr
+			}
 			return false, i, ctx.Err()
 		}
 	}

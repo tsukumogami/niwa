@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 )
 
 // cloneTarget is what a clone worker found at a repository's directory when
@@ -21,8 +22,8 @@ type cloneTarget struct {
 }
 
 // clear removes what a failed attempt left at dir, when dir was missing or
-// empty before the attempt. Every removal
-// in a repository's directory after a failed clone goes through here.
+// empty before the attempt. Every removal in a repository's directory after a
+// failed clone goes through here.
 func (t cloneTarget) clear(dir string) {
 	if t.fresh {
 		clearCloneTarget(dir, t.existed)
@@ -30,8 +31,9 @@ func (t cloneTarget) clear(dir string) {
 }
 
 // occupiedTargetError is the failure of a repository whose directory holds
-// something niwa didn't put there, or can't be read. It is permanent: the
-// directory is left as it is until a person moves or removes it.
+// something but isn't a clone, or can't be read. What it holds may be files
+// niwa wrote: they count too. It is permanent: the directory is left as it is
+// until a person moves or removes it.
 type occupiedTargetError struct {
 	dir string
 	why string // what is at dir, following its path in the message
@@ -87,6 +89,14 @@ func lookAtCloneTarget(dir string) (cloneTarget, error) {
 	return cloneTarget{fresh: true, existed: true}, nil
 }
 
+// gitFoundTargetOccupied reports whether err is git refusing to clone into a
+// directory that isn't empty. git has written nothing then, so whatever is
+// there was put there after niwa's last look, and stays. Like
+// isPermanentCloneError it reads git's English message.
+func gitFoundTargetOccupied(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "already exists and is not an empty directory")
+}
+
 // checkStillFresh is the check before each attempt at a directory that was
 // missing or empty: something can appear there while niwa waits for a mirror
 // or between attempts, and what a failed attempt left can be there still. It
@@ -97,13 +107,17 @@ func lookAtCloneTarget(dir string) (cloneTarget, error) {
 // niwa can't tell its own leftovers from anybody else's files. So a file someone
 // puts in the directory while git runs, or after the last attempt failed and
 // before what it left is cleared, is removed with those leftovers. In niwa
-// workspace retry that lasts until the run ends, since a later step that fails
-// takes the new clone back too. A file put there between attempts, or while niwa
-// waits for the mirror's lock, is kept.
+// workspace retry a clone that worked stays at risk until the run ends, since a
+// later step that fails takes the new clone back. A file put there between
+// attempts, or while niwa waits for the mirror's lock, is kept.
 func checkStillFresh(dir string) error {
 	now, err := lookAtCloneTarget(dir)
 	if err == nil && !now.fresh {
-		return &occupiedTargetError{dir, "had no clone when the run began and has a .git now", "Move or remove it"}
+		return &occupiedTargetError{
+			dir,
+			"has a .git that wasn't there when the run began, from an attempt niwa couldn't clear or from somebody else",
+			"Remove what is in the folder, unless it is a clone you finished yourself",
+		}
 	}
 	return err
 }

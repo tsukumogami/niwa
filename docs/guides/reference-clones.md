@@ -39,7 +39,7 @@ is missing or empty. It looks before the first attempt:
 
 - A folder with a `.git` in it, a directory or a file, is a clone already. Apply
   never clears it.
-- A folder that holds files but no `.git` is left as it is, and that repository
+- A folder that holds files but no `.git` is left as it is, and the repository
   fails without a retry:
 
   ```
@@ -49,17 +49,32 @@ is missing or empty. It looks before the first attempt:
 - A plain file at that path, a symlink that points to nothing, and a folder niwa
   can't read fail the same way, with the message saying which it is.
 
-This holds for a folder with only files niwa wrote in it too. There is no flag to
-clear the folder anyway: move the files or remove the folder yourself.
+In `niwa apply` the first repository that fails ends the run: clones still going
+are stopped and cleared, and the next apply makes them. Only
+`niwa workspace make` and `niwa workspace retry` go on past a repository that
+fails.
 
-When a clone into a missing or empty folder fails part of the way for a reason
-that may pass, niwa clears what the attempt left and tries again. It looks once
-more just before each full clone starts, so a file that turned up in between is
-kept and the repository fails as above. A file put in the folder while git is
-cloning into it is removed with that attempt's leftovers if the attempt fails.
-When the repository's folder is itself a symlink, niwa clones through it but
-never empties what it points to, so a failed attempt's leftovers stay there for
-you to remove.
+A folder with only files niwa wrote in it counts as holding files too. There is no
+flag to clear the folder anyway: move the files or remove the folder yourself.
+
+When a clone into a missing or empty folder fails for a reason that may pass, niwa
+clears what the attempt left and tries again. It looks once more just before each
+full clone starts, and git itself refuses a folder that isn't empty, so a file that
+turned up in between is kept and the repository fails as above. A file put in the
+folder while git is cloning into it, or before a failed attempt has been cleared, is
+removed with that attempt's leftovers.
+
+When the repository's folder is itself a symlink to an empty folder, niwa clones
+through it but never empties what it points to. If the clone fails part of the way,
+its leftovers stay there and the repository fails without another attempt. Remove
+them before you run apply again: they include a `.git`, so the next apply takes them
+for a finished clone. A symlink further up the path changes nothing.
+
+Until a `niwa workspace retry` has finished, don't add files to the folder of the
+repository it's setting up. When the clone works but a later step fails, niwa puts
+the workspace back as it was, and that removes the new clone with everything in
+its folder, files you added included. A setup script has no time limit, so this
+can take as long as the repository's own scripts do.
 
 ## When a lost mirror held the only copy of a commit
 

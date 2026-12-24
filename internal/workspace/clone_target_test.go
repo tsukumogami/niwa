@@ -3,7 +3,9 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,12 +46,12 @@ func requireOccupied(t *testing.T, err error, dir string) {
 }
 
 // runCloneWorker runs job through a clone worker, the way every run does.
-func runCloneWorker(a *Applier, job cloneJob) cloneResult {
+func runCloneWorker(ctx context.Context, a *Applier, job cloneJob) cloneResult {
 	jobs := make(chan cloneJob, 1)
 	results := make(chan cloneResult, 1)
 	jobs <- job
 	close(jobs)
-	a.cloneWorker(context.Background(), jobs, results)
+	a.cloneWorker(ctx, jobs, results)
 	return <-results
 }
 
@@ -129,7 +131,7 @@ func TestCloneWorker_LeavesAnOccupiedFolderAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			work := filepath.Join(job.targetDir, "sub", "work.txt")
 			putFile(t, work)
-			r := runCloneWorker(borrowApplier(), job)
+			r := runCloneWorker(context.Background(), borrowApplier(), job)
 			requireOccupied(t, r.err, job.targetDir)
 			if r.retries != 0 {
 				t.Errorf("retries = %d, want 0", r.retries)
@@ -188,7 +190,7 @@ func TestCloneWorker_ClearsAndRetriesAFreshFolder(t *testing.T) {
 				}
 				return true, nil
 			}
-			r := runCloneWorker(a, fakeCloneJob(dir))
+			r := runCloneWorker(context.Background(), a, fakeCloneJob(dir))
 			if r.err != nil || !r.cloned || r.retries != 1 {
 				t.Errorf("linked parent %v, existed %v: cloned %v after %d retries, %v", linkedParent, existed, r.cloned, r.retries, r.err)
 			}
@@ -196,43 +198,138 @@ func TestCloneWorker_ClearsAndRetriesAFreshFolder(t *testing.T) {
 	}
 }
 
-// A file that appears between two attempts is kept, the repository fails
-// naming the folder and the failure before, and the run removes nothing later.
+// A file that appears between two attempts is kept, whether the wait runs out
+// or the run is cancelled during it: the repository fails naming the folder and
+// the failure before, and the run removes nothing later.
 func TestCloneWorker_KeepsAFileThatAppearsBetweenAttempts(t *testing.T) {
-	orig := cloneBackoff
-	cloneBackoff = []time.Duration{2 * time.Second}
-	t.Cleanup(func() { cloneBackoff = orig })
-	dir := filepath.Join(t.TempDir(), "app")
-	work := filepath.Join(dir, "work.txt")
-	wrote := make(chan error, 1)
-	a := borrowApplier()
-	a.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
-		putFile(t, filepath.Join(dir, "partial"))
-		go func() {
-			for {
-				if _, err := os.Lstat(dir); err != nil {
-					break
+	for _, cancelled := range []bool{false, true} {
+		name := "the wait runs out"
+		wait := 2 * time.Second
+		if cancelled {
+			name = "the run is cancelled during the wait"
+			wait = time.Minute
+		}
+		t.Run(name, func(t *testing.T) {
+			orig := cloneBackoff
+			cloneBackoff = []time.Duration{wait}
+			t.Cleanup(func() { cloneBackoff = orig })
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			dir := filepath.Join(t.TempDir(), "app")
+			work := filepath.Join(dir, "work.txt")
+			wrote := make(chan error, 1)
+			a := borrowApplier()
+			a.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+				putFile(t, filepath.Join(dir, "partial"))
+				go func() {
+					for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+						if _, err := os.Lstat(dir); err != nil {
+							break
+						}
+						if time.Now().After(deadline) {
+							cancel()
+							wrote <- errors.New("the failed attempt was never cleared")
+							return
+						}
+					}
+					err := os.MkdirAll(dir, 0o755)
+					if err == nil {
+						err = os.WriteFile(work, []byte("work"), 0o644)
+					}
+					if cancelled {
+						cancel()
+					}
+					wrote <- err
+				}()
+				return false, errPassing
+			}
+			r := runCloneWorker(ctx, a, fakeCloneJob(dir))
+			if err := <-wrote; err != nil {
+				t.Fatal(err)
+			}
+			requireOccupied(t, r.err, dir)
+			if !strings.Contains(r.err.Error(), errPassing.Error()) {
+				t.Errorf("the message leaves out the failure before: %v", r.err)
+			}
+			r.target.clear(dir)
+			requireFile(t, work)
+		})
+	}
+}
+
+// A file that turns up after niwa's last look, before git starts, makes git
+// refuse the folder. It is kept, borrowing or not, and so is a clone somebody
+// else made there.
+func TestCloneWorker_KeepsWhatGitRefusesToCloneOver(t *testing.T) {
+	withFastBackoff(t)
+	t.Run("full clone", func(t *testing.T) {
+		f := newBorrowFixture(t)
+		job := f.job(borrowRepos[0], time.Second)
+		job.borrow = borrowChoice{}
+		work := filepath.Join(job.targetDir, "work.txt")
+		a := borrowApplier()
+		a.cloneRepo = func(ctx context.Context, url, dir, _ string, _ *Reporter) (bool, error) {
+			putFile(t, work)
+			out, err := exec.Command("git", "clone", url, dir).CombinedOutput()
+			if err == nil {
+				t.Error("git cloned over a file")
+			}
+			return false, fmt.Errorf("cloning %s: %w\n%s", url, err, out)
+		}
+		r := runCloneWorker(context.Background(), a, job)
+		requireOccupied(t, r.err, job.targetDir)
+		requireFile(t, work)
+	})
+	for _, rel := range []string{"work.txt", ".git/work.txt"} {
+		t.Run("borrowed clone, "+rel, func(t *testing.T) {
+			f := newBorrowFixture(t)
+			job := f.job(borrowRepos[0], time.Second)
+			work := filepath.Join(job.targetDir, rel)
+			borrowStage = func(stage string) {
+				if stage == borrowStageLinked {
+					putFile(t, work)
 				}
-				time.Sleep(time.Millisecond)
 			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				wrote <- err
-				return
-			}
-			wrote <- os.WriteFile(work, []byte("work"), 0o644)
-		}()
-		return false, errPassing
+			t.Cleanup(func() { borrowStage = nil })
+			r := runCloneWorker(context.Background(), borrowApplier(), job)
+			requireOccupied(t, r.err, job.targetDir)
+			requireFile(t, work)
+		})
 	}
-	r := runCloneWorker(a, fakeCloneJob(dir))
-	if err := <-wrote; err != nil {
-		t.Fatal(err)
+}
+
+// In a plain apply an occupied folder ends the run and cancels the clones still
+// going. One cut short that way is cleared, so the next apply clones it rather
+// than taking what is left for a clone.
+func TestApply_ClearsACloneAnotherFailureCutShort(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	if _, err := h.applier.Create(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName); err != nil {
+		t.Fatalf("Create: %v\n%s", err, h.out.String())
 	}
-	requireOccupied(t, r.err, dir)
-	if !strings.Contains(r.err.Error(), errPassing.Error()) {
-		t.Errorf("the message leaves out the failure before: %v", r.err)
+	instanceRoot := filepath.Join(h.workspaceRoot, h.instanceName)
+	alpha, beta := filepath.Join(instanceRoot, "all", "alpha"), filepath.Join(instanceRoot, "all", "beta")
+	for _, dir := range []string{alpha, beta} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
-	r.target.clear(dir)
+	work := filepath.Join(alpha, "work.txt")
+	putFile(t, work)
+	h.applier.cloneRepo = func(ctx context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+		putFile(t, filepath.Join(dir, ".git", "partial"))
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the occupied folder didn't end the run")
+		}
+		return false, errors.New("signal: killed")
+	}
+	err := h.applier.Apply(context.Background(), h.cfg, h.niwaDir, instanceRoot)
+	requireOccupied(t, err, alpha)
 	requireFile(t, work)
+	if _, err := os.Lstat(beta); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the clone that was cut short is still there: %v", err)
+	}
 }
 
 // A repository folder that is a symlink is never emptied: not after a failed
@@ -280,7 +377,7 @@ func TestCloneWorker_NeverEmptiesASymlinkedFolder(t *testing.T) {
 			work := filepath.Join(real, "work.txt")
 			stages[stage](t, a, &job, work)
 			t.Cleanup(func() { borrowStage = nil })
-			r := runCloneWorker(a, job)
+			r := runCloneWorker(context.Background(), a, job)
 			requireOccupied(t, r.err, job.targetDir)
 			requireFile(t, work)
 			if _, err := os.Readlink(job.targetDir); err != nil {
@@ -321,6 +418,16 @@ func TestCreateWith_KeepGoingLeavesAnOccupiedFolderAlone(t *testing.T) {
 	if len(cloned) != 1 || cloned[0] != "alpha" {
 		t.Errorf("cloned %v, want alpha", cloned)
 	}
+	// A file recorded as niwa's own is one a later removal may take.
+	state, err := LoadState(filepath.Join(h.workspaceRoot, h.instanceName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range state.ManagedFiles {
+		if mf.Path == work {
+			t.Error("the kept file is recorded as niwa's own")
+		}
+	}
 }
 
 // Putting an instance back after a failed workspace retry removes nothing
@@ -340,4 +447,70 @@ func TestRestoreFailedRetry_LeavesAnOccupiedFolderAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireFile(t, work)
+}
+
+// finishHookSink runs onFinish when a repository's clone is reported finished.
+type finishHookSink struct {
+	recordingSink
+	onFinish func()
+}
+
+func (s *finishHookSink) RepoFinished(name, outcome, reason, detail string) {
+	s.recordingSink.RepoFinished(name, outcome, reason, detail)
+	s.onFinish()
+}
+
+// When a retry's clone fails and a later step fails the run too, the restore
+// keeps a file that appeared in the folder after the failed clone was cleared,
+// and still takes away leftovers that clearing couldn't remove.
+func TestRetryRepo_RestoreAfterAFailedClone(t *testing.T) {
+	for _, stuck := range []bool{false, true} {
+		name := "the clone was cleared"
+		if stuck {
+			name = "a leftover couldn't be cleared"
+		}
+		t.Run(name, func(t *testing.T) {
+			if stuck && os.Geteuid() == 0 {
+				t.Skip("root removes a file from any directory")
+			}
+			h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+			instanceRoot := keptRetryInstance(t, h, "beta")
+			dir := filepath.Join(instanceRoot, "all", "beta")
+			locked := filepath.Join(dir, "locked")
+			h.applier.cloneRepo = func(context.Context, string, string, string, *Reporter) (bool, error) {
+				putFile(t, filepath.Join(locked, "partial"))
+				if stuck {
+					if err := os.Chmod(locked, 0o555); err != nil {
+						t.Error(err)
+					}
+				}
+				return false, errors.New("fatal: repository not found")
+			}
+			work := filepath.Join(dir, "work.txt")
+			sink := &finishHookSink{onFinish: func() {
+				if stuck {
+					if err := os.Chmod(locked, 0o755); err != nil {
+						t.Errorf("the leftover was cleared: %v", err)
+					}
+				} else {
+					putFile(t, work)
+				}
+				// niwa writes this file after the clones; a directory in its
+				// place makes that step fail.
+				blocked := filepath.Join(instanceRoot, "workspace-context.md")
+				if err := os.RemoveAll(blocked); err != nil {
+					t.Error(err)
+				}
+				putFile(t, filepath.Join(blocked, "in-the-way"))
+			}}
+			if _, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{Progress: sink}); err == nil {
+				t.Fatalf("RetryRepo succeeded; the later step had to fail\n%s", h.out.String())
+			}
+			if !stuck {
+				requireFile(t, work)
+			} else if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the leftovers are still there: %v", err)
+			}
+		})
+	}
 }

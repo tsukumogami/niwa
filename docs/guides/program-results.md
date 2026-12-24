@@ -1166,9 +1166,11 @@ doesn't refresh the configuration snapshot.
 A clone that fails again isn't a refusal: the repository stays recorded not
 cloned, its `repo-finished` line and its entry in `repos` say `failed` with a
 clone reason word, and the run exits 7 after printing the result. When the
-directory was there before the retry, empty, it is still there afterwards; a
-failed attempt removes only what it put in it. The run also exits 7, with
-the retried repository cloned, when another repository is still `not-tried`.
+directory was there before the retry, empty, it is still there afterwards,
+emptied of what the failed attempt left and of any file added to it while git
+ran. A file that turned up when git wasn't running is kept, and the repository
+fails because of it. The run also exits 7, with the retried repository cloned,
+when another repository is still `not-tried`.
 
 A step that fails after the clone, a content step for instance, ends the run
 with the `failed` refusal and exit 1, after the `step-finished` line with
@@ -1177,7 +1179,8 @@ instance: every file and symlink outside the repository directories is put
 back byte for byte with its mode, as a snapshot taken before the run
 recorded it, links kept as links; whatever the run created there is
 removed; the retried repository's directory is removed when the run made
-it and emptied when it was there before, and a group directory the run
+it and emptied when it was there before, with any file someone added to it
+while the retry ran, so add none until it has finished; and a group directory the run
 made goes once nothing is in it; and `.niwa/instance.json` is left
 as it was, so the repository is still recorded not cloned. The other
 repositories' directories aren't touched. A retry whose snapshot would hold
@@ -2663,13 +2666,16 @@ niwa picks the word from the error lines git printed, ignoring case, and checks
   key the host refused.
 - `network`: a host name that doesn't resolve, a refused connection, a port
   nothing listens on, an unreachable network and a timed-out connection.
-- `other`: anything else, a path that exists but isn't a repository included.
+- `other`: anything else, a path that exists but isn't a repository included,
+  and a repository's folder that held something already, which niwa left alone.
 
 A failed repository's `detail` is display text, not part of the contract: a
 program must not parse it or branch on it. It's the last error line git
-printed, with the user information cut from every URL in it, escape sequences
-and format characters removed, and cut to 300 bytes. It's left out when that
-leaves nothing, or leaves a line that still holds a control character.
+printed, or, for a folder that held something already, niwa's own message naming
+the folder and what to do. Either has the user information cut from every URL in
+it and escape sequences and format characters removed, and is cut to 300 bytes.
+It's left out when that leaves nothing, or leaves a line that still holds a
+control character.
 
 ## Wake unknown reasons
 
