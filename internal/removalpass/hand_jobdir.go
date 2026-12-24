@@ -108,11 +108,16 @@ func JobPaths(paths []string) bool {
 	return false
 }
 
-// AddJobVerdict adds a job directory's verdict to v. A v that already keeps
+// AddJobVerdict adds a job directory's verdict to v, with the leftover
+// commits it lets go, for the removal record. A v that already keeps
 // its unit stays as it is, so a unit whose build trees the pass trims still
 // has them trimmed.
 func AddJobVerdict(v, job removal.Verdict) removal.Verdict {
 	v.Checks = append(v.Checks, job.Checks...)
+	v.LetGo = append(v.LetGo, job.LetGo...)
+	if len(job.Repos) > 0 {
+		v.Jobs = append(v.Jobs, job)
+	}
 	if len(v.Checks) > 0 && v.Kind == removal.Reap {
 		v.Kind = removal.Keep
 	}

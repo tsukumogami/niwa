@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -149,6 +152,60 @@ func TestVerdictUnderTheWrongLock(t *testing.T) {
 	}
 	if _, err := os.Stat(ran); err != nil {
 		t.Errorf("a verdict without a lock didn't run the over command, so the test shows nothing: %v", err)
+	}
+}
+
+// A commit only git's logs still name keeps the instance, and the verdict
+// names it. Asking leaves nothing behind for niwa reap's next pass.
+func TestVerdictKeepsACommitOnlyTheLogsHold(t *testing.T) {
+	w := inside(t)
+	// niwa reap remembers nothing of an instance with no creation time.
+	state, err := workspace.LoadState(w.Stopped.Dir)
+	must(t, err)
+	state.Created = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	must(t, workspace.SaveState(w.Stopped.Dir, state))
+	repo := w.AddRepository(t, w.Stopped)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.com"}, args...)...)
+		cmd.Dir, cmd.Env = repo, w.Env()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	naming := func(commit string) []Reason {
+		t.Helper()
+		v, err := RemovalVerdict(t.Context(), w.Stopped.Dir, VerdictOptions{})
+		must(t, err)
+		if !v.Reached {
+			t.Fatalf("the instance wasn't judged: %+v", *v)
+		}
+		return slices.DeleteFunc(v.Reasons, func(r Reason) bool { return !strings.Contains(r.Evidence, commit[:12]) })
+	}
+
+	git("checkout", "-q", "--detach")
+	must(t, os.WriteFile(filepath.Join(repo, "work.txt"), []byte("lost work\n"), 0o644))
+	git("add", "work.txt")
+	git("commit", "-q", "-m", "lost work")
+	commit := git("rev-parse", "HEAD")
+	git("branch", "saved")
+	git("checkout", "-q", "main")
+	for _, r := range naming(commit) {
+		if strings.Contains(r.Evidence, "is on no branch") {
+			t.Errorf("a commit a branch holds is called lost: %+v", r)
+		}
+	}
+	git("branch", "-q", "-D", "saved")
+	got := naming(commit)
+	if len(got) != 1 || got[0].Answer != AnswerHeld || !strings.Contains(got[0].Evidence, "is on no branch, tag, stash or remote") {
+		t.Errorf("the reasons that name the commit are %+v, want one that says nothing holds it", got)
+	}
+	left, err := filepath.Glob(filepath.Join(hostdir.LedgerDir(w.Home, w.Root), "*"+hostdir.LeftoversSuffix))
+	must(t, err)
+	if len(left) != 0 {
+		t.Errorf("asking for a verdict recorded what it judged: %v", left)
 	}
 }
 

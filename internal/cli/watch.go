@@ -1581,7 +1581,8 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 // removal rule isn't asked. Its repository check keeps an instance holding
 // work no remote has, and the draft is exactly that, uncommitted in the
 // clone; the decider has already judged that work and discarded it, through
-// niwa watch decide, which stopped the session and kept the decision.
+// niwa watch decide, which stopped the session and kept the decision. So no
+// removal record lists the leftover commits that go with it, as the guide says.
 func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalpass.RemovalGate) bool {
 	if rec.InstancePath != "" {
 		var ids []string

@@ -96,17 +96,25 @@ var WriteRemovalRecordFunc = func(root string, r release.Removal) (string, error
 }
 
 // RemovalRecordUnwritten is the word every removal path reports when it
-// kept the instance because the removal record of its released items
-// couldn't be written.
+// kept the instance because the removal record of what it lets go couldn't be
+// written.
 const RemovalRecordUnwritten = clidoc.ReasonRemovalRecordUnwritten
 
 // RemovalRecordStays reports whether a reap that keeps a unit after its
 // worktree walk began must leave its removal record in place: a released
-// detached HEAD lives in its worktree, which the walk may have removed. A
-// released branch lives in the clone, which the walk never touches.
-func RemovalRecordStays(walked bool, released []release.Release) bool {
+// detached HEAD lives in its worktree, which the walk may have removed, and
+// so may the only log that named a leftover commit. A released branch
+// lives in the clone, which the walk never touches. rmRan is set once a claude
+// rm ran, after which every record stays (see ClaudeRmNeverRan).
+func RemovalRecordStays(walked, rmRan bool, released []release.Release, letGo []release.LetGo) bool {
+	if rmRan {
+		return true
+	}
 	if !walked {
 		return false
+	}
+	if len(letGo) > 0 {
+		return true
 	}
 	for _, r := range released {
 		if r.Item.Kind == release.KindDetached {
@@ -617,8 +625,8 @@ func KeptUnitLines(name string, v removal.Verdict) []KeptUnit {
 // A verdict that let released items go has its removal record written right
 // after the last check that can keep the unit and before anything is
 // removed; a write that fails keeps the unit. A step after it that keeps the
-// unit with its repositories, and so the released branches, still in place
-// takes the record back, so the log shows no removal that didn't happen.
+// unit takes the record back only while all it lists is surely still there
+// (RemovalRecordStays).
 func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v removal.Verdict, steps UnitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time, records removal.Records) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	// keepAs keeps the unit for an acting step's refusal, with the answer
@@ -754,7 +762,7 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 			if why := a.LastMarkedSessionCheck(t, chosen); why.Reason != "" {
 				return why
 			}
-			return a.RecheckJobDirs(unit, dirs, chosen)
+			return a.RecheckJobDirs(unit, dirs, chosen, v.LetGo)
 		}
 	}
 	var postFlip KeepWhy
@@ -786,23 +794,25 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 	// check and before the worktree walk, so a failed write keeps an
 	// instance with everything in it. From here a step that keeps the unit
 	// with its repositories in place takes the record back, unless the
-	// walk has begun and a released item is a detached HEAD: that HEAD
-	// lives in its worktree, which the walk may already have removed, so
-	// the record of letting it go stays. A released branch lives in the
+	// walk has begun and what goes includes a detached HEAD or a leftover
+	// commit: its worktree, and with it the HEAD or the log that named the
+	// commit, may already be gone, so the record stays. So does every record
+	// once a claude rm ran. A released branch lives in the
 	// clone and is never removed by the walk.
 	recordName := ""
-	walked := false
-	if len(v.Released) > 0 {
+	walked, rmRan := false, false
+	if len(v.Released) > 0 || len(v.LetGo) > 0 {
 		name, err := WriteRemovalRecord(a.Root, release.Removal{
 			Instance:      filepath.Base(t.InstancePath),
 			Created:       created,
 			WorkspaceRoot: a.Root,
 			RemovedAt:     time.Now(),
 			Released:      v.Released,
+			LetGo:         v.LetGo,
 		}, t.InstancePath)
 		if err != nil {
 			restoreMarker()
-			return fail(RemovalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error())
+			return fail(RemovalRecordUnwritten + ": the removal record of what it lets go couldn't be written, so the instance was kept: " + err.Error())
 		}
 		recordName = name
 	}
@@ -810,8 +820,8 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 		if recordName == "" {
 			return reason
 		}
-		if RemovalRecordStays(walked, v.Released) {
-			return reason + "; its removal record stays, since a released detached HEAD may already be gone with its worktree"
+		if RemovalRecordStays(walked, rmRan, v.Released, v.LetGo) {
+			return reason + "; its removal record stays, since what it lists may already be gone"
 		}
 		if err := release.DropRemoval(enginebase.HomeDir(), a.Root, recordName); err != nil {
 			reason += "; its removal record couldn't be taken back: " + err.Error()
@@ -871,12 +881,13 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 	// only each worktree's files and its admin directory under the clone's
 	// .git/worktrees/, runs no git and touches no ref, so the branches and
 	// their commits stay in the clones. Only a worktree's own HEAD and
-	// per-worktree refs go with its admin directory; a released detached
-	// HEAD among them keeps its removal record (see takeBack).
+	// per-worktree refs and log go with its admin directory; a released
+	// detached HEAD or a leftover commit keeps its removal record (see
+	// takeBack).
 	sessionsGone := 0
 	if marked {
-		gone, d := a.removeMarkedSessions(chosen)
-		sessionsGone = gone
+		gone, ran, d := a.removeMarkedSessions(chosen)
+		sessionsGone, rmRan = gone, ran
 		if d != nil {
 			// With a worktree or a session already removed, the removal
 			// has begun and the marker stays removing.
@@ -1402,9 +1413,14 @@ var EvaluateFunc = removal.Evaluate
 // set from the linked worktrees found under that unit's instance, so the
 // outside check walks .niwa/worktrees as destroy and a hand removal do. The
 // slice is non-nil when none is found, and the pass's own policy is left as
-// it is for the next unit.
+// it is for the next unit. A pass that may write also remembers its judgment
+// of the unit's leftover commits for the next one.
 func (a *PassActor) unitPolicy(instance string) removal.Policy {
 	p := a.Policy
 	p.JudgedWorktrees = JudgedWorktreePaths(FindWorktreesFunc(a.Ctx, instance))
+	if !a.verdictOnly {
+		store := removal.NewLedgerStore(enginebase.HomeDir(), a.Root)
+		p.LeftoverMemory = &store
+	}
 	return p
 }

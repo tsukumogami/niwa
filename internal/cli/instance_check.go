@@ -63,6 +63,9 @@ type instanceWork struct {
 	released     []clidoc.Released
 	releasedRels []release.Release
 	waived       []release.Waived
+	// letGo are the commits only a clone's logs hold that the rule let go,
+	// for the removal record.
+	letGo []release.LetGo
 }
 
 // judgeInstanceWork scans the instance and runs the removal rule's checks
@@ -125,6 +128,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceV
 		// The rule gets its own budget: the scan's deadline may be spent.
 		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, judged, jobs)
 		j.released, j.releasedRels = handReleased(workspace.InstanceScan{}, verdict)
+		j.letGo = verdict.LetGo
 		j.waived = newHandRefusal(filepath.Base(instanceDir), workspace.InstanceScan{}, verdict).waived()
 		j.waived = append(j.waived, release.Waived{
 			Check:    forcedScanCheck,
@@ -141,6 +145,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceV
 		// A released item is let go by the scan or by the rule's
 		// repository check, each once.
 		j.released, j.releasedRels = handReleased(scan, verdict)
+		j.letGo = verdict.LetGo
 
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 			withWorktrees(findings, judging.Listed).

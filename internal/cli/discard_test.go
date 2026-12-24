@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
@@ -464,8 +467,179 @@ func TestDiscard_AHandWrittenRecordReleasesNothing(t *testing.T) {
 	}
 }
 
-// A discard says nothing about commits: an unpushed one still keeps the unit
-// with the files left in place.
+// leaveCommit makes a commit on a detached HEAD of the fixture's clone and
+// goes back to main, so only the clone's logs hold it. It returns the id.
+func (f discardCmdFixture) leaveCommit(t *testing.T) string {
+	t.Helper()
+	passGit(t, f.clone, "checkout", "-q", "--detach", "origin/main")
+	writeTestFile(t, filepath.Join(f.clone, "lost.txt"), "lost\n")
+	passGit(t, f.clone, "add", "lost.txt")
+	passGit(t, f.clone, "commit", "-q", "-m", "lost work")
+	id := strings.TrimSpace(passGitOut(t, f.clone, "rev-parse", "HEAD"))
+	passGit(t, f.clone, "checkout", "-q", "main")
+	return id
+}
+
+// A commit only the clone's logs hold keeps the unit until a person confirms
+// it by the code. Then the unit goes, and the removal record names it.
+func TestDiscard_AConfirmedCommitGoesWithTheUnit(t *testing.T) {
+	f := newDiscardCmdFixture(t)
+	if err := os.RemoveAll(filepath.Join(f.inst, "bench")); err != nil {
+		t.Fatal(err)
+	}
+	id := f.leaveCommit(t)
+	f.kept(t, f.markedPass.run(t), `commit `+id[:12]+` "lost work" is on no branch, tag, stash or remote`)
+
+	withTerminal("no\n")
+	if _, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", id[:12]); err == nil {
+		t.Error("a wrong code was taken")
+	}
+	f.nothingWritten(t)
+
+	tty := withTerminal("abcd2345\n")
+	out, err := f.discard(t, "test-ws-pass", "--repo", "tools/app/", "--commit", id[:12])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "niwa: recorded commit " + id + " in tools/app as discarded for test-ws-pass; it goes when the instance is removed\n"; out != want {
+		t.Errorf("output %q, want %q", out, want)
+	}
+	for _, want := range []string{"niwa: discard from test-ws-pass (" + f.inst + ")", id, `"lost work"`, "tools/app", "abcd2345", "nothing brings it back"} {
+		if !strings.Contains(tty.shown.String(), want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, tty.shown.String())
+		}
+	}
+	d := f.read()
+	if d.Record == nil || len(d.Record.Commits) != 1 || d.Record.Commits[0].Commit != id || d.Record.Commits[0].Owner != discardOwner() {
+		t.Fatalf("record %+v (%s)", d.Record, d.Reason)
+	}
+
+	if res := f.markedPass.run(t); res.Reaped != 1 {
+		t.Fatalf("reaped %d, want 1\n%s", res.Reaped, f.stderr.String())
+	}
+	recs, err := release.Removals(f.home, f.root, time.Now(), "test-ws-pass")
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("removal records %+v, %v; want one", recs, err)
+	}
+	want := []release.LetGo{{Repo: "tools/app", Commit: id, Subject: "lost work", Reason: "a person discarded it"}}
+	if !slices.Equal(recs[0].LetGo, want) {
+		t.Errorf("let go %+v, want %+v", recs[0].LetGo, want)
+	}
+}
+
+// The prompt says how many lost commits go with the one named and which, and
+// the record holds those and no others: a commit that is lost only after the
+// confirmation still keeps the unit.
+func TestDiscard_ShowsAndRecordsWhatGoesWithACommit(t *testing.T) {
+	f := newDiscardCmdFixture(t)
+	if err := os.RemoveAll(filepath.Join(f.inst, "bench")); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(n int) string {
+		name := fmt.Sprintf("step%02d", n)
+		writeTestFile(t, filepath.Join(f.clone, name+".txt"), name+"\n")
+		passGit(t, f.clone, "add", name+".txt")
+		passGit(t, f.clone, "commit", "-q", "-m", name)
+		return strings.TrimSpace(passGitOut(t, f.clone, "rev-parse", "HEAD"))
+	}
+	passGit(t, f.clone, "checkout", "-q", "--detach", "origin/main")
+	below := commit(0)
+	passGit(t, f.clone, "branch", "below")
+	var ids []string
+	for n := 1; n <= 13; n++ {
+		ids = append(ids, commit(n))
+	}
+	passGit(t, f.clone, "checkout", "-q", "main")
+	newest := ids[len(ids)-1]
+
+	// One of the older ones isn't taken alone: the refusal names the newest.
+	withTerminal("abcd2345\n")
+	if _, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", ids[3]); err == nil || !strings.Contains(err.Error(), "discard "+newest) {
+		t.Errorf("an older commit of the line: %v; want a refusal naming %s", err, newest)
+	}
+	f.nothingWritten(t)
+
+	tty := withTerminal("abcd2345\n")
+	out, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "commit " + newest + " and 12 more in tools/app"; !strings.Contains(out, want) {
+		t.Errorf("output %q lacks %q", out, want)
+	}
+	shown := tty.shown.String()
+	for _, want := range []string{newest, "and 12 more lost commits", "commit " + ids[11][:12] + ` "step12"`, "commit " + ids[2][:12] + ` "step03"`, "and 2 older"} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, shown)
+		}
+	}
+	for _, not := range []string{"step02", "step00"} {
+		if strings.Contains(shown, not) {
+			t.Errorf("the prompt names %s:\n%s", not, shown)
+		}
+	}
+	d := f.read()
+	if d.Record == nil || len(d.Record.Commits) != 13 {
+		t.Fatalf("record %+v (%s); want 13 commits", d.Record, d.Reason)
+	}
+
+	// The branch that held the commit below them goes after the confirmation.
+	passGit(t, f.clone, "branch", "-q", "-D", "below")
+	f.kept(t, f.markedPass.run(t), "commit "+below[:12]+` "step00" is on no branch`)
+}
+
+// Only a commit that keeps the instance can be discarded, and the refusal
+// comes before the person is asked anything.
+func TestDiscard_RefusesACommitThatKeepsNothing(t *testing.T) {
+	f := newDiscardCmdFixture(t)
+	id := f.leaveCommit(t)
+	held := strings.TrimSpace(passGitOut(t, f.clone, "rev-parse", "main"))
+	for name, tc := range map[string]struct {
+		args  []string
+		usage bool
+	}{
+		"a held commit":        {args: []string{"test-ws-pass", "--repo", "tools/app", "--commit", held}},
+		"another repository":   {args: []string{"test-ws-pass", "--repo", "tools/other", "--commit", id}},
+		"too few digits":       {args: []string{"test-ws-pass", "--repo", "tools/app", "--commit", id[:3]}},
+		"no such instance":     {args: []string{"no-such-instance", "--repo", "tools/app", "--commit", id}},
+		"a commit and no repo": {args: []string{"test-ws-pass", "--commit", id}, usage: true},
+		"a repo and no commit": {args: []string{"test-ws-pass", "--repo", "tools/app"}, usage: true},
+		"a commit and a path":  {args: []string{"test-ws-pass", "bench", "--repo", "tools/app", "--commit", id}, usage: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tty := withTerminal("abcd2345\n")
+			_, err := f.discard(t, tc.args...)
+			var code *exitCodeError
+			if err == nil || tc.usage != (errors.As(err, &code) && code.code == 2) {
+				t.Errorf("got %v; want a refusal, usage %v", err, tc.usage)
+			}
+			if tty.shown.Len() != 0 {
+				t.Errorf("it prompted: %q", tty.shown.String())
+			}
+			f.nothingWritten(t)
+		})
+	}
+
+	if _, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", id[:3]); err == nil || !strings.Contains(err.Error(), "at least 4 characters") {
+		t.Errorf("a short id: %v; want how much of it to give", err)
+	}
+	if got := discardCommitNotice(discardTarget{}, removal.LostCommit{Unasked: true}); strings.Contains(got, "or remote holds") || !strings.Contains(got, "A remote couldn't be read") {
+		t.Errorf("the prompt for a commit no remote was asked about: %q", got)
+	}
+
+	// An agent can't discard a commit either.
+	keptClearPlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: "a test agent"}
+	}
+	withTerminal("abcd2345\n")
+	if _, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", id); err == nil || !strings.Contains(err.Error(), "a person's decision") {
+		t.Errorf("an agent: %v; want a refusal", err)
+	}
+	f.nothingWritten(t)
+}
+
+// A discard of paths says nothing about commits: an unpushed one still keeps
+// the unit with the files left in place.
 func TestDiscard_AnUnpushedCommitStillKeepsTheUnit(t *testing.T) {
 	f := newDiscardCmdFixture(t)
 	withTerminal("abcd2345\n")

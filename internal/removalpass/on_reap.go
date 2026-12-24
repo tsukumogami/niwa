@@ -143,6 +143,8 @@ type OnReapStep struct {
 	secrets stepSecrets
 
 	started time.Time
+	// Ran is whether any run got as far as starting its command.
+	Ran bool
 	// deadline, when set, is the end of the pass the step runs within; no
 	// run gets time past it, whatever is left of the step's own budget.
 	Deadline time.Time
@@ -356,6 +358,7 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 		// No process, so nothing ran and nothing failed: the count stays.
 		return OnReapNotStarted, fmt.Sprintf("could not start: %v; a later reap runs it", err)
 	}
+	s.Ran = true
 	err := cmd.Wait()
 	var exitErr *exec.ExitError
 	switch {

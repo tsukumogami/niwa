@@ -72,21 +72,10 @@ func workspaceRuledWorktreeInstance(t *testing.T, root, name, wt string) (string
 	return clone, wtDir
 }
 
-// breakConfigGitWrapper puts a git on PATH that logs each call and runs the
-// real git. The third porcelain v2 status in the worktree whose work tree
-// ends in /<at> (the fresh status after the scan's and the removal rule's,
-// as an instance destroy reads them) first appends a line git can't parse to
-// the configuration file config, so the next read of it fails. It returns
-// the log's path.
-func breakConfigGitWrapper(t *testing.T, at, config string) string {
-	t.Helper()
-	return breakConfigGitWrapperOn(t, at, config, 3)
-}
-
-// breakConfigGitWrapperOn is breakConfigGitWrapper breaking the
-// configuration at the nth porcelain v2 status in the worktree instead of
-// the second: cleanup's removal rule reads a status there between the scan's
-// and the recheck's.
+// breakConfigGitWrapperOn puts a git on PATH that logs each call and runs the
+// real git. The nth porcelain v2 status in the worktree whose work tree ends
+// in /<at> first appends a line git can't parse to the configuration file
+// config, so the next read of it fails. It returns the log's path.
 func breakConfigGitWrapperOn(t *testing.T, at, config string, nth int) string {
 	t.Helper()
 	real := realGit(t)
@@ -142,8 +131,9 @@ func TestDestroyWorkspaceRecheck_AFailedReadInOneInstanceKeepsEveryWorktreeAndSe
 	quietDestroyCmd()
 	setDestroyFlags(t, false, true, "testws")
 	// alpha's worktree is re-checked first and passes; its fresh status (the
-	// third, after the scan's and the removal rule's) breaks beta's configuration, so beta's re-check, which follows, fails.
-	log := breakConfigGitWrapper(t, "alpha/wt", filepath.Join(betaClone, ".git", "config"))
+	// fourth, after the scan's and the removal rule's two) breaks beta's
+	// configuration, so beta's re-check, which follows, fails.
+	log := breakConfigGitWrapperOn(t, "alpha/wt", filepath.Join(betaClone, ".git", "config"), 4)
 	var removed []string
 	var calls []int
 	prev := removalpass.WorktreeRemover

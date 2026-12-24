@@ -133,6 +133,24 @@ func TestWorktreeBranchProver_RecordedReleaseProves(t *testing.T) {
 	if err != nil || len(recs) != 1 || len(recs[0].Released) != 1 || recs[0].Released[0].Item.Name != proofBranch {
 		t.Errorf("removal records %+v (%v); want one naming %s", recs, err, proofBranch)
 	}
+	// The record stays while the branch can't be shown to be where it was,
+	// and is taken back once it is.
+	p.instanceRoot = t.TempDir()
+	p.takeBack(&strings.Builder{})
+	if recs, _ := release.Removals(home, root, time.Now().Add(time.Minute), "inst"); len(recs) != 1 {
+		t.Errorf("removal records %+v after taking back the one of a branch that is gone; want it kept", recs)
+	}
+	repo := filepath.Join(p.instanceRoot, "group", "widget")
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	ref := filepath.Join(repo, ".git", "refs", "heads", filepath.FromSlash(proofBranch))
+	if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ref, []byte(proofTip+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	p.takeBack(&strings.Builder{})
 	if recs, _ := release.Removals(home, root, time.Now().Add(time.Minute), "inst"); len(recs) != 0 {
 		t.Errorf("takeBack left removal records %+v", recs)
