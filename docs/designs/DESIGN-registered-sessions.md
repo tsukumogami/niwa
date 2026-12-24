@@ -349,7 +349,8 @@ type Registration struct {
     HoldRestored bool      // the session was known and its hold was missing
     Running      string    // "yes", "no" or "unknown"
     RunningCause string    // for "unknown", one of held sessions' fixed words
-    PID          int       // the process, when it can be named
+    RecordPID    int       // for "unknown", the process whose record is bad, if known
+    PID          int       // for "yes", the process, when it can be named
     PIDStartedAt time.Time // when that process started
     Warnings     []string  // what was left out, or what follows a clear
 }
@@ -379,8 +380,9 @@ niwa sessions unregister <session-or-instance> [--program <name> --copy <id>] [-
 }
 ```
 
-`running_cause` is there only when `running` is `unknown`, and `pid` and `pid_started_at`
-only when the process can be named. The start is the one held sessions gives as the holder's
+`running_cause` is there only when `running` is `unknown`, with `record_pid` when one
+process's record is the cause. `pid` and `pid_started_at` are there only on `yes`, when the
+process can be named. The start is the one held sessions gives as the holder's
 `since`. A program that wants to end a process it left behind compares both with what it
 saved, and allows a second's difference, since the two may read the start in different ways.
 `unregister` leaves out a field that a damaged hold doesn't give. Without
@@ -395,16 +397,20 @@ commands. A refusal is the usual `niwa.refusal/v1`. The first that applies gives
 | `holder-name-invalid` | both | the program or copy breaks the limits above |
 | `workspace-unknown` | both | not found |
 | `not-in-workspace` | the shell commands | no `--workspace`, and the current folder isn't in one |
-| `instance-gone` | both | the instance's folder isn't there |
-| `instance-unknown` | both | the folder is there and isn't a finished instance of this workspace |
+| `instance-gone` | both | the instance's folder isn't there, or no instance has the name given |
+| `instance-unknown` | both | the folder is there, no other niwa command has it, and it isn't a finished instance of this workspace |
 | `instance-locked` | both | another niwa command has the instance, a removal included, or is registering this session id |
 | `session-id-in-use` | register | held in another instance or mapped to one, or on Claude Code's list of background sessions |
-| `state-unknown` | register | otherwise, niwa can't read what would tell whether the id is in use: that list, this session's mapping, or the session in another instance's hold |
+| `state-unknown` | register | otherwise, niwa can't read what would tell whether the id is in use, or whether the instance has another session: that list, a mapping, or the session in another instance's damaged hold |
 | `registered-to-another` | both | the hold names another program or copy, or is damaged and can't be compared with the names given to `unregister` |
 | `instance-in-use` | register | otherwise, the instance has another session or a `niwa watch` review, or its hold is damaged or isn't a registration |
 | `session-not-registered` | unregister | no registration to clear |
 | `open-elsewhere` | unregister | the session is running; the text names the process and says to end it first |
 | `open-elsewhere-unknown` | unregister | niwa can't tell; the text names `--unverified` |
+
+The text of `state-unknown` names the file, and for a hold the instance to clear, since one
+damaged hold refuses every first registration in the workspace. A one-line hold names no
+session and doesn't count.
 
 A repeat, where this instance's readable hold already names the same session, program and
 copy, isn't refused for Claude Code's list or for another instance's hold, readable or not.
@@ -412,7 +418,7 @@ Only its own mapping can refuse it: one to another instance with `session-id-in-
 that can't be read with `state-unknown`.
 
 For `unregister`, a session id that no hold names is `session-not-registered`. The text of
-`session-context` names the program that holds the session and the command, and says that
+`session-context` names the command, and the program when niwa can read the hold. It says that
 the program can end the hold, or the command can when it's run outside an agent session. No
 refusal says that only a person can.
 
@@ -421,9 +427,9 @@ refusal, such as a failed write or a record with another dispatch id, has no wor
 own. After a failed write, make the same call again. After a dispatch id error, don't: a
 person has to look at the record it names. When niwa can't read or list the instance's
 approved servers, fix the file the error names first. Most of these words exist already, and
-their descriptions in `internal/clidoc` gain this use. `session-id-invalid`,
-`holder-name-invalid`, `registered-to-another`, `session-id-in-use` and
-`session-not-registered` are new.
+their descriptions in `internal/clidoc` gain this use. `request-invalid`,
+`session-id-invalid`, `holder-name-invalid`, `registered-to-another`, `session-id-in-use` and
+`session-not-registered` are new, and the two `open-elsewhere` words come with held sessions.
 
 **The answer.** `sessionhold.Answer` gains `Registration`, and `open_elsewhere` gains it in
 JSON:
@@ -455,11 +461,13 @@ JSON:
   `open_elsewhere` object, read from the hold when the listing runs. Its `unit` object
   doesn't change: `unit.held` still means the keep record.
 
-**Whether the session runs.** niwa reads one thing: the record Claude Code writes for each of
-its processes, `<config folder>/sessions/<pid>.json`. The answer is `yes` when a live
+**Whether the session runs.** niwa uses held sessions' read of the records Claude Code writes
+for its processes, `<config folder>/sessions/<pid>.json`. The answer is `yes` when a live
 process's record names the session, whoever started that process and whether or not its parent
-is still there. Claude Code's own background worker counts too, though held sessions' answer
-leaves it out, because a program that got `no` would start a second copy beside it.
+is still there. As in held sessions, that includes the second id Claude Code's job entry gives
+a background session it resumed, and the check of the background list looks for both ids too.
+One thing differs: Claude Code's own background worker counts, because a program that got
+`no` would start a second copy beside it.
 
 A `claude -p` process that a killed program left behind therefore reads `yes` if it wrote
 such a record. One that writes none, hasn't written it yet, or uses another Claude Code
@@ -468,7 +476,10 @@ conversation. Whether a `-p` process writes one is the first of the
 [facts to check](#facts-to-check-on-a-real-claude-code). Until it's checked, a program that
 may have left a process behind looks for that process itself before it trusts `no`.
 
-`RunningCause` is one of held sessions' fixed words, and the guide says what fixes each. niwa
+`RunningCause` is one of held sessions' fixed words, and the guide says what fixes each. On a
+machine where Claude Code has never run, it's `records-missing`. niwa can't tell that from a
+program that uses another config folder, so it doesn't say `no`. The way out is to run Claude
+Code there once, with the config folder niwa uses. niwa
 never turns `unknown` into `no`. That's so after a person clears the hold with `--unverified`
 too: the next registration still answers `unknown` for as long as the cause is there.
 
@@ -480,8 +491,8 @@ too: the next registration still answers `unknown` for as long as the cause is t
    create or removal stopped part way is `instance-unknown`. While a removal is under way, the
    instance's lock is taken and the word is `instance-locked`.
 2. Read the hold. If it's a readable registration of this session, program and copy, keep its
-   dispatch id and go to step 4, unless the session is mapped to another instance, which is
-   refused as in step 3.
+   dispatch id and go to step 4, unless the session is mapped to another instance or its
+   mapping can't be read, which is refused as in step 3.
 3. Otherwise check, in the order of the table above, that no other instance's hold or mapping
    has this session and that it isn't on Claude Code's background list, that this instance
    has no hold, and that it has no other session. Take the dispatch id from the session's
@@ -504,7 +515,8 @@ too: the next registration still answers `unknown` for as long as the cause is t
    Read the process records and answer.
 
 The session id's lock is the one niwa's session-start hook already takes for an id, always
-before an instance's. It settles two calls that register one session in two instances at the
+before an instance's. Its key moves to `internal/workspace`, so that both use the same one.
+The hook waits for it, and registering tries once. It settles two calls that register one session in two instances at the
 same moment. The second finds the lock taken, or then the first one's hold, and is refused
 with nothing written.
 
@@ -513,7 +525,8 @@ finishes it. Nothing marks a registration as half finished. It's finished when t
 the four other records are there with one dispatch id, and only registering again looks at
 that. `niwa sessions` shows a half-finished one as held by its program, like any other, with
 the row built from the hold while there's no mapping. So a program starts the session only
-after a call that succeeded. Registering while the session runs in the program is allowed, and answers `yes`.
+after a call that succeeded. Registering while the session runs in the program is allowed, and
+answers `yes`.
 
 `HoldRestored` is set when there was no hold and the session already had a mapping for this
 instance. That's also so after someone cleared the hold on purpose, since niwa can't tell
@@ -560,10 +573,9 @@ own settings, and the guide says so.
 
 1. The shell command checks its caller. The environment naming a Claude Code session, or a
    process above it that runs an agent or was started by one, means an agent session, and
-   it's refused for every hold until niwa can tell a launcher from an unrelated session.
-   `internal/callerplace` has both reads. When neither sign is seen, it goes on. The Go call skips this check. A program someone
-   started from an agent's shell would look like an agent session, and could never end its
-   own.
+   for now it's refused for every hold. `internal/callerplace` has both reads. When neither
+   sign is seen, it goes on. The Go call skips this check. A program someone started from an
+   agent's shell would look like an agent session, and could never end its own.
 2. Find the hold, by session id or instance name, and compare the names if they were given. If
    the holds of two instances name the session, niwa refuses, lists both and asks for the
    instance name. The Go call requires the program and copy. A damaged hold can only be
@@ -573,10 +585,8 @@ own settings, and the guide says so.
 4. Remove the marker and nothing else. Print whose hold it was and since when, and what
    follows: the session's mapping, lineage entry, launch record and authority records stay,
    `niwa resume` can start it, and the next pass may remove the folder if its work is pushed.
-   In Go and JSON that sentence is in the warnings.
-
-From then on the session is one that finished. Unpushed work keeps the folder, and
-`niwa resume` can start it.
+   After `--unverified` it says that both wait until niwa can tell again, as held sessions
+   has it. In Go and JSON those sentences are in the warnings.
 
 A program could start its session between steps 3 and 4 of clearing. The hold is then gone
 while the session runs, and held sessions' own rule protects the folder until it ends.
@@ -691,9 +701,11 @@ The rest of the design holds whichever way these are answered.
   `jq` are on the path. niwa's own dispatches rely on the same hook. So koto workflows run in
   a registered session as in any other, but koto knows of no session above it. Without the
   plugin they still run, and nothing ties them to the session. The hook takes the launching
-  session from `KOTO_DISPATCHER_ANCHOR`, else `KOTO_ANCHOR`, so the guide tells a program to
-  drop both when it starts a session, or one opened from an agent's shell would name that
-  agent. A later answer sets them, as `niwa dispatch` does.
+  session from the environment, so a program opened from an agent's shell would name that
+  agent. The guide tells a program to drop these when it starts a session:
+  `KOTO_DISPATCHER_ANCHOR`, `KOTO_DISPATCHER_PREFIX`, `KOTO_ANCHOR`, `KOTO_WAKE_WATCHER`,
+  `KOTO_WAKE_WATCHER_ON` and `NIWA_REAP_KEY`. A later answer sets the first two, as
+  `niwa dispatch` does.
 - **The permission mode of a person's own launch.** Until it's decided a registration records
   no mode, no call reports one, and `niwa resume` after a clear uses Claude Code's default.
   A later answer has the launch record to put it in.
@@ -735,7 +747,8 @@ has checked them.
 | Fact | If it's wrong | Check before |
 |---|---|---|
 | A `claude -p` process started with `--session-id` or `--resume` writes a process record with that session id and its start, on Linux and on macOS | niwa answers `no` or `unknown` while it runs | a program relies on `no` |
-| `--resume` goes on under the same session id | niwa answers `no` for the old id, and refuses the new one | a program resumes a registered session |
+| A program's `--resume` goes on under the same session id | niwa answers `no` for the old id, since such a session has no job entry, and refuses the new one | a program resumes a registered session |
+| Running Claude Code once makes its `sessions` folder | on a new machine niwa goes on answering `unknown` | a program's first use on a new machine |
 | A `-p` process runs the start hook of koto's plugin | the session has no koto anchor | a program relies on koto in its sessions |
 
 ## Implementation Approach

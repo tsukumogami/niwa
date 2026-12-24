@@ -63,7 +63,7 @@ text go in the step whose behavior they cover.
 
 **Acceptance Criteria**:
 
-- [ ] `niwa sessions register` on an instance niwa has no session for succeeds, and its `--json` document gives the session, the dispatch id, the program, the copy, the time, and `running` as `no`. An instance that already has a session, a hold, or an authority record, lineage entry, launch record or session mapping is refused with `instance-in-use`. A session id that is held in or mapped to another instance, or is on Claude Code's background list, is refused with `session-id-in-use`. Any id is refused with `state-unknown` when niwa can't read what would tell. A name with a space is refused with `holder-name-invalid`. Nothing on disk changes. Step 3 handles repeats and the other refusals.
+- [ ] `niwa sessions register` on an instance niwa has no session for succeeds, and its `--json` document gives the session, the dispatch id, the program, the copy, the time, and `running` as `no`. An instance that already has a session, a hold, or an authority record, lineage entry, launch record or session mapping is refused with `instance-in-use`; step 3 gives another program's hold its own word. A session id that is held in or mapped to another instance, or is on Claude Code's background list, is refused with `session-id-in-use`. Any id is refused with `state-unknown` when niwa can't read what would tell. A name with a space is refused with `holder-name-invalid`. Nothing on disk changes. Step 3 handles repeats and the other refusals.
 - [ ] The first line of `.niwa/dispatch-retain` reads as the design's sentence with the program and copy in it, and the file is mode 0600 and under 1,024 bytes with both names at 64 characters.
 - [ ] With nothing running, `niwa sessions` prints the program, the copy, the start of the hold and the command that clears it. `--json` has state `yes`, reason `open-elsewhere`, source `registered` and the `registration` object, and the instance's `niwa list --json` record has the same `open_elsewhere` object. The same is true with the clock a year on, and the process id and its start are there too while a stand-in runs (AC8).
 - [ ] With the clock a year on, `niwa reap`, `--verdict-only` and the pass before a dispatch keep the registered folder, giving `open-elsewhere` and the program as the reason, and remove its unregistered twin, or judge it removable (AC9, for the passes).
@@ -119,7 +119,7 @@ Repeating a call finishes one that stopped after any write and keeps the dispatc
 
 ### Step 6: a niwa from v0.67.15 on keeps a registered folder and tells a person what to do about it
 
-A test runs the released v0.67.15 binary, its checksum checked, over a registered folder and its twin for reap, the pass before a dispatch and the unforced removals, and the guide says what a program does on yes, no and can't tell, what fixes each cause, that a process without a process record reads as no, that a program drops koto's launcher variables, what v0.67.15 can still remove and what earlier releases do (AC21, AC28).
+A test runs the released v0.67.15 binary, its checksum checked, over a registered folder and its twin for reap, the pass before a dispatch and the unforced removals, and the guide says what a program does on yes, no and can't tell, what fixes each cause, that a program which may have left a process behind looks for it itself, which launcher variables a program drops, what v0.67.15 can still remove and what earlier releases do (AC21, AC28).
 
 ## Implementation Sequence
 
@@ -131,7 +131,7 @@ The release that carries this is the first niwa that can write a hold, so all si
 it together. The names of the Go calls, the flags and the reason words can still change until
 that release, if the programs that build on them object.
 
-The design lists three facts about Claude Code that nobody has checked. No step waits for
+The design lists four facts about Claude Code that nobody has checked. No step waits for
 them, and no test here can show them. They have to be checked before a program relies on them.
 
 A decision on one of the open parts can arrive at any time. What each would change:

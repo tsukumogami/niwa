@@ -72,7 +72,8 @@ niwa, without its setup, its command gate and its record of who may do what.
 - **Hold**: what a registration puts on a session's folder. It lasts until it's
   cleared.
 - **Running**: Claude Code has a live process with the session open, found by the
-  process records held sessions reads. Claude Code's own background worker counts.
+  process records held sessions reads, under either of the session's ids if it has two.
+  Claude Code's own background worker counts.
 
 ## Goals
 
@@ -124,7 +125,8 @@ niwa, without its setup, its command gate and its record of who may do what.
   can't tell the two apart. With no hold on it, a finished session can be registered
   by any program, and keeps its dispatch id and grant.
 - **R25. Whether it runs.** Every answer says whether the session is running: yes, no
-  or can't tell, with one of held sessions' fixed cause words. On yes it gives the process
+  or can't tell, with one of held sessions' fixed cause words and the process whose record
+  is bad, if there is one. On yes it gives the process
   id and when that process started. The guide tells a program to start or resume the session
   only on no, and says what fixes each cause. niwa never turns can't tell into no: after a
   clear with `--unverified`, registering again still answers can't tell while the cause is
@@ -142,11 +144,11 @@ niwa, without its setup, its command gate and its record of who may do what.
 | The program or copy breaks R1's limits | `holder-name-invalid` |
 | No such workspace | `workspace-unknown` |
 | The shell command names no workspace and isn't run in one | `not-in-workspace` |
-| The instance's folder isn't there | `instance-gone` |
-| The folder is there and isn't a finished instance of this workspace | `instance-unknown` |
+| The instance's folder isn't there, or no instance has the name given | `instance-gone` |
+| The folder is there, no other niwa command has it, and it isn't a finished instance of this workspace | `instance-unknown` |
 | Another niwa command has the instance, a removal included, or is registering this session | `instance-locked` |
 | The session is held in another instance or mapped to one, or Claude Code lists it as a background session | `session-id-in-use` |
-| Otherwise, niwa can't read what would tell whether the session is in use: that list, the session's mapping, or which session another instance's hold is for | `state-unknown` |
+| Otherwise, niwa can't read what would tell whether the session is in use, or whether the instance has another session: that list, a mapping, or which session another instance's damaged hold is for. The text names the file | `state-unknown` |
 | The hold names another program or copy, for this session or any other | `registered-to-another` |
 | Otherwise, the instance has another session, a `niwa watch` review, or a hold that isn't a readable registration | `instance-in-use` |
 
@@ -221,14 +223,14 @@ niwa, without its setup, its command gate and its record of who may do what.
   1. *The caller.* For now the shell command refuses every agent session, with
      `session-context`. Registering records no launcher yet, so niwa can't tell the
      session that launched the held one from an unrelated one. The refusal names the
-     program and the command, and doesn't say that only a person can clear a hold. niwa
-     tells by the caller's environment naming a Claude
-     Code session, or by a process above it being one. When it sees neither, it goes
-     on. The Go call doesn't check: a program started from an agent's shell would look
+     command, and the program when the hold can be read, and doesn't say that only a
+     person can clear a hold. niwa tells by the caller's environment naming a Claude Code
+     session, or by a process above it being one. When it sees neither, it goes on. The Go call doesn't check: a program started from an agent's shell would look
      like one and could never end its own sessions. This check rests on W2, which ends it
      for a launcher. Next come the call's own faults, in R6's order and with its words,
      from a missing field to an instance another command has. Two holds that name the
-     session are `request-invalid`.
+     session are `request-invalid`. The shell command takes a target that isn't a session
+     id for an instance's name.
   2. *The hold.* It refuses a session with no registration, with `session-not-registered`.
   3. *The names.* A program names itself and its copy, and is refused when they aren't
      the hold's, or can't be compared because the hold is damaged, with
@@ -243,8 +245,9 @@ niwa, without its setup, its command gate and its record of who may do what.
   These are guards against mistakes only.
 - **R16. What follows.** It prints whose hold it cleared and since when it was held, that
   the session's other records stay, and that the next pass may remove the folder if its
-  work is pushed. It deletes nothing but the hold. From then on the session is like any that finished:
-  unpushed work still keeps the folder, and `niwa resume` can start it.
+  work is pushed. It deletes nothing but the hold. From then on the session is like any
+  that finished: unpushed work still keeps the folder, and `niwa resume` can start it. After
+  `--unverified` it says that both wait until niwa can tell whether the session runs.
 - **R17. Nothing else clears it.** No pass clears a hold, and neither does a
   program's absence, its uninstall or an unfinished registration.
 
@@ -329,7 +332,8 @@ stands in for the session's process, as held sessions' tests do.
   session in another instance is refused with `session-id-in-use`. (R2, R3, R4, R6, R18)
 - [ ] **AC3.** Registering again while the session runs answers yes with the process id and
   that process's start, and leaves every record byte for byte as it was. It answers yes too
-  when the process's parent has ended, and when it's Claude Code's background worker. With
+  when the process's parent has ended, when it's Claude Code's background worker, and when
+  that worker runs under the session's second id. With
   the process records unreadable it answers can't tell with the cause, and never no, also
   after a clear with `--unverified`. With neither, it answers no.
   A first registration of a session already running in a program succeeds and answers
@@ -343,12 +347,15 @@ stands in for the session's process, as held sessions' tests do.
   and copy, and no record changes. (R5)
 - [ ] **AC5.** Each case in R6's table is refused with its word, and no file in the
   workspace or in niwa's own records changes, logs aside. Names of 64 characters are
-  accepted. Names of 65 and names with a space are refused. (R1, R6)
+  accepted. Names of 65 and names with a space are refused. A
+  damaged hold in another instance, whose session can't be read, refuses a first
+  registration and the refusal names its file. A one-line hold there doesn't refuse it. (R1, R6, R13)
 - [ ] **AC6.** The shell's `unregister` is refused with `session-context` when only its
   environment names a Claude Code session, when only a process above it is one, and from a
   hook, for the caller's own session and for another. For a session that isn't running, it
-  succeeds with neither sign, and the Go call succeeds with either. (R15, until W2 is
-  decided)
+  succeeds with neither sign, and the Go call succeeds with either. The refusal names the
+  program and the command and doesn't say that only a person can clear the hold. (R15, until
+  W2 is decided)
 - [ ] **AC25.** After a grant change, registering again leaves the changed grant as it is,
   from a shell and from inside the session. A first registration by an agent session
   records what W1 says. (R7)
@@ -451,10 +458,12 @@ stands in for the session's process, as held sessions' tests do.
   a session niwa has no record of, neither the check nor the gate gives the id. (R18,
   and W1's state until it is decided)
 - [ ] **AC28.** The guide says what a program does on each of yes, no and can't tell,
-  what fixes each cause, that a process without a process record reads as no, that a program
-  drops koto's launcher variables when it starts a session, what v0.67.15 can still remove inside a held folder, what earlier releases do, that
-  niwa's limit on tool servers covers only a start by niwa, and that neither name may
-  be a credential. (R19, R23, R25)
+  and what fixes each cause, a machine where Claude Code never ran included. It says that a
+  process without a process record reads as no, so a program that may have left one behind
+  looks for it itself first, and which launcher variables a program drops when it starts a
+  session. It says what v0.67.15 can still remove inside a held folder, what earlier
+  releases do, that niwa's limit on tool servers covers only a start by niwa, and that
+  neither name may be a credential. (R19, R23, R25)
 
 ## Out of Scope
 
