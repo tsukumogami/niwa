@@ -170,8 +170,8 @@ niwa places the caller when the command runs: an agent when its caller key,
 its own environment or an ancestor process says so, a person only when every
 ancestor was read, none is an agent and the process has a controlling
 terminal, and `unknown` otherwise. `niwa dispatch` and `niwa authority
-change` never record `unknown`: with no agent detected the caller is a person,
-and `evidence` says when there was no terminal, which program asked, and when a
+change` don't use `unknown` that way: with no agent detected the caller is a
+person, and `evidence` says when there was no terminal, which program asked, and when a
 process above it couldn't be read. [Placing the
 caller](authority-grants.md#placing-the-caller) has the full test and what it
 leaves open. A record written before niwa recorded attributions has none, and

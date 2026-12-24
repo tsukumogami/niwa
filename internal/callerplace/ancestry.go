@@ -157,8 +157,8 @@ func EnvAncestry(names ...string) AncestryVerdict {
 	return walkAncestry(os.Getpid(), walkReader(), os.Getppid, sig)
 }
 
-// StubAncestry makes Ancestry and Find's own walk return what f returns until the returned
-// function restores the walk. A test binary that runs from inside an agent
+// StubAncestry makes Ancestry and Find's own walk return what f returns until
+// the returned function restores them. A test binary that runs from inside an agent
 // session uses it so its own ancestors don't decide what it tests.
 func StubAncestry(f func() AncestryVerdict) (restore func()) {
 	prev, prevWhole := readAncestry, readWholeAncestry
@@ -248,6 +248,8 @@ func walkAncestry(self int, read func(int) (ProcInfo, error), ppid func() int, s
 // reads on. An agent above it is found, and with none the verdict is unknown,
 // naming the first such process. A process that can't be read at all, or
 // whose pid may have been reused, has no known parent and still ends the walk.
+// Find needs this because what it can't tell counts as the person's: stopping at
+// the first such process would miss an agent above it.
 func walkWholeAncestry(self int, read func(int) (ProcInfo, error), ppid func() int, sig agentSignals) AncestryVerdict {
 	return walk(self, read, ppid, sig, true)
 }

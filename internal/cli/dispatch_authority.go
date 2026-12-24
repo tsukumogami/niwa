@@ -931,15 +931,23 @@ func (c callerSession) asPerson() callerSession {
 }
 
 // asAgent is c as the caller of a dispatch niwa detected an agent session
-// behind: atRoot finds which one. A caller with only the session variable
-// set, at a terminal with no agent above it, isn't held as an agent session:
-// that session's dispatch caps it when one made it.
+// behind. With none of the agent's variables set, act names the ancestor that
+// is one, and the share rests on that same read, as the launch record does.
+// Otherwise atRoot finds which session it is. A caller with only the session
+// variable set, at a terminal with no agent above it, isn't held as an agent
+// session: that session's dispatch caps it when one made it.
 func (c callerSession) asAgent(root string, act attribution.Attribution) callerSession {
-	c = c.atRoot(root)
-	if c.ancestorsUnread {
-		c.RootReason = fmt.Sprintf("this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", act.Evidence, callerWayOut)
+	if c.Marker == "" && c.Key == "" && c.Var == "" {
+		c.rooted, c.RootAgent, c.RootReason = true, true, agentAboveReason(act.Evidence)
+		return c
 	}
-	return c
+	return c.atRoot(root)
+}
+
+// agentAboveReason is why a caller with an agent among its ancestors, and no
+// agent variable or caller key of its own, holds none.
+func agentAboveReason(detail string) string {
+	return fmt.Sprintf("no agent variable is set, but this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", detail, callerWayOut)
 }
 
 // attended settles a caller whose only mark is that it has no controlling
@@ -1023,9 +1031,8 @@ func (c callerSession) atRoot(root string) callerSession {
 			c.RootReason = reason + "; " + callerWayOut
 		}
 	case anc.Verdict == callerplace.AncestryAgent:
-		c.RootReason = fmt.Sprintf("no agent variable is set, but this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", anc.Detail, callerWayOut)
+		c.RootReason = agentAboveReason(anc.Detail)
 	default:
-		c.ancestorsUnread = true
 		c.RootReason = fmt.Sprintf("niwa can't read this process's ancestors to tell an agent session from a terminal (%s), so it counts this as an agent session, and no caller key is set; %s", anc.Detail, callerWayOut)
 	}
 	return c

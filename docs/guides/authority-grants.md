@@ -389,6 +389,9 @@ process above it couldn't be read:
 no controlling terminal, no agent detected; asked by cron
 ```
 
+A command that a script runs is recorded as asked by the script's interpreter,
+such as `bash`.
+
 **A session dispatched before the binding existed holds none.** Its mapping
 records no key and it carries none, so niwa can't verify it, whatever its
 job record says, at the workspace root or inside any instance, its own
@@ -1369,9 +1372,7 @@ list of them, and the other guides point here.
   Such a process is placed unknown. A process
   that only backgrounds itself keeps whatever controlling terminal its
   session has, and one that makes a terminal its controlling one gets one; either
-  reads as a person at a plain terminal. `niwa dispatch` and `niwa authority
-  change` don't use the terminal to decide: with no agent detected, the act is
-  the person's.
+  reads as a person at a plain terminal.
 - **Any process can make itself non-dumpable without privilege, so a walk
   reads past it.** Both walks skip a process the kernel withholds from every
   process of the user, because sshd's session process and `systemd --user`

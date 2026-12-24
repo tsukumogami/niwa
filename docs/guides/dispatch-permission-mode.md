@@ -160,10 +160,16 @@ workers start in the mode the same dispatch would give them from your
 terminal: [Precedence](#precedence) alone decides. No machine setting is
 needed. See [Who is calling](authority-grants.md#who-is-calling).
 
+A scheduled job's workers now start in the permission mode your own dispatches
+use, which can be wider than the `default` they got before. To keep a job's
+workers narrower, name the mode in the job's own command, for example
+`niwa dispatch --permission-mode default`.
+
 ### Which dispatches have no dispatcher
 
-A person outside any agent session has none, with a terminal or without, and neither does an
-interactive chat a person opened there with no dispatched session above it.
+A person outside any agent session has none, with a terminal or without, and
+neither does an interactive chat a person opened there with no dispatched
+session above it.
 Those dispatches follow [Precedence](#precedence) alone, and with no mode from
 any source niwa passes none. Two cases still have one:
 
@@ -346,7 +352,9 @@ A niwa older than this limit let a session start a worker in any mode.
   rather than in the mode your own Claude Code settings name, `plan` included.
   A dispatcher in `bypassPermissions` changes nothing.
 - Scheduled jobs and other programs with no terminal get workers in the mode
-  your own dispatches give. Some earlier releases held them to `default`. See
+  your own dispatches give, which can be wider than the `default` some earlier
+  releases held them to. To keep a job's workers narrower, add
+  `--permission-mode` with the mode you want to the job's own command. See
   [Scheduled jobs](#scheduled-jobs).
 - A session dispatched in `auto` or `dontAsk` now has that mode on record. If a
   person later switches it to a mode that prompts, the gate denies a step it

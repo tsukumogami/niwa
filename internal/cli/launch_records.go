@@ -120,8 +120,8 @@ func printPlacedUnlinkedWorkerWarning(stderr io.Writer, instance string) {
 // inside an instance is linked to that instance's dispatch whoever ran it.
 // It runs once the worker's lineage entry and mapping are written and its
 // launch record was tried, so it reads the links those commands will. A
-// person at a terminal gets nothing, since a person can stop the worker
-// anyway, and links that can't be read print nothing, since niwa can't tell.
+// person gets nothing, since a person can stop the worker anyway, and links
+// that can't be read print nothing, since niwa can't tell.
 func warnUnlinkedWorker(stderr io.Writer, root, dispatch, instance string, callerAgent bool, place *attribution.Attribution) {
 	if !callerAgent {
 		return

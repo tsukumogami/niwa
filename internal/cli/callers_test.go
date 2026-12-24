@@ -244,7 +244,7 @@ func TestCallers_OtherCommandsAnswerAsBefore(t *testing.T) {
 	for _, r := range callerRows() {
 		t.Run(r.name, func(t *testing.T) {
 			root := authorityRoot(t)
-			unattendedMachine(t, "[global]\nunattended_person_commands = [\"destroy\"]\n")
+			unattendedMachine(t, "[global]\nunattended_person_commands = [\"dispatch\", \"destroy\"]\n")
 			r.become(t)
 			want := attribution.Unknown
 			switch {
@@ -327,6 +327,55 @@ func TestDispatch_AnAgentAboveAnUnreadProcess(t *testing.T) {
 	}
 }
 
+// A dispatch goes by one read of the processes above it: the agent found there
+// decides both the share and the launch record.
+func TestDispatch_ReadsTheProcessesAboveOnce(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, r8aExample, "")
+	callerRow{above: noAgentAbove, terminal: true}.become(t)
+	prev := dispatchCaller
+	dispatchCaller = func(string) callerplace.Found {
+		return callerplace.Found{Terminal: true, Agent: attribution.Attribution{Kind: attribution.Agent, Evidence: agentAbove.Detail}}
+	}
+	t.Cleanup(func() { dispatchCaller = prev })
+	dispatchGrants = []string{"merge-pr"}
+	_, _, err := runDispatchCmd(t, "do a thing")
+	if err == nil || f.provisionCalled != 0 {
+		t.Fatalf("err = %v, provisioned %d; want a refusal", err, f.provisionCalled)
+	}
+	requireAll(t, err.Error(), "this runs in an agent session (process 5 is claude)")
+
+	dispatchGrants = nil
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	rec := readRecord(t, f)
+	launch, err := workspace.ReadLaunchRecord(root, rec.DispatchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := launch.Attribution; len(rec.Grant) != 0 || a == nil || a.Kind != attribution.Agent {
+		t.Errorf("grant %v, attribution %+v; want no authority and an agent's act", rec.Grant, a)
+	}
+}
+
+// A tool server the workspace declares goes to a worker a program with no
+// terminal dispatches, as it does from a terminal.
+func TestDispatch_NoTerminalHoldsAToolServer(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, twoServerWorkspace, "")
+	approveBoth(t)
+	callerRow{above: noAgentAbove}.become(t)
+	chdir(t, root)
+	dispatchMCPServers = []string{"s1"}
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	if rec := readRecord(t, f); len(rec.MCPServers) != 1 {
+		t.Errorf("tool servers = %v, want s1", rec.MCPServers)
+	}
+}
+
 // A dispatch below a process niwa can't read is the person's, and its launch
 // record says what couldn't be read.
 func TestDispatch_BelowAnUnreadProcessIsThePersons(t *testing.T) {
@@ -334,6 +383,10 @@ func TestDispatch_BelowAnUnreadProcessIsThePersons(t *testing.T) {
 		resetParentFrom(t)
 		root, f := authorityWorkspace(t, r8aExample, "")
 		callerRow{above: unreadAbove, terminal: terminal}.become(t)
+		unattendedMachine(t, hostModeTOML("bypassPermissions"))
+		var pass []string
+		captureLaunchPassthrough(f, &pass)
+		dispatchLevel = "supervised"
 		dispatchGrants, dispatchRoles, dispatchPassOn = []string{"merge-pr"}, []string{"coordinator"}, []string{"close-issue"}
 		if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
 			t.Fatalf("terminal %v: dispatch: %v\n%s", terminal, err, stderr)
@@ -341,6 +394,9 @@ func TestDispatch_BelowAnUnreadProcessIsThePersons(t *testing.T) {
 		rec := readRecord(t, f)
 		if len(rec.Grant) != 3 || len(rec.PassOn) != 1 {
 			t.Errorf("terminal %v: grant %v, pass-on %v", terminal, rec.Grant, rec.PassOn)
+		}
+		if rec.Level != authority.Supervised || argvMode(t, pass) != "bypassPermissions" {
+			t.Errorf("terminal %v: level %s, mode %q", terminal, rec.Level, argvMode(t, pass))
 		}
 		launch, err := workspace.ReadLaunchRecord(root, rec.DispatchID)
 		if err != nil {

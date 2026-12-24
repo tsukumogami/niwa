@@ -27,8 +27,10 @@ type Found struct {
 	Agent attribution.Attribution
 	// Terminal says the process has a controlling terminal.
 	Terminal bool
-	// Asker is the name of the program that called niwa, "" when niwa
-	// couldn't read one.
+	// Asker is the name of the program that asked, "" when niwa couldn't read
+	// one. Find gives the process that started this one, which is right for a
+	// niwa command; a program that calls Find itself is the asker, and sets
+	// its own name.
 	Asker string
 	// Unread is what kept niwa from reading every process above the caller,
 	// "" when it read them all.

@@ -49,7 +49,7 @@ func coordinatorParentRecord() authority.Record {
 }
 
 // wantNamesTheSetting checks text says what the caller lacks and names the
-// machine setting that lets such a dispatch through, and what to add to it.
+// machine setting that lets such a caller through, and what to add to it.
 func wantNamesTheSetting(t *testing.T, text, command string) {
 	t.Helper()
 	for _, want := range []string{"no controlling terminal", config.UnattendedPersonKey, "~/.config/niwa/config.toml", command} {
@@ -114,9 +114,9 @@ func TestDispatchUnattended_AKeyedSessionNeedsNoTerminal(t *testing.T) {
 	}
 }
 
-// TestWatchDecideUnattended: niwa watch decide keeps its own rule, so a caller with no terminal isn't the developer, at the root or
-// inside an instance. Its own name in the setting lets it decide; dispatch's
-// doesn't.
+// TestWatchDecideUnattended: niwa watch decide keeps its own rule, so a caller
+// with no terminal isn't the developer, at the root or inside an instance. Its
+// own name in the setting lets it decide; dispatch's doesn't.
 func TestWatchDecideUnattended(t *testing.T) {
 	const decideListed = "[global]\nunattended_person_commands = [\"watch decide\"]\n"
 	for _, inside := range []bool{false, true} {
