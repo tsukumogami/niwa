@@ -55,7 +55,7 @@ func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool
 // workspace: niwa watch discard also takes a document session by its name.
 func resolveStaged(roots []string, verb, name string, staged func(root string) []watch.StagedRecord) (m reviewMatch, found bool, err error) {
 	if name == "" {
-		return reviewMatch{}, false, &usageRefusal{err: usageError("niwa: error: %s needs a review's handle, session id or short id", verb)}
+		return reviewMatch{}, false, &usageRefusal{err: usageError("niwa: error: %s needs a handle, session id or short id", verb)}
 	}
 	if strings.HasPrefix(name, "-") {
 		return reviewMatch{}, false, &usageRefusal{err: usageError("niwa: error: cannot %s %q: a name can't start with '-'", verb, name)}
@@ -101,9 +101,15 @@ func resolveStaged(roots []string, verb, name string, staged func(root string) [
 
 // unknownReviewRefusal refuses a name resolveReview found no review for.
 func unknownReviewRefusal(verb, name string) error {
+	return unknownStagedRefusal(verb, name, "review")
+}
+
+// unknownStagedRefusal refuses a name no staged session of the kinds looked
+// among has.
+func unknownStagedRefusal(verb, name, kinds string) error {
 	return &reviewNameRefusal{
 		reason: retaskUnknownTarget,
-		err:    fmt.Errorf("niwa: error: cannot %s %q: no review niwa watch staged in a registered workspace has this handle, session id or short id", verb, name),
+		err:    fmt.Errorf("niwa: error: cannot %s %q: no %s niwa watch staged in a registered workspace has this handle, session id or short id", verb, name, kinds),
 	}
 }
 

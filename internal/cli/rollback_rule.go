@@ -102,8 +102,10 @@ func keptUnitsByRule(workspaceRoot string, u rollbackUnit) []keptUnit {
 func keptWhys(kept []keptUnit) string {
 	whys := make([]string, len(kept))
 	for i, k := range kept {
-		if whys[i] = removal.ScrubEvidence(k.Reason, 400); k.Reason == "" {
+		if k.Reason == "" {
 			whys[i] = keptCheckLine(k.Check)
+		} else {
+			whys[i] = removal.ScrubEvidence(k.Reason, 400)
 		}
 	}
 	return strings.Join(whys, "; ")

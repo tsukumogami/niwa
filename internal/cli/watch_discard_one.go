@@ -23,10 +23,7 @@ func (r *discardRun) named(roots []string, name string) error {
 		return err
 	}
 	if !found {
-		return &reviewNameRefusal{
-			reason: retaskUnknownTarget,
-			err:    fmt.Errorf("niwa: error: cannot %s %q: no review or document session niwa watch staged in a registered workspace has this handle, session id or short id", verbWatchDiscard, name),
-		}
+		return unknownStagedRefusal(verbWatchDiscard, name, "review or document session")
 	}
 	home, err := watchHomeDir()
 	if err != nil {

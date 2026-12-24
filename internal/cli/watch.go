@@ -1741,7 +1741,7 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // instance's lock gets that reading under the lock. When the rule keeps it,
 // its first keeping check is printed, the instance stays where it is (a unit the normal
 // lifecycle reaps later), its Claude trust grants are withdrawn as a destroy
-// would have withdrawn them, the record is still deleted, and it returns
+// would have withdrawn them, a review's record is still deleted, and it returns
 // false, so the caller runs no on-reap command for a review whose instance is
 // still there. It returns true once the review is discarded and its instance
 // destroyed.

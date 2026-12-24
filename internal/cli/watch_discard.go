@@ -144,9 +144,9 @@ func watchDiscardArgsError(names int, source bool) error {
 	case names > 1:
 		return refuse("takes one name, got %d arguments", names)
 	case names == 1 && source:
-		return refuse("takes a review's name or --source, not both; nothing was discarded")
+		return refuse("takes one name or --source, not both; nothing was discarded")
 	case names == 0 && !source:
-		return refuse("needs a review's handle, session id or short id, or --source <name>")
+		return refuse("needs a handle, session id or short id, or --source <name>")
 	}
 	return nil
 }

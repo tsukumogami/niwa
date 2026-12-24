@@ -585,7 +585,8 @@ func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) e
 // recorded is the staged record's settings digest, and only the file it
 // covers is put back. Anything else was changed since, perhaps by the review's
 // session: putting that back would restore an edit the re-apply undid, and
-// record it as niwa's own.
+// record it as niwa's own. The bytes read here are the ones hashed, so the
+// check is about exactly what would be put back.
 func KeepReviewSettings(instancePath, recorded string) func() error {
 	settingsPath := filepath.Join(instancePath, ".claude", "settings.json")
 	fi, err := os.Lstat(settingsPath)
