@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -376,10 +377,34 @@ func (n namedFiles) inInstance(p string) bool {
 // unit's job directory.
 func (n namedFiles) inJobDir(p string) bool { return n[jobPrefix+p] }
 
-// namedFiles returns the paths the unit's keep record names. A record that
-// can't be read names nothing: the records check keeps the unit for it.
-func (s *evalState) namedFiles(u Unit) namedFiles {
-	k := s.keepRead(u)
+// unnamed returns the entries of status, git status's "<kind> <path>" lines
+// in the worktree at rel of the instance, but the untracked files the record
+// names. Those are the ones the rule lets go, since the kept-set move takes
+// them, and the move checks each against its recorded hash. An entry of any
+// other kind stays, a named file staged since the rule's read among them, and
+// so does an untracked directory, whatever it holds.
+func (k KeepRead) unnamed(rel string, status []string) []string {
+	named := k.named()
+	if len(named) == 0 {
+		return status
+	}
+	var out []string
+	for _, key := range status {
+		kind, p, _ := strings.Cut(key, " ")
+		if kind == "untracked" && named.inInstance(path.Join(filepath.ToSlash(rel), p)) && !strings.HasSuffix(p, "/") {
+			continue
+		}
+		out = append(out, key)
+	}
+	return out
+}
+
+// namedFiles returns the paths the unit's keep record names.
+func (s *evalState) namedFiles(u Unit) namedFiles { return s.keepRead(u).named() }
+
+// named returns the paths the record names. A record that can't be read
+// names nothing: the records check keeps the unit for it.
+func (k KeepRead) named() namedFiles {
 	if k.Err != nil {
 		return nil
 	}

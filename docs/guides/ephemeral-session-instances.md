@@ -1768,7 +1768,9 @@ cleanup clears.
 **The worktrees inside the instance.** Before the flip, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's
 configuration is read again, its HEAD and refs must match what the re-read
-saw, and its `git status` must report nothing. After the flip it reads each
+saw, and its `git status` must report nothing but untracked files the keep
+record names and files `niwa discard` released, which the kept-set move takes
+before the worktree goes. After the flip it reads each
 one again, and any difference keeps the unit. The removal comes after every
 check, in place. It opens one directory at a
 time relative to the one before it, never follows a link and runs no git, so
