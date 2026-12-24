@@ -288,15 +288,14 @@ starts with niwa's own lines alone. It launches a worker, it isn't refused:
 a script whose task variable is unset or empty launches one with no task, so
 check the variable before calling dispatch.
 
-A dispatch from a caller with no controlling terminal (cron, a launchd job, a
-systemd unit, a CI runner, a desktop app) and no sign of an agent runs, but
-its worker holds no authority, no role and no project tool server, runs at
-level strict and can't dispatch in turn, since niwa can't tell such a caller
-from a process an agent session left behind. One that asks for a role or an
-authority by name is refused. To let such a caller dispatch as a person does,
-the machine's owner lists dispatch in [global] unattended_person_commands in
-the account's ~/.config/niwa/config.toml, under the same rules as destroy: see
-niwa destroy --help.
+A dispatch is the person's unless niwa detects an agent session behind it, by
+an agent's variable in the caller's environment or an agent among the
+processes above it. So a dispatch from a program with no terminal (cron, a
+launchd job, a systemd unit, a CI runner, a desktop app) holds what the same
+dispatch would from your terminal, and needs no machine setting. One from an
+agent session is that session's, and holds no more than that session does.
+When niwa detects an agent but can't tell which session it is, the worker
+holds no authority, and asking for one by name is refused.
 
 Every worker's prompt starts with its authority block: its principal, its
 parent, where a step it can't take goes, its level, its permission mode and
@@ -1658,7 +1657,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		DispatchProfile: profile.Name,
 		DispatchMode:    workerMode,
 		DispatchRole:    dispatchRole,
-		Attribution:     launchRecordAttribution(workspaceRoot),
+		Attribution:     launchRecordAttribution(workspaceRoot, auth.act),
 	}
 	launchRecord.RecordParentDispatch = launchRecordParentDispatch(workspaceRoot, dispatchID, launchRecord.Attribution)
 	// The record keeps each directory as the caller wrote it, and the PATH

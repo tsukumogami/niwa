@@ -154,22 +154,15 @@ its mode is recorded.
 
 ### Scheduled jobs
 
-A caller with no controlling terminal (cron, a systemd unit, a CI runner, a
-desktop app) counts as `default` too, since niwa can't tell it from a process
-an agent session detached. If the job's workers need a wider mode, let it
-dispatch as you do from a terminal:
-
-```toml
-[global]
-unattended_person_commands = ["dispatch"]
-```
-
-That's a trade, and it covers more than the mode: read [Who is
-calling](authority-grants.md#who-is-calling) before you set it.
+A dispatch from a program with no terminal (cron, a systemd unit, a CI runner,
+a desktop app) is yours unless niwa detects an agent session behind it, so its
+workers start in the mode the same dispatch would give them from your
+terminal: [Precedence](#precedence) alone decides. No machine setting is
+needed. See [Who is calling](authority-grants.md#who-is-calling).
 
 ### Which dispatches have no dispatcher
 
-A person at a terminal outside any agent session has none, and neither does an
+A person outside any agent session has none, with a terminal or without, and neither does an
 interactive chat a person opened there with no dispatched session above it.
 Those dispatches follow [Precedence](#precedence) alone, and with no mode from
 any source niwa passes none. Two cases still have one:
@@ -348,12 +341,13 @@ A niwa older than this limit let a session start a worker in any mode.
   same record. To get a wider mode, dispatch the session's work again with that
   mode, or dispatch the worker yourself from a terminal at the workspace root.
 - With no mode from any source, a worker started by a dispatched session, or by
-  a caller niwa can't rule out as one, such as one with no terminal, now starts
+  an agent niwa can't rule out as one, now starts
   in `default`, or in the dispatcher's mode when `default` isn't within it,
   rather than in the mode your own Claude Code settings name, `plan` included.
   A dispatcher in `bypassPermissions` changes nothing.
-- Scheduled jobs and other callers with no controlling terminal get workers in
-  `default` when the setting is wider. See [Scheduled jobs](#scheduled-jobs).
+- Scheduled jobs and other programs with no terminal get workers in the mode
+  your own dispatches give. Some earlier releases held them to `default`. See
+  [Scheduled jobs](#scheduled-jobs).
 - A session dispatched in `auto` or `dontAsk` now has that mode on record. If a
   person later switches it to a mode that prompts, the gate denies a step it
   would have asked about before (see [The ask

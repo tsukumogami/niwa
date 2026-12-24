@@ -237,7 +237,10 @@ type callerSession struct {
 	KeySession string
 	RootReason string
 	Unattended bool
-	rooted     bool // atRoot has run
+	rooted     bool // atRoot or asPerson has run
+	// ancestorsUnread says atRoot holds the caller as an agent session only
+	// because it couldn't read every process above it.
+	ancestorsUnread bool
 }
 
 // callerHasTerminal reports whether the caller atRoot identifies has a

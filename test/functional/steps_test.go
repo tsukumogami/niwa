@@ -159,8 +159,8 @@ func (s *testState) buildEnv() []string {
 		// inside an agent session doesn't read every scenario as that
 		// session. Only the niwa_functional build honors it.
 		"NIWA_TEST_ANCESTRY_STOP_PID="+strconv.Itoa(os.Getpid()),
-		// CI gives the suite no controlling terminal, and a dispatch from a
-		// caller with none holds no authority. A scenario about that caller
+		// CI gives the suite no controlling terminal, and the launch record
+		// says when a caller had none. A scenario about that caller
 		// runs through iRunWithNoControllingTerminal, which drops this.
 		callerTerminalVar+"=1",
 	)

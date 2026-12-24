@@ -79,7 +79,10 @@ func TestMain(m *testing.M) {
 	// caller key, which a root dispatch reads to identify its caller, so the
 	// caller-key tests would see the session's key instead of their own
 	// (niwa#818). Tests that want a key set it themselves with t.Setenv.
-	os.Unsetenv(config.CallerKeyEnv)
+	// A helper the caller program started keeps the key its test gave it.
+	if os.Getenv(callerStopEnv) == "" {
+		os.Unsetenv(config.CallerKeyEnv)
+	}
 	// Claude Code's jobs root follows CLAUDE_CONFIG_DIR (niwa#791), so a run
 	// from a shell that sets it would read the developer's jobs instead of the
 	// sandbox HOME the tests seed. Tests that want it set it themselves.
@@ -102,6 +105,9 @@ func TestMain(m *testing.M) {
 	// places it as a person at a terminal, and a test about placement sets
 	// sessionCallerPlace itself.
 	sessionCallerPlace = func(string) attribution.Attribution { return suitePerson }
+	// niwa authority change's caller is one too; a test about the caller sets
+	// authorityChangeCaller itself.
+	authorityChangeCaller = func(string) callerplace.Found { return callerplace.Found{Terminal: true} }
 	// niwa destroy places its caller too; the suite's destroys run as a
 	// person, and a test about who may destroy sets destroyPlace itself.
 	destroyPlace = func(string) attribution.Attribution { return suitePerson }
