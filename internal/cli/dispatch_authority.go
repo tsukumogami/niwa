@@ -523,8 +523,8 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// session is recorded as stripped rather than as the session it named:
 	// that name is what couldn't be trusted. A caller key is checked, so
 	// inside an instance the session it identifies is the parent whatever
-	// the variable says. That changes the link only: what the dispatch may
-	// hold was settled above.
+	// the variable says. The links and the principal's trust follow from
+	// that; what the dispatch may hold was settled above.
 	callerID, callerStripped := caller.ID(), caller.Stripped()
 	keyed := caller.keyBoundSession(authcheck.GrantResolver{Root: workspaceRoot, Policy: policy})
 	keyedInInstance := cwdInInstance && keyed != ""

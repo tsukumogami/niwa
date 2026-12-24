@@ -88,7 +88,10 @@ when that instance has no session mapping; `observed` when the instance's
 newest mapping (latest recorded creation time, ties to the lower session id,
 the rule `NewestMappingPerInstance` already implements) names the same id;
 and `unverified`, with the mapping's id recorded beside the claim, when it
-names a different one (R4). The parent dispatch link is `observed` when the
+names a different one (R4). Inside an instance, a caller key that identifies
+a session replaces the variable's value in these rules, and a different
+newest mapping then gives `keyed`, with the mapping's id beside it, instead
+of `unverified`. The parent dispatch link is `observed` when the
 working directory's instance has an authority record, `handed` when
 `--parent-from` found one, `mapped` when the working directory is in no
 instance and a session mapping keyed by the variable's value carries a
@@ -99,8 +102,9 @@ one level deep. Nothing is refused for any source (R6).
 **Where the principal comes from.** It is opt-in. It is inherited from the
 parent dispatch's entry when the parent link has an id and that entry is
 readable, with trust `observed` only when the parent dispatch link is
-`observed`, the parent session link is not `unverified`, and the parent's own
-principal trust is `observed`. Otherwise it is the machine's declared
+`observed`, the parent session link is neither `unverified` nor `keyed` with
+a mapped session beside it, and the parent's own principal trust is
+`observed`. Otherwise it is the machine's declared
 `[global] principal` (1 to 128 letters, digits, `.`, `_`, `-`, `@`, `+`),
 else empty with source `none`; either fallback has trust `handed` when a
 parent dispatch link has an id, since the person should have come from that
@@ -538,8 +542,9 @@ value.
     (cwd record, `--parent-from`, `mapped`, `none`), so `--parent-from`
     always wins over `mapped`, and caps the principal's trust at `handed`
     whenever the parent dispatch link is not `observed`, the parent session
-    link is `unverified`, the parent's principal trust is not `observed`, or
-    a parent link has an id but its entry couldn't be used.
+    link is `unverified` or is `keyed` with a mapped session beside it, the
+    parent's principal trust is not `observed`, or a parent link has an id
+    but its entry couldn't be used.
   - `walk.go`: `Walk(start Entry, get func(id string) Lookup) Chain`, with
     the visited set, the 64-level limit and the stop reasons `root`,
     `not-on-record`, `unreadable`, `later-version`, `cycle`, `depth`.

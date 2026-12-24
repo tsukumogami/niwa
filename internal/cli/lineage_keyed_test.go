@@ -254,6 +254,11 @@ func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
 		{"keyed session, no parent dispatch, no mapping", "", ptr(""),
 			link(sess, lineage.SourceKeyed), link("", lineage.SourceNone),
 			link(sess, lineage.SourceHanded), link("", lineage.SourceNone), true, nil},
+		// An instance with no mapping gives the key's session a handed link,
+		// capped by that session's own dispatch as the launch was.
+		{"an instance with no mapping, the key's session has its own dispatch", mappedID, ptr(""),
+			link(sess, lineage.SourceHanded), link("", lineage.SourceNone),
+			link(sess, lineage.SourceHanded), link("", lineage.SourceNone), true, []string{mappedID}},
 		// Inside another session's instance a keyed session link carries the
 		// session that instance's mapping names, and caps as the unverified
 		// link it replaces did.

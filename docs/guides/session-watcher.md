@@ -906,7 +906,7 @@ own state word instead of a word listed here.
 | `case-changed` | `cant-tell` | an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
 | `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
-| `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, or a parent that isn't a Claude session; written only when it ends a line before it |
+| `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, a `keyed` link with a `mapped_session_id`, or a parent that isn't a Claude session; written only when it ends a line before it |
 | `parent-live` | `leave` | an idle worker's parent still has its job entry; written only when it ends a line before it |
 | `parent-cant-tell` | `cant-tell` | an idle worker's parent's job entry, or the jobs directory, couldn't be read |
 | `parent-gone-waiting` | `leave` | an idle worker's parent has had no job entry for less than 10 minutes; the line names the parent |

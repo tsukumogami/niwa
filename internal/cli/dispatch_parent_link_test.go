@@ -80,8 +80,8 @@ func wantCallerParent(t *testing.T, root string, f *dispatchFakes, block string,
 
 // dispatchFrom runs one dispatch from dir as an agent session holding the
 // caller's key, with sessionVar in the session id variable, and returns the
-// child's block.
-func dispatchFrom(t *testing.T, f *dispatchFakes, dir, sessionVar string) string {
+// child's block and what the dispatch printed on stderr.
+func dispatchFrom(t *testing.T, f *dispatchFakes, dir, sessionVar string) (block, stderr string) {
 	t.Helper()
 	var reqs []launchRequest
 	captureLaunchRequest(f, &reqs)
@@ -89,13 +89,14 @@ func dispatchFrom(t *testing.T, f *dispatchFakes, dir, sessionVar string) string
 	t.Setenv("CLAUDE_CODE_SESSION_ID", sessionVar)
 	t.Setenv("NIWA_CALLER_KEY", callerTestKey)
 	chdir(t, dir)
-	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err != nil {
 		t.Fatalf("dispatch: %v\n%s", err, stderr)
 	}
 	if len(reqs) != 1 {
 		t.Fatalf("launches = %d, want 1", len(reqs))
 	}
-	return launchBlock(t, reqs[0])
+	return launchBlock(t, reqs[0]), stderr
 }
 
 // TestDispatchParentLink_OwnInstance: from the caller's own instance, the
@@ -104,7 +105,7 @@ func TestDispatchParentLink_OwnInstance(t *testing.T) {
 	resetParentFrom(t)
 	root, f := authorityWorkspace(t, r8aExample, keyedPrincipalHost)
 	own, _ := twoNamedSessions(t, root)
-	block := dispatchFrom(t, f, own, forgedTargetSessionID)
+	block, _ := dispatchFrom(t, f, own, forgedTargetSessionID)
 	wantCallerParent(t, root, f, block, lineage.Link{ID: callerSessionID, Source: lineage.SourceObserved})
 	if got, want := blockLine(block, "Escalation target: "), `Escalation target: "`+callerSessionName+`"`; got != want {
 		t.Errorf("got %s, want %s", got, want)
@@ -118,7 +119,7 @@ func TestDispatchParentLink_AnotherSessionsInstance(t *testing.T) {
 	resetParentFrom(t)
 	root, f := authorityWorkspace(t, r8aExample, keyedPrincipalHost)
 	_, other := twoNamedSessions(t, root)
-	block := dispatchFrom(t, f, other, forgedTargetSessionID)
+	block, _ := dispatchFrom(t, f, other, forgedTargetSessionID)
 	wantCallerParent(t, root, f, block, lineage.Link{ID: callerSessionID, Source: lineage.SourceKeyed, MappedSessionID: forgedTargetSessionID})
 	if got, want := blockLine(block, "Escalation target: "), `Escalation target: session "`+callerSessionID+`"`; got != want {
 		t.Errorf("got %s, want %s", got, want)
@@ -181,13 +182,18 @@ func TestDispatchParentLink_InAnInstanceWithAKey(t *testing.T) {
 }
 
 // TestDispatchParentLink_UnsetVariableHoldsNone: the link names the key's
-// session when the variable is unset, and the child still holds nothing.
+// session when the variable is unset, the child still holds nothing, and the
+// warning says both.
 func TestDispatchParentLink_UnsetVariableHoldsNone(t *testing.T) {
 	resetParentFrom(t)
 	root, f := authorityWorkspace(t, r8aExample, "")
 	own, _ := twoNamedSessions(t, root)
 	writeShowRecord(t, own, showRecord(parentDispatchID, authority.Supervised, authority.LayerWorkspace, authority.MergePR))
-	dispatchFrom(t, f, own, "")
+	_, stderr := dispatchFrom(t, f, own, "")
+	want := "holds no named authority, and its parent session is recorded as the one the caller key identifies"
+	if !strings.Contains(stderr, want) || strings.Contains(stderr, "recorded as stripped") {
+		t.Errorf("stderr doesn't say %q alone:\n%s", want, stderr)
+	}
 	rec := readRecord(t, f)
 	if rec.ParentSessionID != callerSessionID {
 		t.Errorf("record parent session = %q, want %q", rec.ParentSessionID, callerSessionID)

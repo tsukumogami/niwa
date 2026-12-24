@@ -2830,7 +2830,7 @@ Line by line:
 | `niwa authority (read again with: niwa authority check)` | the heading, always the first line; a reader finds the block by it |
 | `Principal:` | the person the dispatch acts for, as niwa recorded it: the record's `principal` name, quoted; `none recorded` when there's none |
 | `Parent:` | the session that ran the dispatch, in one of four forms (see [The `Parent:` line](#the-parent-line)) |
-| `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names |
+| `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names; `an unrecorded session` when the parent link is `unverified` |
 | `Level:` | the live level, as `check` answers it; `unknown` for a value outside `autonomous`, `supervised` and `strict` |
 | `Permission mode:` | the mode the worker was launched with; `none passed` when the launch passed none and the agent's own settings decide it; `unknown from unrecorded`, as `niwa authority check` says it, when a re-delivered block can't read the launch record |
 | `Roles:` | only when the record holds a role: the role names, in name order, joined with `, `, as in `Roles: triage, upkeep`; followed by ` (commands withheld)` once `niwa authority change` has withheld an authority, since the gate then gives the roles no commands |
