@@ -19,6 +19,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
 // State is whether another program has a session open.
@@ -64,8 +65,9 @@ const (
 	// CauseRecordUnusable: a record that could be this session's can't be
 	// used.
 	CauseRecordUnusable = "record-unusable"
-	// CauseJobEntryUnreadable: the session's job entry, which names the
-	// second id it may run under, can't be read, or two of them disagree.
+	// CauseJobEntryUnreadable: a job entry that is or could be the session's,
+	// and so could name the second id it runs under, can't be read, or two of
+	// the session's disagree.
 	CauseJobEntryUnreadable = "job-entry-unreadable"
 	// CauseNiwaRecordUnusable: niwa's own record gives no usable session id.
 	CauseNiwaRecordUnusable = "niwa-record-unusable"
@@ -85,6 +87,10 @@ type Answer struct {
 	// RecordPID is, for Unknown, the process whose record can't be used; 0
 	// when there is no such process.
 	RecordPID int
+	// JobEntry is, for the cause CauseJobEntryUnreadable, the folder in JobsDir
+	// of the entry at fault, so a person can clear it. Control characters and
+	// secrets are taken out of the name, so it is for showing, not for opening.
+	JobEntry string
 	// WorkerPID is a live process whose record says it runs the session in
 	// the background, as niwa's worker does; 0 when none was seen. It is set
 	// whatever State is and wherever that process works.
@@ -152,8 +158,14 @@ type Snapshot struct {
 	jobs    []jobEntry
 }
 
-// readProc is replaced in tests.
-var readProc = callerplace.ReadProc
+// Replaced in tests.
+var (
+	readProc = callerplace.ReadProc
+	getuid   = os.Getuid
+)
+
+// maxNameRunes is the longest a file name gets, so a job entry's is never cut.
+const maxNameRunes = 255
 
 // Read reads the process records and job entries once.
 func Read(c Config) *Snapshot {
@@ -245,7 +257,7 @@ func (s *Snapshot) answer(ids []string, short, instance string) Answer {
 	case s.cause != "":
 		return Answer{Cause: s.cause}
 	}
-	all, cause := s.sessionIDs(ids)
+	all, cause, badJob := s.sessionIDs(ids)
 
 	var worker, unusable, holder *record
 	for i := range s.records {
@@ -273,7 +285,7 @@ func (s *Snapshot) answer(ids []string, short, instance string) Answer {
 	case unusable != nil:
 		a = Answer{Cause: CauseRecordUnusable, RecordPID: unusable.pid}
 	case cause != "":
-		a = Answer{Cause: cause}
+		a = Answer{Cause: cause, JobEntry: badJob}
 	}
 	if worker != nil {
 		a.WorkerPID = worker.pid
@@ -291,7 +303,7 @@ func (s *Snapshot) NotOurs(pid int, ids []string) bool {
 	if s == nil || !s.taken || s.cause != "" {
 		return true
 	}
-	all, _ := s.sessionIDs(ids)
+	all, _, _ := s.sessionIDs(ids)
 	for _, r := range s.records {
 		if r.pid == pid && pid != 0 {
 			return !r.usable || !r.background || !all[r.session]
@@ -301,10 +313,10 @@ func (s *Snapshot) NotOurs(pid int, ids []string) bool {
 }
 
 // sessionIDs is the set of ids to look for: those in ids and the second id
-// each one's job entry names. The cause is set when the set may be short.
-func (s *Snapshot) sessionIDs(ids []string) (map[string]bool, string) {
-	all := map[string]bool{}
-	cause := ""
+// each one's job entry names. The cause is set when the set may be short, and
+// badJob with it when a job entry is why.
+func (s *Snapshot) sessionIDs(ids []string) (all map[string]bool, cause, badJob string) {
+	all = map[string]bool{}
 	for _, id := range ids {
 		switch {
 		case id == "":
@@ -315,21 +327,21 @@ func (s *Snapshot) sessionIDs(ids []string) (map[string]bool, string) {
 		}
 	}
 	if len(all) == 0 {
-		return all, CauseNiwaRecordUnusable
+		return all, CauseNiwaRecordUnusable, ""
 	}
 	for _, id := range ids {
 		if !all[id] {
 			continue
 		}
-		second, ok := secondID(s.jobs, id)
-		if !ok && cause == "" {
-			cause = CauseJobEntryUnreadable
+		second, bad := secondID(s.jobs, id)
+		if bad != nil && cause == "" {
+			cause, badJob = CauseJobEntryUnreadable, scrub.ScrubEvidence(bad.name, maxNameRunes)
 		}
 		if second != "" {
 			all[second] = true
 		}
 	}
-	return all, cause
+	return all, cause, badJob
 }
 
 // couldBe reports whether a record that can't be used could be about a

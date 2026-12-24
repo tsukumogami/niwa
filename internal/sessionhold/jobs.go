@@ -12,17 +12,17 @@ import (
 
 // jobEntry is what one job entry says of its session's ids.
 type jobEntry struct {
-	// name is the entry's folder, a leading part of the session's id.
+	// name is the entry's folder, normally a leading part of the session's id.
 	name string
-	// session is the id the session started under and second the one it runs
-	// under now, or "".
+	// session is the id the session started under, or "" when the entry gives
+	// none, and second the one it runs under now, or "".
 	session, second string
 	unreadable      bool
 }
 
-// readJobs reads the job entries among dirs. A folder with no state in it
-// isn't an entry, and one that is a symlink is an entry that can't be read,
-// as in jobstate.ReadChecked.
+// readJobs reads the job entries among dirs. A folder with no state in it, or
+// one that has gone since it was listed, isn't an entry. One that is a symlink
+// is an entry that can't be read, as in jobstate.ReadChecked.
 func readJobs(jobsDir string, dirs []os.DirEntry) []jobEntry {
 	var jobs []jobEntry
 	for _, d := range dirs {
@@ -46,41 +46,51 @@ func readJobs(jobsDir string, dirs []os.DirEntry) []jobEntry {
 
 func decodeJob(data []byte) (session, second string, unreadable bool) {
 	var doc struct {
-		Session *string `json:"sessionId"`
-		Second  *string `json:"resumeSessionId"`
+		Session json.RawMessage `json:"sessionId"`
+		Second  json.RawMessage `json:"resumeSessionId"`
 	}
-	if json.Unmarshal(data, &doc) != nil || doc.Session == nil || !jobstate.ValidSessionID(*doc.Session) {
+	if json.Unmarshal(data, &doc) != nil {
 		return "", "", true
 	}
-	if doc.Second == nil || *doc.Second == "" || *doc.Second == *doc.Session {
-		return *doc.Session, "", false
+	if session = text(doc.Session); !jobstate.ValidSessionID(session) {
+		return "", "", true
 	}
-	if !jobstate.ValidSessionID(*doc.Second) {
-		return *doc.Session, "", true
+	// Decoded apart from the first id, so that a second one of the wrong type
+	// doesn't hide whose entry it is.
+	if len(doc.Second) > 0 && json.Unmarshal(doc.Second, &second) != nil {
+		return session, "", true
 	}
-	return *doc.Session, *doc.Second, false
+	if second == "" || second == session {
+		return session, "", false
+	}
+	if !jobstate.ValidSessionID(second) {
+		return session, "", true
+	}
+	return session, second, false
 }
 
-// secondID is the second id the job entries name for the session id, or "".
-// ok is false when an entry that is or may be the session's can't be read, when
-// one in a folder named for the session names another, or when two name
-// different ids.
-func secondID(jobs []jobEntry, id string) (second string, ok bool) {
-	ok = true
-	for _, j := range jobs {
+// secondID is the second id the job entries name for the session id, or "". bad
+// is an entry that leaves it undecided, or nil. An entry that gives no session
+// id does so for every session, whatever its folder is called and even beside a
+// good entry of the session's own: it could be a later one of that session's.
+// So does the session's own entry when its second id can't be read, one in a
+// folder named for the session that names another, and the later of two that
+// name different ids.
+func secondID(jobs []jobEntry, id string) (second string, bad *jobEntry) {
+	for i := range jobs {
+		j := &jobs[i]
+		own := j.session == id
 		switch {
-		case j.session != id:
-			if strings.HasPrefix(id, j.name) {
-				ok = false
+		case j.session == "", own && j.unreadable, !own && strings.HasPrefix(id, j.name):
+			if bad == nil {
+				bad = j
 			}
-		case j.unreadable:
-			ok = false
-		case j.second == "":
+		case !own || j.second == "":
 		case second != "" && second != j.second:
-			return "", false
+			return "", j
 		default:
 			second = j.second
 		}
 	}
-	return second, ok
+	return second, bad
 }
