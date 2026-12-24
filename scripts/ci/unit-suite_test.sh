@@ -220,7 +220,7 @@ expect "an empty half fails before any test runs" 1 0 \
   'No test ran.$'
 
 # 4,000 more names of 79 bytes: each half's come to about 160,000, and Linux
-# lets one argument hold 131,072.
+# lets one argument hold 131,071.
 setup
 awk 'BEGIN { for (i = 0; i < 4000; i++) printf "TestZ%04d%070d\n", i, 0 }' > "$work/fake/more-tests"
 suite

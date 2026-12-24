@@ -25,11 +25,18 @@ import (
 // again doesn't hand it on.
 func init() {
 	flag.Func("tests-from", "run the tests this `file` names, one on each line, instead of -run", func(path string) error {
-		// Whichever of the two came later would win without a word.
+		// Of two flags that pick the tests, the later would win without a word.
+		files := 0
 		for _, arg := range os.Args[1:] {
-			if name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); name == "test.run" {
+			switch name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); name {
+			case "test.run":
 				return errors.New("-run is given too, and only one of them can pick the tests")
+			case "tests-from":
+				files++
 			}
+		}
+		if files > 1 {
+			return errors.New("it's given more than once, and only one file can pick the tests")
 		}
 		names, err := os.ReadFile(path)
 		if err != nil {
@@ -170,6 +177,23 @@ func TestTestsFromRunsOnlyTheNamedTests(t *testing.T) {
 	}
 }
 
+// One name often enough makes a pattern past what Linux lets one argument hold,
+// and still picks one test.
+func TestTestsFromTakesMoreThanOneArgumentHolds(t *testing.T) {
+	const argMax = 131071
+	names := make([]string, argMax/len("TestTestsPattern")+1)
+	for i := range names {
+		names[i] = "TestTestsPattern"
+	}
+	if size := len(strings.Join(names, "|")); size <= argMax {
+		t.Fatalf("the names take %d bytes, want more than %d", size, argMax)
+	}
+	out, ok := startSelf(t, "-test.v", "-tests-from="+namesFile(t, names...))
+	if got := started(out); !ok || len(got) != 1 || got[0] != "TestTestsPattern" {
+		t.Errorf("exit 0 %v, started %q, want TestTestsPattern alone; the output starts with:\n%s", ok, got, out[:min(len(out), 1000)])
+	}
+}
+
 func TestTestsFromRefuses(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	empty, unknown, good := namesFile(t), namesFile(t, "TestGone"), namesFile(t, "TestTestsPattern")
@@ -183,6 +207,7 @@ func TestTestsFromRefuses(t *testing.T) {
 		{"a file whose names don't exist", []string{"-tests-from=" + unknown}, []string{unknown, "TestGone"}},
 		{"-run before it", []string{"-test.run=^TestTestsPattern$", "-tests-from=" + good}, []string{good, "-run is given too"}},
 		{"-run after it", []string{"-tests-from=" + good, "-test.run", "^TestTestsPattern$"}, []string{good, "-run is given too"}},
+		{"two files", []string{"-tests-from=" + good, "-tests-from=" + good}, []string{good, "more than once"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, ok := startSelf(t, append([]string{"-test.v"}, tc.args...)...)
