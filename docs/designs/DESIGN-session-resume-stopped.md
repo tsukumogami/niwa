@@ -972,9 +972,11 @@ stalled session whether a terminal is attached, and runs the table again.
   settle. Those and the claim time, which the reader has already, stay in the
   daemon job's record, which `causeOf` reads next to `Sources`.
 - **`internal/observe/sources/jobstate.go`.** The job record reader
-  gains the queued count, which `Sources` carries to `StopFacts.Queued`, and
-  the pass reads the open question and block record for a session with no
-  process too.
+  gains the queued count, from the same one read that gives the open question
+  and the block record. The pass makes that read for a session with no process
+  too, and hands the record to `causeOf` next to the reading, so the count is
+  as old as the cause it is judged with. An act's re-check makes the read
+  again and takes nothing from the pass's.
 - **`internal/observe/unstick_store.go`.** `UnstickState` gains a
   `BringBack` part: the first-seen time, the cause, the last live class and
   its time, the per-cause attempts, the undelivered tries, the reason of the
@@ -1033,7 +1035,6 @@ type StopFacts struct {
     StopNote   NoteFact   // none | person | release-unknown | retask(kind, written at) | stale | unreadable
     Over       OverFact   // not-over | over | unreadable
     WakeRecord WakeFact   // none | claimed | held(reason) | settled | unreadable
-    Queued     QueueFact  // count, or unreadable
 }
 
 type Holder int // HolderUnreadable (zero value), HolderNone, HolderHeld

@@ -1024,7 +1024,8 @@ type retaskRun struct {
 //  4. check the saved options and the permission policy (the CLI), run
 //     PreStop (watch), or both in that order (the observer); then refuse
 //     while a niwa stop stands, for every caller but niwa retask itself
-//     (checkStanding), which step 7 asks again right before the wake;
+//     (checkStanding), which step 5 asks again before it writes its own stop
+//     note and step 7 right before the wake;
 //  5. for a live worker, list it, find its transcript and classify it again
 //     unless it is busy under --interrupt (recheckBeforeStop), and refuse
 //     when a turn started or anything else changed since step 3; stop it by

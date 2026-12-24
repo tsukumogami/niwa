@@ -142,10 +142,11 @@ type Config struct {
 	FillInTimeout time.Duration
 	// Facts reads a session's facts (its mode, wait record and last person
 	// activity) from the session-facts document as of now, the pass's time,
-	// for a session a pass classes as standing on a dialog. Package cli
-	// supplies it, since those records aren't the watcher's to read. Nil
-	// reads every fact as unreadable, so every decision on a dialog is
-	// cant-tell.
+	// for a session a pass classes as standing on a dialog and for one it
+	// owes a wake. A stopped or stalled session is read with it only when
+	// BringBackFacts is nil. Package cli supplies it, since those records
+	// aren't the watcher's to read. Nil reads every fact as unreadable, so
+	// every decision made from it is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
 	// BringBackFacts is Facts for the decision about a stopped or stalled
 	// session. Package cli's differs in one thing: activity that could only
@@ -496,6 +497,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	snaps := make([]Snapshot, len(entries))
 	questions := make([]bool, len(entries))
 	callIDs := make([]string, len(entries))
+	// What the decision about a stop or a stall is made from, filled in as
+	// each source is read.
+	seen := make([]stopReading, len(entries))
 	var queries []TreeQuery
 	// The sizes the next pass compares with: each still-read session's size
 	// from the last recorded pass, replaced by the size this pass read. A
@@ -531,7 +535,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		case NeedsJob(rows):
 			// One read gives both the hold and the open question, and
 			// both are used for every live row.
-			snaps[i].Ask, snaps[i].Job = w.readJob(m.SessionID)
+			seen[i].Record = w.readJob(m.SessionID)
+			snaps[i].Ask, snaps[i].Job = seen[i].Record.Ask, seen[i].Record.Block
 			if NeedsSize(rows) {
 				path, err := w.entryTranscriptPath(*e)
 				if err == nil {
@@ -568,6 +573,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		if NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			snaps[i].TurnEnd = sources.TurnEndUnreadable
+			// The class of a session with no process doesn't depend on its
+			// job state, so only its stop's decision gets this.
+			seen[i].Record = w.readJob(m.SessionID)
 			if w.cfg.Transcript != nil {
 				if path := w.cfg.Transcript(m); path != "" {
 					snaps[i].TurnEnd, snaps[i].TurnError = w.readTurn(m, path)
@@ -579,18 +587,17 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 	}
 	daemonJobs, daemonErr := w.readDaemonJobs(jobs)
-	stopped := make([]sources.DaemonJob, len(entries))
 	for i := range entries {
 		if snaps[i].ListingUnreadable || !NeedsStopSources(snaps[i].Rows, snaps[i].Tree) {
 			continue
 		}
 		if daemonErr != nil {
 			snaps[i].Daemon = sources.DaemonUnreadable
-			stopped[i].Event = sources.DaemonUnreadable
+			seen[i].Job.Event = sources.DaemonUnreadable
 			continue
 		}
 		job := daemonJobs[snaps[i].Rows[0].ID]
-		stopped[i] = job
+		seen[i].Job = job
 		snaps[i].Daemon = job.Event
 		if job.Event == sources.DaemonRunning {
 			snaps[i].Rebooted = w.rebooted(entries[i].m.SessionID, job.Claimed)
@@ -606,6 +613,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		m := e.m
 		r := Classify(snaps[i])
 		readings[i] = r
+		seen[i].Reading, seen[i].TurnEnd, seen[i].Now = r, snaps[i].TurnEnd, now
 		next[m.SessionID] = r
 		if e.watched {
 			if seenLiveAfter(snaps[i], r) {
@@ -671,7 +679,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		w.actor = startActor(actCtx, w.cfg.Unstick, w.cfg.Now)
 	}
 	// The host's act history is read once a pass, and only when a session
-	// stands on a dialog or is owed a wake.
+	// stands on a dialog, is owed a wake, or is stopped or stalled.
 	var host *hostHistory
 	var first []string
 	if w.cfg.PassBegin != nil {
@@ -726,7 +734,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 	stops := make([]stopDecision, 0, len(markers))
 	for i, m := range markers {
-		d := w.decideStop(m, readings[i], stopped[i], decided[m.SessionID], &host, now)
+		d := w.decideStop(m, seen[i], decided[m.SessionID], &host)
 		if d.line != nil {
 			values = append(values, *d.line)
 		}
@@ -1154,13 +1162,14 @@ func sessionLine(now time.Time, id, workspace, instance string, r Reading) Sessi
 	}
 }
 
-// readJob reads a session's job state: what it says about a question the
-// session asked, and whether the runner holds it for a person.
-func (w *Watcher) readJob(session string) (sources.Ask, sources.JobBlock) {
+// readJob reads a session's job state afresh: what it says about a question
+// the session asked, whether the runner holds it for a person, and how much
+// work is queued for it.
+func (w *Watcher) readJob(session string) sources.JobRecord {
 	if w.cfg.JobsDir == "" {
-		return sources.AskUnreadable, sources.JobBlockUnreadable
+		return sources.JobRecord{Ask: sources.AskUnreadable, Block: sources.JobBlockUnreadable}
 	}
-	return sources.ReadJob(w.cfg.JobsDir, session)
+	return sources.ReadJobRecord(w.cfg.JobsDir, session)
 }
 
 // beforeSecondLook runs between the exiting flag and the second look at the

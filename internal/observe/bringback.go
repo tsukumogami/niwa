@@ -3,8 +3,6 @@ package observe
 import (
 	"fmt"
 	"time"
-
-	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 // The bring-back decision: for every dispatched session a pass finds stopped
@@ -207,9 +205,8 @@ type stopDecision struct {
 	unkept bool
 }
 
-// decideStop decides about m's session's stop or stall from r, the reading as
-// Classify gave it, and job, what the daemon log says of its job. It writes
-// nothing: the caller records the line and only then keeps the state
+// decideStop decides about m's session's stop or stall from seen, what this
+// pass read about it. It writes nothing: the caller records the line and only then keeps the state
 // (keepStop), so a pass that couldn't be recorded decides and writes again.
 //
 // A session whose act is queued or running is left to that act, and one decided
@@ -217,7 +214,8 @@ type stopDecision struct {
 // the session runs nor that it stopped changes nothing. A session listed twice
 // is decided as one niwa can't tell about, so a decision written before its
 // second row appeared doesn't stay the last word on the record.
-func (w *Watcher) decideStop(m Marker, r Reading, job sources.DaemonJob, decided bool, host **hostHistory, now time.Time) stopDecision {
+func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **hostHistory) stopDecision {
+	r, now := seen.Reading, seen.Now
 	out := stopDecision{marker: m}
 	kind := stopKindOf(r)
 	if kind == stopNeither || w.actor.holds(m.SessionID) {
@@ -259,7 +257,7 @@ func (w *Watcher) decideStop(m Marker, r Reading, job sources.DaemonJob, decided
 	if read != nil {
 		in.Facts = read(m, now)
 	}
-	in.Cause = causeOf(stopReading{Reading: r, Job: job, Now: now}, facts, kept)
+	in.Cause = causeOf(seen, facts, kept)
 	decision, reason := decideBringBack(in)
 	if reason == WhyHolderUnreadable && w.cfg.Holder != nil {
 		// Asked only about a session every other row lets through.
@@ -290,7 +288,8 @@ func (w *Watcher) decideStop(m Marker, r Reading, job sources.DaemonJob, decided
 // keepStop keeps what d says about its session, once its line is on the
 // record. It reads the state again, so it changes the bring-back part alone.
 // State that can't be read stays as it is, and the watcher remembers the
-// decision for its own lifetime, so it isn't written again on every pass.
+// decision itself until a pass can read the state, sees the session running or
+// stops watching it, so it isn't written again on every pass.
 func (w *Watcher) keepStop(d stopDecision, now time.Time) {
 	id := d.marker.SessionID
 	if d.keep == nil {

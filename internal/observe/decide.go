@@ -12,14 +12,15 @@ import "time"
 // Stopped and stalled sessions have a table of their own (bringback.go),
 // which shares the words here.
 
-// Decision is what the observer decided for a session standing on a dialog.
+// Decision is what the observer decided for a session: one standing on a
+// dialog, one that stopped or stalled, or an idle worker whose parent is gone.
 type Decision string
 
 // The decision words.
 const (
-	// DecisionLeave leaves the dialog standing for a reason the table names.
+	// DecisionLeave leaves the session as it is for a reason the table names.
 	DecisionLeave Decision = "leave"
-	// DecisionCantTell leaves the dialog standing because a fact couldn't be
+	// DecisionCantTell leaves the session as it is because a fact couldn't be
 	// read; the observer decides again on the next pass.
 	DecisionCantTell Decision = "cant-tell"
 	// DecisionAct gets the session moving. Only a host that can act reaches

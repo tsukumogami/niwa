@@ -150,12 +150,18 @@ type StopFacts struct {
 	WakeRecord WakeFact
 }
 
-// stopReading is what the observer itself read about a session: its class and
-// sources as Classify gave them, never what DecidedClass maps them to, what
-// the daemon log says of its job, and the pass's clock.
+// stopReading is what one pass of the observer itself read about a session:
+// its class and sources as Classify gave them, never what DecidedClass maps
+// them to, and the pass's clock. Job is what the daemon log says of its job,
+// and is empty for one with a live process. TurnEnd is the last turn as the
+// transcript read gave it, which a reading's sources leave out for a live
+// session whose turn didn't end on an error. Record is its job state, read in
+// the same pass, whether the session has a process or not.
 type stopReading struct {
 	Reading Reading
 	Job     sources.DaemonJob
+	TurnEnd sources.TurnEnd
+	Record  sources.JobRecord
 	Now     time.Time
 }
 
