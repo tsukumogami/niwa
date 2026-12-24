@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   niwa protects a session another program runs only while a process has it open.
   Once the program closes, a removal pass may delete the session's folder and
@@ -30,7 +30,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
@@ -606,8 +606,7 @@ ignores.
 ## Implementation Approach
 
 Held sessions' three steps come first. Within this feature the readers come before the writer,
-or ship in the same release, so no
-released niwa can write a hold it doesn't fully honor.
+or ship in the same release, so no released niwa can write a hold it doesn't fully honor.
 
 ### Phase 1: niwa reads a registration
 
