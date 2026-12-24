@@ -14,7 +14,8 @@
 #
 # Before any test runs, check-split.sh compares the parts with the full list
 # of packages and of internal/cli tests, and the script exits 1 unless each is
-# in exactly one part. Nothing else would notice a test that no run picked.
+# in exactly one part. Nothing else would notice a test that no run picked. It
+# also exits 1 there when a half's test names get too long for one argument.
 #
 # All three run even when one fails; the script then exits 1 at the end. The
 # last lines give each run's result, how long it took, and the time of its
@@ -39,9 +40,11 @@ set -uo pipefail
 
 limit_minutes=20
 # The most one argument can hold on Linux (MAX_ARG_STRLEN). Each half's test
-# names go to go test in one; past this the run fails to start, and the suite
-# needs more parts.
+# names go to go test in one, and past this the run fails to start. The script
+# stops at names_max, short of it: tests get added all the time, and splitting
+# the suite further takes a while.
 arg_max=131072
+names_max=120000
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 work=$(mktemp -d) || exit 1
@@ -69,6 +72,17 @@ whole=true
 scripts/ci/check-split.sh "packages" "$work/packages" "$work/packages-other" "$work/packages-cli" || whole=false
 scripts/ci/check-split.sh "internal/cli tests" "$work/tests" "$work/tests-1" "$work/tests-2" || whole=false
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"
+
+# names holds the -run argument that picks each half's tests, and names_size
+# its length in bytes, which ${#names[half]} wouldn't give in every locale.
+names=()
+names_size=()
+for half in 1 2; do
+  names[half]="^($(paste -s -d '|' "$work/tests-$half"))\$"
+  names_size[half]=$(($(printf '%s' "${names[half]}" | wc -c)))
+  [ "${names_size[half]}" -lt "$names_max" ] ||
+    stop "internal/cli $half of 2: the test names take ${names_size[half]} bytes, and this stops at $names_max of the $arg_max one argument can hold: split internal/cli into more than two parts"
+done
 
 failed=0
 : > "$work/summary"
@@ -101,12 +115,11 @@ finish "every package but internal/cli" "$status" "$start" "$work/log"
 
 for half in 1 2; do
   run="internal/cli $half of 2"
-  names="^($(paste -s -d '|' "$work/tests-$half"))\$"
   echo
-  echo "== $run: the test names take ${#names} of the $arg_max bytes one argument can hold"
+  echo "== $run: the test names take ${names_size[half]} of the $arg_max bytes one argument can hold"
   start=$SECONDS
   status=0
-  go test -race -timeout "${limit_minutes}m" -json -run "$names" ./internal/cli > "$work/json" || status=$?
+  go test -race -timeout "${limit_minutes}m" -json -run "${names[half]}" ./internal/cli > "$work/json" || status=$?
   # 1 means the report printed the stream raw; past that it printed nothing.
   report=0
   scripts/ci/go-test-report.sh "$work/json" 25 > "$work/log" || report=$?

@@ -156,6 +156,19 @@ func StartWatcher(home string, now time.Time, spawn func(home string) error) err
 	return spawn(home)
 }
 
+// ForgetStart drops the record of a start in the last SpawnedFresh when no
+// watcher came of it, so the next check starts one rather than leaving the
+// last start to come up. If that start is only slow, two watchers come up and
+// their lock keeps one. With a watcher running the record stays: it is what
+// keeps a replacement from being replaced.
+func ForgetStart(home string, now time.Time) error {
+	c, err := CheckWatcher(home, now)
+	if err != nil || c.Running || !c.SpawnedRecently {
+		return err
+	}
+	return removeIfPresent(hostdir.ObserverSpawnedPath(home))
+}
+
 // exitingSet reports whether the exiting flag is there.
 func exitingSet(home string) bool {
 	_, err := os.Lstat(hostdir.ObserverExitingPath(home))

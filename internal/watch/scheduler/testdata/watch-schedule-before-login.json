@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "myws-01234567",
+  "root": "/work/myws",
+  "registry_name": "myws",
+  "driver": "systemd",
+  "interval_seconds": 300,
+  "niwa_path": "/usr/local/bin/niwa",
+  "wrote_paths": [
+    "/home/tester/.config/systemd/user/niwa-watch-myws-01234567.service",
+    "/home/tester/.config/systemd/user/niwa-watch-myws-01234567.timer"
+  ],
+  "env_names": [
+    "PATH",
+    "LANG"
+  ],
+  "binaries": [
+    {
+      "name": "niwa",
+      "path": "/usr/local/bin/niwa",
+      "real_path": "/usr/local/bin/niwa",
+      "uid": 0,
+      "mode": 493
+    }
+  ],
+  "allow_uncontained": false,
+  "allow_endpoints": false,
+  "niwa_version": "v0.60.0",
+  "installed_at": "2026-12-01T09:00:00Z"
+}

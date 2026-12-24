@@ -252,6 +252,25 @@ func TestAFailedReplacementIsOneLine(t *testing.T) {
 	}
 }
 
+// An old watcher that was stopped with no new one started leaves none running:
+// any other command says so in one line, and ensure fails.
+func TestAReplacementThatStopsButCannotStart(t *testing.T) {
+	prev := spawnObserver
+	spawnObserver = func(string) error { return errors.New("no process for you") }
+	t.Cleanup(func() { spawnObserver = prev })
+
+	f := newReplaceFixture(t, "0.66.0", "0.59.1")
+	want := observerRestartFailedLine + "the one from niwa 0.59.1 was stopped to start niwa 0.66.0's: no process for you\n"
+	if out := runRootHook(t, observeLogCmd); out != want || len(f.stopped) != 1 {
+		t.Fatalf("stderr = %q, stopped %v, want %q", out, f.stopped, want)
+	}
+
+	g := newReplaceFixture(t, "0.66.0", "0.59.1")
+	if _, err := runEnsure(t, false); err == nil || !strings.Contains(err.Error(), "no process for you") || len(g.stopped) != 1 {
+		t.Fatalf("ensure = %v, stopped %v, want the start's failure", err, g.stopped)
+	}
+}
+
 // A running watcher whose listing hasn't read for several passes is named
 // by every command in one line; a file another watcher left says nothing.
 func TestAnUnreadableListingIsOneLine(t *testing.T) {
