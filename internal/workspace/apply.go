@@ -716,8 +716,8 @@ func worktreeSetupLocation(repo, worktreePath string) string {
 // it, or when ClaimedInstance is set and it held nothing but the claim marker.
 // Any other directory is kept, and the error is a KeptInstanceError.
 //
-// Create is CreateWith with zero-valued options; niwa create and
-// niwa reset go through it. niwa workspace make and provision.Instance (a dispatch, the
+// Create is CreateWith with zero-valued options; niwa create,
+// niwa reset and niwa init go through it. niwa workspace make and provision.Instance (a dispatch, the
 // session hook, niwa watch and the library) call CreateWith.
 func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string) (string, error) {
 	outcome, err := a.CreateWith(ctx, cfg, configDir, workspaceRoot, instanceName, CreateOptions{})

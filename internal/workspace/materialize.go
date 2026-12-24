@@ -352,7 +352,7 @@ var errUnknownPosture = errors.New(`want "` + postureBypass + `" or "` + posture
 // bypassPermissions from project scope and falls back to "default", which
 // overrides the developer's own mode, so writing it grants nothing and costs
 // the developer their setting. The posture still reaches Claude workers that
-// niwa dispatch launches: derivePermissionMode in internal/cli reads it from
+// niwa dispatch launches: launchplan.DerivePermissionMode reads it from
 // the instance state and passes --permission-mode bypassPermissions unless the
 // operator gave a mode of their own.
 //

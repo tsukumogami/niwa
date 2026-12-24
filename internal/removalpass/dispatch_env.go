@@ -8,7 +8,7 @@ import (
 //
 // Every launch niwa makes -- `niwa dispatch`, and `niwa watch`'s review and
 // its continuation -- shapes the worker's environment the same way, through
-// applyLaunchEnv. Keeping it in one function is the point: a second launch
+// launchplan.ApplyEnv. Keeping it in one function is the point: a second launch
 // path that built its own environment would be the one that leaks a removed
 // variable or forgets the reap key.
 
