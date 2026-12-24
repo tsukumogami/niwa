@@ -599,10 +599,8 @@ can stay although its work is pushed. That happens after commits are squashed
 with `git reset --soft` or a fixup and the result is amended with more, after a
 conflict in a rebase is committed with `git commit` instead of `git rebase
 --continue`, after a rebase that isn't finished or ran on a detached `HEAD`,
-after a cherry-pick with a conflict, when all that one side of a merge changed
-was rewritten by hand in the merge, and when the only pushed branch that has a
-commit is past the first 64 the remote lists.
-`niwa discard` or a push lets it go.
+after a cherry-pick with a conflict, and when all that one side of a merge
+changed was rewritten by hand in the merge. `niwa discard` or a push lets it go.
 
 A branch let go on a [release](release-by-proof.md) still counts as holding a
 commit, so releasing an amended branch doesn't bring its older versions back.
