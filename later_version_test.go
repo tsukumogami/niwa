@@ -2,6 +2,7 @@ package niwa
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -27,10 +28,15 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 	path := fixturews.SessionStatePath(s)
 	body, err := os.ReadFile(path)
 	must(t, err)
-	want := bytes.Replace(body, []byte(workspace.SessionStateSchema), []byte(later), 1)
-	if bytes.Equal(body, want) {
-		t.Fatalf("the fixture's session state doesn't state %s:\n%s", workspace.SessionStateSchema, body)
+	// Whichever version niwa writes the fixture's file in.
+	var stated struct {
+		Schema string `json:"schema"`
 	}
+	must(t, json.Unmarshal(body, &stated))
+	if stated.Schema == "" || stated.Schema == later {
+		t.Fatalf("the fixture's session state states the version %q:\n%s", stated.Schema, body)
+	}
+	want := bytes.Replace(body, []byte(stated.Schema), []byte(later), 1)
 	must(t, os.WriteFile(path, want, 0o600))
 	beside := func() []string {
 		entries, err := os.ReadDir(filepath.Dir(path))

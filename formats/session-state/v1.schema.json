@@ -11,7 +11,7 @@
     },
     "session_id": {
       "type": "string",
-      "description": "The session's id, a lowercase UUID. The file is named for it."
+      "description": "The session id niwa recorded, a lowercase UUID. It can be out of date. The file is named for it."
     },
     "mode": {
       "type": "object",

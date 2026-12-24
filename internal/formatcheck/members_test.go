@@ -28,10 +28,14 @@ var unwritten = map[string][]string{lineageEntry: {"parent_dispatch.mapped_sessi
 func TestEveryMemberNiwaCanWriteIsDefined(t *testing.T) {
 	for _, format := range formats {
 		var definitions []*formatdef.Definition
-		for _, e := range readIndex(t).Entries {
-			if e.Format == format && e.Status == formatdef.Written {
+		for _, e := range writtenVersions(readIndex(t)) {
+			if e.Format == format {
 				definitions = append(definitions, e.Definition)
 			}
+		}
+		if len(definitions) == 0 {
+			t.Errorf("%s lists no version of %s as %s, so niwa's type is held to nothing", formatdef.IndexFile, format, formatdef.Written)
+			continue
 		}
 		if got := undefined(written[format], definitions, ""); !slices.Equal(got, unwritten[format]) {
 			t.Errorf("%s: niwa's type has the members %q that no version niwa writes defines, want %q", format, got, unwritten[format])

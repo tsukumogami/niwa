@@ -21,12 +21,22 @@ import (
 var definitions = os.DirFS("../../formats")
 
 // readIndex reads the committed definitions. Each call gives a copy a test
-// may change.
+// may change. An index with no version niwa writes would leave the tests
+// nothing to try, so it fails here.
 func readIndex(t *testing.T) *formatdef.Index {
 	t.Helper()
 	x, err := formatdef.ReadIndex(definitions)
 	must(t, err)
+	if len(writtenVersions(x)) == 0 {
+		t.Fatalf("%s lists no version as %s, so there is nothing to check", formatdef.IndexFile, formatdef.Written)
+	}
 	return x
+}
+
+// writtenVersions are the versions x lists as written. A version niwa only
+// reads has samples and no files of niwa's writers.
+func writtenVersions(x *formatdef.Index) []*formatdef.Entry {
+	return slices.DeleteFunc(slices.Clone(x.Entries), func(e *formatdef.Entry) bool { return e.Status != formatdef.Written })
 }
 
 // Every file niwa's writers produce passes against the published definition
@@ -102,15 +112,56 @@ func (b *bench) entry(t *testing.T, f file) *formatdef.Entry {
 	return e
 }
 
-// newest is the index's entry for the newest version of format.
-func (b *bench) newest(format string) *formatdef.Entry {
+// newest is the one of entries for the newest version of format.
+func newest(t *testing.T, format string, entries []*formatdef.Entry) *formatdef.Entry {
+	t.Helper()
 	var newest *formatdef.Entry
-	for _, e := range b.x.Entries {
+	for _, e := range entries {
 		if e.Format == format && (newest == nil || e.Version > newest.Version) {
 			newest = e
 		}
 	}
+	if newest == nil {
+		t.Fatalf("%s lists no version of %s as %s", formatdef.IndexFile, format, formatdef.Written)
+	}
 	return newest
+}
+
+// publish adds a next version of format: was, the newest one niwa writes, with
+// a member more. It gives a file of next for each file of was, and a reader
+// that takes those files too.
+func (b *bench) publish(t *testing.T, format string) (was, next *formatdef.Entry, files []file, takes reader) {
+	t.Helper()
+	was = newest(t, format, writtenVersions(b.x))
+	last := newest(t, format, b.x.Entries)
+	states := later(last)
+
+	body, err := json.Marshal(was.Definition)
+	must(t, err)
+	d, err := formatdef.Parse(body)
+	must(t, err)
+	d.Properties["schema"] = &formatdef.Definition{Type: "string", Enum: []string{states}}
+	d.Properties["added"] = &formatdef.Definition{Type: "string"}
+	if d.Required = append(d.Required, "added"); was.States == nil {
+		d.Required = append(d.Required, "schema")
+	}
+	next = &formatdef.Entry{Format: format, Version: last.Version + 1, States: &states, Status: formatdef.Written, Definition: d}
+	b.x.Entries = append(b.x.Entries, next)
+
+	for _, f := range b.files {
+		if f.format == format && b.entry(t, f) == was {
+			files = append(files, altered(t, f, func(doc map[string]any) {
+				maps.Copy(doc, map[string]any{"schema": states, "added": "x"})
+			}))
+		}
+	}
+	old := b.readers[format]
+	return was, next, files, func(t *testing.T, data []byte) (any, error) {
+		if doc := asObject(decode(t, data)); doc["schema"] == states {
+			return doc, nil
+		}
+		return old(t, data)
+	}
 }
 
 // first is one of the files of e's version.
@@ -154,12 +205,12 @@ func produced(t *testing.T) (*fixturews.Workspace, []file) {
 func TestWhatNoFileHoldsFails(t *testing.T) {
 	w, files := produced(t)
 
-	b := newBench(t, w, files)
-	b.files = slices.DeleteFunc(b.files, func(f file) bool { return f.format == sessionState && b.entry(t, f).Version == 2 })
-	b.fails(t, "without the scenarios of session-state version 2", "session-state version 2: niwa's writers produced no file of it")
-
-	for _, e := range readIndex(t).Entries {
+	for _, e := range writtenVersions(readIndex(t)) {
 		b := newBench(t, w, files)
+		b.files = slices.DeleteFunc(b.files, func(f file) bool { return name(b.entry(t, f)) == name(e) })
+		b.fails(t, "without the scenarios of "+name(e), name(e)+": niwa's writers produced no file of it")
+
+		b = newBench(t, w, files)
 		d := b.x.Entries[slices.IndexFunc(b.x.Entries, func(o *formatdef.Entry) bool { return name(o) == name(e) })].Definition
 		d.Properties["spare"] = &formatdef.Definition{Type: "string"}
 		b.fails(t, "with an optional member niwa doesn't write", name(e)+": ", "the member spare, and no file")
@@ -182,7 +233,7 @@ var required = map[string]string{lineageEntry: "instance", sessionMapping: "inst
 
 func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
 	w, files := produced(t)
-	for _, e := range readIndex(t).Entries {
+	for _, e := range writtenVersions(readIndex(t)) {
 		member := required[e.Format]
 		object, inner, nested := strings.Cut(closed[e.Format], ".")
 		type alteration struct {
@@ -205,6 +256,9 @@ func TestAChangeUnderAPublishedVersionFails(t *testing.T) {
 			i := slices.IndexFunc(b.files, func(f file) bool {
 				return f.format == e.Format && name(b.entry(t, f)) == name(e) && holds(decode(t, f.data), object)
 			})
+			if i < 0 {
+				t.Fatalf("niwa's writers produced no file of %s that holds the member %s", name(e), object)
+			}
 			b.files[i] = altered(t, b.files[i], c.alter)
 			b.fails(t, change, "an incompatible change to a published version: "+name(e)+": the member "+c.want+" ")
 		}
@@ -226,38 +280,62 @@ func TestAnUnpublishedVersionFails(t *testing.T) {
 	w, files := produced(t)
 	for _, format := range formats {
 		b := newBench(t, w, files)
-		e := b.newest(format)
-		b.files = append(b.files, altered(t, b.first(t, e), func(doc map[string]any) { doc["schema"] = later(e) }))
-		b.fails(t, "a file of the next version", format+": the file states the version "+later(e)+", which isn't published")
+		states := later(newest(t, format, b.x.Entries))
+		f := b.first(t, newest(t, format, writtenVersions(b.x)))
+		b.files = append(b.files, altered(t, f, func(doc map[string]any) { doc["schema"] = states }))
+		b.fails(t, "a file of the next version", format+": the file states the version "+states+", which isn't published")
 	}
 }
 
+// A format's newest version is made one niwa only reads, once niwa writes the
+// version after it. So the test holds whichever versions the index lists as
+// written.
 func TestAVersionNiwaOnlyReads(t *testing.T) {
 	w, files := produced(t)
-	b := newBench(t, w, files)
-	e := b.x.Entries[slices.IndexFunc(b.x.Entries, func(e *formatdef.Entry) bool { return e.Format == sessionState && e.Version == 1 })]
-	sample := b.first(t, e).data
-	newer := b.first(t, b.newest(sessionState)).data
-	e.Status = formatdef.Read
-	b.fails(t, "with a file of it written", "session-state version 1: niwa wrote a file of this version, which is listed as read")
+	for _, format := range formats {
+		b := newBench(t, w, files)
+		e, next, newer, takes := b.publish(t, format)
+		sample := b.first(t, e).data
+		b.files, b.readers[format] = append(b.files, newer...), takes
+		b.passes(t, format+", with both versions written")
+		e.Status = formatdef.Read
+		b.fails(t, "with a file of it written", name(e)+": niwa wrote a file of this version, which is listed as read")
 
-	b.files = slices.DeleteFunc(b.files, func(f file) bool { return f.format == sessionState && b.entry(t, f) == e })
-	b.fails(t, "with no sample", "session-state version 1: niwa only reads this version, and no sample of it is committed")
+		b.files = slices.DeleteFunc(b.files, func(f file) bool { return b.entry(t, f) == e })
+		b.fails(t, "with no sample", name(e)+": niwa only reads this version, and no sample of it is committed")
 
-	at := path.Join(sessionState, "samples", "v1", "a.json")
-	b.fsys = fstest.MapFS{at: {Data: sample}}
-	b.passes(t, "with a sample")
-	b.fsys = fstest.MapFS{at: {Data: newer}}
-	b.fails(t, "with a sample of another version", at, "session-state version 1: this sample of it is of session-state version 2")
-	b.fsys = fstest.MapFS{at: {Data: sample}}
-	b.readers[sessionState] = refusing(b.readers[sessionState], *e.States)
-	b.fails(t, "with a sample the reader refuses", at, "session-state version 1: niwa's reader refuses the file")
+		at := path.Join(format, "samples", fmt.Sprintf("v%d", e.Version), "a.json")
+		b.fsys = withSample(t, at, sample)
+		b.passes(t, format+", with a sample")
+		b.fsys = withSample(t, at, newer[0].data)
+		b.fails(t, "with a sample of another version", at, name(e)+": this sample of it is of "+name(next))
+		b.fsys = withSample(t, at, sample)
+		b.readers[format] = refusing(takes, e)
+		b.fails(t, "with a sample the reader refuses", at, name(e)+": niwa's reader refuses the file")
+	}
 }
 
-// refusing is read made to refuse files that state the version states.
-func refusing(read reader, states string) reader {
+// withSample is the committed definitions and samples, with data at the path
+// at.
+func withSample(t *testing.T, at string, data []byte) fs.FS {
+	t.Helper()
+	all := fstest.MapFS{at: {Data: data}}
+	must(t, fs.WalkDir(definitions, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || p == at {
+			return err
+		}
+		body, err := fs.ReadFile(definitions, p)
+		all[p] = &fstest.MapFile{Data: body}
+		return err
+	}))
+	return all
+}
+
+// refusing is read made to refuse files of e's version.
+func refusing(read reader, e *formatdef.Entry) reader {
 	return func(t *testing.T, data []byte) (any, error) {
-		if asObject(decode(t, data))["schema"] == states {
+		stated, has := asObject(decode(t, data))["schema"]
+		if has == (e.States != nil) && (!has || stated == *e.States) {
 			return nil, errors.New("not a version this reader takes")
 		}
 		return read(t, data)
@@ -281,12 +359,13 @@ func dropping(read reader, member string) reader {
 
 func TestAReaderThatDoesntGiveAFileBackFails(t *testing.T) {
 	w, files := produced(t)
-	b := newBench(t, w, files)
-	b.readers[sessionState] = refusing(b.readers[sessionState], "niwa.session-state/v1")
-	b.fails(t, "refusing the oldest version", "session-state version 1: niwa's reader refuses the file")
-
+	// A version niwa only reads is here too, through its samples.
 	for _, e := range readIndex(t).Entries {
 		b := newBench(t, w, files)
+		b.readers[e.Format] = refusing(b.readers[e.Format], e)
+		b.fails(t, "refusing a version", name(e)+": niwa's reader refuses the file")
+
+		b = newBench(t, w, files)
 		b.readers[e.Format] = dropping(b.readers[e.Format], required[e.Format])
 		b.fails(t, "dropping a member", name(e)+": niwa's reader doesn't give back the member "+required[e.Format])
 	}
@@ -298,42 +377,13 @@ func TestPublishingAFurtherVersion(t *testing.T) {
 	w, files := produced(t)
 	for _, format := range formats {
 		b := newBench(t, w, files)
-		was := b.newest(format)
-		states := later(was)
-
-		// The new version is the newest one with a member more.
-		body, err := json.Marshal(was.Definition)
-		must(t, err)
-		d, err := formatdef.Parse(body)
-		must(t, err)
-		d.Properties["schema"] = &formatdef.Definition{Type: "string", Enum: []string{states}}
-		d.Properties["added"] = &formatdef.Definition{Type: "string"}
-		if d.Required = append(d.Required, "added"); was.States == nil {
-			d.Required = append(d.Required, "schema")
-		}
-		next := &formatdef.Entry{Format: format, Version: was.Version + 1, States: &states, Status: formatdef.Written, Definition: d}
-		b.x.Entries = append(b.x.Entries, next)
+		_, next, newer, takes := b.publish(t, format)
 		b.fails(t, "with no file of it", name(next)+": niwa's writers produced no file of it")
 
-		// The writer stand-in writes each of the newest version's files in it
-		// too, and the reader stand-in takes them.
-		for _, f := range files {
-			if f.format == format && b.entry(t, f) == was {
-				b.files = append(b.files, altered(t, f, func(doc map[string]any) {
-					maps.Copy(doc, map[string]any{"schema": states, "added": "x"})
-				}))
-			}
-		}
-		old := b.readers[format]
-		takes := func(t *testing.T, data []byte) (any, error) {
-			if doc := asObject(decode(t, data)); doc["schema"] == states {
-				return doc, nil
-			}
-			return old(t, data)
-		}
+		b.files = append(b.files, newer...)
 		b.readers[format] = takes
 		b.passes(t, format+", with a reader that takes it")
-		b.readers[format] = refusing(takes, states)
+		b.readers[format] = refusing(takes, next)
 		b.fails(t, "with a reader that refuses it", name(next)+": niwa's reader refuses the file")
 		b.readers[format] = dropping(takes, "added")
 		b.fails(t, "with a reader that drops its member", name(next)+": niwa's reader doesn't give back the member added")
