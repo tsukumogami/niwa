@@ -106,24 +106,59 @@ func TestRefusedLaunch_SendsNoLookups(t *testing.T) {
 	}
 }
 
-// With disk to spare the sweep in front of a launch asks as before.
-func TestRefusedLaunch_WithDiskToSpareTheSweepAsks(t *testing.T) {
-	_, f, sts := newRefusedLaunchFixture(t, 2)
-	dispatchDetach = true
-	stubFree(t, 1000<<30, nil)
-	gh := newFakeGitHub(t, noPullRequests)
+// A launch that isn't refused has a sweep that asks as before: one with disk
+// to spare, and one that skips the check.
+func TestRefusedLaunch_OneThatGoesAheadAsks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		free uint64
+		skip bool
+	}{
+		{"with disk to spare", 1000 << 30, false},
+		{"with --skip-admission under the floor", 1 << 30, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, f, sts := newRefusedLaunchFixture(t, 2)
+			dispatchDetach = true
+			prev := dispatchSkipAdmission
+			dispatchSkipAdmission = tc.skip
+			t.Cleanup(func() { dispatchSkipAdmission = prev })
+			stubFree(t, tc.free, nil)
+			gh := newFakeGitHub(t, noPullRequests)
 
-	var err error
-	stderr := captureOSStderr(t, func() { _, _, err = runDispatchCmd(t, "do a thing") })
-	if err != nil {
-		t.Fatalf("dispatch: %v\n%s", err, stderr)
+			var err error
+			stderr := captureOSStderr(t, func() { _, _, err = runDispatchCmd(t, "do a thing") })
+			if err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			if got := gh.asked(); len(got) != len(sts) {
+				t.Errorf("the sweep sent %d requests, want one a branch: %q", len(got), got)
+			}
+			assertWorktreesGone(t, sts)
+			assertBranchesKept(t, f, sts)
+			if strings.Contains(stderr, "asked GitHub nothing") {
+				t.Errorf("a sweep that asked says it didn't:\n%s", stderr)
+			}
+		})
 	}
+}
+
+// create passes its own --skip-admission to the sweep, as dispatch does.
+func TestRefusedLaunch_CreateSkippingTheCheckAsks(t *testing.T) {
+	_, _, sts := newRefusedLaunchFixture(t, 2)
+	stubFree(t, 1<<30, nil)
+	gh := newFakeGitHub(t, noPullRequests)
+	prev := createSkipAdmission
+	createSkipAdmission = true
+	t.Cleanup(func() { createSkipAdmission = prev })
+
+	cmd := &cobra.Command{}
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetContext(context.Background())
+	// The sweep comes before anything create could fail on past the check.
+	captureOSStderr(t, func() { _ = runCreate(cmd, nil) })
 	if got := gh.asked(); len(got) != len(sts) {
 		t.Errorf("the sweep sent %d requests, want one a branch: %q", len(got), got)
-	}
-	assertWorktreesGone(t, sts)
-	assertBranchesKept(t, f, sts)
-	if strings.Contains(stderr, "asked GitHub nothing") {
-		t.Errorf("a sweep that asked says it didn't:\n%s", stderr)
 	}
 }

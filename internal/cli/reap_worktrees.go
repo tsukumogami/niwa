@@ -68,12 +68,19 @@ func sweepHookWorktrees(workspaceRoot, jobsDir string, now time.Time, stderr io.
 
 // sweepBeforeLaunch is sweepHookWorktrees in front of a launch. While free
 // disk is under the launch floor it asks GitHub nothing, so a launch refused
-// for low disk sends no pull request lookups. The finished worktrees still
-// go, since that frees disk. A branch only a pull request could prove merged
-// stays, and no later sweep looks at it, since its worktree is gone.
-func sweepBeforeLaunch(workspaceRoot string) {
+// or deferred for low disk sends no pull request lookups. The finished
+// worktrees still go, since that frees disk. A branch only a pull request
+// could prove merged stays, and no later sweep looks at it, since its worktree
+// is gone.
+//
+// A launch with --skip-admission goes ahead under the floor, so its sweep
+// asks. One the sweep itself brings over the floor goes ahead too, with those
+// branches kept: each branch is judged as its worktree goes, before the sweep
+// can know how much disk it will have freed.
+func sweepBeforeLaunch(workspaceRoot string, skipAdmission ...bool) {
 	budget := &askBudget{limit: sweepRequestLimit}
-	if underLaunchFloor(workspaceRoot) {
+	skipped := len(skipAdmission) > 0 && skipAdmission[0]
+	if !skipped && underLaunchFloor(workspaceRoot) {
 		budget.stop = lookupsOff
 	}
 	sweepWorkspaceWorktrees(workspaceRoot, defaultJobsDir(), time.Now(), os.Stderr, budget)

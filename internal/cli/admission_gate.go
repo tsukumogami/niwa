@@ -83,8 +83,8 @@ func readAdmission(w io.Writer, gc *config.GlobalConfig, workspaceRoot string) (
 // underLaunchFloor reports whether free disk is under the floor a launch in
 // workspaceRoot would be held to. It is a reading ahead of the check itself:
 // it prints and records nothing, and one that fails, the check turned off, or
-// a machine config that doesn't load, is not under it. --skip-admission
-// doesn't change the answer.
+// a machine config that doesn't load, is not under it. It knows nothing of
+// --skip-admission, which is the caller's to weigh.
 func underLaunchFloor(workspaceRoot string) bool {
 	gc, err := config.LoadGlobalConfig()
 	if err != nil || gc == nil {

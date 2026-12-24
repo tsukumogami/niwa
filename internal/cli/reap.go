@@ -1296,8 +1296,10 @@ func newBackstopActor(ctx context.Context, workspaceRoot, jobsDir string, now ti
 // start of niwa create so session fan-out self-bounds (DESIGN Decision 6, R5,
 // R11). It NEVER returns an error: a reap failure must not block create.
 // Failures are swallowed (the on-demand `niwa reap` surfaces them); only
-// successful reclamations are noted on stderr.
-func reapOpportunistically(workspaceRoot string) {
+// successful reclamations are noted on stderr. skipAdmission is the launch's
+// --skip-admission, for sweepBeforeLaunch; a launch without the flag leaves it
+// out.
+func reapOpportunistically(workspaceRoot string, skipAdmission ...bool) {
 	if workspaceRoot == "" {
 		return
 	}
@@ -1306,7 +1308,7 @@ func reapOpportunistically(workspaceRoot string) {
 		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", n)
 	}
 	// The worktree sweep prints a line per worktree it removes.
-	sweepBeforeLaunch(workspaceRoot)
+	sweepBeforeLaunch(workspaceRoot, skipAdmission...)
 }
 
 // reapBeforeDispatch is reapOpportunistically for niwa dispatch: the same
@@ -1315,8 +1317,8 @@ func reapOpportunistically(workspaceRoot string) {
 // the caller to print: every pass that ran has one, with or without an over
 // command, and it is empty when no pass ran. The caller prints it, not this,
 // because a dispatch admission refuses prints the refusal first and this line
-// after it.
-func reapBeforeDispatch(workspaceRoot string) string {
+// after it. skipAdmission is as in reapOpportunistically.
+func reapBeforeDispatch(workspaceRoot string, skipAdmission ...bool) string {
 	if workspaceRoot == "" {
 		return ""
 	}
@@ -1324,7 +1326,7 @@ func reapBeforeDispatch(workspaceRoot string) string {
 	if err == nil && res.Reaped > 0 {
 		fmt.Fprintf(os.Stderr, "niwa: reaped %d orphaned ephemeral instance(s)\n", res.Reaped)
 	}
-	sweepBeforeLaunch(workspaceRoot)
+	sweepBeforeLaunch(workspaceRoot, skipAdmission...)
 	if err == nil && !res.SettingsInvalid {
 		return countPass(workspaceRoot, res).dispatchLine()
 	}

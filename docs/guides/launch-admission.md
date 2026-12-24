@@ -79,8 +79,9 @@ looked up is listed as kept, and the block says pull requests weren't checked.
 `niwa reap --verdict-only <instance>` does look them up, for that one instance.
 The reap before the refusal sends no pull request lookups either: while free
 disk is under the floor, its
-[sweep of session worktrees](worktree.md#the-worktree-branch-in-git) removes finished
-worktrees without asking GitHub about their branches.
+[sweep of session worktrees](worktree.md#the-worktree-branch-in-git) removes
+finished worktrees without asking GitHub about their branches. With
+`--skip-admission` the launch isn't refused, and its sweep asks as usual.
 
 ```
 way out (the opportunistic reap has already run; nothing here is removed):

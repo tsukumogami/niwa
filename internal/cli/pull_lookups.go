@@ -182,7 +182,7 @@ type storedAnswer[V any] struct {
 // get returns the stored answer to key, or asks and stores it. Everyone who
 // waited gets what the one who asked got, its error included. A question sent
 // is stored whatever came of it, a timeout too; one that ran out of time
-// before it was sent isn't.
+// before a request it still needed was sent isn't.
 func (s *answerStore[K, V]) get(ctx context.Context, key K, ask func() (V, error)) (V, error) {
 	s.mu.Lock()
 	a, known := s.asks[key]
