@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -19,11 +18,14 @@ import (
 
 // observerStopFacts is observe.Config's StopFacts. The wake pass's record is
 // read under home; the transcript and the over mark's ledger are read under
-// the current user's home, which is the same one when the observer runs.
-func observerStopFacts(home string) func(observe.Marker, time.Time) observe.StopFacts {
+// the current user's home, which is the same one when the observer runs. The
+// transcript is read through transcripts, nil for a fresh read each time.
+func observerStopFacts(home string, transcripts *transcriptMemory) func(observe.Marker, time.Time) observe.StopFacts {
 	return func(m observe.Marker, now time.Time) observe.StopFacts {
+		v := observerView(m)
+		v.transcripts = transcripts
 		return observe.StopFacts{
-			StopNote:   observerStopNote(observerView(m), now),
+			StopNote:   observerStopNote(v, now),
 			Over:       observerOver(m, now),
 			WakeRecord: observerWakeRecord(home, m.SessionID),
 		}
@@ -108,7 +110,7 @@ func (first firstNote) settle(v workerView, now time.Time) observe.NoteFact {
 // and one can't be ruled out: the transcript can't be read or doesn't reach
 // back to since, or holds a line that could be one with no time before it.
 func ranSince(v workerView, since time.Time) (ran, known bool) {
-	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID), activity.MaxRead)
+	res, err := v.transcripts.scan(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if err != nil {
 		return false, false
 	}

@@ -460,6 +460,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	answers := &observerAnswers{home: home, log: log}
 	jobsDir := jobsDirFor(home)
 	orphan := newOrphanFacts(home, jobsDir)
+	transcripts := newTranscriptMemory()
 	return observe.Config{
 		Home: home,
 		Host: host,
@@ -482,8 +483,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
 		// The same facts for a stopped or stalled session, where a long
-		// transcript can be settled as quiet.
-		BringBackFacts: observerBringBackFacts,
+		// transcript can be settled as quiet. They and StopFacts share one
+		// memory of the transcripts they read; Facts and StopStanding, which
+		// a dialog is acted on, read afresh.
+		BringBackFacts: observerBringBackFacts(transcripts),
 		// Whether a PermissionRequest hook among the session's recorded
 		// plugin directories owns its dialogs (observe_prompt_owner.go).
 		PromptOwner: observerPromptOwner,
@@ -494,7 +497,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// (observe_bringback.go). Holder stays unset: niwa has no way yet to
 		// tell whether another program holds a session, so none is ever
 		// recorded as one niwa would bring back.
-		StopFacts: observerStopFacts(home),
+		StopFacts: observerStopFacts(home, transcripts),
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed
 		// host.
@@ -510,7 +513,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		NeedsConnected: answers.needsConnected,
 		AnswersActive:  answers.active,
 		PassBegin:      answers.begin,
-		PassEnd:        answers.end,
+		PassEnd: func() {
+			answers.end()
+			transcripts.endPass()
+		},
 		// The orphan path's facts for an idle worker (observe_orphan.go)
 		// and the workspace's question-owner command (answers.go). They
 		// only read: the orphan path records what it would send and sends
@@ -606,20 +612,27 @@ func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 // once it can't be newer than observe.PersonWindow (activity.QuietBeyondRead):
 // the window is all a turn holds a session for. Otherwise a long session
 // nobody types in could never be brought back. Such a fact has no time.
-func observerBringBackFacts(m observe.Marker, now time.Time) observe.SessionFacts {
-	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
-	if err != nil || c.SessionID != m.SessionID {
-		return observe.SessionFacts{}
+//
+// The transcript is read through transcripts, nil for a fresh read each time.
+// These facts are recorded and nothing acts on them; an act has to read them
+// again without it.
+func observerBringBackFacts(transcripts *transcriptMemory) func(observe.Marker, time.Time) observe.SessionFacts {
+	return func(m observe.Marker, now time.Time) observe.SessionFacts {
+		c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
+		if err != nil || c.SessionID != m.SessionID {
+			return observe.SessionFacts{}
+		}
+		c.transcripts = transcripts
+		person, unattributed, res := scanPersonTurn(c, now)
+		f := factsFromDocument(sessionFactsWith(c, activityDoc(person, unattributed)))
+		if activity.QuietBeyondRead(res, person, now, observe.PersonWindow) {
+			f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
+		}
+		if activity.QuietBeyondRead(res, unattributed, now, observe.PersonWindow) {
+			f.LastUnattributedActivity = observe.Fact[time.Time]{OK: true}
+		}
+		return f
 	}
-	person, unattributed, res := scanPersonTurn(c, now)
-	f := factsFromDocument(sessionFactsWith(c, activityDoc(person, unattributed)))
-	if activity.QuietBeyondRead(res, person, now, observe.PersonWindow) {
-		f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
-	}
-	if activity.QuietBeyondRead(res, unattributed, now, observe.PersonWindow) {
-		f.LastUnattributedActivity = observe.Fact[time.Time]{OK: true}
-	}
-	return f
 }
 
 // verbObserve names the observer in the refusals a facts read can build; none

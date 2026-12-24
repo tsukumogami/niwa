@@ -188,7 +188,7 @@ func TestObserverStopFactsFollowANewID(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Minute)
 	p := sessionattach.TranscriptPath(rf.home, rf.instancePath(), retaskResumedSID)
 	writeTestFile(t, p, labelledTurn(at.Add(-time.Hour), "human"))
-	facts := observerStopFacts(rf.home)
+	facts := observerStopFacts(rf.home, nil)
 	for by, want := range map[string]observe.NoteKind{workspace.StopNoteByNiwaStop: observe.NoteStanding, retaskCallerCLI: observe.NoteRetask} {
 		rf.writeStopNote(t, workspace.StopNote{SessionID: resumeTestSessionID, PriorClass: stopPriorIdle, By: by, WrittenAt: at})
 		if got := facts(unstickMarker(rf), time.Now()).StopNote.Kind; got != want {

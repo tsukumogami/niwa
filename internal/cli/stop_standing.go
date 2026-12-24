@@ -135,7 +135,7 @@ func standingFrom(read stopNoteRead, v workerView, now time.Time) standingStop {
 			return standingStop{}
 		}
 	}
-	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID), activity.MaxRead)
+	res, err := v.transcripts.scan(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if err != nil {
 		return unknown(fmt.Sprintf("its transcript can't be read (%v)", err))
 	}

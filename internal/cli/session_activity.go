@@ -115,7 +115,7 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 	if c.InstancePath == "" {
 		return activity.Result{}, false
 	}
-	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""), activity.MaxRead)
+	res, err := c.transcripts.scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""))
 	if err != nil {
 		return activity.Result{}, false
 	}

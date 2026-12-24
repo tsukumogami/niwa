@@ -567,6 +567,11 @@ type workerView struct {
 	// Only watch sets it: a review's continuation is withheld what its stage
 	// was.
 	WithholdCredentials bool
+
+	// transcripts holds the transcript reads the observer keeps between
+	// passes. Only observerStopFacts sets it, for what it records; nil, as
+	// everywhere niwa acts, reads the file each time.
+	transcripts *transcriptMemory
 }
 
 // running is the id the worker's session runs under now: RunningID, or
