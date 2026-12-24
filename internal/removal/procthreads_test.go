@@ -285,8 +285,8 @@ func TestReadProcWaitsOnceForAllUnclearProcessesAndThenFails(t *testing.T) {
 	}
 }
 
-// So it is when its threads also change: such a process never fails the
-// listing.
+// A process one of whose threads refuses the read is left out even when
+// another thread gives no clear answer: it never fails the listing.
 func TestReadProcLeavesOutARefusingProcessWhoseThreadsChange(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 9))
@@ -310,16 +310,41 @@ func TestReadProcFailsWhenARunningThreadGivesNoAnswer(t *testing.T) {
 	wantFailed(t, root, "process 501 after 10 looks: its threads kept changing")
 }
 
-// A program that changed only its effective user isn't niwa's to read.
-func TestReadProcLeavesOutAProcessWithAnotherEffectiveUser(t *testing.T) {
+// The kernel lets a user read a process only when its real, effective and
+// saved users are all that user. The file-system user plays no part.
+func TestReadProcReadsOnlyAProcessWhollyOfItsUser(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every user's processes")
 	}
+	for i, name := range []string{"real", "effective", "saved", "file-system"} {
+		t.Run(name, func(t *testing.T) {
+			root, dir := endedFirstThread(t, os.Geteuid())
+			fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/ws")
+			uids := []int{os.Geteuid(), os.Geteuid(), os.Geteuid(), os.Geteuid()}
+			uids[i]++
+			rewrite(t, filepath.Join(dir, "status"), fmt.Sprintf("Uid:\t%d\t%d\t%d\t%d\n", uids[0], uids[1], uids[2], uids[3]))
+			want := ""
+			if name == "file-system" {
+				want = "/ws"
+			}
+			wantListed(t, root, want)
+		})
+	}
+}
+
+// A process whose stat is refused isn't niwa's to read.
+func TestReadProcLeavesOutAProcessWhoseStatIsRefused(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
-	removeAll(t, filepath.Join(dir, "task"))
-	rewrite(t, filepath.Join(dir, "task"), "")
-	uid := os.Geteuid()
-	rewrite(t, filepath.Join(dir, "status"), fmt.Sprintf("Uid:\t%d\t%d\t%d\t%d\n", uid, uid+1, uid, uid+1))
+	refused := false
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(dir, "cwd") {
+			refused = true
+		}
+		if refused && filepath.Dir(name) == dir {
+			return syscall.EACCES
+		}
+		return nil
+	})
 	wantListed(t, root, "")
 }
 
@@ -356,17 +381,56 @@ func TestReadProcReadsAProcessAgainWhenItsFirstThreadEndsDuringTheRead(t *testin
 	wantListed(t, root, "/ws")
 }
 
+// Root isn't refused the descriptors of a first thread that has ended, but
+// finds none.
+func TestReadProcReadsAProcessAgainWhenItsDescriptorsAreGone(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	removeAll(t, dir)
+	fakeThread(t, dir, 602, statLine(602, "make", 500, 9), "/ws")
+	fakeProc(t, root, endedPID, statLine(endedPID, "make", 500, endedTicks), "/ws", map[string]string{"3": "/ws/out.o"})
+	rewrite(t, filepath.Join(dir, "status"), fmt.Sprintf("Uid:\t%d\t%[1]d\t%[1]d\t%[1]d\n", os.Geteuid()))
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(dir, "cwd") {
+			rewrite(t, filepath.Join(dir, "stat"), endedLineOf(endedPID, endedTicks, 2))
+			removeAll(t, filepath.Join(dir, "fd", "3"))
+		}
+		return nil
+	})
+	wantListed(t, root, "/ws")
+}
+
+// The first thread can end during the read and an exec take over the pid
+// before the look at the process. It then runs, but the read missed files.
+func TestReadProcReadsARunningProcessAgainWhenFilesWereMissing(t *testing.T) {
+	root, dir := endedFirstThread(t, os.Geteuid())
+	removeAll(t, dir)
+	fakeProc(t, root, endedPID, statLine(endedPID, "cc", 500, endedTicks), "/ws", map[string]string{"3": "/ws/out.o"})
+	reads := 0
+	onProcRead(t, func(name string) error {
+		if name == filepath.Join(dir, "fd", "3") {
+			if reads++; reads <= 2 {
+				return syscall.ENOENT
+			}
+		}
+		return nil
+	})
+	wantListed(t, root, "/ws")
+}
+
 // An exec can finish between the failed read and the look at the process,
-// which then runs and is read again.
+// which then runs and is read again, more than once if need be.
 func TestReadProcReadsAProcessAgainWhenAnExecHasJustFinished(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	removeAll(t, dir)
 	fakeProc(t, root, endedPID, statLine(endedPID, "cc", 500, endedTicks), "/ws", map[string]string{"3": "/ws/out.o"})
-	failed := false
+	reads := 0
 	onProcRead(t, func(name string) error {
-		if name == filepath.Join(dir, "cwd") && !failed {
-			failed = true
-			return syscall.ENOENT
+		// The listing's own read, the check for a refusal, and all but the
+		// last of readRunning's.
+		if name == filepath.Join(dir, "cwd") {
+			if reads++; reads < 2+runningReads {
+				return syscall.ENOENT
+			}
 		}
 		return nil
 	})
@@ -374,8 +438,8 @@ func TestReadProcReadsAProcessAgainWhenAnExecHasJustFinished(t *testing.T) {
 }
 
 // The refusal of a thread that has begun to end says nothing about the
-// process, so the next thread is asked.
-func TestReadProcAsksTheNextThreadWhenOneEndsDuringItsRead(t *testing.T) {
+// process. A thread it started is found by the next look.
+func TestReadProcLooksAgainWhenAThreadEndsDuringItsRead(t *testing.T) {
 	root, dir := endedFirstThread(t, os.Geteuid())
 	first := fakeThread(t, dir, 601, statLine(601, "make", 500, 8), "/gone")
 	onProcRead(t, func(name string) error {

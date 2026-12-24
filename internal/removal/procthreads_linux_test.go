@@ -235,6 +235,28 @@ func TestSessionOwnsProcess_AnEndedFirstThreadsEmptyEnvironmentIsReadFromAnother
 	}
 }
 
+// A look that gives no clear answer is followed by a wait and another look.
+func TestSessionOwnsProcess_AnUnclearLookIsRepeated(t *testing.T) {
+	_, cmd := threadChild(t, firstThreadEnds, SessionEnvVar+"=sess-a")
+	start, err := processStart(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pauses := countPauses(t)
+	orig := procReadFile
+	t.Cleanup(func() { procReadFile = orig })
+	procReadFile = func(path string) ([]byte, error) {
+		if *pauses == 0 && strings.HasSuffix(path, "/environ") {
+			return nil, syscall.ESRCH
+		}
+		return orig(path)
+	}
+	got, why := SessionOwnsProcess(Process{PID: cmd.Process.Pid, Start: start}, []string{"sess-a"})
+	if got != OwnedBySession || *pauses != 1 {
+		t.Errorf("got %v (%s) after %d waits, want owned after one", got, why, *pauses)
+	}
+}
+
 // One that refuses to be read isn't gone: niwa can't tell whose it is.
 func TestSessionOwnsProcess_AProcessThatRefusesToBeReadIsNotGone(t *testing.T) {
 	if os.Geteuid() == 0 {

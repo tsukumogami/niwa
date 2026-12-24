@@ -52,9 +52,9 @@ func processStart(pid int) (time.Time, error) {
 // process whose every thread has ended is returned as ErrNoProcess, since it
 // is gone for every purpose the caller has (niwa#1500). One whose first thread
 // alone has ended answers the same way, so its environment is then read from
-// a thread that still runs (niwa#1778). Without that, SessionOwnsProcess's one caller, discard's hook
-// wait (waitSessionProcesses in internal/cli), would be told that a process it
-// goes on listing is gone, and would wait its full time.
+// a thread that still runs (niwa#1778). Without that, SessionOwnsProcess's one
+// caller, discard's hook wait (waitSessionProcesses in internal/cli), would be
+// told that a process it goes on listing is gone, and would wait its full time.
 func readProcessIdentity(pid int) (processIdentity, error) {
 	if pid <= 0 {
 		return processIdentity{}, ErrNoProcess

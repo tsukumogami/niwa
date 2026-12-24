@@ -405,8 +405,10 @@ func procVanished(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
 
-// procSkippable reports whether a /proc read error means the process is
-// gone or not ours to read, which drops it rather than failing the listing.
+// procSkippable reports whether a /proc read error can mean that the process
+// is gone or not ours to read. Such an error doesn't fail the listing by
+// itself; for the working directory and descriptors, readHeldAgain settles
+// what it means.
 func procSkippable(err error) bool {
 	return procVanished(err) || errors.Is(err, fs.ErrPermission)
 }

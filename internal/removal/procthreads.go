@@ -27,8 +27,8 @@ const (
 	threadPause = 5 * time.Millisecond
 
 	// runningReads is how often readRunning reads a process that runs but
-	// fails the read. One read can fall just before an exec that brings the
-	// process's first thread back.
+	// fails the read, or answers it in part. One read can fall just before an
+	// exec that brings the process's first thread back.
 	runningReads = 3
 )
 
@@ -125,7 +125,9 @@ func readableByUser(dir string, pid int) (bool, error) {
 // one that isn't counts only from a process or thread that hasn't ended.
 //
 // ErrNoProcess means the process is gone: every thread has ended, or the pid
-// is free or belongs to a process with another start time. errWithheld means
+// is free or belongs to a process with another start time. A process that runs
+// and is reported gone by runningReads reads in a row counts as gone too, as a
+// single such read did before threads were looked at. errWithheld means
 // it runs and refuses the read, and errUnclear that another look may tell more.
 // Any other error means the process is still there and can't be read.
 func readRunning(dir string, pid int, ticks uint64, read func(from string) (whole bool, err error)) error {
@@ -140,11 +142,13 @@ func readRunning(dir string, pid int, ticks uint64, read func(from string) (whol
 			return err
 		case st.ticks != ticks:
 			return ErrNoProcess
-		case readErr == nil && (whole || !st.ending):
+		case readErr == nil && whole:
 			return nil
 		case st.ending:
 			return lookThroughThreads(dir, pid, ticks, read)
 		case reads < runningReads:
+		case readErr == nil:
+			return nil
 		case procVanished(readErr):
 			return ErrNoProcess
 		default:
