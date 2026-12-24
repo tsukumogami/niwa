@@ -20,6 +20,13 @@ var clone = map[string]string{
 	consumerDir + "/main.go": "package main\n\nimport \"example.com/lib\"\n\nfunc main() { println(lib.Answer()) }\n",
 }
 
+// The go command gets nothing over the network here.
+func TestMain(m *testing.M) {
+	os.Setenv("GOPROXY", "off")
+	os.Setenv("GOSUMDB", "off")
+	os.Exit(m.Run())
+}
+
 const didNotRun = "compat-last-release: did not run: "
 
 // newClone commits the clone's files, with changes in place of its own, and
@@ -175,16 +182,5 @@ func TestEarlierRelease(t *testing.T) {
 	run(t, shallow, "tag", "v1.0.0")
 	if tag, why, err := earlierRelease(t.Context(), shallow); err != nil || tag != "" || why != checkrun.ReleaseUnfetchable {
 		t.Errorf("in a shallow clone, earlierRelease gave %q, %q and %v", tag, why, err)
-	}
-}
-
-// Once a release holds the outside program, the check fails rather than
-// leave out the comparison it can't make yet.
-func TestAReleaseToCompareWithFails(t *testing.T) {
-	root := newClone(t, nil)
-	run(t, root, "tag", "v1.1.0")
-	run(t, root, "commit", "-q", "--allow-empty", "-m", "next")
-	if out, err := check(t, root); err == nil || strings.Contains(out, "did not run") {
-		t.Errorf("the check returned %v and printed\n%s", err, out)
 	}
 }

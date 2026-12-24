@@ -5,9 +5,12 @@
 //
 // compatibility builds and vets the program in compat/consumer, which is
 // outside niwa's module, against the working tree's tracked files, for every
-// platform niwa releases. The comparison with the last release isn't made
-// yet; until a release holds that program there is nothing to compare with,
-// and the check says it did not run.
+// platform niwa releases. Then it compares the library with the last release:
+// it builds that release's own copy of the program against the same files, and
+// looks for every name the release exports. A name that is gone or changed
+// fails the check unless compat/breaking.txt declares it. Until a release
+// holds the program there is nothing to compare with, and the check says it
+// did not run. It writes nothing in the repository.
 package main
 
 import (
@@ -57,48 +60,66 @@ func main() {
 
 // compatibility makes the check on the checkout at root.
 func compatibility(ctx context.Context, out io.Writer, root string) error {
-	if err := build(ctx, out, root); err != nil {
-		return err
-	}
-	tag, why, err := earlierRelease(ctx, root)
-	if err != nil {
-		return err
-	}
-	if why != "" {
-		return checkrun.Report(out, root, lastRelease, why)
-	}
-	return fmt.Errorf("%s holds an outside program, and this check can't compare with it yet", tag)
-}
-
-// build builds and vets the working tree's outside program against the
-// checkout for each platform.
-func build(ctx context.Context, out io.Writer, root string) error {
 	work, err := os.MkdirTemp("", "compat-check-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(work)
-	c, err := modserve.Prepare(ctx, root, filepath.Join(root, filepath.FromSlash(consumerDir)), work)
+	checkout := filepath.Join(work, "checkout")
+	now, err := modserve.Publish(ctx, root, checkout)
+	if err != nil {
+		return err
+	}
+	// A program that doesn't build says little about which name broke, so the
+	// comparison is made all the same.
+	built := build(ctx, out, now, root, filepath.Join(checkout, "consumer"))
+	tag, why, err := earlierRelease(ctx, root)
+	if err != nil {
+		return errors.Join(built, err)
+	}
+	if why != "" {
+		return errors.Join(built, checkrun.Report(out, root, lastRelease, why))
+	}
+	c, err := newComparison(ctx, root, tag, now, filepath.Join(work, "release"))
+	if err != nil {
+		return errors.Join(built, err)
+	}
+	return errors.Join(built, c.run(ctx, out))
+}
+
+// build builds and vets the working tree's outside program against now for
+// each platform, from a copy at dir.
+func build(ctx context.Context, out io.Writer, now *modserve.Module, root, dir string) error {
+	c, err := now.Use(ctx, filepath.Join(root, filepath.FromSlash(consumerDir)), dir)
 	if err != nil {
 		return err
 	}
 	for _, p := range platforms {
-		goos, goarch, _ := strings.Cut(p, "/")
-		env := []string{"GOOS=" + goos, "GOARCH=" + goarch}
-		for _, args := range [][]string{{"build", "-o", os.DevNull, "./..."}, {"vet", "./..."}} {
-			if _, err := c.Go(ctx, env, args...); err != nil {
-				return fmt.Errorf("the outside program doesn't pass go %s for %s: %w", args[0], p, err)
-			}
+		if err := passes(ctx, c, p); err != nil {
+			return fmt.Errorf("the outside program %w", err)
 		}
 		fmt.Fprintf(out, "the outside program builds and vets against the checkout for %s\n", p)
 	}
 	return nil
 }
 
+// passes builds and vets an outside program for platform.
+func passes(ctx context.Context, c *modserve.Consumer, platform string) error {
+	goos, goarch, _ := strings.Cut(platform, "/")
+	env := []string{"GOOS=" + goos, "GOARCH=" + goarch}
+	for _, args := range [][]string{{"build", "-o", os.DevNull, "./..."}, {"vet", "./..."}} {
+		if _, err := c.Go(ctx, env, args...); err != nil {
+			return fmt.Errorf("doesn't pass go %s for %s: %w", args[0], platform, err)
+		}
+	}
+	return nil
+}
+
 var releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
-// earlierRelease is the newest release among the commit's ancestors that
-// holds an outside program, or why there is none to compare with. A tag on
+// earlierRelease is the newest release among the commit's ancestors, or why
+// there is none to compare with: none of them holds an outside program. When
+// only an older one does, the program was lost, which is an error. A tag on
 // the commit itself is the release being made, not an earlier one.
 func earlierRelease(ctx context.Context, root string) (tag string, why checkrun.Condition, err error) {
 	shallow, err := git(ctx, root, "rev-parse", "--is-shallow-repository")
@@ -116,14 +137,19 @@ func earlierRelease(ctx context.Context, root string) (tag string, why checkrun.
 	if err != nil {
 		return "", "", err
 	}
-	for _, tag := range releases(merged) {
+	earlier := releases(merged)
+	for _, tag := range earlier {
 		held, err := git(ctx, root, "ls-tree", "--name-only", "refs/tags/"+tag, "--", consumerDir+"/go.mod")
 		if err != nil {
 			return "", "", err
 		}
-		if held != "" {
-			return tag, "", nil
+		if held == "" {
+			continue
 		}
+		if tag != earlier[0] {
+			return "", "", fmt.Errorf("%s, the last release, has no %s, which %s has: there is nothing to compare with", earlier[0], consumerDir, tag)
+		}
+		return tag, "", nil
 	}
 	return "", checkrun.NoEarlierRelease, nil
 }
