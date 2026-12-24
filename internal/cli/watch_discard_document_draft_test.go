@@ -222,3 +222,57 @@ func TestDocumentPass_KeepsAnUncommittedDraft(t *testing.T) {
 		t.Errorf("the pass doesn't say the draft kept the instance:\n%s", out)
 	}
 }
+
+// dropSession takes the session's job entry away, as dismissing it in Claude
+// Code's agent view does.
+func (f *docDraftEnv) dropSession(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(f.jobsDir, f.rec.ShortID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session that ended leaves its draft uncommitted, so the removal rule keeps
+// its instance. Every later pass leaves the record and the koto store with it,
+// so the handle still reaches the draft, and once the draft is moved out the
+// next pass takes all three.
+func TestDocumentPass_KeepsTheRecordAndStoreWithTheInstance(t *testing.T) {
+	f := newDocDraftEnv(t)
+	writeTestFile(t, f.draft, docDraftText)
+	f.dropSession(t)
+	for pass := 1; pass <= 2; pass++ {
+		out := f.docs.mustRun(t)
+		inst, rec, store := f.left(t)
+		if !inst {
+			t.Fatalf("pass %d removed the instance, draft and all:\n%s", pass, out)
+		}
+		if !rec || !store {
+			t.Fatalf("pass %d kept the instance (record left: %v, store left: %v): a watch pass still deletes the staged record and the session's koto store\n%s", pass, rec, store, out)
+		}
+		line := ""
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "niwa watch: kept staged document session for ") {
+				line = l
+			}
+		}
+		for _, want := range []string{"(handle " + f.rec.Handle + ")", "untracked files: docs/prds/PRD-alpha.md", f.rec.InstancePath, "niwa watch discard"} {
+			if !strings.Contains(line, want) {
+				t.Errorf("pass %d's kept line lacks %q: %q\n%s", pass, want, line, out)
+			}
+		}
+		if strings.Contains(out, "niwa watch: discarding") {
+			t.Errorf("pass %d says it discards a session it kept:\n%s", pass, out)
+		}
+	}
+	if listed, _ := runStagedList(t, false); !strings.Contains(listed, f.rec.Handle) {
+		t.Errorf("niwa watch staged doesn't list the session:\n%s", listed)
+	}
+
+	if err := os.Remove(f.draft); err != nil {
+		t.Fatal(err)
+	}
+	out := f.docs.mustRun(t)
+	if inst, rec, store := f.left(t); inst || rec || store {
+		t.Errorf("with the draft gone, instance %v, record %v, store %v left; want all gone\n%s", inst, rec, store, out)
+	}
+}
