@@ -1788,8 +1788,9 @@ session's id. So right before anything in it is removed, niwa checks that:
 
 - no other directory under the jobs root matches the session's id, and a
   `state.json` in this one, when there is one, names the session;
-- Claude Code lists neither the session nor any other the directory could
-  belong to, and no other session record of the workspace could name it;
+- Claude Code lists neither the session nor any other the directory could belong
+  to, and no other session record of the workspace could name it. `niwa cleanup`
+  also looks for the id the session was continued under;
 - no process works in it or holds a file in it open. A process niwa isn't allowed
   to read isn't seen, as in every other removal;
 - it passes the same check for links, owners and modes as before a `claude rm`;
@@ -1861,6 +1862,15 @@ Its limits:
   removes it and records the commit.
 - niwa doesn't look for a job directory that no instance or session record of the
   workspace leads to.
+
+**A session continued under a new id.** `niwa cleanup` removes a session Claude
+Code continued under a new id as it does any other, when the job record ties the
+new id to the recorded one the way [`niwa retask`](#niwa-retask) reads it.
+Without that tie, a row with the session's short id and another session id is
+another session's, and cleanup refuses. The job record goes first when a job
+directory is removed, so after a removal that stopped part way niwa knows only
+the recorded id. The next cleanup then goes on only when Claude Code lists
+nothing under the recorded id or the short id.
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -2867,7 +2877,13 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   WorktreeCreate hook made (with the session id the hook recorded for it, when
   it has one; the line then names the worktree directory);
 - `NIWA_SESSION_IDS`, the session ids niwa maps to that instance,
-  space-separated, empty when there are none;
+  space-separated, empty when there are none. For a session Claude Code
+  continued under a new id, `niwa cleanup` passes both ids, the one niwa
+  recorded first and then the one the session runs under. The command may know
+  only one of them, so it should answer an id it doesn't know as "nothing to
+  keep", unless it has a reason of its own to keep the instance. A command
+  that refuses every id it doesn't know keeps such a session from ever being
+  cleaned up;
 - `NIWA_REMOVE_SESSIONS_ENDED`, `1` when the sessions mapped to the path have
   ended, and empty otherwise. What counts depends on who asked:
   - The automatic reap sets it only when every mapped session is gone. A unit
@@ -2983,7 +2999,8 @@ worktree is removed. `niwa destroy` asks it
 once per instance before any prompt, and lists its reason with every other one
 it found instead of printing the `niwa: kept` line; `--force` overrides it.
 `niwa cleanup` asks it with step `destroy`, as `niwa destroy` does, with the
-session's id and those of every other session mapped to the instance, after
+session's id (both ids of a session continued under a new one) and those of
+every other session mapped to the instance, after
 its own checks of the session's state and before the process listing, the
 unpushed-work scan and any removal. It is asked only when those checks find
 nothing. The command isn't run, and the refusal names it as not checked, while

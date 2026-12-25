@@ -509,6 +509,10 @@ type Options struct {
 	// whole line, sub-calls and commands before the assignment in a loop
 	// included.
 	setsArgv0 bool
+	// emptyCall: splitNumberWords left a call with neither words nor
+	// assignments somewhere on the line. Classify sets it to false, and
+	// every sub-call shares it; nil says nobody looked.
+	emptyCall *bool
 	// Cwd is the working directory relative write targets and refs resolve
 	// against.
 	Cwd string
@@ -590,6 +594,7 @@ func Classify(cmd string, opts Options) (res Result) {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	opts.setsArgv0 = strings.Contains(cmd, "ARGV0")
+	opts.emptyCall = new(bool)
 	facts := &lineFacts{}
 	c := run(opts, nil, func(c *classifier) {
 		sc := newScope(opts.Cwd)

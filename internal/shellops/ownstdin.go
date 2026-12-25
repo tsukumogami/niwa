@@ -585,8 +585,9 @@ func mentionsExec(w *syntax.Word) bool {
 // such a number calls it: 10<<<x is the call 10 <<<x, which runs a function
 // named 10 when one is defined. Only those two statements are rewritten,
 // not a compound command's redirects; f is changed in place, and
-// splitNumberWords reports whether anything was.
-func splitNumberWords(f *syntax.File) bool {
+// splitNumberWords reports whether anything was. A statement of redirects
+// alone without such a number is left with an empty call (Options.emptyCall).
+func (c *classifier) splitNumberWords(f *syntax.File) bool {
 	changed := false
 	syntax.Walk(f, func(n syntax.Node) bool {
 		s, ok := n.(*syntax.Stmt)
@@ -610,6 +611,9 @@ func splitNumberWords(f *syntax.File) bool {
 			s.Redirs[i] = &bare
 		}
 		if len(words) == 0 {
+			if len(call.Args) == 0 && len(call.Assigns) == 0 && c.opts.emptyCall != nil {
+				*c.opts.emptyCall = true
+			}
 			return true
 		}
 		changed = true

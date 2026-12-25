@@ -1578,7 +1578,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// sh is dash on some hosts, and dash, ash, posh and mksh take
 			// one digit before a redirect (splitNumberWords): read the
 			// text as they do too.
-			if df, err := c.parsers.parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
+			if df, err := c.parsers.parse(text, syntax.LangBash); err == nil && c.splitNumberWords(df) {
 				both(df, false, f, false)
 				return
 			}
@@ -1590,14 +1590,14 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
 		}
-		splitNumberWords(f)
+		c.splitNumberWords(f)
 		backgroundLast(f, text)
 		walk(f, true, sc)
 	default:
 		zf, zerr := c.parsers.parse(text, syntax.LangZsh)
 		bf, berr := c.parsers.parse(text, syntax.LangBash)
 		if zerr == nil {
-			splitNumberWords(zf)
+			c.splitNumberWords(zf)
 			backgroundLast(zf, text)
 		}
 		switch {
@@ -2069,7 +2069,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 		if len(c.cmds) > n && len(cmd.Args) > 0 {
 			cm := &c.cmds[n]
-			cm.Emits = emitted(s, cmd, c.captured > 0)
+			cm.Emits = c.emitted(s, cmd, c.captured > 0)
 			// A function's body was walked where it was defined; when
 			// the call's output goes to a file or a pipe, what the body
 			// writes goes there too.
@@ -2080,7 +2080,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		if c.curFunc != "" {
 			// Inside a function body, a writer's text is kept as if its
 			// output were redirected, for a call that redirects it.
-			e := emitted(s, cmd, true)
+			e := c.emitted(s, cmd, true)
 			if len(cmd.Args) > 0 {
 				// A function it calls writes for it too.
 				e = c.joinEmits(e, c.funcEmits[cmd.Args[0].Lit()])
@@ -2708,7 +2708,7 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 // reading a body counts as writing it out too when it has an operand,
 // which could name the file it writes (tee "$F", dd of="$F",
 // cp /dev/stdin "$F").
-func emitted(s *syntax.Stmt, call *syntax.CallExpr, captured bool) string {
+func (c *classifier) emitted(s *syntax.Stmt, call *syntax.CallExpr, captured bool) string {
 	args := call.Args
 	for len(args) > 0 && prefixWords[args[0].Lit()] {
 		args = args[1:]
@@ -2751,6 +2751,9 @@ func emitted(s *syntax.Stmt, call *syntax.CallExpr, captured bool) string {
 	if !out || len(words) == 0 {
 		return ""
 	}
+	if c.opts.emptyCall == nil || *c.opts.emptyCall {
+		defer leaveOutEmptyCalls(words)()
+	}
 	p := syntax.NewPrinter()
 	var b strings.Builder
 	for i, w := range words {
@@ -2761,6 +2764,32 @@ func emitted(s *syntax.Stmt, call *syntax.CallExpr, captured bool) string {
 		_ = p.Print(&b, w)
 	}
 	return b.String()
+}
+
+// leaveOutEmptyCalls takes the calls with neither words nor assignments out
+// of the statements in words, and returns what puts them back.
+// splitNumberWords gives a statement of redirects alone such a call, and the
+// printer can't print one: it asks a call for its position, which is its
+// first word's or assignment's. Without the call the statement prints as its
+// redirects.
+func leaveOutEmptyCalls(words []syntax.Node) (putBack func()) {
+	calls := map[*syntax.Stmt]*syntax.CallExpr{}
+	for _, w := range words {
+		syntax.Walk(w, func(n syntax.Node) bool {
+			if s, ok := n.(*syntax.Stmt); ok {
+				if call, ok := s.Cmd.(*syntax.CallExpr); ok && len(call.Args) == 0 && len(call.Assigns) == 0 {
+					calls[s] = call
+					s.Cmd = nil
+				}
+			}
+			return true
+		})
+	}
+	return func() {
+		for s, call := range calls {
+			s.Cmd = call
+		}
+	}
 }
 
 // prefixWords run the words after them (and their options) as the command.
