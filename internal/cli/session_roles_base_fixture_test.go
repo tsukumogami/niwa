@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -25,6 +26,8 @@ import (
 //
 //   - the launch options (the argv, the settings document and the permission
 //     mode included);
+//   - for a review, the text of the settings file its argv names, which holds
+//     the settings document;
 //   - for a review, every entry of the containment settings digest, with the
 //     bytes of each file the digest hashed.
 //
@@ -51,6 +54,7 @@ type baseFixtureFile struct {
 // baseFixture is what one launch shape produced.
 type baseFixture struct {
 	Argv           []string          `json:"argv"`
+	Settings       string            `json:"settings_file,omitempty"`
 	PermissionMode string            `json:"permission_mode"`
 	DigestEntries  []baseFixtureFile `json:"digest_entries,omitempty"`
 }
@@ -63,6 +67,8 @@ func normalizeBase(t *testing.T, s, root, home string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The workspace's directory under ~/.niwa is named from the root's path.
+	s = strings.ReplaceAll(s, hostdir.WorkspaceKey(root), "w-<key>")
 	s = strings.ReplaceAll(s, root, profileFixtureRoot)
 	// The read list names Claude Code's folders for the instance, whose names
 	// hold the instance's path and the user's id.
@@ -184,6 +190,7 @@ func TestSessionRolesBase_ReviewLaunchMatchesBase(t *testing.T) {
 	}
 	checkBaseFixture(t, "review", baseFixture{
 		Argv:           argv,
+		Settings:       normalizeBase(t, launchedSettings(t, req.Passthrough), root, home),
 		PermissionMode: argvPermissionMode(argv),
 		DigestEntries:  reviewDigestEntries(t, root, home, rec),
 	})

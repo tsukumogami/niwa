@@ -539,7 +539,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	if home, err := reviewHomeDir(); err == nil {
 		if err := watch.SweepLaunchSettings(home, root, timeNow()); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: couldn't remove settings files of sessions whose instances are gone: %s\n",
-				strings.ReplaceAll(removal.ScrubEvidence(err.Error(), 4000), "\n", "; "))
+				removal.StripControls(removal.StripBidi(strings.ReplaceAll(err.Error(), "\n", "; "))))
 		}
 	}
 	// A refused launch's record goes once its PR is no longer requested. A
@@ -2234,7 +2234,9 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) (map
 // removeLaunchSettings removes the settings file the session of an instance
 // was launched with, once no session will start there again. The destroy does
 // it for an instance it removes; this is for one that stays. A file that can't
-// be removed is warned about, with its path, and nothing stops for it.
+// be removed is warned about, with its path, and nothing stops for it. The
+// error is niwa's own path and the system's reason, so only control characters
+// are taken out: ScrubEvidence takes a long instance name for a secret.
 func removeLaunchSettings(instancePath string) {
 	home, err := reviewHomeDir()
 	if err == nil {
@@ -2242,7 +2244,7 @@ func removeLaunchSettings(instancePath string) {
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "niwa watch: warning: couldn't remove the settings file of a session that ended: %s\n",
-			removal.ScrubEvidence(err.Error(), 1000))
+			removal.StripControls(removal.StripBidi(err.Error())))
 	}
 }
 
@@ -2333,17 +2335,18 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 // saved-options check holds the file to what was written here.
 func watchLaunchRequest(instancePath, prompt string, passthrough []string, store *watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
-	shaped := map[string]any{}
-	workerEnv := applyLaunchEnv(spec, shaped, os.Environ(), env)
-	values := map[string]any{}
-	maps.Copy(values, creds)
-	if set, ok := shaped["env"].(launchEnv); ok {
-		for k, v := range set.values {
-			values[k] = v
-		}
+	workerEnv := applyLaunchEnv(spec, map[string]any{}, os.Environ(), env)
+	// The settings are shaped on their own, with creds as further declared
+	// names, so creds are in the file and not in the process environment.
+	base, inFile := os.Environ(), env
+	inFile.Passthrough = slices.Clone(env.Passthrough)
+	inFile.Unset = slices.DeleteFunc(slices.Clone(env.Unset), func(n string) bool { return creds[n] != nil })
+	for _, name := range slices.Sorted(maps.Keys(creds)) {
+		base = append(base, fmt.Sprintf("%s=%v", name, creds[name]))
+		inFile.Passthrough = append(inFile.Passthrough, name)
 	}
 	doc := watch.ReviewLaunchSettings(instancePath, store, places)
-	doc["env"] = values
+	applyLaunchEnv(spec, doc, base, inFile)
 	if err := places.WriteLaunchSettings(doc); err != nil {
 		return launchRequest{}, err
 	}

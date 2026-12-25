@@ -109,7 +109,7 @@ func TestLaunchContainedSession_RefusesWithoutTheMode(t *testing.T) {
 		t.Errorf("a request with the mode: err %v, launches %d", err, launched)
 	}
 	// Nor does a session start on a settings file that isn't the one written.
-	writeTestFile(t, places.Settings, `{}`)
+	writeTestFile(t, places.Settings, `{"permissions":{}}`)
 	if err := launchContainedSession(context.Background(), good, places); err == nil || !strings.Contains(err.Error(), places.Settings) || launched != 1 {
 		t.Errorf("a changed settings file: err %v, launches %d, want a refusal naming it", err, launched)
 	}

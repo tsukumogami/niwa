@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const stagedApplyCredential = "made-up-credential-7b30"
@@ -81,8 +82,10 @@ func TestApplyCascadeLeavesAStagedInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v\n%s", err, told)
 	}
-	if !strings.Contains(told, "left "+f.inst+" as it is") {
-		t.Errorf("apply doesn't say it left the instance:\n%s", told)
+	for _, want := range []string{"left " + f.inst + " as it is", "none of this apply's changes to repositories, settings or environment", "niwa watch discard"} {
+		if !strings.Contains(told, want) {
+			t.Errorf("apply doesn't say %q:\n%s", want, told)
+		}
 	}
 	after := retryFolderTree(t, f.inst)
 	if changes := retryTreeChanges(before, after); len(changes) > 0 {
@@ -100,6 +103,38 @@ func TestApplyCascadeLeavesAStagedInstance(t *testing.T) {
 	}
 	if out, _, err := f.run(t); err != nil || len(wakeCalls(f.calls(t))) != 1 {
 		t.Errorf("wake after the apply: err %v, calls %q\n%s", err, f.calls(t), out)
+	}
+}
+
+// The instance of a staged document session is left alone as a review's is: the
+// stage marks both alike.
+func TestApplyLeavesAStagedDocumentInstance(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	fakes := installWatchCharFakes(t)
+	stubWatchTrust(t, home, false)
+	stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+	setReviewCallerEnv(t)
+	s, _ := newTestDocumentSource(t, root, true)
+	if _, err := stageOneDocument(t, s); err != nil {
+		t.Fatal(err)
+	}
+	inst := fakes.provisioned.path
+	if !workspace.IsReviewInstance(inst) {
+		t.Fatal("the document session's instance isn't marked as one niwa watch staged")
+	}
+	appendWorkspaceConfig(t, root, "\n[claude.env.vars]\nANTHROPIC_API_KEY = \""+stagedApplyCredential+"\"\n")
+	before := retryFolderTree(t, inst)
+
+	told, err := applyFrom(t, root, true)
+	if err != nil || !strings.Contains(told, "left "+inst+" as it is") {
+		t.Errorf("cascade: err %v, told:\n%s", err, told)
+	}
+	if _, err := applyFrom(t, inst, false); err == nil || !strings.Contains(err.Error(), "niwa watch staged a session") {
+		t.Errorf("apply in the instance: err = %v, want a refusal", err)
+	}
+	after := retryFolderTree(t, inst)
+	if changes := retryTreeChanges(before, after); len(changes) > 0 || credentialIn(after) {
+		t.Errorf("apply changed the instance: %v", changes)
 	}
 }
 

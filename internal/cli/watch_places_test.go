@@ -66,6 +66,17 @@ func testDocumentLaunch(inst, slug, prompt, model, pluginDir string, store watch
 	return req
 }
 
+// launchedSettings is the text of the file a niwa watch launch's --settings
+// names, or of the one its saved options name.
+func launchedSettings(t *testing.T, opts []string) string {
+	t.Helper()
+	i := slices.Index(opts, "--settings")
+	if i < 0 || i+1 >= len(opts) || !filepath.IsAbs(opts[i+1]) {
+		t.Fatalf("no settings file is named in %q", opts)
+	}
+	return string(settingsText(t, opts[i+1]))
+}
+
 // settingsText is the settings document a --settings value gives: the text of
 // the file it names, or the value itself.
 func settingsText(t *testing.T, value string) []byte {

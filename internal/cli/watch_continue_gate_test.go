@@ -443,8 +443,8 @@ func TestContinueReview_SettingsEditDuringFetchRefuses(t *testing.T) {
 // paths relative to the instance, says what changed and what else causes it,
 // and gives the recovery, without quoting any content or settings value.
 func TestContinueReview_DigestRefusalText(t *testing.T) {
-	// The secret also rides the review's saved --settings env document, which
-	// the gate reads for the saved-options check. (The workspace config
+	// The secret is also in the env of the settings file the review's saved
+	// options name, which the gate reads for its check. (The workspace config
 	// refuses a credential-shaped pass-through name, so the name is neutral.)
 	t.Setenv("PLANTED_MARK", watchGateSecret)
 	f := newWatchContinueFixture(t, true, func(f *watchContinueFixture, s *watchContinueSetup) {
@@ -457,8 +457,8 @@ func TestContinueReview_DigestRefusalText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(opts, " "), watchGateSecret) {
-		t.Fatalf("the saved options don't carry the planted value, so the test checks nothing: %q", opts)
+	if !strings.Contains(launchedSettings(t, opts), watchGateSecret) {
+		t.Fatal("the settings file the saved options name doesn't hold the planted value, so the test checks nothing")
 	}
 
 	editReviewSettings(t, f.inst, func(s map[string]any) {
@@ -474,7 +474,7 @@ func TestContinueReview_DigestRefusalText(t *testing.T) {
 		strconv.Quote(".claude/settings.json"),
 		strconv.Quote("CLAUDE.md"),
 		"changed since the review was staged",
-		"niwa apply",
+		"by the review agent or by anything else that wrote there",
 		dismissReviewHint(f.loadRecord(t)),
 		freshReviewAfterDiscard,
 	} {

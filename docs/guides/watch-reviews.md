@@ -283,11 +283,13 @@ A configuration file niwa generates for any agent but Claude Code carries none
 of your `[session.env]` in a review instance.
 
 `niwa apply` doesn't touch an instance `niwa watch` staged a session in. With
-`--cascade` it passes the instance by and says so. Run inside the instance, it
-refuses, and `niwa workspace retry` does too. So an apply never puts the
-credential back, and the session can still be woken and opened afterwards. A
-change to your workspace configuration reaches the next session `niwa watch`
-stages.
+`--cascade` it passes the instance by, and says that the instance gets none of
+the apply's changes to repositories, settings or environment. Run inside the
+instance, it refuses, and `niwa workspace retry` does too. So an apply never
+puts the credential back, and the session can still be woken and opened
+afterwards. The next session `niwa watch` stages gets the changes, since its
+instance is made new. Discarding the session doesn't by itself bring a new one:
+a later pass stages a fresh review once the pull request's head moves.
 
 A session of your own that you start inside a review instance doesn't get the
 model credential your workspace declares.

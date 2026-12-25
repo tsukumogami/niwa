@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -156,7 +158,7 @@ func TestLaunchSettingsGoWithAnInstanceThatStays(t *testing.T) {
 // nothing.
 func TestLaunchSettingsThatStayAreTold(t *testing.T) {
 	setupWatchCharEnv(t)
-	inst := filepath.Join(canonicalTempDir(t), "ws+review")
+	inst := filepath.Join(canonicalTempDir(t), "ws+watch_Acme_Widgets_4207-1a2b3c4d")
 	path := launchSettingsOf(t, inst)
 	writeTestFile(t, filepath.Join(path, "in the way"), "")
 	said := captureOSStderr(t, func() { removeLaunchSettings(inst) })
@@ -178,6 +180,38 @@ func mustRemoveAll(t *testing.T, path string) {
 	}
 }
 
+// The workspace's model credential is in the settings file alone, neither in the
+// options nor in the process environment, and neither an unset name nor a value
+// of the caller's own takes its place there.
+func TestLaunchCredentialIsInTheFileAlone(t *testing.T) {
+	const declared, callers = "made-up-declared-41", "made-up-callers-42"
+	for name, own := range map[string]string{"caller has none": "", "caller has its own": callers} {
+		t.Run(name, func(t *testing.T) {
+			setupWatchCharEnv(t)
+			t.Setenv("ANTHROPIC_API_KEY", own)
+			if own == "" {
+				os.Unsetenv("ANTHROPIC_API_KEY")
+			}
+			inst := t.TempDir()
+			shape := launchEnvShape{ReapKey: "abababab-abab-4bab-abab-abababababab", Unset: []string{"ANTHROPIC_API_KEY", "DROP_MARK"}, WithholdCredentials: true}
+			req, err := watchReviewLaunch(inst, "slug", "p", "", true, testReadPlaces(inst), map[string]any{"ANTHROPIC_API_KEY": declared}, shape)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, _ := settingsEnvOf(t, req.Passthrough)
+			if env["ANTHROPIC_API_KEY"] != declared || env[config.ReapKeyEnv] != shape.ReapKey {
+				t.Errorf("the file's env lacks the credential or the reap key: names %v", slices.Sorted(maps.Keys(env)))
+			}
+			if strings.Contains(strings.Join(req.Passthrough, " "), declared) || strings.Contains(strings.Join(req.Env, " "), declared) {
+				t.Error("the credential is on the command line or in the process environment")
+			}
+			if len(shape.Unset) != 2 || shape.Unset[0] != "ANTHROPIC_API_KEY" {
+				t.Errorf("the caller's unset list was changed: %v", shape.Unset)
+			}
+		})
+	}
+}
+
 // A pass removes the file of an instance that is gone and keeps the others.
 func TestPassSweepsLaunchSettings(t *testing.T) {
 	root, _ := setupRefusedLaunchPass(t)
@@ -188,7 +222,13 @@ func TestPassSweepsLaunchSettings(t *testing.T) {
 	gone := launchSettingsOf(t, filepath.Join(root, "test-ws+gone"))
 	writeTestFile(t, gone, `{}`)
 	writeTestFile(t, launchSettingsOf(t, stays), `{}`)
-	_, _, _ = runRefusedLaunchPass(t)
+	// One that can't be removed is told with its whole path.
+	stuck := launchSettingsOf(t, filepath.Join(root, "test-ws+watch_Acme_Widgets_4207-1a2b3c4d"))
+	writeTestFile(t, filepath.Join(stuck, "in the way"), "")
+	_, told, _ := runRefusedLaunchPass(t)
+	if !strings.Contains(told, stuck) {
+		t.Errorf("the pass doesn't name %s:\n%s", stuck, told)
+	}
 	if !pathGone(gone) {
 		t.Error("the file of an instance that is gone stayed")
 	}

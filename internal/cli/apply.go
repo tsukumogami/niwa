@@ -435,7 +435,7 @@ func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *c
 		return false, notReady
 	case loadErr == nil && workspace.IsReviewInstance(instanceRoot):
 		if cascading {
-			fmt.Fprintf(errOut, "niwa: left %s as it is: niwa watch staged a session there\n", instanceRoot)
+			fmt.Fprintf(errOut, "niwa: left %s as it is: niwa watch staged a session there, so it gets none of this apply's changes to repositories, settings or environment; the next session niwa watch stages gets them, and niwa watch discard removes this one\n", instanceRoot)
 			return true, nil
 		}
 		return false, stagedInstanceError(instanceRoot)
