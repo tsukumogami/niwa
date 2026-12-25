@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -177,6 +178,58 @@ func TestSweepHookWorktrees_HeldWorkerKeptWhileJobListed(t *testing.T) {
 		t.Fatalf("removed %d once the job entry is gone, want 1\nstderr:\n%s", n, out)
 	}
 	assertRemoved(t, f, st)
+}
+
+// TestSweepHookWorktrees_HeldInstanceKeepsIts: of two worktrees alike in all
+// but their instance, both unchanged and idle past the wait, one sweep removes
+// the one whose instance has no hold and says nothing of the other. A marker
+// that can't be read holds, and once the marker is gone the worktree goes.
+func TestSweepHookWorktrees_HeldInstanceKeepsIts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hold func(marker string) error
+	}{
+		{"with a reason", func(m string) error { return os.WriteFile(m, []byte("a program holds it\n"), 0o600) }},
+		{"mode 000", func(m string) error { return os.WriteFile(m, nil, 0) }},
+		{"a folder", func(m string) error { return os.Mkdir(m, 0o700) }},
+		{"a link to nothing", func(m string) error { return os.Symlink("nowhere", m) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetSessionCreateFlags(t)
+			defer resetSessionCreateFlags(t)
+			t.Setenv("NIWA_REAP_IDLE_GRACE", "24h")
+			jobs := scratchJobsDir(t)
+			idle := func(sessionID string) (*createFlowFixture, worktree.SessionLifecycleState) {
+				f := newCreateFlowFixture(t)
+				liveCreateFlowOrigin(t, f)
+				st := createHookWorktreeFor(t, f, "idle", sessionID, idleTranscript(t, 48*time.Hour))
+				backdate(t, f, st, 48*time.Hour)
+				return f, st
+			}
+			held, kept := idle(heldSessionID)
+			free, gone := idle(otherSessionID)
+			marker := filepath.Join(held.root, removal.DispatchRetainMarker)
+			if err := tc.hold(marker); err != nil {
+				t.Fatal(err)
+			}
+
+			var stderr bytes.Buffer
+			n := sweepHookWorktreesIn(free.root, []string{held.root, free.root}, jobs, time.Now(), &stderr)
+			if n != 1 || strings.Contains(stderr.String(), held.root) {
+				t.Errorf("removed %d, want the one with no hold and no word of the other\nstderr:\n%s", n, stderr.String())
+			}
+			assertKept(t, held, kept)
+			assertRemoved(t, free, gone)
+
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if n, out := sweep(t, held, jobs); n != 1 {
+				t.Errorf("with the hold gone, removed %d, want 1\nstderr:\n%s", n, out)
+			}
+			assertRemoved(t, held, kept)
+		})
+	}
 }
 
 // TestSweepHookWorktrees_NoJobAndPreChangeFollowTranscript: a worktree
