@@ -742,8 +742,11 @@ word.
 `PrepareInstance` gives every reason but `failed` before it creates anything, with
 one exception: making the instance can refresh the workspace's configuration, and
 when the new one changes the permission mode, a mode reason comes after. Either way
-a call that fails leaves no instance. If niwa can't remove a folder or a link it
-made, the error's message names it.
+a call that fails takes back the instance it made, unless a setup script left work
+in it that is nowhere else, such as a commit, or niwa can't tell. Then the folder
+stays, and the error's message names it and says why. The next removal pass after the
+wait judges it like any instance that was never registered. The message also names a
+folder or a link niwa couldn't remove.
 
 After a refused or failed registration the same instance can be registered again,
 unless the reason is `instance-gone`. That one can't be put right: a program can't
@@ -791,7 +794,7 @@ runs more than 30 minutes after `PrepareInstance` returned.
 |-----------------------|----------------|---------------|
 | while cloning | a folder with the clones it got, a half-made one included | a pass after the wait |
 | late in the create | a folder with niwa's files | a pass after the wait. A person, when it holds a file niwa has no record of writing, such as one a setup script left, or one changed since niwa wrote it |
-| after `PrepareInstance` returned | the instance | a pass after the wait |
+| after `PrepareInstance` returned, or failed and kept the folder | the instance | a pass after the wait |
 | while registering | the instance, perhaps held, and some records | registering the same id and holder with a new instance clears the records and the hold. Otherwise a person deletes the hold |
 | once `RegisterSession` returned | the registered session | nothing: `ComposeResume` with `NotStarted` gives its first start again |
 

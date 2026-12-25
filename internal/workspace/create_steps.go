@@ -147,22 +147,32 @@ func (f createFolder) keep(err error) error {
 	return &KeptInstanceError{Path: f.path, Err: err}
 }
 
-// LeftoverError is the failure Err of a create that left something niwa made
-// and then couldn't remove. It's a type of its own so a caller that shortens
+// LeftoverError is the failure Err of a create that left something niwa made,
+// since it couldn't remove it (Remove) or since the removal rule keeps it, for
+// the reason in Kept. It's a type of its own so a caller that shortens
 // the error of a cancelled call still names what was left.
 type LeftoverError struct {
 	What   string // "folder" or "link"
 	Path   string
 	Err    error
 	Remove error
+	Kept   string
 }
 
 func (e *LeftoverError) Error() string {
+	if e.Remove == nil {
+		return fmt.Sprintf("%v; niwa kept the %s %s it had made: %s", e.Err, e.What, e.Path, e.Kept)
+	}
 	return fmt.Sprintf("%v; niwa couldn't remove the %s %s it had made: %v", e.Err, e.What, e.Path, e.Remove)
 }
 
-// Unwrap returns both errors.
-func (e *LeftoverError) Unwrap() []error { return []error{e.Err, e.Remove} }
+// Unwrap returns the errors there are.
+func (e *LeftoverError) Unwrap() []error {
+	if e.Remove == nil {
+		return []error{e.Err}
+	}
+	return []error{e.Err, e.Remove}
+}
 
 // replaceMarker writes data over the instance marker at path through a rename,
 // as SaveState does, so a kill can't leave half of it. It keeps the file's

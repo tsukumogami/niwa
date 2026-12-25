@@ -79,18 +79,23 @@ func (w *launchFixture) prepare(t *testing.T) *niwa.PreparedInstance {
 	return inst
 }
 
+// fileRemotes lets the removal rule read the fixture's repositories, which are
+// on this disk, until the function it returns is called.
+func fileRemotes() func() {
+	newEnv := removalpass.NewRemovalEnv
+	removalpass.NewRemovalEnv = func(root, home, path string) *removal.Env {
+		return removal.NewEnv(root, home, path, removal.WithFileRemotes())
+	}
+	return func() { removalpass.NewRemovalEnv = newEnv }
+}
+
 // pass runs a removal pass on the workspace as one after so much time would.
 func (w *launchFixture) pass(t *testing.T, after time.Duration) string {
 	t.Helper()
 	setEnviron(t, w.env)
 	jobs := filepath.Join(w.home, ".claude", "jobs")
 	must(t, os.MkdirAll(jobs, 0o700))
-	// The fixture's repositories are on this disk.
-	newEnv := removalpass.NewRemovalEnv
-	defer func() { removalpass.NewRemovalEnv = newEnv }()
-	removalpass.NewRemovalEnv = func(root, home, path string) *removal.Env {
-		return removal.NewEnv(root, home, path, removal.WithFileRemotes())
-	}
+	defer fileRemotes()()
 	var out bytes.Buffer
 	_, err := removalpass.Run(t.Context(), w.root, removalpass.PassActAll, removalpass.PassScope{
 		JobsDir: jobs, Now: time.Now().Add(after),
@@ -453,6 +458,62 @@ func TestPrepareFailures(t *testing.T) {
 		leavesOut(t, inst, "planted-output")
 		leavesOut(t, *inst, "planted-output")
 	})
+}
+
+// A prepare that fails after its create takes the instance back, unless a setup
+// script left work in it. Then the folder and its marker stay, the error says
+// so, and a pass past the wait judges the folder as it does any prepared one.
+func TestPrepareFailsAfterItsCreate(t *testing.T) {
+	defer fileRemotes()()
+	const git = "/usr/bin/git -c user.name=a -c user.email=a@example.com "
+	for _, c := range []struct{ name, script, kept string }{
+		{"nothing to keep", "exit 0\n", ""},
+		{"a commit only the clone has", "echo mine > new.go\n" + git + "add new.go\n" + git + "commit --quiet -m work\n", "all/app: commits the clone URL does not show"},
+		{"a file of someone's", "echo mine > notes.txt\n", "all/app: untracked files: notes.txt"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// The program's launch can't be given a plugin no marketplace has,
+			// and that shows only once the instance is there.
+			w := launchHere(t, recordedKind{name: "asks", asks: true})
+			w.setup(t, c.script)
+			config := strings.Replace(w.workspace(), `plugins = ["demo@market"]`, `plugins = ["demo@market", "missing@market"]`, 1)
+			w.write(t, "work/.niwa/workspace.toml", config, 0o644)
+
+			var err error
+			quietly(t, func() { _, err = niwa.PrepareInstance(t.Context(), w.options()) })
+			t.Logf("the error: %v", err)
+			if reason := reasonOf(t, "PrepareInstance", err); reason != "failed" || !strings.Contains(err.Error(), "missing") {
+				t.Errorf("the reason is %s: %v", reason, err)
+			}
+			left := w.instances(t)
+			links, _ := os.ReadDir(filepath.Join(w.root, ".niwa-launch", "hook-niwa"))
+			if c.kept == "" {
+				if len(left) > 0 || len(links) > 0 {
+					t.Errorf("the call left the folders %q and the links %v", left, links)
+				}
+				return
+			}
+			if len(left) != 1 || !strings.Contains(err.Error(), left[0]) || !strings.Contains(err.Error(), c.kept) {
+				t.Fatalf("the call left %q, and its error doesn't name the folder and %q: %v", left, c.kept, err)
+			}
+			if _, _, ok := removal.ReadPrepared(left[0]); !ok {
+				t.Error("the folder has lost its pending marker")
+			}
+			said := w.pass(t, removalpass.DispatchBackstopTTL+time.Minute)
+			if !isThere(left[0]) || !strings.Contains(said, c.kept) {
+				t.Errorf("a pass past the wait left the folder: %v, and said\n%s", isThere(left[0]), said)
+			}
+			// With the work saved elsewhere the same pass takes it.
+			clone := filepath.Join(left[0], "all", "app")
+			if push := run(t, clone, w.env, "/usr/bin/git", "push", "--quiet", "origin", "HEAD:refs/heads/saved"); push.exit != 0 {
+				t.Fatalf("pushing exits %d: %s", push.exit, push.stderr)
+			}
+			must(t, os.RemoveAll(filepath.Join(clone, "notes.txt")))
+			if said = w.pass(t, removalpass.DispatchBackstopTTL+time.Minute); isThere(left[0]) {
+				t.Errorf("with the work saved, a pass left the folder:\n%s", said)
+			}
+		})
+	}
 }
 
 // leavesOut fails when v shows any of the planted texts in a form a program

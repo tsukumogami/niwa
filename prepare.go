@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -157,7 +160,8 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // Every one but failed is given before anything is created, except that a
 // create which refreshed the workspace's configuration can bring a mode the
 // request may not have. A call that fails leaves no
-// instance; its message names a folder or a link niwa made and couldn't remove.
+// instance; its message names a folder or a link niwa made and couldn't remove,
+// and a folder it kept since the removal rule found work in it.
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	inst, err := prepareInstance(ctx, opts)
 	if err != nil {
@@ -428,21 +432,46 @@ func (p *prepared) settle(req LaunchRequest, model, sessionName, attributeSlug s
 	return nil
 }
 
-// remove takes back an instance nobody was given, and returns why.
+// remove takes back an instance nobody was given, and returns why. A setup
+// script can have left work in it, so the removal rule is asked first. What the
+// rule keeps stays as it is, its pending marker with it, for a later pass to
+// judge.
 func (p *prepared) remove(why error) error {
 	release, err := provision.TakeLock(p.path, "create")
-	if err == nil {
-		defer release()
-		if err = workspace.DestroyInstance(p.root, p.path); err == nil {
-			if err = workspace.RemoveHookNiwa(p.root, p.name); err != nil {
-				return &workspace.LeftoverError{What: "link", Path: workspace.HookNiwaLink(p.root, p.name), Err: why, Remove: err}
-			}
-		}
-	}
 	if err != nil {
 		return &workspace.LeftoverError{What: "folder", Path: p.path, Err: why, Remove: err}
 	}
+	defer release()
+	if kept := p.keptByRule(); kept != "" {
+		return &workspace.LeftoverError{What: "folder", Path: p.path, Err: why, Kept: kept}
+	}
+	if err := workspace.DestroyInstance(p.root, p.path); err != nil {
+		return &workspace.LeftoverError{What: "folder", Path: p.path, Err: why, Remove: err}
+	}
+	if err := workspace.RemoveHookNiwa(p.root, p.name); err != nil {
+		return &workspace.LeftoverError{What: "link", Path: workspace.HookNiwaLink(p.root, p.name), Err: why, Remove: err}
+	}
 	return why
+}
+
+// keptByRule is why the removal rule keeps the instance, or empty when it lets
+// it go. A rule that can't be asked keeps it.
+func (p *prepared) keptByRule() string {
+	jobsRoot := func() (string, error) { return removal.ResolveJobsRoot(os.LookupEnv, enginebase.HomeDir()) }
+	verdict, unasked := removalpass.JudgeByRule(p.root, removalpass.RollbackUnit{
+		InstancePath: p.path, Liveness: removal.LivenessGone, LivenessReason: "no session was started in it",
+	}, jobsRoot, io.Discard)
+	if unasked != "" {
+		return unasked
+	}
+	if verdict.Kind != removal.Reap {
+		first, _ := verdict.First()
+		return removalpass.KeptCheckLine(first)
+	}
+	if _, err := removalpass.RecordLeftoversLetGo(p.root, p.path, verdict.LetGo); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // addressRefusal gives err its reason when it is about the server niwa's GitHub
