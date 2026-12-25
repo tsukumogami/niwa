@@ -416,7 +416,7 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	_, statErr := os.Lstat(scheduler.LoginRecordPath(home))
-	kept, keep := loginItemOnlyFolders(home)
+	kept, keep, lost := loginItemOnlyFolders(home)
 	if keep {
 		if err := observe.WriteWatcherFolders(home, kept); err != nil {
 			return fmt.Errorf("niwa observe at-login off: %w; nothing was removed", err)
@@ -438,7 +438,10 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "The login item is off. A session watcher that is running keeps running.")
 	if keep {
-		fmt.Fprintln(cmd.OutOrStdout(), "Its folders are recorded, so every session watcher still gets them (niwa observe folders).")
+		fmt.Fprintln(cmd.OutOrStdout(), "Its folders are recorded as the session watcher's now (niwa observe folders).")
+	}
+	if lost != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login off: %s\n", oneLineErr(lost))
 	}
 	return nil
 }

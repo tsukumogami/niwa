@@ -482,6 +482,8 @@ type loginFolders struct {
 	// had is the record undo writes and hadOK that there is one.
 	had   observe.WatcherFolders
 	hadOK bool
+	// lost is why an older item's folders can't stand in for a record.
+	lost error
 	// before is the folders a watcher would have had, and pid the watcher
 	// that was running.
 	before  observe.WatcherFolders
@@ -491,17 +493,20 @@ type loginFolders struct {
 
 // loginItemOnlyFolders is folders that aren't the defaults and that only the
 // login item holds, with no record: at-login on and off remove the item, and a
-// person chose them. ok is false when there are none, or the item can't be
-// read.
-func loginItemOnlyFolders(home string) (set observe.WatcherFolders, ok bool) {
+// person chose them. ok is false when there are none. The error is an item
+// that can't be read, whose folders are lost with it.
+func loginItemOnlyFolders(home string) (set observe.WatcherFolders, ok bool, err error) {
 	if _, recorded, err := observe.ReadWatcherFolders(home); recorded || err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	env, ok, err := scheduler.LoginEnv(home, observe.WatcherFolderNames)
-	if err != nil || !ok || len(ownFolders(home, env)) == 0 {
-		return nil, false
+	if err != nil {
+		return nil, false, fmt.Errorf("the folders of the login item that was here can't be read, so they aren't kept: %w; if yours aren't the defaults, run `niwa observe folders set` in a shell that has them", err)
 	}
-	return env, true
+	if !ok || len(ownFolders(home, env)) == 0 {
+		return nil, false, nil
+	}
+	return env, true, nil
 }
 
 // newLoginFolders reads what is there before on changes anything. A record
@@ -514,7 +519,7 @@ func newLoginFolders(home string) (*loginFolders, error) {
 		return nil, fmt.Errorf("%w; run `niwa observe folders set` first", err)
 	}
 	if !l.hadOK {
-		l.had, l.hadOK = loginItemOnlyFolders(home)
+		l.had, l.hadOK, l.lost = loginItemOnlyFolders(home)
 	}
 	a, err := readAccountFolders(home)
 	l.before, l.unknown = a.set, err != nil
@@ -531,7 +536,7 @@ func (l *loginFolders) undo() error {
 		return observe.WriteWatcherFolders(l.home, l.had)
 	}
 	_, err := observe.RemoveWatcherFolders(l.home)
-	return err
+	return errors.Join(err, l.lost)
 }
 
 // renew replaces the watcher that was running before on when the folders are

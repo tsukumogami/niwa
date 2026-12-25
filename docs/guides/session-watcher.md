@@ -118,6 +118,8 @@ naming both versions and why, when:
 - the watcher is acting on a session (some session's unstick state holds an
   `in_flight`, or one can't be read): a later command replaces it once the act
   is done;
+- the folders a new one would get aren't settled ([Which folders it works
+  in](#which-folders-it-works-in));
 - the old watcher couldn't be stopped or the new one started.
 
 A watcher acts only on an armed host, and its wakes are among those acts:
@@ -171,8 +173,9 @@ with your own `HOME` can't leave your watcher working in them.
 
 A watcher that starts gets, in this order:
 
-1. the folders recorded in `~/.niwa/observer/watcher-folders`, which only
-   `niwa observe folders set` and `niwa observe at-login on` write;
+1. the folders recorded in `~/.niwa/observer/watcher-folders`, which only a
+   person's `niwa observe folders set`, `niwa observe at-login on` or `off`
+   writes;
 2. with no record, the folders the login item was installed with, read from
    the item niwa wrote; a folder set in a systemd drop-in for it isn't seen;
 3. with neither, the defaults: `~/.claude`, `~/.config` and `~/.local/state`.
@@ -209,8 +212,9 @@ A variable that spells out a default counts as unset. `set` checks each other
 folder as `at-login on` does: it has to be there and be writable by nobody
 else. `set` and `clear` replace a running watcher, whose folders can't change
 while it runs. They leave it running, exit 1 and say why when it is from
-another niwa that isn't older, when its version can't be told, when it is
-acting on a session, or when an upgrade would leave it too. The record is
+another niwa that isn't older, when its process or its version can't be told,
+when it can't be stopped, when it is acting on a session, or when an upgrade
+would leave it too. The record is
 changed all the same, and the next watcher goes by it. Both refuse a caller in
 an agent session.
 
@@ -267,8 +271,9 @@ log out for the last time, and the next login starts it again.
 `on` finds niwa on your `PATH` and keeps `PATH`, `CLAUDE_CONFIG_DIR`,
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
 entry others can write, which it names. The folders among them are recorded as
-every watcher's, not only the item's, and a running watcher that has others is
-replaced as `folders set` would. When a vault's client, such as
+every watcher's, not only the item's. When they aren't the ones that applied
+before, a running watcher is replaced; one that can't be gets a line, and `on`
+still exits 0. When a vault's client, such as
 `infisical`, is only in an entry left out, a watcher the item starts can't find
 it, and the secrets an answers command lists from that vault have no value:
 stored values don't stand in for a missing client. Run it again after one of them
@@ -294,7 +299,8 @@ replacing the last copy.
 `off` removes the item from every scheduler it finds one on, with the record
 and the log. A watcher that is running keeps running, and the recorded folders
 stay (`niwa observe folders clear` removes them). Folders that only an item from
-before there was a record had are recorded first. The item and a watch
+before there was a record had are recorded first, or `off` says that it can't
+read them. The item and a watch
 schedule don't touch each other: removing one, or destroying the workspace a
 schedule belongs to, leaves the other, and `niwa watch schedule status` lists
 watch schedules only.

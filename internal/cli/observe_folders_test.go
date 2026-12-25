@@ -606,6 +606,41 @@ func TestAtLogin_AnOlderItemsFoldersOutliveIt(t *testing.T) {
 	}
 }
 
+// Folders that can't be read from such an item are lost with it, and off and a
+// failed on both say so.
+func TestAtLogin_SaysWhenAnOlderItemsFoldersAreLost(t *testing.T) {
+	e := newLoginTestEnv(t, watch.DriverSystemd)
+	damagedItem := func() {
+		t.Helper()
+		mustAtLogin(t, observeAtLoginOnCmd)
+		if _, err := observe.RemoveWatcherFolders(e.home); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, scheduler.LoginSystemdPath(e.home), "[Service]\nEnvironment=\"XDG_STATE_HOME=/x\n")
+	}
+	damagedItem()
+	if _, stderr, err := atLogin(t, observeAtLoginOffCmd); err != nil || !strings.Contains(stderr, "aren't kept") {
+		t.Fatalf("off: %q %v", stderr, err)
+	}
+	damagedItem()
+	e.fake.job = func() int { return 3 }
+	if _, _, err := atLogin(t, observeAtLoginOnCmd); err == nil || !strings.Contains(err.Error(), "aren't kept") {
+		t.Fatalf("on: %v", err)
+	}
+}
+
+// alert set says it itself, since the root's hook leaves it to it.
+func TestAlertSetSaysThatNothingWatches(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	useAccountFolders(t)
+	t.Setenv("XDG_STATE_HOME", ownFolder(t))
+	out, err := runAlertSet(t, testTopic+"\ntk_token1\n", true, false)
+	if err != nil || !strings.Contains(out, watcherNotStartedFoldersLine) || observerSpawnsFor(home) != 0 {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
 func TestAtLogin_OnRefusesOverARecordItCantRead(t *testing.T) {
 	e := newLoginTestEnv(t, watch.DriverSystemd)
 	mustAtLogin(t, observeAtLoginOnCmd)
