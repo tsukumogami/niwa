@@ -179,8 +179,8 @@ func TestReapPreparedLeftover_BeforeTheMarker(t *testing.T) {
 }
 
 // The settings file of a composed launch is niwa's own, and so is what a kill
-// left of writing it, the hold or the authority record: alone none of them keeps
-// anything. A file under another name does.
+// left of writing it, the hold or the authority record some time ago: alone none
+// of them keeps anything. A file under another name does.
 func TestReapLaunchSettingsFile(t *testing.T) {
 	for name, taken := range map[string]bool{
 		"launch-settings.json": true, "launch-settings.json.12.tmp": true,
@@ -193,6 +193,10 @@ func TestReapLaunchSettingsFile(t *testing.T) {
 		now := time.Now()
 		inst := makeReapInstance(t, root, dispInstOld)
 		writeUnder(t, inst, map[string]string{".niwa/" + name: "{}\n"})
+		old := now.Add(-time.Hour)
+		if err := os.Chtimes(filepath.Join(inst, ".niwa", name), old, old); err != nil {
+			t.Fatal(err)
+		}
 		touchInstanceMtime(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 		realRemoval(t)
 		if _, err := reapBackstop(root, emptyJobsRoot(t), now); err != nil {

@@ -394,8 +394,14 @@ func writeRecordBytes(dir, path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("closing the authority record: %w", err)
 	}
+	BeforeRecordRename(tmpPath)
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("placing the authority record: %w", err)
 	}
 	return nil
 }
+
+// BeforeRecordRename runs in writeRecordBytes once the temp file at tmpPath is
+// written and before it is renamed into place. A variable so a test can stop
+// there.
+var BeforeRecordRename = func(tmpPath string) {}
