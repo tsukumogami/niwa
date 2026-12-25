@@ -390,7 +390,7 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 	jobsDir, jobsErr := passJobsRoot()
 	// The text form prints each verdict as soon as it is judged, so a person
 	// watching sees the pass move.
-	scope := removalpass.PassScope{JobsDir: jobsDir, JobsErr: jobsErr, Instance: instance, Out: reapStderr, Grace: idleGraceWarning}
+	scope := removalpass.PassScope{JobsDir: jobsDir, JobsErr: jobsErr, Instance: instance, Out: reapStderr, Grace: idleGraceWarning, GateWarnings: reapStderr}
 	streamed := 0
 	if !reapJSON {
 		scope.OnVerdict = func(v removalpass.UnitVerdict) {

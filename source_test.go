@@ -341,7 +341,7 @@ var sharedParts = map[string]parts{
 		names: `
 			AddJobVerdict AnswerActBudget AnswerNow AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
 			BudgetedClient BuildUnitRecord CallerRecordOwnerUID CallerRecordsHome CallerRecordsRoot ChangeKeep
-			ClassifyHeadPulls ClaudeCallsFrom ClaudeOwners ClaudeRemovalCause ClaudeRmNeverRan CleanupGitDir CleanupScanWalk
+			CheckEvidenceMax ClassifyHeadPulls ClaudeCallsFrom ClaudeOwners ClaudeRemovalCause ClaudeRmNeverRan CleanupGitDir CleanupScanWalk
 			CloneURLListFromConfig CloneURLsFromConfig CollapsePaths CombineAnswers ConfigAnswer ConfiguredCommandPATH
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
@@ -381,8 +381,8 @@ var sharedParts = map[string]parts{
 			AnswerGate.Decide AnswerGate.Mode AnswerGate.Needs AnswerGate.NeedsConnected AnswerGate.Owner AnswerGate.Spend
 			AskBudget.Settle CapBuffer.Write ClaudeCalls.Close ClaudeRemovalRefusal.Error ClaudeSessionRow.Running
 			DestroyWorktrees.Close DestroyWorktrees.Scan GithubForge.Api JobsRootUnlistedError.Error
-			JobsRootUnlistedError.Unwrap KeptUnit.Answer OnReapStep.Run OnReapStep.Settle overAnswer.String PassActor.Close
-			RemovalGate.Active ScrubLineWriter.Write SettingsInvalidError.Error SettingsInvalidError.Unwrap
+			JobsRootUnlistedError.Unwrap KeptUnit.Answer onceWriter.Write OnReapStep.Run OnReapStep.Settle overAnswer.String
+			PassActor.Close RemovalGate.Active ScrubLineWriter.Write SettingsInvalidError.Error SettingsInvalidError.Unwrap
 			TailBuffer.String TailBuffer.Write unitForge.ListPullsByHead`,
 		left: map[string]string{
 			"NewAnswerGate": "internal/cli's newAnswerGate calls it, with the commands' own warnings and facts",

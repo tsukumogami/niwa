@@ -508,7 +508,7 @@ func retireKeptReason(o removalpass.UnitOutcome) string {
 		return ""
 	}
 	if o.Reason != "" {
-		return removal.ScrubEvidence(o.Reason, removalpass.UnitEvidenceMax)
+		return removal.ScrubEvidence(o.Reason, removalpass.GateReasonMax)
 	}
 	return "the removal didn't reach the unit; the next reap pass carries on from the mark"
 }

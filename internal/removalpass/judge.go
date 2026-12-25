@@ -133,7 +133,7 @@ func preflightChecks(kept []DestroyKept) []removal.Check {
 			}
 			items = append(items, removal.Check{
 				Name:     it.Check,
-				Evidence: removal.ScrubEvidence(it.Reason, VerdictEvidenceMax),
+				Evidence: removal.ScrubEvidence(it.Reason, CheckEvidenceMax(it.Check)),
 				Sessions: it.Sessions,
 				Class:    class,
 			})
@@ -164,6 +164,23 @@ func readInstanceLock(instancePath string) (held bool, holder string, err error)
 	return held, holder, err
 }
 
+// onceWriter passes each distinct write on to w once.
+type onceWriter struct {
+	w    io.Writer
+	seen map[string]bool
+}
+
+func (o *onceWriter) Write(p []byte) (int, error) {
+	if o.seen[string(p)] {
+		return len(p), nil
+	}
+	if o.seen == nil {
+		o.seen = map[string]bool{}
+	}
+	o.seen[string(p)] = true
+	return o.w.Write(p)
+}
+
 // askQuestion runs the question's stages 1 to 5 on one unit of a verdict-only
 // pass and returns the rule's verdict with every item the other stages found
 // added to its checks. A verdict that keeps for any item is a keep. The
@@ -191,7 +208,7 @@ func (a *PassActor) askQuestion(t PassUnit, unit removal.Unit) removal.Verdict {
 		// takes no second one.
 		JobsRoot:  func() (string, error) { return a.JobsDir, nil },
 		Processes: func() *removal.Listing { return a.Policy.Processes },
-		out:       io.Discard,
+		Out:       a.gateWarnings,
 		Grace:     a.Grace,
 		ctx:       a.Ctx,
 	}

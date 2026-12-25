@@ -228,6 +228,10 @@ type PassActor struct {
 	// lookups is the verdict-only run's questions to GitHub; nil in an
 	// acting pass, which asks none for its units.
 	lookups *pullLookups
+
+	// gateWarnings takes what a verdict-only pass's before_remove secrets
+	// warn of, each line once; nil prints none (PassScope.GateWarnings).
+	gateWarnings io.Writer
 }
 
 // PassSessions is a pass's one `claude agents --json --all` listing, taken
