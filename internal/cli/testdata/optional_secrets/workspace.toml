@@ -1,0 +1,74 @@
+# The parts of a published workspace config that say something about secrets,
+# as they stand there. The commands are left out.
+
+[workspace]
+name = "tsukumogami"
+content_dir = "claude"
+
+[claude.env]
+promote = ["GH_TOKEN", "REVIEW_SHADOW_SITES", "JEV_API_KEY", "DOCKER_HOST", "SHIRABE_FLOOR_REQUIRE_ROOTLESS"]
+
+[session.on_reap]
+command = "true"
+timeout = "20s"
+env = ["KOTO_HOME",
+       "KOTO_SESSION_BACKEND", "KOTO_SESSION_CLOUD_BUCKET",
+       "KOTO_SESSION_CLOUD_ENDPOINT", "KOTO_SESSION_CLOUD_REGION",
+       "KOTO_SESSION_CLOUD_PATH_STYLE", "KOTO_SESSION_CLOUD_CHECK_WINDOW_SECS",
+       "KOTO_SESSION_CLOUD_MARKER_RETAIN_DAYS"]
+secrets = ["KOTO_SESSION_CLOUD_ACCESS_KEY", "KOTO_SESSION_CLOUD_SECRET_KEY"]
+
+[session.before_remove]
+command = "true"
+timeout = "10s"
+env = ["KOTO_HOME",
+       "KOTO_SESSION_BACKEND", "KOTO_SESSION_CLOUD_BUCKET",
+       "KOTO_SESSION_CLOUD_ENDPOINT", "KOTO_SESSION_CLOUD_REGION",
+       "KOTO_SESSION_CLOUD_PATH_STYLE", "KOTO_SESSION_CLOUD_CHECK_WINDOW_SECS",
+       "KOTO_SESSION_CLOUD_MARKER_RETAIN_DAYS"]
+secrets = ["KOTO_SESSION_CLOUD_ACCESS_KEY", "KOTO_SESSION_CLOUD_SECRET_KEY"]
+
+[env]
+files = ["env/workspace.env"]
+
+# Declare what secrets this workspace can use, without specifying where they come
+# from. Nothing here is required: every repo clones, builds and tests without any
+# of these set. Each description says what the key buys and what happens without
+# it, because that description is the only explanation a contributor gets — niwa
+# cannot tell them where a value was supposed to come from.
+[env.secrets.recommended]
+GH_TOKEN           = "GitHub token. Without one, API calls are unauthenticated and capped at 60 requests/hour, which is usually enough to clone this org but will rate-limit a busy session. `gh auth token` prints one if you already use the gh CLI."
+
+[env.secrets.optional]
+ANTHROPIC_API_KEY  = "Anthropic API key. Only needed to run Claude Code against the API; a Claude subscription does not use one. Leave unset unless you are billing to an API key."
+TAVILY_API_KEY     = "Tavily search API key. Enables the Tavily provider for web search in research workflows; without it search falls back to DuckDuckGo."
+BRAVE_API_KEY      = "Brave search API key. Alternative web-search provider; same fallback applies when unset."
+TELEGRAM_BOT_TOKEN = "Telegram bot token. Enables workflow notifications to a Telegram channel; without it notifications are skipped."
+KOTO_SESSION_CLOUD_ACCESS_KEY = "Access key id for koto's cloud session store. The on_reap and before_remove commands below get it through their secrets list so they reach the store a session lives in. Supply it from an overlay or your personal niwa config. Without it a cloud-backed host's removal commands can't reach the store; a local-store host needs neither key."
+KOTO_SESSION_CLOUD_SECRET_KEY = "Secret key paired with KOTO_SESSION_CLOUD_ACCESS_KEY, used the same way. Supply it from an overlay or your personal niwa config, never from this file."
+JEV_API_KEY        = "API key for the Jev decider that shirabe's review-shadow sites ask for shadow verdicts (REVIEW_SHADOW_SITES in [env.vars] below). Supply it from an overlay or your personal niwa config. Without it the sites record no-key and send nothing; everything else is unaffected."
+
+[env.vars]
+# Turns on shirabe's review-shadow sites, which ask the Jev decider for shadow review verdicts; only repos whose CLAUDE.md declares them public honour it.
+REVIEW_SHADOW_SITES = "1"
+
+# Promoted keys whose values are per host. Supply them from an overlay or your
+# personal niwa config, never from [env.vars] here: base values win over overlay
+# values per key, so a default here would silently replace the overlay's.
+[env.vars.optional]
+DOCKER_HOST = "Docker daemon socket every session talks to, for hosts that run a rootless daemon (unix:///run/user/<uid>/docker.sock). Leave unset and docker uses its own context or default socket, unchanged."
+SHIRABE_FLOOR_REQUIRE_ROOTLESS = "Set to 1 on hosts that allow rootless containers only: shirabe's check-bash-floor.sh then refuses a rootful daemon instead of printing a notice. Leave unset and a rootful daemon is allowed."
+
+# --- Files ---
+
+[session.answers.mode]
+command = "sh .niwa/answers/mode.sh"
+timeout = "10s"
+# The answer is the one read for both dialogs and removal, not only a hold.
+final_say = true
+env = ["KOTO_HOME",
+       "KOTO_SESSION_BACKEND", "KOTO_SESSION_CLOUD_BUCKET",
+       "KOTO_SESSION_CLOUD_ENDPOINT", "KOTO_SESSION_CLOUD_REGION",
+       "KOTO_SESSION_CLOUD_PATH_STYLE", "KOTO_SESSION_CLOUD_CHECK_WINDOW_SECS",
+       "KOTO_SESSION_CLOUD_MARKER_RETAIN_DAYS"]
+secrets = ["KOTO_SESSION_CLOUD_ACCESS_KEY", "KOTO_SESSION_CLOUD_SECRET_KEY"]

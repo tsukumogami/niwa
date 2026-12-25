@@ -82,8 +82,8 @@ func assertLayers(t *testing.T, h *HookSecrets, a, b, missing string) {
 	if got["A_KEY"] != a || got["B_KEY"] != b {
 		t.Errorf("A_KEY = %q and B_KEY = %q, want %q and %q", got["A_KEY"], got["B_KEY"], a, b)
 	}
-	if h.DescribeMissing() != missing {
-		t.Errorf("missing is\n  %s\nwant\n  %s", h.DescribeMissing(), missing)
+	if h.Describe(h.Missing) != missing {
+		t.Errorf("missing is\n  %s\nwant\n  %s", h.Describe(h.Missing), missing)
 	}
 }
 
@@ -233,8 +233,8 @@ func TestResolveHookSecretsUnusedStoredValuesGiveNoNotice(t *testing.T) {
 				"fast": {errs: map[string]error{"shared-key": refusedAccess()}},
 			}, 500*time.Millisecond, twoProjects, "FROM_SLOW", "FROM_FAST")
 			want := "FROM_FAST (" + string(CauseSecretRefused) + "), FROM_SLOW (" + string(CauseSecretStopped) + ")"
-			if h.DescribeMissing() != want {
-				t.Fatalf("missing is\n  %s\nwant\n  %s", h.DescribeMissing(), want)
+			if h.Describe(h.Missing) != want {
+				t.Fatalf("missing is\n  %s\nwant\n  %s", h.Describe(h.Missing), want)
 			}
 			if len(h.Stale) != 0 {
 				t.Fatalf("stale notices for a value no name got: %q", h.Stale)
@@ -288,7 +288,7 @@ func TestResolveHookSecretsCutOffClientStartCountsAsTimedOut(t *testing.T) {
 		Registry: reg, SkipCredentialSync: true,
 	})
 	if got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]; got != "fake-stored-late-6d" {
-		t.Errorf("the stored value wasn't used: missing %s", h.DescribeMissing())
+		t.Errorf("the stored value wasn't used: missing %s", h.Describe(h.Missing))
 	}
 
 	for name, c := range map[string]struct {

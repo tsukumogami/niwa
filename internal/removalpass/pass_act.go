@@ -420,11 +420,11 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		// Under the lock and before any judgment: an earlier removal's
 		// staged remains and begun worktree removals are finished, and
 		// stale marker temp files go. A prelude that fails keeps the unit
-		// as a check that couldn't run; the next pass starts it again.
+		// with the prelude's own answer; the next pass starts it again.
 		if err := RemovalPrelude(t.InstancePath); err != nil {
-			reason := removal.ScrubEvidence(err.Error(), 400)
-			out.Outcome.Kind, out.Outcome.Reason, out.Outcome.ReasonClass = OutcomeKept, reason, clidoc.AnswerCouldNotCheck
-			out.kept = []KeptUnit{{Name: name, Reason: reason, Class: clidoc.AnswerCouldNotCheck}}
+			reason, answer := removal.ScrubEvidence(err.Error(), GateReasonMax), RefusalAnswerOf(err)
+			out.Outcome.Kind, out.Outcome.Reason, out.Outcome.ReasonClass = OutcomeKept, reason, answer
+			out.kept = []KeptUnit{{Name: name, Reason: reason, Class: answer}}
 			return out
 		}
 	}

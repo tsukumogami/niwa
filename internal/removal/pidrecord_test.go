@@ -362,7 +362,11 @@ func TestReadProcessMatchesTheListing(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("reads /proc")
 	}
-	dir := t.TempDir()
+	// /proc gives a working directory resolved, and TMPDIR may be a link.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("sleep", "30")
 	cmd.Dir = dir
 	if err := cmd.Start(); err != nil {

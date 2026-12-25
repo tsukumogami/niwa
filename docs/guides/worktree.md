@@ -314,6 +314,11 @@ that prints the usual `session: destroyed` line. A directory that can't be read
 for any other reason, such as a permission error or an unmounted path, keeps the
 record active and prints a kept line naming the error.
 
+A worktree with something mounted in it is never removed, with `--force` either.
+The message names the mount point, and the worktree, its branch and its record
+stay as they were; unmount it and run the command again. See "What happens at a
+mount" in [half-made-and-half-removed.md](half-made-and-half-removed.md).
+
 Before either, the teardown releases the leaving agent's attach lock, but only
 when the session record's worktree path is absolute, lies under the instance's
 `.niwa/worktrees/`, and reaches `.niwa/attach.state` with no symbolic link
