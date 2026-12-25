@@ -2691,7 +2691,7 @@ anything else.
 [session.on_reap]
 command = "my-close-tool --key \"$NIWA_REAP_KEY\" --session \"$NIWA_SESSION_ID\""
 timeout = "10s"          # per run; the default
-env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
+env = ["MY_TOOL_HOME"]   # settings, from the configuration or niwa's environment
 secrets = ["MY_TOOL_ACCESS_KEY"]  # declared workspace secrets, resolved by niwa
 ```
 
@@ -2708,7 +2708,9 @@ instance may already be gone), in its own process group, with stdin at
   reap runs the command after the instance is removed, so the path names its
   former location. For the run `niwa retire` makes on a kept unit, the
   instance still exists there;
-- each name in `env` that is set in niwa's environment;
+- the names in `env`, with the values the workspace's configuration gives a
+  session or with those of niwa's own environment, never some of each (see
+  "Settings for the removal commands" below);
 - each name in `secrets` and `optional_secrets` that resolves (see "Secrets for
   the removal commands" below).
 
@@ -2761,10 +2763,12 @@ Only a run that started and failed counts: one that exited non-zero, or
 one killed at the end of its own full configured timeout. A run that never
 started changes nothing, the count included: one skipped
 for lack of time or budget, one for a key or session id that fails the
-pattern, one for a configuration that can't be read, and one whose shell
-couldn't be started. Neither does a run that started with less time left
-than its own timeout (the step's 30-second budget, the pass's end or the
-stored records' share was nearer) and was killed when that time ran out.
+pattern, one for a configuration that can't be read, one whose settings
+niwa couldn't take from one side (see "Settings for the removal commands"
+below), and one whose shell couldn't be started. Neither does a run that
+started with less time left than its own timeout (the step's 30-second budget,
+the pass's end or the stored records' share was nearer) and was killed when
+that time ran out.
 niwa's clock stopped it, not the command's own timeout, so it says nothing
 about the command. It prints
 `cut short after <time>, before its own timeout, because <what ran out>; not counted as a failure; a later reap runs it again`
@@ -2842,7 +2846,7 @@ anything about the engine.
 [session.before_remove]
 command = "my-check-tool needed \"$NIWA_REMOVE_PATH\""
 timeout = "10s"          # per run; the default
-env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
+env = ["MY_TOOL_HOME"]   # settings, from the configuration or niwa's environment
 secrets = ["MY_TOOL_ACCESS_KEY"]  # declared workspace secrets, resolved by niwa
 ```
 
@@ -2886,7 +2890,9 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   same name in niwa's own environment never reaches the command, and `env`
   can't list it. A command that reads it should treat anything other than
   exactly `1` as "not known to have ended";
-- each name in `env` that is set in niwa's environment;
+- the names in `env`, with the values the workspace's configuration gives a
+  session or with those of niwa's own environment, never some of each (see
+  "Settings for the removal commands" below);
 - every name in `secrets`, and each one in `optional_secrets` that has a value
   (see "Secrets for the removal commands" below).
 
@@ -2901,6 +2907,11 @@ removal commands" below). So a listed secret that has no value on a machine,
 one declared optional included, keeps every instance there. List only the
 secrets the command can't answer without, and put one it can do without, on a
 machine that isn't meant to have it, in `optional_secrets` instead.
+
+It doesn't start the command either when the names in `env` are set in niwa's
+environment otherwise than the workspace's configuration gives them to a
+session, or when it can't tell what the configuration gives (see "Settings for
+the removal commands" below).
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read
@@ -3363,6 +3374,99 @@ configuration installs, with that command's trust. niwa keeps them out of its
 own output and files; what the command does with them is the command's
 business, so a command that writes its environment to a file or sends it
 somewhere has leaked it. List only the secrets the command needs.
+
+## Settings for the removal commands
+
+The names in `env` are often settings that belong together, such as the kind, the
+place and the region of the store a session's records are in. A session has them
+because the workspace's configuration gives them to it. A niwa started from a
+plain terminal, a timer or a desktop app has none, and a command left without them
+would look in another store and find nothing there that keeps the session.
+
+So niwa also reads what the configuration gives a session for the names in `env`,
+and takes all of them from one side. For each of the two commands, over its whole
+list:
+
+1. **niwa's environment has none of them.** All come from the configuration.
+2. **It has every name the configuration gives, each with the same value.** The
+   command gets niwa's own, with any other name on the list that is set there.
+3. **It has some, but a name the configuration gives isn't set there or has
+   another value.** The command isn't started.
+4. **The configuration gives a session none of them.** The command gets the names
+   that are set in niwa's own environment, if any.
+
+The two are never mixed: the kind of store from one side and its place from the
+other would name a third store. A name that is set but empty, or holds only
+spaces, counts as not set on both sides. `PATH` and `HOME` stay out of this: the
+command gets those as described above whatever the list says.
+
+There is nothing to declare for it. niwa doesn't know what a name means. It goes by
+the list alone, so put the settings that belong together on it, all of them.
+
+**What counts as given.** A name counts when a session started at an instance's
+root would get it, by the merge `niwa apply` uses for the instance's settings: the
+workspace config, the workspace overlay, your personal config, and last the
+`[claude.env]` and `[env]` tables of this machine's own `config.toml` with their
+`unset` lists. So:
+
+- a name in `[claude.env.vars]` counts;
+- a name in `[env.vars]` or an env file counts only when `[claude.env] promote`
+  hands it to sessions;
+- a name this machine lists under `unset` isn't given here;
+- a name only a repo's own table gives isn't either, since such a table reaches
+  the sessions in that repo and a removal command runs for the workspace.
+
+A value can be a `vault://` reference. niwa asks for it as it does for the names in
+`secrets`: only the listed names, side by side, within the same bound, with the
+stored value when the vault can't be asked. Unlike the secrets, a setting may be
+plain text and needs no declaration as a secret.
+
+**When niwa can't tell.** A layer that can't be read, or a reference that gives no
+value or a blank one, leaves niwa unable to say which store the sessions use. Then
+the command isn't started, even when niwa's own environment has the settings. An
+unreadable workspace overlay matters only for a name it could still decide. A
+`.niwa` directory that goes away while niwa looks counts as unreadable, and
+nothing else stands in for the choices recorded in it, such as which overlay the
+workspace uses.
+
+**A command that isn't started.** For `before_remove` the path is kept as "could
+not check":
+
+```
+niwa: kept <instance>: could not check: [session.before_remove] was not started: niwa's environment has some of the settings its env list names, but not as the workspace's configuration gives them to a session (not set: MY_TOOL_PLACE; another value: MY_TOOL_KIND). Start niwa from a session of the workspace, or with none of the settings on that list set
+niwa: kept <instance>: could not check: [session.before_remove] was not started: its env list names settings whose value could not be had: MY_TOOL_PLACE (the workspace config: the vault has no such key)
+```
+
+For `on_reap` the session's record stays, the run doesn't count as a failed one,
+and the next reap tries again. This differs from a missing secret, without which
+`on_reap` still runs: without its settings it would work on another store.
+
+**No value is printed.** niwa treats each of these values as a secret, plain text
+too: its messages name the settings and the layer, and a value the command prints
+is replaced with `***`. Short ones are replaced as well, so with a setting of `60`
+or `true` those characters are missing from the command's quoted output wherever
+they stand.
+
+**Limits.**
+
+- Where no configuration layer names the store, niwa answers as before: the command
+  gets what niwa's own environment has, and with none of it looks in its default
+  store. niwa prints nothing about that. koto's side of this case is
+  [koto#1283](https://github.com/tsukumogami/koto/issues/1283).
+- niwa compares only the names the configuration gives. Another name on the list
+  that is set in niwa's environment, a store's address, say, reaches the command
+  with the rest, and niwa doesn't mention it.
+- It also can't see that a list is half filled. A configuration that gives the
+  place of a store but not its kind is passed on like that, and what a command does
+  then is the command's business. koto, for one, uses the store on this disk.
+- It keeps more than it has to when niwa was started with only one of the names
+  set, such as `KOTO_HOME`, or from a session that got its settings before the
+  configuration changed. Start niwa from a new session, or without those names.
+- The configuration is the one of now. A session started before a change of store
+  has its records in the old one, and a removal command asks the new one.
+- A workspace set up with `--skip-global` doesn't read the personal config here,
+  although a later `niwa apply` in an instance does. Settings only that config gives
+  then count as not given.
 
 ## The commands' `PATH`
 

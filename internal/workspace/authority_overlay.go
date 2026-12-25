@@ -54,10 +54,18 @@ func ResolveOverlayDir(stateDir, configSourceURL string) (*config.WorkspaceOverl
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, "", err
 	}
-	if state != nil && state.NoOverlay {
+	if state == nil {
+		state = &InstanceState{}
+	}
+	return overlayChosen(state, configSourceURL)
+}
+
+// overlayChosen is ResolveOverlayDir for a state that is already read.
+func overlayChosen(state *InstanceState, configSourceURL string) (*config.WorkspaceOverlay, string, error) {
+	if state.NoOverlay {
 		return nil, "", nil
 	}
-	if state != nil && state.OverlayURL != "" {
+	if state.OverlayURL != "" {
 		dir, err := config.OverlayDir(state.OverlayURL)
 		if err != nil {
 			return nil, "", fmt.Errorf("locating the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)

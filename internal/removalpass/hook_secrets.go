@@ -21,21 +21,26 @@ var ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequ
 	return workspace.ResolveHookSecrets(ctx, req)
 }
 
-// hookSecretsRequest is the request for names and optional in the workspace at
-// workspaceRoot whose config is cfg, bounded by bound: the personal config
-// directory and the registered config source, found the way apply finds them,
-// and what niwa's own config on this machine says, which optional names go by.
-func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names, optional []string, bound time.Duration) workspace.HookSecretsRequest {
+// hookSecretsRequest is the request for names, optional and settings in the
+// workspace at workspaceRoot whose config is cfg, bounded by bound: the personal
+// config directory and the registered config source, found the way apply finds
+// them, and what niwa's own config on this machine says, which optional names
+// and settings go by.
+func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names, optional, settings []string, bound time.Duration) workspace.HookSecretsRequest {
 	req := workspace.HookSecretsRequest{
 		Names:         names,
 		Optional:      optional,
+		Settings:      settings,
 		Config:        cfg,
 		WorkspaceRoot: workspaceRoot,
 		Timeout:       bound,
 	}
 	// The personal config wins over the workspace's, so it is looked for even
 	// when niwa's own configuration file can't be loaded.
-	req.GlobalConfigDir, req.GlobalConfigErr = personalConfigDir(workspaceRoot)
+	req.Choices, req.GlobalConfigErr = workspace.RecordedChoices(workspaceRoot)
+	if req.GlobalConfigErr == nil {
+		req.GlobalConfigDir, req.GlobalConfigErr = personalConfigDir(req.Choices.SkipGlobal)
+	}
 	personal := req.GlobalConfigDir
 	if personal == "" && req.GlobalConfigErr == nil {
 		// Without a home directory there is no config.toml either, and that
@@ -184,16 +189,9 @@ func sameDir(a, b string) bool {
 	return erra == nil && errb == nil && os.SameFile(ia, ib)
 }
 
-// personalConfigDir is the personal config directory the workspace at
-// workspaceRoot uses, "" for one made with --skip-global. A workspace with no
-// state file never chose that. When its state can't be read, niwa can't tell,
-// and that is the error.
-func personalConfigDir(workspaceRoot string) (string, error) {
-	state, err := workspace.LoadState(workspaceRoot)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("reading the workspace's state: %w", config.PathLast(err))
-	}
-	skip := err == nil && state.SkipGlobal
+// personalConfigDir is the personal config directory a workspace uses, "" for one
+// made with --skip-global, which skip says.
+func personalConfigDir(skip bool) (string, error) {
 	dir, err := config.GlobalConfigDir()
 	if err != nil && !skip {
 		return "", err
@@ -229,6 +227,11 @@ type stepSecrets struct {
 	secrets  *workspace.HookSecrets
 	// optional are the names of the optional list, once resolved.
 	optional []string
+	// fromConfig says the command's settings all come from the configuration, and
+	// noSettings why it can't be started for want of them, or empty
+	// (chooseSettings).
+	fromConfig bool
+	noSettings string
 }
 
 // missing is the names with no value that the command needs, and those of the
@@ -244,15 +247,17 @@ func (s *stepSecrets) missing() (needed, optional []string) {
 	return needed, optional
 }
 
-// get resolves names and optional once and returns the result. what names the
-// table for the warning lines ("on-reap", "before_remove"); warn prints them, once: one
-// for each vault project whose stored values were used in its place, and one
-// when a name didn't resolve. That one names the keys and why; when they are
-// required it says only what niwa ran into, if anything, since missingReason
-// has the rest. The optional names the command runs without get one line of
-// their own. No line holds a value.
-func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, names, optional []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
-	if len(names)+len(optional) == 0 || cfg == nil {
+// get resolves names, optional and settings once, decides where the settings
+// come from, and returns the result. what names the table for the warning lines
+// ("on-reap", "before_remove"); warn prints them, once: one for each vault
+// project whose stored values were used in its place, and one when a name didn't
+// resolve. That one names the keys and why; when they are required it says only
+// what niwa ran into, if anything, since missingReason has the rest. The optional
+// names the command runs without get one line of their own. For a command the
+// settings keep from starting it prints only what niwa ran into. No line holds a
+// value.
+func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, names, optional, settings []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
+	if len(names)+len(optional)+len(settings) == 0 || cfg == nil {
 		return nil
 	}
 	if s.done {
@@ -265,12 +270,16 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 	}
 	s.done = true
 	s.optional = optional
-	s.secrets = ResolveHookSecrets(ctx, hookSecretsRequest(workspaceRoot, cfg, names, optional, hookSecretsBound(left)))
+	s.secrets = ResolveHookSecrets(ctx, hookSecretsRequest(workspaceRoot, cfg, names, optional, settings, hookSecretsBound(left)))
 	if s.secrets == nil {
 		return nil
 	}
 	for _, stale := range s.secrets.Stale {
 		warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(stale, maxStaleNoticeBytes)))
+	}
+	s.fromConfig, s.noSettings = chooseSettings(settings, s.secrets.Settings)
+	if set := s.secrets.Settings; set != nil && set.Problem != "" && set.Problem != s.secrets.Problem {
+		warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(set.Problem, 400)))
 	}
 	if len(s.secrets.Missing) > 0 && s.required {
 		if s.secrets.Problem != "" {
@@ -279,6 +288,9 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 			warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(s.secrets.Problem, 400)))
 		}
 		// The command isn't started, so no line says what it runs without.
+		return s.secrets
+	}
+	if s.noSettings != "" {
 		return s.secrets
 	}
 	needed, without := s.missing()
@@ -309,12 +321,12 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 const maxStaleNoticeBytes = 1200
 
 // missingReason is why [session.before_remove], which needs every listed
-// value but those of optional secrets this machine gives none, isn't started,
-// or empty when nothing is in its way or none was resolved yet. Every part is
-// niwa's own words, a listed name, which config load checked against the name
-// pattern, or the scrubbed path of niwa's own config.
+// value but those of optional secrets this machine gives none, and its settings
+// from one side, isn't started, or empty when nothing is in its way or none was
+// resolved yet. Every part is niwa's own words, a listed name, which config load
+// checked against the name pattern, or the scrubbed path of niwa's own config.
 func (s *stepSecrets) missingReason() string {
-	if !s.done || s.secrets == nil || len(s.secrets.Missing) == 0 {
+	if !s.done || s.secrets == nil || (len(s.secrets.Missing) == 0 && s.noSettings == "") {
 		return ""
 	}
 	needed, optional := s.missing()
@@ -328,6 +340,9 @@ func (s *stepSecrets) missingReason() string {
 		why = append(why, fmt.Sprintf("its optional_secrets list names keys whose value could not be had: %s. "+
 			"Either store a value (`niwa apply` at an instance's root does once the vault gives one) or, if this machine isn't meant to have a key, add it to unset under [env] in %s",
 			s.secrets.Describe(optional), machineConfigName()))
+	}
+	if s.noSettings != "" {
+		why = append(why, s.noSettings)
 	}
 	return "[session.before_remove] was not started: " + strings.Join(why, "; ")
 }

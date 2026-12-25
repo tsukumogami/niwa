@@ -125,6 +125,52 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     And the error output contains "the command runs without them"
     And the instance "myws" does not exist
 
+  # niwa's own environment here has none of the settings, or some of them, as when
+  # a plain terminal or a desktop app starts it. The command has to see the ones
+  # the workspace gives its sessions, or not run.
+  @critical
+  Scenario: a removal command gets the store settings the workspace gives its sessions
+    Given a clean niwa environment
+    And the copy-rule claude stub is on PATH
+    And a local git server is set up
+    And an overlay repo "myws-overlay" exists with body:
+      """
+      [env.vars]
+      OTHER_KEY = "x"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [claude.env.vars]
+      STORE_KIND = "shared-kind"
+      STORE_PLACE = "made-up-place"
+
+      [session.before_remove]
+      command = 'test "$STORE_KIND $STORE_PLACE" = "shared-kind made-up-place"'
+      env = ["STORE_KIND", "STORE_PLACE"]
+      """
+    When I run niwa init from config repo "myws" with overlay "myws-overlay"
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the instance "myws" exists
+
+    Given I set env "STORE_KIND" to "callers-kind"
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is not 0
+    And the error output contains "not set: STORE_PLACE; another value: STORE_KIND"
+    And the error output does not contain "callers-kind"
+    And the error output does not contain "shared-kind"
+    And the error output does not contain "made-up-place"
+    And the instance "myws" exists
+
+    Given I set env "STORE_KIND" to ""
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is 0
+    And the instance "myws" does not exist
+
   # A dispatch reads, and for a source like this one fetches again, the files a
   # name may stand in, and writes its instance and its session beside them. None
   # of that is a change of the configuration.
