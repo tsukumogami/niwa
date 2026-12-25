@@ -1949,7 +1949,7 @@ the instance for whatever they didn't find the first time:
 - a file outside every repository, or one in a new folder;
 - a new repository, judged like the others, so one whose commits are all on its
   remote doesn't keep anything;
-- a change in a repository that was there.
+- a change in a repository that was there and that the judgment could read.
 
 The kept line or the refusal names it, for example `changed during the pass:
 loose.txt`. A look that can't finish keeps the instance as "could not check".
@@ -1972,9 +1972,15 @@ instances `niwa watch` removes itself don't take this look. Neither does
 `niwa reset --force`: it deletes the instance without checking for work, before
 or after, and without listing what it deletes.
 
-Work can still be lost when it arrives after the look: while niwa writes the
-removal record, removes the sessions and the linked worktrees, and moves each
-clone and folder into `.niwa/removing/`.
+Work can still be lost when it arrives in a place that has already been read for
+the last time, while the rest of the look runs, or after the look: while niwa
+writes the removal record, removes the sessions and the linked worktrees, and
+moves each clone and folder into `.niwa/removing/`.
+
+After either flag has waived something, the look can't tell a little more, since
+it compares what it finds by name. It doesn't notice a waived file whose content
+changed, a new file in a folder that was waived whole, or a change in a
+repository that couldn't be read and was waived for that.
 
 ### How paths are matched
 

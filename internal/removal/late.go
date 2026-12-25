@@ -154,18 +154,19 @@ func (l *LateWork) add(checks, before []Check) {
 	}
 	for _, c := range checks {
 		switch {
-		case said[c.Evidence]:
-		case !c.Held():
-			l.failed = append(l.failed, c.Evidence)
-		case c.Name == CheckOutside && len(c.Paths) > 0:
-			// One check lists every loose path, so the evidence differs as
-			// soon as one is new. The paths say which.
+		case c.Held() && c.Name == CheckOutside && len(c.Paths) > 0:
+			// One check lists every loose path, and its evidence names a few
+			// and counts the rest, so the same text can stand for another
+			// file. The paths say which is new, and go before the text.
 			for _, p := range c.Paths {
 				if !listed[p] {
 					l.found = append(l.found, p)
 					l.loose = append(l.loose, p)
 				}
 			}
+		case said[c.Evidence]:
+		case !c.Held():
+			l.failed = append(l.failed, c.Evidence)
 		default:
 			l.found = append(l.found, c.Evidence)
 		}

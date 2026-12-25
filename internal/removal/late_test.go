@@ -163,6 +163,29 @@ func TestLookAgainLeavesOutWhatTheVerdictSaid(t *testing.T) {
 	}
 }
 
+// The verdict's evidence names five loose files and counts the rest, so it
+// reads the same after one of the counted ones made way for another. The look
+// goes by the paths and still names the new one.
+func TestLookAgainNamesAFileTheEvidenceOnlyCounts(t *testing.T) {
+	f := newFixture(t)
+	p := f.policy(t)
+	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		writeFile(t, filepath.Join(f.instance, name+".txt"), "x\n")
+	}
+	v := EvaluateHand(context.Background(), f.unit(), p)
+	if err := os.Remove(filepath.Join(f.instance, "f.txt")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.instance, "g.txt"), "x\n")
+	if again := EvaluateHand(context.Background(), f.unit(), p); !reflect.DeepEqual(again.Checks[0].Evidence, v.Checks[0].Evidence) {
+		t.Fatalf("evidence %q, then %q; the test needs the same text", v.Checks[0].Evidence, again.Checks[0].Evidence)
+	}
+	diffs, unread := LookAgainByHand(context.Background(), f.unit(), p, v).Differences()
+	if want := []string{"g.txt"}; !reflect.DeepEqual(diffs, want) || len(unread) != 0 {
+		t.Errorf("differences %q, failed reads %q; want %q alone", diffs, unread, want)
+	}
+}
+
 // A person's command judges the job directory apart and looks again without
 // one. The "job:" files of a keep record the verdict read are no difference
 // then. A record written since that names one is.

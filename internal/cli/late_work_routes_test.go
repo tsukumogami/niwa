@@ -399,6 +399,25 @@ func TestDestroy_ForceListsAndRecordsLateWork(t *testing.T) {
 	}
 }
 
+// A last look that couldn't finish under --discard-unpushed refuses too, and
+// doesn't say that work arrived.
+func TestCleanup_DiscardSaysWhenTheLastLookCouldntFinish(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	cleanupCloneInto(t, f.inst)
+	put, _ := shutFolder(t, f.inst)
+	atTheFlip(t, put)
+
+	_, _, err := f.run(t, "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
+	if err == nil {
+		t.Fatal("cleanup went on after a look that couldn't finish")
+	}
+	if !strings.Contains(err.Error(), "a check couldn't run") || strings.Contains(err.Error(), "it arrived") {
+		t.Errorf("refusal doesn't say a check couldn't run, or says that work arrived:\n%s", err)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
 // cleanup --discard-unpushed refuses once for work that arrived after the
 // flag was given, names that work alone and says that the same command takes
 // it too. Run again, it does, and records all of it.
