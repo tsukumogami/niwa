@@ -2886,8 +2886,8 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   that refuses every id it doesn't know keeps such a session from ever being
   cleaned up;
 - `NIWA_VERSION`, the version of the niwa that asks, such as `0.72.0`. niwa sets
-  the value itself, before any name from `env`, and `env` can't list it. An
-  older niwa, 0.70.0 among them, doesn't set it, so a command that depends on a
+  the value itself, before any name from `env`, and `env` can't list it. It does
+  so from 0.72.0 on. An older niwa sets nothing, so a command that depends on a
   version should read a missing value as a niwa that's too old and refuse the
   removal. See
   [Which niwa is asking](over-command.md#which-niwa-is-asking) for the forms the

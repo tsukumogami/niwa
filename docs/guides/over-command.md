@@ -120,16 +120,18 @@ The value is what `niwa version` prints after the word `niwa`. A release binary
 gives three numbers, such as `0.72.0`. Anything else isn't a release binary: a
 build of one's own gives `dev`, `dev-<commit>` or a longer version that names
 the commit, `go install` puts a `v` in front, and `unknown` means niwa couldn't
-tell.
+tell. When another program asks through [niwa's library](library.md), the value
+is the version of the niwa it was built with.
 
-An older niwa, 0.70.0 among them, doesn't set the variable. Read a missing value
-as a niwa that's too old, and give the answer that keeps the unit:
+niwa sets the variable from 0.72.0 on. An older niwa sets nothing, so read a
+missing value as a niwa that's too old, and give the answer that keeps the unit.
+Do the same for a value the script can't compare:
 
 ```sh
-if [ -z "${NIWA_VERSION-}" ]; then
-  echo "this niwa is too old to say its version"
-  exit 2
-fi
+case ${NIWA_VERSION-} in
+  '') echo "this niwa is too old to say its version"; exit 2 ;;
+  *[!0-9.]*) echo "can't compare niwa version $NIWA_VERSION"; exit 2 ;;
+esac
 ```
 
 niwa sets the value itself, so a `NIWA_VERSION` in the environment niwa was
