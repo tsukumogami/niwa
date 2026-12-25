@@ -139,6 +139,13 @@ type Config struct {
 	// RecordBound is the most the record directory may hold;
 	// DefaultRecordBound when zero.
 	RecordBound int64
+	// OwnDispatchID is the dispatch id a marker lacks, or "" to leave the
+	// marker as it is: it has one, or none can be told for it. Run asks it
+	// once about every marker, before FillIn, and writes the id into the
+	// marker, so that niwa's records of the dispatch can be found when the
+	// session's id changes. Package cli supplies it, since the records are not
+	// the watcher's to read. Nil leaves every marker as it is.
+	OwnDispatchID func(m Marker) string
 	// FillIn finds the live dispatched sessions that have no marker, such as
 	// those dispatched before the watcher took over, given one runner
 	// listing. Run calls it once, before its first pass, and writes a marker
@@ -2009,9 +2016,10 @@ func (w *Watcher) reportOnce(msg string) {
 // Once it holds the lock it removes the exiting flag and the spawned file a
 // command left (lifecycle.go): from here on it is the watcher a command finds.
 // It then prunes the record (retention.go), and again before the first pass
-// of each new UTC day, and fills in (fillIn) a marker for each live
-// dispatched session that has none, so a session dispatched before this
-// watcher started is read from its first pass.
+// of each new UTC day, gives each marker that names no dispatch the id of its
+// own where that can be told (nameDispatches), and fills in (fillIn) a marker
+// for each live dispatched session that has none, so a session dispatched
+// before this watcher started is read from its first pass.
 //
 // A pass removes the marker of a session it recorded finished or gone. After a
 // pass that leaves no marker, the watcher ends: it writes the exiting flag,
@@ -2067,6 +2075,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// first, while the lock is still held.
 	defer w.finishActs()
 	w.prune()
+	nameDispatches(cfg)
 	fillIn(ctx, cfg)
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
@@ -2089,10 +2098,33 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 }
 
+// nameDispatches writes into each marker the dispatch id cfg.OwnDispatchID
+// gives for it, and changes nothing else in it. Both markers of a move that
+// was cut short name one recorded session, so both get the same id and stay
+// one dispatch's. A marker that can't be written is logged and stays as it is
+// until the next start.
+func nameDispatches(cfg Config) {
+	if cfg.OwnDispatchID == nil {
+		return
+	}
+	dir := hostdir.ObserverWatchedDir(cfg.Home)
+	markers, _ := ReadMarkers(dir)
+	for _, m := range markers {
+		id := cfg.OwnDispatchID(m)
+		if id == "" {
+			continue
+		}
+		m.DispatchID = id
+		if err := WriteMarker(dir, m); err != nil {
+			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
+		}
+	}
+}
+
 // fillIn writes a marker for each live dispatched session cfg.FillIn finds
 // that has none. It reads one runner listing for that, under
 // cfg.FillInTimeout, and when the listing can't be read it fills in nothing
-// and says so once. A session that already has a marker keeps it untouched:
+// and says so once. It leaves the marker of a session that has one untouched:
 // the one dispatch wrote is never replaced, and a session the runner continued
 // gets none beside the one it has under an earlier id. Every error FillIn
 // returns, and every marker that can't be written, is logged once; none stops

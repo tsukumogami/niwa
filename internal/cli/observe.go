@@ -470,9 +470,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	orphan := newOrphanFacts(home, jobsDir)
 	transcripts := newTranscriptMemory()
 	return observe.Config{
-		Home: home,
-		Host: host,
-		PID:  os.Getpid(),
+		Home:          home,
+		Host:          host,
+		OwnDispatchID: observerOwnDispatchID,
+		PID:           os.Getpid(),
 		// The version file a newer niwa reads to tell this watcher is
 		// older (observe_replace.go).
 		NiwaVersion: buildinfo.Version(),
@@ -625,8 +626,9 @@ func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 //
 // The recorded id is the one in the launch record of m's dispatch, which niwa
 // resume rewrites, or, where there is no such record, the one m holds. A
-// marker filled in without a dispatch id of its own has none, so a niwa
-// resume of its session isn't followed. The recorded id's session mapping has
+// marker that names no dispatch has none, so a niwa resume of its session
+// isn't followed; observerOwnDispatchID gives such a marker its dispatch's id
+// at the watcher's start where it can. The recorded id's session mapping has
 // to be dispatch's and name m's instance. The running id is what Claude Code's
 // own record of that session names (removalpass.ObservedRunningID). Any read
 // that fails leaves the ids uncertain, as does a niwa resume that has
@@ -638,8 +640,8 @@ func observerCurrentID(home string) func(observe.Marker) observe.CurrentIDs {
 // observerRecordsRoot is where the watcher looks for an agent's session
 // records: the directories it reads the listing's job states from, under home
 // or where the agent's own variable puts them (jobsDirFor). It is for
-// removalpass.ObservedRunningID, whose comment says why nothing else reads
-// there.
+// removalpass.ObservedRunningID, whose comment says why no other caller may
+// pass it a root of its own.
 func observerRecordsRoot(home string) removalpass.RecordsRoot {
 	return func(r agentplan.SessionRecords) string {
 		return removal.RecordStoreRoot(r, home, os.Getenv)
@@ -656,13 +658,39 @@ func currentIDs(home string, m observe.Marker) observe.CurrentIDs {
 			return observe.CurrentIDs{}
 		}
 	}
-	mapping, err := removalpass.AuthorityReadSessionMapping(m.WorkspaceRoot, recorded)
-	if err != nil || mapping.Origin != workspace.MappingOriginDispatch ||
-		!removalpass.MappingNamesInstance(mapping, workspace.CanonicalPath(m.Instance)) {
+	if _, ok := watchedMapping(m, recorded); !ok {
 		return observe.CurrentIDs{}
 	}
 	running, certain := removalpass.ObservedRunningID(recorded, m.Instance, m.WorkspaceRoot, observerRecordsRoot(home))
 	return observe.CurrentIDs{Running: running, Recorded: recorded, Certain: certain}
+}
+
+// watchedMapping is the session mapping m's workspace holds for recorded, when
+// dispatch wrote it and it names m's instance.
+func watchedMapping(m observe.Marker, recorded string) (workspace.SessionMapping, bool) {
+	mapping, err := removalpass.AuthorityReadSessionMapping(m.WorkspaceRoot, recorded)
+	if err != nil || mapping.Origin != workspace.MappingOriginDispatch ||
+		!removalpass.MappingNamesInstance(mapping, workspace.CanonicalPath(m.Instance)) {
+		return workspace.SessionMapping{}, false
+	}
+	return mapping, true
+}
+
+// observerOwnDispatchID is observe.Config's OwnDispatchID: the dispatch id m
+// lacks. An earlier niwa filled markers in with fillInDispatchID where the
+// session's mapping had the id, and without it a niwa resume of the session
+// can't be followed. It is "" for a marker that names its dispatch already,
+// and where the mapping isn't dispatch's, names another session or instance,
+// or holds no valid dispatch id.
+func observerOwnDispatchID(m observe.Marker) string {
+	if authority.ValidDispatchID(m.DispatchID) {
+		return ""
+	}
+	mapping, ok := watchedMapping(m, m.Recorded())
+	if !ok || mapping.SessionID != m.Recorded() || !authority.ValidDispatchID(mapping.DispatchID) {
+		return ""
+	}
+	return mapping.DispatchID
 }
 
 // observedCandidate is m's session as niwa's records hold it, under the id

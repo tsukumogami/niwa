@@ -257,6 +257,43 @@ func TestFillInGivesNoSecondMarker(t *testing.T) {
 	}
 }
 
+// TestNameDispatches writes the id it is given into the marker and changes
+// nothing else in it, in both markers of a move that was cut short too, and
+// leaves the marker it is given none for as it is.
+func TestNameDispatches(t *testing.T) {
+	home := testHome(t)
+	dir := hostdir.ObserverWatchedDir(home)
+	old, next, own := testMarker(sessA), testMarker(sessB), testMarker(sessFirst)
+	old.DispatchID, next.DispatchID = "fill-in", "fill-in"
+	next.RecordedID, next.PreviousID = sessA, sessA
+	for _, m := range []Marker{old, next, own} {
+		if err := WriteMarker(dir, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log bytes.Buffer
+	cfg := Config{Home: home, Log: &log, OwnDispatchID: func(m Marker) string {
+		if m.DispatchID == "fill-in" && m.Recorded() == sessA {
+			return "d-0002"
+		}
+		return ""
+	}}
+	nameDispatches(cfg)
+	old.DispatchID, next.DispatchID = "d-0002", "d-0002"
+	ms, bad := ReadMarkers(dir)
+	if want := []Marker{old, next, own}; len(bad) != 0 || !reflect.DeepEqual(ms, want) {
+		t.Fatalf("markers = %+v (bad %v), want %+v", ms, bad, want)
+	}
+	if log.Len() != 0 {
+		t.Fatalf("log = %s", log.String())
+	}
+	cfg.OwnDispatchID = func(Marker) string { return "../x" }
+	nameDispatches(cfg)
+	if after, _ := ReadMarkers(dir); !reflect.DeepEqual(after, ms) || !strings.Contains(log.String(), "its dispatch id is not a bare name") {
+		t.Fatalf("markers = %+v, log %s, want them kept and the refusal logged", after, log.String())
+	}
+}
+
 // TestFillInLeavesAMarkerItCantRead writes none beside a file under the first
 // id that doesn't read as a marker.
 func TestFillInLeavesAMarkerItCantRead(t *testing.T) {

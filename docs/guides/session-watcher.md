@@ -55,10 +55,12 @@ process left doesn't count). A session Claude Code went on with under
 gets its marker there. A session that already has a marker keeps it, under
 whichever of its ids. A filled-in marker carries the dispatch id its mapping
 holds, else the one in the workspace's lineage entry for the session, or
-`fill-in` when neither names one. When the listing
-can't be read the observer fills in nothing and says so once on its log; a
-mapping that doesn't parse is skipped and logged once by its file name; a
-registered workspace whose root is gone is passed over. Only the observer
+`fill-in` when neither names one. At the same time a marker an earlier niwa
+wrote with `fill-in` gets the dispatch id its session's mapping holds, when
+dispatch wrote that mapping and it names the marker's instance; nothing else in
+the marker changes. When the listing can't be read the observer writes no new
+marker and says so once on its log; a mapping that doesn't parse is skipped and
+logged once by its file name; a registered workspace whose root is gone is passed over. Only the observer
 fills in: the check other commands make reads the watched directory alone.
 
 A command that starts a watcher writes the time to `~/.niwa/observer/spawned`.
@@ -765,6 +767,11 @@ session runs again. A session `niwa resume` moved is acted on as any other.
 marker. When it's resumed after that, the watcher doesn't watch it until the
 watcher's next start, which fills in a marker under the id it has then, with no
 counts from before.
+
+**A marker with no dispatch id.** Where the watcher's start finds no dispatch id
+for a `fill-in` marker, a `niwa resume` under a new id can't be followed: the
+session is recorded gone under the old one, and a start after the resume fills
+in a marker under the new one.
 
 ## Can't tell
 

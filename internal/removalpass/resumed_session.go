@@ -18,8 +18,9 @@ import (
 // the two ids together, with the same checks wherever niwa does it: `niwa
 // authority check` (resumedDispatch in internal/authcheck), and retask and
 // resume (ResumedRunningID and the running-id match in resolveLaunchRecord).
-// The observer alone asks ObservedRunningID, which reads the directory it is
-// given and says when the tie is certain.
+// The observer asks ObservedRunningID, which ResumedRunningID is built on: it
+// says whether the tie is certain, and the observer alone gives it a
+// directory of its own to read.
 
 // RecordsRoot gives the directory an agent keeps its session records in, or ""
 // when there is none to read.
@@ -123,11 +124,12 @@ func ResumedRunningID(original, instancePath, root string) string {
 // there is one, which niwa couldn't tie to the session, and empty when there
 // isn't or two records disagree.
 //
-// It is for the observer only, which reads the records in the directory it
-// reads the listing's job states from. No authority, stop, retask, resume or
-// removal code may call it: those act on what a session says it is, a session
-// can set its own $HOME, and so they read under the home the user database
-// names (CallerRecordsRoot).
+// Only the observer may call it with a root of its own: it reads the records
+// in the directory it reads the listing's job states from. Every other caller
+// passes CallerRecordsRoot, as ResumedRunningID does for retask and resume.
+// Authority, stop, retask, resume and removal act on what a session says it
+// is, and a session can set its own $HOME, so they read under the home the
+// user database names and no other.
 func ObservedRunningID(original, instancePath, root string, recordsRoot RecordsRoot) (running string, ok bool) {
 	if !workspace.ValidSessionID(original) || instancePath == "" {
 		return "", false

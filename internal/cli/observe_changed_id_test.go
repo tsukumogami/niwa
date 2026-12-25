@@ -186,6 +186,131 @@ func TestObserverCurrentID(t *testing.T) {
 	}
 }
 
+// TestObserverOwnDispatchID gives a marker with no dispatch id of its own the
+// one its session's mapping holds, and only when that mapping is dispatch's
+// and names the marker's session and instance.
+func TestObserverOwnDispatchID(t *testing.T) {
+	const other = "9b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3"
+	for name, c := range map[string]struct {
+		mapping func(*workspace.SessionMapping)
+		marker  func(*observe.Marker)
+		want    string
+	}{
+		"filled in":                         {want: resumeTestDispatchID},
+		"filled in, and continued since":    {marker: func(m *observe.Marker) { m.SessionID, m.RecordedID = retaskResumedSID, resumeTestSessionID }, want: resumeTestDispatchID},
+		"a valid id already":                {marker: func(m *observe.Marker) { m.DispatchID = other }},
+		"a mapping with no dispatch id":     {mapping: func(m *workspace.SessionMapping) { m.DispatchID = "" }},
+		"a mapping with one that isn't one": {mapping: func(m *workspace.SessionMapping) { m.DispatchID = "d-0001" }},
+		"a mapping dispatch didn't write":   {mapping: func(m *workspace.SessionMapping) { m.Origin = "" }},
+		"a mapping of another instance":     {mapping: func(m *workspace.SessionMapping) { m.InstancePath = filepath.Dir(m.InstancePath) }},
+		"a mapping of another session":      {mapping: func(m *workspace.SessionMapping) { m.SessionID = retaskResumedSID }},
+		"no mapping":                        {marker: func(m *observe.Marker) { m.SessionID = retaskResumedSID }},
+		"another workspace":                 {marker: func(m *observe.Marker) { m.WorkspaceRoot = filepath.Dir(m.WorkspaceRoot) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			if c.mapping != nil {
+				mapping := rf.mapping
+				c.mapping(&mapping)
+				writeRawMapping(t, rf.root, resumeTestSessionID, mapping)
+			}
+			m := unstickMarker(rf)
+			m.DispatchID = fillInDispatchID
+			if c.marker != nil {
+				c.marker(&m)
+			}
+			if got := observerOwnDispatchID(m); got != c.want {
+				t.Errorf("observerOwnDispatchID = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestAMarkerWithNoDispatchIDFollowsNiwaResume starts the observer on a marker
+// an earlier niwa filled in without a dispatch id, and brings its session back
+// under a new id with niwa resume. The start gives the marker the id its
+// mapping holds, so the session is watched on under the new id with its count.
+// A marker whose mapping can't give one stays byte for byte as it was, and its
+// session is recorded gone, as the guide says.
+func TestAMarkerWithNoDispatchIDFollowsNiwaResume(t *testing.T) {
+	const first, second = resumeTestSessionID, retaskResumedSID
+	for name, c := range map[string]struct {
+		mapping func(*workspace.SessionMapping)
+		follows bool
+	}{
+		"the mapping holds it":               {func(*workspace.SessionMapping) {}, true},
+		"the mapping holds none":             {func(m *workspace.SessionMapping) { m.DispatchID = "" }, false},
+		"the mapping names another instance": {func(m *workspace.SessionMapping) { m.InstancePath = filepath.Dir(m.InstancePath) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			mapping := rf.mapping
+			c.mapping(&mapping)
+			writeRawMapping(t, rf.root, first, mapping)
+			if err := hostdir.EnsureObserverTree(rf.home); err != nil {
+				t.Fatal(err)
+			}
+			dir := hostdir.ObserverWatchedDir(rf.home)
+			marker := unstickMarker(rf)
+			marker.DispatchID, marker.DispatchedAt = fillInDispatchID, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+			if err := observe.WriteMarker(dir, marker); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, first+".json")
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			firstPassSessions(t, rf.home, &fillInReader{listing: listed(first)})
+			want := marker
+			if c.follows {
+				want.DispatchID = resumeTestDispatchID
+			} else if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+				t.Fatalf("the marker was rewritten:\n%s\n%s (%v)", before, after, err)
+			}
+			if ms, bad := observe.ReadMarkers(dir); len(bad) != 0 || len(ms) != 1 || ms[0] != want {
+				t.Fatalf("markers after the start = %+v (bad %v), want %+v", ms, bad, want)
+			}
+
+			now := time.Now().UTC()
+			if err := observe.WriteUnstickState(rf.home, first, observe.UnstickState{Attempts: 2, LastAttempt: now, Updated: now}); err != nil {
+				t.Fatal(err)
+			}
+			rf.resumedByNiwa(t)
+			if err := os.Remove(filepath.Join(workspace.SessionsDir(rf.root), first+".json")); err != nil {
+				t.Fatal(err)
+			}
+			cfg := observerConfig(rf.home, "", &strings.Builder{})
+			cfg.Reader = &fillInReader{listing: listed(second)}
+			cfg.Trees = func(_ context.Context, queries []observe.TreeQuery) map[string]observe.TreeReading {
+				out := map[string]observe.TreeReading{}
+				for _, q := range queries {
+					out[q.Session] = observe.TreeReading{Tree: observe.TreeQuiet, Liveness: observe.LivenessGone, Process: observe.ProcessGone}
+				}
+				return out
+			}
+			if err := observe.NewWatcher(cfg, "v").Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+
+			got := readingsOf(t, rf.home)
+			if !c.follows {
+				if got[first].Class != observe.ClassGone {
+					t.Fatalf("the old id reads %+v, want gone", got[first])
+				}
+				return
+			}
+			if got[first].Class == observe.ClassGone || got[second].Class != observe.ClassWorking || got[second].PreviousSession != first {
+				t.Fatalf("readings = %+v, want the session working under its new id and never gone", got)
+			}
+			if st, err := observe.ReadUnstickState(rf.home, second); err != nil || st.Attempts != 2 {
+				t.Errorf("kept state = %+v (%v), want its two attempts", st, err)
+			}
+		})
+	}
+}
+
 // TestTheCurrentIDIsReadWhereTheJobStatesAre gives the watcher a jobs
 // directory that isn't under the account's home, by its own home and by Claude
 // Code's variable. The account's home holds an entry that names a third id. The
