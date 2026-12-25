@@ -106,7 +106,7 @@ optional_secrets = ["STORE_SECRET_KEY", "SPARE_KEY", "SPARE_TOKEN"]`)
 			t.Errorf("%s in the command's environment: %v, want %v", name, !want, want)
 		}
 	}
-	want := fmt.Sprintf("niwa: warning: before_remove: no value for optional secrets: SPARE_KEY (%s), SPARE_TOKEN (%s); the command runs without them, unless a file niwa wrote in the instance gives one\n",
+	want := fmt.Sprintf("niwa: warning: before_remove: no value for optional secrets: SPARE_KEY (%s), SPARE_TOKEN (%s); the command runs without them, unless a file niwa checks in the instance gives one or can't be read\n",
 		workspace.CauseSecretNoValue, workspace.CauseSecretLeftOut)
 	if out != want {
 		t.Errorf("printed\n  %s\nwant\n  %s", out, want)
@@ -148,7 +148,7 @@ func TestCleanupKeepsWhenAnOptionalSecretCouldNotBeHad(t *testing.T) {
 			for _, want := range []string{
 				"[session.before_remove] was not started: its optional_secrets list names keys whose value could not be had: ",
 				"STORE_ACCESS_KEY, STORE_SECRET_KEY (the workspace config: " + string(c.cause) + ")",
-				"store a value (`niwa apply` does once the vault gives one)",
+				"store a value (`niwa apply` in an instance does once the vault gives one)",
 				"if this machine isn't meant to have a key, add it to unset under [env] in ",
 			} {
 				if !strings.Contains(doc.Detail, want) {
@@ -234,7 +234,7 @@ func TestRemovalGateNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 	if allowed || !strings.Contains(reason, "SPARE_KEY") || !strings.Contains(reason, "add it to unset under [env]") {
 		t.Errorf("allowed %v, reason %q", allowed, reason)
 	}
-	for _, want := range []string{"no copy of a workspace overlay", "`niwa apply` fetches it", "`niwa init --no-overlay`", "unset under [env] in niwa's own config.toml does for single keys"} {
+	for _, want := range []string{"no copy of a workspace overlay", "`niwa apply` in an instance fetches it", "`niwa init --no-overlay`", "unset under [env] in niwa's own config.toml does for single keys"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printed %q, want it to say %q", out, want)
 		}
@@ -242,10 +242,11 @@ func TestRemovalGateNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 	assertNotStarted(t, names)
 }
 
-// The overlay is looked for by the source the registry holds, which can be
-// another workspace's: niwa apply takes over an entry of the same name with the
-// source it had. An optional key may be missing only when that source is shown
-// to be this workspace's own, however it is written, or when nothing names one.
+// An overlay the workspace's state doesn't name is looked for by the source the
+// registry holds, which can be another workspace's: niwa apply takes over an entry
+// of the same name with the source it had. An optional key may be missing only
+// when that source is shown to be this workspace's own, however it is written, or
+// when nothing names one.
 func TestRemovalGateChecksWhoseSourceTheRegistryHolds(t *testing.T) {
 	const (
 		own     = "https://github.com/myorg/dot-niwa.git"
@@ -341,8 +342,9 @@ func TestRemovalGateChecksWhoseSourceTheRegistryHolds(t *testing.T) {
 	}
 }
 
-// A workspace made with a plain niwa init has no source anywhere, so its key
-// may be missing with nothing in the machine's config about it.
+// A workspace made with a plain niwa init has no source anywhere, so after its
+// first niwa apply its key may be missing with nothing in the machine's config
+// about it.
 func TestRemovalGateRunsInAWorkspaceMadeLocally(t *testing.T) {
 	resetInitFlags(t)
 	t.Setenv("HOME", t.TempDir())
@@ -356,7 +358,7 @@ func TestRemovalGateRunsInAWorkspaceMadeLocally(t *testing.T) {
 	if err := runInit(cmd, nil); err != nil {
 		t.Fatal(err)
 	}
-	// What the first niwa create or apply adds.
+	// What the first niwa apply adds. Neither this init nor niwa create does.
 	configDir := filepath.Join(root, config.ConfigDir)
 	configPath := filepath.Join(configDir, config.ConfigFile)
 	loaded, err := config.Load(configPath)

@@ -3,14 +3,14 @@ package workspace
 import "errors"
 
 // The kinds of place an optional secret can have a source in, as the reason of a
-// kept path names them. A reason names the kind and never the path of a file.
+// kept path names them. A layer is named by its kind, without the file's path.
 const (
 	LayerWorkspace = "the workspace config"
 	LayerOverlay   = "the workspace overlay"
 	LayerPersonal  = "the personal config"
 	LayerMachine   = "niwa's own config"
 	LayerEnvFile   = "an env file"
-	LayerInstance  = "a file niwa wrote in the instance"
+	LayerInstance  = "a file in the instance"
 )
 
 // layerOfLabel is the kind for each label a layer's vault bundle carries.

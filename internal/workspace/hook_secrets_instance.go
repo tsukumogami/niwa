@@ -13,19 +13,21 @@ import (
 	"github.com/tsukumogami/niwa/internal/envformat"
 )
 
-// GivenIn looks for the optional names niwa found no value for in the files it
-// wrote in one instance, the one that holds path. A layer can lose a key after
-// an instance got it, and that instance's session may have used it. The result is
-// the names that have a value there. Those this machine's config leaves out
-// aren't looked for, whatever a file says.
+// GivenIn looks for the optional names niwa found no value for in the files it has
+// on record for one instance, the one that holds path: those it wrote, and those
+// setup scripts left outside the repositories when it was made. A layer can lose a
+// key after an instance got it, and that instance's session may have used it. The
+// result is the names that have a value there. Those this machine's config leaves
+// out aren't looked for, whatever a file says.
 //
-// An error is a file niwa recorded writing that it can't read now, and the names
-// are then all those that may have a value there. The error names the kind of
-// file, not its path, since it goes into the reason of a kept path. A file that is
-// gone is an error too: it held something once, and its absence doesn't say
-// what. Two kinds of gone say enough. A worktree that was removed took its files
-// with it, and they were copies of its clone's. And an instance whose removal
-// began had its files when that removal was allowed.
+// An error is a place that may hold a value and can't be looked at: a file, the
+// instance's own state, or the instance itself. The names are then all those that
+// may have a value there. The error names the kind of file, not its path, since it
+// goes into the reason of a kept path. A file that is gone is an error too: it
+// held something once, and its absence doesn't say what. Two kinds of gone say
+// enough. A worktree that was removed took its files with it, and they were copies
+// of its clone's. And an instance whose removal began had its files when that
+// removal was allowed.
 //
 // A worktree's files are recorded only by the next apply that refreshes it, so
 // GivenIn also looks in each worktree for the files unrecorded lists.

@@ -260,7 +260,7 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
 
     When I run "niwa destroy myws" under a pty
     Then the exit code is not 0
-    And the error output contains "SPARE_KEY (a file niwa wrote in the instance)"
+    And the error output contains "SPARE_KEY (a file in the instance)"
     And the error output does not contain "fake-spare"
     And the instance "myws" exists
 

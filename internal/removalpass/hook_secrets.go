@@ -83,13 +83,14 @@ func locateLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.
 }
 
 // unlocatedLayers is why this machine may have a personal config or an overlay
-// for the workspace that niwa can't find from here, or nil. niwa registers a
-// workspace when it sets it up, so one the registry doesn't know was set up
-// with another configuration, as when XDG_CONFIG_HOME differs between a shell
-// and a timer. `niwa apply` registers one too, but not with the source, which
-// sourceProblem finds. The registry goes by name, so another workspace of the
-// same name can have taken this one's entry, and its source says nothing about
-// this one.
+// for the workspace that niwa can't find from here, or nil. `niwa init` registers
+// a workspace it is given a name or a source for, so one the registry doesn't
+// know may have been set up with another configuration, as when XDG_CONFIG_HOME
+// differs between a shell and a timer. One made by `niwa init` with neither isn't
+// known before its first `niwa apply`, and keeps its paths until then. `niwa
+// apply` adds no source of its own to an entry, which sourceProblem finds. The
+// registry goes by name, so another workspace of the same name can have taken
+// this one's entry, and its source says nothing about this one.
 func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) error {
 	name, err := ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
@@ -114,15 +115,16 @@ func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *conf
 	return nil
 }
 
-// sourceProblem is why the source the registry holds for the workspace may not
-// be this workspace's own, or nil. The overlay is looked for by that source, and
-// `niwa apply` takes an entry over from another workspace of the same name with
-// the source it had, so the entry's directory alone doesn't settle it. The
-// config's own record of where it was fetched from does. niwa fetches a config
-// with that record, and before there was one did it as a git clone, so a config
-// that is neither was made here, unless something else names a source for it.
-// A workspace with no overlay is asked too: an entry without the source is one
-// `niwa apply` made, maybe under a configuration that isn't the workspace's.
+// sourceProblem is why the source the registry holds for the workspace may not be
+// this workspace's own, or nil. An overlay the workspace's state doesn't name is
+// looked for by that source, and `niwa apply` takes an entry over from another
+// workspace of the same name with the source it had, so the entry's directory
+// alone doesn't settle it. The config's own record of where it was fetched from
+// does. niwa fetches a config with that record, and before there was one did it as
+// a git clone, so a config that is neither was made here, unless something else
+// names a source for it. A workspace with no overlay is asked too: an entry
+// without the source is one `niwa apply` made, maybe under a configuration that
+// isn't the workspace's.
 func sourceProblem(workspaceRoot, registered string) error {
 	state, err := workspace.LoadState(workspaceRoot)
 	switch {
@@ -212,7 +214,7 @@ func hookSecretsBound(left time.Duration) time.Duration {
 
 // stepSecrets is one removal step's resolved secrets. They are resolved once,
 // on the first run that needs them, and every later run in the step reuses
-// them, so a reap of many sessions asks each provider once.
+// them, so a reap of many sessions asks each provider once for each list.
 type stepSecrets struct {
 	// required says the command isn't started while a name is in
 	// HookSecrets.Missing: one of the secrets list with no value, or an optional
@@ -292,7 +294,7 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 	if without = slices.Concat(without, s.secrets.Absent); len(without) > 0 {
 		unless := ""
 		if s.required {
-			unless = ", unless a file niwa wrote in the instance gives one"
+			unless = ", unless a file niwa checks in the instance gives one or can't be read"
 		}
 		warn(fmt.Sprintf("niwa: warning: %s: no value for optional secrets: %s%s; the command runs without them%s",
 			what, s.secrets.Describe(without), problem, unless))
@@ -322,7 +324,7 @@ func (s *stepSecrets) missingReason() string {
 	}
 	if len(optional) > 0 {
 		why = append(why, fmt.Sprintf("its optional_secrets list names keys whose value could not be had: %s. "+
-			"Either store a value (`niwa apply` does once the vault gives one) or, if this machine isn't meant to have a key, add it to unset under [env] in %s",
+			"Either store a value (`niwa apply` in an instance does once the vault gives one) or, if this machine isn't meant to have a key, add it to unset under [env] in %s",
 			s.secrets.Describe(optional), machineConfigName()))
 	}
 	return "[session.before_remove] was not started: " + strings.Join(why, "; ")

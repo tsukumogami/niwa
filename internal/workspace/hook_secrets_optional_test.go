@@ -87,8 +87,9 @@ kind = "hookproject"
 project = "opt"
 `
 
-// A key that has a source and gave no value isn't allowed to be missing,
-// whatever the source answered. An unknown failure is one of them.
+// A key that has a source and gave no value isn't allowed to be missing, whatever
+// the source answered, unless the machine's own config leaves it out. An unknown
+// failure is one of them.
 func TestOptionalSecretWithASourceIsNeverAbsent(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -246,9 +247,9 @@ func TestOptionalSecretIsNotAbsentWhenAPlaceIsUnread(t *testing.T) {
 	}
 }
 
-// apply passes over an overlay it couldn't fetch without a word, so a missing
-// clone may be an overlay that names the key. A workspace that chose to have no
-// overlay, or whose overlay is here and doesn't name the key, is certain.
+// apply passes over a derived overlay it has never fetched, without a word, so a
+// missing clone may be an overlay that names the key. A workspace that chose to
+// have no overlay, or whose overlay is here and doesn't name the key, is certain.
 func TestOptionalSecretWithNoOverlayClone(t *testing.T) {
 	const source = "https://github.com/myorg/dot-niwa.git"
 	request := func(t *testing.T) HookSecretsRequest {

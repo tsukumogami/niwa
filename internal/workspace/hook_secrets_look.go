@@ -32,12 +32,12 @@ import (
 // the next apply there reads those layers for its sessions.
 //
 // Two looks, one before the layers are resolved and one after, show whether
-// anything changed in between. What counts as a change is the text of a file
-// the answer rests on, and such a file that came or went. Nothing niwa writes
-// beside those files counts. Neither does a fresh copy of a layer with the same
-// text, which a dispatch or create puts in place for a source that isn't on
-// GitHub, nor a rewrite of niwa's own config.toml, which `niwa create` adds its
-// workspaces to: the last look has read it whole. Within one look a layer's
+// anything changed in between. What counts as a change is the text of a file the
+// answer rests on, and such a file that came or went. Nothing niwa writes beside
+// those files counts. Neither does a fresh copy of a layer with the same text,
+// which a dispatch or create puts in place for a source that isn't on GitHub, nor
+// a rewrite of niwa's own config.toml, which `niwa init` and `niwa apply` make for
+// any workspace: the last look has read it whole. Within one look a layer's
 // directory has to stay the same one, or the look may have read half of each.
 type look struct {
 	// files is the text of every file a change of which counts, by path, and
@@ -428,7 +428,7 @@ func tomlLine(text, name string) int {
 // errNoOverlayCopy says what an overlay is too: a workspace without one meets
 // this line first. It has to fit the length a problem is printed at.
 var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overlay, a second config repository beside the workspace config's that may name keys too. " +
-	"If there is one, `niwa apply` fetches it. If there is none, `niwa init --no-overlay` says so when the workspace is set up, " +
+	"If there is one, `niwa apply` in an instance fetches it. If there is none, `niwa init --no-overlay` says so when the workspace is set up, " +
 	"and unset under [env] in niwa's own config.toml does for single keys")
 
 // overlayCopies are the directories of the local copies of every overlay a
@@ -439,10 +439,10 @@ var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overl
 // so a later apply there finds the overlay by the workspace's source all the
 // same. For such a workspace a copy of that overlay is read when there is one.
 //
-// The shared lookup passes over an overlay that has no copy, as apply passes
-// over one it couldn't fetch. A failed fetch leaves nothing behind that tells an
-// overlay that doesn't exist from one this machine didn't reach, so here that is
-// an error, unless the workspace chose to have none.
+// The shared lookup passes over an overlay that has no copy, as apply passes over
+// a derived one it has never been able to fetch. A failed fetch leaves nothing
+// behind that tells an overlay that doesn't exist from one this machine didn't
+// reach, so here that is an error, unless the workspace chose to have none.
 func overlayCopies(req HookSecretsRequest) ([]string, error) {
 	state, err := LoadState(req.WorkspaceRoot)
 	switch {
@@ -531,7 +531,7 @@ func overlayCopy(url string) (string, error) {
 	}
 	fetched, err := ReadProvenance(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", errors.New("the copy of the workspace overlay has no record of where niwa fetched it from. `niwa apply` writes one when it can fetch the overlay again")
+		return "", errors.New("the copy of the workspace overlay has no record of where niwa fetched it from. `niwa apply` in an instance writes one when it can fetch the overlay again")
 	}
 	if err != nil {
 		return "", fmt.Errorf("where the workspace overlay came from could not be read: %w", config.PathLast(config.ParseProblem(filepath.Join(dir, ProvenanceFile), err)))

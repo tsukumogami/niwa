@@ -108,8 +108,8 @@ func TestCleanupGoesThroughWhereNobodyGaveAValue(t *testing.T) {
 	}
 }
 
-// The same machine with one of the names given a value, in each place a person
-// can put one: the session stays, and niwa names the place and not the value.
+// The same machine with one of the names given a value, in each of the places
+// listed here: the session stays, and niwa names the place and not the value.
 func TestCleanupKeepsWhereSomebodyGaveAValue(t *testing.T) {
 	const (
 		name  = "KOTO_SESSION_CLOUD_ACCESS_KEY"
@@ -309,8 +309,9 @@ func (m *publishedMachine) checkKept(t *testing.T, where string) {
 	}
 }
 
-// `niwa apply` registers the workspace under whatever configuration it runs
-// with, which then doesn't make that configuration the workspace's own.
+// `niwa apply`, at the root or in an instance, registers the workspace under
+// whatever configuration it runs with, which then doesn't make that configuration
+// the workspace's own.
 func TestCleanupUnderAnotherConfigHome(t *testing.T) {
 	m := newPublishedMachine(t)
 	probeWriteFile(t, filepath.Join(m.personal, workspace.GlobalConfigOverrideFile), "[global.env.secrets]\n"+givenName+" = \"fake-given-value\"\n")
@@ -365,10 +366,10 @@ func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
 	}{
 		{"env file with it", func(t *testing.T, m *publishedMachine) {
 			recordFile(t, m.inst, "tools/app/.local.env", env)
-		}, givenName + " (a file niwa wrote in the instance)"},
+		}, givenName + " (a file in the instance)"},
 		{"a value that starts with a mark", func(t *testing.T, m *publishedMachine) {
 			recordFile(t, m.inst, "tools/app/.local.env", givenName+"=;fake-given-value\n")
-		}, givenName + " (a file niwa wrote in the instance)"},
+		}, givenName + " (a file in the instance)"},
 		{"env file without it", func(t *testing.T, m *publishedMachine) {
 			recordFile(t, m.inst, "tools/app/.local.env", "LOG_LEVEL=info\n")
 		}, ""},
@@ -376,7 +377,7 @@ func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
 			if err := os.Remove(recordFile(t, m.inst, "tools/app/.local.env", "LOG_LEVEL=info\n")); err != nil {
 				t.Fatal(err)
 			}
-		}, "(a file niwa wrote in the instance could not be read: no such file"},
+		}, "(a file in the instance could not be read: no such file"},
 		{"not a file any more", func(t *testing.T, m *publishedMachine) {
 			path := recordFile(t, m.inst, "tools/app/.local.env", "LOG_LEVEL=info\n")
 			if err := os.Remove(path); err != nil {
@@ -385,7 +386,7 @@ func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
 			if err := os.Mkdir(path, 0o755); err != nil {
 				t.Fatal(err)
 			}
-		}, "(a file niwa wrote in the instance could not be read: not a regular file"},
+		}, "(a file in the instance could not be read: not a regular file"},
 		{"removed worktree", func(t *testing.T, m *publishedMachine) {
 			recordFile(t, m.inst, ".niwa/worktrees/app-1/.local.env", env)
 			if err := os.RemoveAll(filepath.Join(m.inst, ".niwa", "worktrees", "app-1")); err != nil {
@@ -396,7 +397,7 @@ func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
 			if err := os.Remove(recordFile(t, m.inst, ".niwa/worktrees/app-1/.local.env", env)); err != nil {
 				t.Fatal(err)
 			}
-		}, "(a file niwa wrote in the instance could not be read: no such file"},
+		}, "(a file in the instance could not be read: no such file"},
 		{"documentation and a hook script", func(t *testing.T, m *publishedMachine) {
 			recordFile(t, m.inst, "CLAUDE.md", env)
 			recordFile(t, m.inst, "tools/app/.claude/hooks/stop/key.local.sh", env)
@@ -425,11 +426,12 @@ func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
 	}
 }
 
-// niwa records a new worktree's files at the next apply. When that apply skips the
-// worktree, its env file can keep a key the clone's has lost, and no record names it.
+// niwa records a new worktree's files when an apply of the instance refreshes the
+// worktree. When the apply skips it, its env file can keep a key the clone's has
+// lost, and no record names it.
 func TestCleanupLooksInAWorktreeNothingRecorded(t *testing.T) {
 	for _, c := range []struct{ name, env, where string }{
-		{"with the key", "LOG_LEVEL=info\n" + givenName + "=fake-given-value\n", givenName + " (a file niwa wrote in the instance)"},
+		{"with the key", "LOG_LEVEL=info\n" + givenName + "=fake-given-value\n", givenName + " (a file in the instance)"},
 		{"without it", "LOG_LEVEL=info\n", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -464,9 +466,9 @@ func TestCleanupLooksInAWorktreeNothingRecorded(t *testing.T) {
 }
 
 // Where the overlay was never fetched, the line that says why the session was kept
-// says that this machine has no copy, that apply fetches it, and that unset does
-// without. The warning above it explains more, and is cut when another problem
-// stands beside it, so it isn't what a person has to rely on.
+// says that this machine has no copy, that an apply in an instance fetches it, and
+// that unset does without. The warning above it explains more, and is cut when
+// another problem stands beside it, so it isn't what a person has to rely on.
 func TestCleanupNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -493,7 +495,7 @@ func TestCleanupNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 			t.Logf("%s%s%s", out, errOut, err)
 			assertCleanupKeptAll(t, m.cleanupFixture, tgtAlpha)
 			for _, want := range []string{
-				"(" + workspace.LayerOverlay + ": this machine has no copy of one; if there is one, `niwa apply` fetches it)",
+				"(" + workspace.LayerOverlay + ": this machine has no copy of one; if there is one, `niwa apply` in an instance fetches it)",
 				"add it to unset under [env] in ", "config.toml",
 			} {
 				if !strings.Contains(err.Error(), want) {
@@ -561,7 +563,7 @@ func useVault(t *testing.T, v failingVault) {
 
 // A person on a machine that is meant to be without the keys reads one line and
 // has to know what to change: it names the key and the layer that has a source
-// for it before any advice, and gives neither the value nor the source's path.
+// for it before any advice, and gives neither the value nor that source's path.
 func TestCleanupNamesTheLayerOfAKeptKey(t *testing.T) {
 	const reference = " = \"vault://team/store-access\"\n"
 	provider := func(table string) string {

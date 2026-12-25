@@ -10,10 +10,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/secret"
 )
 
-// An optional secret may be missing only when niwa found that this machine
-// gives it no value: every file that could give one was read and the name stands
-// in none, other than where it is described or asked for, or the machine's own
-// config leaves the name out. That is found from the configuration as written,
+// An optional secret may be missing only when niwa found that this machine gives
+// it no value: every config and env file a look covers was read and the name
+// stands in none, other than where it is described or asked for, or the machine's
+// own config leaves the name out. That is found from the configuration as written,
 // never concluded from a failure, so a failure of any kind, a new one included,
 // leaves the name in Missing.
 
