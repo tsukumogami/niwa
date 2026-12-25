@@ -294,7 +294,6 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 		if produced.has(path) || carried[path] {
 			continue
 		}
-		carried[path] = true
 		result.exemptPaths = append(result.exemptPaths, mf.Path)
 		if st, ok := provisionedFileUnchanged(path, mf.ContentHash); ok {
 			// The bytes are the recorded ones, so the size and time they
@@ -304,6 +303,7 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 				mf.Stat = st
 			}
 			result.managedFiles = append(result.managedFiles, mf)
+			carried[path] = true
 			if path == settings {
 				prewarmed = nil
 			}

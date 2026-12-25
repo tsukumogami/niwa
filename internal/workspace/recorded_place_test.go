@@ -149,6 +149,17 @@ func TestCleanRemovedFilesKeepsAWrittenFileUnderAnotherName(t *testing.T) {
 	wantThere(t, other)
 }
 
+// A person made one managed file a link to another. The write through the link
+// changed the other file, so it isn't stale though its own name wasn't written.
+func TestCleanRemovedFilesKeepsAFileWrittenThroughALink(t *testing.T) {
+	f := newCleanFixture(t)
+	target, written := filepath.Join(f.instance, "a.local"), filepath.Join(f.instance, "b.local")
+	writeLinkedFile(t, target, "new\n")
+	linkTo(t, target, written)
+	f.clean(f.instance, &pipelineResult{managedFiles: managed(written)}, target)
+	wantThere(t, target)
+}
+
 // A repository's folder that is itself a link to a place outside the instance
 // holds files that aren't the instance's. They stay, are named, and aren't
 // tracked any more.
@@ -319,6 +330,50 @@ func TestCarryProvisionedFilesAcrossSpellings(t *testing.T) {
 	wantThere(t, theirs)
 	if !strings.Contains(out, theirs) || strings.Contains(out, recorded) {
 		t.Errorf("printed %q, want it to name %s alone", out, theirs)
+	}
+}
+
+// A worktree's file that niwa could write but not read back has no new record.
+// The one it had stays, so the clean-up doesn't delete the file just written.
+func TestCleanRemovedFilesKeepsAWorktreeFileItCouldNotHash(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	a, in, _, worktreePath, printed := worktreeRefreshFixture(t, "FOO=v2\n")
+	env := filepath.Join(worktreePath, ".local.env")
+	if err := os.WriteFile(env, []byte("FOO=v1\n"), 0o200); err != nil {
+		t.Fatal(err)
+	}
+	in.existingState = &InstanceState{ManagedFiles: managed(env)}
+	files, err := a.refreshWorktreeEnvs(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cleanRemovedFiles(in.instanceRoot, in.existingState, &pipelineResult{managedFiles: files})
+	a.Reporter.FlushDeferred()
+	if !strings.Contains(printed.String(), "could not hash") {
+		t.Fatalf("the file was hashed after all; printed %q", printed)
+	}
+	wantThere(t, env)
+}
+
+// With one file recorded under both spellings, the record that still matches
+// it is carried, whichever comes first.
+func TestCarryProvisionedFilesPrefersTheMatchingRecord(t *testing.T) {
+	f := newCleanFixture(t)
+	const body = "made by a setup script\n"
+	made, linked := filepath.Join(f.instance, "setup.out"), filepath.Join(f.link, "setup.out")
+	writeLinkedFile(t, made, body)
+	old := ManagedFile{Path: linked, ContentHash: HashBytes([]byte("earlier\n")), Provisioned: true}
+	current := ManagedFile{Path: made, ContentHash: HashBytes([]byte(body)), Provisioned: true}
+	for _, recorded := range [][]ManagedFile{{old, current}, {current, old}} {
+		result := &pipelineResult{}
+		carryProvisionedFiles(f.instance, &InstanceState{ManagedFiles: recorded}, result, nil)
+		if got := pathsOf(result.managedFiles); !slices.Equal(got, []string{made}) {
+			t.Errorf("of %v carried %v, want %s", pathsOf(recorded), got, made)
+		}
+		f.clean(f.instance, result, pathsOf(recorded)...)
+		wantThere(t, made)
 	}
 }
 

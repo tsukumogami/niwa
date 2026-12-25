@@ -58,7 +58,9 @@ func newPlaceSet() *placeSet {
 }
 
 // add puts path's place in the set. The path goes in as given too, so a file
-// whose place can't be told is still found under its own spelling.
+// whose place can't be told is still found under its own spelling. Where path
+// is a link, the file it leads to is held too: that's the one a write through
+// path changed.
 func (s *placeSet) add(path string) {
 	s.paths[filepath.Clean(path)] = true
 	place, err := recordedPlace(path)
@@ -66,8 +68,10 @@ func (s *placeSet) add(path string) {
 		return
 	}
 	s.paths[place] = true
-	if info, err := os.Lstat(place); err == nil {
-		s.infos = append(s.infos, info)
+	for _, stat := range []func(string) (fs.FileInfo, error){os.Lstat, os.Stat} {
+		if info, err := stat(place); err == nil {
+			s.infos = append(s.infos, info)
+		}
 	}
 }
 

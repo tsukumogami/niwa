@@ -3538,6 +3538,9 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 			hash, hashErr := HashFile(p)
 			if hashErr != nil {
 				a.Reporter.DeferWarn("could not hash refreshed worktree file %s: %v", p, hashErr)
+				// Without a record the file would read as stale, and the
+				// clean-up would delete what this run just wrote.
+				out = append(out, forwardCarry(priorByWorktree, p)...)
 				continue
 			}
 			out = append(out, ManagedFile{
