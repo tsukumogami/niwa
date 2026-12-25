@@ -132,7 +132,9 @@ func New(t testing.TB) *Workspace {
 // is held, so no other watcher is ever ended, and the lock is free only once
 // that process has ended. A command leaves the spawned file when it starts a
 // watcher, and the watcher removes it once it holds the lock: while the file is
-// there, a watcher is still coming up and is waited for.
+// there, a watcher is still coming up and is waited for. Of two watchers started
+// at the same moment only the one that got the lock is sure to be ended; no test
+// starts two.
 func (w *Workspace) endWatcher(t testing.TB) {
 	t.Helper()
 	var starting, held bool
