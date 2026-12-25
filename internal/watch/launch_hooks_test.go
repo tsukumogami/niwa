@@ -45,7 +45,7 @@ func TestLaunchFileHoldsTheHooksAndLimits(t *testing.T) {
 		}
 		perms := map[string]any{"defaultMode": ReviewPermissionMode}
 		if k.sandbox {
-			perms["deny"] = []any{WebFetchDenyRule}
+			perms["deny"] = append([]string{WebFetchDenyRule}, k.places.Keys...)
 		}
 		if !sameJSON(doc["permissions"], perms) || doc["disableAllHooks"] != false {
 			t.Errorf("%s: permissions = %v, disableAllHooks = %v", name, doc["permissions"], doc["disableAllHooks"])

@@ -1320,6 +1320,19 @@ instance is judged by where it leads. An `allowRead` in your own Claude Code
 settings is merged in by Claude Code, so it opens that path to the session's
 `Bash` too.
 
+Claude Code gives a session's commands a temporary folder outside the
+instance. A command may not be able to read back what it wrote there, so a
+program that needs a temporary folder, `go test` for one, can fail unless
+`TMPDIR` names a folder in the instance.
+
+The settings file a session is launched with also denies Claude Code's own
+reads where keys and logins are kept: `~/.ssh`, `~/.aws`, `~/.gnupg`,
+`~/.config`, `~/.cargo`, `~/.niwa`, your Claude Code and koto folders,
+`~/.netrc`, `~/.git-credentials`, `~/.npmrc` and `~/.docker/config.json`. When
+one of these folders holds a place on the list, such as a document session's
+koto store or plugin, there is no rule for the whole folder, only for the
+credential files niwa knows in it.
+
 A session is started, woken or opened only on a host where Claude
 Code applies the sandbox as niwa writes it. niwa refuses, and names what to
 change, when:

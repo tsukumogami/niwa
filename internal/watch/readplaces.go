@@ -37,6 +37,9 @@ type ReadPlaces struct {
 	// Withheld are the variables the sandbox keeps from the session's commands
 	// besides the model credentials, by name.
 	Withheld []string `json:"withheld,omitempty"`
+	// Keys are the rules that deny Claude Code's own reads where the user keeps
+	// keys and logins, none of them over or in a place in Allow.
+	Keys []string `json:"keys,omitempty"`
 	// Settings is the file the session's launch passes with --settings, and
 	// SettingsSum the SHA-256 of what niwa wrote there (WriteLaunchSettings).
 	Settings    string `json:"settings"`
@@ -158,7 +161,7 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 		return nil, errors.New("CLAUDE_CODE_TMPDIR isn't an absolute path, so niwa can't name the session's temporary folder. Set it to one, or unset it, then run the command again")
 	}
 	guarded := []string{in.Home, in.WorkspaceRoot, claudeDir, DeveloperKotoHome(in.Getenv, in.Home)}
-	for _, name := range []string{".niwa", ".ssh", ".aws", ".gnupg", ".config", ".cargo"} {
+	for _, name := range []string{".niwa", ".ssh", ".aws", ".gnupg", ".config", ".cargo", ".cargo/credentials.toml", ".netrc", ".git-credentials", ".npmrc", ".docker/config.json"} {
 		guarded = append(guarded, filepath.Join(in.Home, name))
 	}
 	if in.Sandbox {
@@ -193,6 +196,14 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 	p.Settings = hostdir.WatchSettingsPath(in.Home, in.WorkspaceRoot, filepath.Base(in.Instance))
 	p.Refuse = append(spellings(rootSettingsPath(in.Instance)), spellings(p.Settings)...)
 	p.Withheld = in.Withheld
+	// A deny rule wins over an open place, for Bash too.
+	for _, path := range append(guarded[2:], filepath.Join(claudeDir, ".credentials.json"), filepath.Dir(p.Settings)) {
+		if holds(path, p.Allow) == "" {
+			for _, s := range spellings(path) {
+				p.Keys = append(p.Keys, "Read(/"+s+")", "Read(/"+s+"/**)")
+			}
+		}
+	}
 	return p, nil
 }
 

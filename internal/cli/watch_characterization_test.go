@@ -78,7 +78,11 @@ func assertStageSettings(t *testing.T, path, inst, home string, sandbox bool) {
 	}
 	want := strings.Replace(watchCharStageSettings, "<hooks>", strings.ReplaceAll(string(hooks), home, "<home>"), 1)
 	if sandbox {
-		want = strings.Replace(want, `"defaultMode":"dontAsk"`, `"defaultMode":"dontAsk","deny":["WebFetch(domain:*)"]`, 1)
+		rules, err := json.Marshal(append([]string{"WebFetch(domain:*)"}, recordedPlaces(t, inst).Keys...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = strings.Replace(want, `"defaultMode":"dontAsk"`, `"defaultMode":"dontAsk","deny":`+strings.ReplaceAll(string(rules), home, "<home>"), 1)
 		block := doc["sandbox"]
 		network, _ := block.(map[string]any)["network"].(map[string]any)
 		if network["strictAllowlist"] != true {

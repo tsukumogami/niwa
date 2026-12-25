@@ -1774,7 +1774,7 @@ func ReviewLaunchSettings(instancePath string, store *KotoStore, places *ReadPla
 		"hooks":           map[string]any{"PreToolUse": hooks},
 	}
 	if sandbox {
-		perms["deny"] = []any{WebFetchDenyRule}
+		perms["deny"] = append([]string{WebFetchDenyRule}, places.Keys...)
 		stanza := places.sandboxStanza(instancePath, store)
 		stanza["network"].(map[string]any)["strictAllowlist"] = true
 		out["sandbox"] = stanza
