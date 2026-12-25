@@ -278,15 +278,17 @@ held folder alone.** But its sweep may still remove an unchanged worktree that n
 hook made in a held instance, and a session whose worktree is gone can't be resumed. The
 sweep runs with `niwa reap` and by itself with the commands above.
 
-**The trial's build has the same sweep.** A session that works in a worktree niwa's
+**The trial's build has the same sweep, but passes over a held instance.** So this limit
+covers only sessions whose instance has no hold: a registered one is safe from the trial's
+own sweep until a person ends the hold. Any other session that works in a worktree niwa's
 worktree hook made can lose it while it's unchanged, even while the session runs. That
 takes two things: the worktree's record is a day old, and the session, when it has no
 Claude Code job entry, has written nothing to its transcript for a day. The session then
 can't be resumed. No work is lost, since a worktree with changes is kept. So don't leave
 such a session quiet for 24 hours if you mean to resume it, or run no `niwa create`,
 `niwa dispatch`, staged review or `niwa reap` in that root meanwhile, with the trial's
-build either. `PrepareInstance`, `RegisterSession` and `ComposeLaunch` run no removal
-pass and no worktree sweep.
+build either. `PrepareInstance`, `RegisterSession`, `ComposeLaunch` and `ComposeResume`
+run no removal pass and no worktree sweep.
 
 **Cleaning up afterwards,** for each session, in this order. `<session>` and
 `<dispatch>` are its two ids.

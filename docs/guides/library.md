@@ -821,14 +821,16 @@ The four calls are for throwaway sessions in a workspace of their own.
   workspace, and the sweep doesn't look at the hold. Make the root first, with
   the build you try. Check that no folder above it has a `.niwa/workspace.toml`,
   and that nobody runs the installed niwa there or with that workspace's name.
-- **A quiet session can lose its worktree to the build you try, too.** It has the
-  same sweep. A worktree niwa's worktree hook made is removed while it is
-  unchanged, even while its session runs, once its record is a day old and, for a
-  session with no Claude Code job entry, the transcript has been quiet for a day.
-  The session can't be resumed after that. No work is lost, since a changed
-  worktree is kept. Don't leave such a session quiet for 24 hours if you mean to
-  resume it, or run no `niwa create`, `niwa dispatch`, staged review or
-  `niwa reap` in that root meanwhile.
+- **A quiet session whose instance has no hold can lose its worktree to the build
+  you try, too.** Its sweep passes over an instance with a hold, so a session you
+  registered is safe from it until a person ends the hold. In any other instance a
+  worktree niwa's worktree hook made is removed while it is unchanged, even while
+  its session runs, once its record is a day old and, for a session with no Claude
+  Code job entry, the transcript has been quiet for a day. The session can't be
+  resumed after that. No work is lost, since a changed worktree is kept. Don't
+  leave such a session quiet for 24 hours if you mean to resume it, or run no
+  `niwa create`, `niwa dispatch`, staged review or `niwa reap` in that root
+  meanwhile.
 - **A program that runs in an agent's session is refused**, and so is one niwa
   can't place. niwa looks at the names of the process's variables, then at the
   processes above it. A test an agent runs is refused too, unless it starts your
@@ -852,6 +854,12 @@ The four calls are for throwaway sessions in a workspace of their own.
   while it checks and writes. `ComposeLaunch` takes no lock: the hold keeps the
   instance while it writes the settings file. `ComposeResume` takes it only when it
   has a narrower permission mode to record or another niwa to give the hooks.
+- **Don't hold the instance's lock around these calls.** The ones that need it take
+  it themselves, and a second take is refused with `instance-locked`, even in the
+  same process.
+- **`RegisterSession` will change.** A later one is expected to take the instance's
+  path, to return whether the session is running and to keep no holder record. Keep
+  your program's call to it in one place.
 - **The four calls run no removal pass and no worktree sweep.** Finished
   instances wait for the next niwa command that runs one.
 - **Some records of a removed instance stay**: the holder record, and the folder
