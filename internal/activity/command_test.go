@@ -234,13 +234,18 @@ func TestProgramsOwnCommand(t *testing.T) {
 		ledger  []Entry
 		want    time.Time
 	}{
-		"no entry":                              {head + own(3*time.Second), nil, in(3 * time.Second)},
-		"the prompt itself":                     {head + own(3*time.Second), program, time.Time{}},
-		"at the window's end":                   {head + own(OwnPromptWindow), program, time.Time{}},
-		"just past the window":                  {head + own(OwnPromptWindow+time.Millisecond), program, in(OwnPromptWindow + time.Millisecond)},
-		"before the entry":                      {head + own(-time.Second), program, in(-time.Second)},
-		"two commands, one entry":               {head + own(3*time.Second) + own(10*time.Second), program, in(10 * time.Second)},
-		"two commands, two entries":             {head + own(3*time.Second) + own(10*time.Second), ProgramEntries(sent, in(2*time.Second)), time.Time{}},
+		"no entry":                {head + own(3*time.Second), nil, in(3 * time.Second)},
+		"the prompt itself":       {head + own(3*time.Second), program, time.Time{}},
+		"at the window's end":     {head + own(OwnPromptWindow), program, time.Time{}},
+		"just past the window":    {head + own(OwnPromptWindow+time.Millisecond), program, in(OwnPromptWindow + time.Millisecond)},
+		"before the entry":        {head + own(-time.Second), program, in(-time.Second)},
+		"two commands, one entry": {head + own(3*time.Second) + own(10*time.Second), program, in(10 * time.Second)},
+		// Both commands may be niwa's. But when the first entry's prompt never
+		// arrived, the second entry sent the first command and a person typed
+		// the second, and nothing in the transcript tells the two apart.
+		"two commands, two entries":             {head + own(3*time.Second) + own(10*time.Second), ProgramEntries(sent, in(2*time.Second)), in(10 * time.Second)},
+		"a retry by command, then a command":    {head + own(3*time.Second) + own(25*time.Second), ProgramEntries(in(-10*time.Second), sent), in(25 * time.Second)},
+		"each command before the next entry":    {head + own(3*time.Second) + own(8*time.Second), ProgramEntries(sent, in(5*time.Second)), time.Time{}},
 		"a command 10 seconds after the prompt": {head + typedAt(in(3*time.Second)) + own(13*time.Second), program, in(13 * time.Second)},
 		"a command before the prompt":           {head + own(time.Second) + typedAt(in(3*time.Second)), program, in(time.Second)},
 		"a retry's prompt, then a command":      {head + typedAt(in(3*time.Second)) + own(15*time.Second), retry, in(15 * time.Second)},

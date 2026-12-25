@@ -178,8 +178,12 @@ func commandOn(line []byte, e entry) int {
 
 // ownCommands reports which of res.Possible are commands a program sent: for
 // each program's entry in ledger whose prompt no turn may be, the first command
-// dated within OwnPromptWindow after it that no earlier entry took. by are the
-// entries that claimed a turn (claimBy).
+// dated within OwnPromptWindow after it. by are the entries that claimed a turn
+// (claimBy).
+//
+// Two entries with the same first command account for that one alone: the
+// earlier may never have been delivered, and then the next command is a
+// person's.
 //
 // An entry takes no command when it claimed a turn, or when its prompt may be
 // something else: any human-labelled turn dated in the window, a line with no
@@ -213,7 +217,7 @@ func ownCommands(res Result, limit time.Time, ledger, by []Entry) []bool {
 				// An answer is nobody's prompt.
 			case !usable(p.At, limit):
 				hidden = hidden || (p.By.IsZero() || !p.By.Before(s.At)) && !p.After.After(end)
-			case p.Command && !own[i] && within(p.At) && (first < 0 || p.At.Before(res.Possible[first].At)):
+			case p.Command && within(p.At) && (first < 0 || p.At.Before(res.Possible[first].At)):
 				first = i
 			}
 		}

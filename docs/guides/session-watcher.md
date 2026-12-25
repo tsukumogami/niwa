@@ -2509,9 +2509,11 @@ kinds hold nothing:
   after a prompt niwa sent, when no turn in the transcript may be that prompt. A
   turn with a person's label in those 30 seconds always may, since niwa's
   prompts carry that label too. So a command typed just after niwa retried a
-  failed wake still holds, once the retry's prompt has arrived. With no such
-  turn niwa takes the command for its own prompt, so it misses a person who
-  typed one in those 30 seconds when niwa's prompt never arrived. In a
+  failed wake still holds, once the retry's prompt has arrived. When two of
+  niwa's prompts have the same first command after them, only that command is
+  taken for niwa's, and the next one holds. With no labelled turn in those 30
+  seconds niwa takes the command for its own prompt, so it misses a person who
+  typed one then when niwa's prompt never arrived. In a
   [long transcript](#long-transcripts) where niwa finds no person's turn, such a
   command holds the wake all the same, as every prompt of niwa's does there.
 
