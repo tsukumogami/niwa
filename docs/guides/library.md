@@ -580,6 +580,11 @@ func start(ctx context.Context, env []string, sessionID string) (*session, error
 	if err != nil {
 		return nil, err
 	}
+	// Yours too: keep the path and the id where a restart of your program finds
+	// them. ComposeResume and EndHold need both, and reg is gone by then.
+	if err := save(reg.InstancePath, sessionID); err != nil {
+		return nil, err
+	}
 	l, err := niwa.ComposeLaunch(ctx, reg)
 	if err != nil {
 		return nil, err
@@ -608,8 +613,10 @@ need.
 
 The task isn't in `Args`. `FirstMessage` holds it byte for byte, and your program
 sends it the way it talks to Claude Code. `Args` has no `--`, so you can add the
-flags that choose that way before or after them. Put no secret in a launch's
-arguments, nor in `LaunchRequest.Name`, which becomes one of them.
+flags that choose that way before or after them. Add no settings, launch attributes
+or permission mode: niwa composed those, and its record would no longer match the
+session. Put no secret in a launch's arguments, nor in `LaunchRequest.Name`, which
+becomes one of them.
 
 Show the person the `Warnings` of each call. `PreparedInstance.StepFailures`
 lists the steps that failed and didn't stop the create, such as a repository's
@@ -636,6 +643,10 @@ cut off has used up the answer too, so don't call again to wait longer: give the
 call the time it needs. After that `failed`, end every process you started from the
 launch, and only then compose again. Otherwise two processes run one session, and one
 of them was never confirmed.
+
+**To compose again, call `ComposeResume`,** after a first start too, with `NotStarted`
+only when nothing was sent. A second `ComposeLaunch` gives the task again, so the
+session could get it twice.
 
 The marks aren't tied to a process, so this narrows the gap and doesn't close it. If
 you start two processes from one launch and then ask once, the marks of either confirm
@@ -885,7 +896,7 @@ When the person is done with a session, end its process, then the hold:
 err := niwa.EndHold(ctx, niwa.EndHoldOptions{
 	InstancePath: path,
 	SessionID:    sessionID,
-	Holder:       niwa.Holder{Program: "example", CopyID: copyID},
+	Holder:       niwa.Holder{Program: "example-host", CopyID: "b3f1c2"},
 })
 ```
 
