@@ -205,8 +205,9 @@ var markFoldersTold = observe.MarkFoldersTold
 
 // sayFolders prints out's line about the folders, if it has one. A choice
 // that can't be used is said by every command, like any other fault of the
-// watcher's, but a dispatch that hands no session to the watcher; the other two are each news only once. A mark that can't be written costs
-// the line again at the next command, and nothing else.
+// watcher's, but a dispatch that hands no session to the watcher; the other
+// two are each news only once. A mark that can't be written costs the line
+// again at the next command, and nothing else.
 func sayFolders(stderr io.Writer, home string, out watcherOutcome, voice foldersVoice) {
 	line, notice := out.refusedLine, observe.FoldersRefused
 	if out.defaulted {
