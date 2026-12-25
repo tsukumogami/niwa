@@ -46,6 +46,44 @@ person's when `source` is `user_temporary`, `reasonType` is absent and
 `source` alone. No fixture here holds an SDK entry: `sdk_answer_test.go` builds
 its own.
 
+## Slash commands and compactions
+
+A slash command usually leaves an entry with no label that says who sent it,
+and the form varies by version and by command. These forms come from issue
+1744, not from the captures above:
+
+| Form | Seen for | Claude Code |
+|------|----------|-------------|
+| a `user` entry with no origin label, its text starting `<command-name>`, with `rowSource: local` (absent on 2.1.311 and earlier) | `/model`, `/login` | `/model` on 2.1.357 |
+| the same, with no `rowSource` | `/compact` | 2.1.250 and 2.1.283 only |
+| a `system` entry, `subtype: local_command`, `isMeta: false`, the text in its top-level `content` | `/remote-control`, `/model` | `/model` on 2.1.346 |
+| a `user` entry with `origin.kind: human`, its text starting `<command-message>` | a skill's command | not recorded |
+| a `system` entry, `subtype: compact_boundary`, `compactMetadata.trigger: auto` | a compaction Claude Code started | not recorded |
+
+An entry with an origin label goes by its label. One without may be a
+person's, and so may a boundary whose trigger is anything but `auto`, a missing
+one included: niwa can't tell, and waits as long as it would for a person's
+turn.
+
+Not measured:
+
+- a `/compact` entry on a current version;
+- the `compactMetadata.trigger` of a compaction started by hand (expected to
+  be `manual`);
+- a command sent through `claude -p`;
+- the entry of a skill the model runs by itself.
+
+Three members of an unlabelled command's entry say Claude Code wrote it, and
+then it counts as nothing new. `isMeta: true` has been seen, on caveats and on
+messages from another session or the harness. `rowSource: harness` has been
+seen, on the note after a restart (2.1.346). A `sourceToolUseID` is an
+assumption: no entry here or in the issue shows one on a command. None of the
+three has been seen on a command's own entry. A skill run by the model whose
+entry has none of them counts as a possible person's.
+
+No fixture here holds a command. `command_test.go` builds its own from the
+field names.
+
 ## Delay between a wake and its transcript entry
 
 Across 32 sessions started with `niwa dispatch`, the opening turn's

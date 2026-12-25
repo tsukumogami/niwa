@@ -6,8 +6,9 @@
 // timestamp, so message text (`message`, `origin.body`) is never kept and
 // can't reach any output. A projector (project.go) drops most of that text
 // before the decoder runs, since having the decoder step over it is most of
-// what a scan would cost. The one thing read of a `message` is the kind of its
-// content, and only on a user entry that carries no label (shape).
+// what a scan would cost. Two things are read of a `message`, and only on a
+// user entry that carries no label: the kind of its content (shape) and
+// whether its text starts with a command tag (commandOn).
 // The scan reads at most the last MaxRead bytes of a transcript, opens it
 // without following a symlink and without blocking on a FIFO, and refuses
 // anything but a regular file: it runs inside lock-free reads like niwa
@@ -87,14 +88,23 @@ type Turn struct {
 
 // Possible is an entry that is a person's turn or answer, or may be one: a
 // human-labelled turn, a line that can't be read, a prompt with no usable
-// time whatever its labels say, or a person's answer to a permission prompt
-// (personAnswered). It holds what bounds when the entry was written. A dated
-// turn whose labels name nobody, or something other than a person, isn't one.
+// time whatever its labels say, a person's answer to a permission prompt
+// (personAnswered), or a slash command or compaction a person may have sent
+// (command.go). It holds what bounds when the entry was written. Any other
+// dated turn whose labels name nobody, or something other than a person, isn't
+// one.
 type Possible struct {
 	// At is the entry's own time, zero when it has none.
 	At time.Time
-	// Turn is the entry's index in Result.Turns, -1 for an answer.
+	// Turn is the entry's index in Result.Turns, -1 for an answer or a
+	// command.
 	Turn int
+	// Command is whether the entry is a command or a compaction, which nothing
+	// on it says a person sent.
+	Command bool
+	// Opening is whether such a command is the first prompt of a transcript
+	// read from its start: the one the session was launched with.
+	Opening bool
 	// After and By are the times of the last dated line before the entry and
 	// the first dated line after it, of any kind, each zero when there is
 	// none. A line dated more than FutureSlack after the scan ran is passed
@@ -262,10 +272,14 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 		// followed yet.
 		last time.Time
 		open int
+		// begun is whether a prompt, an answer or a compaction came before:
+		// a command after one isn't what the session was launched with.
+		begun bool
 	)
 	limit := now.Add(FutureSlack)
-	possible := func(at time.Time, turn int) {
-		res.Possible = append(res.Possible, Possible{At: at, Turn: turn, After: last})
+	possible := func(p Possible) {
+		p.After = last
+		res.Possible = append(res.Possible, p)
 		open++
 	}
 	for {
@@ -282,23 +296,32 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 					res.Possible[len(res.Possible)-open].By = at
 				}
 			}
-			switch t, kind := judge(e, ok); kind {
+			t, kind := judge(e, ok)
+			switch kind {
 			case lineTurn:
 				res.Turns = append(res.Turns, t)
 				if t.Human || !t.Readable {
-					possible(t.At, len(res.Turns)-1)
+					possible(Possible{At: t.At, Turn: len(res.Turns) - 1})
 				}
 			case lineAnswer:
 				res.Answers = append(res.Answers, t.At)
-				possible(t.At, -1)
+				possible(Possible{At: t.At, Turn: -1})
 			case lineUndatedAnswer:
-				possible(time.Time{}, -1)
+				possible(Possible{Turn: -1})
 			case lineSummary:
 				if !slices.ContainsFunc(res.Turns, func(t Turn) bool { return t.Human }) {
 					res.Continued = true
 				}
 			}
-			res.noteDoubt(&proj, line, e, ok)
+			doubt := res.noteDoubt(&proj, line, e, ok)
+			command := noCommand
+			if kind == lineOther && (doubt || e.Type == "system") {
+				command = commandOn(line, e)
+			}
+			if command == typedCommand || command == askedCompaction {
+				possible(Possible{At: at, Turn: -1, Command: true, Opening: command == typedCommand && res.Whole && !begun})
+			}
+			begun = begun || kind != lineOther || command != noCommand
 			if bounds {
 				last = at
 			}
@@ -675,9 +698,11 @@ func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration
 // FutureSlack after now, and the turns a ledger entry claimed, unless the turn
 // is dated within OwnPromptWindow after a program's entry. Any program's entry
 // will do, not only the one that claimed the turn: an entry whose prompt never
-// arrived claims the next prompt sent within ClaimWindow of it. It is zero when
-// there is no such entry, and when a is a known time and no such entry may be
-// newer. a is taken after any checkpoint, which doesn't settle these entries.
+// arrived claims the next prompt sent within ClaimWindow of it. A command or
+// compaction (Possible.Command) is one too, unless it opened the transcript or
+// a program sent it (ownCommands). It is zero when there is no such entry, and
+// when a is a known time and no such entry may be newer. a is taken after any
+// checkpoint, which doesn't settle these entries.
 //
 // The time stays put as now moves on, unless a line is written or now reaches
 // a time that was ahead of it, so a caller that waits a fixed period from it
@@ -688,7 +713,7 @@ func MaybeNewer(res Result, a Activity, now time.Time, ledger ...Entry) time.Tim
 		settled[i] = true
 	}
 	turns := candidates(res, now)
-	claimed, _, _ := claim(turns, ledger)
+	claimed, _, _, by := claimBy(turns, ledger)
 	for i, t := range turns {
 		own := slices.ContainsFunc(ledger, func(e Entry) bool {
 			return !e.OutsideResume && !e.EvictedThrough && !t.at.Before(e.At) && t.at.Sub(e.At) <= OwnPromptWindow
@@ -696,9 +721,19 @@ func MaybeNewer(res Result, a Activity, now time.Time, ledger ...Entry) time.Tim
 		settled[t.index] = !claimed[i] || own
 	}
 	limit := now.Add(FutureSlack)
+	own := ownCommands(res, limit, ledger, by)
 	var latest time.Time
-	for _, p := range res.Possible {
-		if p.Turn >= 0 && settled[p.Turn] || p.Turn < 0 && usable(p.At, limit) {
+	for i, p := range res.Possible {
+		var passed bool
+		switch {
+		case p.Command:
+			passed = p.Opening || own[i]
+		case p.Turn >= 0:
+			passed = settled[p.Turn]
+		default:
+			passed = usable(p.At, limit)
+		}
+		if passed {
 			continue
 		}
 		if at := p.latest(res.Modified, now); at.After(latest) {
