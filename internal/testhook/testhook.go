@@ -10,7 +10,8 @@
 // The tag alone turns nothing on. The working half stays inert until Enable is
 // called, which only niwa's own command does, so a program that uses niwa as a
 // library gets no hook whatever tags it's built with. A hook reads its
-// variables with getenv, never os.Getenv, so none misses the switch.
+// variables with getenv or lookupenv, never through os, so none misses the
+// switch.
 package testhook
 
 // The fault labels Fault answers. They're reached only through Fault, never

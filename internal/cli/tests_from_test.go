@@ -19,7 +19,7 @@ import (
 //
 //	go test ./internal/cli -test.tests-from=/path/to/names
 //
-// scripts/ci/unit-suite.sh picks each half of this package's tests with it.
+// scripts/ci/unit-suite.sh picks each part of this package's tests with it.
 // Their names in one -run argument would outgrow what Linux lets an argument
 // hold. The path is read from this package's directory, so give a full one.
 //
