@@ -159,7 +159,8 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	// Before the root's settings are judged, so that a file in a repository is
 	// named where both are off. This error names files and entries, no value.
 	if err := watch.CheckReviewSecrets(rec.InstancePath); err != nil {
-		if localSettingsAdded(rec) {
+		// A repository's file has its folder, not a space, before that name.
+		if strings.Contains(err.Error(), " "+reviewLocalSettingsRel) && localSettingsAdded(rec) {
 			return fmt.Errorf("%w. Of %s: %w", err, reviewLocalSettingsRel, errLocalSettingsAdded)
 		}
 		return fmt.Errorf("%w: %w", errSettingsFiles, err)
