@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -20,8 +22,8 @@ import (
 
 // A workspace's configuration file can go missing while a removal runs: a
 // refresh moves .niwa aside for a moment, one that stopped leaves it aside,
-// and a person can delete the file. Every removal found its workspace by that
-// file, so a missing one says nothing about what the workspace declares.
+// and a person can delete the file. Every removal needs that file, so a
+// missing one says nothing about what the workspace declares.
 //
 // Each test uses a command that refuses, so a removal that goes ahead is one
 // that never asked it.
@@ -133,8 +135,8 @@ func wantMissingReason(t *testing.T, root, text string) {
 	for _, want := range []string{
 		"could not read [session.before_remove]",
 		removalpass.ScrubGateText(sessionlist.WorkspaceConfigPath(root), 400) + " is missing",
-		"run the command again from inside the workspace",
-		"restore the file",
+		"run niwa list from inside the workspace",
+		"then run the command again, or restore the file",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the reason doesn't say %q:\n%s", want, text)
@@ -440,19 +442,32 @@ func TestDestroyForce_IsTheWayOut(t *testing.T) {
 // TestReap_ConfigGoesBeforeTheSessionFacts: the file goes after the pass read
 // what it declares and before it asks the workspace's waits or mode command
 // about a unit's session. An answer that would have kept the unit was never
-// asked for, so the unit stays.
+// asked for, so the unit stays. Either question alone keeps it: each case
+// drops the other's answer from the facts.
 func TestReap_ConfigGoesBeforeTheSessionFacts(t *testing.T) {
-	for name, configure := range map[string]func(*testing.T, markedPass) string{
-		"waits": func(t *testing.T, f markedPass) string {
-			return setWaitsCommand(t, f, `{"id":"w-0123456789ab","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2999-01-01T00:00:00Z","met":false}],"ended_at":null}`)
+	for name, tc := range map[string]struct {
+		configure func(*testing.T, markedPass) string
+		dropOther func(*removal.SessionFacts)
+		want      string
+	}{
+		"waits": {
+			configure: func(t *testing.T, f markedPass) string {
+				return setWaitsCommand(t, f, `{"id":"w-0123456789ab","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2999-01-01T00:00:00Z","met":false}],"ended_at":null}`)
+			},
+			dropOther: func(s *removal.SessionFacts) { s.Mode.Answer = nil },
+			want:      "workspace.toml is missing; run niwa list from inside the workspace",
 		},
-		"mode": func(t *testing.T, f markedPass) string {
-			return setModeCommand(t, f, `echo '{"schema":"niwa.answer/v1","mode":"interactive"}'`)
+		"mode": {
+			configure: func(t *testing.T, f markedPass) string {
+				return setModeCommand(t, f, modeAnswerBody(`"answer":"interactive","basis":"lease","holder":"dispatch"`))
+			},
+			dropOther: func(s *removal.SessionFacts) { s.KotoWait = removal.KotoWait{} },
+			want:      "session " + passSessionID + ": can't tell its mode",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := modeAnswerPass(t, "auto")
-			log := configure(t, f)
+			log := tc.configure(t, f)
 			away, putBack := configAside(t, f.root)
 			t.Cleanup(putBack)
 			// The over question reads the facts first, before the pass has
@@ -463,14 +478,86 @@ func TestReap_ConfigGoesBeforeTheSessionFacts(t *testing.T) {
 					asked = runs(log)
 					away()
 				}
-				return prev(ctx, root, inst, jobsDir, now, warn)
+				facts, read := prev(ctx, root, inst, jobsDir, now, warn)
+				for i := range facts {
+					tc.dropOther(&facts[i])
+				}
+				return facts, read
 			}
 			t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 
-			f.kept(t, f.run(t), "workspace.toml is missing; run the command again from inside the workspace")
+			f.kept(t, f.run(t), tc.want)
 			if reads < 2 || runs(log) != asked {
 				t.Errorf("%d facts reads, %d command runs after the file went; want two reads and no run", reads, runs(log)-asked)
 			}
 		})
+	}
+}
+
+// TestReset_TheAdviceForAMissingConfigWorks: niwa reset with no name finds
+// its instance by the instance's own marker, so it reaches the removal check
+// with the file missing from the start and never puts back what an
+// interrupted refresh left aside. It keeps the instance, and what it prints
+// works from the same folder: niwa list puts the file back, and the next
+// reset asks the command and goes ahead.
+func TestReset_TheAdviceForAMissingConfigWorks(t *testing.T) {
+	root, inst, _ := resetCheckInstance(t, nil)
+	log := filepath.Join(t.TempDir(), "asked.log")
+	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q", "echo asked >> '"+log+"'"))
+	interruptRefresh(t, root)
+	chdirTo(t, inst)
+	t.Cleanup(func() { _ = os.Chdir(root) })
+	reset := func() (error, string) {
+		var stderr bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(&stderr)
+		cmd.SetContext(context.Background())
+		err := runReset(cmd, nil)
+		return err, stderr.String()
+	}
+
+	err, stderr := reset()
+	assertResetRefusedNamed(t, root, "alpha", err, stderr)
+	wantMissingReason(t, root, stderr+err.Error())
+	if _, serr := os.Stat(log); serr == nil {
+		t.Error("the command ran with no configuration to declare it")
+	}
+
+	runListHuman(t)
+	if _, err := os.Stat(sessionlist.WorkspaceConfigPath(root)); err != nil {
+		t.Fatalf("niwa list didn't put the configuration back: %v", err)
+	}
+
+	err, stderr = reset()
+	assertResetChecked(t, root, err, stderr)
+	if len(onReapRuns(t, log)) == 0 {
+		t.Error("the second reset never asked the command")
+	}
+}
+
+// TestDestroyWorkspace_ConfigGoesBeforeTheOnReapCommand: the file goes while
+// niwa destroy --workspace removes the instances. The session's record goes
+// with the root, so the warning promises no later run of the command.
+func TestDestroyWorkspace_ConfigGoesBeforeTheOnReapCommand(t *testing.T) {
+	lockTestHome(t)
+	root := destroyTestSetup(t, []string{"alpha"})
+	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: ownerSID}}})
+	sessionJobDir(t, "11111111")
+	appendOnReapConfig(t, root, `command = "true"`)
+	away, _ := configAside(t, root)
+	beforeInstanceGoes = func(string) { away() }
+	t.Cleanup(func() { beforeInstanceGoes = nil })
+
+	err, stderr := runWorkspaceDestroy(t, root)
+	if _, statErr := os.Lstat(root); err != nil || !os.IsNotExist(statErr) {
+		t.Fatalf("destroy --workspace = %v; want the workspace gone\n%s", err, stderr)
+	}
+	if !strings.Contains(stderr, "could not read [session.on_reap]") || !strings.Contains(stderr, "nothing runs the command") {
+		t.Errorf("the warning doesn't say that nothing runs the command:\n%s", stderr)
+	}
+	if strings.Contains(stderr, "once the file is back") {
+		t.Errorf("the warning promises a later run:\n%s", stderr)
 	}
 }

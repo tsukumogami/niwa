@@ -145,6 +145,10 @@ type OnReapStep struct {
 	started time.Time
 	// Ran is whether any run got as far as starting its command.
 	Ran bool
+	// RootGoes says the workspace root is meant to go after this step (niwa
+	// destroy --workspace), and the kept session records with it, so the
+	// warning for a missing configuration promises no later run.
+	RootGoes bool
 	// deadline, when set, is the end of the pass the step runs within; no
 	// run gets time past it, whatever is left of the step's own budget.
 	Deadline time.Time
@@ -246,6 +250,9 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 		next := ""
 		if r.Mapped && errors.Is(s.cfgErr, fs.ErrNotExist) {
 			next = "; the session's record is kept, and a niwa reap runs the command once the file is back"
+			if s.RootGoes {
+				next = "; once the workspace is removed the session's record is gone too, and nothing runs the command"
+			}
 		}
 		s.warnNext(r.SessionID, fmt.Sprintf("could not read [session.on_reap]: %v (%s)", cause, sessionlist.WorkspaceConfigPath(s.WorkspaceRoot)), next)
 		return OnReapNotStarted

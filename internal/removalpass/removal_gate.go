@@ -89,9 +89,10 @@ func NewRemovalGate(workspaceRoot, step string, out io.Writer) *RemovalGate {
 
 // load reads [session.before_remove] once. A configuration that can't be read
 // is an error, and every ask in the pass keeps its path on it. A missing file
-// is one too: whatever can go on to remove something found its workspace by
-// that file, so the file went since (a refresh moves it aside for a moment),
-// and what the workspace declares isn't known.
+// is one too: whatever can go on to remove something needs that file, so the
+// file went since (a refresh moves it aside for a moment) or the command found
+// its instance without it (niwa reset with no name), and either way what the
+// workspace declares isn't known.
 func (g *RemovalGate) load() {
 	if g.Loaded {
 		return
@@ -124,12 +125,13 @@ func (g *RemovalGate) cfgErrReason() string {
 }
 
 // MissingConfigReason says that root's configuration file is missing and what
-// to do: a command that starts inside the workspace puts back the copy an
-// interrupted refresh left aside, and a file that is gone for good has to be
-// restored.
+// to do: niwa list puts back the copy an interrupted refresh left aside, and
+// a file that is gone for good has to be restored. It names niwa list because
+// not every command that prints this looks for that copy: niwa reset with no
+// name finds its instance by the instance's own marker and never does.
 func MissingConfigReason(root string) string {
 	return ScrubGateText(sessionlist.WorkspaceConfigPath(root), 400) +
-		" is missing; run the command again from inside the workspace, which puts back a copy an interrupted refresh left aside, or restore the file"
+		" is missing; run niwa list from inside the workspace, which puts back a copy an interrupted refresh left aside, then run the command again, or restore the file"
 }
 
 // active reports whether asking can do anything but allow: a command is

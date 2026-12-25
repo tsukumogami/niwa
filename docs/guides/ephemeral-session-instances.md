@@ -2846,17 +2846,24 @@ fixed; it can never make niwa remove one it would have kept without it. Every
 reap says so with the lines above, so a broken command shows up the first time it
 matters.
 
-**A missing configuration file.** niwa finds a workspace by its
-`.niwa/workspace.toml`, so a file that is missing when the command is looked up
-went while niwa was running, and niwa can't tell what it declared:
+That covers what `sh` itself exits with, and nothing before it. A command that
+ends in `; exit 0` allows the removal even when the check in front of it failed
+or something other than niwa killed it, because the shell carries on and exits
+0. (niwa's own timeout kills the shell with the check, so that still keeps.)
+Let the check's own status be the answer: make it the last thing the command
+runs, or start it with `exec`.
+
+**A missing configuration file.** When `.niwa/workspace.toml` is missing as the
+command is looked up, niwa can't tell what it declared, so it keeps:
 
 ```
-niwa: kept <instance>: could not check: could not read [session.before_remove]: <root>/.niwa/workspace.toml is missing; run the command again from inside the workspace, which puts back a copy an interrupted refresh left aside, or restore the file
+niwa: kept <instance>: could not check: could not read [session.before_remove]: <root>/.niwa/workspace.toml is missing; run niwa list from inside the workspace, which puts back a copy an interrupted refresh left aside, then run the command again, or restore the file
 ```
 
-An interrupted refresh leaves the whole directory in `.niwa.prev`, and the next
-niwa command run inside the workspace puts it back. If the file is gone for good, no niwa command finds
-the workspace until you restore it. The smallest file that works is
+An interrupted refresh leaves the whole directory in `.niwa.prev`, and
+`niwa list`, run inside the workspace or one of its instances, puts it back. If
+the file is gone for good, niwa doesn't find the workspace until you restore it.
+The smallest file that works is
 
 ```toml
 [workspace]
@@ -2866,13 +2873,6 @@ name = "my-workspace"
 It declares no command, so nothing is asked before a removal from then on. Put
 your own `[session.before_remove]` back first if something may still need an
 instance.
-
-That covers what `sh` itself exits with, and nothing before it. A command that
-ends in `; exit 0` allows the removal even when the check in front of it failed
-or something other than niwa killed it, because the shell carries on and exits
-0. (niwa's own timeout kills the shell with the check, so that still keeps.)
-Let the check's own status be the answer: make it the last thing the command
-runs, or start it with `exec`.
 
 **Bounds.** Each run gets its timeout, and on timeout the whole process group is
 killed. One step's runs are sequential and share a 30-second budget: each run's

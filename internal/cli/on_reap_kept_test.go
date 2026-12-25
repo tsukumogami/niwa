@@ -100,7 +100,7 @@ func TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settleRemovedSessions(root, reporter.Writer(), settle)
+	settleRemovedSessions(root, reporter.Writer(), settle, true)
 	if len(kept) != 1 || kept[0] != "11111111" {
 		t.Fatalf("kept running sessions = %v, want [11111111]", kept)
 	}
