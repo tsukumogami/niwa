@@ -881,8 +881,12 @@ func latestAnswer(res Result, now time.Time) (time.Time, bool) {
 // entry (as a program's or as unattributed) nor in an ambiguous window. It is
 // stricter in one thing: it takes the first human-labelled turn for the
 // opening one even after a prompt with no label (Result.OpenedUnlabelled).
-// Resolve's mistake there would only keep a session longer, while this one's
-// would let a program's prompt pass for a person's word.
+// The label is the same on a dispatch prompt and on a person's message, so each
+// takes the side it needs. Resolve's mistake there keeps a session longer, holds
+// its wake up to 15 minutes, starts its wake count again and has the watcher leave
+// it alone. This one's would let a program's prompt pass for a person's word.
+// The cost is that a person's first message after such a prompt isn't taken for
+// theirs, so a hold set in that turn doesn't read as one a person asked for.
 //
 // Anything less certain is false: a scan that didn't read the transcript from
 // its start (the claims could reach turns it didn't see), a scan with no turn,
