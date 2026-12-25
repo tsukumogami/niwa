@@ -1144,7 +1144,8 @@ problems always gets the same word:
 5. `config-syntax`: the file isn't valid TOML.
 6. `config-invalid`: the file is valid TOML but fails niwa's checks, or it is
    [too large or nested too deeply](library.md#errors-and-warnings) for niwa to
-   read.
+   read. niwa checks those limits before the syntax, so a file past one can get
+   this word without being valid TOML.
 
 The check writes nothing, takes no lock and repairs nothing. It reads the
 configuration and validates it in memory, so it resolves no secret reference
@@ -2656,7 +2657,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry, instance state-path, kept clear | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check, authority change | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
-| `config-invalid` | workspace check | The workspace configuration fails niwa's checks |
+| `config-invalid` | workspace check | The workspace configuration fails niwa's checks, or it is past niwa's limits on size and nesting |
 | `repos-empty` | workspace make | No `--repo` was given |
 | `name-invalid` | workspace make | The workspace name breaks the name grammar |
 | `repo-name-invalid` | workspace make, workspace retry | A name given with `name=`, or for a retry the repository's name in the workspace configuration, breaks the name grammar |

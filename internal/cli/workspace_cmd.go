@@ -309,7 +309,9 @@ func workspaceCheckCommand(out io.Writer, jsonOut bool, args []string) error {
 // checkWorkspaceFolder checks folder and returns the success document, or
 // the refusal for the first check that fails, in this order: folder-missing,
 // mid-refresh, not-workspace-root or not-in-workspace, config-unreadable,
-// config-syntax, config-invalid.
+// config-syntax, config-invalid. The limits on size and nesting are checked
+// before the syntax, so a file past one can give config-invalid without being
+// valid TOML.
 //
 // It only looks. It reads the configuration with tomlread.ReadFile and validates
 // it with config.ParseFrom, in memory: config.Discover and config.Load are never

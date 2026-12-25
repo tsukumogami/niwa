@@ -236,8 +236,11 @@ func SessionPostureFromConfig(cfg *config.WorkspaceConfig) agentplan.SessionPost
 // It is read-only and it never fails an apply. An absent file means no
 // collision is possible. A file that cannot be read, cannot be parsed, or
 // carries the table in an unexpected shape degrades to a reported skip of the
-// collision check -- which is safe on the merits, because a configuration the
-// agent itself cannot load runs no session that could see a merged server.
+// collision check. For one that doesn't parse or has the wrong shape that is
+// safe on the merits, because a configuration the agent itself cannot load
+// runs no session that could see a merged server. The agent may still load a
+// file niwa couldn't read or one past niwa's limits, so those two warnings say
+// what a session there does.
 //
 // An agent directory override that is set but isn't an absolute path is
 // reported the same way, naming the variable, and nothing is read: taken as
@@ -261,7 +264,7 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 
 	pastLimit := func(err *tomlread.LimitError) string {
 		return fmt.Sprintf(
-			"%v, so niwa could not check the MCP server names it defines against the ones this workspace declares",
+			"%v, so niwa could not check the MCP server names it defines against the ones this workspace declares; a session there merges the two definitions field by field if they share a name",
 			err)
 	}
 	var lerr *tomlread.LimitError
