@@ -815,6 +815,10 @@ func TestWakeStatusSaysWhatReleasesAReview(t *testing.T) {
 			t.Errorf("release text for %s = %q, want it to say %q", reason, got, want)
 		}
 	}
+	// No pass helps a review an older niwa staged; discarding it does.
+	if got := wakeReleaseText(t.TempDir(), watchCharSessionID, retaskInvalidRecord); !strings.Contains(got, "older niwa staged") || !strings.Contains(got, "niwa watch discard") {
+		t.Errorf("release text for %s = %q, want it to name discard for a review staged earlier", retaskInvalidRecord, got)
+	}
 	for word := range wakeReviewDrift {
 		if wakeReleaseText(t.TempDir(), watchCharSessionID, word) == "" {
 			t.Errorf("a review can be held %s, and status doesn't say what releases it", word)

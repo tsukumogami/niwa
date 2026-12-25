@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -312,5 +313,68 @@ func TestStagedEarlierRefusalsWriteNothing(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Errorf("the settings changed (%v)", err)
+	}
+}
+
+// Such a review's wake is held once under invalid-record and never sent, since
+// no later pass can help it. A state file the wake can't use is another
+// refusal with its own word: it is given once the list is there, and takes
+// nothing from the first while the list is missing.
+func TestWakeHoldsASessionStagedEarlierOnce(t *testing.T) {
+	for name, state := range map[string]func(string) string{"no state file": nil, "damaged state file": damagedState, "newer state file": newerState} {
+		t.Run(name, func(t *testing.T) {
+			f := newReviewWakeFixture(t, false, nil)
+			f.turnOn(t)
+			rec := f.loadRecord(t)
+			places := rec.ReadPlaces
+			rec.ReadPlaces = nil
+			if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+				t.Fatal(err)
+			}
+			var path, data string
+			if state != nil {
+				data = state(watchCharSessionID)
+				path = writeStateFile(t, f.root, watchCharSessionID, data)
+			}
+			before := f.recordBytes(t)
+			var since time.Time
+			for i := range 3 {
+				out := f.pass(t)
+				if i == 0 && !strings.Contains(out, "not woken for wait "+passWait+": "+retaskInvalidRecord) {
+					t.Errorf("the pass doesn't give the word:\n%s", out)
+				}
+				if strings.Contains(out, retaskStateUnknown) {
+					t.Errorf("the pass gives the state file's word:\n%s", out)
+				}
+				held := f.assertHeld(t, retaskInvalidRecord)
+				if i == 0 {
+					since = *held.HeldSince
+				} else if !held.HeldSince.Equal(since) {
+					t.Errorf("pass %d moved held_since from %v to %v", i+1, since, held.HeldSince)
+				}
+			}
+			if got := logEvents(t, f.home); !slices.Equal(got, []string{"held:" + retaskInvalidRecord}) {
+				t.Errorf("log after three passes = %v, want one held line", got)
+			}
+			f.assertNothingSent(t)
+			if !bytes.Equal(f.recordBytes(t), before) {
+				t.Error("the passes changed the staged record")
+			}
+
+			rec.ReadPlaces = places
+			if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+				t.Fatal(err)
+			}
+			out := f.pass(t)
+			if state == nil {
+				f.assertDelivered(t)
+				return
+			}
+			if !strings.Contains(out, retaskStateUnknown+": the session's state file "+path) || strings.Contains(out, retaskInvalidRecord) {
+				t.Errorf("with the list back the pass doesn't name the state file alone:\n%s", out)
+			}
+			f.assertNothingSent(t)
+			assertStateFile(t, path, data)
+		})
 	}
 }

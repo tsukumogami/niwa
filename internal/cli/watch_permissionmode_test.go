@@ -242,6 +242,7 @@ func TestWatchOpen_UnresolvedPostureKeepsTheReview(t *testing.T) {
 			watchOpenContainedFunc = checkOpenContained
 			reviewFollowupPlanFunc = func(context.Context) (reviewPlan, error) { return reviewPlan{sandbox: true}, tt.planErr }
 			f.rec.InstancePath = t.TempDir()
+			f.rec.ReadPlaces = testReadPlaces(f.rec.InstancePath)
 			writeTestFile(t, filepath.Join(f.rec.InstancePath, ".claude", "settings.json"), `{}`)
 			_, err := f.open(t, &fakeWatchOpenClient{
 				requested:           requestedPR(7),
