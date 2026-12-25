@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,6 +17,12 @@ import (
 // and writes a file under the scenario's HOME, `gh auth token` prints a token
 // and `claude daemon status` says no daemon is running, so the first pass
 // waits and install arms the block.
+//
+// `env` is the real one, reached through a script. install starts its first run
+// under `env -i`, as cron would, and that drops the variable that keeps niwa
+// from seeing what the suite itself was started from (ancestryStopEnv). Without
+// it the result depends on whether that was an agent session, so the script
+// puts that one variable back and leaves the rest as empty as cron's.
 
 func registerWatchScheduleSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a fake cron-only scheduler host is on PATH$`, aFakeCronOnlySchedulerHost)
@@ -45,6 +52,14 @@ func aFakeCronOnlySchedulerHost(ctx context.Context) (context.Context, error) {
 	if err := os.Chmod(bin, 0o755); err != nil {
 		return ctx, err
 	}
+	// Its full path, so the stand-in never finds itself.
+	realEnv, err := exec.LookPath("env")
+	if err != nil {
+		return ctx, err
+	}
+	if realEnv, err = filepath.Abs(realEnv); err != nil {
+		return ctx, err
+	}
 	tab := fakeCrontabPath(s)
 	scripts := map[string]string{
 		"systemctl": "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n",
@@ -55,6 +70,13 @@ case "$1" in
   *) echo "fake crontab: $*" >&2; exit 2 ;;
 esac
 `, tab),
+		"env": fmt.Sprintf(`#!/bin/sh
+if [ "$1" = -i ]; then
+  shift
+  exec %[1]s -i %[2]s "$@"
+fi
+exec %[1]s "$@"
+`, shellQuote(realEnv), ancestryStopEnv()),
 		"gh":     "#!/bin/sh\nif [ \"$1 $2\" = 'auth token' ]; then echo gho_faketoken; exit 0; fi\nexit 1\n",
 		"claude": "#!/bin/sh\nif [ \"$1\" = daemon ]; then echo 'no daemon is running'; exit 1; fi\necho '[]'\n",
 	}
