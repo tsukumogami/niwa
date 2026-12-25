@@ -4,7 +4,8 @@
 // table, so content that nests deeply enough overflows the stack, which ends
 // the process and can't be recovered from. Decode checks the content's size
 // and nesting first, in a single pass that doesn't recurse, and the parser
-// never sees content past a limit.
+// never sees content past a limit. To read a file, use DecodeFile or ReadFile,
+// which stop reading at the size limit.
 //
 // The limits are fixed: nothing in a config or the environment changes them.
 // A test in this package fails when other code calls the parser directly.

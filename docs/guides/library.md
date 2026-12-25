@@ -426,7 +426,7 @@ gives for the same refusal, or one only the library has:
 |--------|------|
 | `workspace-unknown` | `Workspace` isn't registered, or isn't an absolute path; for `ReadLaunchRecords`, no workspace is at the path |
 | `global-config-unreadable` | the registry file can't be read |
-| `global-config-invalid` | the registry file doesn't parse |
+| `global-config-invalid` | the registry file doesn't parse, or it is past niwa's limits on size and nesting |
 | `not-instance-root` | the path isn't the absolute path of an instance's root |
 | `session-id-invalid` | the session id isn't a lowercase UUID |
 | `holder-name-invalid` | `LockInstance` doesn't take the holder's name |

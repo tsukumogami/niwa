@@ -3052,6 +3052,7 @@ nothing the parser quoted from it: a secret pasted without its quotes is
 exactly what doesn't parse. An entry of the wrong type in a secrets table, such
 as a number where niwa wants a string, reads the same, and the line can be that
 of its table's header. `niwa apply` gives the full message, which can quote the value.
+A file past niwa's limits on size and nesting is named with the limit, without a line.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
 that. `niwa status --check-vault`, run in an instance, asks the vaults

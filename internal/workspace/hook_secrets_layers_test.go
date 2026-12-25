@@ -139,14 +139,13 @@ func TestResolveHookSecretsWithoutAReadablePersonalConfig(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(unreadable, GlobalConfigOverrideFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tooDeep := t.TempDir()
-	if err := os.WriteFile(filepath.Join(tooDeep, GlobalConfigOverrideFile), []byte(pastTOMLLimits["too deep"].content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	tooDeep := writePersonalConfig(t, pastTOMLLimits["too deep"].content)
+	tooLarge := writePersonalConfig(t, pastTOMLLimits["too large"].content)
 	for _, c := range []struct{ name, dir, problem string }{
 		{"unparseable", unparseable, "the personal config could not be parsed (line 2)"},
 		{"unreadable", unreadable, "the personal config could not be read"},
 		{"too deep", tooDeep, pastTOMLLimits["too deep"].words},
+		{"too large", tooLarge, pastTOMLLimits["too large"].words},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			isolateHookEnv(t)

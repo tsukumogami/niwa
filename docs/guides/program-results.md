@@ -2221,7 +2221,8 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   scrubbed and each cut at 400 bytes). Workspace check's warning that
   registry names were left out quotes the same message. `removal-gate` is the
   exception for a workspace configuration that doesn't parse: it gives only the
-  file and the line, never the parser's message.
+  file and the line, never the parser's message. For one past niwa's limits on
+  size and nesting it gives the file and the limit.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
 retask and stop leave out one that fails it. Ids niwa checks before it uses
@@ -2648,7 +2649,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `environment-unusable` | dispatch, resume, retask | The `--environment` document, a PATH or plugin directory it names or the launch record holds, or a declared plugin's copy can't be used, or the agent can't carry one; dispatch's rollback removes any instance it made, and resume and retask restore, launch, stop and wake nothing |
 | `github-api-url-invalid` | dispatch, resume, workspace make, workspace retry | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so niwa won't send GitHub a request there; nothing was made or changed |
 | `global-config-unreadable` | workspace list, sessions | niwa's global config can't be read |
-| `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse |
+| `global-config-invalid` | workspace list, sessions | niwa's global config doesn't parse, or it is past niwa's limits on size and nesting |
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
