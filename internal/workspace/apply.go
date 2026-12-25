@@ -3568,13 +3568,13 @@ func priorManagedFiles(state *InstanceState) []ManagedFile {
 // An entry recorded under another spelling of the worktree's path is carried
 // too.
 func forwardCarry(prior []ManagedFile, worktreePath string) []ManagedFile {
-	worktree, rootErr := ResolvePath(worktreePath)
+	dir, dirErr := ResolvePath(worktreePath)
 	var carried []ManagedFile
 	for _, mf := range prior {
 		under := pathUnder(worktreePath, mf.Path)
-		if !under && rootErr == nil {
+		if !under && dirErr == nil {
 			place, err := recordedPlace(mf.Path)
-			under = err == nil && pathUnder(worktree, place)
+			under = err == nil && pathUnder(dir, place)
 		}
 		if under {
 			carried = append(carried, mf)
