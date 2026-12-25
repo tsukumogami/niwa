@@ -319,8 +319,8 @@ of your `[session.env]` in a review instance.
 `--cascade` it passes the instance by, and says that the instance gets none of
 the apply's changes to repositories, settings or environment. Run inside the
 instance, it refuses, and `niwa workspace retry` does too. So an apply never
-puts the credential back, and the session can still be woken and opened
-afterwards. The next session `niwa watch` stages gets the changes, since its
+writes the credential into a staged session's instance, and the session can
+still be woken and opened afterwards. The next session `niwa watch` stages gets the changes, since its
 instance is made new. Discarding the session doesn't by itself bring a new one:
 a later pass stages a fresh review once the pull request's head moves.
 
@@ -1979,8 +1979,9 @@ in a new commit.
 
 **The release that adds [What a session can read](#what-a-session-can-read)
 to this guide.** Reviews and document sessions staged before this release
-have to be discarded: `niwa watch open`, `niwa watch decide` and every wake
-refuse them.
+have to be discarded. This release checks a session against the list in its
+record of the places it can read, and their records don't hold one. So
+`niwa watch open`, `niwa watch decide` and every wake refuse them.
 
 You're affected if any of these is true. Check before you upgrade:
 
