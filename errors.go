@@ -19,7 +19,9 @@ type Error struct {
 	// global-config-invalid. It is failed for an error the command has no
 	// value for.
 	//
-	// Five reasons are the library's own, and no command prints them:
+	// Some reasons are the library's own, and no command prints them. The
+	// library guide has all of them. Those of the calls that don't start a
+	// session are:
 	//   - not-instance-root: the path isn't the absolute path of an
 	//     instance's root
 	//   - session-id-invalid: the session id isn't a lowercase UUID

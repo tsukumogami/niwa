@@ -471,7 +471,8 @@ func checkRequest(opts PrepareOptions) error {
 			return invalid("%s isn't supported yet; leave it unset", f.name)
 		}
 	}
-	if strings.HasPrefix(r.Model, "-") || strings.ContainsFunc(r.Model, unicode.IsControl) {
+	// The launch trims the name.
+	if strings.HasPrefix(strings.TrimSpace(r.Model), "-") || strings.ContainsFunc(r.Model, unicode.IsControl) {
 		return invalid("Request.Model isn't a model's name")
 	}
 	if !filepath.IsAbs(opts.Shell) || strings.ContainsFunc(opts.Shell, unicode.IsControl) {

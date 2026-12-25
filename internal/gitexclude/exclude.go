@@ -132,6 +132,8 @@ func gitCommonDir(tree string) (string, error) {
 		}
 		return "", childoutput.Attached(childoutput.Child{
 			Step: childoutput.StepGit, Program: "git", Err: err, Output: stderr.String(),
+			// git's messages went to stderr, so err holds none of them.
+			Sentinel: err,
 		}, fmt.Sprintf("git rev-parse --git-common-dir: %v: %s", err, strings.TrimSpace(stderr.String())))
 	}
 	dir := strings.TrimSpace(string(out))

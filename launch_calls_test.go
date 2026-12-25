@@ -246,13 +246,16 @@ func TestPrepareRefuses(t *testing.T) {
 		{"interactive", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Interactive = true })},
 		{"accepting messages", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.AcceptMessages = &yes })},
 		{"a model that is a flag", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = "--model" })},
+		{"a model that is a flag after a space", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = " -x" })},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := launchHere(t, recordedKind{name: "skips"})
 			o := w.options()
 			c.change(t, w, &o)
 			before := w.files(t)
-			inst, err := niwa.PrepareInstance(t.Context(), o)
+			var inst *niwa.PreparedInstance
+			var err error
+			quietly(t, func() { inst, err = niwa.PrepareInstance(t.Context(), o) })
 			if inst != nil || err == nil {
 				t.Fatalf("prepare accepted it: %v", inst)
 			}
@@ -314,6 +317,8 @@ func quietly(t *testing.T, f func()) {
 	t.Helper()
 	out, err := os.CreateTemp(t.TempDir(), "printed")
 	must(t, err)
+	// A caller may compare the files under its own temporary folder.
+	defer os.Remove(out.Name())
 	defer out.Close()
 	env, dir := os.Environ(), workingFolder(t)
 	stdout, stderr := os.Stdout, os.Stderr
@@ -504,6 +509,10 @@ func TestPlantedValuesStayOut(t *testing.T) {
 	o.Env = slices.DeleteFunc(o.Env, func(kv string) bool { return strings.HasPrefix(kv, "ONLY_THE_PROGRAMS=") })
 	o.Env = append(o.Env[:len(o.Env):len(o.Env)], "CLAUDE_CODE_SIMPLE=1")
 	must(t, os.Setenv("CLAUDE_CODE_SIMPLE", "1"))
+	// One a program started from another session inherits.
+	const inherited = "NIWA_BIN=/another/session's/niwa"
+	o.Env = append(o.Env, inherited)
+	must(t, os.Setenv("NIWA_BIN", strings.TrimPrefix(inherited, "NIWA_BIN=")))
 
 	var inst *niwa.PreparedInstance
 	var reg *niwa.Registration
@@ -524,6 +533,9 @@ func TestPlantedValuesStayOut(t *testing.T) {
 		return strings.Contains(kv, "planted-in-the-program") || strings.HasPrefix(kv, "CLAUDE_CODE_SIMPLE=")
 	}) {
 		t.Error("the launch's variables hold one they shouldn't")
+	}
+	if slices.ContainsFunc(l.Env, func(kv string) bool { return strings.HasPrefix(kv, "NIWA_BIN=") }) {
+		t.Error("the launch passes on another session's NIWA_BIN")
 	}
 	if !slices.ContainsFunc(l.Warnings, func(s string) bool { return strings.Contains(s, "CLAUDE_CODE_SIMPLE") }) {
 		t.Errorf("no warning names the variable left out: %q", l.Warnings)
@@ -557,7 +569,9 @@ func TestRegisterSession(t *testing.T) {
 	}
 	refused := func(what, want string, inst *niwa.PreparedInstance, id string, h niwa.Holder) {
 		t.Helper()
-		reg, err := register(inst, id, h)
+		var reg *niwa.Registration
+		var err error
+		quietly(t, func() { reg, err = register(inst, id, h) })
 		if err == nil || reg != nil {
 			t.Errorf("%s was registered", what)
 			return
@@ -649,11 +663,11 @@ func TestAnUnregisteredInstanceIsTakenBack(t *testing.T) {
 	if said = w.pass(t, 25*time.Hour); isThere(held.Path) {
 		t.Errorf("a pass left the folder of a session that's over and no longer held:\n%s", said)
 	}
-	_, err = niwa.ComposeLaunch(t.Context(), reg)
+	quietly(t, func() { _, err = niwa.ComposeLaunch(t.Context(), reg) })
 	if reason := reasonOf(t, "ComposeLaunch", err); reason != "instance-gone" {
 		t.Errorf("composing for a folder that's gone gave %v", err)
 	}
-	_, err = niwa.ComposeLaunch(t.Context(), nil)
+	quietly(t, func() { _, err = niwa.ComposeLaunch(t.Context(), nil) })
 	if reason := reasonOf(t, "ComposeLaunch", err); reason != "session-not-registered" {
 		t.Errorf("composing with no registration gave %v", err)
 	}
@@ -697,7 +711,7 @@ func TestComposeLaunch(t *testing.T) {
 	t.Logf("the authority check:\n%s", check.stdout)
 	before := w.instances(t)
 	child := run(t, one.Dir, env, w.niwa, "dispatch", "--detach", "more work")
-	if child.exit == 0 || !slices.Equal(before, w.instances(t)) {
+	if child.exit == 0 || !slices.Equal(before, w.instances(t)) || !strings.Contains(child.stderr, "the dispatching session's share leaves out dispatching") {
 		t.Errorf("dispatching from the session exits %d:\n%s%s", child.exit, child.stdout, child.stderr)
 	}
 	t.Logf("dispatching from the session: %s", child.stderr)

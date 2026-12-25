@@ -1,6 +1,7 @@
 package gitexclude
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,6 +114,18 @@ func TestRenderNiwaBlock_IncludesExtraPatterns(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in block, got:\n%s", want, out)
 		}
+	}
+}
+
+// A failed git is found through the error, which holds none of its messages.
+func TestGitCommonDir_KeepsTheError(t *testing.T) {
+	_, err := gitCommonDir(filepath.Join(t.TempDir(), "missing"))
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !exit.Exited() || len(exit.Stderr) != 0 {
+		t.Fatalf("the error is %v, and git's exit in it %+v", err, exit)
+	}
+	if want := "git rev-parse --git-common-dir: exit status 128: "; !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("the error is %q, want it to start with %q", err, want)
 	}
 }
 

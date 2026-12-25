@@ -304,6 +304,11 @@ type parts struct {
 }
 
 var sharedParts = map[string]parts{
+	"internal/admission": {
+		names: `
+			BypassLine Check FirstShort Read Record RecordPath RefusalText SkipLine WarningText Settings.DiskFloor
+			Verdict.AvailableGiB`,
+	},
 	"internal/authcheck": {
 		names: `
 			addGateOperations addPassOn addRoleFacts Answer Bind Check checkDispatchMarker checkParent DispatchersOf
@@ -580,6 +585,99 @@ var forbiddenImports = map[string]map[string]string{
 	"internal/launchplan": {"internal/cli": "it is the command package"},
 	"internal/provision":  {"internal/cli": "it is the command package"},
 	"internal/removal":    {"internal/launchreg": "launchreg names removal's files"},
+}
+
+// keptApart is what code outside the package that owns it may not name: the
+// identifiers, and any string that holds text. in says where the rule holds
+// and why.
+var keptApart = []struct {
+	names []string
+	text  string
+	in    func(t *testing.T, dir string) bool
+	why   string
+}{
+	{
+		names: []string{"admission.Check", "admission.Settings"},
+		in:    func(_ *testing.T, dir string) bool { return dir == "internal/cli" },
+		why:   "the free-disk floor is worked out from the configuration once, in admission.Read",
+	},
+	{
+		names: []string{"HookNiwaDirName", "PreparedHookNiwa", "hookNiwaDir", "hookNiwaPreparedName"},
+		text:  "hook-niwa",
+		in: func(t *testing.T, dir string) bool {
+			_, below := reached(t, "internal/workspace")[dir]
+			return dir != "internal/workspace" && !below
+		},
+		why: "an apply, a clone and a new worktree read the folder from internal/workspace, so its reader is there or in a package below it",
+	},
+}
+
+// naming lists where f names one of names, each Name or package.Name, or has
+// text in a string.
+func naming(f *ast.File, names []string, text string) []string {
+	var found []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			if x, ok := n.X.(*ast.Ident); ok && slices.Contains(names, x.Name+"."+n.Sel.Name) {
+				found = append(found, x.Name+"."+n.Sel.Name)
+			}
+		case *ast.Ident:
+			if slices.Contains(names, n.Name) {
+				found = append(found, n.Name)
+			}
+		case *ast.BasicLit:
+			if text != "" && n.Kind == token.STRING && strings.Contains(n.Value, text) {
+				found = append(found, n.Value)
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// The free-disk reading is made in one place, and the hook-niwa folder is read
+// where every command that needs it can reach.
+func TestWhatStaysWithItsOwner(t *testing.T) {
+	var dirs []string
+	must(t, filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		if name := d.Name(); p != "." && (name == "testdata" || strings.HasPrefix(name, ".")) {
+			return filepath.SkipDir
+		}
+		dirs = append(dirs, filepath.ToSlash(p))
+		return nil
+	}))
+	for _, r := range keptApart {
+		searched := 0
+		for _, dir := range dirs {
+			if !r.in(t, dir) {
+				continue
+			}
+			for p, f := range parseDir(t, dir, false) {
+				searched++
+				if got := naming(f, r.names, r.text); len(got) > 0 {
+					t.Errorf("%s names %q: %s", p, got, r.why)
+				}
+			}
+		}
+		if searched == 0 {
+			t.Errorf("no file was searched for %q", r.names)
+		}
+	}
+	if got := naming(parseDir(t, "internal/workspace", false)["internal/workspace/hook_niwa.go"], keptApart[1].names, keptApart[1].text); len(got) == 0 {
+		t.Error("the folder's own file isn't found to name it")
+	}
+	const planted = "package p\n\nvar a = admission.Check(admission.Settings{}, root)\n\nvar b, _ = workspace.PreparedHookNiwa(root)\n\nvar c = root + \"/.niwa-launch/hook-niwa/\"\n"
+	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, parser.SkipObjectResolution)
+	must(t, err)
+	for i, want := range []int{2, 2} {
+		if got := naming(f, keptApart[i].names, keptApart[i].text); len(got) != want {
+			t.Errorf("in a file with a second reading and a second reader, the test finds %q", got)
+		}
+	}
 }
 
 // reached is the module's packages that dir's files import, directly or
