@@ -110,7 +110,8 @@ var skillCommandPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // GuardSkillDecision judges a document session's Skill call. It approves
 // `<plugin>:<name>` for the one plugin the session was launched with, and
-// refuses every other name with exit 2.
+// refuses every other name with exit 2, and arguments with an "@", which
+// Claude Code reads as a file to load.
 //
 // Claude Code also names a skill kept in a folder's own .claude after that
 // folder. A folder with the plugin's name would make the two alike, and the
@@ -132,15 +133,19 @@ func GuardSkillDecision(stdin io.Reader, stdout, stderr io.Writer, root, plugin 
 	var in struct {
 		ToolInput struct {
 			Skill string `json:"skill"`
+			Args  string `json:"args"`
 		} `json:"tool_input"`
 		Cwd string `json:"cwd"`
 	}
 	if err := json.Unmarshal(data, &in); err != nil {
 		return refuse("parsing hook input: %v", err)
 	}
-	in.ToolInput.Skill = ""
-	if err := readToolInput(data, &in.ToolInput, "skill"); err != nil {
+	in.ToolInput.Skill, in.ToolInput.Args = "", ""
+	if err := readToolInput(data, &in.ToolInput, "skill", "args"); err != nil {
 		return refuse("%v; denying", err)
+	}
+	if strings.Contains(in.ToolInput.Args, "@") {
+		return refuse("a skill's arguments may not contain \"@\" in this session, since Claude Code loads the file named after it. Leave it out, and read the file with a command")
 	}
 	name, ok := strings.CutPrefix(in.ToolInput.Skill, plugin+":")
 	if !ok || !skillCommandPattern.MatchString(name) {

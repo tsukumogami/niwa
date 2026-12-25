@@ -232,6 +232,32 @@ func TestGuardSkillApprovesOnlyThePluginsOwn(t *testing.T) {
 	}
 }
 
+// Claude Code loads what an "@" in a skill's arguments names, by itself.
+func TestGuardSkillRefusesArgumentsWithAnAt(t *testing.T) {
+	root := t.TempDir()
+	for args, want := range map[string]int{
+		``:                                0,
+		`,"args":null`:                    0,
+		`,"args":""`:                      0,
+		`,"args":"one-topic --draft"`:     0,
+		`,"args":"@/made/up"`:             2,
+		`,"args":"one-topic see @x"`:      2,
+		`,"args":"one\n@x"`:               2,
+		`,"args":"\u0040x"`:               2,
+		`,"args":["@x"]`:                  2,
+		`,"args":{"a":"@x"}`:              2,
+		`,"args":7`:                       2,
+		`,"Args":"@x"`:                    2,
+		`,"args":"one-topic","ARGS":"@x"`: 2,
+	} {
+		var out, errOut bytes.Buffer
+		in := `{"tool_name":"Skill","cwd":"` + root + `","tool_input":{"skill":"flow:next"` + args + `}}`
+		if got := GuardSkillDecision(strings.NewReader(in), &out, &errOut, root, "flow"); got != want || (out.Len() == 0) != (want == 2) {
+			t.Errorf("%s: exit %d, printed %q (%s), want exit %d", args, got, out.String(), errOut.String(), want)
+		}
+	}
+}
+
 // A skill in a folder's own .claude is named after the folder, so a folder
 // with the plugin's name makes the name ambiguous. The session can create one
 // at any time, so each call looks again.
