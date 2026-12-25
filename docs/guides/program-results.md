@@ -3046,7 +3046,7 @@ session watcher guide](session-watcher.md#decision-lines).
 | `gave-up` | 3 tries in a row ended without a delivered wake |
 | `retry-wait` | The last try ended without a delivered wake too short a while ago |
 | `daily-limit` | The observer sent the session 6 wakes in the last 24 hours, counting those it couldn't confirm, those for a dialog and an act still in flight |
-| `host-limit` | The host began 12 observer acts in the last hour, those for a dialog included |
+| `host-limit` | The host began 12 observer acts in the last hour, those for a dialog included, and not counting one refused before it stopped or woke anything, unless a dialog's mode or case had changed |
 | `person-active` | A person was active in the session within the last 30 minutes |
 | `unattributed-active` | The session had a turn within the last 30 minutes that may be a person's |
 | `before-reset` | It is earlier than 2 minutes after the usage limit's reset time |
