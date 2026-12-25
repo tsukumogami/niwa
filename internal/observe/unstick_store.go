@@ -250,6 +250,26 @@ func RemoveUnstickState(home, sessionID string) error {
 	return nil
 }
 
+// moveUnstickState files from's state under to, replacing one already there:
+// the state that is moved is the older, and its counts stand. It is one
+// rename, so a crash leaves the state under one id or the other, never both,
+// and a state that can't be read moves as it is. No state under from is no
+// error, which makes a move that was cut short safe to run again.
+func moveUnstickState(home, from, to string) error {
+	src, err := unstickPath(home, from)
+	if err != nil {
+		return err
+	}
+	dst, err := unstickPath(home, to)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("moving the unstick state of session %s to %s: %w", from, to, err)
+	}
+	return nil
+}
+
 // onDialog is the state after a pass classes the session as standing on
 // class at now: the same dialog keeps its first-seen time, and a new one, or
 // one the state has no time for, starts it at now. Either way now is the

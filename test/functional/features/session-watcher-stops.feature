@@ -137,3 +137,70 @@ Feature: the session watcher records why a session stopped, and leaves alone one
     Then the session watcher's next pass decides "cant-tell" with reason "stop-not-ruled-out" for session "e3e3e3e3-0000-4000-8000-000000000006", stopped by "cause-unknown"
     And that line about session "e3e3e3e3-0000-4000-8000-000000000006" carries the settle word "killed"
     And the fake runner was asked for 1 stop and no wake or resume
+
+  # The runner keeps one job entry for the session, filed under its first id.
+  @critical
+  Scenario: a session the runner continued under a new id is still watched
+    Given a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000007"
+    When I run "niwa dispatch hit-the-limit --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000007" shows class "working" and runner "2.1.332 (Claude Code)"
+    When the runner continues session "e3e3e3e3-0000-4000-8000-000000000007" as "f7f7f7f7-0000-4000-8000-000000000007"
+    And the session watcher is restarted
+    Then the session watcher's next pass records session "f7f7f7f7-0000-4000-8000-000000000007" as "working", known before as "e3e3e3e3-0000-4000-8000-000000000007"
+    When the session watcher is restarted
+    Then the session watcher's next pass records session "f7f7f7f7-0000-4000-8000-000000000007" as "working" and names no earlier id
+    And no pass recorded session "e3e3e3e3-0000-4000-8000-000000000007" as gone
+    And the fake runner was asked for 0 stops and no wake or resume
+
+  # Its job record, its mode and the runner's own log lines are under the first
+  # id, and its transcript is under the second.
+  @critical
+  Scenario: a session the runner continued under a new id then hits its usage limit
+    Given a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000008"
+    When I run "niwa dispatch hit-the-limit --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000008" shows class "working" and runner "2.1.332 (Claude Code)"
+    When the runner continues session "e3e3e3e3-0000-4000-8000-000000000008" as "f7f7f7f7-0000-4000-8000-000000000008"
+    And the session watcher is restarted
+    Then the session watcher's next pass records session "f7f7f7f7-0000-4000-8000-000000000008" as "working", known before as "e3e3e3e3-0000-4000-8000-000000000008"
+    When the dispatch session "e3e3e3e3-0000-4000-8000-000000000008" has exited
+    And session "f7f7f7f7-0000-4000-8000-000000000008" left a transcript whose last turn is a usage limit that reset an hour ago
+    And the runner lists session "e3e3e3e3-0000-4000-8000-000000000008" as failed with no process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000008" being given a process
+    And the daemon log settles session "e3e3e3e3-0000-4000-8000-000000000008" as "crashed"
+    And the session watcher is restarted
+    Then the session watcher's next pass decides "cant-tell" with reason "holder-unreadable" for session "f7f7f7f7-0000-4000-8000-000000000008", stopped by "usage-limit"
+    And no pass recorded session "e3e3e3e3-0000-4000-8000-000000000008" as gone
+    And the fake runner was asked for 0 stops and no wake or resume
+
+  # niwa resume moves niwa's own records to the new id, so niwa stop takes the
+  # session under it. The job entry goes while the watcher is between passes.
+  # The fake's calls are logged from its first listed row on, after the resume.
+  @critical
+  Scenario: niwa stop keeps down a session niwa resume brought back under a new id
+    Given a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000009"
+    When I run "niwa dispatch hit-the-limit --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000009" shows class "working" and runner "2.1.332 (Claude Code)"
+    When the dispatch session "e3e3e3e3-0000-4000-8000-000000000009" is deleted from the Agent View
+    And the Claude transcript of the dispatch session "e3e3e3e3-0000-4000-8000-000000000009" is kept
+    And the next launch of the fake claude runs as session "f7f7f7f7-0000-4000-8000-000000000009"
+    And I run "niwa resume e3e3e3e3-0000-4000-8000-000000000009" from the workspace root
+    Then the exit code is 0
+    And the fake claude's last launch resumed session "e3e3e3e3-0000-4000-8000-000000000009"
+    When the session watcher is restarted
+    Then the session watcher's next pass records session "f7f7f7f7-0000-4000-8000-000000000009" as "working", known before as "e3e3e3e3-0000-4000-8000-000000000009"
+    When the dispatch session "f7f7f7f7-0000-4000-8000-000000000009" has exited
+    And session "f7f7f7f7-0000-4000-8000-000000000009" left a transcript whose last turn is a usage limit that reset an hour ago
+    And the runner lists session "f7f7f7f7-0000-4000-8000-000000000009" as failed with no process
+    And the daemon log shows session "f7f7f7f7-0000-4000-8000-000000000009" being given a process
+    And the daemon log settles session "f7f7f7f7-0000-4000-8000-000000000009" as "crashed"
+    And the session watcher is restarted
+    Then the session watcher's next pass decides "cant-tell" with reason "holder-unreadable" for session "f7f7f7f7-0000-4000-8000-000000000009", stopped by "usage-limit"
+    When I run "niwa stop f7f7f7f7-0000-4000-8000-000000000009" at a terminal
+    Then the exit code is 0
+    When the session watcher is restarted
+    Then the session watcher's next pass decides "leave" with reason "stopped-on-purpose" for session "f7f7f7f7-0000-4000-8000-000000000009", stopped by "stopped-on-purpose"
+    And no pass recorded session "e3e3e3e3-0000-4000-8000-000000000009" as gone
+    And the fake runner was asked for 0 stops and no wake or resume

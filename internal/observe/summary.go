@@ -26,6 +26,17 @@ type Stop struct {
 	Session string    `json:"session"`
 	T       time.Time `json:"t"`
 	Class   Class     `json:"class"`
+	// ids are all the ids the record gives the session, when it has more
+	// than Session.
+	ids []string
+}
+
+// under is every id s's session is on the record under.
+func (s Stop) under() []string {
+	if len(s.ids) == 0 {
+		return []string{s.Session}
+	}
+	return s.ids
 }
 
 // stopsOf counts the stops in the record's lines, in record order. Only the
@@ -35,12 +46,21 @@ type Stop struct {
 // ending a stop, so the next readable line carries on from the one before it.
 // A session line is written only when the reading changed, so its lines are
 // the session's passes with the unchanged ones left out, and a reading that
-// didn't change never starts a second stop.
+// didn't change never starts a second stop. A line that names the session's
+// previous id carries on from that id's last line, so a stop that goes on
+// under a new id is counted once, under the id it began with.
 func stopsOf(lines []recordLine) []Stop {
 	prev := map[string]Class{}
+	ids := sessionIDs(lines)
 	var stops []Stop
 	for _, l := range lines {
 		s := l.session
+		if s != nil && s.PreviousSession != "" {
+			if class, ok := prev[s.PreviousSession]; ok {
+				prev[s.Session] = class
+				delete(prev, s.PreviousSession)
+			}
+		}
 		if s == nil || !s.Watched || s.Reason == ReasonListingUnreadable {
 			continue
 		}
@@ -50,7 +70,7 @@ func stopsOf(lines []recordLine) []Stop {
 			continue
 		}
 		if !seen || before == ClassWorking {
-			stops = append(stops, Stop{Session: s.Session, T: s.T, Class: s.Class})
+			stops = append(stops, Stop{Session: s.Session, T: s.T, Class: s.Class, ids: ids[s.Session]})
 		}
 	}
 	return stops
@@ -122,12 +142,15 @@ func summarize(stops []Stop, corrections []CorrectionLine, planted []PlantedLine
 		session string
 		t       int64
 	}
-	isStop := make(map[stopKey]bool, len(stops))
+	// isStop gives a stop's own key for every id its session has.
+	isStop := make(map[stopKey]stopKey, len(stops))
 	first := map[string]Class{}
 	for _, st := range stops {
-		isStop[stopKey{st.Session, st.T.UnixNano()}] = true
-		if _, ok := first[st.Session]; !ok {
-			first[st.Session] = st.Class
+		for _, id := range st.under() {
+			isStop[stopKey{id, st.T.UnixNano()}] = stopKey{st.Session, st.T.UnixNano()}
+			if _, ok := first[id]; !ok {
+				first[id] = st.Class
+			}
 		}
 		if st.Class == ClassCantTell {
 			s.CantTell++
@@ -136,8 +159,8 @@ func summarize(stops []Stop, corrections []CorrectionLine, planted []PlantedLine
 	corrected := map[stopKey]bool{}
 	for _, c := range corrections {
 		k := stopKey{c.Session, c.At.UnixNano()}
-		if isStop[k] {
-			corrected[k] = true
+		if own, ok := isStop[k]; ok {
+			corrected[own] = true
 		}
 	}
 	s.Corrected = len(corrected)

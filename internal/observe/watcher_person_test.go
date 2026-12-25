@@ -624,6 +624,40 @@ func TestPromptFirstPassFromTheStatusRecord(t *testing.T) {
 	}
 }
 
+// TestTheStatusRecordIsReadUnderTheRunningID reads a continued session at a
+// permission prompt on the pass that moves it. Claude Code's status record
+// names the id the session runs under, so one that names the id niwa's records
+// keep isn't this session's.
+func TestTheStatusRecordIsReadUnderTheRunningID(t *testing.T) {
+	for name, tc := range map[string]struct {
+		names  string
+		class  Class
+		reason string
+		record string
+	}{
+		"the running id":  {sessB, ClassPermissionPrompt, ReasonRecordPermission, "waiting-permission"},
+		"the recorded id": {sessA, ClassCantTell, ReasonNoEarlierSize, "unreadable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"resumeSessionId":"` + sessB + `","state":"working"`})
+			row := waitingOn(sessB, sessA[:8], "permission prompt")
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{row}}})
+			w.cfg.CurrentID = func(Marker) CurrentIDs { return continued }
+			w.cfg.SessionsDir = writeRecord(t, t.TempDir(), 4243, `{"pid":4243,"sessionId":"`+tc.names+`","status":"waiting","waitingFor":"permission prompt"}`)
+			plantTranscript(t, w, map[string]string{sessB: transcriptWithCall})
+			if err := w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			l := lastLineFor(recordLines(t, home), sessB)
+			wantReading(t, l, tc.class, tc.reason, tc.class == ClassPermissionPrompt)
+			if src, _ := l["sources"].(map[string]any); src["record"] != tc.record {
+				t.Fatalf("sources = %v, want record %q", l["sources"], tc.record)
+			}
+		})
+	}
+}
+
 // TestRecordDecidedPromptIsDecidedLikeTheTranscript holds the decision on a
 // prompt the status record decided to the transcript's own reading. Over no
 // earlier size (the first pass) it enters the table and is too soon. Ten

@@ -376,6 +376,9 @@ func (w *Watcher) decideStop(m Marker, seen stopReading, decided bool, host **ho
 	if err != nil {
 		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
 		out.unkept = true
+	} else {
+		// A spell of unreadable state is over, so a later one is said again.
+		delete(w.stopUnkept, m.SessionID)
 	}
 	var kept BringBackState
 	if st.BringBack != nil {
@@ -534,7 +537,6 @@ func (w *Watcher) keepStop(d stopDecision, now time.Time) {
 		w.stopUnkept[id] = *d.keep
 		return
 	}
-	delete(w.stopUnkept, id)
 	st, err := ReadUnstickState(w.cfg.Home, id)
 	if err != nil {
 		return
