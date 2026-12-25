@@ -92,7 +92,7 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR`, because almost any niwa command can start a session
   watcher when its `HOME` has a session marked as watched and no watcher is running. Here that
   would be the build under test, still running after the check. The folder and `niwa-test` are
-  removed however the check ends. The three tests of the output are CI's, including their gap:
+  removed when the check passes, fails or is stopped with HUP, INT or TERM. The three tests of the output are CI's, including their gap:
   `niwa()` also matches the generated completion functions, so a renamed wrapper still passes this check; fix CI and this line together when
   tsukumogami/niwa#309 is fixed)
 
@@ -144,7 +144,7 @@ the others for every pull request that leaves one of the three to the hosted job
    `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: |::error::)' <log>`
    The log is `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/<run>/<commit>/attempts/<n>/<i>-<check>.log`:
    `<run>` is the run's koto session, `<n>` the attempt (the highest is the newest), `<i>` the
-   check's place in the list, as in `4-functional.log`. Only a run's ten newest commits are kept.
+   check's place in the list, counted from 0, as in `4-functional.log`. Only a run's ten newest commits are kept.
    A match is a failure, so don't settle it. `::error::` is how `scripts/ci/unit-suite.sh` reports
    its own. The `suite.go` pattern is the error godog prints under a failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
    passing `functional` logs contain it in step text. No match clears only what the log shows: the
