@@ -1,4 +1,4 @@
-package cli
+package launchplan
 
 import (
 	"bytes"
@@ -13,8 +13,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // Claude Code reads a session's hooks from the directory it starts in. The
@@ -34,10 +35,10 @@ import (
 // startHooksFileLimit is the most read of a settings file or a hook script.
 const startHooksFileLimit = 16 << 20
 
-// checkStartDirHooks reports what keeps dir, a directory in the instance at
+// CheckStartDirHooks reports what keeps dir, a directory in the instance at
 // instancePath, from having every PreToolUse hook declared for it, with what
 // to do about it. Nil means they are all in force.
-func checkStartDirHooks(instancePath, dir string) error {
+func CheckStartDirHooks(instancePath, dir string) error {
 	root := filepath.Dir(filepath.Clean(instancePath))
 	layers, err := authcheck.LoadPolicyLayers(root)
 	if err != nil {
@@ -115,7 +116,7 @@ func startDirRepos(instancePath, dir string) []string {
 			add(parts[1])
 		}
 	}
-	for d := at; launchplan.WithinDir(instance, d) && d != instance; d = filepath.Dir(d) {
+	for d := at; WithinDir(instance, d) && d != instance; d = filepath.Dir(d) {
 		clone, ok := worktreeClone(d)
 		if !ok {
 			continue
@@ -164,7 +165,7 @@ func installedHooks(instancePath, repo string) []workspace.DeclaredHook {
 					continue
 				}
 				h := workspace.DeclaredHook{Matcher: matcher, Installed: rel, Source: filepath.Join(clone, filepath.FromSlash(rel))}
-				if data, err := readBoundedRegularFile(h.Source, startHooksFileLimit); err != nil || len(data) == 0 {
+				if data, err := ReadRegularFile(h.Source, startHooksFileLimit); err != nil || len(data) == 0 {
 					return nil
 				}
 				if hooksProblem(instancePath, clone, []workspace.DeclaredHook{h}, entries) != "" {
@@ -196,7 +197,7 @@ func preToolUseEntries(dir string) ([]any, error) {
 			unreadable = errLocalSettings
 		}
 		path := filepath.Join(dir, ".claude", name)
-		data, err := readBoundedRegularFile(path, startHooksFileLimit)
+		data, err := ReadRegularFile(path, startHooksFileLimit)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -243,14 +244,14 @@ func hookProblem(instancePath, dir string, h workspace.DeclaredHook, entries []a
 		return "its settings have no PreToolUse hook " + name
 	}
 	script := filepath.Join(dir, filepath.FromSlash(h.Installed))
-	installed, err := readBoundedRegularFile(script, startHooksFileLimit)
+	installed, err := ReadRegularFile(script, startHooksFileLimit)
 	if err != nil {
 		return fmt.Sprintf("the script of its PreToolUse hook %s can't be read: %v", name, err)
 	}
 	if info, err := os.Stat(script); err != nil || info.Mode().Perm()&0o100 == 0 {
 		return "the script of its PreToolUse hook " + name + " isn't executable"
 	}
-	source, err := readBoundedRegularFile(h.Source, startHooksFileLimit)
+	source, err := ReadRegularFile(h.Source, startHooksFileLimit)
 	if err != nil {
 		return fmt.Sprintf("the workspace configuration's script for the PreToolUse hook %s can't be read: %v", name, err)
 	}
@@ -307,8 +308,8 @@ func startDirHooksRemedy(cfg *config.WorkspaceConfig, instancePath, dir, repo st
 	if repo != "" && !workspace.AgentEnabled(cfg, repo, "claude") {
 		return fmt.Sprintf("the workspace configuration turns Claude off for %s, so niwa installs no hooks there", repo)
 	}
-	inInstance := "cd " + shellToken(instancePath) + " && "
-	if id, err := resolveSessionIDByPath(instancePath, dir); err == nil {
+	inInstance := "cd " + shellword.Quote(instancePath) + " && "
+	if id := worktreeSession(instancePath, dir); id != "" {
 		return "install them with: " + inInstance + "niwa worktree apply " + id
 	}
 	if group, err := workspace.FindRepoGroup(instancePath, repo); err == nil &&
@@ -316,4 +317,22 @@ func startDirHooksRemedy(cfg *config.WorkspaceConfig, instancePath, dir, repo st
 		return "install them with: " + inInstance + "niwa apply"
 	}
 	return "niwa didn't make that directory and installs no hooks there"
+}
+
+// worktreeSession is the id of the live niwa worktree of the instance at
+// instancePath whose folder is dir, "" when there is none.
+func worktreeSession(instancePath, dir string) string {
+	states, err := worktree.ListSessionLifecycleStates(filepath.Join(instancePath, workspace.StateDir, "sessions"))
+	if err != nil {
+		return ""
+	}
+	for _, st := range states {
+		if st.WorktreePath == "" || st.Status == worktree.SessionStatusEnded || st.Status == worktree.SessionStatusAbandoned {
+			continue
+		}
+		if workspace.CanonicalPath(st.WorktreePath) == workspace.CanonicalPath(dir) {
+			return st.SessionID
+		}
+	}
+	return ""
 }

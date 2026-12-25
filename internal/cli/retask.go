@@ -293,11 +293,11 @@ const (
 	retaskTranscriptDirGone = "transcript-dir-gone"
 	// retaskHooksMissing is a session that can only be continued in a
 	// directory where the hooks the workspace configuration declares, a tool
-	// gate among them, aren't all in force (checkStartDirHooks).
+	// gate among them, aren't all in force (launchplan.CheckStartDirHooks).
 	retaskHooksMissing = "hooks-missing"
 	// retaskDirNotTrusted is a session that can only be continued in a
 	// directory Claude Code won't start in, because its user configuration
-	// trusts neither it nor its repository (checkStartDirTrust).
+	// trusts neither it nor its repository (launchplan.CheckStartDirTrust).
 	retaskDirNotTrusted    = "dir-not-trusted"
 	retaskJobEntryGone     = "job-entry-gone"
 	retaskStateUnknown     = "state-unknown"
@@ -2016,7 +2016,7 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && strings.Contains(r.wakeOut.String(), claudeNotTrusted) {
 			r.res.TurnSaved = true
 			return r.refuse(retaskWakeUnconfirmed, "the worker is stopped, and Claude Code refused to start session %s again because it doesn't trust %s. %sTo have it trusted, %s",
-				v.SessionID, r.wakeDir, r.savedTaskNote(), startDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
+				v.SessionID, r.wakeDir, r.savedTaskNote(), launchplan.StartDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
 		}
 		why := "Claude Code didn't show it running"
 		if deliverErr != nil {

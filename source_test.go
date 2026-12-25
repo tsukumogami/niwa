@@ -366,14 +366,16 @@ var sharedParts = map[string]parts{
 			WakeWatcherOnPath WithinDir WorkerWritableAreas EnvObject.Len EnvObject.MarshalJSON EnvObject.Set
 			MCPApprovalList.MarshalJSON ProgramModeError.Error UnusableError.Error UnusableError.Problem
 			UnusableError.RefusalReason UnusableError.Unwrap CheckEnvironmentDirs CheckRecord
-			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir RecordedEnv
+			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
+			CheckStartDirTrust FindTranscript ReadRegularFile RecordedEnv
 			RecordedPluginDirs RecordModelRe RecordProfile ResolveProfile ResumeEnv ResumeEnvShaped SameJSON
-			StricterPermissionMode DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error RecordFieldError.Unwrap`,
+			StartDirTrustRemedy StricterPermissionMode DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error RecordFieldError.Unwrap`,
 		was: map[string]string{
 			"ApplyEnv":            "applyLaunchEnv",
 			"AttributeEntries":    "lineageEntries",
 			"CheckRecord":         "validateLaunchRecord",
 			"CheckRecordedCopies": "checkRecordedDeclaredCopies",
+			"ReadRegularFile":     "readBoundedRegularFile",
 			"RecordProfile":       "resolveRecordProfile",
 			"RecordedEnv":         "resumeRecordedEnv",
 			"RenderSettings":      "renderLaunchSettings",
