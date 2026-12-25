@@ -58,6 +58,24 @@ Feature: niwa watch discard removes one staged review by name
     Then the output does not contain "acme/widget#7"
 
   @critical
+  Scenario: an agent session runs neither a pass nor a discard
+    Given I set env "CLAUDECODE" to "1"
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 1
+    And the error output contains "cannot watch --once: person-only: this runs in an agent session"
+    And the error output contains "or by a schedule"
+    When I discard the staged review of "acme/widget#7" by its handle with "--yes"
+    Then the exit code is 1
+    And the error output contains "cannot watch discard: person-only: this runs in an agent session"
+    When I discard the staged review of "acme/widget#7" by its handle with "--json"
+    Then the exit code is 1
+    And the output contains "person-only"
+    When I run "niwa watch discard --source github --yes" from the workspace root
+    Then the exit code is 1
+    And the error output contains "nothing was discarded"
+    And the noted review is whole
+
+  @critical
   Scenario: a session id and a short id each name the one review
     When I discard the staged review of "acme/widget#7" by its session id with "--yes"
     Then the exit code is 0

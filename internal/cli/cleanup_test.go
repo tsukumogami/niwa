@@ -1440,9 +1440,10 @@ func failInstanceRemovalAtThirdListing(t *testing.T, f *cleanupFixture) {
 				t.Error(err)
 			}
 			// With the marker gone an instance holding nothing else reads as
-			// a half-removed leftover, which the removal finishes; a file
-			// beside .niwa/ keeps it an instance whose marker is lost.
-			if err := os.WriteFile(filepath.Join(f.inst, "stray.txt"), []byte("x\n"), 0o644); err != nil {
+			// a half-removed leftover, which the removal finishes; a folder
+			// beside .niwa/ keeps it an instance whose marker is lost. It is
+			// empty, so the last look for new work, which follows, lets it by.
+			if err := os.Mkdir(filepath.Join(f.inst, "stray"), 0o755); err != nil {
 				t.Error(err)
 			}
 		}

@@ -429,6 +429,9 @@ type Policy struct {
 // instance's .niwa held open for every read under it, the managed files read
 // from instance.json once, and the classes every check gives.
 type evalState struct {
+	// known are the repositories the repository check finds and leaves
+	// unread, since an earlier verdict read them. Nil outside LookAgain.
+	known    []RepoRead
 	walk     *found
 	niwa     niwaDir
 	managed  *managedRead
@@ -479,7 +482,7 @@ type checkFunc func(ctx context.Context, u Unit, p Policy, s *evalState) []Check
 // KeepAndTrim when it holds an idle build tree, each listed in Trim; every
 // build tree that isn't idle is listed in TrimKept with why.
 func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
-	v, p := runChecks(ctx, u, p, nil)
+	v, p := runChecks(ctx, u, p, nil, nil)
 	if len(v.Checks) == 0 {
 		v.Kind = Reap
 	}
@@ -500,14 +503,17 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 //
 // A verdict with no keeping check is Reap, as Evaluate's is.
 func EvaluateHand(ctx context.Context, u Unit, p Policy) Verdict {
-	v, _ := runChecks(ctx, u, p, handChecks)
+	v, _ := runChecks(ctx, u, p, handChecks, nil)
 	if len(v.Checks) == 0 {
 		v.Kind = Reap
 	}
 	return v
 }
 
-// handChecks are the checks EvaluateHand runs.
+// handChecks are the checks EvaluateHand and LookAgain run: the ones that find
+// work, a hold or an unreadable record in the instance. EvaluateHand says why
+// it leaves out liveness and the files a keep record names. LookAgain looks
+// for a new file, clone or hold, which changes neither.
 var handChecks = map[CheckName]bool{
 	CheckHold:       true,
 	CheckRecords:    true,
@@ -532,7 +538,11 @@ func ruleChecks() map[CheckName]checkFunc {
 // the names it holds. It also returns the policy the checks ran under: a
 // policy with a ConfigError can't know what the workspace counts as
 // disposable, so nothing counts as disposable on its say.
-func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (Verdict, Policy) {
+//
+// known, when not nil, are repositories an earlier verdict read: the
+// repository check still finds them, so what lies in them isn't loose, and
+// reads and judges only the others (LookAgain).
+func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool, known []RepoRead) (Verdict, Policy) {
 	checks := ruleChecks()
 	if p.ConfigError != nil {
 		// Without the workspace configuration the rule can't know what the
@@ -542,7 +552,7 @@ func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (
 		p.IgnoredUnique, p.JobScratchUnique = true, true
 		p.Disposable, p.BuildTrees = nil, nil
 	}
-	s := &evalState{niwa: openNiwaDir(u.InstancePath)}
+	s := &evalState{niwa: openNiwaDir(u.InstancePath), known: known}
 	defer s.niwa.close()
 	var v Verdict
 	for _, name := range checkOrder {

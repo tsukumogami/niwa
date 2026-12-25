@@ -118,6 +118,8 @@ func TestBlockGoldens(t *testing.T) {
 // four parent forms, and that a link source niwa doesn't define prints as
 // unknown.
 func TestBlockParentForms(t *testing.T) {
+	unverifiedAddress := addressParent()
+	unverifiedAddress.SessionSource = "unverified"
 	for _, tc := range []struct {
 		name               string
 		parent             *authority.CheckParent
@@ -131,6 +133,11 @@ func TestBlockParentForms(t *testing.T) {
 			`Parent: session "` + blockParentID + `" (link unknown), no address recorded`, `Escalation target: session "` + blockParentID + `"`},
 		{"no source", &authority.CheckParent{SessionID: blockParentID},
 			`Parent: session "` + blockParentID + `" (link unknown), no address recorded`, `Escalation target: session "` + blockParentID + `"`},
+		// An unverified link names no session as the escalation target.
+		{"unverified", &authority.CheckParent{DispatchID: blockParentDp, SessionID: blockParentID, SessionSource: "unverified"},
+			`Parent: session "` + blockParentID + `" (link unverified), no address recorded`, `Escalation target: an unrecorded session`},
+		{"unverified, with an address", unverifiedAddress,
+			`Parent: "plugin_coordinator-1a2b3c4d" (session "` + blockParentID + `", link unverified)`, `Escalation target: an unrecorded session`},
 		{"stripped", &authority.CheckParent{SessionSource: "stripped"},
 			`Parent: an unrecorded session`, `Escalation target: an unrecorded session`},
 		{"none", nil, `Parent: the person who ran the dispatch`, `Escalation target: the person who ran the dispatch`},

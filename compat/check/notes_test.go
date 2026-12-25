@@ -93,6 +93,33 @@ func TestTheNotesNameEveryDeclaredBreak(t *testing.T) {
 	carries(t, root, "declared again and named", answerNote)
 }
 
+func TestTheDeclaredBreaksAreListed(t *testing.T) {
+	root := released(t, nil)
+	lists := func(when, want string) {
+		t.Helper()
+		if status, stdout, stderr := runIn(t, root, "declared-breaks"); status != 0 || stdout != want || stderr != "" {
+			t.Errorf("%s: the command exited %d and printed %q and %q, want %q", when, status, stdout, stderr, want)
+		}
+	}
+	lists("with nothing declared", "")
+	commit(t, root, map[string]string{ledgerFile: answerLine + fieldLine})
+	lists("with two breaks", "example.com/lib.Answer\nexample.com/lib.T.F\n")
+	run(t, root, "tag", "v1.2.0")
+	commit(t, root, nil)
+	lists("after the release that shipped them", "")
+
+	noTags := newClone(t, map[string]string{ledgerFile: answerLine})
+	run(t, noTags, "tag", "-d", "v1.0.0")
+	if status, stdout, stderr := runIn(t, noTags, "declared-breaks"); status != 1 || stdout != "" || !strings.Contains(stderr, "fetch the full history") {
+		t.Errorf("with no tags the command exited %d and printed %q and %q", status, stdout, stderr)
+	}
+	installed(t, nil, nil)
+	t.Setenv("CI", "")
+	if status, stdout, _ := runIn(t, root, "declared-breaks"); status != 1 || stdout != "" {
+		t.Errorf("without git the command exited %d and printed %q", status, stdout)
+	}
+}
+
 func TestWithNoEarlierReleaseEveryLineIsAskedFor(t *testing.T) {
 	root := newClone(t, nil)
 	carries(t, root, "with no ledger", absent)
@@ -159,83 +186,91 @@ func TestReleaseNotesLeavesNothingBehind(t *testing.T) {
 	}
 }
 
+// answerName is the declared break the cases below look for.
+const answerName = "example.com/lib.Answer"
+
+// whereANameCounts says of each notes whether they name answerName.
+var whereANameCounts = map[string]bool{
+	"## Breaking changes\n" + answerName:                                   true,
+	"## Breaking changes ##\n" + answerName:                                true,
+	"## Breaking changes\r\n\r\n* `" + answerName + "`\r\n":                true,
+	"## Fixes\r\n## Breaking changes\r\n" + answerName + "\r\n## More\r\n": true,
+	"## Breaking changes\n### Go\n#### `" + answerName + "`\n":             true,
+	"## Breaking changes\n```sh\n# a comment\n```\n" + answerName:          true,
+	"## Breaking changes\n  ~~~~\n# x\n~~~\n# y\n  ~~~~\n" + answerName:    true,
+	"## Breaking changes\n``` is a fence ``` here\n" + answerName:          true,
+	"## Breaking changes\n#1 is fixed\n" + answerName:                      true,
+	"## Breaking changes\n## Breaking changes\n" + answerName:              true,
+
+	"- ```sh\n  # x\n  ```\n## Breaking changes\n" + answerName:        true,
+	"## Breaking changes\n2. > ~~~\n   > # x\n   > ~~~\n" + answerName: true,
+	"## Breaking changes\n```\n- ```\n# x\n```\n" + answerName:         true,
+
+	answerName:                                                               false,
+	answerName + "\n## Breaking changes\n":                                   false,
+	"## Breaking changes\n## Fixes\n" + answerName:                           false,
+	"## Breaking changes\n# Next\n" + answerName:                             false,
+	"## Breaking changes\r\n##\r\n" + answerName:                             false,
+	"## Breaking changes\n```\n```\n## Fixes\n" + answerName:                 false,
+	"## Breaking changes\n- ```sh\n  x\n  ```\n## Fixes\n" + answerName:      false,
+	"## Breaking changes\n1. ```\n   x\n   ```\n## Fixes\n" + answerName:     false,
+	"## Breaking changes\n> ```\n> x\n> ```\n## Fixes\n" + answerName:        false,
+	"### Breaking changes\n" + answerName:                                    false,
+	"# Breaking changes\n" + answerName:                                      false,
+	"##Breaking changes\n" + answerName:                                      false,
+	"## No breaking changes\n" + answerName:                                  false,
+	"```\n## Breaking changes\n" + answerName + "\n```\n":                    false,
+	"## Breaking changes\n## Fixes\n```\n## Breaking changes\n" + answerName: false,
+}
+
 func TestWhereANameCounts(t *testing.T) {
-	const name = "example.com/lib.Answer"
-	for notes, want := range map[string]bool{
-		"## Breaking changes\n" + name:                                   true,
-		"## Breaking changes ##\n" + name:                                true,
-		"## Breaking changes\r\n\r\n* `" + name + "`\r\n":                true,
-		"## Fixes\r\n## Breaking changes\r\n" + name + "\r\n## More\r\n": true,
-		"## Breaking changes\n### Go\n#### `" + name + "`\n":             true,
-		"## Breaking changes\n```sh\n# a comment\n```\n" + name:          true,
-		"## Breaking changes\n  ~~~~\n# x\n~~~\n# y\n  ~~~~\n" + name:    true,
-		"## Breaking changes\n``` is a fence ``` here\n" + name:          true,
-		"## Breaking changes\n#1 is fixed\n" + name:                      true,
-		"## Breaking changes\n## Breaking changes\n" + name:              true,
-
-		"- ```sh\n  # x\n  ```\n## Breaking changes\n" + name:        true,
-		"## Breaking changes\n2. > ~~~\n   > # x\n   > ~~~\n" + name: true,
-		"## Breaking changes\n```\n- ```\n# x\n```\n" + name:         true,
-
-		name:                                                               false,
-		name + "\n## Breaking changes\n":                                   false,
-		"## Breaking changes\n## Fixes\n" + name:                           false,
-		"## Breaking changes\n# Next\n" + name:                             false,
-		"## Breaking changes\r\n##\r\n" + name:                             false,
-		"## Breaking changes\n```\n```\n## Fixes\n" + name:                 false,
-		"## Breaking changes\n- ```sh\n  x\n  ```\n## Fixes\n" + name:      false,
-		"## Breaking changes\n1. ```\n   x\n   ```\n## Fixes\n" + name:     false,
-		"## Breaking changes\n> ```\n> x\n> ```\n## Fixes\n" + name:        false,
-		"### Breaking changes\n" + name:                                    false,
-		"# Breaking changes\n" + name:                                      false,
-		"##Breaking changes\n" + name:                                      false,
-		"## No breaking changes\n" + name:                                  false,
-		"```\n## Breaking changes\n" + name + "\n```\n":                    false,
-		"## Breaking changes\n## Fixes\n```\n## Breaking changes\n" + name: false,
-	} {
-		if got := names(breakingSection(notes), name); got != want {
+	for notes, want := range whereANameCounts {
+		if got := names(breakingSection(notes), answerName); got != want {
 			t.Errorf("in %q the name counts: %t, want %t", notes, got, want)
 		}
 	}
 }
 
-func TestANameCountsWhole(t *testing.T) {
-	const name = "example.com/lib.Answer"
-	for text, want := range map[string]bool{
-		name:                              true,
-		name + ".":                        true,
-		name + ". It is gone.":            true,
-		name + "()":                       true,
-		"**" + name + "**":                true,
-		"(" + name + "), " + name + "All": true,
-		name + "All, " + name:             true,
-		name + "All " + name:              true,
+// aNameCountsWhole says of each text whether it holds answerName whole.
+var aNameCountsWhole = map[string]bool{
+	answerName:                   true,
+	answerName + ".":             true,
+	answerName + ". It is gone.": true,
+	answerName + "()":            true,
+	"**" + answerName + "**":     true,
+	"(" + answerName + "), " + answerName + "All": true,
+	answerName + "All, " + answerName:             true,
+	answerName + "All " + answerName:              true,
 
-		name + "All":             false,
-		name + "_2":              false,
-		name + "é":               false,
-		name + ".Field":          false,
-		"my" + name:              false,
-		"www." + name:            false,
-		"example.org/" + name:    false,
-		"my-" + name:             false,
-		"exampleXcom/lib.Answer": false,
-		"example.com/libXAnswer": false,
-		"lib.Answer":             false,
-		"example.com/lib.answer": false,
-	} {
-		if got := names(text, name); got != want {
+	answerName + "All":          false,
+	answerName + "_2":           false,
+	answerName + "é":            false,
+	answerName + ".Field":       false,
+	"my" + answerName:           false,
+	"www." + answerName:         false,
+	"example.org/" + answerName: false,
+	"my-" + answerName:          false,
+	"exampleXcom/lib.Answer":    false,
+	"example.com/libXAnswer":    false,
+	"lib.Answer":                false,
+	"example.com/lib.answer":    false,
+}
+
+func TestANameCountsWhole(t *testing.T) {
+	for text, want := range aNameCountsWhole {
+		if got := names(text, answerName); got != want {
 			t.Errorf("%q holds the name: %t, want %t", text, got, want)
 		}
 	}
 }
 
 func TestWrongUsage(t *testing.T) {
-	const all = "usage: go run ./compat/check compatibility\n       go run ./compat/check release-notes --notes <file>\n       go run ./compat/check formats-frozen\n"
+	const all = "usage: go run ./compat/check compatibility\n       go run ./compat/check release-notes --notes <file>\n       go run ./compat/check declared-breaks\n       go run ./compat/check formats-frozen\n"
 	for _, args := range [][]string{
 		{}, {"formats"}, {"--notes", "f"}, {"compatibility", "--notes", "f"}, {"compatibility", "more"},
 		{"release-notes"}, {"release-notes", "--notes"}, {"release-notes", "--notes", ""}, {"release-notes", "f"},
 		{"release-notes", "--notes", "f", "more"}, {"release-notes", "--other", "f"},
+		{"declared-breaks", "more"}, {"declared-breaks", "--notes", "f"},
 		{"formats-frozen", "more"}, {"formats-frozen", "--notes", "f"},
 	} {
 		if status, stdout, stderr := runIn(t, t.TempDir(), args...); status != 2 || stdout != "" || stderr != all {

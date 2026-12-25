@@ -222,10 +222,12 @@ func outsideSubtreeRoute(links callerplace.Links, session, run string) string {
 	return outsideSubtreeNoDispatcher + personRuns(run)
 }
 
-// stopOutcome is what a stop did.
+// stopOutcome is what a stop did. RunningID is the id the stopped session ran
+// under (stopRunningID).
 type stopOutcome struct {
 	PriorState string
 	StopIssued bool
+	RunningID  string
 }
 
 func runStop(cmd *cobra.Command, args []string) error {
@@ -287,12 +289,32 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	if err != nil {
 		return err
 	}
-	refreshActivityCheckpoint(ctx, c, os.Stderr)
+	// The checkpoint goes beside the ledger entries, which are under the id
+	// the session ran under, and is read from that id's transcript.
+	ran := c
+	ran.SessionID = res.RunningID
+	refreshActivityCheckpoint(ctx, ran, os.Stderr)
 
 	session := sessionlist.Identity(c)
-	// A stop answers nothing, so a hold is reported and left where it is.
-	hold := sessionlist.Hold(c.WorkspaceRoot, c.SessionID)
-	session.HeldForPerson = hold
+	// A stop answers nothing, so a hold is reported and left where it is. It is
+	// under the id the session ran under when it was set, so a session that
+	// goes on under a new id can have one under either.
+	ids := []string{res.RunningID}
+	if res.RunningID != c.SessionID {
+		ids = append(ids, c.SessionID)
+	}
+	var holdLines []string
+	for _, id := range ids {
+		hold := sessionlist.Hold(c.WorkspaceRoot, id)
+		if hold == nil {
+			continue
+		}
+		if session.HeldForPerson == nil {
+			session.HeldForPerson = hold
+		}
+		holdLines = append(holdLines, fmt.Sprintf("niwa: the session is held for a person: %s. The stop left the hold in place. %s",
+			holdPhrase(c.WorkspaceRoot, id, hold, time.Now()), holdLiftText(id)))
+	}
 	if jsonOut {
 		return clidoc.Encode(out, stopDoc{
 			Schema:     clidoc.KindStop,
@@ -306,9 +328,8 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	} else {
 		fmt.Fprintf(out, "niwa: session %s (short id %s) was already stopped; no stop was issued\n", session.SessionID, session.ShortID)
 	}
-	if hold != nil {
-		fmt.Fprintf(out, "niwa: the session is held for a person: %s. The stop left the hold in place. %s\n",
-			holdPhrase(c.WorkspaceRoot, c.SessionID, hold, time.Now()), holdLiftText(c.SessionID))
+	for _, line := range holdLines {
+		fmt.Fprintln(out, line)
 	}
 	return nil
 }
@@ -318,7 +339,8 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 // state it can read, and one whose short id Claude Code lists for another
 // session. A session that is already stopped is a success with no stop
 // issued; any other is stopped with claude stop under the instance's lock,
-// and the stop counts once Claude Code's listing shows it.
+// and the stop counts once Claude Code's listing shows it. A session that goes
+// on under a new id is stopped as itself (stopRunningID).
 //
 // Unlike retask it reads no profile, permission policy or saved options, and
 // it stops a session in any activity, a busy one or one waiting for an answer
@@ -388,6 +410,23 @@ func stoppableSession(c sessionlist.Candidate, target string) (agentplan.LaunchS
 	return spec, nil
 }
 
+// stopRunningID is the id Claude Code runs c under. It is c's recorded id,
+// unless rows don't list that one and Claude Code's records tie a new id to it
+// with certainty (removalpass.ResumedRunningID). That a job record naming two
+// ids means a session going on under the second is what niwa assumes. A row
+// under the recorded id comes first because a job record could go on naming
+// the id of an earlier resume.
+//
+// The listing, the transcript, the activity ledger and its checkpoint are
+// under the running id. The job entry, the stop note and niwa's own records
+// stay under the recorded one.
+func stopRunningID(rows []removalpass.ClaudeSessionRow, c sessionlist.Candidate) string {
+	if _, listed := findSessionRow(rows, c.SessionID); listed {
+		return c.SessionID
+	}
+	return removalpass.ResumedRunningID(c.SessionID, c.InstancePath, c.WorkspaceRoot)
+}
+
 // stopSessionLocked is stopSession past its checks and its lock, for a caller
 // that already holds the instance's lock: niwa stop once it took it, and a
 // forced niwa reset, which holds it from its start. c has passed
@@ -412,9 +451,10 @@ func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentp
 	if jobsDir == "" {
 		return refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(spec.Records, enginebase.HomeDir(), os.Getenv))
 	}
+	runningID := stopRunningID(rows, c)
 	js, jsErr := readJobStateChecked(jobsDir, c.SessionID)
 	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
-		SessionID:    c.SessionID,
+		SessionID:    runningID,
 		Handle:       c.ShortID,
 		InstancePath: c.InstancePath,
 	})
@@ -454,12 +494,12 @@ func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentp
 			}
 			return rows, err
 		}
-		switch waitSessionStopped(ctx, list, c.SessionID, c.ShortID, retaskSettleBound, retaskSettlePoll) {
+		switch waitSessionStopped(ctx, list, runningID, c.ShortID, retaskSettleBound, retaskSettlePoll) {
 		case waitTimedOut:
 			_, err := refuse(retaskSettleTimeout, "Claude Code still lists session %s as running %s after the stop", c.SessionID, retaskSettleBound)
 			return err
 		case waitGone:
-			if row, ok := findSessionRow(last, c.SessionID); ok && row.ID != c.ShortID {
+			if row, ok := findSessionRow(last, runningID); ok && row.ID != c.ShortID {
 				_, err := refuse(retaskStateUnknown, "after the stop, Claude Code lists session %s under another short id, not %s, so niwa can't tell the stop took effect", c.SessionID, c.ShortID)
 				return err
 			}
@@ -479,7 +519,7 @@ func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentp
 		if err := noteStopDown(c.WorkspaceRoot, c.SessionID); err != nil {
 			return refuse(retaskStateUnknown, "session %s is already down, but its stop note couldn't be written (%v), so niwa may still wake it; run niwa stop again", c.SessionID, err)
 		}
-		return stopOutcome{PriorState: stopPriorStopped}, nil
+		return stopOutcome{PriorState: stopPriorStopped, RunningID: runningID}, nil
 	}
 
 	switch {
@@ -526,7 +566,13 @@ func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentp
 	// The stop note, before the stop: that somebody wants the session down,
 	// which calls niwa's own stop cuts, and what the session was doing, so a
 	// later retask can tell them from a prompt a person was asked.
-	transcript := sessionlist.TranscriptPath(enginebase.HomeDir(), c.InstancePath, c.SessionID, "")
+	jobID := ""
+	if runningID != c.SessionID {
+		// The job entry that says where the session works is still under the
+		// recorded id.
+		jobID = c.SessionID
+	}
+	transcript := sessionlist.TranscriptPath(enginebase.HomeDir(), c.InstancePath, runningID, jobID)
 	note, err := noteStop(c.WorkspaceRoot, transcript, c.SessionID, prior)
 	if err != nil {
 		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
@@ -543,5 +589,5 @@ func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentp
 	if err := noteStopAgain(c.WorkspaceRoot, note); err != nil {
 		return refuse(retaskStateUnknown, "session %s is down, but its stop note couldn't be written again (%v), so a turn it took while it was ending may let niwa wake it; run niwa stop again", c.SessionID, err)
 	}
-	return stopOutcome{PriorState: prior, StopIssued: true}, nil
+	return stopOutcome{PriorState: prior, StopIssued: true, RunningID: runningID}, nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -76,13 +77,43 @@ func WorkspaceModeCommand(root string) bool {
 }
 
 // ModeAnswered is the last answer the workspace's mode command gave about
-// sessionID, as the observer kept it under home: nil when configured is false
-// (the workspace has no mode command) or no answer is kept.
+// sessionID, the id niwa's records name, as the observer kept it under home:
+// nil when configured is false (the workspace has no mode command) or no
+// answer is kept.
 func ModeAnswered(home string, configured bool, sessionID string) *clidoc.ModeAnswered {
-	if !configured {
+	return NewModeAnswers(home, configured).For(sessionID)
+}
+
+// ModeAnswers is ModeAnswered for a caller that asks about many sessions. The
+// observer keeps what it knows of a session under the id it runs under, and
+// only its markers tie that id to the one niwa's records name. They are read
+// at most once, and only when a session has no answer under its own id.
+type ModeAnswers struct {
+	home       string
+	configured bool
+	// running gives the ids the observer watches a recorded id's session
+	// under; nil until the markers are read.
+	running map[string][]string
+}
+
+// NewModeAnswers is the answers the observer kept under home, none when
+// configured is false.
+func NewModeAnswers(home string, configured bool) *ModeAnswers {
+	return &ModeAnswers{home: home, configured: configured}
+}
+
+// For is the last answer about sessionID, or nil. Two markers that name it
+// say nothing about which is its session's, so they give no answer.
+func (a *ModeAnswers) For(sessionID string) *clidoc.ModeAnswered {
+	if !a.configured {
 		return nil
 	}
-	st, err := observe.ReadUnstickState(home, sessionID)
+	st, err := observe.ReadUnstickState(a.home, sessionID)
+	if err == nil && st.ModeAnswer == nil {
+		if ids := a.runningIDs(sessionID); len(ids) == 1 && ids[0] != sessionID {
+			st, err = observe.ReadUnstickState(a.home, ids[0])
+		}
+	}
 	if err != nil || st.ModeAnswer == nil {
 		return nil
 	}
@@ -91,6 +122,19 @@ func ModeAnswered(home string, configured bool, sessionID string) *clidoc.ModeAn
 		Answer: n.Answer, Basis: n.Basis, Holder: n.Holder, Source: n.Command,
 		At: n.At.UTC().Format(time.RFC3339), CantTell: string(n.CantTell), Detail: n.Detail,
 	}
+}
+
+// runningIDs is the ids the observer's markers have sessionID's session
+// running under.
+func (a *ModeAnswers) runningIDs(sessionID string) []string {
+	if a.running == nil {
+		a.running = map[string][]string{}
+		markers, _ := observe.ReadMarkers(hostdir.ObserverWatchedDir(a.home))
+		for _, m := range markers {
+			a.running[m.Recorded()] = append(a.running[m.Recorded()], m.SessionID)
+		}
+	}
+	return a.running[sessionID]
 }
 
 // Hold reads the hold of sessionID under root for display, with who

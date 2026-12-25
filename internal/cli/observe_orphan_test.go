@@ -111,6 +111,31 @@ func TestOrphanParentSources(t *testing.T) {
 	}
 }
 
+// TestOrphanParentKeyedInAnotherInstance: a keyed session link that carries
+// the instance's mapped session stands beside a parent dispatch that isn't
+// the key's session's, so it names no parent niwa can check, whether or not
+// that dispatch's entry holds a session id. A keyed link without one, from
+// the workspace root, still does.
+func TestOrphanParentKeyedInAnotherInstance(t *testing.T) {
+	for _, c := range []struct {
+		name, mapped, entrySession string
+		parent                     bool
+	}{
+		{"another instance, its entry holds a session id", orphanGrandS, orphanGrandS, false},
+		{"another instance, its entry holds none", orphanGrandS, "", false},
+		{"the workspace root, the entry holds none", "", "", true},
+	} {
+		s := orphanChain()
+		w, p := s.entries[orphanWorkerD], s.entries[orphanParentD]
+		w.ParentSession = lineage.Link{ID: orphanParentS, Source: lineage.SourceKeyed, MappedSessionID: c.mapped}
+		p.SessionID = c.entrySession
+		s.entries[orphanWorkerD], s.entries[orphanParentD] = w, p
+		if got := s.facts().parent(orphanMarker); !got.OK || (got.SessionID != "") != c.parent {
+			t.Errorf("%s: parent = %+v, want a parent %v", c.name, got, c.parent)
+		}
+	}
+}
+
 func TestOrphanParentFacts(t *testing.T) {
 	for _, c := range []struct {
 		name string
