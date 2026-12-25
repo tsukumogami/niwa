@@ -279,7 +279,8 @@ func (f *JobDirFinisher) judge(ctx context.Context, s ClaudeSessionRow, dir stri
 //
 //   - a state.json in it names this session, or there is none;
 //   - Claude Code lists no session it could be the directory of, this one
-//     included;
+//     included, under its recorded id or the running one ctx names
+//     (WithContinuedRemovalSession);
 //   - no other session record of the workspace could name it;
 //   - no process works in it or holds a file in it open.
 func (f *JobDirFinisher) proof(ctx context.Context, s ClaudeSessionRow, dir string) *JobDirKeptError {
@@ -292,9 +293,10 @@ func (f *JobDirFinisher) proof(ctx context.Context, s ClaudeSessionRow, dir stri
 	if err != nil {
 		return f.unread(s, dir, "Claude Code's sessions could not be listed, so whether one uses it is unknown: "+err.Error())
 	}
+	running := runningSessionFrom(ctx, s.SessionID)
 	for _, r := range rows {
 		switch {
-		case r.SessionID == s.SessionID:
+		case r.SessionID == s.SessionID, r.SessionID == running:
 			kept := f.kept(s, dir, "Claude Code still lists the session", clidoc.AnswerHeld)
 			kept.Listed = true
 			return kept

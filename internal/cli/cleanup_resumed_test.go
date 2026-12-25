@@ -408,8 +408,10 @@ func TestCleanupContinuedSessionListedUnderAnotherShortID(t *testing.T) {
 	f := newContinuedCleanup(t)
 	f.rows = []removalpass.ClaudeSessionRow{{ID: "12121212", SessionID: cleanupRunningSID}}
 
-	if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err == nil {
-		t.Error("cleanup went ahead on a session Claude Code still lists")
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+	if want := cleanupRunningSID + " under another short id than " + tgtAlpha.handle; !strings.Contains(doc.Detail, want) {
+		t.Errorf("refused with %q, want it to name the listed session: %q", doc.Detail, want)
 	}
 	f.assertKept(t)
 }
@@ -437,14 +439,15 @@ func TestCleanupKeepsAnInstanceAContinuedSessionShares(t *testing.T) {
 
 // A removal of the job directory that stops part way has deleted the job
 // record, which alone names the running id. The next cleanup goes by the
-// recorded id: with nothing listed under it or the short id it finishes, or
-// keeps what the first one stopped at. A row under the short id could be the
-// session's own, under an id niwa can't know any more, and is a refusal.
+// recorded id: with nothing listed under it or the short id it keeps what the
+// first one stopped at, and finishes once that is let go. A row under the
+// short id could be the session's own, under an id niwa can't know any more,
+// and is a refusal whatever is let go.
 func TestCleanupContinuedSessionAgainAfterAStoppedRemoval(t *testing.T) {
 	const third = "77777777-0000-4000-8000-000000000007"
 	cases := []struct {
 		name string
-		// letGo removes what the first cleanup stopped at.
+		// letGo runs the second cleanup with --discard-unpushed.
 		letGo bool
 		rows  []removalpass.ClaudeSessionRow
 		// word is the refusal's state and want what its text says, both empty
@@ -480,14 +483,16 @@ func TestCleanupContinuedSessionAgainAfterAStoppedRemoval(t *testing.T) {
 			if _, err := os.Lstat(state); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("the first cleanup didn't stop after the job record went: %v", err)
 			}
-			if tc.letGo {
-				if err := os.Remove(late); err != nil {
-					t.Fatal(err)
-				}
+			if _, err := os.Lstat(late); err != nil {
+				t.Fatalf("the first cleanup didn't stop at the new file: %v", err)
 			}
 
 			f.rowsAfter = tc.rows
-			out, _, err = f.run(t, "--json", tgtAlpha.sessionID)
+			args := []string{"--json", tgtAlpha.sessionID}
+			if tc.letGo {
+				args = append(args, "--discard-unpushed")
+			}
+			out, _, err = f.run(t, args...)
 			if tc.word == "" {
 				if err != nil {
 					t.Fatalf("the second cleanup: %v", err)
@@ -495,12 +500,12 @@ func TestCleanupContinuedSessionAgainAfterAStoppedRemoval(t *testing.T) {
 				f.assertGone(t)
 				return
 			}
-			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, tc.word)
-			if !strings.Contains(doc.Detail, tc.want) {
-				t.Errorf("refused with %q, want %q", doc.Detail, tc.want)
+			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, tc.word)
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("refused with %q, want %q", err, tc.want)
 			}
 			assertUnitKept(t, f.cleanupFixture, tgtAlpha)
-			if _, err := os.Lstat(scratch); err != nil {
+			if _, err := os.Lstat(late); err != nil {
 				t.Errorf("the rest of the job directory is gone: %v", err)
 			}
 			if rms := f.claudeRms(t); len(rms) != 1 {
