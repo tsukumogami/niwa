@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -301,7 +302,7 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 		// once the objects are borrowed the later merges find
 		// them in the alternate, which git freshens.
 		warm := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
-		scanLike(t, warm, root, instanceDir, &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)})
+		scanLike(t, warm, root, instanceDir, &countingForge{inner: removalpass.NewDestroyForge(provision.GitHubToken)})
 		warm.Close()
 		if w := borrow(t, instanceDir, repo); w != "" {
 			watched = w
@@ -311,7 +312,7 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 	home := canonicalTempDir(t)
 	destroyEnv := removal.NewEnv(root, home, os.Getenv("PATH"))
 	defer destroyEnv.Close()
-	destroyForge := &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)}
+	destroyForge := &countingForge{inner: removalpass.NewDestroyForge(provision.GitHubToken)}
 	time.Sleep(1100 * time.Millisecond)
 	beforeDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
 	want := scanLike(t, destroyEnv, root, instanceDir, destroyForge)
@@ -323,7 +324,7 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 	questionEnv := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
 	defer questionEnv.Close()
 	questionEnv.EnableReadOnlyScan()
-	questionForge := &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)}
+	questionForge := &countingForge{inner: removalpass.NewDestroyForge(provision.GitHubToken)}
 	// Let a modification time tick over, so a touched file shows.
 	time.Sleep(1100 * time.Millisecond)
 	before := instanceSnapshot(t, instanceDir)
@@ -390,7 +391,7 @@ func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
 	if err := os.RemoveAll(env.Scratch.Dir); err != nil {
 		t.Fatal(err)
 	}
-	res := scanLike(t, env, root, instanceDir, &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)})
+	res := scanLike(t, env, root, instanceDir, &countingForge{inner: removalpass.NewDestroyForge(provision.GitHubToken)})
 	if res.Err != nil {
 		t.Fatalf("the scan failed as a whole: %v", res.Err)
 	}

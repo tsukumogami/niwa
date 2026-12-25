@@ -155,7 +155,7 @@ func TestDestroyForge_GitHubTokenStillWins(t *testing.T) {
 }
 
 // Both destroy scans build their forge with the token from the scan's own
-// removal environment, never from resolveGitHubToken, which runs gh from
+// removal environment, never from provision.GitHubToken, which runs gh from
 // the raw PATH.
 func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
 	// The instance destroy builds its forge in removalpass's destroy.go; the whole-workspace
@@ -193,8 +193,8 @@ func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && id.Name == "resolveGitHubToken" {
-				t.Errorf("%s uses resolveGitHubToken at %s", name, fset.Position(id.Pos()))
+			if sel, ok := n.(*ast.SelectorExpr); ok && isSelector(sel, "provision", "GitHubToken") {
+				t.Errorf("%s uses provision.GitHubToken at %s", name, fset.Position(sel.Pos()))
 			}
 			return true
 		})

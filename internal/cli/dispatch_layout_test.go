@@ -51,6 +51,15 @@ var dispatchPathFiles = []string{
 	"dispatch_spill.go",
 	"session_records.go",
 	"../authcheck/records.go",
+	"../launchplan/attributes.go",
+	"../launchplan/env.go",
+	"../launchplan/model.go",
+	"../launchplan/permission.go",
+	"../launchplan/plugins.go",
+	"../launchplan/settings.go",
+	"../launchreg/ids.go",
+	"../launchreg/marker.go",
+	"../launchreg/records.go",
 	"../removalpass/dispatch.go",
 	"../removalpass/dispatch_env.go",
 	"../removalpass/dispatch_lineage.go",
@@ -503,7 +512,8 @@ func violationsName(vs []dispatchViolation, value string) bool {
 // rather than a gap. Membership is a recorded human decision, which is the
 // whole reason the map holds a reason string rather than just a name.
 var excusedAgentNamingFiles = map[string]string{
-	"dispatch_plugins.go": "drives one agent's own plugin subcommand and, for the same reason, hosts the accessor the other agent-specific paths read that agent's launch description through; MarketplaceRegistration (row 6) is declared AgentCannotReceive for the other agent",
+	"dispatch_plugins.go":     "hosts the accessor the agent-specific paths read one agent's launch description through",
+	"../provision/prewarm.go": "drives one agent's own plugin subcommand; MarketplaceRegistration (row 6) is declared AgentCannotReceive for the other agent",
 	// This justification named row 17 for the whole file and left its largest
 	// consumer out, which is the same conflation row 17's own reason carried:
 	// the hook guard is row 17's, but the reaper reads this file about a
@@ -515,11 +525,11 @@ var excusedAgentNamingFiles = map[string]string{
 	// doing its job: each is agent-specific code in this package that no
 	// earlier check looked at. Each is excused on a declaration rather than on
 	// convenience, and each excusal is a claim a reader can check.
-	"instance_from_hook.go":             "serves the session-start hook behind EphemeralSessions (row 17), declared AgentCannotReceive for the other agent, and reads the context document only that agent's session would load",
-	"../removalpass/destroy_session.go": "removes, at destroy, the background session one agent's harness lists in its agents view, through that agent's own listing and rm verbs; the other agent's harness has no such listing or verb, so its mappings are skipped at run time rather than routed through a declaration (the ephemeral provisioning that writes most of these mappings is EphemeralSessions, row 17, AgentCannotReceive for the other agent)",
-	"destroy_root.go":                   "lists, for a workspace destroy's judgment of a directory with no managed-files record, the context file names provisioning writes at a root or group level for either agent (RootContextFileName in internal/agent gives each its own); both names are counted as generated output and neither is a delivery to make",
-	"repo_resolve.go":                   "skips one agent's own directory when enumerating a workspace's repositories; the name is a directory to ignore rather than a delivery to make, and ignoring one that is not there costs nothing",
-	"watch.go":                          "the review continuation is that agent's harness surface throughout -- RemoteControl (row 20) is declared NoSuchConcept for the other, and the sensitive-location guard reasons about that agent's own home directory",
+	"instance_from_hook.go":               "serves the session-start hook behind EphemeralSessions (row 17), declared AgentCannotReceive for the other agent, and reads the context document only that agent's session would load",
+	"../removalpass/destroy_session.go":   "removes, at destroy, the background session one agent's harness lists in its agents view, through that agent's own listing and rm verbs; the other agent's harness has no such listing or verb, so its mappings are skipped at run time rather than routed through a declaration (the ephemeral provisioning that writes most of these mappings is EphemeralSessions, row 17, AgentCannotReceive for the other agent)",
+	"../removalpass/provisioned_names.go": "lists, for a workspace destroy's judgment of a directory with no managed-files record, the context file names provisioning writes at a root or group level for either agent (RootContextFileName in internal/agent gives each its own); both names are counted as generated output and neither is a delivery to make",
+	"repo_resolve.go":                     "skips one agent's own directory when enumerating a workspace's repositories; the name is a directory to ignore rather than a delivery to make, and ignoring one that is not there costs nothing",
+	"watch.go":                            "the review continuation is that agent's harness surface throughout -- RemoteControl (row 20) is declared NoSuchConcept for the other, and the sensitive-location guard reasons about that agent's own home directory",
 	// Split out of watch.go with the continuation it holds, so it carries
 	// the same reason.
 	"watch_continue.go": "the review continuation's pre-wake gate re-reads and verifies the project settings file that agent's harness loads from the review instance, under the same RemoteControl (row 20) declaration as watch.go",

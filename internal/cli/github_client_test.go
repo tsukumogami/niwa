@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -19,12 +20,12 @@ import (
 // plain-http stand-in on this machine; a release build refuses that.
 func useReleaseBuildAPIURLRule(t *testing.T) {
 	t.Helper()
-	prev := releaseAPIURLLoopbackHTTP
-	releaseAPIURLLoopbackHTTP = testhook.ReleaseAPIURLAcceptsLoopbackHTTP
-	t.Cleanup(func() { releaseAPIURLLoopbackHTTP = prev })
+	prev := githubclient.LoopbackHTTP
+	githubclient.LoopbackHTTP = testhook.ReleaseAPIURLAcceptsLoopbackHTTP
+	t.Cleanup(func() { githubclient.LoopbackHTTP = prev })
 }
 
-// uncheckedGitHubClients are the files outside github_client.go that build a
+// uncheckedGitHubClients are the files outside internal/githubclient that build a
 // GitHub client themselves, each in one place and with its reason. A file that
 // stops doing so comes off the list.
 var uncheckedGitHubClients = map[string]string{
@@ -89,16 +90,16 @@ func TestGitHubClientsAreBuiltInOnePlace(t *testing.T) {
 		}
 	}
 
-	const shared = "internal/cli/github_client.go"
+	const shared = "internal/githubclient/githubclient.go"
 	if len(found[shared]) == 0 {
-		t.Errorf("%s doesn't build the client; if newGitHubClient moved, name its file here", shared)
+		t.Errorf("%s doesn't build the client; if New moved, name its file here", shared)
 	}
 	for file, at := range found {
 		if uncheckedGitHubClients[file] != "" {
 			at = at[1:]
 		}
 		if file != shared && len(at) != 0 {
-			t.Errorf("%s: a GitHub client is built without checking NIWA_GITHUB_API_URL; use newGitHubClient", strings.Join(at, ", "))
+			t.Errorf("%s: a GitHub client is built without checking NIWA_GITHUB_API_URL; use githubclient.New", strings.Join(at, ", "))
 		}
 	}
 	for file := range uncheckedGitHubClients {

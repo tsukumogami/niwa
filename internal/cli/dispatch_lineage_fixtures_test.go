@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/otelprecedence"
 )
 
@@ -76,9 +77,9 @@ func dispatchedFixtureSession(t *testing.T, skill string, withBrief bool) lineag
 	}
 
 	attrs, _ := attributeMap(t, got.settings)
-	id := attrs[attrDispatchID]
+	id := attrs[launchplan.AttrDispatchID]
 	if !authority.ValidDispatchID(id) {
-		t.Fatalf("%s = %q, want a dispatch id", attrDispatchID, id)
+		t.Fatalf("%s = %q, want a dispatch id", launchplan.AttrDispatchID, id)
 	}
 	raw := readSingleMappingJSON(t, root)
 	if raw["dispatch_id"] != id {
@@ -88,7 +89,7 @@ func dispatchedFixtureSession(t *testing.T, skill string, withBrief bool) lineag
 	if p, ok := raw["parent_session_id"].(string); ok {
 		record["parent_session_id"] = p
 	}
-	attrs[attrDispatchID] = dispatchIDPlaceholder
+	attrs[launchplan.AttrDispatchID] = dispatchIDPlaceholder
 	return lineageFixtureSession{LaunchedByNiwa: true, SessionRecord: record, ResourceAttributes: attrs}
 }
 
@@ -133,16 +134,16 @@ func TestLineageFixture_DispatchedWorkerCarriesDispatchIdentity(t *testing.T) {
 
 func TestLineageFixture_NoSkillMeansNoRequestedSkill(t *testing.T) {
 	s := dispatchedFixtureSession(t, "", true)
-	if v, ok := s.ResourceAttributes[attrRequestedSkill]; ok {
-		t.Errorf("a dispatch without --skill carries %s=%q; it must carry none", attrRequestedSkill, v)
+	if v, ok := s.ResourceAttributes[launchplan.AttrRequestedSkill]; ok {
+		t.Errorf("a dispatch without --skill carries %s=%q; it must carry none", launchplan.AttrRequestedSkill, v)
 	}
 	checkLineageFixture(t, "no_skill_means_no_requested_skill", lineageFixture{Sessions: []lineageFixtureSession{s}})
 }
 
 func TestLineageFixture_WorkspaceNameOnlyOnDispatchedSessions(t *testing.T) {
 	dispatched := dispatchedFixtureSession(t, "", false)
-	if dispatched.ResourceAttributes[attrWorkspace] != "test-ws" {
-		t.Errorf("a dispatched session carries %s=%q, want the workspace name", attrWorkspace, dispatched.ResourceAttributes[attrWorkspace])
+	if dispatched.ResourceAttributes[launchplan.AttrWorkspace] != "test-ws" {
+		t.Errorf("a dispatched session carries %s=%q, want the workspace name", launchplan.AttrWorkspace, dispatched.ResourceAttributes[launchplan.AttrWorkspace])
 	}
 
 	// The second session states the invariant rather than observing it: a
@@ -167,11 +168,10 @@ func TestLineageFixture_WorkspaceNameOnlyOnDispatchedSessions(t *testing.T) {
 // check a worker's value with it.
 func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	allowed := map[string]bool{
-		"internal/cli/dispatch.go":          true,
-		"internal/cli/dispatch_env.go":      true,
-		"internal/cli/dispatch_launcher.go": true,
-		"internal/cli/dispatch_lineage.go":  true,
-		"internal/cli/dispatch_settings.go": true,
+		"internal/cli/dispatch.go":         true,
+		"internal/cli/dispatch_lineage.go": true,
+		"internal/launchplan/env.go":       true,
+		"internal/launchplan/settings.go":  true,
 		// The config load refuses the name in [session.dispatch_env], so a
 		// declared pass-through can't stand in for lineage.
 		"internal/config/session.go": true,
@@ -181,6 +181,7 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	repo := filepath.Join(packageDir, "..", "..")
 	const precedenceImport = `"github.com/tsukumogami/niwa/internal/otelprecedence"`
 	var found, importers []string
+	names := map[string]bool{}
 	err := filepath.WalkDir(repo, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -201,8 +202,11 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(repo, path)
 		rel = filepath.ToSlash(rel)
-		if bytes.Contains(data, []byte(otelprecedence.Variable)) && !allowed[rel] {
-			found = append(found, rel)
+		if bytes.Contains(data, []byte(otelprecedence.Variable)) {
+			names[rel] = true
+			if !allowed[rel] {
+				found = append(found, rel)
+			}
 		}
 		if bytes.Contains(data, []byte(precedenceImport)) && !strings.HasPrefix(rel, "internal/otelprecedence/") {
 			importers = append(importers, rel)
@@ -218,11 +222,11 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 	if len(importers) > 0 {
 		t.Errorf("production files import the test-only internal/otelprecedence: %v", importers)
 	}
-	// The allowlist names files that exist, so a rename can't leave it
-	// vouching for nothing.
+	// The allowlist holds only files that name the variable, so a rename or
+	// a move can't leave it vouching for nothing.
 	for f := range allowed {
-		if _, err := os.Stat(filepath.Join(repo, f)); err != nil {
-			t.Errorf("allowlisted %s: %v", f, err)
+		if !names[f] {
+			t.Errorf("allowlisted %s doesn't name %s", f, otelprecedence.Variable)
 		}
 	}
 }

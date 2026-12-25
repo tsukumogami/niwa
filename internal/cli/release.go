@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -343,11 +344,11 @@ var releaseAuthorizer release.Authorizer = release.AllowAll
 // releaseAPIURL returns the NIWA_GITHUB_API_URL release add sends the
 // person's GitHub token to and records on the release, "" when it is unset
 // (GitHub's own API). A set value that fails the check every command makes on
-// it (checkedGitHubAPIURL) is refused with release-api-url-invalid before the
+// it (githubclient.APIURL) is refused with release-api-url-invalid before the
 // forge is asked, --unchecked or not. The refusal names the variable and the
 // reason, never the value, which can hold a password.
 func releaseAPIURL(instance string) (string, error) {
-	v, err := checkedGitHubAPIURL()
+	v, err := githubclient.APIURL()
 	if err != nil {
 		return "", releaseRefuse(instance, releaseAPIURLInvalid, "%v, and release add won't send your GitHub token there; unset it to ask GitHub's own API; nothing was recorded", err)
 	}

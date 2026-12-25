@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -201,9 +202,9 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 	// The one take of the instance's lock for the whole retry: nothing below
 	// takes it again, since the lock isn't reentrant. It waits a short while
 	// for a removal or an apply to end before it refuses.
-	release, err := takeInstanceLockWait(instancePath, verbWorkspaceRetry)
+	release, err := provision.TakeLock(instancePath, verbWorkspaceRetry)
 	if err != nil {
-		return enginebase.Refuse(clidoc.ReasonInstanceLocked, "%s", busyInstanceError(instancePath, err).Error())
+		return enginebase.Refuse(clidoc.ReasonInstanceLocked, "%s", provision.BusyError(instancePath, err).Error())
 	}
 	defer release()
 
@@ -242,7 +243,7 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 		return err
 	}
 
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := newGitHubClient(provision.GitHubToken)
 	if err != nil {
 		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}
@@ -451,9 +452,9 @@ func runRetryClone(cmd *cobra.Command, sink progressSink, gh *github.APIClient, 
 	}
 	applier := workspace.NewApplier(gh)
 	applier.Reporter = workspace.NewReporterWithTTY(os.Stderr, false)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
-	configurePluginAutoInstall(applier, false)
+	provision.ConfigurePluginInstall(applier, false)
 	applier.CloneWorkers = globalCfg.CloneWorkers()
 	if gDir, gErr := config.GlobalConfigDir(); gErr == nil {
 		applier.GlobalConfigDir = gDir

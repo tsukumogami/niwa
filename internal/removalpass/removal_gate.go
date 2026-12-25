@@ -124,7 +124,7 @@ func (g *RemovalGate) Check(path string, sessionIDs []string) (allowed bool, rea
 	return g.CheckEnded(path, sessionIDs, false)
 }
 
-// checkEnded is check with the sessions-ended bit the command is told as
+// CheckEnded is check with the sessions-ended bit the command is told as
 // NIWA_REMOVE_SESSIONS_ENDED. Reap, retire, cleanup and destroy pass it, each
 // from its own reading for this removal (SessionsEnded, ReadSessionsEnded);
 // every other step goes through check, which passes false.
@@ -211,7 +211,7 @@ func (g *RemovalGate) Ask(path string, sessionIDs []string) bool {
 	return g.askEnded(path, sessionIDs, false)
 }
 
-// askEnded is ask with the sessions-ended bit, as checkEnded.
+// askEnded is ask with the sessions-ended bit, as CheckEnded.
 func (g *RemovalGate) askEnded(path string, sessionIDs []string, ended bool) bool {
 	allowed, reason := g.CheckEnded(path, sessionIDs, ended)
 	if !allowed {

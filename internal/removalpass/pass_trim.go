@@ -47,7 +47,7 @@ type trimStep struct {
 // waiting, for one trim. A variable so a test can hold it.
 //
 // Lock order: a root apply takes the apply lock first and then waits, for a
-// bounded time, on each instance's lock (takeInstanceLockWait). The trim holds
+// bounded time, on each instance's lock (provision.TakeLock). The trim holds
 // an instance's lock (trimStoppedUnit) and then tries the apply lock, the
 // reverse order. That cannot deadlock only because this try never blocks and
 // the apply's wait on the instance lock is bounded. Don't make either a

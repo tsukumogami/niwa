@@ -48,7 +48,10 @@ type pipelineGraph struct {
 	reachers map[string]bool          // workspace functions that reach a sink, by full name
 }
 
-const cliPkgPath = "github.com/tsukumogami/niwa/internal/cli"
+const (
+	cliPkgPath       = "github.com/tsukumogami/niwa/internal/cli"
+	provisionPkgPath = "github.com/tsukumogami/niwa/internal/provision"
+)
 
 // newPipelineGraph type-checks files as the package at pkgPath. reachers
 // names the workspace functions and methods, by types.Func.FullName, that
@@ -187,15 +190,15 @@ func (g *pipelineGraph) targets(obj types.Object) []types.Object {
 	return nil
 }
 
-// isSink reports whether obj is a pipeline entry point, or a workspace
-// function or method that reaches one inside the workspace package.
+// isSink reports whether obj is a pipeline entry point, or a function or
+// method of the workspace or provision package that reaches one there.
 func (g *pipelineGraph) isSink(obj types.Object) bool {
 	fn, ok := obj.(*types.Func)
-	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != workspacePkgPath {
+	if !ok || fn.Pkg() == nil {
 		return false
 	}
 	isFunc := fn.Type().(*types.Signature).Recv() == nil
-	return isFunc && applyPipelineSinks[fn.Name()] || g.reachers[fn.FullName()]
+	return isFunc && fn.Pkg().Path() == workspacePkgPath && applyPipelineSinks[fn.Name()] || g.reachers[fn.FullName()]
 }
 
 // reachesNode reports whether n refers to a pipeline sink directly or
@@ -330,7 +333,7 @@ func commandUse(cl *ast.CompositeLit) string {
 // annotation fails here, naming the path.
 func TestApplyPipelineReachersAreAnnotated(t *testing.T) {
 	fset := pipelineFileSet()
-	reachers := workspaceReachers(t, fset, parseGoFiles(t, fset, filepath.Join("..", "workspace")))
+	reachers := pipelineReachers(t, fset)
 	files := parseGoFiles(t, fset, ".")
 	g := newPipelineGraph(t, fset, files, cliPkgPath, reachers)
 
@@ -499,7 +502,30 @@ func commandAssignments(files []*ast.File, info *types.Info) map[*ast.CompositeL
 // sinks are among them.
 func workspaceReachers(t *testing.T, fset *token.FileSet, files []*ast.File) map[string]bool {
 	t.Helper()
-	g := newPipelineGraph(t, fset, files, workspacePkgPath, nil)
+	return packageReachers(t, fset, files, workspacePkgPath, nil)
+}
+
+// pipelineReachers adds to the workspace package's reachers those of
+// internal/provision, which the commands with no person attached provision
+// through.
+func pipelineReachers(t *testing.T, fset *token.FileSet) map[string]bool {
+	t.Helper()
+	out := workspaceReachers(t, fset, parseGoFiles(t, fset, filepath.Join("..", "workspace")))
+	through := packageReachers(t, fset, parseGoFiles(t, fset, filepath.Join("..", "provision")), provisionPkgPath, out)
+	if !through[provisionPkgPath+".Instance"] {
+		t.Error("provision.Instance doesn't reach the apply pipeline, so the walk reads the wrong function")
+	}
+	for name := range through {
+		out[name] = true
+	}
+	return out
+}
+
+// packageReachers is workspaceReachers for the package at pkgPath, where a
+// use of one of known counts as a use of a sink.
+func packageReachers(t *testing.T, fset *token.FileSet, files []*ast.File, pkgPath string, known map[string]bool) map[string]bool {
+	t.Helper()
+	g := newPipelineGraph(t, fset, files, pkgPath, known)
 	out := map[string]bool{}
 	for obj := range g.bodies {
 		fn, ok := obj.(*types.Func)
@@ -514,14 +540,14 @@ func workspaceReachers(t *testing.T, fset *token.FileSet, files []*ast.File) map
 }
 
 // The walk above follows calls inside the cli package and, through the
-// workspace reachers, inside the workspace package. No other package uses
+// reachers, inside the workspace and provision packages. No other package uses
 // the pipeline entry points or a workspace function that reaches them, so
 // no command reaches them through another package; this fails when one
 // starts to. Each package is type-checked, so an aliased or dot import is
 // seen as the workspace package it is.
 func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
 	fset := pipelineFileSet()
-	reachers := workspaceReachers(t, fset, parseGoFiles(t, fset, filepath.Join("..", "workspace")))
+	reachers := pipelineReachers(t, fset)
 	moduleRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +564,7 @@ func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
 			if d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
-			if dir == "." || dir == filepath.Join("..", "cli") || dir == filepath.Join("..", "workspace") {
+			if dir == "." || dir == filepath.Join("..", "cli") || dir == filepath.Join("..", "workspace") || dir == filepath.Join("..", "provision") {
 				return nil
 			}
 			files := parseGoFiles(t, fset, dir)
@@ -556,7 +582,7 @@ func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
 			pkgPath := "github.com/tsukumogami/niwa/" + filepath.ToSlash(rel)
 			checked++
 			for _, use := range sinkUses(t, fset, pkgPath, files, reachers) {
-				t.Errorf("%s uses %s; the annotation walk only follows calls inside internal/cli and internal/workspace", pkgPath, use)
+				t.Errorf("%s uses %s; the annotation walk only follows calls inside internal/cli, internal/provision and internal/workspace", pkgPath, use)
 			}
 			return nil
 		})

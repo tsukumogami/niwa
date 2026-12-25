@@ -49,10 +49,10 @@ type launchRequest struct {
 	// Env is the worker's environment. A nil Env means the worker inherits the
 	// full parent environment (os.Environ()); a non-nil Env is used verbatim.
 	// Every launch niwa makes, dispatch and watch alike, sets it through
-	// applyLaunchEnv: the parent environment with the declared unset names
+	// launchplan.ApplyEnv: the parent environment with the declared unset names
 	// removed, and the lineage value and the reap key set. The nil case is
 	// left for a test or a future caller; a new launch path should go
-	// through applyLaunchEnv too, or its worker inherits the shell's
+	// through launchplan.ApplyEnv too, or its worker inherits the shell's
 	// NIWA_REAP_KEY and the names the workspace asked to keep out.
 	Env []string
 
@@ -493,25 +493,6 @@ func buildLaunchArgs(spec agentplan.LaunchSpec, mode agentplan.LaunchMode, workd
 	}
 	args = append(args, prompt)
 	return args
-}
-
-// pluginDirArgs returns the agent's plugin directory flag and one directory
-// as two discrete elements, once per directory, in order. A launch adds them
-// after the settings document. No directories give nil. ok is false when there
-// are directories and the agent declares no flag for them: dropping one would
-// launch a worker without a plugin it was asked to load.
-func pluginDirArgs(spec agentplan.LaunchSpec, dirs []string) (args []string, ok bool) {
-	if len(dirs) == 0 {
-		return nil, true
-	}
-	if spec.Flags.PluginDir == "" {
-		return nil, false
-	}
-	args = make([]string, 0, 2*len(dirs))
-	for _, dir := range dirs {
-		args = append(args, spec.Flags.PluginDir, dir)
-	}
-	return args, true
 }
 
 // formatWorkdirGrant renders the arguments that grant this invocation the

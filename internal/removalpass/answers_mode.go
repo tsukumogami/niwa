@@ -256,14 +256,14 @@ func handSetFact(f clidoc.ModeFact) bool {
 	return f.Attribution == nil || f.Attribution.Kind != attribution.Agent
 }
 
-// sessionMode asks the gate's mode command about m's session standing on d,
+// SessionMode asks the gate's mode command about m's session standing on d,
 // with niwa's own facts read as of now.
 func (g *AnswerGate) SessionMode(m observe.Marker, d *observe.Dialog, now time.Time) observe.ModeAnswer {
 	a, _ := g.modeVerdict(m, d, now, func() (clidoc.ModeFact, clidoc.Activity) { return g.own(m, now) })
 	return a
 }
 
-// finalSayMode is a mode answer as the observer's dialog handling asks it
+// FinalSayMode is a mode answer as the observer's dialog handling asks it
 // before niwa's own mode row: only a mode command with final_say is asked
 // there, and its failures are can't tells under the gate's own words
 // (answer-failed, answer-timeout, answer-undecided, answer-unreadable). A

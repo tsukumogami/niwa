@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -148,7 +149,7 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(manifestDir, ".claude-plugin", "plugin.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	long := "/" + strings.Repeat("a", 2*maxQuotedEntryRunes) + "\x01tail"
+	long := "/" + strings.Repeat("a", 2*launchplan.MaxQuotedEntryRunes) + "\x01tail"
 
 	doc := func(path, plugins []string) string { return envTestDocument(t, envTestJSON(t, path, plugins)) }
 	tests := []struct {
@@ -173,23 +174,23 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 		{"relative entry", doc([]string{"relative/bin"}, nil), agent.AgentClaude, `"relative/bin" must be an absolute path`},
 		{"colon", doc([]string{bin + ":/x"}, nil), agent.AgentClaude, "must not contain ':'"},
 		{"control character", doc(nil, []string{plugin + "\x1b[2J"}), agent.AgentClaude, `\x1b`},
-		{"NUL byte", doc([]string{bin + "\x00x"}, nil), agent.AgentClaude, "path entry " + quoteEntry(bin+"\x00x") + " must not contain a NUL"},
-		{"DEL character", doc(nil, []string{plugin + "\x7f"}), agent.AgentClaude, "plugin_dirs entry " + quoteEntry(plugin+"\x7f") + " must not contain"},
+		{"NUL byte", doc([]string{bin + "\x00x"}, nil), agent.AgentClaude, "path entry " + launchplan.QuoteEntry(bin+"\x00x") + " must not contain a NUL"},
+		{"DEL character", doc(nil, []string{plugin + "\x7f"}), agent.AgentClaude, "plugin_dirs entry " + launchplan.QuoteEntry(plugin+"\x7f") + " must not contain"},
 		{"long control entry", doc([]string{long}, nil), agent.AgentClaude, `\x01tail" must not contain a NUL`},
 		// A long path is cut from the front, so the refusal still ends with
 		// the directory's own name.
-		{"long missing plugin path", doc(nil, []string{filepath.Join(root, strings.Repeat("d", 2*maxQuotedEntryRunes), "named-plugin")}), agent.AgentClaude, `plugin_dirs directory ..."`},
-		{"long missing plugin name", doc(nil, []string{filepath.Join(root, strings.Repeat("d", 2*maxQuotedEntryRunes), "named-plugin")}), agent.AgentClaude, `/named-plugin" doesn't exist`},
-		{"duplicate", doc([]string{bin, bin}, nil), agent.AgentClaude, "path entry " + quoteEntry(bin) + " is listed more than once"},
-		{"duplicate plugin", doc(nil, []string{plugin, plugin}), agent.AgentClaude, "plugin_dirs entry " + quoteEntry(plugin) + " is listed more than once"},
+		{"long missing plugin path", doc(nil, []string{filepath.Join(root, strings.Repeat("d", 2*launchplan.MaxQuotedEntryRunes), "named-plugin")}), agent.AgentClaude, `plugin_dirs directory ..."`},
+		{"long missing plugin name", doc(nil, []string{filepath.Join(root, strings.Repeat("d", 2*launchplan.MaxQuotedEntryRunes), "named-plugin")}), agent.AgentClaude, `/named-plugin" doesn't exist`},
+		{"duplicate", doc([]string{bin, bin}, nil), agent.AgentClaude, "path entry " + launchplan.QuoteEntry(bin) + " is listed more than once"},
+		{"duplicate plugin", doc(nil, []string{plugin, plugin}), agent.AgentClaude, "plugin_dirs entry " + launchplan.QuoteEntry(plugin) + " is listed more than once"},
 		{"missing directory", doc([]string{filepath.Join(root, "gone")}, nil), agent.AgentClaude, "doesn't exist"},
-		{"regular file", doc([]string{file}, nil), agent.AgentClaude, "path directory " + quoteEntry(file) + " is not a directory"},
-		{"dangling symlink", doc([]string{dangling}, nil), agent.AgentClaude, "path directory " + quoteEntry(dangling) + " doesn't exist"},
-		{"writable by everyone", doc([]string{open}, nil), agent.AgentClaude, "path directory " + quoteEntry(open) + " is writable by everyone"},
-		{"plugin writable by everyone", doc(nil, []string{open}), agent.AgentClaude, "plugin_dirs directory " + quoteEntry(open) + " is writable by everyone"},
-		{"no manifest", doc(nil, []string{noManifest}), agent.AgentClaude, quoteEntry(noManifest) + ": has no"},
-		{"manifest without a name", doc(nil, []string{unnamed}), agent.AgentClaude, quoteEntry(unnamed) + ": .claude-plugin/plugin.json gives no name"},
-		{"manifest is a directory", doc(nil, []string{manifestDir}), agent.AgentClaude, quoteEntry(manifestDir) + ": .claude-plugin/plugin.json is not a regular file"},
+		{"regular file", doc([]string{file}, nil), agent.AgentClaude, "path directory " + launchplan.QuoteEntry(file) + " is not a directory"},
+		{"dangling symlink", doc([]string{dangling}, nil), agent.AgentClaude, "path directory " + launchplan.QuoteEntry(dangling) + " doesn't exist"},
+		{"writable by everyone", doc([]string{open}, nil), agent.AgentClaude, "path directory " + launchplan.QuoteEntry(open) + " is writable by everyone"},
+		{"plugin writable by everyone", doc(nil, []string{open}), agent.AgentClaude, "plugin_dirs directory " + launchplan.QuoteEntry(open) + " is writable by everyone"},
+		{"no manifest", doc(nil, []string{noManifest}), agent.AgentClaude, launchplan.QuoteEntry(noManifest) + ": has no"},
+		{"manifest without a name", doc(nil, []string{unnamed}), agent.AgentClaude, launchplan.QuoteEntry(unnamed) + ": .claude-plugin/plugin.json gives no name"},
+		{"manifest is a directory", doc(nil, []string{manifestDir}), agent.AgentClaude, launchplan.QuoteEntry(manifestDir) + ": .claude-plugin/plugin.json is not a regular file"},
 		{"two plugins, one name", doc(nil, []string{plugin, twin}), agent.AgentClaude, `both name the plugin "demo"`},
 	}
 	for _, tt := range tests {
@@ -202,21 +203,21 @@ func TestResolveLaunchEnvironment_Refusals(t *testing.T) {
 			if err == nil {
 				t.Fatalf("accepted, got %+v", got)
 			}
-			var unusable *errEnvironmentUnusable
+			var unusable *launchplan.UnusableError
 			if !errors.As(err, &unusable) || unusable.RefusalReason() != clidoc.ReasonEnvironmentUnusable {
 				t.Errorf("error %v doesn't carry %s", err, clidoc.ReasonEnvironmentUnusable)
 			}
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error %q doesn't say %q", err, tt.want)
 			}
-			if strings.IndexFunc(err.Error(), isEnvironmentControl) >= 0 {
+			if strings.IndexFunc(err.Error(), launchplan.IsEnvironmentControl) >= 0 {
 				t.Errorf("error %q holds a raw control character", err)
 			}
 			// A quoted entry is cut, so no message repeats a long value.
-			if strings.Contains(err.Error(), strings.Repeat("a", maxQuotedEntryRunes+1)) {
+			if strings.Contains(err.Error(), strings.Repeat("a", launchplan.MaxQuotedEntryRunes+1)) {
 				t.Errorf("error %q repeats a long entry uncut", err)
 			}
-			if unusable != nil && (!strings.HasPrefix(err.Error(), environmentErrorPrefix) || strings.HasPrefix(unusable.Problem(), "niwa:")) {
+			if unusable != nil && (!strings.HasPrefix(err.Error(), launchplan.EnvironmentErrorPrefix) || strings.HasPrefix(unusable.Problem(), "niwa:")) {
 				t.Errorf("error %q / problem %q: want the flag in front of the error only", err, unusable.Problem())
 			}
 		})
@@ -249,7 +250,7 @@ func TestResolveLaunchEnvironment_Unreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := resolveLaunchEnvironment(src, nil, agent.AgentClaude, claudeLaunchSpec())
-	if err == nil || !strings.Contains(err.Error(), "can't read "+quoteEntry(src)) {
+	if err == nil || !strings.Contains(err.Error(), "can't read "+launchplan.QuoteEntry(src)) {
 		t.Errorf("unreadable document: got %v, want a refusal naming %s", err, src)
 	}
 
@@ -259,10 +260,10 @@ func TestResolveLaunchEnvironment_Unreadable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
 	_, err = resolveLaunchEnvironment(envTestDocument(t, envTestJSON(t, []string{closed}, nil)), nil, agent.AgentClaude, claudeLaunchSpec())
-	if err == nil || !strings.Contains(err.Error(), "path directory "+quoteEntry(closed)+" can't be") {
+	if err == nil || !strings.Contains(err.Error(), "path directory "+launchplan.QuoteEntry(closed)+" can't be") {
 		t.Errorf("unreadable directory: got %v, want a refusal naming %s", err, closed)
 	}
-	var unusable *errEnvironmentUnusable
+	var unusable *launchplan.UnusableError
 	if !errors.As(err, &unusable) {
 		t.Errorf("unreadable directory: %v doesn't carry %s", err, clidoc.ReasonEnvironmentUnusable)
 	}
@@ -297,7 +298,7 @@ func TestResolveLaunchEnvironment_SymlinkToADirectory(t *testing.T) {
 func TestShapeLaunchEnv_PathPrefix(t *testing.T) {
 	base := []string{"HOME=/home/x", "PATH=/usr/bin:/bin"}
 
-	proc, env := shapeLaunchEnv(base, launchEnvShape{PathPrefix: []string{"/opt/a", "/opt/b"}})
+	proc, env := launchplan.ShapeEnv(base, launchplan.EnvShape{PathPrefix: []string{"/opt/a", "/opt/b"}})
 	const want = "/opt/a:/opt/b:/usr/bin:/bin"
 	var paths []string
 	for _, kv := range proc {
@@ -308,28 +309,28 @@ func TestShapeLaunchEnv_PathPrefix(t *testing.T) {
 	if !slices.Equal(paths, []string{want}) {
 		t.Errorf("process PATH entries %q, want exactly [%s]", paths, want)
 	}
-	if env.values["PATH"] != want || env.keys[len(env.keys)-1] != "PATH" {
-		t.Errorf("settings env %v, want PATH %q last", env.values, want)
+	if doc := settingsEnvDoc(t, env); !strings.HasSuffix(doc, `"PATH":"`+want+`"}`) {
+		t.Errorf("settings env %s, want PATH %q last", doc, want)
 	}
 
-	proc, env = shapeLaunchEnv(base, launchEnvShape{})
+	proc, env = launchplan.ShapeEnv(base, launchplan.EnvShape{})
 	if !slices.Contains(proc, "PATH=/usr/bin:/bin") {
 		t.Errorf("without a prefix the process PATH changed: %q", proc)
 	}
-	if _, ok := env.values["PATH"]; ok {
+	if doc := settingsEnvDoc(t, env); strings.Contains(doc, `"PATH"`) {
 		t.Errorf("without a prefix the settings env holds PATH")
 	}
 }
 
 // TestComposeLaunchPath: an empty base adds no trailing separator.
 func TestComposeLaunchPath(t *testing.T) {
-	if got := composeLaunchPath([]string{"/a"}, "/usr/bin"); got != "/a:/usr/bin" {
+	if got := launchplan.ComposePath([]string{"/a"}, "/usr/bin"); got != "/a:/usr/bin" {
 		t.Errorf("got %q", got)
 	}
-	if got := composeLaunchPath([]string{"/a", "/b"}, ""); got != "/a:/b" {
+	if got := launchplan.ComposePath([]string{"/a", "/b"}, ""); got != "/a:/b" {
 		t.Errorf("got %q", got)
 	}
-	if got := launchBasePath([]string{"PATH=/x"}, []string{"PATH"}); got != "" {
+	if got := launchplan.BasePath([]string{"PATH=/x"}, []string{"PATH"}); got != "" {
 		t.Errorf("an unset PATH gave base %q", got)
 	}
 }
@@ -424,4 +425,14 @@ func TestSavedOptionsDrift_PluginDirs(t *testing.T) {
 	if flag, _ := savedOptionsDrift([]string{"--plugin-dir", "/p/a"}, workspace.LaunchRecord{}); flag != retaskPluginDirOption {
 		t.Errorf("a saved plugin directory with none recorded drifts at %q, want %s", flag, retaskPluginDirOption)
 	}
+}
+
+// settingsEnvDoc renders env as the launch settings document holds it.
+func settingsEnvDoc(t *testing.T, env launchplan.EnvObject) string {
+	t.Helper()
+	b, err := json.Marshal(env)
+	if err != nil {
+		t.Fatalf("rendering the settings env: %v", err)
+	}
+	return string(b)
 }

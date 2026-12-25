@@ -159,7 +159,7 @@ const (
 type ClaudeCalls struct {
 	Home     string
 	JobsRoot string
-	// jobsErr is why the jobs root couldn't be resolved; every vet fails
+	// JobsErr is why the jobs root couldn't be resolved; every vet fails
 	// with it.
 	JobsErr error
 

@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -225,7 +226,7 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		return enginebase.Refuse(clidoc.ReasonNameRegistered, "workspace name %q is registered at %s", name, entry.Root)
 	}
 	// The last check before the claim, the run's first write.
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := newGitHubClient(provision.GitHubToken)
 	if err != nil {
 		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}
@@ -355,11 +356,11 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 	// content's start; content finishes here, once the instance is saved.
 	applier := workspace.NewApplier(gh)
 	applier.Reporter = workspace.NewReporterWithTTY(os.Stderr, false)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
-	configurePluginAutoInstall(applier, false)
+	provision.ConfigurePluginInstall(applier, false)
 	applier.PrewarmDeclaredPlugins = func(instanceRoot string, r *workspace.Reporter, skipInstall bool) {
-		prewarmDeclaredPluginsWith(ctx, instanceRoot, r, skipInstall)
+		provision.PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skipInstall)
 	}
 	applier.CloneWorkers = globalCfg.CloneWorkers()
 	if gDir, gErr := config.GlobalConfigDir(); gErr == nil {
@@ -379,9 +380,9 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 
 	// The create holds the lock of the path it builds in until it is ready.
 	instancePath := filepath.Join(root, name)
-	releaseInstance, lockErr := takeInstanceLockWait(instancePath, "workspace make")
+	releaseInstance, lockErr := provision.TakeLock(instancePath, "workspace make")
 	if lockErr != nil {
-		return "", nil, busyInstanceError(instancePath, lockErr)
+		return "", nil, provision.BusyError(instancePath, lockErr)
 	}
 	defer releaseInstance()
 	// The instance directory, and the lock file beside .niwa that refreshing

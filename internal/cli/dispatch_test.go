@@ -19,6 +19,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -303,7 +305,7 @@ func writeMinimalInstanceState(dir string) error {
 // directory".
 func lockedFakeProvision(root, name string) (provisionResult, error) {
 	dir := filepath.Join(root, name)
-	release, err := takeInstanceLockWait(dir, "create")
+	release, err := provision.TakeLock(dir, "create")
 	if err != nil {
 		return provisionResult{}, err
 	}
@@ -413,7 +415,7 @@ func TestDispatch_HappyPath_WritesMappingAndAttaches(t *testing.T) {
 	}
 
 	// Pending-marker removed after the durable mapping.
-	if _, statErr := os.Stat(filepath.Join(f.instancePath, dispatchPendingMarker)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(f.instancePath, removal.DispatchPendingMarker)); !os.IsNotExist(statErr) {
 		t.Errorf("pending-marker should be removed on success; stat err = %v", statErr)
 	}
 
@@ -482,7 +484,7 @@ func TestDispatch_AttachFailure_NonFatal(t *testing.T) {
 	if _, mErr := workspace.ReadSessionMapping(root, dispatchTestSessionID); mErr != nil {
 		t.Errorf("mapping must survive an attach failure: %v", mErr)
 	}
-	if _, statErr := os.Stat(filepath.Join(f.instancePath, dispatchPendingMarker)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(f.instancePath, removal.DispatchPendingMarker)); !os.IsNotExist(statErr) {
 		t.Errorf("marker must still be gone after attach failure; stat err = %v", statErr)
 	}
 	if !bytes.Contains([]byte(stderr), []byte("warning")) {
@@ -858,7 +860,7 @@ func TestSanitizeInstanceSlug(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sanitizeInstanceSlug(tc.in)
+			got := provision.Slug(tc.in)
 			if got != tc.want {
 				t.Fatalf("sanitizeInstanceSlug(%q) = %q, want %q", tc.in, got, tc.want)
 			}
@@ -868,7 +870,7 @@ func TestSanitizeInstanceSlug(t *testing.T) {
 }
 
 // TestSanitizeInstanceSlug_CapsLength verifies a very long input is capped to
-// maxDispatchSlugRunes with no trailing underscore exposed by the cut.
+// provision.MaxSlugRunes with no trailing underscore exposed by the cut.
 func TestSanitizeInstanceSlug_CapsLength(t *testing.T) {
 	// A run of words longer than the cap, with a hyphen-producing boundary
 	// positioned so a naive cut would leave a trailing hyphen.
@@ -876,9 +878,9 @@ func TestSanitizeInstanceSlug_CapsLength(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		long += "ab "
 	}
-	got := sanitizeInstanceSlug(long)
-	if len([]rune(got)) > maxDispatchSlugRunes {
-		t.Fatalf("slug length = %d runes, want <= %d (%q)", len([]rune(got)), maxDispatchSlugRunes, got)
+	got := provision.Slug(long)
+	if len([]rune(got)) > provision.MaxSlugRunes {
+		t.Fatalf("slug length = %d runes, want <= %d (%q)", len([]rune(got)), provision.MaxSlugRunes, got)
 	}
 	assertSlugShape(t, got)
 }

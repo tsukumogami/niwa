@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -114,7 +115,7 @@ func startDirRepos(instancePath, dir string) []string {
 			add(parts[1])
 		}
 	}
-	for d := at; withinDir(instance, d) && d != instance; d = filepath.Dir(d) {
+	for d := at; launchplan.WithinDir(instance, d) && d != instance; d = filepath.Dir(d) {
 		clone, ok := worktreeClone(d)
 		if !ok {
 			continue

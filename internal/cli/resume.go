@@ -30,6 +30,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -441,7 +443,7 @@ func checkRecordedEnvironmentDirs(verb, arg, instancePath string, rec workspace.
 		return nil
 	}
 	problem := err.Error()
-	var unusable *errEnvironmentUnusable
+	var unusable *launchplan.UnusableError
 	if errors.As(err, &unusable) {
 		problem = unusable.Problem()
 	}
@@ -455,13 +457,13 @@ func checkRecordedEnvironmentDirs(verb, arg, instancePath string, rec workspace.
 }
 
 // checkRecordedDeclaredCopies runs dispatch's check on a declared plugin's
-// copy (declaredCopyCheck) over each recorded plugin directory that is one:
+// copy (launchplan.DeclaredCopyCheck) over each recorded plugin directory that is one:
 // a path under the instance, or under the workspace root's managed copies of
 // marketplaces, as written. The record keeps the path apply listed, so the
 // check resolves it as it stands now, the way the launch will. names are the
 // plugin names the directories' manifests give, in the same order. A
 // caller's own plugin directory lies elsewhere and gets only the checks
-// checkEnvironmentDirs made. Every refusal is an *errEnvironmentUnusable
+// checkEnvironmentDirs made. Every refusal is an *launchplan.UnusableError
 // naming the plugin.
 func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string) error {
 	managedRoot := workspace.InstanceManagedMarketplacesRoot(filepath.Clean(instancePath))
@@ -473,11 +475,11 @@ func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string
 		}
 	}
 	for i, dir := range pluginDirs {
-		if !underInstance(instancePath, dir) && (managedRoot == "" || !withinDir(managedRoot, dir)) {
+		if !launchplan.UnderInstance(instancePath, dir) && (managedRoot == "" || !launchplan.WithinDir(managedRoot, dir)) {
 			continue
 		}
-		if _, err := checkLaunchPluginCopy(declaredCopyCheck(names[i], dir, instancePath, instanceRepos)); err != nil {
-			return declaredPluginsUnusable("plugin %s: %v", quoteEntry(names[i]), err)
+		if _, err := launchplan.CheckPluginCopy(launchplan.DeclaredCopyCheck(names[i], dir, instancePath, instanceRepos)); err != nil {
+			return launchplan.DeclaredPluginsUnusable("plugin %s: %v", launchplan.QuoteEntry(names[i]), err)
 		}
 	}
 	return nil
@@ -694,7 +696,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		rollback()
 	}
 
-	current, _ := derivePermissionMode("", hostMode, posture, spec.Flags)
+	current, _ := launchplan.DerivePermissionMode("", hostMode, posture, spec.Flags)
 	mode, downgraded := stricterPermissionMode(spec.PermissionModes, rec.PermissionMode, current)
 	if downgraded {
 		fmt.Fprintf(stderr, "niwa resume: launching with --permission-mode %s, the mode current policy gives, instead of the recorded %s, which is more permissive\n",
@@ -839,11 +841,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 	if downgraded {
 		narrowed := rec
 		narrowed.PermissionMode = mode
-		if err := writeLaunchRecordFunc(root, narrowed); err != nil {
+		if err := launchreg.WriteLaunchRecord(root, narrowed); err != nil {
 			recordChanged = true
 		} else {
 			recorded := rec
-			unrecordMode = func() { _ = writeLaunchRecordFunc(root, recorded) }
+			unrecordMode = func() { _ = launchreg.WriteLaunchRecord(root, recorded) }
 		}
 		rec.PermissionMode = mode
 	}
@@ -977,7 +979,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if recordChanged {
-		if err := writeLaunchRecordFunc(root, rec); err != nil {
+		if err := launchreg.WriteLaunchRecord(root, rec); err != nil {
 			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
 				filepath.Join(workspace.LaunchDir(root), rec.DispatchID+".json"), err)
 		}
@@ -1358,11 +1360,11 @@ func checkRecordedLaunchEnvironment(env *workspace.LaunchEnvironment) error {
 	} {
 		seen := make(map[string]bool, len(list.dirs))
 		for _, dir := range list.dirs {
-			if err := checkEnvironmentEntry(list.field, dir); err != nil {
+			if err := launchplan.CheckEnvironmentEntry(list.field, dir); err != nil {
 				return err
 			}
 			if seen[dir] {
-				return fmt.Errorf("%s entry %s is listed more than once", list.field, quoteEntry(dir))
+				return fmt.Errorf("%s entry %s is listed more than once", list.field, launchplan.QuoteEntry(dir))
 			}
 			seen[dir] = true
 		}
@@ -1377,7 +1379,7 @@ func recordedLaunchPath(rec workspace.LaunchRecord) string {
 	if rec.Environment == nil || len(rec.Environment.PathDirs) == 0 {
 		return ""
 	}
-	return composeLaunchPath(rec.Environment.PathDirs, rec.Environment.BasePath)
+	return launchplan.ComposePath(rec.Environment.PathDirs, rec.Environment.BasePath)
 }
 
 // recordedPluginDirs is the plugin directories a record's launch environment
@@ -1574,8 +1576,8 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 			if err := json.Unmarshal(raw, &list); err != nil {
 				return fmt.Errorf("%s must be a list of names", k)
 			}
-			if len(list) > maxLaunchMCPServers {
-				return fmt.Errorf("%s holds more than %d names", k, maxLaunchMCPServers)
+			if len(list) > launchplan.MaxMCPServers {
+				return fmt.Errorf("%s holds more than %d names", k, launchplan.MaxMCPServers)
 			}
 			for _, n := range list {
 				if !authority.MCPServerNamePattern.MatchString(n) {
@@ -1707,7 +1709,7 @@ func instancePresent(path, name string) (bool, error) {
 // current rather than recorded. order is strictest first. An empty mode is
 // the agent's default, which ranks as "default" when the order holds it.
 // Both modes must be in order or empty: the caller checks the recorded mode
-// and the host's, and derivePermissionMode adds only "bypassPermissions" from
+// and the host's, and launchplan.DerivePermissionMode adds only "bypassPermissions" from
 // the posture. A mode outside order would rank as the most permissive.
 //
 // A downgrade to an empty current mode launches with "default" spelled out
@@ -1761,14 +1763,14 @@ func recordedWakeWatcherOnShape(v string) bool {
 // and a record that names none (or, written before dispatch set the prefix,
 // names the anchor alone) gets nothing from the shell that resumes it.
 func resumeEnv(base, unset []string, recorded map[string]string) []string {
-	return resumeEnvShaped(base, launchEnvShape{Unset: unset, KotoDispatcher: true, WakeWatcherOn: wakeWatcherOnPath()}, recorded)
+	return resumeEnvShaped(base, launchplan.EnvShape{Unset: unset, KotoDispatcher: true, WakeWatcherOn: launchplan.WakeWatcherOnPath()}, recorded)
 }
 
 // resumeEnvShaped is resumeEnv with the shaping of base given whole, for a
 // wake that removes more than the unset names (a niwa watch continuation
 // withholds credentials too). The recorded names are set after the shaping.
-func resumeEnvShaped(base []string, shape launchEnvShape, recorded map[string]string) []string {
-	proc, _ := shapeLaunchEnv(base, shape)
+func resumeEnvShaped(base []string, shape launchplan.EnvShape, recorded map[string]string) []string {
+	proc, _ := launchplan.ShapeEnv(base, shape)
 	out := make([]string, 0, len(proc)+len(recorded))
 	for _, kv := range proc {
 		name, _, _ := strings.Cut(kv, "=")

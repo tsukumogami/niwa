@@ -25,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -573,7 +574,7 @@ type workerView struct {
 	// the wake's environment as it is kept out of a dispatch's.
 	Unset []string
 	// WithholdCredentials keeps every credential-shaped name but the model's
-	// out of the wake's environment (launchEnvShape.WithholdCredentials).
+	// out of the wake's environment (launchplan.EnvShape.WithholdCredentials).
 	// Only watch sets it: a review's continuation is withheld what its stage
 	// was.
 	WithholdCredentials bool
@@ -1903,7 +1904,7 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	if st, err := workspace.LoadState(v.InstancePath); err == nil && st.ClaudePermissions == v.ConfigPosture {
 		posture = st.ClaudePermissions
 	}
-	current, _ := derivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
+	current, _ := launchplan.DerivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
 	if mode, tightened := stricterPermissionMode(v.Spec.PermissionModes, v.Record.PermissionMode, current); tightened {
 		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, which is stricter; a wake keeps the recorded mode, so retask won't wake it",
 			displayMode(v.Record.PermissionMode), mode)

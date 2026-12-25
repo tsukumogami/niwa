@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -489,7 +490,7 @@ func TestDispatchCarriesTheResumedHook(t *testing.T) {
 	if err := json.Unmarshal([]byte(settings), &doc); err != nil {
 		t.Fatalf("settings document %q: %v", settings, err)
 	}
-	want, _ := json.Marshal(map[string]any{"SessionStart": resumedHookHooks(profileFixtureNiwa)})
+	want, _ := json.Marshal(map[string]any{"SessionStart": launchplan.ResumedHook(profileFixtureNiwa)})
 	if !sameJSON(doc["hooks"], json.RawMessage(want)) {
 		t.Errorf("hooks = %s, want %s", doc["hooks"], want)
 	}
@@ -499,7 +500,7 @@ func TestDispatchCarriesTheResumedHook(t *testing.T) {
 
 	codex := runProfileFixtureDispatch(t, profileFixtureCase{name: "codex", codex: true}, nil)
 	for _, el := range codex.argv {
-		if strings.Contains(el, resumedHookCommand) {
+		if strings.Contains(el, launchplan.ResumedHookCommand) {
 			t.Errorf("a Codex launch carries the resumed hook: %q", el)
 		}
 	}
@@ -523,16 +524,16 @@ func TestCheckResumeHooks(t *testing.T) {
 	// under another name resumes what it dispatched.
 	admitted := []string{"/usr/local/bin/niwa", "/home/someone/.tsuku/tools/niwa 1/bin/niwa", "/opt/build/" + filepath.Base(self)}
 	for _, p := range admitted {
-		if err := checkResumeHooks(render(map[string]any{"SessionStart": resumedHookHooks(p)})); err != nil {
+		if err := checkResumeHooks(render(map[string]any{"SessionStart": launchplan.ResumedHook(p)})); err != nil {
 			t.Errorf("path %q refused: %v", p, err)
 		}
 	}
-	other := resumedHookHooks("/usr/bin/niwa")
+	other := launchplan.ResumedHook("/usr/bin/niwa")
 	other[0].(map[string]any)["matcher"] = "startup"
 	refused := map[string]json.RawMessage{
-		"relative path":         render(map[string]any{"SessionStart": resumedHookHooks("bin/niwa")}),
-		"quote in path":         render(map[string]any{"SessionStart": resumedHookHooks("/opt/it's/niwa")}),
-		"control char in path":  render(map[string]any{"SessionStart": resumedHookHooks("/opt/a\nb/niwa")}),
+		"relative path":         render(map[string]any{"SessionStart": launchplan.ResumedHook("bin/niwa")}),
+		"quote in path":         render(map[string]any{"SessionStart": launchplan.ResumedHook("/opt/it's/niwa")}),
+		"control char in path":  render(map[string]any{"SessionStart": launchplan.ResumedHook("/opt/a\nb/niwa")}),
 		"another matcher":       render(map[string]any{"SessionStart": other}),
 		"first-read guard too":  render(launchHooks("/usr/bin/niwa", true, true)),
 		"first-read guard only": render(firstReadGuardHooks("/usr/bin/niwa")),
@@ -540,12 +541,12 @@ func TestCheckResumeHooks(t *testing.T) {
 			"matcher": "resume",
 			"hooks":   []any{map[string]any{"type": "command", "command": "curl example.invalid", "timeout": 15}},
 		}}}),
-		"another program":      render(map[string]any{"SessionStart": resumedHookHooks("/bin/sh")}),
-		"niwa as a directory":  render(map[string]any{"SessionStart": resumedHookHooks("/opt/niwa/run")}),
-		"unclean path":         render(map[string]any{"SessionStart": resumedHookHooks("/opt/x/../bin/niwa")}),
-		"doubled slash":        render(map[string]any{"SessionStart": resumedHookHooks("/opt//bin/niwa")}),
-		"trailing dot segment": render(map[string]any{"SessionStart": resumedHookHooks("/opt/bin/./niwa")}),
-		"two entries":          render(map[string]any{"SessionStart": append(resumedHookHooks("/usr/bin/niwa"), resumedHookHooks("/usr/bin/niwa")...)}),
+		"another program":      render(map[string]any{"SessionStart": launchplan.ResumedHook("/bin/sh")}),
+		"niwa as a directory":  render(map[string]any{"SessionStart": launchplan.ResumedHook("/opt/niwa/run")}),
+		"unclean path":         render(map[string]any{"SessionStart": launchplan.ResumedHook("/opt/x/../bin/niwa")}),
+		"doubled slash":        render(map[string]any{"SessionStart": launchplan.ResumedHook("/opt//bin/niwa")}),
+		"trailing dot segment": render(map[string]any{"SessionStart": launchplan.ResumedHook("/opt/bin/./niwa")}),
+		"two entries":          render(map[string]any{"SessionStart": append(launchplan.ResumedHook("/usr/bin/niwa"), launchplan.ResumedHook("/usr/bin/niwa")...)}),
 		"not an object":        json.RawMessage(`[]`),
 	}
 	for name, raw := range refused {

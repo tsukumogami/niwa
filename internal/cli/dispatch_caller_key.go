@@ -1,14 +1,13 @@
 package cli
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 )
 
 // The caller key binds a dispatched session to its dispatch.
@@ -27,13 +26,7 @@ import (
 func validCallerKey(key string) bool { return callerplace.ValidKey(key) }
 
 // newCallerKey mints a caller key for one worker. Tests replace it.
-var newCallerKey = func() (string, error) {
-	b := make([]byte, callerplace.KeyBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("minting the session's caller key: %w", err)
-	}
-	return hex.EncodeToString(b), nil
-}
+var newCallerKey = launchreg.NewCallerKey
 
 // mintCallerKey mints the key for the worker dispatch is about to launch. A
 // key that can't be minted leaves the worker without one, which only holds

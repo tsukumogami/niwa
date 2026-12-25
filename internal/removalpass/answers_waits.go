@@ -19,7 +19,7 @@ import (
 // table.
 const waitsUnconfigured = "the workspace configures no [session.answers.waits] command"
 
-// waitsConnected reports whether root's workspace configures a waits read. A
+// WaitsConnected reports whether root's workspace configures a waits read. A
 // configuration that can't be read configures none.
 func (g *AnswerGate) WaitsConnected(root string) bool {
 	l := g.Load(root)

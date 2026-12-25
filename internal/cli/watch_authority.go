@@ -5,6 +5,8 @@ import (
 	"io"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -36,7 +38,7 @@ func writeWatchAuthorityRecord(w io.Writer, root, instancePath string) error {
 		return fmt.Errorf("resolving the review's root share: %w", err)
 	}
 	rec := authority.RootRecord(policy)
-	id, err := newDispatchID(dispatchRandReader)
+	id, err := launchreg.NewDispatchID(provision.RandReader)
 	if err != nil {
 		return fmt.Errorf("generating the review's dispatch id: %w", err)
 	}

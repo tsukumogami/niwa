@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 func rcBoolPtr(v bool) *bool { return &v }
@@ -46,11 +47,11 @@ func TestResolveDispatchRemoteControl(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			global := config.GlobalSettings{RemoteControlOnDispatch: tc.host}
-			var inst *instanceSettings
+			var inst *provision.InstanceSettings
 			if tc.downstream != nil {
-				inst = &instanceSettings{RemoteControlAtStartup: tc.downstream}
+				inst = &provision.InstanceSettings{RemoteControlAtStartup: tc.downstream}
 			} else {
-				inst = &instanceSettings{}
+				inst = &provision.InstanceSettings{}
 			}
 			inject, warning := resolveDispatchRemoteControl(global, inst, tc.env)
 			if inject != tc.wantInject {
@@ -63,7 +64,7 @@ func TestResolveDispatchRemoteControl(t *testing.T) {
 	}
 }
 
-// A nil instanceSettings (settings unreadable) is treated as "downstream unset".
+// A nil provision.InstanceSettings (settings unreadable) is treated as "downstream unset".
 func TestResolveDispatchRemoteControl_NilInstance(t *testing.T) {
 	global := config.GlobalSettings{RemoteControlOnDispatch: rcBoolPtr(true)}
 	inject, warning := resolveDispatchRemoteControl(global, nil, []string{"PATH=/usr/bin"})

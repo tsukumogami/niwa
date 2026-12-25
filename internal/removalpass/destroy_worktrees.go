@@ -30,7 +30,7 @@ type DestroyWorktrees struct {
 	Found  []removal.Worktree
 	Listed map[string][]string
 	leave  map[string]bool
-	// removedAny is set once a worktree has been removed: from then on a
+	// RemovedAny is set once a worktree has been removed: from then on a
 	// stopped removal can't be backed out.
 	RemovedAny bool
 	// Before, if set, runs right before each worktree goes in an unforced
@@ -223,7 +223,7 @@ func (d *DestroyWorktrees) remove(ctx context.Context, out io.Writer) error {
 	return d.RemoveChecked(out)
 }
 
-// recheck is remove's reading half: unforced, every worktree the walk will
+// Recheck is remove's reading half: unforced, every worktree the walk will
 // remove has its repository configuration read again and a fresh status
 // taken, and a reason, a status that can't be read, or a change the scan's
 // listing didn't show stops the destroy with the path named. It removes
@@ -250,7 +250,7 @@ func (d *DestroyWorktrees) Recheck(ctx context.Context) error {
 	return nil
 }
 
-// removeChecked is remove's removing half, run only after recheck passed:
+// RemoveChecked is remove's removing half, run only after Recheck passed:
 // each worktree goes through the no-follow walk, with no git call in
 // between but those of Before, and a stop the walk makes stops the destroy
 // there. Under --force

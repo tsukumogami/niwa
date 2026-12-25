@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -499,7 +500,7 @@ func TestDecideRefusesABadVerbOrHandleBeforeReadingAnything(t *testing.T) {
 
 func TestDecideHandleFormMatchesMintedHandles(t *testing.T) {
 	for _, topic := range []string{"briefs-alpha", "2026-roadmap", strings.Repeat("long-topic-", 8), "a"} {
-		h, err := dispatchNameSuffix(sanitizeInstanceSlug("doc-" + topic))
+		h, err := provision.NameSuffix(provision.Slug("doc-" + topic))
 		if err != nil {
 			t.Fatal(err)
 		}

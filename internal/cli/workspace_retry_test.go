@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -706,8 +707,8 @@ func TestWorkspaceRetryWaitsForAHeldLockThenRefuses(t *testing.T) {
 	if !strings.Contains(out, "busy") {
 		t.Errorf("the refusal doesn't say the instance is busy:\n%s", out)
 	}
-	if took < instanceLockWait-instanceLockWait/10 {
-		t.Errorf("retry refused after %v, before the %v lock wait ran out", took, instanceLockWait)
+	if took < provision.LockWait-provision.LockWait/10 {
+		t.Errorf("retry refused after %v, before the %v lock wait ran out", took, provision.LockWait)
 	}
 	after, err := os.ReadFile(statePath)
 	if err != nil || !bytes.Equal(before, after) {

@@ -26,7 +26,9 @@ import (
 // A keep, a refusal by a hook and a failed flip each leave the marker as it
 // was and delete nothing. A re-read after the flip that finds new work
 // restores the marker; once the first deletion has run nothing restores,
-// and a retry finishes. The marker is never an input to a keep rule.
+// and a retry finishes. The marker is never a reason to keep an instance or
+// to remove one: a keep rule reads it only to tell the files niwa wrote from
+// everything else.
 
 // AtFlipFunc runs right before the flip, after the last judgment. A variable
 // so a test can change the instance at the one point a change goes unseen by

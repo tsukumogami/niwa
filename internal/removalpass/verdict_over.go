@@ -60,7 +60,7 @@ func (a *PassActor) newVerdictOverStep(stopped []stoppedUnit, deadline time.Time
 
 // verdictOverFor asks the over question for one unit a verdict-only pass
 // takes, under its instance's lock, which the caller holds. unit is the
-// unit as takeUnit read it: a stopped unit with a valid mark is Marked, one
+// unit as TakeUnit read it: a stopped unit with a valid mark is Marked, one
 // without is Stopped. An over answer whose mark could be built sets
 // unit.Marked, so the rule judges the unit on that mark. It writes
 // nothing.

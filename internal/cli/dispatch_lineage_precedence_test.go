@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/otelprecedence"
 )
 
@@ -43,7 +44,7 @@ func holdsLineage(value string) error {
 			missing = append(missing, fmt.Sprintf("%s=%s (have %q)", k, v, entries[k]))
 		}
 	}
-	for _, name := range lineageAttributeNames {
+	for _, name := range launchplan.AttributeNames {
 		if entries[name] == "" {
 			missing = append(missing, name)
 		}

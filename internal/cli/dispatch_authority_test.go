@@ -15,6 +15,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1019,9 +1021,9 @@ func TestDispatchAuthority_RecheckFallsBackToTheFirstOverlay(t *testing.T) {
 
 func TestDispatchAuthority_FailedRecordWriteRollsBack(t *testing.T) {
 	_, f := authorityWorkspace(t, "", "")
-	prev := writeAuthorityRecordFunc
-	writeAuthorityRecordFunc = func(string, authority.Record) error { return errors.New("read-only file system") }
-	t.Cleanup(func() { writeAuthorityRecordFunc = prev })
+	prev := launchreg.WriteAuthorityRecord
+	launchreg.WriteAuthorityRecord = func(string, authority.Record) error { return errors.New("read-only file system") }
+	t.Cleanup(func() { launchreg.WriteAuthorityRecord = prev })
 	_, _, err := runDispatchCmd(t, "do a thing")
 	if err == nil || !strings.Contains(err.Error(), "writing the dispatch's authority record") {
 		t.Fatalf("err = %v", err)
@@ -1039,8 +1041,8 @@ func TestDispatchAuthority_ReadOnlyStateDirRollsBack(t *testing.T) {
 		t.Skip("root writes into a read-only directory")
 	}
 	_, f := authorityWorkspace(t, "", "")
-	prev := writeAuthorityRecordFunc
-	writeAuthorityRecordFunc = func(inst string, rec authority.Record) error {
+	prev := launchreg.WriteAuthorityRecord
+	launchreg.WriteAuthorityRecord = func(inst string, rec authority.Record) error {
 		dir := filepath.Join(inst, workspace.StateDir)
 		if err := os.Chmod(dir, 0o500); err != nil {
 			return err
@@ -1048,7 +1050,7 @@ func TestDispatchAuthority_ReadOnlyStateDirRollsBack(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 		return prev(inst, rec)
 	}
-	t.Cleanup(func() { writeAuthorityRecordFunc = prev })
+	t.Cleanup(func() { launchreg.WriteAuthorityRecord = prev })
 	if _, _, err := runDispatchCmd(t, "do a thing"); err == nil {
 		t.Fatal("dispatch succeeded with a read-only .niwa")
 	}
@@ -1121,10 +1123,10 @@ func TestDispatchAuthority_LineageAttributes(t *testing.T) {
 			}
 			for name, value := range map[string]string{"settings document": got.settings, "launch environment": got.env} {
 				attrs, _ := attributeMap(t, value)
-				if attrs[attrAuthorityLevel] != tc.level || attrs[attrAuthorityGrant] != tc.grant {
-					t.Errorf("%s: level %q grant %q, want %q and %q", name, attrs[attrAuthorityLevel], attrs[attrAuthorityGrant], tc.level, tc.grant)
+				if attrs[launchplan.AttrAuthorityLevel] != tc.level || attrs[launchplan.AttrAuthorityGrant] != tc.grant {
+					t.Errorf("%s: level %q grant %q, want %q and %q", name, attrs[launchplan.AttrAuthorityLevel], attrs[launchplan.AttrAuthorityGrant], tc.level, tc.grant)
 				}
-				for _, other := range []string{attrDispatchID, attrBriefID, attrWorkspace, "team"} {
+				for _, other := range []string{launchplan.AttrDispatchID, launchplan.AttrBriefID, launchplan.AttrWorkspace, "team"} {
 					if attrs[other] == "" {
 						t.Errorf("%s dropped %s: %q", name, other, value)
 					}
@@ -1212,10 +1214,10 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 	launchOTEL, _ := envValue(t, req.Env, "OTEL_RESOURCE_ATTRIBUTES")
 	for where, value := range map[string]string{"settings env": env["OTEL_RESOURCE_ATTRIBUTES"], "launch environment": launchOTEL} {
 		attrs, _ := attributeMap(t, value)
-		if attrs[attrDispatchID] != dispatchID {
-			t.Errorf("%s: %s is not the dispatch id", where, attrDispatchID)
+		if attrs[launchplan.AttrDispatchID] != dispatchID {
+			t.Errorf("%s: %s is not the dispatch id", where, launchplan.AttrDispatchID)
 		}
-		for _, name := range []string{attrDispatchSlug, attrBriefID, attrWorkspace} {
+		for _, name := range []string{launchplan.AttrDispatchSlug, launchplan.AttrBriefID, launchplan.AttrWorkspace} {
 			if attrs[name] == "" {
 				t.Errorf("%s: lineage attribute %s is missing", where, name)
 			}
@@ -1223,8 +1225,8 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 		if attrs["team"] != "x" {
 			t.Errorf("%s: the dispatcher's own attribute team=x is missing", where)
 		}
-		if attrs[attrAuthorityLevel] != "supervised" || attrs[attrAuthorityGrant] != "merge-pr" {
-			t.Errorf("%s: level %q grant %q, want supervised and merge-pr", where, attrs[attrAuthorityLevel], attrs[attrAuthorityGrant])
+		if attrs[launchplan.AttrAuthorityLevel] != "supervised" || attrs[launchplan.AttrAuthorityGrant] != "merge-pr" {
+			t.Errorf("%s: level %q grant %q, want supervised and merge-pr", where, attrs[launchplan.AttrAuthorityLevel], attrs[launchplan.AttrAuthorityGrant])
 		}
 	}
 

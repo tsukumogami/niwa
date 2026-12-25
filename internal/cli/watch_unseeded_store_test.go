@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -77,7 +78,7 @@ func TestWatchOpen_SeededDocumentStoreAttaches(t *testing.T) {
 	f := setupDecide(t)
 	prev := readSavedOptionsFunc
 	readSavedOptionsFunc = func(string, string) ([]string, error) {
-		return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", launchEnvShape{}).Passthrough, nil
+		return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", launchplan.EnvShape{}).Passthrough, nil
 	}
 	t.Cleanup(func() { readSavedOptionsFunc = prev })
 	_, attached, err := f.openDocument(t)
