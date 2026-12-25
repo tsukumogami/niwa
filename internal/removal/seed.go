@@ -47,6 +47,12 @@ import (
 // none. A variable so a test can watch it run out.
 var seedLocalLimit = 8 * time.Second
 
+// seedDropped, when set, is told why a store filled from a mirror was dropped
+// and everything fetched instead. The verdict is the same either way, so
+// nothing else shows it. Only tests set it, and it may be called from several
+// goroutines at once.
+var seedDropped func(err error)
+
 // seedGround bounds how many commits a fetch names as already there: the
 // mirror's own default branch and the newest others, whose history covers most
 // of the rest. git sends 16 in its first request, and each request more is
@@ -145,6 +151,9 @@ func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart,
 			continue
 		}
 		if err := st.seed(ctx, budget, mirrors[i], p, commitsOnly); err != nil {
+			if seedDropped != nil {
+				seedDropped(err)
+			}
 			st.remove()
 			return nil
 		}

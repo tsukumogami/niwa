@@ -849,10 +849,21 @@ func run(cmd *exec.Cmd) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, errors.New(msg)
+		return nil, &callError{msg: msg, exit: err, stderr: stderr.String()}
 	}
 	return stdout.Bytes(), nil
 }
+
+// callError is a failed call: it reads as the one line that says why, and
+// keeps how the call ended and all it wrote to standard error, which a test
+// prints. Those can name a URL, so no message uses them.
+type callError struct {
+	msg    string
+	exit   error
+	stderr string
+}
+
+func (e *callError) Error() string { return e.msg }
 
 // runWarn runs cmd like run, and also returns the last line git wrote to
 // standard error when it exited 0: a warning such as a broken ref that git

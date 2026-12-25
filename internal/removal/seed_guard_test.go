@@ -5,9 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +23,26 @@ import (
 // smallFetch is more than any difference in these tests takes and far less
 // than main's whole history, which carries the fixture's big file.
 const smallFetch = bigFile / 10 // also far less than history's long message
+
+// logDrops logs why a copy from the mirror was dropped while t runs, with
+// git's exit status and all it wrote to standard error, URLs left out. The
+// fetch that follows gives the same verdict, so without this a failing test
+// shows only that more was fetched than it wanted.
+func logDrops(t *testing.T) {
+	t.Helper()
+	old := seedDropped
+	t.Cleanup(func() { seedDropped = old })
+	seedDropped = func(err error) {
+		msg := "a copy from the mirror was dropped: " + err.Error()
+		var call *callError
+		if errors.As(err, &call) {
+			msg += fmt.Sprintf("\n%v, standard error:\n%s", call.exit, call.stderr)
+		}
+		t.Log(anyURL.ReplaceAllString(msg, "<url>"))
+	}
+}
+
+var anyURL = regexp.MustCompile(`[a-z]+://[^\s'"]+`)
 
 // dropObject unpacks repo's packs and deletes the object spec names. With
 // like set, the bytes of the object like names are put in its place: git
@@ -98,6 +121,7 @@ func storesHolding(t *testing.T, e *Env, spec string) (n int) {
 // the unit's work landed. Only that comes from the remote. When it can't
 // come, the unit stays: the mirror's own main is no stand-in for it.
 func TestSeedAMirrorBehindFetchesOnlyTheDifference(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.history(t)
 	f.feature(t)
@@ -122,6 +146,7 @@ func TestSeedAMirrorBehindFetchesOnlyTheDifference(t *testing.T) {
 // or the remote would leave main's trees out: main's store has to be small to
 // fetch and still complete.
 func TestSeedMainIsCompleteAfterTheCommitsCame(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.history(t)
 	f.feature(t)
@@ -159,6 +184,7 @@ func TestSeedMainIsCompleteAfterTheCommitsCame(t *testing.T) {
 // listed ref, so they are saved nowhere the remote vouches for: the unit
 // stays, and they don't even reach a store.
 func TestSeedABranchGoneFromTheRemoteKeeps(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	work := f.feature(t)
 	gitRun(t, f.clone, "push", "-q", "origin", "feature")
@@ -179,6 +205,7 @@ func TestSeedABranchGoneFromTheRemoteKeeps(t *testing.T) {
 // same change, is gone from the remote: the unit stays. The old main does
 // reach both stores, as common ground, so being there must count for nothing.
 func TestSeedARewrittenMainKeeps(t *testing.T) {
+	logDrops(t)
 	for name, byContent := range map[string]bool{"by ancestry": false, "by content": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newSeedFixture(t)
@@ -221,6 +248,7 @@ func TestSeedARewrittenMainKeeps(t *testing.T) {
 // mirror gives. While it doesn't, the unit stays wherever the fault touches
 // what the check reads, because only the remote could fill the gap.
 func TestSeedAFaultyMirror(t *testing.T) {
+	logDrops(t)
 	for _, c := range []struct {
 		name  string
 		fault func(t *testing.T, f *seedFixture)
@@ -287,6 +315,7 @@ func TestSeedAFaultyMirror(t *testing.T) {
 // A fault in a mirror that is also behind: the commits-only fetch for the
 // difference succeeds over the gap, so only the walk after it can tell.
 func TestSeedAGapUnderADifferenceIsFound(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.history(t)
 	f.feature(t)
@@ -306,6 +335,7 @@ func TestSeedAGapUnderADifferenceIsFound(t *testing.T) {
 // The remote doesn't answer at all. The mirror holds everything and still
 // can't say what the remote has now, so the unit stays.
 func TestSeedASilentRemoteKeeps(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.feature(t)
 	f.squash(t)
@@ -317,6 +347,7 @@ func TestSeedASilentRemoteKeeps(t *testing.T) {
 // A replacement ref in the mirror puts a commit with the unit's change in the
 // place of main. It is the mirror's word, not the remote's: the unit stays.
 func TestSeedAReplacementRefIsIgnored(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.feature(t)
 	f.makeMirror(t)
@@ -329,6 +360,7 @@ func TestSeedAReplacementRefIsIgnored(t *testing.T) {
 // Without a mirror niwa made for this repository the check fetches all of it,
 // as it did before mirrors.
 func TestSeedWithoutAUsableMirrorFetchesAll(t *testing.T) {
+	logDrops(t)
 	for name, set := range map[string]func(t *testing.T, f *seedFixture){
 		"no mirror": func(*testing.T, *seedFixture) {},
 		"a link niwa didn't make": func(t *testing.T, f *seedFixture) {
@@ -370,6 +402,7 @@ func TestSeedWithoutAUsableMirrorFetchesAll(t *testing.T) {
 // The mirror's objects vanish between the lookup and the packing, as when a
 // rebuild swaps it. The check fetches all of it, and keeps when it can't.
 func TestSeedAMirrorThatVanishesWhileRead(t *testing.T) {
+	logDrops(t)
 	for name, noFetch := range map[string]bool{"remote delivers": false, "remote refuses": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newSeedFixture(t)
@@ -405,6 +438,7 @@ func TestSeedAMirrorThatVanishesWhileRead(t *testing.T) {
 // The local work runs past its limit. What was copied is thrown away and the
 // check fetches all of it, and keeps when it can't.
 func TestSeedPastItsLocalLimitFetchesAll(t *testing.T) {
+	logDrops(t)
 	saved := seedLocalLimit
 	t.Cleanup(func() { seedLocalLimit = saved })
 	f := newSeedFixture(t)
@@ -427,6 +461,7 @@ func TestSeedPastItsLocalLimitFetchesAll(t *testing.T) {
 // Every borrower on the host reads the mirror, so a pass leaves each file in
 // it as it was, whether it takes all it needs from there or a part.
 func TestSeedLeavesTheMirrorAsItWas(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.feature(t)
 	f.makeMirror(t)
@@ -443,6 +478,7 @@ func TestSeedLeavesTheMirrorAsItWas(t *testing.T) {
 // Refs can name tags, and tags can name files and trees. A ref on a file or a
 // tree isn't a commit's history: it's fetched by itself and stops nothing.
 func TestSeedRefsThatNameNoCommit(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.history(t)
 	f.feature(t)
@@ -463,6 +499,7 @@ func TestSeedRefsThatNameNoCommit(t *testing.T) {
 // Which histories the check reads for a branch that landed as another commit
 // and was then deleted, and that none of it is fetched.
 func TestSeedALandedBranchWithAPullRequest(t *testing.T) {
+	logDrops(t)
 	for _, c := range []struct {
 		name           string
 		amended, below bool
@@ -528,6 +565,7 @@ func TestSeedALandedBranchWithAPullRequest(t *testing.T) {
 
 // The scan behind destroy and cleanup brings main's history the same way.
 func TestSeedTheScansFetch(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.history(t)
 	f.makeMirror(t)

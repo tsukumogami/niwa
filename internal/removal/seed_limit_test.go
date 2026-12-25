@@ -22,6 +22,7 @@ import (
 // the unit stays when that can't be. A store with a limit of its own isn't
 // touched by what the first one used.
 func TestSeedTwoStoresOfAUnitShareTheLimit(t *testing.T) {
+	logDrops(t)
 	for _, c := range []struct {
 		name            string
 		shared, noFetch bool
@@ -130,6 +131,7 @@ func (f *seedFixture) newerBranches(t *testing.T, n int) {
 // already there. Its main is named all the same, or main's whole history
 // would come again.
 func TestSeedNamesTheMirrorsMainAmongManyNewerBranches(t *testing.T) {
+	logDrops(t)
 	f := newSeedFixture(t)
 	f.history(t)
 	f.feature(t)
@@ -149,6 +151,7 @@ func TestSeedNamesTheMirrorsMainAmongManyNewerBranches(t *testing.T) {
 // on the remote gets the answer it gets with every branch named, and with no
 // mirror at all.
 func TestSeedNamingTooFewCommitsOnlyCostsBytes(t *testing.T) {
+	logDrops(t)
 	for _, c := range []struct {
 		name    string
 		landed  bool
