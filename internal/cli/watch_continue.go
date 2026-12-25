@@ -744,7 +744,8 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 }
 
 // reviewWakePrecheck runs, before anything is stopped or fetched, every
-// check of the wake gate that only reads the instance: the settings sources
+// check of the wake gate that only reads the instance, after one of its own,
+// that nothing new stands at the top of the file system: the settings sources
 // the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
 // the staged digest, and the secrets check over every settings file in the
 // instance. Each refuses in the state the gate would give the same
@@ -759,6 +760,9 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // the digest first here gives the same state. A repository's settings file
 // is outside the digest, and both refuse an entry there as review-settings.
 func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
+	if err := rec.ReadPlaces.CheckTop(); err != nil {
+		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
+	}
 	if err := watch.CheckReviewSettingsSources(inst); err != nil {
 		return watchDefer(watchDeferReviewSettings, reapplyRefusedText)
 	}

@@ -222,7 +222,8 @@ func countLiveStaged(live map[string]bool) int {
 // resolveReviewPlan turns the resolved sandbox mode into a plan. "off" returns a
 // no-sandbox plan (the trusted path). "required" runs the capability probe and
 // returns a sandboxed plan on success, or a fail-closed refusal when the OS
-// sandbox cannot be enforced on this host.
+// sandbox cannot be enforced on this host, or Claude Code wouldn't hold a
+// session to it (checkSandboxedHost).
 func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 	if mode == "off" {
 		return reviewPlan{sandbox: false}, nil
@@ -241,6 +242,9 @@ func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 		}
 		return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
 			"  run `niwa setup-sandbox` once to enable it\n%s", err, sandboxbin.OffNote)
+	}
+	if err := checkSandboxedHostFunc(ctx); err != nil {
+		return reviewPlan{}, err
 	}
 	return reviewPlan{sandbox: true}, nil
 }

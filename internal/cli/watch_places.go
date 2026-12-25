@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -48,6 +52,64 @@ func goBuildDirs(ctx context.Context) []string {
 		return nil
 	}
 	return []string{env.GOROOT, env.GOMODCACHE, env.GOCACHE}
+}
+
+var (
+	// managedSettingsDirs are where Claude Code reads the host's managed
+	// settings, on Linux and on macOS; a variable so a test can make them up.
+	managedSettingsDirs = []string{"/etc/claude-code", "/Library/Application Support/ClaudeCode"}
+	// checkSandboxedHostFunc is a seam: the test suite never asks claude.
+	checkSandboxedHostFunc = checkSandboxedHost
+)
+
+// sandboxMinClaudeVersion is the first Claude Code build a sandboxed review is
+// started with: an older one doesn't know every key its sandbox is written
+// with, and drops what it doesn't know without a word.
+var sandboxMinClaudeVersion = [3]int{2, 1, 257}
+
+// checkSandboxedHost refuses to start or wake a sandboxed session on a host
+// where Claude Code wouldn't hold it to the sandbox niwa writes: the person's
+// or the host's own settings open it, or the build is too old. It names the
+// file and the key, never what the file holds.
+func checkSandboxedHost(ctx context.Context) error {
+	home, err := reviewHomeDir()
+	if err != nil {
+		return fmt.Errorf("finding your home directory, to read your Claude Code settings: %w", err)
+	}
+	if claudeconfig.IgnoredRelative(os.Getenv) {
+		return errors.New("CLAUDE_CONFIG_DIR isn't an absolute path, so niwa can't tell which settings Claude Code reads. Set it to one, or unset it, then run the command again")
+	}
+	files := []string{filepath.Join(claudeconfig.Dir(home, os.Getenv), "settings.json")}
+	for _, dir := range managedSettingsDirs {
+		files = append(files, filepath.Join(dir, "managed-settings.json"))
+		dropIns := filepath.Join(dir, "managed-settings.d")
+		entries, err := os.ReadDir(dropIns)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s can't be read, so niwa can't tell whether it lets commands out of the sandbox", dropIns)
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".json") {
+				files = append(files, filepath.Join(dropIns, e.Name()))
+			}
+		}
+	}
+	if err := watch.CheckOwnSandboxSettings(files...); err != nil {
+		return err
+	}
+	bin, err := lookClaude()
+	if err != nil {
+		return errors.New("claude binary not found in PATH, so its version can't be read")
+	}
+	least := fmt.Sprintf("%d.%d.%d", sandboxMinClaudeVersion[0], sandboxMinClaudeVersion[1], sandboxMinClaudeVersion[2])
+	out, err := retaskClaudeVersionFunc(ctx, bin)
+	ver, ok := parseClaudeVersion(out)
+	if err != nil || !ok {
+		return fmt.Errorf("the Claude Code version can't be read from claude --version, and a sandboxed review needs %s or later", least)
+	}
+	if versionBefore(ver, sandboxMinClaudeVersion) {
+		return fmt.Errorf("Claude Code %d.%d.%d is older than %s, which a sandboxed review needs. Update Claude Code, then run the command again", ver[0], ver[1], ver[2], least)
+	}
+	return nil
 }
 
 // errStagedEarlier is the refusal, in every command, of a session whose record

@@ -127,6 +127,11 @@ func TestMain(m *testing.M) {
 	// lastMessageAccountHome itself.
 	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
 	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// The check of a sandboxed review's host reads the person's own settings
+	// and asks claude for its version. The suite's host passes it, and a test
+	// about it puts the real check in over a made-up one
+	// (useSandboxedHostCheck).
+	checkSandboxedHostFunc = func(context.Context) error { return nil }
 	// The suite's caller has a controlling terminal, though a CI runner has
 	// none; a test about a caller with none calls noTerminal. The ancestry
 	// tests' child runs have one too, so only what they're about holds them.

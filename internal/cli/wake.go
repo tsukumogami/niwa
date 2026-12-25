@@ -1170,7 +1170,7 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 	if c.Review {
 		// Once per wake and outside the lock, as a follow-up resolves it.
 		if plan, err = reviewFollowupPlanFunc(ctx); err != nil {
-			fmt.Fprintf(out, "%s: not woken for wait %s: %s: the sandbox posture a review's settings are checked under can't be resolved\n", c.SessionID, a.WaitID, wakeReasonCantTell)
+			fmt.Fprintf(out, "%s: not woken for wait %s: %s: the sandbox posture a review's settings are checked under can't be resolved (%s)\n", c.SessionID, a.WaitID, wakeReasonCantTell, safeText(err.Error()))
 			logRefusedWake(home, c, a.WaitID, wakeReasonCantTell)
 			return
 		}

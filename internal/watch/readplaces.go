@@ -97,7 +97,7 @@ func (p *ReadPlaces) CheckTop() error {
 	}
 	for _, path := range closed {
 		if !slices.Contains(p.Closed, path) {
-			return fmt.Errorf("%s wasn't there when the session was staged, so its sandbox doesn't close it", path)
+			return fmt.Errorf("%s wasn't there when the session was staged, so its sandbox doesn't close it. If it can go, such as a disk mounted since, take it away and try again", path)
 		}
 	}
 	return nil
@@ -367,22 +367,31 @@ func CheckOwnSandboxSettings(files ...string) error {
 			continue
 		}
 		var doc struct {
-			Sandbox map[string]any `json:"sandbox"`
+			Sandbox struct {
+				ExcludedCommands          any
+				EnableWeakerNestedSandbox any
+				Filesystem                struct{ Disabled any }
+			}
 		}
 		if err != nil || json.Unmarshal(data, &doc) != nil {
 			return fmt.Errorf("%s can't be read, so niwa can't tell whether it lets commands out of the sandbox", path)
 		}
-		files, _ := doc.Sandbox["filesystem"].(map[string]any)
-		for key, v := range map[string]any{
-			"sandbox.excludedCommands":          doc.Sandbox["excludedCommands"],
-			"sandbox.enableWeakerNestedSandbox": doc.Sandbox["enableWeakerNestedSandbox"],
-			"sandbox.filesystem.disabled":       files["disabled"],
+		var keys []string
+		for _, k := range []struct {
+			name string
+			v    any
+		}{
+			{"sandbox.excludedCommands", doc.Sandbox.ExcludedCommands},
+			{"sandbox.enableWeakerNestedSandbox", doc.Sandbox.EnableWeakerNestedSandbox},
+			{"sandbox.filesystem.disabled", doc.Sandbox.Filesystem.Disabled},
 		} {
-			list, isList := v.([]any)
-			if v == nil || v == false || isList && len(list) == 0 {
-				continue
+			list, isList := k.v.([]any)
+			if k.v != nil && k.v != false && (!isList || len(list) > 0) {
+				keys = append(keys, k.name)
 			}
-			return fmt.Errorf("%s sets %s, which Claude Code applies to every session you start: a sandboxed review can't start with it, since it lets commands out of the sandbox. Take the key out of that file, then run the command again", path, key)
+		}
+		if len(keys) > 0 {
+			return fmt.Errorf("%s sets %s, which Claude Code applies to every session on this machine: a sandboxed review can't start with it, since it lets commands out of the sandbox. Take it out of that file, then run the command again", path, strings.Join(keys, ", "))
 		}
 	}
 	return nil

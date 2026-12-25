@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -31,7 +32,21 @@ func mustReadPlaces(in watch.ReadPlacesInput) *watch.ReadPlaces {
 	if err != nil {
 		panic(err)
 	}
+	p.Closed = slices.DeleteFunc(p.Closed, func(path string) bool { return path == placesLeaveOut })
 	return p
+}
+
+// placesLeaveOut is an entry at the top of the file system the lists above
+// leave out, as if it came after the session was staged (stageWithoutTop).
+var placesLeaveOut string
+
+func stageWithoutTop(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); err != nil {
+		t.Skipf("this machine has no %s for the list to miss", path)
+	}
+	placesLeaveOut = path
+	t.Cleanup(func() { placesLeaveOut = "" })
 }
 
 // recordedPlaces is the read list the staged record for the instance at inst

@@ -149,6 +149,9 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	if rec.ReadPlaces == nil {
 		return errStagedEarlier
 	}
+	if err := rec.ReadPlaces.CheckTop(); err != nil {
+		return err
+	}
 	merged, err := readReviewSettings(rec.InstancePath)
 	if err != nil {
 		return fmt.Errorf("its .claude/settings.json %w", errCannotRead)
@@ -158,6 +161,10 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	}
 	var checkOptions func([]string) error
 	if store != nil {
+		// A review's plan makes this check below.
+		if err := checkSandboxedHostFunc(ctx); err != nil {
+			return fmt.Errorf("%w (%v)", errPostureUnresolved, err)
+		}
 		if watch.VerifyDocumentSettings(merged, rec.InstancePath, *store, rec.ReadPlaces) != nil {
 			return errOtherSettings
 		}
@@ -210,7 +217,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 // errPostureUnresolved is checkOpenContained's refusal when this host's sandbox
 // or niwa's configuration keeps it from checking a review at all. Nothing is
 // known to be wrong with the review, so the way on is to fix that, not discard.
-var errPostureUnresolved = errors.New("the sandbox posture a review's settings are checked under can't be resolved")
+var errPostureUnresolved = errors.New("the sandbox posture a session's settings are checked under can't be resolved")
 
 // errOtherKotoHome is checkOpenContained's refusal when only KOTO_HOME keeps a
 // document session's settings from passing. The session is as niwa staged it,
@@ -372,6 +379,9 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		if err := watchOpenContainedFunc(ctx, rec, &store); err != nil {
 			if errors.Is(err, errOtherKotoHome) {
 				return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w", label, handle, err)
+			}
+			if errors.Is(err, errPostureUnresolved) {
+				return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w; the session is kept: fix that, then run niwa watch open %s again", label, handle, err, handle)
 			}
 			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %w. %s", label, handle, err, openRefusalAdvice(rec, err, discardDocumentAdvice(rec)))
 		}
