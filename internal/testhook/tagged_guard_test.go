@@ -25,10 +25,10 @@ import (
 // taggedRunners are the platforms of the jobs that run make test-functional.
 var taggedRunners = []struct{ goos, goarch string }{{"linux", "amd64"}, {"darwin", "arm64"}}
 
-// builtOnARunner reports whether a hosted runner compiles the file at path,
-// with or without the niwa_functional tag. It reads the name's platform
-// suffix as well as the build line.
-func builtOnARunner(t *testing.T, path string, tagged bool) bool {
+// builtOn lists the hosted runners that compile the file at path, with or
+// without the niwa_functional tag. It reads the name's platform suffix as well
+// as the build line.
+func builtOn(t *testing.T, path string, tagged bool) (runners []string) {
 	t.Helper()
 	for _, r := range taggedRunners {
 		ctx := build.Default
@@ -42,20 +42,22 @@ func builtOnARunner(t *testing.T, path string, tagged bool) bool {
 			t.Fatalf("%s: %v", path, err)
 		}
 		if ok {
-			return true
+			runners = append(runners, r.goos)
 		}
 	}
-	return false
+	return runners
 }
 
 // needsTag reports whether the test file at path is one go test ./... leaves
-// out for want of the niwa_functional tag.
+// out for want of the niwa_functional tag, on either hosted runner:
+// make test-tagged asks the same of the platform it runs on.
 func needsTag(t *testing.T, path string, expr constraint.Expr) bool {
 	t.Helper()
 	if !inReleaseBuild(expr) {
 		return true
 	}
-	return !builtOnARunner(t, path, false) && builtOnARunner(t, path, true)
+	untagged := builtOn(t, path, false)
+	return slices.ContainsFunc(builtOn(t, path, true), func(goos string) bool { return !slices.Contains(untagged, goos) })
 }
 
 // taggedFaults lists the tagged test files under root and says what
@@ -79,8 +81,8 @@ func taggedFaults(t *testing.T, root string, packages []string, pattern *regexp.
 		}
 		rel = filepath.ToSlash(rel)
 		files = append(files, rel)
-		if !builtOnARunner(t, path, true) {
-			faults = append(faults, fmt.Sprintf("%s: no hosted runner builds it with the niwa_functional tag; change its build line", rel))
+		if len(builtOn(t, path, true)) == 0 {
+			faults = append(faults, fmt.Sprintf("%s: no hosted runner builds it with the niwa_functional tag; change its build line or the platform in its name", rel))
 		}
 		if pkg := "./" + filepath.ToSlash(filepath.Dir(rel)); !slices.Contains(packages, pkg) {
 			faults = append(faults, fmt.Sprintf("%s: add %s to TAGGED_TEST_PACKAGES in the Makefile", rel, pkg))
@@ -97,7 +99,11 @@ func taggedFaults(t *testing.T, root string, packages []string, pattern *regexp.
 			name := fn.Name.Name
 			isTest := strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Example") || strings.HasPrefix(name, "Fuzz")
 			if isTest && !pattern.MatchString(name) {
-				faults = append(faults, fmt.Sprintf("%s: %s doesn't match %s, the tests make test-tagged runs; rename it", rel, name, pattern))
+				fix := "rename it"
+				if !strings.HasPrefix(name, "Test") {
+					fix = "make it a test with such a name"
+				}
+				faults = append(faults, fmt.Sprintf("%s: %s doesn't match %s, the tests make test-tagged runs; %s", rel, name, pattern, fix))
 			}
 		}
 	}
@@ -144,10 +150,11 @@ func TestGuard_TaggedFaultsAreFound(t *testing.T) {
 		{"an untagged test", "b/b_test.go", "package b\n\nfunc TestB(t *testing.T) {}\n", false, ""},
 		{"a release test", "b/b_test.go", "//go:build !niwa_functional\n\npackage b\n\nfunc TestB(t *testing.T) {}\n", false, ""},
 		{"a release test for Windows", "b/b_windows_test.go", "//go:build !niwa_functional\n\npackage b\n", false, ""},
-		{"a test Linux runs without the tag", "b/b_test.go", "//go:build linux || niwa_functional\n\npackage b\n\nfunc TestB(t *testing.T) {}\n", false, ""},
+		{"a test both runners build without the tag", "b/b_test.go", "//go:build unix || niwa_functional\n\npackage b\n\nfunc TestB(t *testing.T) {}\n", false, ""},
+		{"a test only macOS needs the tag for", "b/b_test.go", "//go:build linux || niwa_functional\n\n" + good, true, "add ./b to TAGGED_TEST_PACKAGES"},
 		{"another package", "b/b_test.go", "//go:build niwa_functional\n\n" + good, true, "add ./b to TAGGED_TEST_PACKAGES"},
 		{"a name the pattern misses", "a/a_test.go", "//go:build niwa_functional\n\npackage a\n\nfunc TestA(t *testing.T) {}\n", true, "TestA doesn't match"},
-		{"an example the pattern misses", "a/a_test.go", "//go:build niwa_functional\n\npackage a\n\nfunc ExampleA() {}\n", true, "ExampleA doesn't match"},
+		{"an example the pattern misses", "a/a_test.go", "//go:build niwa_functional\n\npackage a\n\nfunc ExampleA() {}\n", true, "make it a test with such a name"},
 		{"a platform no runner has", "a/a_test.go", "//go:build windows && niwa_functional\n\n" + good, true, "no hosted runner builds it"},
 		{"a platform suffix no runner has", "a/a_windows_test.go", "//go:build niwa_functional\n\n" + good, true, "no hosted runner builds it"},
 		{"a second tag", "a/a_test.go", "//go:build live && niwa_functional\n\n" + good, true, "no hosted runner builds it"},

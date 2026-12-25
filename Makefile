@@ -44,9 +44,10 @@ test-deciding-time:
 # go test ./... leaves out. Their names start with TestFunctional_ and their
 # packages are listed here; internal/testhook's guard fails for a tagged test
 # that misses either. go test exits 0 when nothing matches and when a test
-# skips, so the check also fails unless each tagged test passed, by name. The
-# tagged files are those go list names only with the tag: the listing without
-# it goes in twice, and uniq -u keeps the lines that are there once.
+# skips, so the check also fails unless each tagged test passed, by name, and
+# none skipped, a subtest included. The tagged files are those go list names
+# only with the tag: the listing without it goes in twice, and uniq -u keeps
+# the lines that are there once.
 TAGGED_TEST_PACKAGES := ./internal/buildinfo ./internal/cli ./internal/testhook ./internal/workspace
 TAGGED_TEST_PATTERN := ^TestFunctional_
 LIST_TEST_FILES = -f '{{$$d := .Dir}}{{range .TestGoFiles}}{{$$d}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$$d}}/{{.}}{{"\n"}}{{end}}' ./...
@@ -57,6 +58,7 @@ TAGGED_TESTS = { plain=$$(go list $(LIST_TEST_FILES)); all=$$(go list -tags niwa
 	passed=$$(printf '%s\n' "$$out" | sed -n 's/^--- PASS: \([^ ]*\) .*/\1/p'); \
 	for name in $$want; do printf '%s\n' "$$passed" | grep -qxF "$$name" || \
 		{ echo "test-tagged: $$name didn't run and pass" >&2; st=1; }; done; \
+	if printf '%s\n' "$$out" | grep '^ *--- SKIP: ' >/dev/null; then echo "test-tagged: a test skipped, and nothing else in CI runs it" >&2; st=1; fi; \
 	wanted=$$(printf '%s\n' "$$want" | grep -c .); ran=$$(printf '%s\n' "$$passed" | grep -c .); \
 	echo "test-tagged: $$ran tests passed; the tagged files hold $$wanted"; \
 	[ $$st -eq 0 ] && [ $$wanted -gt 0 ] && [ $$ran -ge $$wanted ] || { echo "test-tagged: failed" >&2; false; }; }

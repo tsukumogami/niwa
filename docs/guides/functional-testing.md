@@ -35,7 +35,8 @@ macOS. Give such a test a name that starts with `TestFunctional_`, and list its
 package in the Makefile's `TAGGED_TEST_PACKAGES`; a guard in
 `internal/testhook` fails under plain `go test` for one that misses either, or
 whose build line no hosted runner meets. The check fails unless every tagged
-test ran and passed, so one that skips fails it too.
+test ran and passed, so one that skips fails it too, a subtest
+included.
 
 On Linux, `make test-functional` then makes the same check as
 `make test-deciding-time`: how long the session watcher takes to decide,

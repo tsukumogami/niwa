@@ -87,6 +87,7 @@ func TestTaggedTargetRefusesTestsThatDidNotRun(t *testing.T) {
 	}{
 		{"both pass", a + b + "PASS\n", "0", "", true},
 		{"one skips", a + "--- SKIP: TestFunctional_B (0.00s)\nPASS\n", "0", "TestFunctional_B", false},
+		{"a subtest skips", a + "    --- SKIP: TestFunctional_A/x (0.00s)\n" + b + "PASS\n", "0", "", false},
 		{"one wasn't picked", b + "PASS\n", "0", "TestFunctional_A", false},
 		{"none was picked", "testing: warning: no tests to run\nPASS\n", "0", "TestFunctional_A", false},
 		{"one fails", a + "--- FAIL: TestFunctional_B (0.00s)\nFAIL\n", "1", "TestFunctional_B", false},
