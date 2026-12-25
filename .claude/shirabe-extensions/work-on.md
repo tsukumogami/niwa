@@ -92,9 +92,12 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR`, because almost any niwa command can start a session
   watcher when its `HOME` has a session marked as watched and no watcher is running. Here that
   would be the build under test, still running after the check. The folder and `niwa-test` are
-  removed when the check passes, fails or is stopped with HUP, INT or TERM. The three tests of the output are CI's, including their gap:
-  `niwa()` also matches the generated completion functions, so a renamed wrapper still passes this check; fix CI and this line together when
-  tsukumogami/niwa#309 is fixed)
+  removed when the check passes, fails or is stopped with HUP, INT or TERM. The folder is below
+  `/tmp`, not `TMPDIR`, because niwa behaves differently below a `.claude` or `.niwa` folder, and
+  the outer parentheses keep a pasted line from changing your shell's traps or closing it. The
+  three tests of the output are CI's, including their gap: `niwa()` also matches the generated
+  completion functions, so a renamed wrapper still passes this check; fix CI and this line together
+  when tsukumogami/niwa#309 is fixed)
 
 ### Settling a timeout on hosted CI
 
@@ -214,7 +217,9 @@ a path that selects one of the three, when `koto-tests` isn't selected beside th
 exists. It also runs three of the Makefile's targets with a stand-in `go`: `test-functional`
 has to run the tagged unit tests, on Linux check the deciding time, and run the suite, and fail when
 any of them does; `test-tagged` and `test-deciding-time` have to fail when a test of theirs skips or
-doesn't run. It checks nothing else in the
+doesn't run. It runs the map's shell-init command with a stand-in `go` and niwa: the caller's `HOME`
+and the three variables must not reach niwa, each bad output must fail it, nothing may be left
+behind, and this file must show the same command. It checks nothing else in the
 Makefile, nor what the job's setup steps do, and can't notice a unit test
 that newly skips (the functional suite itself fails in CI on a skip it doesn't declare). A change to
 either of these two files, to the workflow or to `scripts/ci/**` starts the workflow, which runs it.
