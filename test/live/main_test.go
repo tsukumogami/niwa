@@ -17,9 +17,9 @@ import (
 // was running before: a background worker gets that daemon's environment.
 //
 // It doesn't add kotoenv.Guard's wrapper, a koto in a temporary folder put first
-// on PATH. A live test can start that daemon, which outlives the run: its later
-// sessions would look for koto in a folder that is gone, and until then get a
-// koto that refuses to start when they set a session backend of their own.
+// on PATH, which refuses to start when a session backend is set. A live test can
+// start that daemon, which takes this PATH and also serves sessions that aren't
+// the tests': one with a backend of its own would find its koto refused.
 // TestKotoSeesNoCallerSessionBackend is what fails when a setting gets through.
 func TestMain(m *testing.M) {
 	if err := kotoenv.Clear(); err != nil {
