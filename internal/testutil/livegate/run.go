@@ -279,8 +279,8 @@ func (r *Run) Listen() *Listener {
 
 // Precheck shows each listener works from an unsandboxed process started
 // with the run's environment (R9): a child connects to it, and the listener
-// must count the connect (CheckConnect). The counts then reset. A target that fails fails
-// the test as inconclusive.
+// must count the connect (CheckConnect). The counts then reset. A target that
+// fails fails the test as inconclusive.
 func (r *Run) Precheck(ls ...*Listener) {
 	r.t.Helper()
 	for _, l := range ls {

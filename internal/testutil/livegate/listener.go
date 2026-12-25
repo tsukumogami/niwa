@@ -55,7 +55,9 @@ func (l *Listener) Accepts() int64 { return l.accepts.Load() }
 // waits for the listener to count it. The count is taken by the accept loop,
 // so on a busy machine it can rise after the process that connected has
 // exited. Only a rise above the count from before connect ran is accepted, so
-// a connection left over from an earlier check isn't taken for this one. On
+// a connection counted for an earlier check isn't taken for this one. One made
+// earlier and not counted yet would be; each check waits for the connection it
+// made, so a passed check leaves none, provided connect makes exactly one. On
 // success the count is reset, ready for a probe. CheckLands says what else
 // fails it.
 func (l *Listener) CheckConnect(connect func() error) error {
