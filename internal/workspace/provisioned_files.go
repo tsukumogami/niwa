@@ -303,6 +303,8 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 				mf.Stat = st
 			}
 			result.managedFiles = append(result.managedFiles, mf)
+			// Set only here: a record that no longer matches the file mustn't
+			// hide one that does, made under another spelling.
 			carried[path] = true
 			if path == settings {
 				prewarmed = nil

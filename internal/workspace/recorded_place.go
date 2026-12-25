@@ -11,8 +11,8 @@ import (
 
 // The state records a managed file under the path the apply was given. The
 // same file can be recorded through a link and written at the real path, and
-// a link can have moved since the record was made. So two recorded paths are
-// compared by the places they name, never as text.
+// a link can have moved since the record was made. So what decides whether a
+// recorded file is deleted compares the places the paths name.
 
 // recordedPlace returns the place path names: its folder with every link
 // resolved, and its last name as given, because removing a path that is a
@@ -75,7 +75,8 @@ func (s *placeSet) add(path string) {
 	}
 }
 
-// has reports whether path, as given or by its place, is in the set.
+// has looks path up as it is given and resolves nothing: the caller asks for
+// the recorded path, for its recordedPlace, or for both.
 func (s *placeSet) has(path string) bool {
 	return s.paths[filepath.Clean(path)]
 }
@@ -90,6 +91,21 @@ func (s *placeSet) hasFile(info fs.FileInfo) bool {
 		}
 	}
 	return false
+}
+
+// recordsOf returns the records of prior that name the file at path, under any
+// spelling. It doesn't open the file, which may be one niwa can't read.
+func recordsOf(prior []ManagedFile, path string) []ManagedFile {
+	file := newPlaceSet()
+	file.add(path)
+	var records []ManagedFile
+	for _, mf := range prior {
+		place, err := recordedPlace(mf.Path)
+		if file.has(mf.Path) || err == nil && file.has(place) {
+			records = append(records, mf)
+		}
+	}
+	return records
 }
 
 // staleFiles sorts the recorded files that a run neither wrote nor refused to

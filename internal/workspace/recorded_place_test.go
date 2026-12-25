@@ -344,17 +344,24 @@ func TestCleanRemovedFilesKeepsAWorktreeFileItCouldNotHash(t *testing.T) {
 	if err := os.WriteFile(env, []byte("FOO=v1\n"), 0o200); err != nil {
 		t.Fatal(err)
 	}
-	in.existingState = &InstanceState{ManagedFiles: managed(env)}
-	files, err := a.refreshWorktreeEnvs(in)
-	if err != nil {
-		t.Fatal(err)
+	link := filepath.Join(t.TempDir(), "worktree")
+	linkTo(t, worktreePath, link)
+	for _, recorded := range []string{env, filepath.Join(link, ".local.env")} {
+		in.existingState = &InstanceState{ManagedFiles: managed(recorded)}
+		files, err := a.refreshWorktreeEnvs(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(pathsOf(files), recorded) {
+			t.Errorf("the record %s isn't among %v", recorded, pathsOf(files))
+		}
+		a.cleanRemovedFiles(in.instanceRoot, in.existingState, &pipelineResult{managedFiles: files})
+		a.Reporter.FlushDeferred()
+		if !strings.Contains(printed.String(), "could not hash") {
+			t.Fatalf("the file was hashed after all; printed %q", printed)
+		}
+		wantThere(t, env)
 	}
-	a.cleanRemovedFiles(in.instanceRoot, in.existingState, &pipelineResult{managedFiles: files})
-	a.Reporter.FlushDeferred()
-	if !strings.Contains(printed.String(), "could not hash") {
-		t.Fatalf("the file was hashed after all; printed %q", printed)
-	}
-	wantThere(t, env)
 }
 
 // With one file recorded under both spellings, the record that still matches
