@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/testutil/stall"
 )
 
 // Helper processes: the test binary re-executes itself with helperEnv set
@@ -269,63 +271,6 @@ func TestUpdateWaitsForTheLock(t *testing.T) {
 	assertKeys(t, mustLoad(t, dir, id), "A", "B")
 }
 
-// stallAttempts caps how often inTime repeats an attempt.
-const stallAttempts = 5
-
-// inTime runs attempt, which returns how long the measured call took, and
-// fails the test when that is over limit. The one excuse is a stalled machine:
-// a clock runs beside each attempt, and when its longest stall accounts for
-// the whole overrun the attempt is repeated, at most stallAttempts times in
-// all. Any other overrun fails at once, one from a slow disk included: the
-// clock sees only that goroutines weren't run.
-func inTime(t *testing.T, limit time.Duration, attempt func() time.Duration) {
-	t.Helper()
-	var missed []string
-	for range stallAttempts {
-		stop := stallClock()
-		took := attempt()
-		stalled := stop()
-		if took <= limit {
-			return
-		}
-		missed = append(missed, fmt.Sprintf("%s (longest stall of the machine %s)", took, stalled))
-		if took-stalled > limit {
-			break
-		}
-	}
-	t.Fatalf("took longer than %s: %s", limit, strings.Join(missed, ", "))
-}
-
-// stallClock ticks until the returned function is called, which returns the
-// longest a tick came late.
-func stallClock() (stop func() time.Duration) {
-	const tick = 5 * time.Millisecond
-	quit, longest := make(chan struct{}), make(chan time.Duration, 1)
-	started := make(chan struct{})
-	go func() {
-		var most time.Duration
-		last := time.Now()
-		close(started)
-		for {
-			time.Sleep(tick)
-			now := time.Now()
-			most = max(most, now.Sub(last)-tick)
-			last = now
-			select {
-			case <-quit:
-				longest <- most
-				return
-			default:
-			}
-		}
-	}()
-	<-started
-	return func() time.Duration {
-		close(quit)
-		return <-longest
-	}
-}
-
 func TestUpdateGivesUpOnALockHeldTooLong(t *testing.T) {
 	dir := isolate(t)
 	id := testIdentity()
@@ -334,7 +279,7 @@ func TestUpdateGivesUpOnALockHeldTooLong(t *testing.T) {
 	holdLock(t, dir)
 
 	// Scheduler slack on top of the bound plus one poll interval.
-	inTime(t, lockTimeout+lockPoll+150*time.Millisecond, func() time.Duration {
+	stall.InTime(t, lockTimeout+lockPoll+150*time.Millisecond, func() time.Duration {
 		start := time.Now()
 		err := Update(dir, id, map[string]Entry{"B": entry("b", time.Now(), "2")}, nil, false)
 		waited := time.Since(start)
@@ -357,7 +302,7 @@ func TestLoadTakesNoLock(t *testing.T) {
 	mustUpdate(t, dir, id, map[string]Entry{"A": entry("a", time.Now(), "1")}, nil, false)
 	holdLock(t, dir)
 
-	inTime(t, 200*time.Millisecond, func() time.Duration {
+	stall.InTime(t, 200*time.Millisecond, func() time.Duration {
 		start := time.Now()
 		got := mustLoad(t, dir, id)
 		waited := time.Since(start)
