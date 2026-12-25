@@ -3,7 +3,6 @@ package cli
 import (
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/gate"
@@ -15,10 +14,6 @@ import (
 func TestGateHookRelativePatterns(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
-	// Time to spare, so a busy host can't change an answer.
-	watchdog := gateWatchdog
-	gateWatchdog = time.Minute
-	t.Cleanup(func() { gateWatchdog = watchdog })
 	writeFileForCLITest(t, filepath.Join(inst, ".claude/settings.json"), "{}")
 	writeFileForCLITest(t, filepath.Join(inst, "docs/a.md"), "{}")
 	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
@@ -54,9 +49,6 @@ func TestGateHookRelativePatterns(t *testing.T) {
 func TestGateHookRelativePatternsPolicyFailure(t *testing.T) {
 	inst, _ := policyFailureWorkspace(t, gateBadOperation, "")
 	writeFileForCLITest(t, filepath.Join(inst, ".claude/settings.json"), "{}")
-	watchdog := gateWatchdog
-	gateWatchdog = time.Minute
-	t.Cleanup(func() { gateWatchdog = watchdog })
 	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
 		t.Setenv("CLAUDE_CODE_SHELL", shell)
 		for _, before := range []string{``, `niwa version; `, `git log; `} {
