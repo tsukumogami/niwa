@@ -50,10 +50,12 @@ func TestAFileNestedTooDeeplyIsAnOrdinaryAnswer(t *testing.T) {
 			}
 			said := false
 			for _, r := range v.Reasons {
-				said = said || strings.Contains(r.Evidence, path+words)
+				// A verdict cuts a long error short, so behind a long temporary
+				// path only the start of the words is sure to be there.
+				said = said || strings.Contains(r.Evidence, path+" is nested too deeply")
 			}
 			if v.Verdict != "keep" || !said {
-				t.Errorf("RemovalVerdict gave %s with %+v, want keep and a reason saying %q", v.Verdict, v.Reasons, path+words)
+				t.Errorf("RemovalVerdict gave %s with %+v, want keep and a reason saying %q", v.Verdict, v.Reasons, path+" is nested too deeply")
 			}
 		})
 	}
