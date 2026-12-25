@@ -12,12 +12,14 @@ import (
 )
 
 // TestMain unsets the calling shell's koto session settings before any test
-// runs, so neither niwa nor claude, nor a koto either of them starts, inherits
-// one, whether the tests run through `make test-live` or `go test -tags live`.
+// runs, so no process the tests start inherits one, whether they run through
+// `make test-live` or `go test -tags live`. It can't reach a claude daemon that
+// was running before: a background worker gets that daemon's environment.
 //
-// It doesn't add kotoenv.Guard's wrapper. The wrapper is a file in a temporary
-// folder put first on PATH, and a live test can start claude's background
-// daemon, which would keep that PATH after the run has removed the folder.
+// It doesn't add kotoenv.Guard's wrapper, a koto in a temporary folder put first
+// on PATH. A live test can start that daemon, which outlives the run: its later
+// sessions would look for koto in a folder that is gone, and until then get a
+// koto that refuses to start when they set a session backend of their own.
 // TestKotoSeesNoCallerSessionBackend is what fails when a setting gets through.
 func TestMain(m *testing.M) {
 	if err := kotoenv.Clear(); err != nil {
