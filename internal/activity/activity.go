@@ -143,13 +143,19 @@ type Result struct {
 	FirstAt time.Time
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
-	// turn, unless Continued says otherwise, and an empty result means no turn
-	// exists at all.
+	// turn, unless Continued or OpenedUnlabelled says otherwise, and an empty
+	// result means no turn exists at all.
 	Whole bool
 	// Continued is true when a compaction summary comes before the first
 	// human-labelled turn. In a whole read, that turn is then not the opening
 	// turn. It means nothing for a read that isn't whole.
 	Continued bool
+	// OpenedUnlabelled is true when a prompt with no label comes before the
+	// first human-labelled turn of a whole read: a slash command, or any other
+	// one Claude Code didn't mark as its own. That prompt opened the
+	// transcript, so the turn is then not the opening turn. Always false for a
+	// read that isn't whole.
+	OpenedUnlabelled bool
 }
 
 // entry is the projection a transcript line is decoded into. It holds the
@@ -278,6 +284,8 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 		// entry nothing labels may be a prompt, unless Claude Code marked it
 		// as its own, as it does the caveat it writes before a command.
 		begun bool
+		// labelled is whether a human-labelled turn came before.
+		labelled bool
 	)
 	limit := now.Add(FutureSlack)
 	possible := func(p Possible) {
@@ -324,7 +332,14 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 			if command == typedCommand || command == askedCompaction {
 				possible(Possible{At: at, Turn: -1, Command: true, Opening: command == typedCommand && res.Whole && !begun})
 			}
-			begun = begun || kind != lineOther || command != noCommand || doubt && !markedLine(line)
+			// An entry that isn't a command is decoded once more to look for
+			// the marks, so only where the answer still changes something.
+			opens := res.Whole && !labelled && !res.OpenedUnlabelled
+			unlabelled := kind == lineOther && (!begun || opens) &&
+				(command == typedCommand || doubt && !markedLine(line))
+			res.OpenedUnlabelled = res.OpenedUnlabelled || opens && unlabelled
+			labelled = labelled || t.Human
+			begun = begun || kind != lineOther || command != noCommand || unlabelled
 			if bounds {
 				last = at
 			}
@@ -553,8 +568,9 @@ func ProgramEntries(times ...time.Time) []Entry {
 // isn't dated more than FutureSlack after now. The opening turn is the first
 // human-labelled turn of a transcript read from its start: in a session niwa
 // dispatched it is the dispatch prompt, which Claude Code labels exactly like
-// typing. A transcript with a compaction summary before that turn no longer
-// holds its opening turn (Result.Continued). The opening turn's line is never
+// typing. It isn't the opening turn, and counts, when a compaction summary
+// comes before it (Result.Continued) or a prompt with no label does
+// (Result.OpenedUnlabelled). The opening turn's line is never
 // unreadable for length: a command-line argument is capped well under MaxLine.
 //
 // ledger is when programs put prompts of their own into the transcript (the
@@ -859,14 +875,21 @@ func latestAnswer(res Result, now time.Time) (time.Time, bool) {
 // a scan found, the turn a command run now is running in, is a person's by
 // the same rule Resolve applies: human-labelled and readable, not the opening
 // turn, not dated past FutureSlack after now, and neither claimed by a ledger
-// entry (as a program's or as unattributed) nor in an ambiguous window. Anything less certain is false: a scan
-// that didn't read the transcript from its start (the claims could reach
-// turns it didn't see), a scan with no turn, and a latest turn that is
-// something else (a self-wake, a message from another session, a task
-// notification, an unreadable line). Tool results and answers to permission
-// prompts carry no origin labels, so they are never the latest turn, and
-// Result.Answers isn't read: answering a prompt isn't typing one.
+// entry (as a program's or as unattributed) nor in an ambiguous window. It is
+// stricter in one thing: it takes the first human-labelled turn for the
+// opening one even after a prompt with no label (Result.OpenedUnlabelled).
+// Resolve's mistake there would only keep a session longer, while this one's
+// would let a program's prompt pass for a person's word.
+//
+// Anything less certain is false: a scan that didn't read the transcript from
+// its start (the claims could reach turns it didn't see), a scan with no turn,
+// and a latest turn that is something else (a self-wake, a message from
+// another session, a task notification, an unreadable line). Tool results and
+// answers to permission prompts carry no origin labels, so they are never the
+// latest turn, and Result.Answers isn't read: answering a prompt isn't typing
+// one.
 func PersonTyped(res Result, now time.Time, ledger ...Entry) bool {
+	res.OpenedUnlabelled = false
 	if !res.Whole || len(res.Turns) == 0 {
 		return false
 	}
@@ -902,9 +925,10 @@ type candidate struct {
 }
 
 // openingTurn is the index in Result.Turns of the transcript's opening turn,
-// the first human-labelled one of a whole read that holds it, or -1.
+// the first human-labelled one of a whole read that holds it, or -1. A
+// transcript a compaction summary or a prompt with no label opened has none.
 func openingTurn(res Result) int {
-	if !res.Whole || res.Continued {
+	if !res.Whole || res.Continued || res.OpenedUnlabelled {
 		return -1
 	}
 	return slices.IndexFunc(res.Turns, func(t Turn) bool { return t.Readable && t.Human })
