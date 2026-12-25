@@ -265,14 +265,14 @@ func TestTheLoginItemsFoldersCountUntilThereIsARecord(t *testing.T) {
 }
 
 // Any command but dispatch and observe's says a line about the folders once
-// for the account, whichever of the two it is; observe's say theirs each time.
+// for the account, each of the two by itself; observe's say theirs each time.
 func TestAnOrdinaryCommandSaysTheFoldersOnce(t *testing.T) {
 	home := watchedHome(t)
 	useAccountFolders(t)
 	t.Setenv("XDG_STATE_HOME", ownFolder(t))
 	// Dispatch says its own line, so its hook neither says one ahead of it
 	// nor uses up the once.
-	if out := runRootHook(t, dispatchCmd); out != "" || observe.FoldersTold(home) {
+	if out := runRootHook(t, dispatchCmd); out != "" || observe.FoldersTold(home, observe.FoldersRefused) {
 		t.Fatalf("dispatch's hook said it ahead of dispatch: %q", out)
 	}
 	if out := runRootHook(t, listCmd); !strings.HasPrefix(out, watcherNotStartedFoldersLine) {
@@ -286,18 +286,22 @@ func TestAnOrdinaryCommandSaysTheFoldersOnce(t *testing.T) {
 			t.Fatalf("an observe command: %q", out)
 		}
 	}
-	if !observe.FoldersTold(home) {
+	if !observe.FoldersTold(home, observe.FoldersRefused) {
 		t.Fatal("no mark was kept")
 	}
 
-	// A replacement on the defaults is the other of the two.
+	// A replacement on the defaults is the other of the two, and a program
+	// that was refused before doesn't use it up.
 	f := newReplaceFixture(t, "0.66.0", "0.59.1")
 	useAccountFolders(t)
-	if out := runRootHook(t, listCmd); !strings.Contains(out, watcherDefaultedLine) || !observe.FoldersTold(f.home) {
+	if err := observe.MarkFoldersTold(f.home, observe.FoldersRefused); err != nil {
+		t.Fatal(err)
+	}
+	if out := runRootHook(t, listCmd); !strings.Contains(out, watcherDefaultedLine) || !observe.FoldersTold(f.home, observe.FoldersDefaulted) {
 		t.Fatalf("the first replacement: %q", out)
 	}
 	g := newReplaceFixture(t, "0.66.0", "0.59.1")
-	if err := observe.MarkFoldersTold(g.home); err != nil {
+	if err := observe.MarkFoldersTold(g.home, observe.FoldersDefaulted); err != nil {
 		t.Fatal(err)
 	}
 	if out := runRootHook(t, listCmd); out != "niwa: replaced the session watcher from niwa 0.59.1 with niwa 0.66.0\n" {
@@ -309,7 +313,7 @@ func TestAnOrdinaryCommandSaysTheFoldersOnce(t *testing.T) {
 func TestAMarkThatCantBeWrittenFailsNoCommand(t *testing.T) {
 	prev := markFoldersTold
 	t.Cleanup(func() { markFoldersTold = prev })
-	markFoldersTold = func(string) error { return errors.New("read-only file system") }
+	markFoldersTold = func(string, observe.FoldersNotice) error { return errors.New("read-only file system") }
 	watchedHome(t)
 	useAccountFolders(t)
 	t.Setenv("XDG_STATE_HOME", ownFolder(t))
@@ -567,6 +571,36 @@ func TestAtLogin_OnRecordsTheFolders(t *testing.T) {
 			mustAtLogin(t, observeAtLoginOnCmd)
 			wantRecorded(t, e.home, captured)
 			mustAtLogin(t, observeAtLoginOffCmd)
+			wantRecorded(t, e.home, captured)
+		})
+	}
+}
+
+// Folders that only an item installed before there was a record holds are
+// recorded when off, or an on that then fails, removes that item.
+func TestAtLogin_AnOlderItemsFoldersOutliveIt(t *testing.T) {
+	for _, driver := range loginDriverNames {
+		t.Run(string(driver), func(t *testing.T) {
+			e := newLoginTestEnv(t, driver)
+			captured := observe.WatcherFolders{"XDG_CONFIG_HOME": filepath.Join(e.home, "xdg")}
+			olderItem := func() {
+				t.Helper()
+				mustAtLogin(t, observeAtLoginOnCmd)
+				if _, err := observe.RemoveWatcherFolders(e.home); err != nil {
+					t.Fatal(err)
+				}
+			}
+			olderItem()
+			if out := mustAtLogin(t, observeAtLoginOffCmd); !strings.Contains(out, "Its folders are recorded") {
+				t.Fatalf("off = %q", out)
+			}
+			wantRecorded(t, e.home, captured)
+
+			olderItem()
+			e.fake.job = func() int { return 3 }
+			if _, _, err := atLogin(t, observeAtLoginOnCmd); err == nil {
+				t.Fatal("on passed with a failed run")
+			}
 			wantRecorded(t, e.home, captured)
 		})
 	}

@@ -176,7 +176,7 @@ const watcherDefaultedLine = "niwa: no folders are recorded for the session watc
 type foldersVoice int
 
 const (
-	// foldersOnce says it once for the account: any command.
+	// foldersOnce says each line once for the account: any command.
 	foldersOnce foldersVoice = iota
 	// foldersEachTime says it each time: the niwa observe commands.
 	foldersEachTime
@@ -204,23 +204,23 @@ var markFoldersTold = observe.MarkFoldersTold
 
 // sayFolders prints out's line about the folders, if it has one. A choice
 // that can't be used is said by every command, like any other fault of the
-// watcher's; the rest is news only once. A mark that can't be written costs
+// watcher's; the other two are each news only once. A mark that can't be written costs
 // the line again at the next command, and nothing else.
 func sayFolders(stderr io.Writer, home string, out watcherOutcome, voice foldersVoice) {
-	line := out.refusedLine
+	line, notice := out.refusedLine, observe.FoldersRefused
 	if out.defaulted {
-		line = watcherDefaultedLine
+		line, notice = watcherDefaultedLine, observe.FoldersDefaulted
 	}
 	if line == "" || (voice == foldersLater && !out.defaulted) {
 		return
 	}
 	once := voice == foldersOnce && (out.defaulted || out.refusedCaller)
-	if once && observe.FoldersTold(home) {
+	if once && observe.FoldersTold(home, notice) {
 		return
 	}
 	fmt.Fprintln(stderr, line)
 	if once {
-		_ = markFoldersTold(home)
+		_ = markFoldersTold(home, notice)
 	}
 }
 
@@ -479,7 +479,7 @@ func renewWatcher(home string) (string, error) {
 // a person ran it, so the folders it captured are the account's.
 type loginFolders struct {
 	home string
-	// had and hadOK are the record before on wrote its own.
+	// had is the record undo writes and hadOK that there is one.
 	had   observe.WatcherFolders
 	hadOK bool
 	// before is the folders a watcher would have had, and pid the watcher
@@ -489,13 +489,32 @@ type loginFolders struct {
 	pid     int
 }
 
+// loginItemOnlyFolders is folders that aren't the defaults and that only the
+// login item holds, with no record: at-login on and off remove the item, and a
+// person chose them. ok is false when there are none, or the item can't be
+// read.
+func loginItemOnlyFolders(home string) (set observe.WatcherFolders, ok bool) {
+	if _, recorded, err := observe.ReadWatcherFolders(home); recorded || err != nil {
+		return nil, false
+	}
+	env, ok, err := scheduler.LoginEnv(home, observe.WatcherFolderNames)
+	if err != nil || !ok || len(ownFolders(home, env)) == 0 {
+		return nil, false
+	}
+	return env, true
+}
+
 // newLoginFolders reads what is there before on changes anything. A record
-// that can't be read is an error: on couldn't put it back if it failed.
+// that can't be read is an error: on couldn't put it back if it failed. An
+// older item's folders stand in for a record, since on removes that item.
 func newLoginFolders(home string) (*loginFolders, error) {
 	l := &loginFolders{home: home}
 	var err error
 	if l.had, l.hadOK, err = observe.ReadWatcherFolders(home); err != nil {
 		return nil, fmt.Errorf("%w; run `niwa observe folders set` first", err)
+	}
+	if !l.hadOK {
+		l.had, l.hadOK = loginItemOnlyFolders(home)
 	}
 	a, err := readAccountFolders(home)
 	l.before, l.unknown = a.set, err != nil
@@ -505,7 +524,8 @@ func newLoginFolders(home string) (*loginFolders, error) {
 	return l, nil
 }
 
-// undo puts the record back as it was.
+// undo puts the record back as it was, or records the folders only the item
+// that on removed had.
 func (l *loginFolders) undo() error {
 	if l.hadOK {
 		return observe.WriteWatcherFolders(l.home, l.had)

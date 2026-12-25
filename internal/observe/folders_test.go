@@ -125,13 +125,13 @@ func TestFoldersToldMark(t *testing.T) {
 	if err := hostdir.EnsureObserverTree(home); err != nil {
 		t.Fatal(err)
 	}
-	if FoldersTold(home) {
+	if FoldersTold(home, FoldersRefused) {
 		t.Fatal("told before anything was")
 	}
-	if err := MarkFoldersTold(home); err != nil {
+	if err := MarkFoldersTold(home, FoldersRefused); err != nil {
 		t.Fatal(err)
 	}
-	if !FoldersTold(home) {
-		t.Fatal("the mark isn't there")
+	if !FoldersTold(home, FoldersRefused) || FoldersTold(home, FoldersDefaulted) {
+		t.Fatal("the mark isn't there, or stands for the other line too")
 	}
 }

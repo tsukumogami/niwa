@@ -199,9 +199,11 @@ command run with those folders starts no watcher, so dispatched sessions
 aren't watched, and it leaves an older watcher running. A command run with
 none of the three set, from cron for example, still starts or replaces the
 watcher, on the defaults. `niwa dispatch` and the `niwa observe` commands say
-each time that a watcher wasn't started or replaced. Any other command says a
-line about the folders once for the account, and the mark that it did is
-`~/.niwa/observer/watcher-folders-told`.
+each time that a watcher wasn't started or replaced. A dispatch of another
+agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
+other command says so once for the account, and once that a new watcher is on
+the defaults; the marks that it did are the
+`~/.niwa/observer/watcher-folders-told-*` files.
 
 A variable that spells out a default counts as unset. `set` checks each other
 folder as `at-login on` does: it has to be there and be writable by nobody
@@ -214,10 +216,11 @@ an agent session.
 
 A recorded folder that is gone, or a record or login item that can't be read,
 is never answered with the defaults. No watcher is started, an older one isn't
-replaced, and every command prints one line that names the fault and
-`niwa observe folders set`. No command fails for it but two: `niwa observe
-folders`, which has no folders to show, and `niwa observe ensure`, when that
-leaves no watcher running.
+replaced, and the niwa commands that would have done either print one line that
+names the fault and `niwa observe folders set`. Only commands about the watcher
+itself fail for it: `niwa observe folders` and `folders clear` when the folders
+that are left can't be used, `niwa observe ensure` when that leaves no watcher
+running, and `niwa observe at-login on` over a record it can't read.
 
 ### Starting at login
 
@@ -271,7 +274,7 @@ it, and the secrets an answers command lists from that vault have no value:
 stored values don't stand in for a missing client. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
-removes everything it wrote, puts back the folders recorded before and
+removes everything it wrote, puts back the folders that applied before and
 exits 1. An item installed earlier is removed
 before the new one goes in, so when the new one fails there is none. When `on`
 refuses before that, as when niwa isn't on your `PATH`, the earlier one stays.
@@ -290,7 +293,8 @@ replacing the last copy.
 
 `off` removes the item from every scheduler it finds one on, with the record
 and the log. A watcher that is running keeps running, and the recorded folders
-stay (`niwa observe folders clear` removes them). The item and a watch
+stay (`niwa observe folders clear` removes them). Folders that only an item from
+before there was a record had are recorded first. The item and a watch
 schedule don't touch each other: removing one, or destroying the workspace a
 schedule belongs to, leaves the other, and `niwa watch schedule status` lists
 watch schedules only.

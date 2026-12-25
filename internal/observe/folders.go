@@ -133,14 +133,29 @@ func RemoveWatcherFolders(home string) (removed bool, err error) {
 	return true, nil
 }
 
-// FoldersTold reports whether a command has already said, for this account,
-// that the watcher's folders may need recording.
-func FoldersTold(home string) bool {
-	_, err := os.Lstat(hostdir.ObserverFoldersToldPath(home))
+// FoldersNotice is a line about the watcher's folders that most commands print
+// once for the account. Each has a mark of its own: a program that runs niwa
+// under temporary folders gets the refusal, and mustn't use up the line the
+// person needs when their watcher is replaced.
+type FoldersNotice string
+
+const (
+	// FoldersRefused is a watcher not started or replaced because the
+	// command's folders aren't the defaults and none are recorded.
+	FoldersRefused FoldersNotice = "refused"
+	// FoldersDefaulted is a watcher replaced by one on the defaults because
+	// none are recorded.
+	FoldersDefaulted FoldersNotice = "defaulted"
+)
+
+// FoldersTold reports whether a command has already printed n for this
+// account.
+func FoldersTold(home string, n FoldersNotice) bool {
+	_, err := os.Lstat(hostdir.ObserverFoldersToldPath(home, string(n)))
 	return err == nil
 }
 
 // MarkFoldersTold keeps that one has.
-func MarkFoldersTold(home string) error {
-	return writePrivateFile(hostdir.ObserverDir(home), hostdir.ObserverFoldersToldPath(home), nil)
+func MarkFoldersTold(home string, n FoldersNotice) error {
+	return writePrivateFile(hostdir.ObserverDir(home), hostdir.ObserverFoldersToldPath(home, string(n)), nil)
 }

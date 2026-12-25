@@ -270,7 +270,7 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 	// its names, and one left on another scheduler would run beside it.
 	_, unread, err := removeLoginItem(ctx, home)
 	if err != nil {
-		return fmt.Errorf("niwa observe at-login on: removing the login item already here: %w", err)
+		return fmt.Errorf("niwa observe at-login on: removing the login item already here: %w", errors.Join(err, folders.undo()))
 	}
 	if unread != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login on: another login item may be left in place: %v\n", unread)
@@ -416,6 +416,12 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	_, statErr := os.Lstat(scheduler.LoginRecordPath(home))
+	kept, keep := loginItemOnlyFolders(home)
+	if keep {
+		if err := observe.WriteWatcherFolders(home, kept); err != nil {
+			return fmt.Errorf("niwa observe at-login off: %w; nothing was removed", err)
+		}
+	}
 	removed, unread, err := removeLoginItem(commandContext(cmd), home)
 	if err != nil {
 		return fmt.Errorf("niwa observe at-login off: %w", err)
@@ -431,6 +437,9 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "The login item is off. A session watcher that is running keeps running.")
+	if keep {
+		fmt.Fprintln(cmd.OutOrStdout(), "Its folders are recorded, so every session watcher still gets them (niwa observe folders).")
+	}
 	return nil
 }
 
