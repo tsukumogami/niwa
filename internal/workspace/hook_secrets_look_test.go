@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -126,6 +127,7 @@ func TestOptionalSecretNamedElsewhereIsNotAbsent(t *testing.T) {
 		"exported":            {envFile("env/workspace.env", "\nexport OPT_KEY="+elsewhereValue+"\n"), "env/workspace.env, line 2"},
 		"spaces around equal": {envFile("env/workspace.env", "OPT_KEY = "+elsewhereValue+"\n"), "env/workspace.env, line 1"},
 		"byte order mark":     {envFile("env/workspace.env", "\ufeffOPT_KEY="+elsewhereValue+"\n"), "env/workspace.env, line 1"},
+		"return in a line":    {envFile("env/workspace.env", "OPT_KEY=\r"+elsewhereValue+"\n"), "env/workspace.env, line 1"},
 		"old Mac line ends":   {envFile("env/workspace.env", "# text\rOPT_KEY="+elsewhereValue+"\r"), "env/workspace.env, line 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -423,6 +425,142 @@ func TestOptionalSecretWhenTheConfigurationChangesMeanwhile(t *testing.T) {
 			}
 			if !strings.Contains(h.Problem, c.problem) {
 				t.Errorf("problem = %q, want it to say %q", h.Problem, c.problem)
+			}
+		})
+	}
+}
+
+// The files the look reads past --no-overlay and --skip-global count as a
+// change like any other.
+func TestOptionalSecretWhenALeftOutLayerChangesMeanwhile(t *testing.T) {
+	const (
+		source    = "https://github.com/myorg/dot-niwa.git"
+		unrelated = "[env.vars]\nX = \"x\"\n"
+		other     = "[env.vars]\nX = \"y\"\n"
+		changed   = "the configuration changed while niwa looked at it"
+	)
+	derived, _ := config.DeriveOverlayURL(source)
+	for name, c := range map[string]struct {
+		copied  bool
+		do      func(*testing.T, *HookSecretsRequest)
+		problem string
+	}{
+		"nothing": {true, func(*testing.T, *HookSecretsRequest) {}, ""},
+		"overlay copy changed": {true, func(t *testing.T, _ *HookSecretsRequest) {
+			placeOverlayClone(t, derived, other)
+		}, changed},
+		"overlay copy came": {false, func(t *testing.T, _ *HookSecretsRequest) {
+			placeOverlayClone(t, derived, unrelated)
+		}, changed},
+		"personal config changed": {true, func(t *testing.T, req *HookSecretsRequest) {
+			putText(t, filepath.Join(req.SkippedGlobalConfigDir, GlobalConfigOverrideFile), other)
+		}, changed},
+		"instance applied with another overlay": {true, func(t *testing.T, req *HookSecretsRequest) {
+			placeOverlayClone(t, recordedOverlayURL, unrelated)
+			putInstance(t, req, recordedOverlayURL)
+		}, changed},
+		"instance applied with the same overlay": {true, func(t *testing.T, req *HookSecretsRequest) {
+			putInstance(t, req, derived)
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var req HookSecretsRequest
+			text := optionalDecls + "\n[vault.providers.does]\nkind = \"hookdoes\"\n"
+			text = strings.Replace(text, "[env.secrets]\n", "[env.secrets]\nWAIT_KEY = \"vault://does/w\"\n", 1)
+			req = optionalRequest(t, projectVault{"team": teamAnswers}, text)
+			req.Names, req.Optional = nil, []string{"OPT_KEY", "WAIT_KEY"}
+			req.Timeout = 5 * time.Second
+			req.ConfigSourceURL = source
+			req.SkippedGlobalConfigDir = writePersonalConfig(t, unrelated)
+			if err := req.Registry.Register(openDoes{func() { c.do(t, &req) }}); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveState(req.WorkspaceRoot, &InstanceState{NoOverlay: true, SkipGlobal: true}); err != nil {
+				t.Fatal(err)
+			}
+			if c.copied {
+				placeOverlayClone(t, derived, unrelated)
+			}
+
+			h := ResolveHookSecrets(context.Background(), req)
+			if got := slices.Contains(h.Absent, "OPT_KEY"); got != (c.problem == "") {
+				t.Errorf("absent = %v and missing = %v (%s)", h.Absent, h.Missing, h.Problem)
+			}
+			if !strings.Contains(h.Problem, c.problem) {
+				t.Errorf("problem = %q, want it to say %q", h.Problem, c.problem)
+			}
+		})
+	}
+}
+
+// putInstance makes an instance that was applied with the overlay at url.
+func putInstance(t *testing.T, req *HookSecretsRequest, url string) string {
+	t.Helper()
+	dir := filepath.Join(req.WorkspaceRoot, "hooks-2")
+	if err := SaveState(dir, &InstanceState{InstanceName: "hooks-2", OverlayURL: url}); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// `niwa create` leaves --skip-global and --no-overlay out of the state of the
+// instance it makes, so an apply there reads both layers for its sessions. A
+// name one of them holds has a value then, whatever the workspace chose.
+func TestOptionalSecretInALayerTheWorkspaceLeftOut(t *testing.T) {
+	const (
+		source    = "https://github.com/myorg/dot-niwa.git"
+		naming    = "[env.vars]\nOPT_KEY = \"" + elsewhereValue + "\"\n"
+		unrelated = "[env.vars]\nX = \"x\"\n"
+		inOverlay = CauseSecretElsewhere + ": the workspace overlay's workspace-overlay.toml, line 2"
+	)
+	derived, _ := config.DeriveOverlayURL(source)
+	for name, c := range map[string]struct {
+		set func(*testing.T, *HookSecretsRequest)
+		// cause is why the name is kept, "" when it may be missing.
+		cause   MissingSecretCause
+		problem string
+	}{
+		"personal config names it": {func(t *testing.T, req *HookSecretsRequest) {
+			req.SkippedGlobalConfigDir = writePersonalConfig(t, "[global.env.secrets]\nOPT_KEY = \""+elsewhereValue+"\"\n")
+		}, CauseSecretElsewhere + ": the personal config's niwa.toml, line 2", ""},
+		"personal config doesn't": {func(t *testing.T, req *HookSecretsRequest) {
+			req.SkippedGlobalConfigDir = writePersonalConfig(t, unrelated)
+		}, "", ""},
+		"no personal config": {func(t *testing.T, req *HookSecretsRequest) {
+			req.SkippedGlobalConfigDir = filepath.Join(t.TempDir(), "none")
+		}, "", ""},
+		"overlay copy names it": {func(t *testing.T, _ *HookSecretsRequest) {
+			placeOverlayClone(t, derived, naming)
+		}, inOverlay, ""},
+		"overlay copy doesn't": {func(t *testing.T, _ *HookSecretsRequest) {
+			placeOverlayClone(t, derived, unrelated)
+		}, "", ""},
+		"no overlay copy": {func(*testing.T, *HookSecretsRequest) {}, "", ""},
+		"an instance's own overlay names it": {func(t *testing.T, req *HookSecretsRequest) {
+			placeOverlayClone(t, recordedOverlayURL, naming)
+			putInstance(t, req, recordedOverlayURL)
+		}, inOverlay, ""},
+		"an instance's overlay copy gone": {func(t *testing.T, req *HookSecretsRequest) {
+			putInstance(t, req, derived)
+		}, CauseSecretUnreadable, "the instance hooks-2 was applied with an overlay: the workspace overlay could not be looked for"},
+		"an instance's state unreadable": {func(t *testing.T, req *HookSecretsRequest) {
+			putText(t, filepath.Join(putInstance(t, req, ""), StateDir, StateFile), "{")
+		}, CauseSecretUnreadable, "the state of the instance hooks-2 could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
+			req.ConfigSourceURL = source
+			if err := SaveState(req.WorkspaceRoot, &InstanceState{NoOverlay: true, SkipGlobal: true}); err != nil {
+				t.Fatal(err)
+			}
+			c.set(t, &req)
+			h := ResolveHookSecrets(context.Background(), req)
+			assertOptional(t, h, c.cause == "", cmp.Or(c.cause, CauseSecretNoValue))
+			if !strings.Contains(h.Problem, c.problem) {
+				t.Errorf("problem = %q, want it to say %q", h.Problem, c.problem)
+			}
+			if strings.Contains(h.Problem+h.Describe(h.Missing), elsewhereValue) {
+				t.Error("the value reached niwa's words")
 			}
 		})
 	}

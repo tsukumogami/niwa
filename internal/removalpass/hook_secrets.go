@@ -36,6 +36,13 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	// The personal config wins over the workspace's, so it is looked for even
 	// when niwa's own configuration file can't be loaded.
 	req.GlobalConfigDir, req.GlobalConfigErr = personalConfigDir(workspaceRoot)
+	personal := req.GlobalConfigDir
+	if personal == "" && req.GlobalConfigErr == nil {
+		// Without a home directory there is no config.toml either, and that
+		// error is the one below.
+		personal, _ = config.GlobalConfigDir()
+		req.SkippedGlobalConfigDir = personal
+	}
 	gc, err := config.LoadGlobalConfig()
 	if err != nil {
 		req.MachineErr = err
@@ -44,7 +51,7 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	req.MachineEnv = gc.HostEnv()
 	req.MachineErr = req.MachineEnv.Validate()
 	var unseen error
-	req.ConfigSourceURL, unseen = locateLayers(workspaceRoot, cfg, gc, req.GlobalConfigDir)
+	req.ConfigSourceURL, unseen = locateLayers(workspaceRoot, cfg, gc, personal)
 	// Asked once more when everything is read, since an apply can replace the
 	// config, and with it the source its overlay is found by, at any time.
 	req.Unseen = func() error {
@@ -55,7 +62,7 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 		if err != nil {
 			return fmt.Errorf("niwa's own configuration could not be read again: %w", config.PathLast(config.ParseProblem("config.toml", err)))
 		}
-		src, err := locateLayers(workspaceRoot, cfg, now, req.GlobalConfigDir)
+		src, err := locateLayers(workspaceRoot, cfg, now, personal)
 		if err == nil && src != req.ConfigSourceURL {
 			err = errors.New("the workspace's source changed while niwa looked at its configuration")
 		}
@@ -95,7 +102,7 @@ func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *conf
 	if err := sourceProblem(workspaceRoot, entry.SourceURL); err != nil {
 		return err
 	}
-	if gc.GlobalConfig.Repo != "" && personalDir != "" {
+	if gc.GlobalConfig.Repo != "" {
 		if _, err := os.Stat(personalDir); err != nil {
 			return fmt.Errorf("the personal config registered on this machine could not be looked at: %w", config.PathLast(err))
 		}

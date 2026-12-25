@@ -2981,7 +2981,8 @@ wrong one could remove an instance. So:
   yours only in `[env.secrets]` keeps the workspace's value here too.
 - A workspace made with `niwa init --skip-global` uses no personal config here,
   so nothing wrong with that file matters. `niwa create` skips it too; a later
-  `niwa apply` on an instance it made still reads it. The choice is in
+  `niwa apply` on an instance it made still reads it, so for `optional_secrets`
+  niwa looks for the names there all the same (below). The choice is in
   the workspace's `.niwa/instance.json`; when that file can't be read, niwa
   treats the personal config as one it can't locate.
 - A `[claude.env.secrets]` entry decides over an `[env.secrets]` one even when
@@ -3110,7 +3111,8 @@ Anything niwa can't be sure of is the second kind. That includes:
   to nothing counts, and so does a personal config that is registered but has no
   `niwa.toml`;
 - a workspace overlay whose copy here is of another repository, or has no record
-  of where it came from;
+  of where it came from. The same goes for an overlay one of the workspace's
+  instances was applied with, and for one whose copy is gone;
 - a workspace overlay this machine has no copy of. `niwa apply` looks for one
   beside the workspace config and passes over one it can't fetch, so a missing
   copy doesn't show there is none. Run `niwa apply` to fetch it if there is
@@ -3147,12 +3149,21 @@ the wrong table, and counts.
 niwa reads the files before it asks a vault and again after, and a change is
 another text in one of them, or one that came or went. What `niwa dispatch`,
 `niwa create` and `niwa reap` write beside them isn't a change, and neither is a
-fresh copy of the config with the same text. The files are the workspace's
+fresh copy of the config with the same text. A change that is undone before the
+second reading goes unseen. The files are the workspace's
 `workspace.toml`, the overlay's `workspace-overlay.toml`, the personal
 `niwa.toml`, the env files those list, and every file in `.niwa/env` and
 `.niwa/env/repos`. niwa's own `config.toml` is read each time too, but `niwa
-create` writes to it, so only what it says at the end counts. A file that a
-`[files]` table copies into the repos isn't read.
+create` writes to it, so only what it says at the end counts, apart from its
+`[env] unset`, which niwa reads first. A file that a `[files]` table copies into
+the repos isn't read.
+
+For an optional key niwa also looks where the workspace was told not to. `niwa
+create` follows `--skip-global` and `--no-overlay`, but a later `niwa apply` in
+the instance it made doesn't, and gives its sessions what is there. So a key your
+personal config names keeps the path with `--skip-global` too, and a key an
+overlay names does with `--no-overlay` when this machine has a copy of it.
+Neither gives the command a value.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.
@@ -3175,9 +3186,12 @@ value, even one it could have had. It takes effect at the next removal. It
 changes nothing for a name on `secrets`, and `[claude.env] unset` doesn't count.
 The same line is the host-local override of the
 [vault guide](vault-integration.md), so from the next apply it also takes the key
-out of the env files and session settings niwa writes on that machine, which
-matters only where one of niwa's layers gives it a value. A variable the shell
-sets still reaches the session. The reason of a kept path names this way out next
+out of the env files niwa writes on that machine and out of what `[claude.env]
+promote` passes on. It doesn't take away a value from another table, such as
+`[claude.env.vars]`, `[claude.env.secrets]` or `[session.env.vars]`, or one the
+shell sets. A session can then have the key while the removal command runs
+without it, so list a key here only when the command can do without it on this
+machine. The reason of a kept path names this way out next
 to storing a value:
 
 ```

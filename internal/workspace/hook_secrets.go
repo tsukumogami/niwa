@@ -48,6 +48,11 @@ type HookSecretsRequest struct {
 	// GlobalConfigDir holds the personal config (niwa.toml). Empty means no
 	// personal layer.
 	GlobalConfigDir string
+	// SkippedGlobalConfigDir is the personal config directory of a workspace
+	// that uses none (--skip-global). No secret resolves from it. An optional
+	// name that stands there isn't Absent, since an instance's own apply reads
+	// it all the same.
+	SkippedGlobalConfigDir string
 	// GlobalConfigErr is why GlobalConfigDir couldn't be found. Set, it counts
 	// as a personal config that can't be read.
 	GlobalConfigErr error

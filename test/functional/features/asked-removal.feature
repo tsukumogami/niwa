@@ -161,3 +161,60 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     Then every command that ran at once exited 0
     And every destroy exited 0 without a value for "SPARE_KEY"
     And the instance "myws-4" does not exist
+
+  # `niwa create` follows the flag the workspace was set up with, and an apply in
+  # the instance it made reads the layer after all. The scenario runs all three,
+  # so it holds only as long as niwa itself gives the instance the value.
+  @critical
+  Scenario Outline: a value an instance's own apply reads past <flag> keeps the instance
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists
+    And an overlay repo "myws-overlay" exists with body:
+      """
+      [env.vars]
+      <in overlay> = "fake-spare"
+      """
+    And a personal overlay exists with body:
+      """
+      [global.env.vars]
+      <in personal> = "fake-spare"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'true'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run "niwa init --from {repo:myws} <flag>" from workspace root
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the file "tools/myapp/.local.env" in instance "myws" does not contain "SPARE_KEY"
+    When I run "niwa apply" in instance "myws"
+    Then the exit code is 0
+    And the file "tools/myapp/.local.env" in instance "myws" contains "SPARE_KEY=fake-spare"
+
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is not 0
+    And the error output contains "SPARE_KEY"
+    And the error output contains "<place>, line 2"
+    And the error output does not contain "fake-spare"
+    And the instance "myws" exists
+
+    Examples:
+      | flag          | in overlay | in personal | place                                             |
+      | --no-overlay  | SPARE_KEY  | OTHER_KEY   | the workspace overlay's workspace-overlay.toml    |
+      | --skip-global | OTHER_KEY  | SPARE_KEY   | the personal config's niwa.toml                   |

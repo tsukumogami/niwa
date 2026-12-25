@@ -26,7 +26,9 @@ import (
 // unless the place is one that only describes or asks for secrets (see
 // givesNothing). So a misspelled table, a table for another workspace and one
 // niwa learns to read later all count, and a name can be kept for a mention
-// that gives it nothing.
+// that gives it nothing. Nor does it go by --skip-global and --no-overlay:
+// `niwa create` follows them and leaves them out of the instance it makes, so
+// the next apply there reads those layers for its sessions.
 //
 // Two looks, one before the layers are resolved and one after, show whether
 // anything changed in between. What counts as a change is the text of a file
@@ -90,7 +92,7 @@ func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 	// Every layer's env files are looked for in the workspace's config
 	// directory, as apply does.
 	var envFiles, foreign []string
-	if dir := req.GlobalConfigDir; dir != "" {
+	if dir := cmp.Or(req.GlobalConfigDir, req.SkippedGlobalConfigDir); dir != "" {
 		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 			tree, err := l.layer(dir, GlobalConfigOverrideFile, "the personal config", names)
 			if err != nil {
@@ -105,11 +107,11 @@ func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 		}
 	}
 	if req.WorkspaceRoot != "" {
-		overlay, err := overlayCopy(req)
+		overlays, err := overlayCopies(req)
 		if err != nil {
 			return nil, err
 		}
-		if overlay != "" {
+		for _, overlay := range overlays {
 			tree, err := l.layer(overlay, config.OverlayConfigFile, "the workspace overlay", names)
 			if err != nil {
 				return nil, err
@@ -383,7 +385,10 @@ func envLine(text, name string) int {
 				continue
 			}
 			key, value, ok := strings.Cut(strings.TrimPrefix(part, "export "), "=")
-			if ok && strings.TrimSpace(key) == name && strings.TrimSpace(value) == "" {
+			// Apply reads past a carriage return inside a line, so what
+			// follows one may be the value.
+			whole := !strings.Contains(strings.TrimSpace(line), "\r")
+			if ok && whole && strings.TrimSpace(key) == name && strings.TrimSpace(value) == "" {
 				continue
 			}
 			return i + 1
@@ -426,37 +431,78 @@ var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overl
 	"If there is one, `niwa apply` fetches it. If there is none, `niwa init --no-overlay` says so when the workspace is set up, " +
 	"and unset under [env] in niwa's own config.toml does for single keys")
 
-// overlayCopy is the directory of the workspace overlay's local copy, or ""
-// for a workspace that can have no overlay: one that chose to have none, or
-// whose source, or lack of one, leads to none. The shared lookup passes over an
-// overlay that has no copy, as apply passes over one it couldn't fetch. A
-// failed fetch leaves nothing behind that tells an overlay that doesn't exist
-// from one this machine didn't reach, so here that is an error. So is a copy of
-// another repository, since repositories of two hosts can share a directory.
-func overlayCopy(req HookSecretsRequest) (string, error) {
+// overlayCopies are the directories of the local copies of every overlay a
+// session of this workspace may have got a value from: the workspace's own, and
+// those its instances were applied with. The two can differ. `niwa create`
+// doesn't hand a workspace's choice of --no-overlay on to the instance it makes,
+// so a later apply there finds the overlay by the workspace's source all the
+// same. For such a workspace a copy of that overlay is read when there is one.
+//
+// The shared lookup passes over an overlay that has no copy, as apply passes
+// over one it couldn't fetch. A failed fetch leaves nothing behind that tells an
+// overlay that doesn't exist from one this machine didn't reach, so here that is
+// an error, unless the workspace chose to have none.
+func overlayCopies(req HookSecretsRequest) ([]string, error) {
 	state, err := LoadState(req.WorkspaceRoot)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		state = &InstanceState{}
 	case err != nil:
-		return "", fmt.Errorf("the workspace's state could not be read: %w", config.PathLast(err))
-	case state.NoOverlay:
-		return "", nil
+		return nil, fmt.Errorf("the workspace's state could not be read: %w", config.PathLast(err))
 	}
-	want := state.OverlayURL
-	if want == "" {
-		derived, ok := config.DeriveOverlayURL(req.ConfigSourceURL)
-		if !ok {
-			return "", nil
+	var copies []string
+	if state.OverlayURL != "" && !state.NoOverlay {
+		dir, err := overlayCopy(state.OverlayURL)
+		if err != nil {
+			return nil, err
 		}
-		want = derived
+		copies = append(copies, dir)
+	} else if derived, ok := config.DeriveOverlayURL(req.ConfigSourceURL); ok {
+		dir, err := overlayCopy(derived)
+		switch {
+		case err == nil:
+			copies = append(copies, dir)
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		case !state.NoOverlay:
+			return nil, errNoOverlayCopy
+		}
 	}
-	dir, err := config.OverlayDir(want)
+
+	instances, err := EnumerateInstances(req.WorkspaceRoot)
+	if err != nil {
+		return nil, fmt.Errorf("the workspace's instances could not be looked for: %w", config.PathLast(err))
+	}
+	for _, inst := range instances {
+		state, err := LoadState(inst)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Removed meanwhile, and its sessions with it.
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the state of the instance %s could not be read: %w", filepath.Base(inst), config.PathLast(err))
+		}
+		if state.OverlayURL == "" {
+			continue
+		}
+		dir, err := overlayCopy(state.OverlayURL)
+		if err != nil {
+			return nil, fmt.Errorf("the instance %s was applied with an overlay: %w", filepath.Base(inst), err)
+		}
+		if !slices.Contains(copies, dir) {
+			copies = append(copies, dir)
+		}
+	}
+	return copies, nil
+}
+
+// overlayCopy is the directory of the local copy of the overlay at url. The
+// error is fs.ErrNotExist when there is none. A copy of another repository is
+// an error too, since repositories of two hosts can share a directory.
+func overlayCopy(url string) (string, error) {
+	dir, err := config.OverlayDir(url)
 	if err == nil {
 		_, err = os.Lstat(dir)
-	}
-	if errors.Is(err, fs.ErrNotExist) && state.OverlayURL == "" {
-		return "", errNoOverlayCopy
 	}
 	if err != nil {
 		return "", fmt.Errorf("the workspace overlay could not be looked for: %w", config.PathLast(err))
@@ -468,7 +514,7 @@ func overlayCopy(req HookSecretsRequest) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("where the workspace overlay came from could not be read: %w", config.PathLast(err))
 	}
-	if repo := RepositoryOf(want); repo == "" || RepositoryOf(fetched.SourceURL) != repo {
+	if repo := RepositoryOf(url); repo == "" || RepositoryOf(fetched.SourceURL) != repo {
 		return "", errors.New("the copy of the workspace overlay on this machine is of another repository")
 	}
 	return dir, nil

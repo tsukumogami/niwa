@@ -197,3 +197,76 @@ func TestCleanupKeepsWhereSomebodyGaveAValue(t *testing.T) {
 		})
 	}
 }
+
+// The workspace was set up with --skip-global or --no-overlay, and the state of
+// its instance, as `niwa create` writes it, has neither. An apply in the
+// instance then reads the layer after all, so a value there keeps the session.
+func TestCleanupLooksPastTheLayersAWorkspaceLeftOut(t *testing.T) {
+	const (
+		name  = "KOTO_SESSION_CLOUD_ACCESS_KEY"
+		value = "fake-given-value"
+		text  = "[env.secrets]\n" + name + " = \"" + value + "\"\n"
+	)
+	skipGlobal := &workspace.InstanceState{SkipGlobal: true}
+	noOverlay := &workspace.InstanceState{NoOverlay: true}
+	dropOverlay := func(t *testing.T, m *publishedMachine) {
+		if err := os.RemoveAll(m.overlay); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		root *workspace.InstanceState
+		set  func(*testing.T, *publishedMachine)
+		// where is the place the reason names, "" when the session goes.
+		where string
+	}{
+		{"skip-global, a value", skipGlobal, func(t *testing.T, m *publishedMachine) {
+			probeWriteFile(t, filepath.Join(m.personal, workspace.GlobalConfigOverrideFile), strings.Replace(text, "[env", "[global.env", 1))
+		}, "the personal config's niwa.toml, line 2"},
+		{"skip-global, none", skipGlobal, func(*testing.T, *publishedMachine) {}, ""},
+		{"no-overlay, a value", noOverlay, func(t *testing.T, m *publishedMachine) {
+			probeWriteFile(t, filepath.Join(m.overlay, config.OverlayConfigFile), text)
+		}, "the workspace overlay's workspace-overlay.toml, line 2"},
+		{"no-overlay, none", noOverlay, func(*testing.T, *publishedMachine) {}, ""},
+		{"no-overlay, no copy", noOverlay, dropOverlay, ""},
+		{"no-overlay, the instance's copy gone", noOverlay, func(t *testing.T, m *publishedMachine) {
+			dropOverlay(t, m)
+			state, err := workspace.LoadState(m.inst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state.OverlayURL = "myorg/dot-niwa-overlay"
+			if err := workspace.SaveState(m.inst, state); err != nil {
+				t.Fatal(err)
+			}
+		}, "was applied with an overlay"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newPublishedMachine(t)
+			if err := workspace.SaveState(m.root, c.root); err != nil {
+				t.Fatal(err)
+			}
+			c.set(t, m)
+			out, errOut, err := m.run(t, tgtAlpha.sessionID)
+			if c.where == "" {
+				if err != nil {
+					t.Fatalf("the session was kept: %v\n%s%s", err, out, errOut)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("the session was removed:\n%s%s", out, errOut)
+			}
+			assertCleanupKeptAll(t, m.cleanupFixture, tgtAlpha)
+			assertNotStarted(t, m.names)
+			all := out + errOut + err.Error()
+			if !strings.Contains(all, name) || !strings.Contains(all, c.where) {
+				t.Errorf("niwa names neither the key nor %q:\n%s", c.where, all)
+			}
+			if strings.Contains(all, value) {
+				t.Errorf("the value was printed:\n%s", all)
+			}
+		})
+	}
+}
