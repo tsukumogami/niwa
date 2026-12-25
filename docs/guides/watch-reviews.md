@@ -242,16 +242,25 @@ workspace variable. In particular:
 - a key the allowlist drops is absent on purpose, so it never counts as a
   shortfall under `strict_secrets`.
 
-The instance state records it as a review instance, so a later `niwa apply`
-there, and any worktree made in it, keep to the same allowlist. Your ordinary
-instances resolve env exactly as before.
+A worktree made in a review instance gets none of these values, the model
+credentials included. Your ordinary instances resolve env exactly as before.
 
-**Only the instance root's settings file holds the model credential.** The
-session loads `.claude/settings.json` at the instance root and no
-repository's settings file, and it can't read that file (see
-[What a session can read](#what-a-session-can-read)). Before the session
-starts, staging goes through every other settings file in the instance,
-apart from those in the PR clone:
+**No file in the instance holds the model credential.** niwa writes it into a
+settings file of the session's own,
+`~/.niwa/w-<key>/watch-settings/<instance>.json`, which only you can read, and
+starts the session with that file. The session can't read it (see
+[What a session can read](#what-a-session-can-read)). The staged record keeps
+the file's hash, and a wake and `niwa watch open` refuse when the file is
+missing or has changed.
+
+The file goes when the instance does, and also when niwa keeps the instance
+but its session is over. If it can't be deleted, niwa prints a warning with its
+path and carries on: delete the file by hand, since it can hold the credential.
+Each pass also deletes the files of instances that no longer exist, so one that
+a crash left behind goes with the next pass.
+
+Before the session starts, staging goes through every settings file in the
+instance, apart from those in the PR clone:
 
 - a file niwa wrote keeps `NIWA_BIN` in its `env` and nothing else;
 - a file committed in its repository stays as it is, since it's the
@@ -273,11 +282,15 @@ shouldn't write secrets into the instance.
 A configuration file niwa generates for any agent but Claude Code carries none
 of your `[session.env]` in a review instance.
 
-Running `niwa apply` in a review instance writes the model credential back into
-the repositories' settings files. The next wake then refuses the session, and
-`niwa watch open` does too, until you discard it. For the same reason, a
-session of your own that you start inside a repository of a review instance
-doesn't get the model credential your workspace declares.
+`niwa apply` doesn't touch an instance `niwa watch` staged a session in. With
+`--cascade` it passes the instance by and says so. Run inside the instance, it
+refuses, and `niwa workspace retry` does too. So an apply never puts the
+credential back, and the session can still be woken and opened afterwards. A
+change to your workspace configuration reaches the next session `niwa watch`
+stages.
+
+A session of your own that you start inside a review instance doesn't get the
+model credential your workspace declares.
 
 **The review instance gets no MCP servers.** A review session refuses every
 MCP tool call, so niwa generates none of your `[mcp.servers]` into the review
@@ -482,6 +495,9 @@ review as it was, when:
   The message says what to do: for a review whose
   settings differ, try `niwa retask` first, as below; else it names the
   `niwa watch discard` command,
+- the settings file the session was started with, under
+  `~/.niwa/w-<key>/watch-settings/`, is missing or changed. The message names
+  it. niwa doesn't write it again for a staged session, so discard the session,
 - the instance's `.claude/settings.json` or the saved options can't be read;
   run open again first,
 - a `.claude/settings.local.json` that turns hooks off, names another

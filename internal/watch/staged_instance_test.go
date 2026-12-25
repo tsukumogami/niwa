@@ -96,8 +96,9 @@ ANTHROPIC_AUTH_TOKEN = "`+value+`"
 		t.Errorf("after the stage the value is in %v, want no file of the instance", hits)
 	}
 
-	// niwa apply writes the repository's settings file again, which the wake
-	// refuses, and still no other agent's configuration.
+	// The apply command leaves a staged instance alone. Were its settings
+	// written again anyway, as an older niwa does, the wake and open refuse
+	// them, and still no other agent's configuration holds the value.
 	again := workspace.NewApplier(oneRepoClient{})
 	if err := again.Apply(context.Background(), parsed.Config, niwaDir, inst); err != nil {
 		t.Fatal(err)

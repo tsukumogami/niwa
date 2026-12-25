@@ -191,12 +191,11 @@ func reviewFixtureWorktree(t *testing.T, cfg *config.WorkspaceConfig, niwaDir, i
 	return worktreePath
 }
 
-// TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv: a worktree made inside a
-// review instance gets the instance's allowlist. No file in it holds a
-// declared value off the list, and it has no env-output file. The worktree
-// path reads the review marker from the instance state, so no caller has to
-// pass it.
-func TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv(t *testing.T) {
+// TestReviewInstance_WorktreeGetsNoDeclaredEnv: a worktree made inside a review
+// instance holds no declared value, the model credential included, and it has
+// no env-output file. The worktree path reads the review marker from the
+// instance state, so no caller has to pass it.
+func TestReviewInstance_WorktreeGetsNoDeclaredEnv(t *testing.T) {
 	cfg, niwaDir, workspaceRoot, instanceRoot := reviewEnvFixture(t, "review-wt")
 	applier, _ := strictApplier(t, false)
 	applier.ReviewInstance = true
@@ -215,8 +214,10 @@ func TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv(t *testing.T) {
 			t.Errorf("a worktree of the review instance has the env-output file %s", rel)
 		}
 	}
-	if hits := agentConfigsHolding(t, worktreePath, reviewSessionModelMarker); len(hits) > 0 {
-		t.Errorf("a [session.env] value is in a worktree's generated file that isn't a Claude settings document: %v", hits)
+	for _, marker := range []string{reviewModelMarker, reviewSessionModelMarker} {
+		if hits := filesContaining(t, worktreePath, marker); len(hits) > 0 {
+			t.Errorf("the model credential %s reaches a worktree of the review instance: %v", marker, hits)
+		}
 	}
 }
 

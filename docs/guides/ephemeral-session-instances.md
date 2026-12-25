@@ -4347,6 +4347,10 @@ inherit model — a worktree is a derived view of its instance, not an
 independently skippable scope) or at a worktree (a leaf scope with nothing below
 it).
 
+A cascade passes by an instance `niwa watch` staged a session in, with a line
+that names it, and an apply inside one refuses (see
+[watch-reviews.md](watch-reviews.md#secret-named-variables)).
+
 ```bash
 # At the workspace root: refresh root config only.
 niwa apply

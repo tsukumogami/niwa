@@ -75,3 +75,12 @@ func notReadyInstanceError(instancePath string, state *workspace.InstanceState) 
 	}
 	return fmt.Errorf("instance %s is in a state this niwa doesn't know (%s), so nothing is applied to it; remove it with: %s", name, removal.ScrubEvidence(state.Lifecycle, 40), removalpass.DestroyWay(base))
 }
+
+// stagedInstanceError is the refusal to apply to, or retry a clone in, an
+// instance niwa watch staged a session in. Writing its settings again would
+// put the model credential back into it, and the session could no longer be
+// woken or opened.
+func stagedInstanceError(instancePath string) error {
+	return fmt.Errorf("niwa watch staged a session in instance %s, which runs with the settings it was staged with, so nothing is applied to it; to be rid of the session, use niwa watch discard",
+		removal.ScrubEvidence(filepath.Base(instancePath), 80))
+}

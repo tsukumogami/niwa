@@ -806,7 +806,7 @@ func digestUnusable(rec watch.StagedRecord, what, current string) error {
 // relative to the instance and quoted, what that means and what to do. It
 // names no content and no value.
 func digestRefusalText(changed []string, rec watch.StagedRecord, current string) string {
-	return fmt.Sprintf("the review instance changed since the review was staged (%s); a niwa apply in the instance since then also causes this, not only an edit by the review agent; %s",
+	return fmt.Sprintf("the review instance changed since the review was staged (%s), by the review agent or by anything else that wrote there; %s",
 		digestPathList(changed), digestDiscardAdvice(rec, current))
 }
 
