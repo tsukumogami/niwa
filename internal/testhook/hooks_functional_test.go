@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Run with go test -tags niwa_functional ./internal/testhook/.
+// Run with make test-tagged.
 
 func TestFunctional_FaultFiresForItsLabel(t *testing.T) {
 	enableForTest(t)

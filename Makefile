@@ -1,4 +1,4 @@
-.PHONY: build test build-test test-functional test-deciding-time test-functional-critical test-functional-claude-integration test-functional-mirror-repair test-functional-plugin-release-hold test-authority test-install test-live clean
+.PHONY: build test build-test test-tagged test-functional test-deciding-time test-functional-critical test-functional-claude-integration test-functional-mirror-repair test-functional-plugin-release-hold test-authority test-install test-live clean
 
 # Build the niwa binary.
 build:
@@ -40,19 +40,46 @@ DECIDING_TIME = { out=$$(go test -count=1 -v -run '^TestDecidingIsQuick$$' ./int
 test-deciding-time:
 	@$(DECIDING_TIME)
 
+# Run the unit tests that are built only with the niwa_functional tag, which
+# go test ./... leaves out. Their names start with TestFunctional_ and their
+# packages are listed here; internal/testhook's guard fails for a tagged test
+# that misses either. go test exits 0 when nothing matches and when a test
+# skips, so the check also fails unless each tagged test passed, by name. The
+# tagged files are those go list names only with the tag: the listing without
+# it goes in twice, and uniq -u keeps the lines that are there once.
+TAGGED_TEST_PACKAGES := ./internal/buildinfo ./internal/cli ./internal/testhook ./internal/workspace
+TAGGED_TEST_PATTERN := ^TestFunctional_
+LIST_TEST_FILES = -f '{{$$d := .Dir}}{{range .TestGoFiles}}{{$$d}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$$d}}/{{.}}{{"\n"}}{{end}}' ./...
+TAGGED_TESTS = { plain=$$(go list $(LIST_TEST_FILES)); all=$$(go list -tags niwa_functional $(LIST_TEST_FILES)); \
+	want=$$(printf '%s\n' "$$plain" "$$plain" "$$all" | grep . | sort | uniq -u | tr '\n' '\0' | \
+		xargs -0 sed -nE 's/^func ((Test|Example|Fuzz)[A-Za-z0-9_]*).*/\1/p' /dev/null | grep -vx TestMain); \
+	out=$$(go test -count=1 -v -tags niwa_functional -run '$(TAGGED_TEST_PATTERN)' $(TAGGED_TEST_PACKAGES) 2>&1); st=$$?; printf '%s\n' "$$out"; \
+	passed=$$(printf '%s\n' "$$out" | sed -n 's/^--- PASS: \([^ ]*\) .*/\1/p'); \
+	for name in $$want; do printf '%s\n' "$$passed" | grep -qxF "$$name" || \
+		{ echo "test-tagged: $$name didn't run and pass" >&2; st=1; }; done; \
+	wanted=$$(printf '%s\n' "$$want" | grep -c .); ran=$$(printf '%s\n' "$$passed" | grep -c .); \
+	echo "test-tagged: $$ran tests passed; the tagged files hold $$wanted"; \
+	[ $$st -eq 0 ] && [ $$wanted -gt 0 ] && [ $$ran -ge $$wanted ] || { echo "test-tagged: failed" >&2; false; }; }
+
+test-tagged:
+	@$(TAGGED_TESTS)
+
 # Run the full functional suite. NIWA_TEST_BINARY points at the prebuilt
 # binary; the suite allocates its own sandbox under the system temp dir and
 # removes it on exit (set NIWA_TEST_KEEP_SANDBOX to keep it).
 #
-# On Linux it checks the deciding time first: CI's unit tests all run under
-# the race detector, so this is where CI checks that limit. Neither one's
-# failure stops the other, and the target then fails and names what failed.
-# The check isn't run through $$(MAKE): make -n would then run this whole line,
-# the suite included. It runs before the suite's lock is tried, so a second run
-# in this checkout measures the time first and is refused after that.
+# It runs the tagged unit tests first, on every platform: CI has no other
+# place for them, and build-test has just built niwa with their tag.
+# On Linux it then checks the deciding time: CI's unit tests all run under
+# the race detector, so this is where CI checks that limit. No failure of the
+# three stops the others, and the target then fails and names what failed.
+# The checks aren't run through $$(MAKE): make -n would then run this whole line,
+# the suite included. They run before the suite's lock is tried, so a second run
+# in this checkout makes them first and is refused after that.
 test-functional: build-test
 	@failed=; \
-	if [ "$$(uname -s)" = Linux ]; then $(DECIDING_TIME) || failed="test-deciding-time"; fi; \
+	$(TAGGED_TESTS) || failed="test-tagged"; \
+	if [ "$$(uname -s)" = Linux ]; then $(DECIDING_TIME) || failed="$${failed:+$$failed and }test-deciding-time"; fi; \
 	( $(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test \
 	go test -v -timeout $(FUNCTIONAL_TIMEOUT) ./test/functional/... $(LOCK_HELD) ) || failed="$${failed:+$$failed and }the functional suite"; \
 	[ -z "$$failed" ] || { echo "test-functional: failed: $$failed" >&2; exit 1; }
