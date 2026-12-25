@@ -99,6 +99,22 @@ func (l *heldListener) Accept() (net.Conn, error) {
 	return c, err
 }
 
+// TestPlainReadMissesConnectionsNotCountedYet holds the accept loop while a
+// connection waits: a plain read misses connections that aren't counted yet,
+// and the settled reading, made once the loop may run, has them.
+func TestPlainReadMissesConnectionsNotCountedYet(t *testing.T) {
+	release, open := newHold()
+	l := listenHeld(t, open, func(ln net.Listener) net.Listener { return &heldListener{Listener: ln, release: release} })
+	if err := dialOnce(l); err != nil {
+		t.Fatal(err)
+	}
+	if n := l.Accepts(); n != 0 {
+		t.Fatalf("accepts with the accept loop held = %d, want 0", n)
+	}
+	open()
+	wantSettled(t, l, 1)
+}
+
 // newestFirstListener takes the connections that wait and hands over the
 // newest, then nothing more until rest is closed.
 type newestFirstListener struct {

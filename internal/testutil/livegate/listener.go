@@ -157,7 +157,8 @@ func (l *Listener) ObserveAccepts() Observed {
 	return obs
 }
 
-// Reset zeroes the accept count, after the precheck showed the target works.
+// Reset zeroes the accept count, after the precheck showed the target works. It
+// doesn't clear a failed SettledAccepts, whose connection may still be counted.
 func (l *Listener) Reset() { l.accepts.Store(0) }
 
 // Close stops the listener and waits for its accept loop to end.
