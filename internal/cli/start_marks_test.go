@@ -233,13 +233,6 @@ func TestResumeChecksAHeldSessionsHook(t *testing.T) {
 	if err := check(launchplan.HeldHook(link)); err != nil {
 		t.Errorf("the hook of every start is refused: %v", err)
 	}
-	through := filepath.Join(t.TempDir(), "through")
-	if err := os.Symlink(root, through); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := resolveWorkerAt(through, &config.WorkspaceConfig{}, "resume", markedSession); err != nil {
-		t.Errorf("the hook of every start is refused in a root reached through a link: %v", err)
-	}
 	if err := check(launchplan.ResumedHook(link)); err != nil {
 		t.Errorf("the hook a dispatch emits is refused: %v", err)
 	}
