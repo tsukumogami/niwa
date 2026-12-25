@@ -1,13 +1,152 @@
 package removalpass
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
+
+// RollbackUnit is what a caller outside the pass tells the removal rule
+// about an instance it is about to destroy: a failed dispatch's rollback,
+// the watch's discard of a staged review, the watch's failed-stage
+// rollback, or a program's failed prepare. The caller knows the session's
+// liveness itself, so the rule is given that verdict rather than a claude
+// agents listing.
+type RollbackUnit struct {
+	// Name is the instance's name for the kept line; empty uses the
+	// directory's name.
+	Name string
+	// InstancePath is the instance directory.
+	InstancePath string
+	// Liveness and LivenessReason are the caller's verdict on the session
+	// behind the instance. The rule's process listing still keeps an
+	// instance with a live process in it, whatever the caller says.
+	Liveness       removal.Liveness
+	LivenessReason string
+	// SessionID, when set, is the session whose job directory the rule
+	// judges with the instance. Empty judges the instance alone and reads no
+	// jobs root.
+	SessionID string
+	// Discarded are the instance-relative paths of files a person asked to
+	// discard with the instance (removal.Unit.Discarded).
+	Discarded []string
+}
+
+// Label is the unit's name for the kept line.
+func (u RollbackUnit) Label() string {
+	if u.Name != "" {
+		return u.Name
+	}
+	return filepath.Base(u.InstancePath)
+}
+
+// JudgeByRule asks the removal rule about u and returns its verdict, or in
+// unasked why the rule couldn't be asked, which keeps. An instance that isn't
+// on disk reads as Reap with no check. It writes and removes nothing, so a
+// caller can ask it before its first step. jobsRoot resolves Claude Code's jobs
+// root, and warnings of the reads go to warn.
+func JudgeByRule(workspaceRoot string, u RollbackUnit, jobsRoot func() (string, error), warn io.Writer) (verdict removal.Verdict, unasked string) {
+	keep := func(reason string) (removal.Verdict, string) { return removal.Verdict{}, reason }
+
+	if _, err := os.Lstat(u.InstancePath); errors.Is(err, fs.ErrNotExist) {
+		return removal.Verdict{Kind: removal.Reap}, ""
+	} else if err != nil {
+		return keep("its instance can't be read: " + err.Error())
+	}
+
+	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
+	if RemovalSettingsInvalid(warn, cfgErr) {
+		return keep("the workspace's removal settings are invalid")
+	}
+	if cfgErr != nil {
+		return keep("the workspace configuration can't be read: " + cfgErr.Error())
+	}
+
+	// The jobs root serves two reads. A session the caller names has its job
+	// directory judged with the instance, and a root that can't be resolved
+	// then keeps, as before. The session facts read it only to tell a deleted
+	// Claude Code session, so with no session named an unresolved root reads
+	// no session as deleted, which can only keep more.
+	jobsDir, jobDir, factsJobsDir := "", "", ""
+	if root, err := jobsRoot(); err == nil {
+		factsJobsDir = root
+	} else if u.SessionID != "" {
+		return keep(JobsRootReason(err))
+	}
+	if u.SessionID != "" {
+		jobsDir, jobDir = factsJobsDir, JobDirFor(factsJobsDir, u.SessionID)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), PassDeadline)
+	defer cancel()
+	// One clock reading for the facts and the rule, as a pass takes one. The
+	// sessions are every dispatch mapping naming the instance, not only the
+	// session the caller holds, so every path finds the same sessions.
+	now := time.Now()
+	sessions, read := UnitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, warn)
+	if !read {
+		return keep("its sessions' facts could not be read")
+	}
+	env := NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	policy := RemovalPolicy(cfg, env)
+	policy.JobsRoot = jobsDir
+	policy.Now = now
+	policy.Processes = ListProcessesFunc(ctx, env)
+	policy.Processes.Attribute([]string{u.InstancePath}, nil)
+
+	unit := removal.Unit{
+		Name:           u.Label(),
+		InstancePath:   u.InstancePath,
+		Liveness:       u.Liveness,
+		LivenessReason: u.LivenessReason,
+		JobDir:         jobDir,
+		SessionID:      u.SessionID,
+		Sessions:       sessions,
+		Discarded:      u.Discarded,
+	}
+	// A review instance's pull-request clone is judged against the heads
+	// niwa watch recorded for it, never skipped: the pull request's own
+	// commits don't keep the instance and a reviewer's commit does. A
+	// review with no record keeps on its clone, the refused and setup-failed
+	// launch rollbacks included.
+	unit.ReviewHeads, unit.ReviewHeadsErr = LoadReviewHeads(workspaceRoot, u.InstancePath)
+	return removal.Evaluate(ctx, unit, policy), ""
+}
+
+// RecordLeftoversLetGo writes the removal record of the leftover commits a
+// removal of the instance lets go, and returns its name. With none it writes
+// nothing and returns "". The caller removes nothing on an error.
+func RecordLeftoversLetGo(workspaceRoot, instancePath string, letGo []release.LetGo) (string, error) {
+	if len(letGo) == 0 {
+		return "", nil
+	}
+	// An instance with no creation time that can be read is recorded without.
+	created, _ := removal.InstanceCreated(instancePath)
+	name, err := WriteRemovalRecord(workspaceRoot, release.Removal{
+		Instance:      filepath.Base(instancePath),
+		Created:       created,
+		WorkspaceRoot: workspaceRoot,
+		RemovedAt:     time.Now(),
+		LetGo:         letGo,
+	}, instancePath)
+	if err != nil {
+		return "", fmt.Errorf(RemovalRecordUnwritten+": the removal record of the commits let go couldn't be written: %w", err)
+	}
+	return name, nil
+}
 
 // LoadReviewHeads reads the review-head record of the instance at
 // instancePath from niwa's host store, bound to the creation time its state

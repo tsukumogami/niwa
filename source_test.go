@@ -369,7 +369,8 @@ var sharedParts = map[string]parts{
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
 			CheckStartDirTrust FindTranscript ReadRegularFile RecordedEnv
 			RecordedPluginDirs RecordModelRe RecordProfile ResolveProfile ResumeEnv ResumeEnvShaped SameJSON
-			StartDirTrustRemedy StricterPermissionMode DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error RecordFieldError.Unwrap`,
+			StartDirTrustRemedy StricterPermissionMode DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error
+			RecordFieldError.Unwrap`,
 		was: map[string]string{
 			"ApplyEnv":            "applyLaunchEnv",
 			"AttributeEntries":    "lineageEntries",
@@ -442,7 +443,8 @@ var sharedParts = map[string]parts{
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
 			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
 			PrintVerdictsJSON ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
-			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RefusalAnswerOf
+			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer
+			RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays
 			RemovalSessionFrom RemovalSettingsInvalid RemovalUnattributed RemovalWait RemoveClaudeSessionFunc
@@ -472,6 +474,7 @@ var sharedParts = map[string]parts{
 			PassActor.Close RemovalGate.Active ScrubLineWriter.Write SettingsInvalidError.Error SettingsInvalidError.Unwrap
 			TailBuffer.String TailBuffer.Write unitForge.ListPullsByHead`,
 		left: map[string]string{
+			"JudgeByRule":   "internal/cli's judgeByRule calls it, with the commands' own jobs folder and warnings",
 			"NewAnswerGate": "internal/cli's newAnswerGate calls it, with the commands' own warnings and facts",
 		},
 		was: map[string]string{
@@ -582,7 +585,7 @@ func TestSharedPartsHaveOneOwner(t *testing.T) {
 		}
 	}
 	stale := p
-	stale.left = map[string]string{"NewAnswerGate": p.left["NewAnswerGate"], "Gone": "a reason that outlived its export"}
+	stale.left = map[string]string{"JudgeByRule": p.left["JudgeByRule"], "NewAnswerGate": p.left["NewAnswerGate"], "Gone": "a reason that outlived its export"}
 	stale.was = map[string]string{"VerdictPassFunc": "runPassFunc", "VerdictPasFunc": "mistyped"}
 	if got := stale.faults(owns, commands); !slices.Equal(got, []string{"left has Gone, which it doesn't export", "was has VerdictPasFunc, which names lacks"}) {
 		t.Errorf("with a stale entry of left and a mistyped key of was, the test finds %q", got)

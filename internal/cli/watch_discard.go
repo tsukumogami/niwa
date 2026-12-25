@@ -804,7 +804,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	if present {
 		var err error
 		// What was left behind since the session's removal recorded the rest.
-		if record, err = recordLeftoversLetGo(d.root, rec.InstancePath, removalpass.LetGoNotIn(d.letGo, d.recorded)); err != nil {
+		if record, err = removalpass.RecordLeftoversLetGo(d.root, rec.InstancePath, removalpass.LetGoNotIn(d.letGo, d.recorded)); err != nil {
 			return removalpass.FailedWhy("its session is gone, but its instance was kept, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
 		}
 	}
@@ -1042,7 +1042,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 		}
 	}
 	// All of it, the instance's too: claude rm can delete a worktree there.
-	record, err := recordLeftoversLetGo(d.root, rec.InstancePath, d.letGo)
+	record, err := removalpass.RecordLeftoversLetGo(d.root, rec.InstancePath, d.letGo)
 	if err != nil {
 		d.noteLeftStopped(rec)
 		return removalpass.FailedWhy(removal.ScrubEvidence(err.Error(), 400))

@@ -155,7 +155,7 @@ func TestKeptByRule_RecordsTheLeftoversItLetsGo(t *testing.T) {
 		if keptByRule(&out, root, u) {
 			t.Fatalf("kept:\n%s", out.String())
 		}
-		assertRecorded(t, root, u.name(), watch.DefaultCloneRelDir, old)
+		assertRecorded(t, root, u.Label(), watch.DefaultCloneRelDir, old)
 	})
 	t.Run("a record that can't be written keeps the instance", func(t *testing.T) {
 		root, _, u := setup(t)
