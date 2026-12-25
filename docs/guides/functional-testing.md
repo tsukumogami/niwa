@@ -188,7 +188,14 @@ asserts at startup that no ancestor of the sandbox root contains a `.git`, and
 refuses to run if one does.
 
 The binary runs with `HOME`, `XDG_CONFIG_HOME`, and `TMPDIR` all pointing
-into the sandbox so nothing leaks between scenarios or into real state.
+into the sandbox so nothing leaks between scenarios or into real state. One
+read doesn't follow `HOME`: niwa looks for the agent's own session records
+under the home the user database names. A scenario about a session the agent
+continued under a new id has to run `niwa looks for Claude Code's session
+records under the scenario's home` before its dispatch. That step sets
+`NIWA_TEST_CALLER_RECORDS_HOME`, which only the `niwa_functional` build reads
+(`testhook.CallerRecordsHome`), and which must name an existing directory by its
+absolute path.
 
 Every scenario starts with a machine config that holds a launch floor of 1 GiB
 (`[global.admission] disk_floor_gib = 1`), so the free-disk check stays live in
