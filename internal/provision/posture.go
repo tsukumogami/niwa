@@ -3,11 +3,11 @@ package provision
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -34,14 +34,15 @@ func DeclaredPosture(root string, cfg *config.WorkspaceConfig, gc *config.Global
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, workspace.GlobalConfigOverrideFile))
+	path := filepath.Join(dir, workspace.GlobalConfigOverrideFile)
+	data, err := tomlread.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return workspace.PermissionsPosture(cfg), nil
 	}
 	if err != nil {
 		return "", err
 	}
-	own, err := config.ParseGlobalConfigOverride(data)
+	own, err := config.ParseGlobalConfigOverrideFrom(path, data)
 	if err != nil {
 		return "", err
 	}
