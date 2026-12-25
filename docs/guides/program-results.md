@@ -302,8 +302,9 @@ than 126975 bytes gives `usage`.
 
 Just before the wake, once every check has passed, a retask records it in the
 session's state ledger (see [The session-state
-file](#the-session-state-file)), so the turn the wake adds never reads as a
-person's in `niwa sessions`. A refusal before that point records nothing. When
+file](#the-session-state-file)). `niwa sessions` then doesn't read the turn the
+wake adds as a person's, unless the turn lands more than 120 seconds after the
+entry or the entry is gone. A refusal before that point records nothing. When
 another writer holds the session's state lock for more than five seconds the
 retask refuses with `concurrency` and wakes nothing.
 
@@ -577,8 +578,10 @@ writes only the session's state record,
 launch record, the settings Claude Code saved with the job and
 `NIWA_DISPATCH_MODE` keep the mode the session was dispatched with, so
 `niwa retask` and `niwa resume` still accept it. The session isn't woken and
-nothing is added to its transcript. Nothing in niwa acts on the mode; it is a
-recorded fact.
+nothing is added to its transcript. The mode has effects: a reap [keeps the
+instance](ephemeral-session-instances.md#what-a-session-in-use-keeps) of a
+session set to `interactive`, and the session watcher leaves such a session
+alone. A `mode` command the workspace configures can answer in its place.
 
 It places its caller first (see [Attribution](#attribution)), and
 `CLAUDE_CODE_SESSION_ID` chooses nothing. A person at a terminal names any
@@ -599,7 +602,8 @@ writes the mode under the state lock.
 A switch to `interactive` holds, so an agent may always make it. A switch to
 `auto` off an `interactive` mode a person asked for refuses an agent with
 `person-set`, and only a person can make it. A person asked for the mode when
-it is a person's fact, verified or not, an agent's `in-session-turn` fact, or
+it is a person's fact, verified or not, an agent's `in-session-turn` fact, an
+agent's fact with no attribution or from an agent niwa couldn't identify, or
 the dispatch mode when the launch record doesn't name an identified agent as
 its dispatcher: a person, kind `unknown`, an agent with no session, no
 attribution at all, and no recorded dispatch mode all read as a person's. An
@@ -610,8 +614,10 @@ already in force answers `changed: false`.
 
 A session `niwa dispatch` didn't start refuses with `not-dispatched`, and an
 unknown target with `unknown-target`; neither writes anything. A state record
-niwa can't read is set aside as `<session-id>.json.unreadable` and replaced.
-Another writer holding the session's state lock for more than five seconds
+niwa can't read is set aside as `<session-id>.json.unreadable` and replaced, so
+the ledger and the checkpoint it held are gone too. One of a newer schema is
+left alone, and the switch refuses. Another writer holding the session's state
+lock for more than five seconds
 gives `concurrency`. An agent's `--session` when its dispatch lineage can't
 be read gives `state-unknown`. A mode other than `interactive` or `auto`, a
 person's call without `--session` and a flag error give `usage`.
@@ -1082,8 +1088,10 @@ title in NAME.
 `mode` and `activity` are read exactly as `niwa sessions <target>` reads
 them, so for a dispatched session the row and the facts document agree. Every
 other row has neither member, except that a review row has its `mode`. A state file
-that can't be read makes that row's `mode` unreadable and nothing else, and
-the listing still takes no lock. The text listing shows them in MODE and
+that can't be read makes that row's `mode` unreadable, and can make its last
+activity and its unattributed turn unknown too (see **Claiming** in [the
+session-state file](#the-session-state-file)). The listing takes no lock. The
+text listing shows them in MODE and
 ACTIVE columns only when some row has them: MODE is the mode, `interactive
 (not recorded)` when dispatch recorded none, or `unreadable`; ACTIVE is the
 RFC 3339 time, `none` or `unknown`; a row without them shows a dash. Neither
@@ -1543,8 +1551,11 @@ with `not-confirmed`. None of these refusals writes a mark.
 session should read, following the reader order and the key check in [the
 session-state file](#the-session-state-file). Without `--json` it prints the
 path alone on one line. The workspace is the one the working directory is in.
-`exists: false` means the session has no file yet: read it as the mode the
-session was dispatched with and an empty ledger. When `NIWA_RESUMED_FROM` is
+`exists: false` means niwa found no file at `path`. The session may have none
+yet, the file may have been removed or moved, or niwa couldn't look. Open
+`path` to tell them apart: a file that isn't there reads as the mode the session
+was dispatched with and an empty ledger, and any other error means the mode and
+the ledger can't be read. When `NIWA_RESUMED_FROM` is
 set but not followed for a reason other than the caller's own file existing,
 one line on standard error says why; the answer is then the caller's own file.
 
@@ -2237,8 +2248,9 @@ contract for programs outside niwa: a session observer, or a question guard
 running inside the session.
 
 **Location.** `<workspace root>/.niwa-launch/session-state/<session id>.json`,
-a 0600 file in a 0700 directory, created the first time niwa has something to
-write. Every session `niwa dispatch` launches, and every session `niwa resume`
+a 0600 file in a 0700 directory. The first writer with something to record
+creates it, niwa or a program outside niwa, and a later write makes a removed
+file again. Every session `niwa dispatch` launches, and every session `niwa resume`
 relaunches, gets `NIWA_SESSION_STATE_DIR`, the directory's absolute path, in
 its environment (and in its settings env, for an agent that takes a settings
 document), so a program inside the session finds its own file as
@@ -2323,13 +2335,18 @@ Once resume has moved the file, the first read finds it. A resume under the
 same id reads its own file at the first step, and the variable changes
 nothing.
 
-**Over the session's life.** `niwa stop` leaves the file alone, and a resume
-under the same session id, a resume that rebuilds a destroyed instance
-included, reads it as it was. When Claude Code reports a resumed session under
+**Over the session's life.** `niwa stop` changes only the activity checkpoint in
+the file, and a resume under the same session id finds the mode and the ledger
+as they were. A resume that rebuilds a destroyed instance doesn't: the destroy
+removed the file (below). When Claude Code reports a resumed session under
 a new id, `niwa resume` moves the file, and the session's hold with it, to the
 new id: the mode, its set time, the ledger and the activity checkpoint are
-unchanged, the prompted resume's own entry included, and nothing is left under
-the old id. The file moves first, before anything else is re-keyed, and a move
+unchanged, the prompted resume's own entry included. Two files can be left under
+the old id, and the session's new id leads to neither: one niwa set aside
+earlier as `<session id>.json.unreadable`, and one [the resumed-turn
+hook](#the-resumed-turn-hook) makes when it runs between the move and the
+rewrite of the session record. The file moves first, before anything else is
+re-keyed, and a move
 that can't be made fails the resume closed. That happens when a file is
 already under the new id (the move never overwrites one), when the state lock
 isn't taken, when the old file can't be read, or when the old file can't be
@@ -2352,13 +2369,19 @@ job there and refuses with `copy-kept`; `losses`, `removal_answer` and
 `checks` say what was found. The session can then be resumed again under the
 recorded id, once the job is removed. The hold moves after the session record, and a hold that can't move only warns,
 since resume reads it under either id.
-After a re-key nothing resolves the
-old id: the re-key rewrote the launch record and dropped the old session
-record, so a command naming it refuses with `unknown-target`. Reap and destroy
-remove the file and its lock file with the session's hold and stop note, so a
-later resume of the same launch record reads the dispatched mode, with no
-hold, an empty ledger and no checkpoint. Neither reads the mode, the hold or
-the activity to decide what to keep. The launch record outlives both so that
+After a re-key a command naming the old id refuses with `unknown-target`, since
+the re-key rewrote the launch record and dropped the old session record. When
+niwa can't rewrite the launch record, resume only warns, and that record still
+carries the old id.
+
+Reap and destroy remove the file and its lock file with the session's hold and
+stop note, so a later resume of the same launch record reads the dispatched
+mode, with no hold, an empty ledger and no checkpoint. They do so for the id the
+session record names, once niwa drops that record after the on-reap step. A
+file that can't be removed gives a warning and stays. A reap reads the mode, the
+hold and the activity to decide [what to
+keep](ephemeral-session-instances.md#what-a-session-in-use-keeps); `niwa
+destroy` doesn't. The launch record outlives both so that
 resume can find the session, and a command other than resume that names a
 reaped or destroyed session finds its launch record but no session record
 written by dispatch, so it refuses with `not-dispatched`.
@@ -2378,18 +2401,22 @@ niwa writes `retask` for `niwa retask`, `watch-continue` for a `niwa watch`
 continuation, `resume` for `niwa resume` with a prompt, and `observe` for the
 session observer's wake on an armed host. A program outside niwa that puts
 prompts of its own into a session writes `observe` too, and niwa reads and
-claims it like the others. `outside-resume` is written by the
-SessionStart hook `niwa dispatch` installs, on every resume of the session
-(see [the resumed-turn hook](#the-resumed-turn-hook)), and by nothing else.
+claims it like the others. In niwa, only the SessionStart hook `niwa dispatch`
+installs writes `outside-resume`, when the session is resumed (see [the
+resumed-turn hook](#the-resumed-turn-hook)). The kind doesn't prove who wrote an
+entry, since any process of the same user can write the file.
 No entry holds the prompt's text. A file written before the ledger existed has no `ledger`
-member and still reads, and a mode switch leaves the ledger as it was.
+member and still reads. A mode switch leaves the ledger as it was, unless niwa
+can't read the file and sets it aside (see **Writing** below).
 
 **v1 and v2.** niwa writes `niwa.session-state/v2` when the file holds a fact
 only v2 has: an `attribution` on the mode, `via` on an agent's change, an
 `outside-resume` ledger entry, a checkpoint's `last_unattributed_at`, or
 `hook_evicted_through`. A file with none of these stays
-`niwa.session-state/v1`, and a v2 file whose last v2 fact is gone (an
-`outside-resume` entry the hook pruned as spent, say) goes back to v1. A v1 file that holds a v2 fact is unreadable. niwa refuses to write over
+`niwa.session-state/v1`, and a v2 file that holds no v2 fact any more goes back to
+v1 at niwa's next write. The hook's own write never takes it back, since the
+hook prunes only while it adds an entry. A v1 file that holds a v2 fact is
+unreadable. niwa refuses to write over
 a file whose schema is newer than v2 and leaves it alone, rather than set it
 aside. A reader should accept both versions, ignore fields it doesn't know,
 and leave a file of a newer version alone. A program outside niwa that
@@ -2399,9 +2426,11 @@ needs v2, and must never write v2 fields into a v1 file.
 niwa 0.55.0 is the oldest release that reads v2 and refuses, rather than sets
 aside, a schema newer than its own. It's the floor for a downgrade: an older
 niwa sets a v2 file aside on its next write, which loses the mode a person
-set. A 0.55.0 niwa reads a v2 file but refuses to write it, so resume, retask,
-watch and `niwa mode set` refuse on such a session until niwa is upgraded
-again.
+set. A 0.55.0 niwa reads a v2 file but refuses to write it, so a retask, `niwa
+mode set` and a resume with a prompt refuse on such a session until niwa is
+upgraded again. A resume with no prompt writes no entry, so the file stops it
+only when the session comes back under a new id. niwa never makes a `niwa watch`
+review's file v2, so this doesn't stop a review.
 
 A downgrade also affects the launch record, which carries the dispatcher's
 `attribution` from this release on. 0.55.0 resumes and retasks such a
@@ -2445,15 +2474,20 @@ nothing, so a resumed turn reads as it did before the hook existed.
 `<session id>.lock`, with `flock`, reads the file, changes it and writes it
 back by temp file and rename, as a 0600 file. niwa waits at most five seconds
 for the lock, and a niwa command that can't take it refuses with
-`concurrency`. niwa records its entry before it sends the prompt, so a prompt
+`concurrency`. Two writes don't: saving the activity checkpoint (below) never
+fails its command, and the resumed-turn hook records nothing and exits 0. niwa
+records its entry before it sends the prompt, so a prompt
 it can't record is never sent. Readers take no lock. A file niwa can't read
 (wrong owner or mode, not a regular file, bad JSON, an unknown schema or
-`kind`) is set aside as `<session id>.json.unreadable` by the next niwa write,
-except a file of a newer schema, which the write refuses and leaves alone.
-The wake pass checks the file first, and when it is either of these
-[refuses the wake](session-watcher.md#unusable-state-file) before it stops or
-sends anything. The resumed-turn hook sets nothing aside: it leaves a file it
-can't read as it is and records nothing.
+`kind`) is set aside as `<session id>.json.unreadable` by the next mode switch or
+ledger entry a niwa command writes, which starts an empty file. The mode, the
+ledger and the checkpoint it held are gone from then on. A file of a newer
+schema is never set aside: the write refuses and leaves it alone. Three writes
+set nothing aside and leave either file where it is: a checkpoint save, the move
+to a new id, which fails the resume, and the resumed-turn hook, which records
+nothing. The wake pass checks the file first, and when niwa can't read it or it
+is of a newer schema, [refuses the
+wake](session-watcher.md#unusable-state-file) before it stops or sends anything.
 
 **Claiming.** Claude Code labels a prompt a program delivers exactly like a
 person's typing, so the ledger is how a reader tells them apart. Taking the
@@ -2495,7 +2529,8 @@ removal rule and the session watcher hold on it as they would on a person's.
 8 MiB, so a person's turn that a long session pushes out of that tail would
 read `beyond-read`. The checkpoint carries it past the read. After its own
 change, each of `niwa mode set`, `niwa wait set`, `niwa wait clear`,
-`niwa stop`, `niwa retask` and `niwa resume` reads the transcript under the
+`niwa stop`, `niwa retask` and `niwa resume`, and `niwa authority change` and
+the wake pass once they have woken the session, reads the transcript under the
 state lock, resolves the activity and the latest unattributed turn with the
 ledger and the checkpoint already saved, and saves both as the checkpoint
 when each is a time or `none`; an `unknown` result for either leaves the
@@ -2504,7 +2539,8 @@ the file v2, so it survives once the turn has left the transcript's tail. Only a
 `niwa dispatch` started gets one, and a resume whose state move failed saves
 none, since it refuses before the checkpoint. Saving it never fails the command: a busy
 lock, an unreadable state file or a failed write is one warning line on
-standard error, and an unreadable file is left as it is rather than set aside,
+standard error, which the wake pass leaves out, and an unreadable file is left
+as it is rather than set aside,
 since reading past it would count niwa's own prompts as a person's. A
 checkpoint matching the saved one's `scanned_size`, `last_person_at` and
 `last_unattributed_at` writes nothing.
@@ -2526,11 +2562,21 @@ person's, and when niwa didn't do the resuming, no ledger entry used to
 claim it. So every Claude Code session `niwa dispatch` launches carries a
 SessionStart hook in its launch settings document's `hooks` key, with the
 matcher `resume`, that runs `niwa instance resumed-hook`. Claude Code applies
-that document again on every resume of the job, so the hook fires on every
-resume of the session, niwa's own (a retask, the observer's wake,
-`niwa resume`) and anyone else's, and records an
-`outside-resume` entry dated at the resume. The claiming rule above then
-reads the turn the resume carried as unattributed, never as a person's.
+that document again when the job is resumed, by niwa (a retask, the observer's
+wake, `niwa resume`) or by anyone else, and the hook records an `outside-resume`
+entry dated at the resume. The claiming rule above then reads the turn the
+resume carried, when it lands within 120 seconds, as unattributed and not as a
+person's.
+
+The hook doesn't record every resume. It writes nothing when:
+
+- it recorded another resume less than 5 seconds before, with no entry between
+  them;
+- the state file can't be read, or is of a newer schema;
+- another writer holds the state lock for more than five seconds;
+- it finds no session niwa dispatched (below).
+
+A resumed turn that no entry claims reads as a person's.
 
 The hook runs the niwa on `PATH` first, and the niwa that dispatched the
 session when `PATH` has none, so it follows upgrades. Its standard output
@@ -2547,15 +2593,16 @@ review session gets none either.
 
 `outside-resume` entries don't count toward the 32 others niwa keeps, so they
 never push those out. An entry less than 5 seconds after an `outside-resume`
-entry, with nothing between them, is skipped, since the earlier one claims the
-same turn. The hook bounds the rest by pruning: it drops an `outside-resume`
-entry only once the entry's claim window has passed and the session's
+entry, with nothing between them, is skipped, since the earlier one normally
+claims the same turn. When the earlier one has already claimed a turn, no entry
+covers the later resume. The hook bounds the rest in two ways. It drops an
+`outside-resume` entry once the entry's claim window has passed and the session's
 transcript shows that removing it changes how no turn reads. It reads that
 transcript under the `.claude` directory of the home directory the account
 database gives for the running user id, never one named by `HOME` or
-`CLAUDE_CONFIG_DIR`. When nothing proves an entry can go (the transcript isn't
+`CLAUDE_CONFIG_DIR`. And when nothing proves an entry can go (the transcript isn't
 there or can't be read, or the hook followed the resume tie) and the ledger
-holds more than 256 `outside-resume` entries, the oldest go anyway, and
+holds more than 256 `outside-resume` entries, the oldest go without proof, and
 `hook_evicted_through` records the newest time of an entry dropped this way.
 Readers then take every unclaimed turn up to that time plus the claim window
 as unattributed, so a dropped entry never turns a resumed turn into a
