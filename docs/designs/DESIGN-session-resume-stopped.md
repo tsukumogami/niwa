@@ -576,9 +576,11 @@ pass writes a marker with the new id, keeping its dispatch id and dispatch time,
 moves the store entry and the alert entry, and writes the next line under the
 new id with the old one in a `previous_session` field. An answer that isn't
 certain leaves all three as they are. When it still names another running id,
-the session isn't called gone for having no row under its old id; when it names
-none, there is no other id to look for, and the session is judged as any other
-with no row. The new marker also names the old id until the move is over, so a
+the session isn't called gone for having no row under its old id. When it names
+none but niwa's records have moved to a new id, a row under that id does the
+same, and without one removal is asked about the new id instead of the old.
+When it names neither, there is no other id to look for, and the session is
+judged as any other with no row. The new marker also names the old id until the move is over, so a
 pass that was cut short is finished by the next one.
 
 The stop note, the wake record and the over mark stay under the id niwa's

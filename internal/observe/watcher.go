@@ -279,7 +279,9 @@ type Config struct {
 // are the same for a session that was never continued. Certain says both were
 // read and tied to each other. An answer that isn't certain still gives
 // Running when the runner names another id for the session that niwa couldn't
-// tie to it, so the pass doesn't take the session for gone.
+// tie to it, so the pass doesn't take the session for gone. Where it has no
+// Running, a Recorded other than the marker's is the id niwa's records have
+// moved to, and the pass looks for the session under that one.
 type CurrentIDs struct {
 	Running  string
 	Recorded string
@@ -579,7 +581,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		case NeedsTree(rows):
 			// Only a marker entry gets here: an unwatched entry is made
 			// only for a session with a live row.
-			q := TreeQuery{Session: m.Recorded(), Instance: m.Instance}
+			q := TreeQuery{Session: ids.askedAs(m), Instance: m.Instance}
 			if len(rows) == 1 {
 				q.PID = rows[0].PID
 			}
@@ -619,7 +621,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		if snaps[i].ListingUnreadable || !NeedsTree(snaps[i].Rows) {
 			continue
 		}
-		snaps[i].Tree = answered(trees[m.Recorded()], snaps[i].Rows)
+		snaps[i].Tree = answered(trees[ids.askedAs(m)], snaps[i].Rows)
 		if kind := snaps[i].Tree.ListFailure; kind != "" {
 			w.reportFault("process", kind, fmt.Sprintf("the process listing couldn't be read (%s)", kind))
 		}
@@ -873,6 +875,9 @@ type followed struct {
 	// behind holds each session that runs, or may run, under another id than
 	// its marker's, where the pass couldn't move it; other holds those ids.
 	behind, other map[string]bool
+	// rerecorded gives the id niwa's records have moved to for each session
+	// with no row whose running id couldn't be read.
+	rerecorded map[string]string
 	// certain holds the ids CurrentID was certain about this pass, each the
 	// one its session is watched by.
 	certain map[string]bool
@@ -891,6 +896,15 @@ func (f *followed) unplaced(m Marker, rows []runner.Row) bool {
 	return len(rows) == 0 && f.behind[m.SessionID]
 }
 
+// askedAs is the id removal is asked about m's session by: the one niwa's
+// records name.
+func (f *followed) askedAs(m Marker) string {
+	if id := f.rerecorded[m.SessionID]; id != "" {
+		return id
+	}
+	return m.Recorded()
+}
+
 // followIDs moves every marker whose session the runner has continued under a
 // new id to that id, with the kept state, the alert state and what the watcher
 // remembers of the session. It first finishes the moves a crash or a failed
@@ -900,13 +914,12 @@ func (f *followed) unplaced(m Marker, rows []runner.Row) bool {
 // while the line of an earlier move isn't on the record yet, when the ids
 // aren't certain, or when a marker that isn't this dispatch's is under the new
 // id. Such a session is left behind: watched as before, and not called gone
-// for having no row under its old id. That takes a job entry that names
-// another id: an answer with no running id leaves nothing to look for, and the
-// session is judged as any other without a row. When the marker under the new
-// id is the same dispatch's, the two become one, and what the older one kept
-// stands.
+// for having no row under its old id. An answer with no running id moves
+// nothing either; changedSince says what becomes of a session without a row
+// then. When the marker under the new id is the same dispatch's, the two become
+// one, and what the older one kept stands.
 func (w *Watcher) followIDs(markers []Marker) followed {
-	f := followed{moved: map[string]string{}, unfinished: map[string]bool{}, behind: map[string]bool{}, other: map[string]bool{}, certain: map[string]bool{}}
+	f := followed{moved: map[string]string{}, unfinished: map[string]bool{}, behind: map[string]bool{}, other: map[string]bool{}, rerecorded: map[string]string{}, certain: map[string]bool{}}
 	byID := make(map[string]Marker, len(markers))
 	for _, m := range markers {
 		byID[m.SessionID] = m
@@ -945,14 +958,26 @@ func (w *Watcher) followIDs(markers []Marker) followed {
 // changedSince looks again at every marked session listing has no row for: one
 // continued after followIDs asked about it is left behind rather than taken
 // for gone, and the next pass moves it.
+//
+// So is one whose running id can't be read while niwa's records name a new id
+// the listing has a row for. When the listing has none, removal is asked about
+// that new id instead of the marker's, so the session is gone only when nothing
+// is left of it under the id niwa has it by. With no new id at all there is
+// nothing else to look for, and it is judged as any other without a row.
 func (w *Watcher) changedSince(f *followed, listing runner.Listing) {
 	if w.cfg.CurrentID == nil {
 		return
 	}
 	for _, m := range f.markers {
 		if !f.unplaced(m, nil) && len(listing.Matching(m.SessionID)) == 0 {
-			if ids := w.cfg.CurrentID(m); ids.Running != "" && ids.Running != m.SessionID {
+			ids := w.cfg.CurrentID(m)
+			switch {
+			case ids.Running != "" && ids.Running != m.SessionID:
 				f.leaveBehind(m, ids.Running)
+			case ids.Recorded != "" && ids.Recorded != m.Recorded() && len(listing.Matching(ids.Recorded)) > 0:
+				f.leaveBehind(m, ids.Recorded)
+			default:
+				f.rerecorded[m.SessionID] = ids.Recorded
 			}
 		}
 	}

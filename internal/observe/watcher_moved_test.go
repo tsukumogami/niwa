@@ -493,6 +493,102 @@ func TestAnUncertainNewIDMovesNothing(t *testing.T) {
 	r.wantLines("a//working", "a//can't tell", "a//gone")
 }
 
+// TestAResumeThatCantBeReadYet has niwa's records name a new id while the
+// running one can't be read. A row under the new id, or removal that can't tell
+// about it, keeps the session and its count until it can move. Only a session
+// removal calls gone under the new id is gone, whatever it says of the old one.
+func TestAResumeThatCantBeReadYet(t *testing.T) {
+	unread := CurrentIDs{Recorded: sessB}
+	for name, c := range map[string]struct {
+		listed, during bool
+		// liveness is removal's answer about the new id; the old one is gone.
+		liveness Liveness
+		gone     bool
+	}{
+		"listed":                              {listed: true, liveness: LivenessGone},
+		"listed, and changed during the pass": {listed: true, during: true, liveness: LivenessGone},
+		"not listed":                          {liveness: LivenessUnreadable},
+		"not listed, and changed during the pass": {during: true, liveness: LivenessUnreadable},
+		"over under the new id":                   {liveness: LivenessGone, gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newMoveRig(t)
+			asked := 0
+			r.cfg = func(cfg *Config) {
+				current := cfg.CurrentID
+				cfg.CurrentID = func(m Marker) CurrentIDs {
+					if asked++; c.during && asked == 2 {
+						return CurrentIDs{Running: sessA, Recorded: sessA, Certain: true}
+					}
+					return current(m)
+				}
+				cfg.Trees = func(_ context.Context, queries []TreeQuery) map[string]TreeReading {
+					out := map[string]TreeReading{}
+					for _, q := range queries {
+						out[q.Session] = TreeReading{Tree: TreeQuiet, Liveness: LivenessGone}
+						if q.Session == sessB {
+							out[q.Session] = TreeReading{Tree: TreeQuiet, Liveness: c.liveness}
+						}
+					}
+					return out
+				}
+			}
+			r.restart()
+			r.pass()
+			r.keep(sessA, keptState(r.clock.now()))
+			r.goesOn(unread)
+			if !c.listed {
+				r.reader.set(runner.Listing{}, nil)
+			}
+			r.pass()
+			if c.gone {
+				r.wantLines("a//working", "a//gone")
+				if ms := r.markers(); len(ms) != 0 {
+					t.Fatalf("markers = %v, want none left to keep the watcher running", ms)
+				}
+				return
+			}
+			r.pass()
+			r.wantLines("a//working", "a//can't tell")
+			if ms := r.markers(); len(ms) != 1 || ms[sessA] != testMarker(sessA) {
+				t.Fatalf("markers = %v, want the old one as it was", ms)
+			}
+			r.goesOn(resumed)
+			r.pass()
+			r.wantMoved(2)
+			r.wantLines("a//working", "a//can't tell", "b/a/working")
+		})
+	}
+}
+
+// TestARowThatIsntTheSessionsKeepsNothing lists a row that says nothing about
+// the watched session: one with no id beside an answer that names none, and the
+// first id's beside a session already watched under its second.
+func TestARowThatIsntTheSessionsKeepsNothing(t *testing.T) {
+	moved := testMarker(sessB)
+	moved.RecordedID = sessA
+	for name, c := range map[string]struct {
+		m   Marker
+		ids CurrentIDs
+		row string
+	}{
+		"no id":        {testMarker(sessA), CurrentIDs{}, ""},
+		"the first id": {moved, CurrentIDs{Recorded: sessA}, sessA},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newMoveRig(t)
+			if err := RemoveMarker(hostdir.ObserverWatchedDir(r.home), sessA); err != nil {
+				t.Fatal(err)
+			}
+			r.mark(c.m)
+			r.ids[c.m.SessionID] = c.ids
+			r.reader.set(runner.Listing{Rows: []runner.Row{busy(c.row, sessC[:8])}}, nil)
+			r.pass()
+			r.wantLines(c.m.SessionID[:1] + "//gone")
+		})
+	}
+}
+
 // TestAnIDThatChangesDuringAPassIsntGone changes the id after the pass asked
 // for it and before it read the listing.
 func TestAnIDThatChangesDuringAPassIsntGone(t *testing.T) {

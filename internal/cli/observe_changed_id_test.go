@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -54,6 +55,14 @@ func (rf *retaskFixture) resumedByNiwa(t *testing.T) {
 		doc["sessionId"] = retaskResumedSID
 		delete(doc, "resumeSessionId")
 	})
+}
+
+// removeMapping removes the session mapping of id.
+func removeMapping(t *testing.T, rf *retaskFixture, id string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(workspace.SessionsDir(rf.root), id+".json")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // launchRecordNames rewrites the launch record to name id.
@@ -99,6 +108,15 @@ func TestObserverCurrentID(t *testing.T) {
 			writeRawMapping(t, rf.root, first, m)
 		}
 	}
+	movedMapping := func(edit func(*workspace.SessionMapping)) func(*testing.T, *retaskFixture) {
+		return func(t *testing.T, rf *retaskFixture) {
+			m := rf.mapping
+			m.SessionID = second
+			edit(&m)
+			writeRawMapping(t, rf.root, second, m)
+			removeMapping(t, rf, first)
+		}
+	}
 	job := func(edit func(rf *retaskFixture, doc map[string]any)) func(*testing.T, *retaskFixture) {
 		return func(t *testing.T, rf *retaskFixture) {
 			rf.editJobState(t, func(doc map[string]any) { edit(rf, doc) })
@@ -122,7 +140,21 @@ func TestObserverCurrentID(t *testing.T) {
 		{"resumed by niwa", func(t *testing.T, rf *retaskFixture) { rf.resumedByNiwa(t) }, nil,
 			observe.CurrentIDs{Running: second, Recorded: second, Certain: true}},
 		{"niwa resume has written only the launch record", func(t *testing.T, rf *retaskFixture) { rf.launchRecordNames(t, second) }, nil,
+			observe.CurrentIDs{Recorded: second}},
+		{"niwa resume has written only the mapping", movedMapping(func(*workspace.SessionMapping) {}), nil,
+			observe.CurrentIDs{Recorded: second}},
+		{"the only mapping left is another dispatch's", movedMapping(func(m *workspace.SessionMapping) { m.DispatchID = "9b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3" }), nil,
 			observe.CurrentIDs{}},
+		{"the only mapping left is of another instance", movedMapping(func(m *workspace.SessionMapping) { m.InstancePath = filepath.Dir(m.InstancePath) }), nil,
+			observe.CurrentIDs{}},
+		{"two mappings of the dispatch are left", func(t *testing.T, rf *retaskFixture) {
+			movedMapping(func(*workspace.SessionMapping) {})(t, rf)
+			m := rf.mapping
+			m.SessionID = third
+			writeRawMapping(t, rf.root, third, m)
+		}, nil, observe.CurrentIDs{}},
+		{"neither the marker nor the only mapping left names a dispatch", movedMapping(func(m *workspace.SessionMapping) { m.DispatchID = "" }),
+			func(m *observe.Marker) { m.DispatchID = "" }, observe.CurrentIDs{}},
 		{"no launch record", func(t *testing.T, rf *retaskFixture) {
 			if err := os.Remove(launchRecord(rf)); err != nil {
 				t.Fatal(err)
@@ -303,6 +335,115 @@ func TestAMarkerWithNoDispatchIDFollowsNiwaResume(t *testing.T) {
 			}
 			if got[first].Class == observe.ClassGone || got[second].Class != observe.ClassWorking || got[second].PreviousSession != first {
 				t.Fatalf("readings = %+v, want the session working under its new id and never gone", got)
+			}
+			if st, err := observe.ReadUnstickState(rf.home, second); err != nil || st.Attempts != 2 {
+				t.Errorf("kept state = %+v (%v), want its two attempts", st, err)
+			}
+		})
+	}
+}
+
+// TestAResumeWithARecordMissing brings a watched session back under a new id
+// with niwa resume, and spoils what the watcher follows it by: the new id's job
+// entry alone, or with niwa's launch record, which resume writes last, still on
+// the old id, or with no mapping under the new one. No process is seen
+// in the instance. The lookup and removal's verdict are the real ones. The
+// session is never called gone while something is left of it under the new id,
+// and it moves with its count once everything can be read.
+func TestAResumeWithARecordMissing(t *testing.T) {
+	const first, second = resumeTestSessionID, retaskResumedSID
+	badEntry := func(t *testing.T, rf *retaskFixture, entry string) { writeTestFile(t, entry, "{") }
+	noEntry := func(t *testing.T, rf *retaskFixture, entry string) {
+		if err := os.Remove(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An entry that reads and is live keeps removal from calling the instance's
+	// session gone, so the halves of a resume matter only without one.
+	oldRecord := func(t *testing.T, rf *retaskFixture, entry string) {
+		badEntry(t, rf, entry)
+		rf.launchRecordNames(t, first)
+	}
+	noMapping := func(t *testing.T, rf *retaskFixture, entry string) {
+		badEntry(t, rf, entry)
+		removeMapping(t, rf, second)
+	}
+	for name, c := range map[string]struct {
+		spoil   func(t *testing.T, rf *retaskFixture, entry string)
+		listing runner.Listing
+		want    observe.Class
+	}{
+		"an entry that doesn't parse, listed":     {badEntry, listed(second), observe.ClassCantTell},
+		"an entry that doesn't parse, not listed": {badEntry, runner.Listing{}, observe.ClassCantTell},
+		"no entry, listed":                        {noEntry, listed(second), observe.ClassCantTell},
+		"no entry, not listed":                    {noEntry, runner.Listing{}, observe.ClassGone},
+		"the old launch record, listed":           {oldRecord, listed(second), observe.ClassCantTell},
+		"the old launch record, not listed":       {oldRecord, runner.Listing{}, observe.ClassCantTell},
+		"no mapping, listed":                      {noMapping, listed(second), observe.ClassCantTell},
+		"no mapping, not listed":                  {noMapping, runner.Listing{}, observe.ClassCantTell},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			if err := hostdir.EnsureObserverTree(rf.home); err != nil {
+				t.Fatal(err)
+			}
+			countListings(t, func() *removal.Listing { return &removal.Listing{} })
+			dir := hostdir.ObserverWatchedDir(rf.home)
+			m := unstickMarker(rf)
+			m.DispatchID, m.DispatchedAt = resumeTestDispatchID, time.Now().UTC()
+			if err := observe.WriteMarker(dir, m); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			if err := observe.WriteUnstickState(rf.home, first, observe.UnstickState{Attempts: 2, LastAttempt: now, Updated: now}); err != nil {
+				t.Fatal(err)
+			}
+
+			rf.resumedByNiwa(t)
+			removeMapping(t, rf, first)
+			// The runner files the new job under the new id's short id.
+			good, err := os.ReadFile(rf.jobStatePath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			jobs := jobsDirFor(rf.home)
+			if err := os.Rename(filepath.Join(jobs, retaskTestShort), filepath.Join(jobs, second[:8])); err != nil {
+				t.Fatal(err)
+			}
+			entry := filepath.Join(jobs, second[:8], filepath.Base(rf.jobStatePath()))
+			c.spoil(t, rf, entry)
+
+			cfg := observerConfig(rf.home, "", &strings.Builder{})
+			reader := &fillInReader{listing: c.listing}
+			cfg.Reader = reader
+			w := observe.NewWatcher(cfg, "v")
+			pass := func() map[string]observe.SessionLine {
+				t.Helper()
+				if err := w.Pass(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				return readingsOf(t, rf.home)
+			}
+			got := pass()
+			if len(got) != 1 || got[first].Class != c.want {
+				t.Fatalf("readings = %+v, want the old id alone, %s", got, c.want)
+			}
+			if c.want == observe.ClassGone {
+				if ms, bad := observe.ReadMarkers(dir); len(ms)+len(bad) != 0 {
+					t.Fatalf("markers = %v (bad %v), want none left to keep the watcher running", ms, bad)
+				}
+				return
+			}
+
+			writeTestFile(t, entry, string(good))
+			rf.launchRecordNames(t, second)
+			mapping := rf.mapping
+			mapping.SessionID = second
+			writeRawMapping(t, rf.root, second, mapping)
+			reader.listing = listed(second)
+			got = pass()
+			if got[second].Class != observe.ClassWorking || got[second].PreviousSession != first {
+				t.Fatalf("readings = %+v, want the session working under its new id", got)
 			}
 			if st, err := observe.ReadUnstickState(rf.home, second); err != nil || st.Attempts != 2 {
 				t.Errorf("kept state = %+v (%v), want its two attempts", st, err)

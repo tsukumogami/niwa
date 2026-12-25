@@ -632,7 +632,8 @@ func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 // to be dispatch's and name m's instance. The running id is what Claude Code's
 // own record of that session names (removalpass.ObservedRunningID). Any read
 // that fails leaves the ids uncertain, as does a niwa resume that has
-// rewritten only one of the two records so far.
+// rewritten only one of the two records so far. The answer still gives the new
+// recorded id then, whichever of the two names it, and no running one.
 func observerCurrentID(home string) func(observe.Marker) observe.CurrentIDs {
 	return func(m observe.Marker) observe.CurrentIDs { return currentIDs(home, m) }
 }
@@ -659,10 +660,39 @@ func currentIDs(home string, m observe.Marker) observe.CurrentIDs {
 		}
 	}
 	if _, ok := watchedMapping(m, recorded); !ok {
-		return observe.CurrentIDs{}
+		if recorded == m.Recorded() {
+			recorded = resumedMappingID(m)
+		}
+		return observe.CurrentIDs{Recorded: recorded}
 	}
 	running, certain := removalpass.ObservedRunningID(recorded, m.Instance, m.WorkspaceRoot, observerRecordsRoot(home))
 	return observe.CurrentIDs{Running: running, Recorded: recorded, Certain: certain}
+}
+
+// resumedMappingID is the id niwa resume moved m's session mapping to when the
+// launch record doesn't name it: resume writes the new mapping, removes the old
+// one and only then rewrites the record, a write that can fail. It is the id of
+// the one mapping of m's dispatch, which has to name m's instance, and ""
+// otherwise. It's for a marker whose own mapping can't be used any more.
+func resumedMappingID(m observe.Marker) string {
+	if !authority.ValidDispatchID(m.DispatchID) {
+		return ""
+	}
+	mappings, err := workspace.ListSessionMappings(m.WorkspaceRoot)
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, mapping := range mappings {
+		if mapping.DispatchID != m.DispatchID {
+			continue
+		}
+		if _, ok := watchedMapping(m, mapping.SessionID); !ok || found != "" {
+			return ""
+		}
+		found = mapping.SessionID
+	}
+	return found
 }
 
 // watchedMapping is the session mapping m's workspace holds for recorded, when

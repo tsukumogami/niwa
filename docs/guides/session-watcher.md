@@ -743,9 +743,17 @@ after it as one session, so a stop is counted once.
 When the job entry names another id and the watcher can't tie the two for
 certain, the session stays under its old id. It isn't called gone either: with
 no row under that id it reads can't tell, for as long as the entry stays that
-way, and its marker keeps the watcher running. When the watcher finds no other
-id, because the entry or niwa's own records are missing or can't be read, the
-session is judged like any other with no row, and can be recorded gone.
+way, and its marker keeps the watcher running.
+
+After a `niwa resume` the job entry under the new id may be missing or
+unreadable, or niwa may have rewritten only one of its two records. When the
+listing has a row under the new id niwa's records name, the session stays under
+its old id and reads can't tell in the same way. When it has none, the watcher
+asks removal about the new id, not the old one, so the session is recorded gone
+only when nothing is left of it under the new id. It moves on the first pass
+that can read the entry and both records. When neither the entry nor niwa's
+records name another id, the session is judged like any other with no row, and
+can be recorded gone.
 
 Nothing moves while an act on the session is queued, running or not settled;
 the first pass after it moves the session. When a marker of another dispatch is
