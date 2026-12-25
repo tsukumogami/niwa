@@ -8,8 +8,9 @@ import (
 )
 
 // BenchmarkScanSystemLines reads a full tail where every fifth line is one the
-// scan decodes a second time to look for a command: a system entry, or a user
-// entry with no label. BenchmarkScan's transcript has none of them.
+// scan searches for the signs of a command, and doesn't decode again since it
+// holds none: a system entry, or a user entry with no label. BenchmarkScan's
+// transcript has none of them.
 func BenchmarkScanSystemLines(b *testing.B) {
 	const common = `"uuid":"00000000-0000-0000-0000-000000000000","timestamp":"2026-12-07T10:00:09.000Z","cwd":"/work/inst","version":"2.1.332"}`
 	extra := []string{

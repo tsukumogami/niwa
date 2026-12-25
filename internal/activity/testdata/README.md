@@ -63,7 +63,9 @@ and the form varies by version and by command. These forms come from issue
 An entry with an origin label goes by its label. One without may be a
 person's, and so may a boundary whose trigger is anything but `auto`, a missing
 one included: niwa can't tell, and waits as long as it would for a person's
-turn.
+turn. One prompt niwa sent accounts for one such entry, so after `niwa resume`
+with `/compact`, which may leave both the command and its boundary, the second
+counts as a possible person's (`niwa retask` refuses `/compact`).
 
 Not measured:
 

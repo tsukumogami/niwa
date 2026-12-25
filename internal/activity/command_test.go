@@ -47,6 +47,10 @@ func commandCases(at time.Time) map[string]struct {
 		"a message tag first":             {raw(at, `{"content":"<command-message>work-on</command-message>\n<command-name>/work-on</command-name>"}`, ""), true},
 		"a long argument":                 {raw(at, `{"content":"<command-name>/goal</command-name>`+long+`"}`, ""), true},
 		"the tag escaped":                 {raw(at, `{"content":"\u003ccommand-name\u003e/model"}`, ""), true},
+		"a local command's tag escaped":   {systemLine(at, "local_command", `,"content":"\u003Ccommand-name>/model"`), true},
+		"a tag escaped in the middle":     {raw(at, `{"content":"<command\u002dname>/model"}`, ""), true},
+		"a boundary escaped":              {strings.Replace(compaction(at, ""), "compact_boundary", `compact\u005fboundary`, 1), true},
+		"an automatic one escaped":        {strings.Replace(compaction(at, `,"compactMetadata":{"trigger":"auto"}`), "compact_boundary", `\u0063ompact_boundary`, 1), false},
 		"a text block":                    {blocks(`{"type":"text","text":"<command-name>/model</command-name>"}`), true},
 		"an image, then the command":      {blocks(`{"type":"image"},{"type":"text","text":"<command-name>/model</command-name>"}`), true},
 		"a local command entry":           {localCommand(at, ""), true},
@@ -106,8 +110,8 @@ func TestCommandMayBeAPersons(t *testing.T) {
 	}
 }
 
-// The scan decodes the text of few lines, and finds the commands that decoding
-// every line whole does.
+// The scan decodes only the lines that hold a sign of a command (commandSigns),
+// and finds the commands that decoding every line whole does.
 func TestCommandsMatchDecoder(t *testing.T) {
 	reference := func(content string) (found []time.Time) {
 		for _, l := range bytes.Split([]byte(content), []byte("\n")) {
@@ -132,25 +136,30 @@ func TestCommandsMatchDecoder(t *testing.T) {
 		}
 		return found
 	}
+	scanned := func(content string) (found []time.Time) {
+		res, err := Scan(writeTranscript(t, content), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range res.Possible {
+			if p.Command {
+				found = append(found, p.At)
+			}
+		}
+		return found
+	}
 	var all strings.Builder
-	for _, tc := range commandCases(ago(5 * time.Minute)) {
+	for name, tc := range commandCases(ago(5 * time.Minute)) {
+		if got, want := scanned(tc.line), reference(tc.line); !slices.EqualFunc(got, want, time.Time.Equal) {
+			t.Errorf("%s: commands at %v, want %v", name, got, want)
+		}
 		all.WriteString(tc.line)
 	}
 	all.WriteString(strings.Join(slices.Concat(messageLines(), projectLines()), "\n") + "\n")
 	for _, l := range fixtureLines(t) {
 		all.Write(append(l, '\n'))
 	}
-	res, err := Scan(writeTranscript(t, all.String()), 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []time.Time
-	for _, p := range res.Possible {
-		if p.Command {
-			got = append(got, p.At)
-		}
-	}
-	if want := reference(all.String()); len(want) == 0 || !slices.EqualFunc(got, want, time.Time.Equal) {
+	if got, want := scanned(all.String()), reference(all.String()); len(want) == 0 || !slices.EqualFunc(got, want, time.Time.Equal) {
 		t.Errorf("%d commands, want %d", len(got), len(want))
 	}
 }

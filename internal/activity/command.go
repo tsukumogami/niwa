@@ -125,11 +125,17 @@ const (
 	autoCompaction
 )
 
+// commandSigns are the bytes one of which every command and boundary holds: how
+// each tag begins, the boundary's subtype, and the escape either could be
+// written with.
+var commandSigns = [][]byte{[]byte("<command-"), []byte(subtypeCompactBoundary), []byte(`\u`)}
+
 // commandOn says what line, decoded as e, records. The caller passes only
 // system entries and the user entries isDoubt found to have no label and no
-// tool result, so this decodes the text of few lines.
+// tool result, and only those that hold a sign are decoded again: most system
+// entries record something else.
 func commandOn(line []byte, e entry) int {
-	if e.IsSidechain {
+	if e.IsSidechain || !slices.ContainsFunc(commandSigns, func(sign []byte) bool { return bytes.Contains(line, sign) }) {
 		return noCommand
 	}
 	var l commandLine
