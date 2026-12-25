@@ -51,6 +51,14 @@
 # holds the failed and unfinished tests' output, not a passing test's. Plain go
 # test holds a passing package's output back too.
 #
+# The local race check gives the whole script 2700 seconds (timeout_secs in the
+# verification map). Measured on 25 December 2026, on six cores with the three
+# thirds one after another, it took 1411 seconds: 369 for the other packages, 5
+# for the tests that read docs/, and 326, 331 and 339 for the thirds. The
+# machine's load was 2 at the start and 11 at its highest. That's one run, with
+# some other work on the machine. The map's default of 1800 would cut off a run
+# 28% slower than that one, and internal/cli keeps growing.
+#
 # The caller sets the umask and the environment. Nothing is written in the
 # checkout. internal/verificationmap holds a hash of this file, check-split.sh
 # and cli-shard.sh without their comments: its failure says what to compare.

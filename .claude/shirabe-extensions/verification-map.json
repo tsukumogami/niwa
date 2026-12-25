@@ -16,7 +16,7 @@
     },
     "go-test-race": {
       "run": ["scripts/ci/unit-suite.sh"],
-      "timeout_secs": 3600,
+      "timeout_secs": 2700,
       "network": true,
       "unattended": true,
       "hosted": [
