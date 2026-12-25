@@ -412,9 +412,10 @@ func stoppableSession(c sessionlist.Candidate, target string) (agentplan.LaunchS
 
 // stopRunningID is the id Claude Code runs c under. It is c's recorded id,
 // unless rows don't list that one and Claude Code's records tie a new id to it
-// with certainty (removalpass.ResumedRunningID). A row under the recorded id
-// comes first because a job record can go on naming the id of an earlier
-// resume.
+// with certainty (removalpass.ResumedRunningID). That a job record naming two
+// ids means a session going on under the second is what niwa assumes. A row
+// under the recorded id comes first because a job record could go on naming
+// the id of an earlier resume.
 //
 // The listing, the transcript, the activity ledger and its checkpoint are
 // under the running id. The job entry, the stop note and niwa's own records

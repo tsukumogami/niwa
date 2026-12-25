@@ -1,8 +1,8 @@
 Feature: a session Claude Code continued under a new id is still the session niwa dispatched
-  Claude Code can go on with a session under a new session id. Its job
-  directory, its short id and the id in its job record stay as they were, the
-  job record names the new id beside them, and the listing shows only the new
-  one. niwa's own records still name the id it dispatched.
+  A job record can name a second session id beside its own. niwa assumes that
+  Claude Code then goes on with the session under that id: the job directory,
+  the short id and the first id stay as they were, and the listing shows only
+  the new id. niwa's own records still name the id it dispatched.
 
   niwa looks for that job record under the home the user database names, never
   $HOME, so these scenarios point the test build at their own home first.
