@@ -340,6 +340,8 @@ type AuthorityRequest struct {
 
 type PreparedInstance struct {
     Path, Name string
+    PermissionMode     string // the mode the launch will have; empty: Claude Code's own default
+    PermissionModeFrom string // request, machine or workspace; empty when nothing set a mode. A trial name
     Warnings   []string
     StepFailures []*StepError // steps that failed and didn't fail the call, such as a setup script
     // unexported: the request, the dispatch id, the caller's variables
@@ -352,7 +354,8 @@ type RegisterOptions struct {
 
 type Holder struct {
     Program string // becomes the telemetry attribute niwa.host.name
-    CopyID  string // one installed copy, the same across restarts and updates; not a path
+    CopyID  string // one installed copy, the same across restarts and updates
+    // both: 1 to 64 letters, digits, '.', '_' and '-'
 }
 
 type Registration struct {
@@ -377,6 +380,7 @@ type Launch struct {
     SystemPrompt   string // also in Args
     Settings       string // path of the settings file, also in Args
     PermissionMode string // also in Args; empty: Claude Code's own default
+    PermissionModeFrom string // request, machine, workspace or recorded; empty when nothing set a mode. A trial name
     Model          string // also in Args; empty: Claude Code's own default
     PluginDirs     []string
     AcceptMessages bool
@@ -425,7 +429,10 @@ safe to overlap.
    the folder, so there's nothing in it for the removal rule to protect. If the delete
    itself fails, the error names the folder. A
    setup script that fails, or niwa's own plugin failing to install, doesn't fail the
-   call, as in a dispatch: the instance is kept, with a warning.
+   call, as in a dispatch: the instance is kept, with a warning. A call that fails
+   after the create asks the removal rule before it removes the instance, since a
+   setup script can have left a commit there. When the rule keeps the folder, the
+   error names it and says why, and later passes judge it as an unregistered one.
 
 Until it's registered, the program sees an ordinary folder that no listing names.
 
@@ -491,7 +498,9 @@ finished registration would have been refused before this point. It's replaced.
 the launch. It can be called again. The settings file is a new file with mode 0600
 renamed into place, in a `.niwa` that is a real folder.
 
-**ComposeResume** checks that the folder is there, then reads the finished holder
+**ComposeResume** first refuses a program that runs in an agent's session, or one niwa
+can't place, by the check `PrepareInstance` makes, before the mode is worked out and
+before anything is written. It checks that the folder is there, then reads the finished holder
 record and the launch record. The folder must be the one the holder record names,
 and the ids in the holder record, the launch record and the mapping must agree. The
 launch record passes the same validation `niwa resume` makes. The settings, model,
@@ -508,7 +517,11 @@ recorded settings; and the wake watcher's names are left out.
 - *Mode.* It uses the stricter of the recorded and current modes. A narrower
   current mode is written to the record and stays there even if the program never
   starts the session. A current machine setting of `auto` or `dontAsk` is set
-  aside with a warning.
+  aside with a warning. `PermissionModeFrom` is `recorded` when the recorded mode is
+  the stricter one or the two are equal, and `machine` or `workspace` when the current
+  one is stricter. It's empty when nothing sets a current one and `default` takes a
+  looser recorded one's place. On every call, an empty `PermissionMode` has an empty
+  `PermissionModeFrom`.
 - *Not started.* With `NotStarted` it returns the task, the authority text and
   `--session-id`, exactly as `ComposeLaunch` would.
 - *A program that moved.* An update can give a program a new folder and delete the old
@@ -524,7 +537,9 @@ recorded settings; and the wake watcher's names are left out.
   anew, and the old marks it removes, up to three things, last, under the instance
   lock, once nothing else can refuse the call: a narrower mode in the launch record,
   the program's folders in the holder record, and the link. Each is in one place only
-  and is replaced by one rename. The launch record lists all of niwa's folders and
+  and is replaced by one rename. When there is something to write under the lock, the
+  call takes it before it writes the settings file or removes an old mark, since a held
+  lock refuses the call too, with `instance-locked`. The launch record lists all of niwa's folders and
   never the program's, so the two records can't disagree about whose a folder is. When
   a plugin of the program's has the name of one of niwa's, the program's is used, as a
   caller's is in a dispatch, and each compose works that out again. A call that's killed or fails
@@ -581,6 +596,12 @@ The program has to make this call; niwa can't hold back a message it doesn't sen
 | not started | a conversation exists | refused with `session-started`, from the transcript lookup niwa's cleanup already uses. The task isn't sent twice |
 | started | no conversation exists | refused with `transcript-gone`, the word `niwa resume` uses. The program asks again with `NotStarted` and the task, but only if it knows the task was never taken; otherwise the work would run twice |
 | either | niwa can't tell | refused with `state-unknown`, also `niwa resume`'s |
+
+`NotStarted` with an empty `Task` is allowed. After `transcript-gone` it gives a program
+that doesn't know whether the task was taken a way back: the call succeeds, the launch
+has an empty first message and creates the session under the same id, and nothing is
+sent. The person can then decide whether the work has to be asked for again. The program
+first makes sure that the earlier process has ended.
 
 After `session-started` the program asks again without `NotStarted` and `Task`, and
 needs nothing else. If it knows it never sent the task, for example because
@@ -752,8 +773,9 @@ printing.
 The keys are those of a dispatched session, less the parent's, in the same order,
 and `niwa.host.name` last. Its value is `Holder.Program`. The key is a contract:
 it's documented, and a change to it is a breaking change. It names the program, not
-the machine. `Holder.Program` is limited to the characters niwa allows in attribute
-values, and `RegisterSession` refuses others. A malformed entry in the caller's own
+the machine. `Holder.Program` takes only letters, digits, `.`, `_` and `-`, all of
+which niwa allows in attribute values, and `RegisterSession` refuses others. A malformed
+entry in the caller's own
 attributes costs only the caller's entries, with a warning, and never niwa's.
 
 ### Reasons
@@ -773,8 +795,8 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`claude-not-found`** | x | | | x | none on the PATH in `Env` |
 | **`environment-mismatch`** | x | | | x | a variable that must equal the process's doesn't. `*VariableError` has its name |
 | `github-api-url-invalid` | x | | | | `NIWA_GITHUB_API_URL` is set, but isn't an address niwa sends a GitHub token to |
-| **`inside-agent-session`** | x | | | | the program runs in an agent's session. A trial name: it may change |
-| **`caller-unplaced`** | x | | | | niwa can't tell whether it does. A trial name: it may change |
+| **`inside-agent-session`** | x | | | x | the program runs in an agent's session. A trial name: it may change |
+| **`caller-unplaced`** | x | | | x | niwa can't tell whether it does. A trial name: it may change |
 | **`permission-mode-unsupported`** | x | | | | the launch would use `auto` or `dontAsk`. `*PermissionModeError` has the modes the request may name |
 | **`permission-mode-too-loose`** | x | | | | the request names a looser mode than the machine and workspace settle on |
 | **`authority-unsupported`** | x | | | | the request asks for a level or grants |
@@ -785,13 +807,13 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`instance-gone`** | | x | x | x | the folder isn't there, isn't the one prepared, or a removal of it was begun and not finished |
 | **`session-id-in-use`** | | x | | | registered to another instance or holder, or another session or conversation has it |
 | **`instance-in-use`** | | x | | | another session is registered there |
-| `concurrency` | | x | | | another registration, or a removal, is at work on the instance |
+| `instance-locked` | | x | | x | another niwa command holds the instance, a registration or a removal among them |
 | **`session-not-registered`** | | | x | x | no finished registration |
 | **`session-started`** | | | | x | `NotStarted`, and a conversation exists |
 | `transcript-gone` | | | | x | not said to be `NotStarted`, and no conversation exists |
 | `state-unknown` | | x | | x | niwa can't tell whether a conversation exists |
 | `transcript-dir-gone`, `hooks-missing`, `dir-not-trusted` | | | | x | the folder the conversation is in is gone, lacks niwa's hooks or isn't trusted, by `niwa resume`'s words |
-| `invalid-record` | | | | x | a record niwa can't read |
+| `invalid-record` | | | | x | a record niwa can't read, or one that contradicts another |
 | `failed` | x | x | x | x | anything else |
 
 `ConfirmHooks` has two: **`hooks-not-confirmed`** and `failed`.
@@ -1060,8 +1082,8 @@ is off, as the dispatch flag does.
 that when Claude Code skips them or the start hooks fail. It isn't a defense against the session,
 which could write the marks itself, or against a program that doesn't call it.
 
-**The names a program gives.** `Program` and `CopyID` are 1 to 64 printable ASCII
-characters, since both can reach a terminal. A session id is a lowercase UUID, so it's
+**The names a program gives.** `Program` and `CopyID` are each 1 to 64 letters, digits,
+`.`, `_` and `-`, since both can reach a terminal. A session id is a lowercase UUID, so it's
 safe as a file name. Claude Code is looked up only in the absolute folders of the PATH
 in `Env`, so a repository's own `claude` can't be picked.
 
