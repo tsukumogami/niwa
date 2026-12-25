@@ -154,6 +154,20 @@ func guardCalls(t *testing.T, h guardHost) map[string]guardCall {
 	}
 }
 
+// TestGuardReadCommandNamesTheFolderToSearch: the folder on the hook's command
+// line is the one a refused search is pointed to.
+func TestGuardReadCommandNamesTheFolderToSearch(t *testing.T) {
+	h := newGuardHost(t)
+	settings := filepath.Join(h.inst, ".claude", "settings.json")
+	writeTestFile(t, settings, `{"env":{"BUILD_LABEL":"made-up"}}`)
+	clone := filepath.Join(h.inst, "pr-clone")
+	got := runNiwaCommand(t, h.home, h.inst, h.payload(t, "Grep", map[string]string{"path": h.inst, "pattern": "x"}),
+		"watch", "guard-read", "--allow", h.inst, "--refuse", settings, "--search", clone)
+	if got.code != 2 || !strings.Contains(got.stderr, "To search, use "+clone) {
+		t.Errorf("exit %d, stderr %q; want exit 2 and the folder %s", got.code, got.stderr, clone)
+	}
+}
+
 // TestWatchGuardsAreRegisteredAsGuards: every `niwa watch guard-*` command is
 // in watchGuardCmds, which the root's hook reads, and the cases below cover
 // each of them.
