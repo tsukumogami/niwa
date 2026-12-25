@@ -22,8 +22,9 @@ type Listener struct {
 	accepts atomic.Int64
 	done    chan struct{}
 
-	// settleMu guards the two fields below, and is held while SettledAccepts's
-	// own connection is in the count.
+	// settleMu guards the two fields below. A SettledAccepts holds it from
+	// before its own connection is made until that is out of the count again,
+	// or has failed.
 	settleMu sync.Mutex
 	// unsettled is why a SettledAccepts couldn't account for its own
 	// connection. It stays set: that connection may still be counted later.
@@ -158,7 +159,8 @@ func (l *Listener) ObserveAccepts() Observed {
 }
 
 // Reset zeroes the accept count, after the precheck showed the target works. It
-// doesn't clear a failed SettledAccepts, whose connection may still be counted.
+// doesn't clear a failed SettledAccepts, whose connection may still be counted:
+// later ones still fail, and may report connections from before the Reset.
 func (l *Listener) Reset() { l.accepts.Store(0) }
 
 // Close stops the listener and waits for its accept loop to end.
