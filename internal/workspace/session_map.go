@@ -430,8 +430,23 @@ func ListSessionMappings(workspaceRoot string) ([]SessionMapping, error) {
 	return mappings, err
 }
 
+// UnreadRecordError is why one session record couldn't be read or parsed. File
+// is the record's file name, which niwa makes from the session's id.
+type UnreadRecordError struct {
+	File  string
+	doing string
+	Err   error
+}
+
+func (e *UnreadRecordError) Error() string {
+	return fmt.Sprintf("%s session record %s: %v", e.doing, e.File, e.Err)
+}
+
+func (e *UnreadRecordError) Unwrap() error { return e.Err }
+
 // ReadSessionStore is ListSessionMappings that also returns, in unread, why
-// each record it skipped couldn't be read or parsed, naming the record's file.
+// each record it skipped couldn't be read or parsed, each an
+// *UnreadRecordError.
 // Which instance such a record names can't be told, so it may be any. A record
 // deleted between the listing and its read is in neither result.
 func ReadSessionStore(workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
@@ -458,12 +473,12 @@ func ReadSessionStore(workspaceRoot string) (mappings []SessionMapping, unread [
 			if errors.As(err, &pathErr) {
 				err = pathErr.Err
 			}
-			unread = append(unread, fmt.Errorf("reading session record %s: %w", entry.Name(), err))
+			unread = append(unread, &UnreadRecordError{File: entry.Name(), doing: "reading", Err: err})
 			continue
 		}
 		var m SessionMapping
 		if err := json.Unmarshal(data, &m); err != nil {
-			unread = append(unread, fmt.Errorf("parsing session record %s: %w", entry.Name(), err))
+			unread = append(unread, &UnreadRecordError{File: entry.Name(), doing: "parsing", Err: err})
 			continue
 		}
 		m.placeUnder(workspaceRoot)
