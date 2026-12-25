@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -13,12 +14,14 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // instanceContextCmd is the SessionStart hook niwa writes into the instance
-// root's settings, registered for the startup, resume, clear and compact
+// root's settings, and in an instance a program prepared into each clone's and
+// worktree's, registered for the startup, resume, clear and compact
 // sources so its facts come back after compaction. It prints the instance's
 // layout -- what the directory is, its repos, how worktrees are named -- as
 // SessionStart additionalContext. For a dispatched session resuming, cleared
@@ -38,12 +41,31 @@ var instanceContextCmd = &cobra.Command{
 		raw, _ := io.ReadAll(io.LimitReader(cmd.InOrStdin(), guardStdinLimit))
 		var payload instanceHookPayload
 		_ = json.Unmarshal(raw, &payload)
+		// Before anything that can fail: a mark says that the hook ran.
+		markStart(payload.SessionID, launchreg.PlaceFolder)
 		return writeInstanceContext(cmd.OutOrStdout(), workspace.HookAnchor(), payload)
 	},
 }
 
 func init() {
 	instanceCmd.AddCommand(instanceContextCmd)
+}
+
+// markStart leaves the mark that a start hook loaded from place ran in this
+// start of the session a program holds, for the library's ConfirmHooks to find.
+// Every other session has no start's id or no holder record, and writes none. A
+// mark that can't be written is reported by ConfirmHooks, not here: what a hook
+// prints reaches the session.
+func markStart(sessionID string, place launchreg.Place) {
+	id := os.Getenv(launchreg.StartIDEnv)
+	if !launchreg.ValidStartID(id) {
+		return
+	}
+	found, ok, err := workspace.FindInstance(workspace.HookAnchor())
+	if err != nil || !ok {
+		return
+	}
+	_ = launchreg.MarkStart(found.WorkspaceRoot, sessionID, id, place)
 }
 
 // writeInstanceContext writes the SessionStart JSON for the instance at or
@@ -64,7 +86,11 @@ func writeInstanceContext(w io.Writer, dir string, payload instanceHookPayload) 
 	if err != nil {
 		return nil
 	}
-	text, err := workspace.BuildRootContext(instanceRoot)
+	build := workspace.BuildRootContext
+	if workspace.CanonicalPath(dir) != workspace.CanonicalPath(instanceRoot) {
+		build = workspace.BuildFolderContext
+	}
+	text, err := build(instanceRoot)
 	if err != nil {
 		return fmt.Errorf("niwa: error: building session context: %w", err)
 	}

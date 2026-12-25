@@ -15,7 +15,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
@@ -60,7 +62,8 @@ func init() {
 // session niwa dispatched, appends an outside-resume entry dated now to the
 // ledger of the id the session's state lives under (resumedHookTarget). A
 // payload that isn't a resume, an id nothing resolves and an unreadable
-// state file write nothing.
+// state file write nothing. Whatever started the session, the mark of a start a
+// program is waiting to confirm comes first (markStart).
 //
 // The entry is written whatever came before it, niwa's own relaunch
 // included: the claim pairs the two, so one relaunch claims one turn. Any
@@ -84,6 +87,7 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return
 	}
+	markStart(p.SessionID, launchreg.PlaceLaunch)
 	if p.HookEventName != launchplan.ResumedHookEvent || p.Source != launchplan.ResumedHookMatcher {
 		return
 	}
@@ -180,6 +184,20 @@ func resumedHookTarget(root, instance, sessionID string) (string, bool) {
 		return original, true
 	}
 	return "", false
+}
+
+// heldHookLink is the instance's link to its niwa when the session of rec is
+// one a program registered, "" for every other: only such a session's record
+// may hold the start hook of a launch composed for a program.
+func heldHookLink(root string, rec workspace.LaunchRecord) string {
+	if !workspace.ValidSessionID(rec.SessionID) || !enginebase.ValidInstanceName(rec.InstanceName) {
+		return ""
+	}
+	h, err := launchreg.ReadHolder(root, rec.SessionID)
+	if err != nil || !h.Finished() || h.DispatchID != rec.DispatchID || h.Instance != filepath.Join(root, rec.InstanceName) {
+		return ""
+	}
+	return workspace.HookNiwaLink(root, rec.InstanceName)
 }
 
 // ownBinaryName is the running niwa's base name, "" when it can't be told.

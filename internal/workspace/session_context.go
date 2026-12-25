@@ -37,6 +37,7 @@ const maxContextRepos = 50
 // in injected context can trip prompt-injection defenses.
 const (
 	rootContextIntro    = "This directory is a niwa instance root."
+	folderContextIntro  = "This directory is part of a niwa instance and isn't the instance's root."
 	rootContextRepos    = "Repos in this instance:"
 	rootContextNoRepos  = "This instance has no repos."
 	rootContextWorktree = "Worktrees here are created with EnterWorktree using a name of the form <repo>/<slug>."
@@ -49,6 +50,16 @@ const (
 // live as generated prose in workspace-context.md, which is loaded once and
 // isn't re-delivered after compaction.
 func BuildRootContext(instanceRoot string) (string, error) {
+	return buildContext(rootContextIntro, instanceRoot)
+}
+
+// BuildFolderContext is BuildRootContext for a session that started in a folder
+// of the instance other than its root: a clone or a worktree.
+func BuildFolderContext(instanceRoot string) (string, error) {
+	return buildContext(folderContextIntro, instanceRoot)
+}
+
+func buildContext(intro, instanceRoot string) (string, error) {
 	repos, err := enumerateHookRepos(instanceRoot)
 	if err != nil {
 		return "", err
@@ -59,7 +70,7 @@ func BuildRootContext(instanceRoot string) (string, error) {
 	}
 
 	var b strings.Builder
-	b.WriteString(rootContextIntro)
+	b.WriteString(intro)
 	b.WriteString("\n")
 	if len(repos) == 0 {
 		b.WriteString(rootContextNoRepos)

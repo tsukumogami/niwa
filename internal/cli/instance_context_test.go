@@ -820,3 +820,39 @@ func TestInstanceContextHostileGolden(t *testing.T) {
 		}
 	}
 }
+
+// The hook in a clone's or a worktree's settings says that the folder isn't the
+// instance's root; the one at the root, also through a link, says that it is.
+func TestInstanceContextOutsideTheRoot(t *testing.T) {
+	root := guardInstance(t)
+	worktree := filepath.Join(root, workspace.StateDir, "worktrees", "niwa-11111111")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "instance")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	const folder = "This directory is part of a niwa instance and isn't the instance's root."
+	for dir, isRoot := range map[string]bool{
+		root:                                  true,
+		link:                                  true,
+		root + "/":                            true,
+		filepath.Join(root, "public", "niwa"): false,
+		filepath.Join(link, "public", "niwa"): false,
+		worktree:                              false,
+	} {
+		var out bytes.Buffer
+		if err := writeInstanceContext(&out, dir, instanceHookPayload{}); err != nil {
+			t.Fatal(err)
+		}
+		var inj sessionStartInjection
+		if err := json.Unmarshal(out.Bytes(), &inj); err != nil {
+			t.Fatalf("%s: %q: %v", dir, out.String(), err)
+		}
+		text := inj.HookSpecificOutput.AdditionalContext
+		if strings.HasPrefix(text, "This directory is a niwa instance root.") != isRoot || strings.HasPrefix(text, folder) == isRoot || !strings.Contains(text, "- public/koto") {
+			t.Errorf("in %s the hook says\n%s", dir, text)
+		}
+	}
+}

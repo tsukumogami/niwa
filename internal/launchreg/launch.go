@@ -32,6 +32,8 @@ func RegisteredLaunch(root, instance, sessionID, dispatchID string) (workspace.L
 		return workspace.LaunchRecord{}, err
 	case !h.Finished() || h.Instance != instance || h.DispatchID != dispatchID:
 		return workspace.LaunchRecord{}, notRegistered(sessionID)
+	case h.Released():
+		return workspace.LaunchRecord{}, released(sessionID)
 	}
 	rec, err := workspace.ReadLaunchRecordStrict(root, dispatchID)
 	if err != nil {
@@ -45,6 +47,10 @@ func RegisteredLaunch(root, instance, sessionID, dispatchID string) (workspace.L
 
 func notRegistered(sessionID string) error {
 	return enginebase.Refuse(clidoc.ReasonSessionNotRegistered, "session %s has no finished registration for this instance", sessionID)
+}
+
+func released(sessionID string) error {
+	return enginebase.Refuse(clidoc.ReasonSessionNotRegistered, "the hold on session %s was ended, so it can't be started again", sessionID)
 }
 
 // WriteLaunchSettings writes a launch's settings document as a new file only
@@ -81,6 +87,8 @@ func ResumableLaunch(root, instance, sessionID string) (workspace.LaunchRecord, 
 		return none(invalidRecord("the holder record of session %s can't be read: %v", sessionID, err))
 	case !h.Finished() || h.Instance != instance:
 		return none(notRegistered(sessionID))
+	case h.Released():
+		return none(released(sessionID))
 	}
 	rec, err := workspace.ReadLaunchRecordStrict(root, h.DispatchID)
 	if err != nil {

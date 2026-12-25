@@ -40,10 +40,16 @@ type HolderRecord struct {
 	PreparedAt time.Time `json:"prepared_at"`
 	// RegisteredAt is absent until registering finished.
 	RegisteredAt *time.Time `json:"registered_at,omitempty"`
+	// ReleasedAt is when the program ended its hold, absent until it does.
+	ReleasedAt *time.Time `json:"released_at,omitempty"`
 }
 
 // Finished reports whether the registration the record is of went all the way.
 func (h HolderRecord) Finished() bool { return h.RegisteredAt != nil }
+
+// Released reports whether the program ended its hold. The session is then
+// never started again, though the record stays until its instance goes.
+func (h HolderRecord) Released() bool { return h.ReleasedAt != nil }
 
 // HolderPath is the path of the holder record of a session.
 func HolderPath(root, sessionID string) string {

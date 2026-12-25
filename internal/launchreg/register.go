@@ -150,6 +150,9 @@ func (h Held) settle() (registered bool, err error) {
 	case err != nil:
 		return false, enginebase.Refuse("state-unknown", "niwa can't tell whether session id %s is in use: %v", h.SessionID, err)
 	case mine.Finished():
+		if mine.Released() {
+			return false, inUse("the hold on it was ended, and it can't be registered again")
+		}
 		if h.sameAs(mine) {
 			RemovePending(h.Instance)
 			return true, nil
