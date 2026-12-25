@@ -749,6 +749,15 @@ stays, and the error's message names it and says why. The next removal pass afte
 wait judges it like any instance that was never registered. The message also names a
 folder or a link niwa couldn't remove.
 
+`global-config-invalid` is about the machine's own configuration, which is the
+person's file, so a program doesn't change it. Show the person the message, and call
+`PrepareInstance` again once they have corrected the file. When the message names
+`dispatch_model`, the machine's default model isn't written the way a model's name
+is. A program that names a model in `Request.Model` gets past that one, since the
+default isn't read then. The check is on the form only, letters, digits and a few
+signs in at most 128 bytes: a model this niwa doesn't know goes to Claude Code as it
+is, with a warning.
+
 After a refused or failed registration the same instance can be registered again,
 unless the reason is `instance-gone`. That one can't be put right: a program can't
 repair the instance, so it prepares a new one with `PrepareInstance` and registers
