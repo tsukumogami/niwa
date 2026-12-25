@@ -3,7 +3,9 @@
 // Package live holds the gated end-to-end dispatch lifecycle test. It runs the
 // REAL `claude` lifecycle against a local Claude subscription and is therefore
 // compiled and run ONLY with the `live` build tag (`make test-live`); the normal
-// `go test ./...` and CI never build it.
+// `go test ./...` and CI never build it. The package's files without the tag
+// (main_test.go, koto_session_env_test.go) hold its TestMain and a check that
+// needs no `claude`, and `go test ./...` does build and run those.
 //
 // Gating (PLAN Issue 7, R48): the build tag keeps the test out of the default
 // build, and a `claude`-presence probe at test start skips ONLY when no usable

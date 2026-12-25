@@ -2,10 +2,30 @@ package live
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 )
+
+// TestMain unsets the calling shell's koto session settings before any test
+// runs, so neither niwa nor claude, nor a koto either of them starts, inherits
+// one, whether the tests run through `make test-live` or `go test -tags live`.
+//
+// It doesn't add kotoenv.Guard's wrapper. The wrapper is a file in a temporary
+// folder put first on PATH, and a live test can start claude's background
+// daemon, which would keep that PATH after the run has removed the folder.
+// TestKotoSeesNoCallerSessionBackend is what fails when a setting gets through.
+func TestMain(m *testing.M) {
+	if err := kotoenv.Clear(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
 
 // buildNiwa compiles the niwa binary into the test's temp dir and returns its
 // path. Building from source keeps the live test self-contained -- it does not
