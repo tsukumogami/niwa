@@ -35,11 +35,14 @@ func TestACaseThatNeedsNobodyAboveSaysSo(t *testing.T) {
 	switch as := os.Getenv(role); as {
 	case "case":
 		// Tried with the look's own read, from below the process, where the
-		// look reads it too. Only a missing right makes it unreadable.
-		if _, err := variables(procRoot, strconv.Itoa(os.Getppid())); err == nil {
+		// look reads it too. Only a missing right makes it unreadable, and it
+		// counts as read only when the role it started with is there.
+		env, err := variables(procRoot, strconv.Itoa(os.Getppid()))
+		switch {
+		case err == nil && strings.Contains(string(env), role+"="):
 			t.Log(readable)
-		} else if !errors.Is(err, fs.ErrPermission) {
-			t.Fatalf("trying to read the process above: %v", err)
+		case !errors.Is(err, fs.ErrPermission):
+			t.Fatalf("trying to read the process above gave %d bytes without its role, and %v", len(env), err)
 		}
 		needsNobodyAbove(t, fixturews.New(t))
 		return

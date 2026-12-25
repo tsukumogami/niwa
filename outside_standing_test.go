@@ -166,12 +166,13 @@ func sessionSign(table, pid string) string {
 		// answers otherwise, they have to fail, not be skipped.
 		return ""
 	default:
-		// niwa passes over some of these: one that isn't dumpable, or that
-		// holds a capability niwa lacks, as process 1 of a container that runs
-		// as this user can. The test can't tell whether such a process belongs
-		// to a session, and would rather not run than report a wrong result.
-		// The cost is that in a container like that the cases are skipped, or
-		// fail with CI set, though niwa gives an answer there.
+		// niwa passes over some of these: one that holds a capability niwa
+		// lacks, as process 1 of a container that runs as this user can, and,
+		// unless this user is root, one that isn't dumpable. The test doesn't
+		// copy that rule. It can't tell whether such a process belongs to a
+		// session, and would rather not run than report a wrong result. The
+		// cost is that in a container like that the cases are skipped, or fail
+		// with CI set, though niwa goes on above the process there.
 		return who + " has variables that can't be read"
 	}
 	for _, entry := range strings.Split(string(env), "\x00") {
