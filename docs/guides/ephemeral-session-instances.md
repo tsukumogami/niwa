@@ -3025,10 +3025,10 @@ the same `.niwa/workspace.toml`, as a key of `[env.secrets]` or
 `[claude.env.secrets]` or of one of their `required`, `recommended` or
 `optional` tables. A declaration with only a description, as above, is
 enough: the value can come from any layer that supplies workspace secrets. A
-name that isn't declared is refused at load:
+name that isn't declared is refused at load, with its place in the list:
 
 ```
-session.on_reap.secrets: "MY_TOOL_ACCESS_KEY" is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
+session.on_reap.secrets[0]: this name is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
 ```
 
 The same rules hold for `optional_secrets`, the list for a key some machines
@@ -3171,7 +3171,7 @@ parse, the gate and the commands here say which file and which line, and
 nothing the parser quoted from it: a secret pasted without its quotes is
 exactly what doesn't parse. An entry of the wrong type in a secrets table, such
 as a number where niwa wants a string, reads the same, and the line can be that
-of its table's header. `niwa apply` gives the full message, which can quote the value.
+of its table's header. `niwa apply` also says what to look for.
 A file past niwa's limits on size and nesting is named with the limit, without a line.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like

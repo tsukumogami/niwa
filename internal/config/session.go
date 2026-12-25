@@ -1067,26 +1067,33 @@ func ValidateHookSecrets(cfg *WorkspaceConfig) error {
 		{"session.answers.waits.secrets", cfg.Session.Answers.Waits.Secrets, cfg.Session.Answers.Waits.Env, nil},
 	} {
 		seen := make(map[string]bool, len(list.secrets))
-		for _, name := range list.secrets {
+		for i, name := range list.secrets {
 			if err := validateHookSecretName(name); err != nil {
-				return fmt.Errorf("%s: %q: %w", list.field, name, err)
+				return listEntryError(list.field, i, "%w", err)
 			}
 			if seen[name] {
-				return fmt.Errorf("%s: %q is listed more than once", list.field, name)
+				return listEntryError(list.field, i, "this name is listed more than once")
 			}
 			seen[name] = true
 			if slices.Contains(list.env, name) {
-				return fmt.Errorf("%s: %q is also in the table's env list; a secret goes in %s only", list.field, name, list.field[strings.LastIndexByte(list.field, '.')+1:])
+				return listEntryError(list.field, i, "this name is also in the table's env list; a secret goes in %s only", list.field[strings.LastIndexByte(list.field, '.')+1:])
 			}
 			if slices.Contains(list.required, name) {
-				return fmt.Errorf("%s: %q is also in the table's secrets list; list it once, in secrets when the command can't do without it", list.field, name)
+				return listEntryError(list.field, i, "this name is also in the table's secrets list; list it once, in secrets when the command can't do without it")
 			}
 			if !declared[name] {
-				return fmt.Errorf("%s: %q is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets", list.field, name)
+				return listEntryError(list.field, i, "this name is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets")
 			}
 		}
 	}
 	return nil
+}
+
+// listEntryError reports the entry at index i of a list of variable names by
+// its position. It never quotes the entry, which holds a value when someone
+// wrote NAME=value there.
+func listEntryError(field string, i int, format string, args ...any) error {
+	return fmt.Errorf("%s[%d]: "+format, append([]any{field, i}, args...)...)
 }
 
 // validateHookSecretName is ValidateSessionEnvName without the credential
@@ -1118,16 +1125,16 @@ func validateSessionDeclaration(s SessionConfig) error {
 	declared := sessionEnvDeclaredNames(s.Env)
 	checkList := func(field string, names []string) error {
 		seen := make(map[string]bool, len(names))
-		for _, name := range names {
+		for i, name := range names {
 			if err := ValidateSessionEnvName(name); err != nil {
-				return fmt.Errorf("%s: %q: %w", field, name, err)
+				return listEntryError(field, i, "%w", err)
 			}
 			if seen[name] {
-				return fmt.Errorf("%s: %q is listed more than once", field, name)
+				return listEntryError(field, i, "this name is listed more than once")
 			}
 			seen[name] = true
 			if declared[name] {
-				return fmt.Errorf("%s: %q is also declared in [session.env] vars or promote; declare it in one place", field, name)
+				return listEntryError(field, i, "this name is also declared in [session.env] vars or promote; declare it in one place")
 			}
 		}
 		return nil
@@ -1143,9 +1150,9 @@ func validateSessionDeclaration(s SessionConfig) error {
 	for _, name := range s.DispatchEnv.Passthrough {
 		passed[name] = true
 	}
-	for _, name := range s.DispatchEnv.Unset {
+	for i, name := range s.DispatchEnv.Unset {
 		if passed[name] {
-			return fmt.Errorf("session.dispatch_env: %q is listed in both passthrough and unset", name)
+			return listEntryError("session.dispatch_env.unset", i, "this name is also listed in passthrough; list it in one of the two")
 		}
 	}
 	for _, list := range []struct {
@@ -1155,11 +1162,11 @@ func validateSessionDeclaration(s SessionConfig) error {
 		{"session.dispatch_env.passthrough", s.DispatchEnv.Passthrough},
 		{"session.dispatch_env.unset", s.DispatchEnv.Unset},
 	} {
-		for _, name := range list.names {
+		for i, name := range list.names {
 			upper := strings.ToUpper(name)
 			for _, owned := range ProfileEnvNames {
 				if upper == owned {
-					return fmt.Errorf("%s: %q: a dispatch profile owns %s; remove the entry and declare the drop in [session.dispatch_profiles.<name>] instead", list.field, name, owned)
+					return listEntryError(list.field, i, "a dispatch profile owns %s; remove the entry and declare the drop in [session.dispatch_profiles.<name>] instead", owned)
 				}
 			}
 		}
