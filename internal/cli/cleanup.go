@@ -95,16 +95,22 @@ registry name.
 A review niwa watch staged is refused, with nothing removed: niwa watch
 discard <handle> removes one, with its staged record.
 
-A person at a terminal may clean up any session. A dispatched session may
+A person may clean up any session. A dispatched session may
 clean up only a session in its own dispatch subtree: itself, one it
 dispatched, or one dispatched through those, even after the session
 between them has ended (its own session is refused
 while it runs, like any running session). A session dispatched before
 caller keys is matched by its Claude Code session record, as niwa stop
-matches it. Any other caller, a script or cron job with no terminal
-included, is refused before anything else is checked, and the refusal names
+matches it. Any other agent session is refused before anything else is
+checked, and the refusal names
 the cleanup a person runs, from a terminal outside any agent session: a
 niwa cleanup typed after ! in an agent session runs as that session.
+
+A caller with no sign of an agent is the person: a desktop app, a script or a
+cron job with no terminal, and a caller with a process above it that niwa
+can't read. Each use with no terminal is recorded in ~/.niwa/unattended.log
+with the program that asked, before the other checks; one that can't be
+recorded is refused. Such a caller needs a terminal for --discard-unpushed.
 
 Every check runs before anything is removed, and one run reports everything
 that blocks the cleanup, each with what clears it. A check that couldn't be
@@ -423,8 +429,8 @@ func cleanupWayOut(target string) string {
 const cleanupLateWayOut = "it arrived while the cleanup ran, after --" + cleanupDiscardUnpushedFlag + " was given; the same command run again deletes this too"
 
 // cleanupPlace places the caller of niwa cleanup against the workspace at
-// root, as stopPlace does for niwa stop. A variable so a test can place its
-// caller.
+// root, as stopPlace does for niwa stop, and unplacedAsPerson judges one it
+// leaves unknown. A variable so a test can place its caller.
 var cleanupPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // cleanupSession cleans up the session c, which target named. The checks of
@@ -491,7 +497,15 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	// The caller acts only within its own dispatch subtree. The check runs
 	// before the lock and before worktrees a previous run left aside are put
 	// back, so a caller it refuses changes nothing.
-	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, cleanupPlace(c.WorkspaceRoot)); err != nil {
+	terminalFor := ""
+	if discard {
+		terminalFor = cleanupDiscardUnpushedFlag
+	}
+	place, err := unplacedAsPerson(verbCleanup, target, terminalFor, c, cleanupPlace(c.WorkspaceRoot))
+	if err == nil {
+		err = lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, place)
+	}
+	if err != nil {
 		return early("this caller may not clean up the session", err)
 	}
 	found, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)

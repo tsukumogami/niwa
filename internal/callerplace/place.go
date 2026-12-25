@@ -44,7 +44,8 @@ func Terminal() bool { return terminal() }
 // ancestors rather than the caller's own environment.
 //
 // niwa dispatch, niwa authority change, niwa watch --once and niwa watch
-// discard ask Find and WhoseAct instead, whose default is the person.
+// discard ask Find and WhoseAct instead, whose default is the person. niwa stop
+// and niwa cleanup ask them about a caller Place leaves unknown.
 func Place(root string) attribution.Attribution {
 	if a, ok := agentVariable(root, lookupEnv); ok {
 		return a

@@ -217,7 +217,9 @@ ancestor was read, none is an agent and the process has a controlling
 terminal, and `unknown` otherwise. `niwa dispatch` and `niwa authority
 change` don't use `unknown` that way: with no agent detected the caller is a
 person, and `evidence` says when there was no terminal, which program asked, and when a
-process above it couldn't be read. [Placing the
+process above it couldn't be read. `niwa stop` and `niwa cleanup` take a
+caller they'd place as `unknown` the same way
+([stop and cleanup from an app](#stop-and-cleanup-from-an-app)). [Placing the
 caller](authority-grants.md#placing-the-caller) has the full test and what it
 leaves open. A record written before niwa recorded attributions has none, and
 reads as it did before; a person's mode fact without one reads as a person's,
@@ -529,10 +531,11 @@ started said last, read from its Claude Code transcript; it is the niwa read
 a manager uses where it ran `claude logs`. Claude Code writes one message over
 several transcript entries that share its id, one content block each, so the
 read joins the text of the entries under the last id that held text. It
-answers the callers `niwa stop` and `niwa cleanup` answer: a person at a
-terminal reads any session, a dispatched session reads only a session in its
-own dispatch subtree (itself included), and a caller niwa can't place reads
-nothing. It reads the transcript under the account's home from the user
+answers a person at a
+terminal, who reads any session, and a dispatched session, which reads only a
+session in its own dispatch subtree (itself included). A caller niwa can't
+place reads nothing, a program with no terminal included, though `niwa stop`
+and `niwa cleanup` take that one as a person. It reads the transcript under the account's home from the user
 database, never one `HOME` or `CLAUDE_CONFIG_DIR` points elsewhere, and only
 a transcript the caller owns. It
 looks at no more than the transcript's last 8 MiB, opens the transcript
@@ -683,6 +686,41 @@ launched may still be running. niwa can't stop that worker; find it in the
 agent's own session list and stop it with the agent's own verb. When a live
 process still works in the instance, the rollback keeps the directory instead
 and says so on standard error.
+
+### Stop and cleanup from an app
+
+A desktop app, a script or a scheduled job can run `niwa stop` and `niwa
+cleanup` for the person, with no terminal and no setting. niwa looks for an
+agent behind the caller first:
+
+- **No sign of an agent:** the caller is the person and may name any session.
+  That holds with no controlling terminal, and also when niwa couldn't read a
+  process above the caller. The command's own checks are the same as from a
+  terminal, so a cleanup still refuses a running session or unpushed work.
+- **Any sign of an agent** (a caller key, an agent variable, an agent process
+  above the caller, `CODEX_THREAD_ID`): niwa judges the caller as an agent's.
+  A dispatched session it can identify acts on its own dispatch subtree, and
+  any other is refused. An app that an agent session started is judged as that
+  agent.
+
+`niwa cleanup --discard-unpushed` deletes work for good. With no terminal it is
+refused with `no-terminal` before anything is removed, whether or not there is
+such work, unless a dispatched session runs it on its own subtree. An app
+shows the person the `unpushed-work` refusal, whose `detail` names the command
+to run in a terminal.
+
+Each `stop` or `cleanup` from a caller with no terminal and no sign of an
+agent adds one line to `~/.niwa/unattended.log`: the time, the command, the
+instance, and what niwa saw, such as
+
+```text
+no controlling terminal, no agent detected; asked by bunki
+```
+
+The line says what was asked, not what was done, because niwa writes it before
+the other checks and may still refuse the command. When the line can't be
+written, the command is refused with `caller-unplaced` and nothing is stopped
+or removed.
 
 ### niwa.stop/v1
 
@@ -2678,7 +2716,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `cleanup-incomplete` | cleanup | Something is mounted in the instance, or niwa couldn't tell or couldn't begin the removal, and nothing was removed; a removal step failed partway through; or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire, kept clear | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. `niwa kept clear` was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
-| `no-terminal` | retire, kept clear | `--override-not-over`, or `niwa kept clear` of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
+| `no-terminal` | retire, kept clear, cleanup | `--override-not-over`, or `niwa kept clear` of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on. `niwa cleanup --discard-unpushed` was given by a program with no controlling terminal and no agent detected; nothing was removed |
 | `kept-entry-unknown` | kept clear | `niwa kept clear` was given an `<instance>/<entry>` name the kept set holds no entry for; nothing was removed |
 | `not-confirmed` | retire, kept clear | The code typed at the confirmation prompt didn't match, or nothing was typed |
 | `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set, authority change, kept clear | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
@@ -2686,7 +2724,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire, stop, cleanup, sessions, destroy, reset, kept clear | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give; for `niwa destroy` and `niwa reset`, an agent session that named an instance one of whose sessions is outside its subtree, or for `niwa destroy` the whole workspace, which only a person destroys; for `niwa kept clear`, an agent session that named an entry not yet due, which only a person clears |
-| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear, watch review open, watch review edit | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key; for `niwa watch review open` and `edit`, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through |
+| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear, watch review open, watch review edit | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for `niwa stop` and `niwa cleanup`, only a caller with a sign of an agent, such as `CODEX_THREAD_ID`, that niwa can't place, or one with no terminal whose use couldn't be recorded in `~/.niwa/unattended.log`, since any other is a person there too; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key; for `niwa watch review open` and `edit`, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |

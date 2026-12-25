@@ -65,20 +65,21 @@ exactly and never by prefix. A target that names more than one session is
 refused. The workspace is the one the working directory is in, or the one
 --workspace names by its root path or its registry name.
 
-A person at a terminal may stop any session. A dispatched session may stop
+A person may stop any session. A dispatched session may stop
 only a session in its own dispatch subtree: itself, the sessions it
 dispatched, and theirs, including the sessions a dispatcher that has ended
 dispatched. niwa identifies it by its caller key, or, for a
 session dispatched before niwa minted caller keys, by its Claude Code session
-record matched against the records its dispatch wrote. Any other caller is
-refused before anything is stopped, and the refusal names who can stop it.
+record matched against the records its dispatch wrote. Any other agent session
+is refused before anything is stopped, and the refusal names who can stop it.
 A niwa stop typed after ! in an agent session runs as that session, so a
 person runs it from a terminal outside any agent session.
 
-That includes a caller with no controlling terminal and no agent above it:
-a script, a cron job or a CI step can no longer run niwa stop unattended.
-Run it from a terminal (over ssh, with -t), or from the session that
-dispatched the worker.
+A caller with no sign of an agent is the person: a desktop app, a script, a
+cron job or a CI step with no terminal, and a caller with a process above it
+that niwa can't read. Each use with no terminal is recorded in
+~/.niwa/unattended.log with the program that asked, before the session is
+looked at; one that can't be recorded is refused.
 
 Stop takes the instance's lock, reads Claude Code's listing and the session's
 job state, runs "claude stop <short id>" and waits until the listing shows the
@@ -118,8 +119,9 @@ type stopDoc struct {
 	StopIssued bool           `json:"stop_issued"`
 }
 
-// stopPlace places the caller of niwa stop against the workspace at root. A
-// variable so a test can place its caller.
+// stopPlace places the caller of niwa stop against the workspace at root;
+// unplacedAsPerson judges one it leaves unknown. A variable so a test can
+// place its caller.
 var stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // stopCallerRefusal is the refusal for a caller, placed as place, that may
@@ -282,7 +284,11 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	if err != nil {
 		return err
 	}
-	if err := stopCallerRefusal(c, target, stopPlace(c.WorkspaceRoot)); err != nil {
+	place, err := unplacedAsPerson(verbStop, target, "", c, stopPlace(c.WorkspaceRoot))
+	if err != nil {
+		return err
+	}
+	if err := stopCallerRefusal(c, target, place); err != nil {
 		return err
 	}
 	res, err := stopSession(ctx, c, target)

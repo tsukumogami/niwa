@@ -67,8 +67,10 @@ type Standing struct {
 }
 
 // CallerStanding works out who is running the calling process, a person, an
-// agent session or neither, as niwa stop, niwa retire and niwa destroy work it
-// out for theirs, and then narrows the answer by claim. The order is person,
+// agent session or neither, as niwa retire and niwa destroy work it out for
+// theirs, and then narrows the answer by claim. niwa stop and niwa cleanup work
+// it out so too, and then take as a person an unknown caller with no sign of an
+// agent, which stays StandingUnknown here. The order is person,
 // agent, unknown, and a claim only moves an answer along it, so a program can
 // say it acts for less than a person and can't say it acts for more.
 //

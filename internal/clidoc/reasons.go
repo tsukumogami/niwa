@@ -123,9 +123,10 @@ const (
 // place it: nothing marks it an agent, but an ancestor couldn't be read or it
 // has no controlling terminal. niwa authority change and niwa dispatch
 // --pass-on give it only for an agent session niwa can't match to one it
-// dispatched. niwa watch review open and edit give it
-// for an agent session they can't identify, and let a caller through whose
-// one mark is having no terminal.
+// dispatched, and niwa stop and niwa cleanup only when a sign of an agent is
+// there or a use with no terminal can't be logged. niwa watch review open and
+// edit give it for an agent session they can't identify, and let a caller
+// through whose one mark is having no terminal.
 const ReasonCallerUnplaced = "caller-unplaced"
 
 // The reasons only niwa authority change gives, in the order it checks them:
@@ -258,7 +259,7 @@ var reasons = []Reason{
 	// Retire.
 	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. niwa kept clear was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell."},
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
-	{ReasonNoTerminal, "--override-not-over, or niwa kept clear of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
+	{ReasonNoTerminal, "--override-not-over, or niwa kept clear of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on. niwa cleanup --discard-unpushed was given by a program with no controlling terminal and no agent detected; nothing was removed."},
 	{ReasonKeptEntryUnknown, "niwa kept clear was given an <instance>/<entry> name the kept set holds no entry for; nothing was removed."},
 	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
 
@@ -286,7 +287,7 @@ var reasons = []Reason{
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
 	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give; for niwa destroy and niwa reset, an agent session that named an instance one of whose sessions is outside its subtree, or for niwa destroy the whole workspace, which only a person destroys; for niwa kept clear, an agent session that named an entry not yet due, which only a person clears."},
-	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for niwa destroy and niwa reset, a caller whose one mark is that it has no terminal goes through as a person instead when the account's ~/.config/niwa/config.toml lists the command in [global] unattended_person_commands and neither HOME nor XDG_CONFIG_HOME names a directory elsewhere, and the refusal names that key; for niwa watch review open and edit, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for niwa stop and niwa cleanup, only a caller with a sign of an agent, such as CODEX_THREAD_ID, that niwa can't place, or one with no terminal whose use couldn't be recorded in ~/.niwa/unattended.log, since any other is a person there too; for niwa destroy and niwa reset, a caller whose one mark is that it has no terminal goes through as a person instead when the account's ~/.config/niwa/config.toml lists the command in [global] unattended_person_commands and neither HOME nor XDG_CONFIG_HOME names a directory elsewhere, and the refusal names that key; for niwa watch review open and edit, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through."},
 	{ReasonTargetUnusable, "The session has no authority record niwa authority change can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed."},
 	{ReasonSelfChange, "A session asked niwa authority change to change its own authority, adding or removing alike; nothing changed."},
 	{ReasonNotDispatcher, "A session asked niwa authority change to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed."},

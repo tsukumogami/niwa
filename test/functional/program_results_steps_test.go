@@ -63,9 +63,51 @@ func iRunOnTheWorkerUnderAPTY(ctx context.Context, command string) (context.Cont
 	return iRunUnderPTYWithInput(ctx, fillWorkerPlaceholders(rs, command), "")
 }
 
+// iRunOnTheWorkerWithNoTerminal is iRunOnTheWorker as a desktop app or a
+// scheduled job runs a command, with no controlling terminal.
+func iRunOnTheWorkerWithNoTerminal(ctx context.Context, command string) (context.Context, error) {
+	_, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return iRunWithNoControllingTerminal(ctx, fillWorkerPlaceholders(rs, command))
+}
+
+// theUnattendedLogNamesTheWorker checks that ~/.niwa/unattended.log holds one
+// line for each command listed, in order, each on the worker's instance and
+// saying the caller had no terminal. An empty list means there is no log.
+func theUnattendedLogNamesTheWorker(ctx context.Context, commands string) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(filepath.Join(s.homeDir, ".niwa", "unattended.log"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if line == "" {
+			continue
+		}
+		var use struct{ Command, Target, Evidence string }
+		if err := json.Unmarshal([]byte(line), &use); err != nil {
+			return fmt.Errorf("unattended.log line %q: %w", line, err)
+		}
+		if filepath.Base(use.Target) != filepath.Base(rs.instancePath) || !strings.Contains(use.Evidence, "no controlling terminal") {
+			return fmt.Errorf("unattended.log line %q, want the worker's instance and no controlling terminal", line)
+		}
+		got = append(got, use.Command)
+	}
+	if strings.Join(got, ", ") != commands {
+		return fmt.Errorf("unattended.log holds the commands %q, want %q", strings.Join(got, ", "), commands)
+	}
+	return nil
+}
+
 // iRunOnTheWorkerAtATerminal is iRunOnTheWorker with a pty as standard input,
-// for a command such as niwa cleanup that acts only for a person at a
-// terminal, whose --json document must stay alone on standard output.
+// for a command a person runs at a terminal, whose --json document must stay
+// alone on standard output.
 func iRunOnTheWorkerAtATerminal(ctx context.Context, command string) (context.Context, error) {
 	s, rs, err := retaskState(ctx)
 	if err != nil {
@@ -558,6 +600,8 @@ func registerProgramResultsSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run "([^"]*)" on the worker$`, iRunOnTheWorker)
 	ctx.Step(`^I run "([^"]*)" on the worker under a pty$`, iRunOnTheWorkerUnderAPTY)
 	ctx.Step(`^I run "([^"]*)" on the worker at a terminal$`, iRunOnTheWorkerAtATerminal)
+	ctx.Step(`^I run "([^"]*)" on the worker with no terminal$`, iRunOnTheWorkerWithNoTerminal)
+	ctx.Step(`^the unattended log names the worker for "([^"]*)"$`, theUnattendedLogNamesTheWorker)
 	ctx.Step(`^I run "([^"]*)" on the workspace root$`, iRunOnTheWorkspaceRoot)
 	ctx.Step(`^the output is one JSON document of kind "([^"]*)"$`, theOutputIsOneJSONDocumentOfKind)
 	ctx.Step(`^the JSON field "([^"]*)" is "([^"]*)"$`, theJSONFieldIs)
