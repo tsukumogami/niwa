@@ -108,10 +108,15 @@ func WriteStoreFile(path string, data []byte) error {
 		err = closeErr
 	}
 	if err == nil {
+		BeforeStoreRename(path)
 		err = os.Rename(name, path)
 	}
 	return err
 }
+
+// BeforeStoreRename runs in WriteStoreFile once the temp file is written and
+// before it becomes path. Tests end the process there.
+var BeforeStoreRename = func(path string) {}
 
 // ReadStoreFile reads a file in the launch store the way a reader about to
 // act on it must: opened without following a symlink, a regular file of the

@@ -663,9 +663,9 @@ word.
 | `holder-name-invalid` | register | `Holder.Program` or `Holder.CopyID` has a character or a length niwa doesn't take |
 | `session-id-in-use` | register | another instance, holder, session or conversation has the id |
 | `instance-in-use` | register | another session is registered for the instance |
-| `state-unknown` | register | niwa can't tell whether a conversation has the id |
+| `state-unknown` | register | niwa can't tell whether a conversation has the id, or can't read the instance's own state |
 | `concurrency` | register | another registration or a removal is at work there |
-| `instance-gone` | register, compose | the folder isn't there, or isn't the one that was prepared |
+| `instance-gone` | register, compose | the folder isn't there, isn't the one that was prepared, or is only part of it: its state file is missing, or says the instance is half made or half removed |
 | `session-not-registered` | compose | the registration wasn't finished |
 | `failed` | prepare, register, compose | anything else, an ended context included |
 
@@ -673,10 +673,14 @@ word.
 one exception: making the instance can refresh the workspace's configuration, and
 when the new one changes the permission mode, a mode reason comes after. Either way
 a call that fails leaves no instance. If niwa can't remove a folder or a link it
-made, the error's message names it. After a refused or failed registration the
-same instance can be registered again, unless the reason is `instance-gone`.
-Registering the same session, instance and holder twice gives the same
-registration.
+made, the error's message names it.
+
+After a refused or failed registration the same instance can be registered again,
+unless the reason is `instance-gone`. That one can't be put right: a program can't
+repair the instance, so it prepares a new one with `PrepareInstance` and registers
+that. An instance is gone in this sense when a removal of it has begun, even if the
+removal stopped part of the way and left most of the folder. Registering the same
+session, instance and holder twice gives the same registration.
 
 When a program niwa ran failed, such as `git`, the error is also a
 `*niwa.StepError` with the step, the program and its exit status. What the

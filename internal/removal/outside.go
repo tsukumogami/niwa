@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -27,15 +28,17 @@ import (
 // instance on "files outside every repository".
 const stateTempPrefix = "instance.json.tmp-"
 
-// launchSettingsTempPrefix does the same for the settings file of a launch
-// composed for a program (launchreg.WriteLaunchSettings).
-const launchSettingsTempPrefix = "launch-settings.json."
+// storeTemp matches the temp files of the other files registering a program's
+// session writes here: the settings file and the hold through
+// workspace.WriteStoreFile, the authority record through
+// workspace.WriteAuthorityRecord. One a kill left would keep the folder for
+// good.
+var storeTemp = regexp.MustCompile(`^(launch-settings\.json|dispatch-retain)\.[0-9]+\.tmp$|^\.authority\.json\.[0-9a-f]{16}$`)
 
 // niwaGeneratedName reports whether name, an entry directly under an
 // instance's .niwa directory, is one niwa itself writes.
 func niwaGeneratedName(name string) bool {
-	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix) ||
-		strings.HasPrefix(name, launchSettingsTempPrefix) && strings.HasSuffix(name, ".tmp")
+	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix) || storeTemp.MatchString(name)
 }
 
 // niwaGenerated are the entries niwa itself writes directly under an

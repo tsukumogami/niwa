@@ -44,7 +44,8 @@ type Registration struct {
 //
 // Registering the same session for the same instance and holder again returns
 // the same registration. After an error the same instance can be registered
-// again, unless the reason is instance-gone.
+// again, unless the reason is instance-gone: such an instance can't be repaired,
+// so prepare another and register that.
 //
 // The reasons of its error are session-id-invalid, holder-name-invalid,
 // instance-gone, session-id-in-use, instance-in-use, state-unknown,

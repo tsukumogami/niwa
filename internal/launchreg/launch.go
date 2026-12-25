@@ -16,10 +16,11 @@ import (
 const launchSettingsName = "launch-settings.json"
 
 // RegisteredLaunch reads the launch record of a session whose registration
-// finished, and refuses when the instance is gone or the records don't agree.
+// finished, and refuses when the instance is gone or half removed, or the
+// records don't agree.
 func RegisteredLaunch(root, instance, sessionID, dispatchID string) (workspace.LaunchRecord, error) {
-	if realOwnDir(instance) != nil {
-		return workspace.LaunchRecord{}, gone(instance)
+	if err := whole(instance); err != nil {
+		return workspace.LaunchRecord{}, err
 	}
 	h, err := ReadHolder(root, sessionID)
 	switch {

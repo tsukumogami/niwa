@@ -40,6 +40,7 @@ func preparedInstance(t *testing.T) (root, instance string) {
 	must(t, os.MkdirAll(filepath.Join(root, ".niwa"), 0o755))
 	must(t, os.WriteFile(filepath.Join(root, ".niwa", "workspace.toml"), []byte("[workspace]\nname = \"ws\"\n"), 0o644))
 	must(t, workspace.MarkProvisioning(instance, time.Now()))
+	must(t, workspace.RestoreLifecycle(instance, workspace.LifecycleReady))
 	must(t, launchreg.WritePrepared(instance, passDispatch, time.Now()))
 	return root, instance
 }
@@ -53,6 +54,35 @@ func registerIn(root, instance string) error {
 		ClaudeDir: filepath.Join(os.Getenv("HOME"), ".claude"),
 	})
 	return err
+}
+
+// A process that dies while it writes the hold leaves the temporary file, and
+// no hold. The file is niwa's own, so a pass past the wait takes the instance.
+func TestRegister_KilledWritingTheHold(t *testing.T) {
+	if instance := os.Getenv("LAUNCHREG_DIE_WRITING"); instance != "" {
+		workspace.BeforeStoreRename = func(path string) {
+			if path == filepath.Join(instance, removal.DispatchRetainMarker) {
+				os.Exit(9)
+			}
+		}
+		t.Fatalf("still here: %v", registerIn(filepath.Dir(instance), instance))
+	}
+	root, instance := preparedInstance(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRegister_KilledWritingTheHold$")
+	cmd.Env = append(os.Environ(), "LAUNCHREG_DIE_WRITING="+instance)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 9 {
+		t.Fatalf("the process didn't die at the write: %v\n%s", err, out)
+	}
+	left, err := filepath.Glob(filepath.Join(instance, removal.DispatchRetainMarker+".*"))
+	must(t, err)
+	if held, _ := removal.DispatchRetained(instance); held || len(left) != 1 {
+		t.Fatalf("held is %v, and the write left %q", held, left)
+	}
+	if passPastTheWait(t, root, instance) {
+		t.Error("the leftover file kept the instance")
+	}
 }
 
 // passPastTheWait runs a removal pass as one just past the wait would, and

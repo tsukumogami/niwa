@@ -42,10 +42,14 @@ func fixture(t *testing.T) (root string) {
 
 func prepare(t *testing.T, root, name, dispatchID string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(root, name, ".niwa"), 0o700); err != nil {
+	inst := filepath.Join(root, name)
+	if err := workspace.MarkProvisioning(inst, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := WritePrepared(filepath.Join(root, name), dispatchID, time.Now()); err != nil {
+	if err := workspace.RestoreLifecycle(inst, workspace.LifecycleReady); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePrepared(inst, dispatchID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -275,6 +279,129 @@ func TestRegister_InstanceGone(t *testing.T) {
 	}
 	_, err = Register(h)
 	wantReason(t, "no folder, and the session is another instance's", err, clidoc.ReasonSessionIDInUse)
+}
+
+// refusedAsItIs registers and composes for A, wants reason of the first and the
+// refusal or failure composed of the second, and that neither wrote anything.
+func refusedAsItIs(t *testing.T, what, root, registering, composing string) {
+	t.Helper()
+	before := tree(t, root)
+	_, err := Register(heldA(root))
+	wantReason(t, what+", registering", err, registering)
+	_, err = RegisteredLaunch(root, heldA(root).Instance, sessionA, dispatchA)
+	wantReason(t, what+", composing", err, composing)
+	if after := tree(t, root); !reflect.DeepEqual(before, after) {
+		t.Errorf("%s: left behind\nbefore %v\nafter  %v", what, before, after)
+	}
+}
+
+// TestRegister_HalfRemoved stops a removal after each thing it does, in
+// removal's order. Whether the session was registered before or not, the
+// answer is that the instance is gone, and nothing is written.
+func TestRegister_HalfRemoved(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		root := fixture(t)
+		inst := heldA(root).Instance
+		if err := os.MkdirAll(filepath.Join(inst, "app", ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if registered {
+			if _, err := Register(heldA(root)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := workspace.MarkRemoving(inst); err != nil {
+			t.Fatal(err)
+		}
+		refusedAsItIs(t, "marked as being removed", root, "instance-gone", "instance-gone")
+		for _, p := range []string{"app", removal.DispatchPendingMarker, removal.DispatchRetainMarker, ".niwa/authority.json", ".niwa/instance.json", ".niwa", "."} {
+			if err := os.RemoveAll(filepath.Join(inst, p)); err != nil {
+				t.Fatal(err)
+			}
+			refusedAsItIs(t, p+" removed", root, "instance-gone", "instance-gone")
+		}
+	}
+}
+
+// TestRegister_StoppedRemoval has a real removal stop at a folder it can't
+// empty, which leaves the pending marker.
+func TestRegister_StoppedRemoval(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Fatal("run this as an ordinary user: root can empty any folder")
+	}
+	root := fixture(t)
+	inst := heldA(root).Instance
+	if err := os.MkdirAll(filepath.Join(root, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".niwa", "workspace.toml"), []byte("[workspace]\nname = \"ws\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closed := filepath.Join(inst, "app", "closed")
+	if err := os.MkdirAll(filepath.Join(closed, "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(closed, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(p, 0o700)
+			}
+			return nil
+		})
+	})
+	plan, err := workspace.PrepareDestroy(root, inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.MarkRemoving(inst); err != nil {
+		t.Fatal(err)
+	}
+	var stopped *workspace.RemovalStartedError
+	if err := plan.Remove(inst); !errors.As(err, &stopped) {
+		t.Fatalf("the removal gave %v, want one that stopped", err)
+	}
+	if _, id, ok := removal.ReadPrepared(inst); !ok || id != dispatchA {
+		t.Fatal("the stopped removal took the pending marker")
+	}
+	refusedAsItIs(t, "a removal that stopped", root, "instance-gone", "instance-gone")
+}
+
+// TestRegister_State reads the instance's own state: half made is gone, one
+// niwa can't read is unknown, and one from before niwa kept a lifecycle is
+// ready.
+func TestRegister_State(t *testing.T) {
+	root := fixture(t)
+	path := filepath.Join(heldA(root).Instance, ".niwa", "instance.json")
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const ready = `"lifecycle": "ready"`
+	if !strings.Contains(string(whole), ready) {
+		t.Fatalf("the state names no lifecycle:\n%s", whole)
+	}
+	put(strings.Replace(string(whole), ready, `"lifecycle": "provisioning"`, 1))
+	refusedAsItIs(t, "half made", root, "instance-gone", "instance-gone")
+	put("{")
+	refusedAsItIs(t, "damaged", root, "state-unknown", "failed")
+	put(`{"schema_version": 100000}`)
+	refusedAsItIs(t, "a newer niwa's", root, "state-unknown", "failed")
+	put(strings.Replace(string(whole), ready, `"lifecycle": ""`, 1))
+	if _, err := Register(heldA(root)); err != nil {
+		t.Errorf("a state with no lifecycle: %v", err)
+	}
+	if _, err := RegisteredLaunch(root, heldA(root).Instance, sessionA, dispatchA); err != nil {
+		t.Errorf("composing with no lifecycle: %v", err)
+	}
 }
 
 // TestRegister_FailedWrite fails each write: nothing of the call is left, and

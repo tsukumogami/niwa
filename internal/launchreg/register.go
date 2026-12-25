@@ -83,13 +83,9 @@ func Register(h Held) (Held, error) {
 	case !copyPattern.MatchString(h.CopyID):
 		return Held{}, enginebase.Refuse(clidoc.ReasonHolderNameInvalid, "Holder.CopyID has to be 1 to 64 printable ASCII characters")
 	}
-	if err := realOwnDir(h.Instance); err != nil {
-		// With no folder there is no lock to take. A finished registration of
-		// the session elsewhere is still the answer: another instance won't help.
-		if other, err := ReadHolder(h.Root, h.SessionID); err == nil && other.Finished() && !h.sameAs(other) {
-			return Held{}, h.inUseElsewhere()
-		}
-		return Held{}, gone(h.Instance)
+	if realOwnDir(h.Instance) != nil {
+		// With no folder there is no lock to take.
+		return Held{}, h.unusable(gone(h.Instance))
 	}
 	release, err := instancelock.Take(h.Instance, "register")
 	if err != nil {
@@ -100,6 +96,11 @@ func Register(h Held) (Held, error) {
 	}
 	defer release()
 
+	// Every removal and create holds this lock while it changes the instance's
+	// state, so what is read here stays true until the last write.
+	if err := whole(h.Instance); err != nil {
+		return Held{}, h.unusable(err)
+	}
 	if err := workspace.PrepareStoreDirs(h.Root, HolderDirName); err != nil {
 		return Held{}, err
 	}
@@ -112,6 +113,20 @@ func Register(h Held) (Held, error) {
 	}
 	RemovePending(h.Instance)
 	return h, nil
+}
+
+// unusable is the answer for an instance whole refuses. A finished
+// registration of the session elsewhere comes first, since another instance
+// won't help then.
+func (h Held) unusable(why error) error {
+	if other, err := ReadHolder(h.Root, h.SessionID); err == nil && other.Finished() && !h.sameAs(other) {
+		return h.inUseElsewhere()
+	}
+	var refusal *enginebase.Refusal
+	if errors.As(why, &refusal) {
+		return why
+	}
+	return enginebase.Refuse("state-unknown", "niwa can't tell whether %s is whole: %v", h.Instance, why)
 }
 
 // sameAs reports whether rec is of this very registration.
@@ -139,9 +154,6 @@ func (h Held) settle() (registered bool, err error) {
 		return false, enginebase.Refuse("state-unknown", "niwa can't tell whether session id %s is in use: %v", h.SessionID, err)
 	case mine.Finished():
 		if h.sameAs(mine) {
-			if err := realOwnDir(h.Instance); err != nil {
-				return false, gone(h.Instance)
-			}
 			RemovePending(h.Instance)
 			return true, nil
 		}
@@ -165,9 +177,6 @@ func (h Held) settle() (registered bool, err error) {
 		case !other.Finished() && (other.Instance == h.Instance || other.SessionID == h.SessionID):
 			cutShort = append(cutShort, other)
 		}
-	}
-	if err := realOwnDir(h.Instance); err != nil {
-		return false, gone(h.Instance)
 	}
 	if _, id, ok := removal.ReadPrepared(h.Instance); !ok || id != h.DispatchID {
 		return false, enginebase.Refuse("instance-gone", "%s isn't the instance that was prepared", h.Instance)
@@ -495,6 +504,26 @@ func conversationExists(claudeDir, sessionID string) (bool, error) {
 
 func gone(instance string) error {
 	return enginebase.Refuse("instance-gone", "%s isn't there any more", instance)
+}
+
+// whole checks that the instance is there and that its own state says it was
+// made and nothing has begun to remove it. A removal that stopped part of the
+// way can leave the pending marker, so the marker alone doesn't say so. The
+// error is a refusal, unless the state is there and can't be read.
+func whole(instance string) error {
+	if realOwnDir(instance) != nil {
+		return gone(instance)
+	}
+	state, err := workspace.LoadState(instance)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return enginebase.Refuse("instance-gone", "%s has lost its state file, so its removal has begun", instance)
+	case err != nil:
+		return err
+	case !state.IsReady():
+		return enginebase.Refuse("instance-gone", "%s is half made or half removed", instance)
+	}
+	return nil
 }
 
 // realOwnDir checks that path is a real directory, not a link, of the person
