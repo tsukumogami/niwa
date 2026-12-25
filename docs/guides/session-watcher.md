@@ -42,7 +42,8 @@ the watcher. Neither does a command that finds a watcher holding the lock,
 unless that watcher is from an older niwa or can't read the session listing
 (below). When a start fails, the command prints one line, `niwa: the session watcher
 isn't running and couldn't be restarted:` and the reason, and goes on with
-its own work. Dispatch's own start of a watcher prints nothing.
+its own work. The start of a watcher for the session `niwa dispatch` or
+`niwa resume` just launched prints nothing.
 
 When the observer starts, once it holds the lock and before its first pass,
 it fills in the sessions dispatched before it was running. It reads the
@@ -209,9 +210,10 @@ command run with those folders starts no watcher, so dispatched sessions
 aren't watched, and it leaves an older watcher running. Only `niwa observe
 folders clear`, which chooses the defaults, starts or replaces one there. A
 command run with none of the three set, from cron for example, still starts or
-replaces the watcher, on the defaults. `niwa dispatch` and the `niwa observe`
-commands say each time that a watcher wasn't started or replaced. A dispatch of another
-agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
+replaces the watcher, on the defaults. `niwa dispatch`, `niwa resume` and the
+`niwa observe` commands say each time that a watcher wasn't started or replaced.
+A dispatch or a resume of another agent than Claude Code doesn't, since the
+watcher doesn't watch its session. Any
 other command says so once for the account, and once that a new watcher is on
 the defaults; the marks that it did are the
 `~/.niwa/observer/watcher-folders-told-*` files. A command that runs unattended
@@ -861,14 +863,15 @@ wake such a session is owed is kept, unsent, until it is a day old or the
 session runs again. A session `niwa resume` moved is acted on as any other.
 
 **A session resumed after it was gone.** A session recorded gone has lost its
-marker. When it's resumed after that, the watcher doesn't watch it until the
-watcher's next start, which fills in a marker under the id it has then, with no
-counts from before.
-
-**A marker with no dispatch id.** Where the watcher's start finds no dispatch id
-for a `fill-in` marker, a `niwa resume` under a new id can't be followed: the
-session is recorded gone under the old one, and a start after the resume fills
-in a marker under the new one.
+marker. `niwa resume` writes a new one under the id the session runs as, with
+its own dispatch id, and starts a watcher if none is running, as a dispatch
+does. The watcher reads it at its next pass, with no counts from before. A
+session that still has its marker keeps that one: a resume gives it the
+session's dispatch id where the watcher's start had found none, so the watcher
+can follow it to the new id. When the marker can't be written or the watcher
+can't be started, the resume says so on one line and is otherwise as good as
+any other. A session brought back without `niwa resume` is watched again once a
+watcher next starts and fills in its marker.
 
 ## Can't tell
 
