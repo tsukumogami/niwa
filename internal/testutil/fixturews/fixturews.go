@@ -87,8 +87,9 @@ type Workspace struct {
 }
 
 // New builds the fixture under a temporary directory that is removed when t
-// ends, once the session watcher of its home has been ended. The directory isn't t.TempDir, whose long name holds the test's: the
-// scrubbing of printed text takes a long run of mixed case for a credential.
+// ends, once the session watcher of its home has been ended. The directory
+// isn't t.TempDir, whose long name holds the test's: the scrubbing of printed
+// text takes a long run of mixed case for a credential.
 func New(t testing.TB) *Workspace {
 	t.Helper()
 	base, err := os.MkdirTemp("", "fixture-")
@@ -134,10 +135,12 @@ func New(t testing.TB) *Workspace {
 // there, a watcher is still coming up and is waited for.
 func (w *Workspace) endWatcher(t testing.TB) {
 	t.Helper()
+	var starting, held bool
 	for range 600 {
 		_, err := os.Lstat(hostdir.ObserverSpawnedPath(w.Home))
-		starting := err == nil
-		held, holder, err := filelock.ProbeFileLock(hostdir.ObserverLockPath(w.Home))
+		starting = err == nil
+		var holder string
+		held, holder, err = filelock.ProbeFileLock(hostdir.ObserverLockPath(w.Home))
 		must(t, err)
 		if !starting && !held {
 			return
@@ -149,7 +152,8 @@ func (w *Workspace) endWatcher(t testing.TB) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Error("a session watcher was started in the fixture's home and didn't come up, or didn't end")
+	log, err := os.ReadFile(filepath.Join(hostdir.ObserverDir(w.Home), "watcher.log"))
+	t.Errorf("the session watcher of the fixture's home didn't come up (still starting: %t) or didn't end (lock held: %t); the command that started it says why a start failed, and its log (%v) holds:\n%s", starting, held, err, log)
 }
 
 // noPID is a process id no system assigns.

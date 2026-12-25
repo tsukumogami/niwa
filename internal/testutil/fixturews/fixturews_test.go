@@ -1,6 +1,7 @@
 package fixturews
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,7 +32,8 @@ func TestMain(m *testing.M) {
 // standInWatcher takes the watcher's lock and removes the spawned file, as the
 // watcher does, and then stays for a minute.
 func standInWatcher(home string) error {
-	if _, err := filelock.TryFileLock(hostdir.ObserverLockPath(home), fmt.Sprintf("niwa observe run %d", os.Getpid())); err != nil {
+	holder := fmt.Sprintf("niwa observe run %d", os.Getpid())
+	if _, err := filelock.WaitFileLock(context.Background(), hostdir.ObserverLockPath(home), holder, 5*time.Second); err != nil {
 		return err
 	}
 	if err := os.Remove(hostdir.ObserverSpawnedPath(home)); err != nil {

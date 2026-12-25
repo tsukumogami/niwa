@@ -355,7 +355,8 @@ func TestTheWatcherAResumeStartsEndsWithTheFixture(t *testing.T) {
 		s := p.w.AddWorker(t)
 		_, release := p.w.StayOnLaunch(t, s)
 		release() // so the launch ends at once
-		if r := run(t, p.w.Root, niwaEnv(p.w), p.niwa, "resume", s.ID); r.exit != 0 {
+		r := run(t, p.w.Root, niwaEnv(p.w), p.niwa, "resume", s.ID)
+		if r.exit != 0 {
 			t.Fatalf("niwa resume gave %+v", r)
 		}
 		path := hostdir.ObserverLockPath(p.w.Home)
@@ -369,7 +370,7 @@ func TestTheWatcherAResumeStartsEndsWithTheFixture(t *testing.T) {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		t.Fatal("niwa resume started no session watcher")
+		t.Fatalf("niwa resume started no session watcher: %+v", r)
 	})
 	if lock == nil {
 		return
