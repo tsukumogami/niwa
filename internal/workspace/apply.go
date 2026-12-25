@@ -880,7 +880,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// fail the equality check.
 	instanceNumber := instanceNumberFromName(configName, instanceName)
 
-	saveWorkspaceRootDisclosures(workspaceRoot, initState, result.disclosedNotices)
+	saveWorkspaceRootDisclosures(workspaceRoot, result.disclosedNotices)
 
 	// Claude trust is the last thing written, once nothing but the state save
 	// can fail: the failure path above removes a directory this create made and
@@ -1125,7 +1125,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		finalOverlayCommit = result.overlayCommit
 	}
 
-	saveWorkspaceRootDisclosures(workspaceRoot, wsRootState, result.disclosedNotices)
+	saveWorkspaceRootDisclosures(workspaceRoot, result.disclosedNotices)
 
 	// Resolve the effective workspace name from the workspace-root init
 	// state on every apply so a user-given override (set by
@@ -3691,16 +3691,15 @@ func sliceContains(s []string, elem string) bool {
 // failed write only means the notice reappears on the next run — a recoverable
 // annoyance rather than a data-loss scenario.
 //
-// existing is the root state the caller loaded, nil when it couldn't. A nil
-// existing is only replaced by a fresh state when no root state file is
-// there: one that exists but can't be read is left alone, so fields like
+// The keys go on top of what the state file holds now, not of a state the
+// caller loaded earlier. A fresh state is only written when no root state file
+// is there: one that exists but can't be read is left alone, so fields like
 // OverlayURL and earlier disclosures are never overwritten by an empty state.
 //
 // Where a refresh may replace the root's .niwa/ (its snapshot lock's file is
-// there), the state is read again, merged and written under that lock, so the
-// notices go on top of what the state holds by then. When the lock can't be
-// had, nothing is written.
-func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState, newNotices []string) {
+// there), the state is read, merged and written under that lock. When the lock
+// can't be had, nothing is written.
+func saveWorkspaceRootDisclosures(workspaceRoot string, newNotices []string) {
 	if len(newNotices) == 0 {
 		return
 	}
@@ -3711,22 +3710,15 @@ func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState,
 			return
 		}
 		defer release()
-		existing = nil
 	}
 	if !workspaceRootHoldsState(workspaceRoot) {
 		return
 	}
-	s := existing
-	if s == nil {
-		loaded, err := LoadState(workspaceRoot)
-		switch {
-		case err == nil:
-			s = loaded
-		case errors.Is(err, fs.ErrNotExist):
-			s = &InstanceState{}
-		default:
-			return
-		}
+	s, err := LoadState(workspaceRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		s = &InstanceState{}
+	} else if err != nil {
+		return
 	}
 	s.DisclosedNotices = mergeDisclosedNotices(s.DisclosedNotices, newNotices)
 	_ = writeState(workspaceRoot, s)

@@ -569,10 +569,10 @@ func (a *Applier) discloseOverlayTrust(workspaceRoot string, fromOverlay, wrote 
 		if len(repoGrants) > 0 {
 			keys = append(keys, noticeClaudeTrustOverlayRepos)
 		}
-		saveWorkspaceRootDisclosures(workspaceRoot, rootState, keys)
+		saveWorkspaceRootDisclosures(workspaceRoot, keys)
 	case len(repoGrants) > 0 && !sliceContains(told, noticeClaudeTrustOverlayRepos):
 		a.deferOverlayRepoTrustNotice(repoGrants)
-		saveWorkspaceRootDisclosures(workspaceRoot, rootState, []string{noticeClaudeTrustOverlayRepos})
+		saveWorkspaceRootDisclosures(workspaceRoot, []string{noticeClaudeTrustOverlayRepos})
 	}
 }
 

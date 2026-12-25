@@ -61,7 +61,7 @@ func TestRootSaves_StopAtTheLimitAndLeaveTheStateFile(t *testing.T) {
 		}
 	}
 
-	saveWorkspaceRootDisclosures(root, nil, []string{"a-notice"})
+	saveWorkspaceRootDisclosures(root, []string{"a-notice"})
 
 	after, err := os.ReadFile(stateFile)
 	if err != nil {
@@ -91,7 +91,7 @@ func TestRootNoticeSave_WaitsWhileTheFolderIsMovedAside(t *testing.T) {
 	p := parkAtLockWait(t)
 	done := make(chan error, 1)
 	go func() {
-		saveWorkspaceRootDisclosures(root, nil, []string{"a-notice"})
+		saveWorkspaceRootDisclosures(root, []string{"a-notice"})
 		done <- nil
 	}()
 	awaitParked(t, p, done)
