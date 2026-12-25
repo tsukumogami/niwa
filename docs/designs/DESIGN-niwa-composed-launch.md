@@ -259,6 +259,11 @@ the start hooks run before the first message arrives when messages are streamed 
 The documentation doesn't say. The answer changes what the program sends first, and
 not the call.
 
+A second point is unproven too: whether Claude Code writes the conversation's file
+before the first message arrives. If it does, a program whose first start was refused
+can't ask again with `NotStarted`, and takes the other way under "When the program is
+wrong about NotStarted".
+
 **Alternatives considered**
 
 - *Only ask explicitly.* It doesn't show that the hooks ran, and other causes
@@ -308,9 +313,14 @@ func ComposeLaunch(ctx context.Context, reg *Registration) (*Launch, error)
 func ComposeResume(ctx context.Context, opts ResumeOptions) (*Launch, error)
 
 // ConfirmHooks returns nil once niwa's hooks have run in the process started
-// from l. Call it after starting the process and before sending it anything.
-// On an error, end the process.
+// from l. Call it after starting the process and before sending it anything,
+// and once for each Launch: a second call for one gives an error. On an error,
+// end every process started from l.
 func ConfirmHooks(ctx context.Context, l *Launch) error
+
+// EndHold ends the program's hold on a session's instance, for good. The
+// program ends the session's process first.
+func EndHold(ctx context.Context, opts EndHoldOptions) error
 
 type PrepareOptions struct {
     WorkspaceRoot string
@@ -371,6 +381,11 @@ type ResumeOptions struct {
     PluginDirs              []string // the program's own, from now on; nil keeps the last ones
     NotStarted              bool   // registered, and its process never ran
     Task                    string // with NotStarted only; refused without it
+}
+
+type EndHoldOptions struct {
+    InstancePath, SessionID string
+    Holder                  Holder // the one the session was registered with
 }
 
 type Launch struct {
@@ -581,13 +596,45 @@ session id, the launch's `StartID` and the place the hook was loaded from.
 - *Never an earlier start.* `StartID` is random and new at each compose. A compose
   removes marks more than an hour old. A hook takes the value for a file name only if
   it has the exact shape niwa generates, and the folder gets the same checks as niwa's
-  other stores.
+  other stores. When it fails them, both compose calls give `failed` and change nothing,
+  since the start could never be confirmed.
 - *An older niwa* that the hooks find writes no mark, so the start fails.
+- *One launch, one start, one answer.* The first call for a `Launch` uses up its
+  answer, whatever that is, and so does a call that the program's own context cut off.
+  A second call, for a copy of it too, gives `failed`. Without the rule the marks of the
+  first start would confirm a second one, started from the same `Launch` with hooks
+  turned off. After that `failed` the program ends every process it started from the
+  `Launch` and only then composes again; otherwise two processes run one session, one
+  of them unconfirmed.
+- *What the rule leaves open.* The marks aren't tied to the process the program
+  started. A program that starts two processes from one `Launch` and asks once is
+  confirmed on the marks of either. That's a limit of the trial. Whether a mark can be
+  tied to a process depends on whether Claude Code runs its hooks below the process the
+  program started, which no real start has shown.
 
 The marks show that both places' start hooks ran in this start. They don't show that
 each guard works, or that hooks stay on for the rest of the session.
 
 The program has to make this call; niwa can't hold back a message it doesn't send.
+
+**EndHold** takes the instance's lock and reads the holder record. A session without a
+finished registration for this folder, or with another holder, is
+`session-not-registered`. Then niwa looks for the session's process and doesn't rely on
+the program: a process whose working directory is in the instance, or one that Claude
+Code's own record of it ties to the session wherever it works, is `session-running`. When the
+processes can't be listed, or a running one's record can't be read, the answer is
+`state-unknown`. Otherwise it writes `released_at` into the holder record and removes the hold
+marker, unless registering found the marker there: then it's a person's, and stays. A call that
+died between the two is finished by the next one, and until then the folder is kept.
+After that no call composes or confirms a launch of the session, and its id can't be
+registered again. The folder itself is left to the next removal pass and its ordinary
+rules.
+
+*What it can't find.* A process that has left the folder and that Claude Code records
+under another session's id, as after a cleared conversation, isn't found, nor is one whose
+record is in another Claude Code folder than the program's variables name. A program that
+starts the session while the call runs isn't stopped either. The program has to have
+ended the process, and the guide says so.
 
 ### When the program is wrong about NotStarted
 
@@ -606,7 +653,33 @@ first makes sure that the earlier process has ended.
 After `session-started` the program asks again without `NotStarted` and `Task`, and
 needs nothing else. If it knows it never sent the task, for example because
 `ConfirmHooks` failed on the first start, it sends the task itself once the resumed
-start is confirmed. A program says `NotStarted` only when the earlier process has
+start is confirmed. niwa takes the conversation's file as the sign that the session
+started, whether or not a message is in it. Whether Claude Code writes that file before
+the first message arrives, and whether it resumes one that holds no message, is unproven.
+
+**When a session can't be started again under its id,** the program moves the task to a
+new instance. That is so whenever the refused first start can't be made good: the start
+asked for again isn't confirmed either, whatever the cause. The program doesn't have to
+know which of the two unproven points failed.
+
+1. It ends the process, and settles what the message named. A new instance doesn't cure
+   hooks that are turned off.
+2. It calls `PrepareInstance` with the same request, `RegisterSession` with a new session
+   id, and `ComposeLaunch`, starts that session, confirms it and sends the task.
+3. It never starts the first session again.
+
+It may do this only if it knows that it never sent the task. It has to have kept the task
+itself, since niwa stores it nowhere. The first instance needn't go first: it stays, held,
+until its hold is ended, and until then it takes its room on the disk.
+
+The new id can't go to the same instance. The finished holder record of the first session
+refuses it with `instance-in-use`. Behind that, the pending marker is gone, so the folder
+no longer counts as a prepared one, and a program that restarted no longer has what
+`PrepareInstance` returned. The authority record, the lineage entry and the launch record
+would only be replaced, but the first session's mapping would stay, and two session ids
+would then share the one dispatch id made at prepare.
+
+A program says `NotStarted` only when the earlier process has
 ended: until a conversation's first line is written, niwa can't tell that one is
 running. What Claude Code does with an unknown id on `--resume` isn't
 documented, so no launch depends on it.
@@ -625,6 +698,7 @@ folder.
 | `plugin_dirs` | the program's own plugin folders. They're in no other record |
 | `prepared_at` | when the wait began, which is when prepare ended |
 | `registered_at` | absent until registering finished |
+| `released_at` | absent until the program ended its hold. The session can't be started after that |
 
 It's outside the instance, so a session doesn't find it among its own files. The
 session runs as the same person, so nothing but the workspace's own hooks stops it
@@ -640,8 +714,8 @@ The existing `held` folder beside it is about waking sessions and isn't related.
 |------|--------------|
 | Registering didn't finish | the next removal pass after the wait clears it |
 | Registered, and the start failed | the hold stays. The program asks again with `NotStarted`, on the same instance |
-| The person is done with the session | a person deletes `.niwa/dispatch-retain`, as niwa's refusal already says, and the next pass judges the folder by the ordinary rules. This is decided, and stands until a later design adds removal through the holder |
-| The program was removed for good | the same. The holder record tells the person which folders were its |
+| The person is done with the session | the program ends the process and calls `EndHold`, and the next pass judges the folder by the ordinary rules. A person can delete `.niwa/dispatch-retain` instead, as niwa's refusal already says. A later design may add removal through the holder |
+| The program was removed for good | a person deletes `.niwa/dispatch-retain`. The holder record tells the person which folders were its |
 
 When a pass removes an instance, it removes that instance's holder record, hook
 folder and marks too. It also drops a finished holder record whose folder is gone,
@@ -818,6 +892,10 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 
 `ConfirmHooks` has two: **`hooks-not-confirmed`** and `failed`.
 
+`EndHold` has these: `inside-agent-session`, `caller-unplaced`, `request-invalid`,
+`session-id-invalid`, `session-not-registered`, `instance-gone`, `session-running`,
+`state-unknown`, `instance-locked` and `failed`.
+
 A step of prepare that fails because of a child process gives a `*StepError`, whose
 reason is `failed`. One that doesn't fail the call is in `StepFailures`. It names the step, the program and its exit status. A method,
 `Output()`, returns the last 64 KiB of what the child printed, after niwa's own
@@ -879,13 +957,16 @@ side.
 ### If the protocol check comes out differently
 
 Nothing below has been tried with a program holding the session. One check against
-a real Claude Code settles all of it. Each row is independent, and only the
+a real Claude Code settles it, except perhaps the two rows about a conversation with no
+message, which may stay untried. What a program does holds either way. Each row is independent, and only the
 `--session-id` row changes a signature.
 
 | Checked | If it doesn't hold |
 |---------|--------------------|
 | hooks run at all in the mode the program uses, from the instance's settings and from the settings file | the start fails with `hooks-not-confirmed`. A program can't hold sessions in that mode, and that's the intended result |
 | the SessionStart hook runs before the first message arrives | the program first sends the fixed text of a new field, `OpeningMessage`, which asks for no work, then calls `ConfirmHooks`, then sends `FirstMessage`, which is then the second message. It costs one turn at each start. The order can be read from the `hook_started` and `hook_response` events in the output |
+| no conversation file is there before the first message arrives | after a refused first start, `NotStarted` gives `session-started`. The program asks again without `NotStarted` and `Task`, and sends the task itself once the resume is confirmed |
+| `--resume` works on a conversation that holds no message yet | if the row above fails too, a refused first start can't be started again under its id. The program prepares another instance and gives it the task under a new id, as "When the program is wrong about NotStarted" says |
 | `--settings` with a file that has an environment and hooks | `ComposeLaunch` merges niwa's keys into the instance's `.claude/settings.local.json`, which such a session is known to load, and `Settings` names that file. It's set to mode 0600, and it keeps what the session wrote there, which weakens what the security section says about the settings file |
 | `--append-system-prompt` | `SystemPrompt` isn't in `Args`. The program sends it as a message of its own before `FirstMessage` |
 | the SessionStart hook runs when the session is resumed | `ComposeResume` returns the current authority text in `SystemPrompt` and not in `Args`. The program sends it as a message of its own before the person's next one. New text in `Args` wouldn't take effect until a compaction |
@@ -962,8 +1043,9 @@ worktree need it there, and `launchreg` and `provision` import `internal/workspa
 - `Holder.Program` is a name for people and telemetry and proves nothing. When
   programs can be admitted, the library works out who is calling from the running
   process and never from an option.
-- `ConfirmHooks` comes after every start and before anything is sent, and an error
-  means ending the process.
+- `ConfirmHooks` comes after every start and before anything is sent, once for each
+  `Launch`, and an error means ending every process started from it before composing
+  again.
 - `(*StepError).Output()` can hold the person's secrets and is untrusted text. Show it
   to the person with control sequences removed. Don't log, store or send it.
 - `PrepareOptions`, `ResumeOptions` and `Launch` hold the person's variables and must
@@ -997,8 +1079,8 @@ each show one behaviour, and moves a part only when a step needs it.
    nothing of the removal pass. The niwa path is an argument from here on, for the
    hooks and `NIWA_BIN`, so neither can name the host program.
 5. **The four calls** that prepare, register and compose.
-6. **`ConfirmHooks`,** its marks and the launch file's start hook. This completes the
-   trial. It's last and by itself because one fact about it is open (Decision 9).
+6. **`ConfirmHooks`,** its marks and the launch file's start hook, with `EndHold`
+   beside it. This completes the trial. It's last and by itself because one fact about it is open (Decision 9).
 7. **After the trial:** clearing before each pass and the removal pass in prepare; the hook order; running everything with the caller's variables; the
    authority text; `--print-launch`; the documentation.
 
