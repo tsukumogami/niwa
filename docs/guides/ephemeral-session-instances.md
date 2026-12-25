@@ -3183,8 +3183,8 @@ a worktree that was removed don't count, and neither do those missing from an
 instance whose removal had begun. Other instances' files aren't looked at. If
 `niwa apply` has since rewritten the instance's files without the key, no value is
 left there, and niwa can't know that there was one. Two cases go unseen though a
-value is there. One is a file with an `env_output` name of your own, in a worktree
-an apply skipped, once no clone has a file of that name on record. The other is a
+value is there. One is a file in a worktree made since the apply before, under an
+`env_output` or `[files]` name that no clone has on record any more. The other is a
 value in an env file that begins with a line break and goes on with a blank line, a
 `#` line or a `NAME=` line.
 
