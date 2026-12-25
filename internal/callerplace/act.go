@@ -21,7 +21,8 @@ import (
 // way, and refuse an agent session; on cron, niwa watch schedule install does
 // too, and runs no first pass for one. Place answers a stricter question for
 // the other commands, which act for a person only when niwa could check
-// everything, and keeps its answers.
+// everything, and keeps its answers. Two of those, niwa stop and niwa cleanup,
+// ask Find and WhoseAct about a caller Place leaves unknown.
 
 // Found is what niwa found out about its caller, for WhoseAct to judge.
 type Found struct {

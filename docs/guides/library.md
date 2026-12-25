@@ -479,8 +479,9 @@ if s.Kind != niwa.StandingPerson {
 ```
 
 `CallerStanding` works out who is running the process that calls it, as
-`niwa stop`, `niwa retire` and `niwa destroy` do for themselves. `Kind` is one
-of these:
+`niwa retire` and `niwa destroy` do for themselves. `niwa stop` and `niwa
+cleanup` go one step further: they take a caller that is unknown here as the
+person when there is no sign of an agent. `Kind` is one of these:
 
 | Kind | Meaning |
 |------|---------|

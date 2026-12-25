@@ -721,6 +721,7 @@ var reasonsThatKeepNothing = map[string]bool{
 	ReasonUnboundSession: true,
 	ReasonSessionContext: true,
 	ReasonCallerUnplaced: true,
+	ReasonNoTerminal:     true,
 	// Reasons of commands that don't remove an instance but list cleanup
 	// among their commands for the session checks.
 	"held-for-person": true,

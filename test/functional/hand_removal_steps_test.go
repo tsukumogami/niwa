@@ -158,9 +158,9 @@ func iCleanUpTheDispatchInstanceFromTheWorkspaceRoot(ctx context.Context, flags 
 }
 
 // cleanUpAsAPerson runs command, a niwa cleanup, from the workspace root
-// under a pty: niwa cleanup acts only for a caller it places as a person at
-// a terminal or as a dispatched session, and the suite's own process is
-// neither. Its standard output and standard error stay apart (runAtATerminal).
+// under a pty: niwa cleanup --discard-unpushed takes a person only at a
+// terminal, and the suite's own process may have none. Its standard output and
+// standard error stay apart (runAtATerminal).
 func cleanUpAsAPerson(ctx context.Context, s *testState, command string) error {
 	run, err := runAtATerminal(ctx, s, command)
 	if err != nil {

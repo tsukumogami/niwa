@@ -79,10 +79,10 @@ Feature: session commands print one versioned document under --json
     And the JSON field "request.target" is "rs+other-89abcdef"
     And the claude stub has recorded exactly 0 stop calls for the worker
 
-  # The suite's ancestry walk stops at its own process, so without a terminal
-  # niwa can place the caller neither as a person nor as a dispatched session.
+  # The suite's ancestry walk stops at its own process, so a command run with no
+  # terminal reads as a desktop app's or a scheduled job's: no agent detected.
   @critical
-  Scenario: niwa stop refuses a caller it can't place, before any stop
+  Scenario: niwa stop and niwa cleanup act for the person with no terminal
     Given a clean niwa environment
     And a local git server is set up
     And a config repo "myws" exists with body:
@@ -94,7 +94,39 @@ Feature: session commands print one versioned document under --json
     Then the exit code is 0
     Given the copy-rule claude stub is on PATH
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
-    When I run "niwa stop {instance} --json" on the worker
+    When I run "niwa stop {instance} --json" on the worker with no terminal
+    Then the exit code is 0
+    And the output is one JSON document of kind "niwa.stop/v1"
+    And the claude stub has recorded exactly 1 stop call for the worker
+    And the unattended log names the worker for "stop"
+    When I run "niwa cleanup {instance} --discard-unpushed --json" on the worker with no terminal
+    Then the exit code is 1
+    And the refusal reason is "no-terminal"
+    And the worker's instance directory and session record exist
+    And the unattended log names the worker for "stop"
+    When I run "niwa cleanup {instance} --json" on the worker with no terminal
+    Then the exit code is 0
+    And the output is one JSON document of kind "niwa.cleanup/v1"
+    And the worker's instance directory and session record are gone
+    And the unattended log names the worker for "stop, cleanup"
+
+  # Codex's thread variable is a sign of an agent niwa can't place, so the
+  # caller isn't taken for the person.
+  @critical
+  Scenario: niwa stop refuses a caller with a sign of an agent, before any stop
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    Given I set env "CODEX_THREAD_ID" to "made-up-thread"
+    When I run "niwa stop {instance} --json" on the worker with no terminal
     Then the exit code is 1
     And the refusal reason is "caller-unplaced"
     And the claude stub has recorded exactly 0 stop calls for the worker
@@ -102,7 +134,7 @@ Feature: session commands print one versioned document under --json
   # Cleanup places its caller as stop does, and refuses one it can't place
   # before any other check, so nothing is removed.
   @critical
-  Scenario: niwa cleanup refuses a caller it can't place, before anything is removed
+  Scenario: niwa cleanup refuses a caller with a sign of an agent, before anything is removed
     Given a clean niwa environment
     And a local git server is set up
     And a config repo "myws" exists with body:
@@ -115,7 +147,8 @@ Feature: session commands print one versioned document under --json
     Given the copy-rule claude stub is on PATH
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
     Then the worker's instance directory and session record exist
-    When I run "niwa cleanup {instance} --json" on the worker
+    Given I set env "CODEX_THREAD_ID" to "made-up-thread"
+    When I run "niwa cleanup {instance} --json" on the worker with no terminal
     Then the exit code is 1
     And the refusal reason is "caller-unplaced"
     And the worker's instance directory and session record exist
