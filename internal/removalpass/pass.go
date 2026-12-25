@@ -985,6 +985,7 @@ func SettleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, st
 		return
 	}
 	OrderStoredMappings(stored)
+	(&storedJobDirs{jobsDir: jobsDir}).orderLeftLast(stored)
 	onReap := NewOnReapStep(workspaceRoot, out)
 	passEnd, _ := ctx.Deadline()
 	onReap.Deadline = passEnd
