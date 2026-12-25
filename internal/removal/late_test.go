@@ -249,6 +249,33 @@ func TestLateWorkChecks(t *testing.T) {
 	}
 }
 
+// What a look finds keeps the name of the check that found it, which is what a
+// refusal's next step goes by: a late hold isn't work to push.
+func TestLookAgainKeepsTheNameOfTheCheck(t *testing.T) {
+	f := newFixture(t)
+	got := late(t, f, f.policy(t), func() {
+		writeFile(t, filepath.Join(f.instance, filepath.FromSlash(DispatchRetainMarker)), "")
+		writeFile(t, filepath.Join(f.instance, "loose.txt"), "x\n")
+		strayClone(t, f, "late", false)
+	}).Checks()
+	named := map[CheckName]string{}
+	for _, c := range got {
+		named[c.Name] += c.Evidence + "\n"
+	}
+	for name, want := range map[CheckName]string{
+		CheckHold:       DispatchRetainMarker,
+		CheckOutside:    "loose.txt",
+		CheckRepository: "late: ",
+	} {
+		if !strings.Contains(named[name], want) {
+			t.Errorf("the %s check says %q; want it naming %q", name, named[name], want)
+		}
+	}
+	if len(named) != 3 {
+		t.Errorf("checks %+v; want the three alone", got)
+	}
+}
+
 // A repository the verdict read is not read a second time, and one that
 // arrived is.
 func TestLookAgainReadsOnlyWhatIsNew(t *testing.T) {
