@@ -700,8 +700,8 @@ agent behind the caller first:
 - **Any sign of an agent** (a caller key, an agent variable, an agent process
   above the caller, `CODEX_THREAD_ID`): niwa judges the caller as an agent's.
   A dispatched session it can identify acts on its own dispatch subtree, and
-  any other is refused. An app that an agent session started has the agent
-  above it, so it's refused too.
+  any other is refused. An app that an agent session started is judged as that
+  agent.
 
 `niwa cleanup --discard-unpushed` deletes work for good. With no terminal it is
 refused with `no-terminal` before anything is removed, whether or not there is
