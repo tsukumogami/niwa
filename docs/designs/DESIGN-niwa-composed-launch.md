@@ -864,7 +864,7 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | `folder-missing` | x | | | | `WorkspaceRoot` isn't there |
 | `mid-refresh` | x | | | | the workspace's configuration is being refreshed |
 | `config-unreadable`, `config-syntax`, `config-invalid` | x | | | | a workspace configuration niwa can't use, by the commands' words |
-| `global-config-unreadable`, `global-config-invalid` | x | | | | the same for the machine's |
+| `global-config-unreadable`, `global-config-invalid` | x | | | | the same for the machine's; also a `dispatch_model` whose name no resume would take, when the request names no model |
 | `disk-floor` | x | | | | too little room. `*LowDiskError` has both amounts |
 | **`claude-not-found`** | x | | | x | none on the PATH in `Env` |
 | **`environment-mismatch`** | x | | | x | a variable that must equal the process's doesn't. `*VariableError` has its name |
@@ -875,10 +875,10 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`permission-mode-too-loose`** | x | | | | the request names a looser mode than the machine and workspace settle on |
 | **`authority-unsupported`** | x | | | | the request asks for a level or grants |
 | **`open-elsewhere`**, **`open-elsewhere-unknown`** | | | | | reserved for `ComposeResume`: no call returns them yet |
-| **`request-invalid`** | x | | | x | another field, named in the message |
+| **`request-invalid`** | x | | | x | another field, named in the message; a model name no resume would take among them |
 | `session-id-invalid` | | x | | x | not a lowercase UUID |
 | `holder-name-invalid` | | x | | | `Program` or `CopyID` |
-| **`instance-gone`** | | x | x | x | the folder isn't there, isn't the one prepared, or a removal of it was begun and not finished |
+| **`instance-gone`** | | x | x | x | the folder isn't there, isn't the one prepared, or is only part of it: its state file is missing, or says the instance is half made or half removed |
 | **`session-id-in-use`** | | x | | | registered to another instance or holder, or another session or conversation has it |
 | **`instance-in-use`** | | x | | | another session is registered there |
 | `instance-locked` | | x | | x | another niwa command holds the instance, a registration or a removal among them |
@@ -890,11 +890,18 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | `invalid-record` | | | | x | a record niwa can't read, or one that contradicts another |
 | `failed` | x | x | x | x | anything else |
 
+A model name starts with a letter or a digit, holds only letters, digits and
+`. _ : / @ + [ ] -`, and has at most 128 bytes. A resume checks the recorded name by the
+same rule, so prepare refuses any other name rather than make a session that can't be
+resumed. A name of that form that niwa doesn't know goes to Claude Code, with a warning.
+
 `ConfirmHooks` has two: **`hooks-not-confirmed`** and `failed`.
 
 `EndHold` has these: `inside-agent-session`, `caller-unplaced`, `request-invalid`,
 `session-id-invalid`, `session-not-registered`, `instance-gone`, `session-running`,
 `state-unknown`, `instance-locked` and `failed`.
+A half-removed instance isn't `instance-gone` here: the hold can still be ended, so that
+the next pass can finish the removal.
 
 A step of prepare that fails because of a child process gives a `*StepError`, whose
 reason is `failed`. One that doesn't fail the call is in `StepFailures`. It names the step, the program and its exit status. A method,
