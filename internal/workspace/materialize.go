@@ -1085,9 +1085,10 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 		}
 	}
 
-	// Root session context (instance root only): state the instance's layout
-	// on every session start and again after compaction, resume and clear, so
-	// the facts survive compaction instead of living in a file read once.
+	// Session context, at an instance's root and in the clones and worktrees of an
+	// instance a program prepared: state the instance's layout on every session
+	// start and again after compaction, resume and clear, so the facts survive
+	// compaction instead of living in a file read once.
 	if cfg.RootContextNiwaPath != "" {
 		pascalEvent, ok := hookEventMapping["session_start"]
 		if !ok {

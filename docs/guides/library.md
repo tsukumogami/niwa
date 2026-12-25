@@ -963,6 +963,15 @@ The trial's calls are for throwaway sessions in a workspace of their own.
   instance's, the apply writes no hook, names the folder and says what to do.
   `niwa worktree create` fails then and leaves a worktree without hooks, in which
   no session is resumed. A worktree Claude Code asks for isn't made.
+- **`niwa apply` through a symlink is safe in a prepared instance only.** When the
+  shell reached the workspace's root through a symlink, an apply in any other
+  instance deletes managed files it has just written, the instance's settings file
+  among them. That's niwa#1936, which is still open. What the trial has is a narrow
+  guard for prepared instances, and the fix of niwa#1936 should replace it, not
+  stand beside it.
+- **`niwa resume` and `niwa retask` take a held session only from the workspace's
+  real path.** When the shell reached the workspace's root through a symlink, they
+  refuse with an error about the launch record's `hooks` key.
 - **A repository with Claude Code turned off gets no hooks.** That's one with
   `enabled = false` under its `[repos.<name>.claude]`, or under the workspace's
   `[claude]`. A session that moved into such a clone or a worktree of it is refused

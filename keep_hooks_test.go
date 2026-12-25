@@ -2,6 +2,8 @@ package niwa_test
 
 import (
 	"encoding/json"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,39 +171,144 @@ func TestAPreparedInstanceKeepsItsHooks(t *testing.T) {
 	check("after an apply over the worktrees", "all/app", "all/market", "all/extra")
 }
 
+// throughALink has w reach its workspace through a link, and returns the
+// workspace's folder as the link spells it.
+func (w *launchFixture) throughALink(t *testing.T) string {
+	t.Helper()
+	through := filepath.Join(w.base, "through")
+	must(t, os.Symlink(w.root, through))
+	return through
+}
+
+// at has w's commands run in dir, with the PWD a shell there would give them.
+func (w *launchFixture) at(dir string) {
+	w.dir = dir
+	w.env = append(w.env, "PWD="+dir)
+}
+
 // A person can come to the workspace through a link, and the hooks still name
 // the instance's link as the start compares it, so the session starts again.
 func TestAPreparedInstanceKeepsItsHooksThroughALink(t *testing.T) {
+	for name, linkedFirst := range map[string]bool{
+		"made at the folder itself, applied through the link": false,
+		"made through the link, applied at the folder itself": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := launchHere(t, recordedKind{name: "skips"})
+			root, through := w.root, w.throughALink(t)
+			if linkedFirst {
+				w.root = through
+			}
+			l := w.start(t)
+			w.root = root
+			dir := filepath.Join(root, filepath.Base(l.Dir))
+			link := w.store("hook-niwa", filepath.Base(l.Dir), "niwa")
+			linked := filepath.Join(through, filepath.Base(l.Dir))
+			spellings := []string{linked, dir}
+			if linkedFirst {
+				spellings = []string{dir, linked}
+			}
+			w.at(spellings[0])
+			w.quiet(t, "worktree", "create", "app", "by the command")
+			made := worktrees(t, dir)
+			if len(made) != 1 {
+				t.Fatalf("the worktrees are %q, want the one", made)
+			}
+			for _, folder := range spellings {
+				w.at(folder)
+				w.quiet(t, "apply")
+				t.Log("after an apply in " + folder)
+				checkHooks(t, settingsIn(dir, true), link, true)
+				for _, f := range []string{filepath.Join(dir, "all", "app"), made[0]} {
+					checkHooks(t, settingsIn(f, false), link, true)
+				}
+			}
+			o := w.again(l)
+			o.NotStarted = true
+			_, err := niwa.ComposeResume(t.Context(), o)
+			must(t, err)
+		})
+	}
+}
+
+// niwa resume takes a held session from the workspace's real path alone.
+func TestNiwaResumeRefusesAHeldSessionThroughALink(t *testing.T) {
 	w := launchHere(t, recordedKind{name: "skips"})
 	l := w.start(t)
-	link := w.store("hook-niwa", filepath.Base(l.Dir), "niwa")
-	through := filepath.Join(w.base, "through")
-	must(t, os.Symlink(w.root, through))
-	w.dir = filepath.Join(through, filepath.Base(l.Dir))
-	w.env = append(w.env, "PWD="+w.dir)
-	w.quiet(t, "worktree", "create", "app", "by the command")
-	made := worktrees(t, l.Dir)
-	if len(made) != 1 {
-		t.Fatalf("the worktrees are %q, want the one", made)
+	w.at(filepath.Join(w.throughALink(t), filepath.Base(l.Dir)))
+	before := instanceFiles(t, w.root)
+	r := w.run(t, "resume", heldSession)
+	if r.exit != 1 || !strings.Contains(r.stderr, "cannot resume") || !strings.Contains(r.stderr, `key "hooks"`) {
+		t.Errorf("niwa resume exits %d and says\n%s%s", r.exit, r.stdout, r.stderr)
 	}
-	check := func(when string) {
-		t.Helper()
-		t.Log(when)
-		checkHooks(t, settingsIn(l.Dir, true), link, true)
-		for _, dir := range []string{filepath.Join(l.Dir, "all", "app"), made[0]} {
-			checkHooks(t, settingsIn(dir, false), link, true)
+	if !maps.Equal(before, instanceFiles(t, w.root)) {
+		t.Error("the refused resume changed a file of the workspace")
+	}
+}
+
+// instanceFiles is the contents of every file in the instance at dir that isn't
+// git's, by its path there.
+func instanceFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	found := map[string]string{}
+	must(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			found[rel] = string(contents(t, path))
+		}
+		return nil
+	}))
+	return found
+}
+
+// In an instance no program prepared, an apply that came through a link removes
+// the files the last one recorded by their real paths, the ones it has just
+// written among them. That's niwa#1936, which is open, and nothing made for
+// prepared instances changes it. This test is meant to change with its fix.
+func TestAnApplyThroughALinkInAnOrdinaryInstance(t *testing.T) {
+	w := launchHere(t, recordedKind{name: "skips"})
+	w.quiet(t, "dispatch", "--detach", "--name", "beside", "a task")
+	dir := w.instances(t)[0]
+	w.at(dir)
+	w.quiet(t, "apply")
+	before := instanceFiles(t, dir)
+	w.at(filepath.Join(w.throughALink(t), filepath.Base(dir)))
+	w.quiet(t, "apply")
+	after := instanceFiles(t, dir)
+
+	want := maps.Clone(before)
+	for _, name := range []string{
+		".claude/rules/workspace-imports.md", ".claude/settings.json", ".mcp.json", "AGENTS.md", "workspace-context.md",
+		"all/app/.claude/settings.local.json", "all/app/.codex/config.toml",
+		"all/market/.claude/settings.local.json", "all/market/.codex/config.toml",
+	} {
+		if _, ok := want[name]; !ok {
+			t.Errorf("an apply at the folder itself left no %s", name)
+		}
+		delete(want, name)
 	}
-	w.quiet(t, "apply")
-	check("after an apply through the link")
-	w.dir = l.Dir
-	w.env = append(w.env, "PWD="+w.dir)
-	w.quiet(t, "apply")
-	check("after an apply at the folder itself")
-	o := w.again(l)
-	o.NotStarted = true
-	_, err := niwa.ComposeResume(t.Context(), o)
-	must(t, err)
+	// The state has the time of the apply and the paths as the link spells them.
+	state := filepath.Join(".niwa", "instance.json")
+	if after[state] == before[state] {
+		t.Error("the apply through the link recorded nothing")
+	}
+	want[state] = after[state]
+	if !maps.Equal(want, after) {
+		t.Errorf("after an apply through the link the files are\n%q\nwant\n%q",
+			slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(want)))
+	}
 }
 
 // An apply that can't tell which instance the folder of the hooks' niwa is for
