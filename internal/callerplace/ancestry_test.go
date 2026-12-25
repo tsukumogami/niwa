@@ -77,6 +77,14 @@ func TestWalkAncestry(t *testing.T) {
 		// parent exited and its pid went to an unrelated process.
 		{"a parent started after its child", fakeTree{10: {PPid: 5, Start: 900}, 5: {PPid: 1, Start: 950}, 1: {}}, AncestryUnknown, "process 5 started after its child 10"},
 		{"a reused pid as the caller's parent", fakeTree{10: {PPid: 1, Start: 2000}, 1: {}}, AncestryUnknown, "process 10 started after its child 100"},
+		// A program opened from the desktop has at most one ordinary process of
+		// the same user between it and the system's own, such as the Finder or
+		// what opens the login items. It starts with no variables.
+		{"opened by an ordinary process", fakeTree{10: {PPid: 1, Argv0: "/System/opener", Comm: "opener", Exe: "/System/opener"}, 1: {Argv0: "/sbin/launchd", Withheld: true}}, AncestryNone, ""},
+		{"opened by a process with an agent's variable", fakeTree{10: {PPid: 1, Argv0: "/System/opener", Comm: "opener", Exe: "/System/opener", EnvNames: []string{"CLAUDECODE"}}, 1: {Argv0: "/sbin/launchd", Withheld: true}}, AncestryAgent, "process 10 started with CLAUDECODE set"},
+		{"opened by a process whose environment can't be read", fakeTree{10: {PPid: 1, Argv0: "/System/opener", Comm: "opener", Exe: "/System/opener", EnvUnreadable: true}, 1: {Argv0: "/sbin/launchd", Withheld: true}}, AncestryUnknown, "process 10's environment couldn't be read"},
+		// In a container the agent itself can be the first process.
+		{"claude as the first process", fakeTree{10: {PPid: 1, Argv0: "bash"}, 1: {Argv0: "claude"}}, AncestryAgent, "process 1 is claude"},
 		{"a parent started with its child", fakeTree{10: {PPid: 5, Start: 900}, 5: {PPid: 1, Start: 900}, 1: {}}, AncestryNone, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,10 +113,13 @@ func TestWalkAncestry_CallerItselfIsNotClassified(t *testing.T) {
 // TestWalkAncestry_ParentChangedDuringWalk: a caller reparented while the
 // walk ran may have had its tree spliced, so the walk gives unknown.
 func TestWalkAncestry_ParentChangedDuringWalk(t *testing.T) {
-	tree := fakeTree{10: {PPid: 1}, 1: {}}.with()
-	got := walkAncestry(fakeSelf, tree.read, func() int { return 1 }, processSignals())
-	if got.Verdict != AncestryUnknown || !strings.Contains(got.Detail, "changed from 10 to 1") {
-		t.Errorf("verdict = %v (%s), want unknown naming the change", got.Verdict, got.Detail)
+	// The walk ends at process 1, or at one with no parent.
+	for _, top := range []fakeTree{{10: {PPid: 1}, 1: {}}, {10: {PPid: 0}}} {
+		tree := top.with()
+		got := walkAncestry(fakeSelf, tree.read, func() int { return 1 }, processSignals())
+		if got.Verdict != AncestryUnknown || !strings.Contains(got.Detail, "changed from 10 to 1") {
+			t.Errorf("verdict = %v (%s), want unknown naming the change", got.Verdict, got.Detail)
+		}
 	}
 }
 
