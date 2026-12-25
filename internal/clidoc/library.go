@@ -28,6 +28,9 @@ const (
 	ReasonLockOtherInstance = "lock-other-instance"
 	// ReasonLockReleased: a verdict was asked under a lock already released.
 	ReasonLockReleased = "lock-released"
+	// ReasonSessionStarted: a program said its session never started, and the
+	// session has a conversation.
+	ReasonSessionStarted = "session-started"
 )
 
 var libraryReasons = []string{
@@ -47,6 +50,7 @@ var libraryReasons = []string{
 	ReasonNotInstanceRoot,
 	ReasonLockOtherInstance,
 	ReasonLockReleased,
+	ReasonSessionStarted,
 }
 
 // LibraryReasons returns the words only the library gives.

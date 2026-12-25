@@ -73,8 +73,8 @@ var aroundStep = func(s step, done bool) error { return nil }
 // process that dies in between never leaves a session whose instance a pass
 // takes. When a write fails, what this call wrote is undone, last write first.
 func Register(h Held) (Held, error) {
-	if !workspace.ValidSessionID(h.SessionID) || h.SessionID != strings.ToLower(h.SessionID) {
-		return Held{}, enginebase.Refuse(clidoc.ReasonSessionIDInvalid, "the session id isn't a lowercase UUID")
+	if err := CheckSessionID(h.SessionID); err != nil {
+		return Held{}, err
 	}
 	for _, n := range []struct{ field, value string }{{"Program", h.Program}, {"CopyID", h.CopyID}} {
 		if !holderPattern.MatchString(n.value) {
@@ -85,12 +85,9 @@ func Register(h Held) (Held, error) {
 		// With no folder there is no lock to take.
 		return Held{}, h.unusable(gone(h.Instance))
 	}
-	release, err := instancelock.Take(h.Instance, "register")
+	release, err := Lock(h.Instance, "register")
 	if err != nil {
-		if realOwnDir(h.Instance) != nil {
-			return Held{}, gone(h.Instance)
-		}
-		return Held{}, enginebase.Refuse(clidoc.ReasonInstanceLocked, "another niwa command holds %s: %s", h.Instance, instancelock.Reason(err))
+		return Held{}, err
 	}
 	defer release()
 
@@ -98,7 +95,7 @@ func Register(h Held) (Held, error) {
 	// meanwhile, so what is read here stays true until the last write. The
 	// removals that take no lock, a dispatch's rollback and watch's discard of
 	// a decided draft, are of instances those commands made themselves.
-	if err := whole(h.Instance); err != nil {
+	if _, err := whole(h.Instance); err != nil {
 		return Held{}, h.unusable(err)
 	}
 	if err := workspace.PrepareStoreDirs(h.Root, HolderDirName); err != nil {
@@ -510,20 +507,20 @@ func gone(instance string) error {
 // made and nothing has begun to remove it. A removal that stopped part of the
 // way can leave the pending marker, so the marker alone doesn't say so. The
 // error is a refusal, unless the state is there and can't be read.
-func whole(instance string) error {
+func whole(instance string) (*workspace.InstanceState, error) {
 	if realOwnDir(instance) != nil {
-		return gone(instance)
+		return nil, gone(instance)
 	}
 	state, err := workspace.LoadState(instance)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return enginebase.Refuse("instance-gone", "%s has lost its state file, so its removal has begun", instance)
+		return nil, enginebase.Refuse("instance-gone", "%s has lost its state file, so its removal has begun", instance)
 	case err != nil:
-		return err
+		return nil, err
 	case !state.IsReady():
-		return enginebase.Refuse("instance-gone", "%s is half made or half removed", instance)
+		return nil, enginebase.Refuse("instance-gone", "%s is half made or half removed", instance)
 	}
-	return nil
+	return state, nil
 }
 
 // realOwnDir checks that path is a real directory, not a link, of the person

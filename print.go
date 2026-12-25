@@ -56,6 +56,7 @@ type (
 	plainInstance     PreparedInstance
 	plainRegistration Registration
 	plainLaunch       Launch
+	plainResume       ResumeOptions
 )
 
 // String leaves out Task.
@@ -150,3 +151,24 @@ func (l Launch) MarshalJSON() ([]byte, error) {
 
 // LogValue is String.
 func (l Launch) LogValue() slog.Value { return slog.StringValue(l.String()) }
+
+// String leaves out Env and Task.
+func (o ResumeOptions) String() string {
+	o.Env = hiddenVariables(o.Env)
+	o.Task = hiddenText(o.Task)
+	return fmt.Sprintf("%+v", plainResume(o))
+}
+
+// GoString is String.
+func (o ResumeOptions) GoString() string { return o.String() }
+
+// Format writes String for every verb.
+func (o ResumeOptions) Format(f fmt.State, _ rune) { io.WriteString(f, o.String()) }
+
+// MarshalJSON leaves out Env and Task.
+func (o ResumeOptions) MarshalJSON() ([]byte, error) {
+	return encodeWithout(plainResume(o), "Env", "Task")
+}
+
+// LogValue is String.
+func (o ResumeOptions) LogValue() slog.Value { return slog.StringValue(o.String()) }

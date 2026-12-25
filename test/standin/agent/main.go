@@ -110,6 +110,22 @@ func claude(args []string, beside, dir string) error {
 		fmt.Println("started " + args[i+1])
 		return nil
 	}
+	// One its caller starts again: the conversation has to be in the folder's.
+	if i := slices.Index(args, "--resume"); i >= 0 && i+1 < len(args) && !slices.Contains(args, "--bg") {
+		conversation := filepath.Join(claudeconfig.ProjectDir(filepath.Join(os.Getenv("HOME"), ".claude"), dir), args[i+1]+".jsonl")
+		if _, err := os.Stat(conversation); err != nil {
+			return err
+		}
+		message, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(beside, "first-message"), message, 0o600); err != nil {
+			return err
+		}
+		fmt.Println("resumed " + args[i+1])
+		return nil
+	}
 	switch args[0] {
 	case "--version":
 		fmt.Println("2.1.332 (Claude Code)")

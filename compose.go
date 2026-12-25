@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchplan"
@@ -88,34 +89,58 @@ func composeLaunch(reg *Registration) (*Launch, error) {
 	if !ok {
 		return nil, fmt.Errorf("niwa has no launch description for Claude Code")
 	}
+	env, _ := launchplan.ShapeEnv(p.env, p.shape)
+	return start{
+		instance: p.path, dir: p.path, program: p.program, shell: p.shell,
+		env: env, rec: rec, session: []string{sessionIDFlag, reg.SessionID}, message: p.task,
+	}.compose(spec)
+}
+
+// start is what a launch is composed from, a first one or a later one.
+type start struct {
+	instance, dir  string
+	program, shell string
+	env            []string // the caller's variables with niwa's in place
+	rec            workspace.LaunchRecord
+	session        []string // the arguments that name the session
+	message        string
+}
+
+// compose writes the settings file, last, and returns the launch.
+func (s start) compose(spec agentplan.LaunchSpec) (*Launch, error) {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, fmt.Errorf("making the start's id: %w", err)
 	}
 	l := &Launch{
-		Dir:            p.path,
-		Program:        p.program,
-		FirstMessage:   p.task,
-		PermissionMode: rec.PermissionMode,
-		Model:          rec.Model,
-		DispatchID:     p.dispatchID,
+		Dir:            s.dir,
+		Program:        s.program,
+		FirstMessage:   s.message,
+		PermissionMode: s.rec.PermissionMode,
+		Model:          s.rec.Model,
+		DispatchID:     s.rec.DispatchID,
 		StartID:        hex.EncodeToString(id[:]),
 	}
-	if rec.Environment != nil {
-		l.PluginDirs = slices.Clone(rec.Environment.PluginDirs)
+	if s.rec.Environment != nil {
+		l.PluginDirs = slices.Clone(s.rec.Environment.PluginDirs)
 	}
 	plugins, ok := launchplan.PluginDirArgs(spec, l.PluginDirs)
 	if !ok {
 		return nil, fmt.Errorf("niwa has plugin folders to give Claude Code and no flag for them")
 	}
-	if l.Settings, err = launchreg.WriteLaunchSettings(p.path, rec.Settings); err != nil {
+	var dropped bool
+	if l.Env, dropped = launchEnv(s.env, s.shell, l.StartID); dropped {
+		l.Warnings = append(l.Warnings, simpleEnv+" is left out of the launch's variables: it turns off Claude Code's hooks, niwa's with them")
+	}
+	var err error
+	if l.Settings, err = launchreg.WriteLaunchSettings(s.instance, s.rec.Settings); err != nil {
 		return nil, err
 	}
+	l.Args = slices.Clone(s.session)
 	for _, a := range []struct{ flag, value string }{
-		{sessionIDFlag, reg.SessionID},
 		{spec.Flags.Model, l.Model},
 		{spec.Flags.PermissionMode, l.PermissionMode},
-		{spec.Flags.DisplayName, rec.SessionName},
+		{spec.Flags.DisplayName, s.rec.SessionName},
 		{spec.Flags.Settings, l.Settings},
 	} {
 		if a.value != "" {
@@ -123,22 +148,17 @@ func composeLaunch(reg *Registration) (*Launch, error) {
 		}
 	}
 	l.Args = append(l.Args, plugins...)
-
-	var dropped bool
-	if l.Env, dropped = p.launchEnv(l.StartID); dropped {
-		l.Warnings = append(l.Warnings, simpleEnv+" is left out of the launch's variables: it turns off Claude Code's hooks, niwa's with them")
-	}
 	return l, nil
 }
 
 // sessionIDFlag gives a new session its id.
 const sessionIDFlag = "--session-id"
 
-// launchEnv is the caller's variables with niwa's changes, and whether it had
-// to leave out CLAUDE_CODE_SIMPLE. NIWA_BIN is left out too: the instance's
-// settings name the niwa to run, and an inherited one is another session's.
-func (p *prepared) launchEnv(startID string) (env []string, simple bool) {
-	shaped, _ := launchplan.ShapeEnv(p.env, p.shape)
+// launchEnv is shaped, the caller's variables with niwa's, with those every
+// launch sets itself, and whether it had to leave out CLAUDE_CODE_SIMPLE.
+// NIWA_BIN is left out too: the instance's settings name the niwa to run, and an
+// inherited one is another session's.
+func launchEnv(shaped []string, personShell, startID string) (env []string, simple bool) {
 	shell := false
 	for _, kv := range shaped {
 		switch name, _, _ := strings.Cut(kv, "="); name {
@@ -151,9 +171,9 @@ func (p *prepared) launchEnv(startID string) (env []string, simple bool) {
 			env = append(env, kv)
 		}
 	}
-	env = append(env, "SHELL="+p.shell)
+	env = append(env, "SHELL="+personShell)
 	if shell {
-		env = append(env, claudeShellEnv+"="+p.shell)
+		env = append(env, claudeShellEnv+"="+personShell)
 	}
 	return append(env, startIDEnv+"="+startID), simple
 }

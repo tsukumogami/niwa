@@ -98,16 +98,16 @@ type detachedRun struct {
 	status         string
 }
 
-// detached starts the outside program as a shell's child whose own parent has
-// ended. The shell waits for that, so the program never sees its first parent,
-// and the variables a shell sets are left out.
-func (w *launchFixture) detached(t *testing.T, program string, in []byte) *detachedRun {
+// detached starts the outside program, in the mode its flag names, as a shell's
+// child whose own parent has ended. The shell waits for that, so the program
+// never sees its first parent, and the variables a shell sets are left out.
+func (w *launchFixture) detached(t *testing.T, program, mode string, in []byte) *detachedRun {
 	t.Helper()
 	const child = `while [ "$(ps -o ppid= -p $$ | tr -d ' ')" = "$1" ]; do sleep 0.02; done
-env -u PWD -u OLDPWD -u SHLVL -u _ "$2" -launch <&3 3<&-
+env -u PWD -u OLDPWD -u SHLVL -u _ "$2" "$4" <&3 3<&-
 echo $? > "$3"`
 	r := &detachedRun{status: filepath.Join(t.TempDir(), "status")}
-	r.cmd = exec.Command("/bin/sh", "-c", `exec 3<&0; /bin/sh -c "$1" child $$ "$2" "$3" &`, "parent", child, program, r.status)
+	r.cmd = exec.Command("/bin/sh", "-c", `exec 3<&0; /bin/sh -c "$1" child $$ "$2" "$3" "$4" &`, "parent", child, program, r.status, mode)
 	r.cmd.Dir, r.cmd.Env, r.cmd.Stdin = w.base, w.env, bytes.NewReader(in)
 	r.cmd.Stdout, r.cmd.Stderr = &r.stdout, &r.stderr
 	r.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -132,14 +132,14 @@ func (r *detachedRun) wait(t *testing.T) result {
 	return result{stdout: r.stdout.String(), stderr: r.stderr.String(), exit: exit}
 }
 
-// startOutside has the outside program start a session, and returns what it
-// said, the stand-in's one recorded start of the session and the first message
-// that reached it. The other starts are niwa's question for the version and the
-// installs of the workspace's plugins.
-func (w *launchFixture) startOutside(t *testing.T, program string, request map[string]any) (launchReply, agentStart, string) {
+// startOutside has the outside program start a session, or start one again, and
+// returns what it said, the stand-in's one recorded start of the session and the
+// first message that reached it. The other starts are niwa's question for the
+// version and the installs of the workspace's plugins.
+func (w *launchFixture) startOutside(t *testing.T, program, mode string, in []byte) (launchReply, agentStart, string) {
 	t.Helper()
 	w.newStarts(t)
-	out := w.detached(t, program, w.request(t, request)).wait(t)
+	out := w.detached(t, program, mode, in).wait(t)
 	if out.exit != 0 || out.stderr != "" {
 		t.Fatalf("the outside program exits %d:\n%s", out.exit, out.stderr)
 	}
@@ -273,7 +273,7 @@ func TestComposedLaunchFirstStart(t *testing.T) {
 			w := newLaunchFixture(t, built.niwa, built.agent, c.kind)
 			want := startFacts(t, w, w.dispatched(t, c.flags...), "")
 			w.env = append(w.env, "ONLY_THE_PROGRAMS=planted-in-the-program")
-			reply, start, message := w.startOutside(t, built.outside, c.request)
+			reply, start, message := w.startOutside(t, built.outside, "-launch", w.request(t, c.request))
 			got := startFacts(t, w, start, message)
 
 			for _, name := range slices.Sorted(maps.Keys(want)) {

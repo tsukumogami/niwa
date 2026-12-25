@@ -23,8 +23,9 @@ Six calls answer a question or take a lock:
 JSON document. `*LaunchRecords` and `Standing`, the answers of the last two
 calls, have none.
 
-Three more, `PrepareInstance`, `RegisterSession` and `ComposeLaunch`, start a
-session whose process your program keeps. Those three are a trial: read
+Four more are for a session whose process your program keeps:
+`PrepareInstance`, `RegisterSession` and `ComposeLaunch` start it, and
+`ComposeResume` starts it again later. Those four are a trial: read
 [its limits](#limits-of-the-trial) first.
 
 Several goroutines may make any of the first six calls at once. They may also share an
@@ -439,7 +440,7 @@ gives for the same refusal, or one only the library has:
 | `failed` | anything else, an ended context included |
 
 Only the library gives `not-instance-root`, `session-id-invalid`,
-`holder-name-invalid`, `lock-other-instance` and `lock-released`. The three calls
+`holder-name-invalid`, `lock-other-instance` and `lock-released`. The four calls
 that start a session have reasons of their own, in
 [a table of theirs](#why-a-call-refused).
 
@@ -591,6 +592,52 @@ Show the person the `Warnings` of each call. `PreparedInstance.StepFailures`
 lists the steps that failed and didn't stop the create, such as a repository's
 setup script.
 
+### Starting a session again
+
+`ComposeResume` returns the launch that continues a registered session. It needs
+nothing the first three calls returned, so it works after your program was
+restarted. Keep the instance's path and the session's id for it:
+
+```go
+l, err := niwa.ComposeResume(ctx, niwa.ResumeOptions{
+	InstancePath: path,
+	SessionID:    sessionID,
+	Env:          env,
+	Shell:        "/bin/zsh",
+	NiwaPath:     "/usr/local/bin/niwa",
+})
+```
+
+The model, the name, the settings and niwa's own variables are the ones the
+session was started with, whatever the machine and the workspace say by now. The
+rest of the variables are the ones in `Env` this time. `Dir` is the folder the
+conversation is in, which can be a worktree of the instance. `FirstMessage` is
+empty.
+
+End the session's earlier process first. niwa doesn't check yet whether the
+session is open somewhere else.
+
+A program that an update can move passes `NiwaPath` every time. The hooks of the
+instance and its worktrees then run the niwa named last. With none, they keep the
+one they have, and when that one is gone the call succeeds with a warning.
+
+`NotStarted` is for a session that was registered and never got to a conversation.
+With it the launch is a first start again, under the same id, and `Task` is its
+first message, since niwa keeps no copy of the task. When you're wrong about it,
+the call refuses:
+
+| You say | In fact | The reason | What to do |
+|---------|---------|------------|------------|
+| `NotStarted` | there is a conversation | `session-started` | call again without `NotStarted` and `Task` |
+| nothing | there is none | `transcript-gone` | call again with `NotStarted`. Give the `Task` only when you know it was never taken |
+| either | niwa can't tell | `state-unknown` | show the message, which says what niwa couldn't read |
+
+`NotStarted` with no `Task` is the way back when you don't know whether the task
+was taken. The call succeeds, the first message is empty and nothing is sent, so
+no work is done twice. The person can then say whether to ask again.
+
+A refused call changes nothing.
+
 ### Which variables to pass
 
 `PrepareOptions.Env` is the environment of the person's login shell. An app
@@ -604,8 +651,8 @@ values would write a session's records where no later command looks. So each of
 the four has to be the same in `Env` and in the process, or unset in both.
 
 During the trial that goes for every variable in `Env`, `PATH` included.
-`PrepareInstance` refuses with `environment-mismatch` before it writes anything,
-and `*niwa.VariableError` names the variable, never its value.
+`PrepareInstance` and `ComposeResume` refuse with `environment-mismatch` before they
+write anything, and `*niwa.VariableError` names the variable, never its value.
 
 niwa reads `NIWA_GITHUB_API_URL` from the process, and the GitHub token from the
 process or, when it has none, from `gh`. So an address niwa refuses stays refused
@@ -634,13 +681,13 @@ errors, `*niwa.PermissionModeError` has the modes the request may name in
 
 ### Why a call refused
 
-Every error of these three calls is a `*niwa.Error`. Have a default case: a later release can add a
+Every error of these four calls is a `*niwa.Error`. Have a default case: a later release can add a
 word.
 
 | Reason | Call | When |
 |--------|------|------|
 | `niwa-path-missing` | prepare | no `NiwaPath` |
-| `niwa-path-invalid` | prepare | `NiwaPath` isn't an absolute path to a program that runs, has a character a hook can't carry, or can be replaced by any user |
+| `niwa-path-invalid` | prepare, resume | `NiwaPath` isn't an absolute path to a program that runs, has a character a hook can't carry, or can be replaced by any user |
 | `not-workspace-root` | prepare | the folder holds no niwa configuration |
 | `folder-missing` | prepare | the folder isn't there |
 | `mid-refresh` | prepare | the workspace's configuration is being refreshed |
@@ -650,24 +697,30 @@ word.
 | `global-config-unreadable` | prepare | the machine's configuration can't be read |
 | `global-config-invalid` | prepare | it doesn't parse, or says something niwa refuses |
 | `disk-floor` | prepare | too little room. `*niwa.LowDiskError` has both amounts |
-| `claude-not-found` | prepare | no Claude Code on the `PATH` in `Env` |
-| `environment-mismatch` | prepare | a variable isn't the same as the process's. `*niwa.VariableError` names it |
+| `claude-not-found` | prepare, resume | no Claude Code on the `PATH` in `Env` |
+| `environment-mismatch` | prepare, resume | a variable isn't the same as the process's. `*niwa.VariableError` names it |
 | `github-api-url-invalid` | prepare | `NIWA_GITHUB_API_URL` is set, but isn't an address niwa sends a GitHub token to ([Another GitHub server](workspace-config-sources.md#github-api-url)) |
-| `inside-agent-session` | prepare | the program runs in an agent's session |
-| `caller-unplaced` | prepare | niwa can't tell whether it does |
+| `inside-agent-session` | prepare, resume | the program runs in an agent's session |
+| `caller-unplaced` | prepare, resume | niwa can't tell whether it does |
 | `permission-mode-unsupported` | prepare | the launch would use `auto` or `dontAsk` |
 | `permission-mode-too-loose` | prepare | the request names a looser mode than it may |
 | `authority-unsupported` | prepare | the request asks for a level or grants. No program can have either yet |
-| `request-invalid` | prepare | something else in the request, which the message names |
-| `session-id-invalid` | register | the id isn't a lowercase UUID |
+| `request-invalid` | prepare, resume | something else in the options, which the message names |
+| `session-id-invalid` | register, resume | the id isn't a lowercase UUID |
 | `holder-name-invalid` | register | `Holder.Program` or `Holder.CopyID` has a character or a length niwa doesn't take |
 | `session-id-in-use` | register | another instance, holder, session or conversation has the id |
 | `instance-in-use` | register | another session is registered for the instance |
-| `state-unknown` | register | niwa can't tell whether a conversation has the id, or can't read the instance's own state or one of its session records |
-| `instance-locked` | register | another niwa command holds the instance's lock, a registration or a removal among them |
-| `instance-gone` | register, compose | the folder isn't there, isn't the one that was prepared, or is only part of it: its state file is missing, or says the instance is half made or half removed |
-| `session-not-registered` | compose | the registration wasn't finished |
-| `failed` | prepare, register, compose | anything else, an ended context included |
+| `state-unknown` | register, resume | niwa can't tell whether a conversation has the id. From register also: it can't read the instance's own state or one of its session records |
+| `instance-locked` | register, resume | another niwa command holds the instance's lock, a registration or a removal among them |
+| `instance-gone` | register, compose, resume | the folder isn't there, isn't the one that was prepared, or is only part of it: its state file is missing, or says the instance is half made or half removed |
+| `session-not-registered` | compose, resume | no registration of the session for this folder was finished |
+| `session-started` | resume | `NotStarted` was set, and the session has a conversation |
+| `transcript-gone` | resume | `NotStarted` wasn't set, and the session has no conversation |
+| `transcript-dir-gone` | resume | the folder the conversation is in is gone. Put it back |
+| `hooks-missing` | resume | that folder lacks the hooks the workspace declares |
+| `dir-not-trusted` | resume | Claude Code doesn't trust that folder |
+| `invalid-record` | resume | one of niwa's records of the session can't be read, fails a check or doesn't agree with the others |
+| `failed` | prepare, register, compose, resume | anything else, such as an ended context, or on a resume a configuration or an instance's state niwa can't read, or a plugin folder of niwa's that's gone |
 
 `PrepareInstance` gives every reason but `failed` before it creates anything, with
 one exception: making the instance can refresh the workspace's configuration, and
@@ -690,9 +743,9 @@ control sequences removed, and don't log, store or send it.
 
 ### What not to log
 
-`PrepareOptions`, `LaunchRequest`, `PreparedInstance`, `Registration` and
-`Launch` hold the person's variables, the task or both. Printed with `fmt`,
-encoded as JSON or logged with `log/slog`, they leave both out. Four things get
+`PrepareOptions`, `LaunchRequest`, `PreparedInstance`, `Registration`, `Launch`
+and `ResumeOptions` hold the person's variables, the task or both. Printed with
+`fmt`, encoded as JSON or logged with `log/slog`, they leave both out. Four things get
 past that:
 
 - a field you read yourself, such as `l.Env`;
@@ -723,6 +776,7 @@ runs more than 30 minutes after `PrepareInstance` returned.
 | late in the create | a folder with niwa's files | a pass after the wait. A person, when it holds a file niwa has no record of writing, such as one a setup script left, or one changed since niwa wrote it |
 | after `PrepareInstance` returned | the instance | a pass after the wait |
 | while registering | the instance, perhaps held, and some records | registering the same id and holder with a new instance clears the records and the hold. Otherwise a person deletes the hold |
+| once `RegisterSession` returned | the registered session | nothing: `ComposeResume` with `NotStarted` gives its first start again |
 
 A pass takes nothing when it can't tell which sessions are alive. On a machine
 where Claude Code never ran a background session, its jobs folder doesn't exist,
@@ -733,7 +787,7 @@ picked, it changes nothing there and fails with an error that names the path.
 
 ### Limits of the trial
 
-The three calls are for throwaway sessions in a workspace of their own.
+The four calls are for throwaway sessions in a workspace of their own.
 
 - **Some niwa commands could start a second copy of a session.** `niwa resume`,
   `niwa retask`, `niwa wake run`, an armed session watcher and a change to a
@@ -773,8 +827,9 @@ The three calls are for throwaway sessions in a workspace of their own.
 - **Another niwa command can act between two calls.** `PrepareInstance`
   holds the instance's lock while it creates the instance, and `RegisterSession`
   while it checks and writes. `ComposeLaunch` takes no lock: the hold keeps the
-  instance while it writes the settings file.
-- **The three calls run no removal pass and no worktree sweep.** Finished
+  instance while it writes the settings file. `ComposeResume` takes it only when it
+  has a narrower permission mode to record or another niwa to give the hooks.
+- **The four calls run no removal pass and no worktree sweep.** Finished
   instances wait for the next niwa command that runs one.
 - **Some records of a removed instance stay**: the holder record, and the folder
   under `.niwa-launch/hook-niwa/`.

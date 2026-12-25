@@ -37,7 +37,7 @@ func ExportedCalls(t *testing.T) []string {
 // promises neither that several goroutines may make them at once nor that they
 // only read, so the tests that hold the other calls to that leave them out.
 // They have tests of their own.
-var trialCalls = []string{"ComposeLaunch", "PrepareInstance", "RegisterSession"}
+var trialCalls = []string{"ComposeLaunch", "ComposeResume", "PrepareInstance", "RegisterSession"}
 
 // callsButTheTrials is ExportedCalls without trialCalls.
 func callsButTheTrials(t *testing.T) []string {

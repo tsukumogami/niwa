@@ -557,6 +557,18 @@ func CheckRecordedHooks(raw json.RawMessage, self string) error {
 	return nil
 }
 
+// CheckLinkedHooks refuses a launch record whose settings document's hooks fall
+// back to another niwa than link, the one the instance's hooks run.
+func CheckLinkedHooks(rec workspace.LaunchRecord, link string) error {
+	var doc struct {
+		Hooks json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(rec.Settings), &doc); err != nil || !SameJSON(doc.Hooks, map[string]any{ResumedHookEvent: ResumedHook(link)}) {
+		return recordFieldError("settings document", fmt.Errorf("key %q doesn't hold this instance's hook alone", HooksKey))
+	}
+	return nil
+}
+
 // sessionStateDirShape reports whether dir has the shape of a
 // session-state directory dispatch sets: an absolute, clean path ending in
 // <launch store>/<session-state>. Its root isn't compared with the workspace

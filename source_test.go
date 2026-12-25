@@ -365,9 +365,9 @@ var sharedParts = map[string]parts{
 			SettingsOnlyEnvName ShapeEnv UnderInstance UnderManagedMarketplace ValidDispatchIdentity ValidSessionStateDir
 			WakeWatcherOnPath WithinDir WorkerWritableAreas EnvObject.Len EnvObject.MarshalJSON EnvObject.Set
 			MCPApprovalList.MarshalJSON ProgramModeError.Error UnusableError.Error UnusableError.Problem
-			UnusableError.RefusalReason UnusableError.Unwrap CheckEnvironmentDirs CheckRecord
+			UnusableError.RefusalReason UnusableError.Unwrap CheckEnvironmentDirs CheckLinkedHooks CheckRecord
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
-			CheckStartDirTrust FindTranscript ReadRegularFile RecordedEnv
+			CheckStartDirTrust FindTranscript NoConversation ProgramResumeMode ReadRegularFile RecordedEnv
 			RecordedPluginDirs RecordModelRe RecordProfile ResolveProfile ResumeEnv ResumeEnvShaped SameJSON
 			StartDirTrustRemedy StricterPermissionMode DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error
 			RecordFieldError.Unwrap`,
@@ -388,8 +388,8 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CreateLineageEntry HolderPath LineageEntry ListHolders NewDispatchID ReadHolder Register
-			RegisteredLaunch RemovePending StrictRecord WriteAuthorityRecord WriteLaunchRecord WriteLaunchSettings
+			CheckSessionID CreateLineageEntry HolderPath LineageEntry ListHolders Lock NewDispatchID ReadHolder Register
+			RegisteredLaunch RemovePending ResumableLaunch StrictRecord WriteAuthorityRecord WriteLaunchRecord WriteLaunchSettings
 			WritePending WritePrepared WriteSessionMapping HolderRecord.Finished`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",

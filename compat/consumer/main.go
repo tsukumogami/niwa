@@ -5,7 +5,8 @@
 // does, and with -lock it takes an instance's lock first. With -authority it
 // prints what a session holds as niwa authority check --json does, with
 // -launches a workspace's launch records, and with -standing who is running it.
-// With -launch it starts a session it holds itself.
+// With -launch it starts a session it holds itself, and with -resume it starts
+// one again.
 //
 // niwa's compatibility check builds the copy of it the last release holds
 // against the code that is about to be released. A change here never makes
@@ -44,6 +45,7 @@ func main() {
 	flag.StringVar(&o.launches, "launches", "", "print the launch records of the workspace with this root")
 	flag.StringVar(&o.claim, "standing", "", "print who is running this program, narrowed by a claim of `none`, person, agent or unknown; -workspace names the workspace")
 	flag.BoolVar(&o.start, "launch", false, "start the session the JSON on standard input asks for")
+	flag.BoolVar(&o.again, "resume", false, "start the session again that the JSON on standard input names")
 	flag.StringVar(&o.fields, "fields", "", "write the fields of the verdict or the authority to this file, one per line")
 	flag.StringVar(&o.warnings, "warnings", "", "write the answer's warnings to this file, one per line")
 	flag.Parse()
@@ -71,7 +73,7 @@ type options struct {
 	workspace, verdict, lock, holder, fields, warnings string
 	authority, session, launches, claim                string
 	points                                             []string
-	hold, start                                        bool
+	hold, start, again                                 bool
 }
 
 func (o options) run() error {
@@ -96,6 +98,8 @@ func (o options) run() error {
 		return o.who()
 	case o.start:
 		return launch(os.Stdin, os.Stdout)
+	case o.again:
+		return resume(os.Stdin, os.Stdout)
 	case o.lock == "":
 		return o.list()
 	}

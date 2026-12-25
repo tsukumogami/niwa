@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 )
@@ -57,4 +58,27 @@ func FindTranscript(verb, home, instancePath, sessionID, jobID string) (sessiont
 		}
 	}
 	return found, nil
+}
+
+// NoConversation checks that a session the caller says never ran has no
+// conversation, by the lookup a removal pass makes before it drops a launch
+// record. It returns an *enginebase.Refusal: session-started when there is one,
+// whole or not, and state-unknown when niwa can't tell.
+func NoConversation(home, instancePath, sessionID string) error {
+	_, err := sessiontranscript.Find(sessiontranscript.Query{
+		ClaudeDir: claudeconfig.Dir(home, os.Getenv),
+		Instance:  instancePath,
+		SessionID: sessionID,
+		Deep:      true,
+	})
+	var missing *sessiontranscript.NotFoundError
+	var unreadable *sessiontranscript.UnreadableError
+	switch {
+	case errors.As(err, &missing) && len(missing.Rejected) == 0:
+		return nil
+	case err == nil, errors.As(err, &unreadable) && unreadable.AtRoot:
+		return enginebase.Refuse(clidoc.ReasonSessionStarted, "session %s has a conversation, so it isn't one that never started", sessionID)
+	default:
+		return enginebase.Refuse("state-unknown", "niwa can't tell whether session %s has a conversation: %v", sessionID, err)
+	}
 }

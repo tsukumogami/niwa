@@ -409,6 +409,9 @@ func TestRegister_State(t *testing.T) {
 	if _, err := RegisteredLaunch(root, heldA(root).Instance, sessionA, dispatchA); err != nil {
 		t.Errorf("composing with no lifecycle: %v", err)
 	}
+	if _, state, err := ResumableLaunch(root, heldA(root).Instance, sessionA); err != nil || state == nil {
+		t.Errorf("resuming with no lifecycle: %v", err)
+	}
 }
 
 // TestRegister_FailedWrite fails each write: nothing of the call is left, and
@@ -480,12 +483,18 @@ func TestRegister_Killed(t *testing.T) {
 			if (mapErr == nil || len(records) > 0) && !held {
 				t.Error("there's a record of the session and no hold")
 			}
+			// Only the last write lets a later process start the session.
+			_, _, err = ResumableLaunch(root, inst, sessionA)
 			if s == stepFinished {
+				if err != nil {
+					t.Errorf("the finished registration can't be resumed: %v", err)
+				}
 				if _, err := Register(heldA(root)); err != nil {
 					t.Errorf("the finished registration again: %v", err)
 				}
 				return
 			}
+			wantReason(t, "resuming it", err, clidoc.ReasonSessionNotRegistered)
 
 			// Another holder can't clear it.
 			other := heldB(root)

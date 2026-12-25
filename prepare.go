@@ -306,7 +306,7 @@ func launchPermissionMode(requested string, gc *config.GlobalConfig, posture str
 // the session it started could have a looser mode than the agent has. It reads
 // the names of variables and never a value.
 func refuseInsideAgent() error {
-	const wayOut = "during the trial a session is prepared only outside an agent's session"
+	const wayOut = "during the trial a session is prepared or resumed only outside an agent's session"
 	if name := callerplace.OwnAgentVariable(); name != "" {
 		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s is set); %s", name, wayOut)
 	}
@@ -475,7 +475,11 @@ func checkRequest(opts PrepareOptions) error {
 	if strings.HasPrefix(strings.TrimSpace(r.Model), "-") || strings.ContainsFunc(r.Model, unicode.IsControl) {
 		return invalid("Request.Model isn't a model's name")
 	}
-	if !filepath.IsAbs(opts.Shell) || strings.ContainsFunc(opts.Shell, unicode.IsControl) {
+	return checkShell(opts.Shell)
+}
+
+func checkShell(shell string) error {
+	if !filepath.IsAbs(shell) || strings.ContainsFunc(shell, unicode.IsControl) {
 		return invalid("Shell has to be the absolute path of the person's shell")
 	}
 	return nil
@@ -514,14 +518,13 @@ func unsafeInHooks(path string) bool {
 }
 
 // checkNiwaPath checks the niwa the hooks will run, as it was given and as it
-// resolves. No instance exists yet, so it can't be inside the one made for it.
+// resolves. A resume also checks that it isn't inside the instance; a prepare has
+// none yet.
 func checkNiwaPath(path string) error {
 	if path == "" {
 		return enginebase.Refuse(clidoc.ReasonNiwaPathMissing, "NiwaPath is empty: name the niwa the session's hooks run")
 	}
-	refuse := func(why string) error {
-		return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "NiwaPath %s %s", launchplan.QuoteEntry(path), why)
-	}
+	refuse := func(why string) error { return niwaPathRefusal(path, why) }
 	if !filepath.IsAbs(path) {
 		return refuse("isn't an absolute path")
 	}
@@ -541,6 +544,10 @@ func checkNiwaPath(path string) error {
 		}
 	}
 	return nil
+}
+
+func niwaPathRefusal(path, why string) error {
+	return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "NiwaPath %s %s", launchplan.QuoteEntry(path), why)
 }
 
 // openToEveryone returns dir, or the first folder above it, in which anyone

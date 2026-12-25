@@ -25,7 +25,7 @@ import (
 	"github.com/tsukumogami/niwa"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -656,7 +656,7 @@ func changed(before, after map[string]fileState) []string {
 func TestRegisterSessionLocked(t *testing.T) {
 	w := launchHere(t, recordedKind{name: "skips"})
 	inst := w.prepare(t)
-	release, err := instancelock.Take(inst.Path, "destroy")
+	release, err := launchreg.Lock(inst.Path, "destroy")
 	must(t, err)
 	before := w.files(t)
 	o := niwa.RegisterOptions{SessionID: heldSession, Holder: example}
@@ -835,7 +835,7 @@ exec /usr/bin/git "$@"
 				w := launchHere(t, recordedKind{name: "skips"})
 				w.env = append(w.env, "BASE="+w.base)
 				c.setup(t, w)
-				run := w.detached(t, p.outside, w.request(t, map[string]any{}))
+				run := w.detached(t, p.outside, "-launch", w.request(t, map[string]any{}))
 				for deadline := time.Now().Add(time.Minute); !isThere(filepath.Join(w.base, "reached")); time.Sleep(20 * time.Millisecond) {
 					if time.Now().After(deadline) {
 						t.Fatal("prepare never got to where it is killed")
@@ -983,7 +983,7 @@ func TestTheOutsideProgramInsideAnAgent(t *testing.T) {
 		if inside {
 			w.env = append(w.env, "CLAUDECODE=1")
 		}
-		out := w.detached(t, p.outside, w.request(t, map[string]any{})).wait(t)
+		out := w.detached(t, p.outside, "-launch", w.request(t, map[string]any{})).wait(t)
 		if refused := strings.Contains(out.stderr, "agent's session"); refused != inside || (out.exit != 0) != inside {
 			t.Errorf("with an agent's variable: %v, it exits %d:\n%s", inside, out.exit, out.stderr)
 		}
@@ -1008,7 +1008,7 @@ func TestTheGuideListsEveryReason(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\|").FindAllStringSubmatch(others, -1) {
 		named[m[1]] = true
 	}
-	for short, call := range map[string]string{"prepare": "PrepareInstance", "register": "RegisterSession", "compose": "ComposeLaunch"} {
+	for short, call := range map[string]string{"prepare": "PrepareInstance", "register": "RegisterSession", "compose": "ComposeLaunch", "resume": "ComposeResume"} {
 		words := slices.DeleteFunc(documentedReasons(t, call), func(w string) bool { return clidoc.LibraryReasonWord(w) != w })
 		slices.Sort(words)
 		slices.Sort(listed[short])
@@ -1048,8 +1048,8 @@ func designedReasons(t *testing.T) map[string][]string {
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	words := map[string][]string{}
-	for _, row := range regexp.MustCompile(`(?m)^\| ([^|]*`+"`"+`[^|]*) \|([^|]*)\|([^|]*)\|([^|]*)\|`).FindAllStringSubmatch(section, -1) {
-		for i, call := range []string{"prepare", "register", "compose"} {
+	for _, row := range regexp.MustCompile(`(?m)^\| ([^|]*`+"`"+`[^|]*) \|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|`).FindAllStringSubmatch(section, -1) {
+		for i, call := range []string{"prepare", "register", "compose", "resume"} {
 			if strings.TrimSpace(row[i+2]) != "x" {
 				continue
 			}

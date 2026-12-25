@@ -77,3 +77,17 @@ func ProgramPermissionMode(requested, host, recorded string, flags agentplan.Lau
 		return "", refuse(clidoc.ReasonRequestInvalid, fmt.Sprintf("permission mode %q isn't one niwa knows", requested))
 	}
 }
+
+// ProgramResumeMode decides the permission mode of a session a program starts
+// again: the stricter of the recorded mode and the one the machine and the
+// workspace settle on now, by the rule niwa resume uses. narrowed reports that
+// it's the current one. A machine now set to "auto" or "dontAsk" has no place in
+// the order, so it's set aside, which setAside names, and the recorded mode stays.
+func ProgramResumeMode(recorded, host, posture string, spec agentplan.LaunchSpec) (mode string, narrowed bool, setAside string) {
+	current, _ := DerivePermissionMode("", host, posture, spec.Flags)
+	if current == "auto" || current == "dontAsk" {
+		return recorded, false, current
+	}
+	mode, narrowed = StricterPermissionMode(spec.PermissionModes, recorded, current)
+	return mode, narrowed, ""
+}
