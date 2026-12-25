@@ -199,7 +199,6 @@ func ownCommands(res Result, limit time.Time, ledger, by []Entry) []bool {
 			sends = slices.Delete(sends, i, i+1)
 		}
 	}
-	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
 
 	for _, s := range sends {
 		end := s.At.Add(OwnPromptWindow)
