@@ -66,6 +66,7 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	// It has no own-facts read: each ask below brings the facts just read.
 	gate := NewAnswerGate(enginebase.HomeDir(), AnswerActBudget, warn, nil)
 	gate.ctx = ctx
+	gate.missingIsErr = true
 	var facts []removal.SessionFacts
 	for _, c := range sessionlist.JoinCandidates(workspace.CanonicalPath(root), mine, sessionlist.CheckedLaunchRecords(root)) {
 		if ctx.Err() != nil {
@@ -112,8 +113,8 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 // koto records its wait under. It is asked afresh at each judgment and never
 // taken from the pass's last read. A workspace whose configuration loads and
 // has no waits table asks nothing and keeps nothing, so niwa's own wait
-// record decides as it did before; one whose configuration can't be read is
-// can't tell, which keeps. The ask shares the unit's answer gate, so a gate
+// record decides as it did before; one whose configuration can't be read, a
+// missing file included, is can't tell, which keeps. The ask shares the unit's answer gate, so a gate
 // already spent reads as can't tell too.
 func removalKotoWait(gate *AnswerGate, c sessionlist.Candidate, now time.Time) removal.KotoWait {
 	if l := gate.Load(c.WorkspaceRoot); l.Err == nil && !l.Cfg.Waits.Configured() {

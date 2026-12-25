@@ -118,7 +118,7 @@ func (g *RemovalGate) cfgErrReason() string {
 	case g.workspaceRoot == "":
 		return fmt.Sprintf("%s: no workspace root was found; restore its %s", table, path)
 	default:
-		return fmt.Sprintf("%s: %s is missing; run the command again, which puts back a copy an interrupted refresh left aside, or restore the file", table, path)
+		return fmt.Sprintf("%s: %s is missing; run the command again from inside the workspace, which puts back a copy an interrupted refresh left aside, or restore the file", table, path)
 	}
 }
 

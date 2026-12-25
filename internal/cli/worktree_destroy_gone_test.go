@@ -242,7 +242,7 @@ func TestWorktreeDestroyGone_AMissingConfigurationKeepsTheBranch(t *testing.T) {
 	if tip := gitIn(t, f.repoPath, "for-each-ref", "--format=%(objectname)", "refs/heads/"+branch); tip != commit {
 		t.Errorf("branch %s points at %q after the keep, want %s", branch, tip, commit)
 	}
-	if !strings.Contains(stderr, "keeping branch "+branch) || !strings.Contains(stderr, "the workspace configuration can't be read") {
+	if !strings.Contains(stderr, "keeping branch "+branch) || !strings.Contains(stderr, "workspace.toml is missing; run the command again, or restore the file") {
 		t.Errorf("stderr doesn't say why the branch is kept:\n%s", stderr)
 	}
 }

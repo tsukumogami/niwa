@@ -2750,8 +2750,8 @@ a failed dispatch's rollback. None of those removes a session niwa knows by id.
 `.niwa/workspace.toml` when it removes a session. A file that is missing, or
 that can't be read or parsed, runs no command for any session that step
 removes, with the warning line; the mappings are kept with their counts as they
-were. Once the file is back, the next reap runs the command for each and drops
-its mapping.
+were. Once the file is back, the next reap runs the command for each mapping it
+kept.
 
 ## The pre-removal command
 
@@ -2851,11 +2851,11 @@ matters.
 went while niwa was running, and niwa can't tell what it declared:
 
 ```
-niwa: kept <instance>: could not check: could not read [session.before_remove]: <root>/.niwa/workspace.toml is missing; run the command again, which puts back a copy an interrupted refresh left aside, or restore the file
+niwa: kept <instance>: could not check: could not read [session.before_remove]: <root>/.niwa/workspace.toml is missing; run the command again from inside the workspace, which puts back a copy an interrupted refresh left aside, or restore the file
 ```
 
 An interrupted refresh leaves the whole directory in `.niwa.prev`, and the next
-niwa command puts it back. If the file is gone for good, no niwa command finds
+niwa command run inside the workspace puts it back. If the file is gone for good, no niwa command finds
 the workspace until you restore it. The smallest file that works is
 
 ```toml

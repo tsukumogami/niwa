@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,13 +125,15 @@ func unitOnDisk(root, name string) bool {
 }
 
 // wantMissingReason checks that text names the configuration file as
-// missing and says what to do about it.
-func wantMissingReason(t *testing.T, text string) {
+// missing and says what to do about it. A printed path has a long unusual
+// component redacted, as a test's temp folder is, so the path is matched as
+// it prints.
+func wantMissingReason(t *testing.T, root, text string) {
 	t.Helper()
 	for _, want := range []string{
 		"could not read [session.before_remove]",
-		".niwa/workspace.toml is missing",
-		"run the command again",
+		removalpass.ScrubGateText(sessionlist.WorkspaceConfigPath(root), 400) + " is missing",
+		"run the command again from inside the workspace",
 		"restore the file",
 	} {
 		if !strings.Contains(text, want) {
@@ -191,7 +194,7 @@ func TestRemovalGate_MissingConfigKeeps(t *testing.T) {
 			if allowed {
 				t.Fatal(allowedUnasked)
 			}
-			wantMissingReason(t, reason)
+			wantMissingReason(t, root, reason)
 			if got := removalpass.GateAnswerOf(gate); got != clidoc.AnswerCouldNotCheck {
 				t.Errorf("answer = %q, want %q", got, clidoc.AnswerCouldNotCheck)
 			}
@@ -218,7 +221,7 @@ func TestReap_ConfigGoesMidPass(t *testing.T) {
 	if !unitOnDisk(f.root, freeUnit) {
 		t.Errorf("%s went while the command couldn't be asked", freeUnit)
 	}
-	wantMissingReason(t, f.stderr.String())
+	wantMissingReason(t, f.root, f.stderr.String())
 
 	putBack()
 	if _, err := reapWorkspace(f.root, f.jobsDir, time.Now()); err != nil {
@@ -266,7 +269,7 @@ func TestDestroy_ConfigGoesDuringTheCheck(t *testing.T) {
 	if err == nil {
 		t.Fatal("destroy kept the instance and reported success")
 	}
-	wantMissingReason(t, stderr.String()+err.Error())
+	wantMissingReason(t, f.root, stderr.String()+err.Error())
 }
 
 // TestCleanup_ConfigGoesDuringTheCheck is the same for niwa cleanup.
@@ -298,7 +301,7 @@ func TestCleanup_ConfigGoesDuringTheCheck(t *testing.T) {
 	if err == nil {
 		t.Fatal("cleanup kept the instance and reported success")
 	}
-	wantMissingReason(t, stderr+err.Error())
+	wantMissingReason(t, f.root, stderr+err.Error())
 }
 
 // TestRemovalGate_WaitsForARunningRefresh: a gate that loads while a refresh
@@ -401,6 +404,44 @@ func TestDestroyForce_IsTheWayOut(t *testing.T) {
 			// record waits for a reap that can.
 			if got := mappingExists(t, f.root, "00000001-7777-4777-8777-777777777777"); got != midway {
 				t.Errorf("session record exists = %v, want %v", got, midway)
+			}
+		})
+	}
+}
+
+// TestReap_ConfigGoesBeforeTheSessionFacts: the file goes after the pass read
+// what it declares and before it asks the workspace's waits or mode command
+// about a unit's session. An answer that would have kept the unit was never
+// asked for, so the unit stays.
+func TestReap_ConfigGoesBeforeTheSessionFacts(t *testing.T) {
+	for name, configure := range map[string]func(*testing.T, markedPass) string{
+		"waits": func(t *testing.T, f markedPass) string {
+			return setWaitsCommand(t, f, `{"id":"w-0123456789ab","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2999-01-01T00:00:00Z","met":false}],"ended_at":null}`)
+		},
+		"mode": func(t *testing.T, f markedPass) string {
+			return setModeCommand(t, f, `echo '{"schema":"niwa.answer/v1","mode":"interactive"}'`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := modeAnswerPass(t, "auto")
+			log := configure(t, f)
+			away, putBack := configAside(t, f.root)
+			t.Cleanup(putBack)
+			// The over question reads the facts first, before the pass has
+			// read before_remove; the second read is the judgment's.
+			prev, reads, asked := removalpass.UnitSessionFactsFunc, 0, 0
+			removalpass.UnitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
+				if reads++; reads == 2 {
+					asked = runs(log)
+					away()
+				}
+				return prev(ctx, root, inst, jobsDir, now, warn)
+			}
+			t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
+
+			f.kept(t, f.run(t), "workspace.toml is missing")
+			if reads < 2 || runs(log) != asked {
+				t.Errorf("%d facts reads, %d command runs after the file went; want two reads and no run", reads, runs(log)-asked)
 			}
 		})
 	}

@@ -1,6 +1,9 @@
 package removalpass
 
 import (
+	"errors"
+	"io/fs"
+
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
@@ -33,7 +36,9 @@ func (g *AnswerGate) WaitsConnected(root string) bool {
 // waits table.
 func (g *AnswerGate) Waits(m observe.Marker) wake.Answer {
 	if !g.WaitsConnected(m.WorkspaceRoot) {
-		if l := g.Load(m.WorkspaceRoot); l.Err != nil {
+		if l := g.Load(m.WorkspaceRoot); errors.Is(l.Err, fs.ErrNotExist) {
+			return wake.Answer{Kind: wake.CantTell, Reason: ScrubGateText(l.Err.Error(), maxAnswerReason)}
+		} else if l.Err != nil {
 			return wake.Answer{Kind: wake.CantTell, Reason: "the workspace configuration can't be read"}
 		}
 		return wake.Answer{Kind: wake.CantTell, Reason: waitsUnconfigured}

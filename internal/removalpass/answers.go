@@ -135,6 +135,10 @@ type AnswerGate struct {
 	// skipped are the sessions whose asks the budget couldn't fit, in the
 	// order they were skipped.
 	Skipped []string
+	// missingIsErr reads a missing configuration file as one that can't be
+	// read, for a gate whose answers decide a removal: the workspace was
+	// found by that file, so what it configures isn't known.
+	missingIsErr bool
 	// ctx is as RemovalGate's.
 	ctx context.Context
 }
@@ -210,7 +214,8 @@ func (g *AnswerGate) registeredLocked(root string) (bool, error) {
 }
 
 // load reads root's [session.answers] once. A root the registry doesn't
-// hold, or a workspace with no configuration file, configures no command; a
+// hold, or a workspace with no configuration file, configures no command
+// (unless missingIsErr); a
 // registry that can't be read reads as a configuration that can't be read,
 // so nothing acts on a session whose workspace can't be told.
 func (g *AnswerGate) Load(root string) answersLoad {
@@ -230,7 +235,9 @@ func (g *AnswerGate) Load(root string) answersLoad {
 	switch {
 	case err == nil:
 		l.Cfg, l.Ws = cfg.Session.Answers, cfg
+	case errors.Is(err, fs.ErrNotExist) && !g.missingIsErr:
 	case errors.Is(err, fs.ErrNotExist):
+		l.Err = fmt.Errorf("%s is missing; restore it: %w", sessionlist.WorkspaceConfigPath(root), fs.ErrNotExist)
 	default:
 		l.Err = err
 	}
