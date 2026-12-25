@@ -3595,6 +3595,11 @@ that ended by itself right after the wake: niwa can't tell whether its process
 has finished writing. A copy retask leaves before it could judge the directory
 is `copy-left`, and the error says to look there first.
 
+`claude rm` can report success and still leave the job directory. The copy is
+gone then, so the word is `copy-started`, and the error names the directory for
+you to delete by hand: Claude Code has no entry left to remove it by, and no
+niwa command reaches it. Resume says the same of a job it takes back.
+
 Retask refuses a prompt that begins with `/compact` or `/clear`. A woken
 session takes the prompt as its task and not as a command on its own
 conversation, and Claude Code may run it in a copy. To compact a worker, stop

@@ -2166,6 +2166,9 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   what the kept session's job directory holds: the paths and branch names git
   reports there, with anything shaped like a credential masked and each text
   cut at 400 characters.
+- When `claude rm` removed a copy, or a job resume took back, and left its job
+  directory, the refusal names that directory for a person to delete. The
+  reason stays the one for a removed copy, `copy-started`, or resume's own.
 - A `state-unknown` refusal from retask for a session Claude Code reports in a
   status retask doesn't act on quotes that status, with control characters
   removed and cut at 40 characters.

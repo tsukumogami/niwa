@@ -325,6 +325,9 @@ func (wc *watchContinuation) haltText(state string, res retaskResult) string {
 	default:
 		b.WriteString("the wake ran, but the review session for " + wc.prName() + " wasn't seen running; look in Claude Code's agent view for a second session rooted at " + wc.inst)
 	}
+	if res.CopyDirLeft != "" {
+		b.WriteString(". " + res.CopyDirLeft)
+	}
 	fmt.Fprintf(&b, ". The staged review is halted at %s: the re-review prompt may already have been acted on, so watch won't send it again. To end it, %s, and %s",
 		shortSHA(wc.head.SHA), dismissReviewHint(wc.rec), freshReviewAfterDiscard)
 	return b.String()
