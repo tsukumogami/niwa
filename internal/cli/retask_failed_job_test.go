@@ -92,6 +92,28 @@ func TestRetaskRefusesALiveFailedJob(t *testing.T) {
 	rf.assertNoAction(t)
 }
 
+// TestInstanceGoneWhileTheSessionRuns: neither command takes a running session
+// whose instance is gone. retask names resume only for once the session isn't
+// running, and resume doesn't name retask.
+func TestInstanceGoneWhileTheSessionRuns(t *testing.T) {
+	rf := newRetaskFixture(t, func(*retaskFixture, *retaskSetup) {})
+	if err := os.RemoveAll(rf.instancePath()); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	if msg := assertRefusal(t, err, resumeTestInstance, retaskInstanceGone); !strings.Contains(msg, "once the session isn't running, niwa resume ") {
+		t.Errorf("retask's refusal sends the caller to resume, which refuses a running session: %s", msg)
+	}
+	_, _, err = runResumeCmd(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil {
+		t.Fatal("resume took a running session")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "still running") || strings.Contains(msg, "niwa retask") {
+		t.Errorf("resume's refusal: %s", msg)
+	}
+	rf.assertNoAction(t)
+}
+
 // TestOnlyTheCommandWakesAFailedJob: no caller that acts by itself wakes one,
 // whatever the job was doing.
 func TestOnlyTheCommandWakesAFailedJob(t *testing.T) {

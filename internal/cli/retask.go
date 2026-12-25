@@ -1590,7 +1590,9 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 		return r.fail(err)
 	}
 	if !present {
-		return r.refuse(retaskInstanceGone, "instance %s is gone, and retask never restores one; niwa resume %s <prompt> restores it and brings the worker back",
+		// No listing has been read yet, and resume refuses a session that
+		// still runs, so the text says when resume takes it.
+		return r.refuse(retaskInstanceGone, "instance %s is gone, and retask never restores one; once the session isn't running, niwa resume %s <prompt> restores it and brings the worker back",
 			v.InstancePath, shellToken(r.target))
 	}
 	home := enginebase.HomeDir()
