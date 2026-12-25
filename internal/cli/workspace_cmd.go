@@ -311,8 +311,8 @@ func workspaceCheckCommand(out io.Writer, jsonOut bool, args []string) error {
 // mid-refresh, not-workspace-root or not-in-workspace, config-unreadable,
 // config-syntax, config-invalid.
 //
-// It only looks. It reads the configuration with os.ReadFile and validates it
-// with config.Parse, in memory: config.Discover and config.Load are never
+// It only looks. It reads the configuration with tomlread.ReadFile and validates
+// it with config.ParseFrom, in memory: config.Discover and config.Load are never
 // called, since either can restore an interrupted refresh or wait on the
 // snapshot lock, and nothing resolves a secret reference.
 func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
