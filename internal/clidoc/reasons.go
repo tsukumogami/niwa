@@ -138,10 +138,13 @@ const (
 	ReasonPastDispatcher = "past-dispatcher"
 )
 
-// ReasonPersonOnly is the reason niwa dispatch --pass-on and niwa authority
-// change --add-pass-on give a dispatched session asking to give the pass-on
-// right: only a person gives it. niwa authority change checks
-// it after self-change and not-dispatcher and before the three bounds.
+// ReasonPersonOnly is the reason a command only a person runs gives an agent
+// session. niwa dispatch --pass-on and niwa authority change --add-pass-on give
+// it to a dispatched session asking to give the pass-on right; niwa authority
+// change checks it after self-change and not-dispatcher and before the three
+// bounds. niwa watch --once and niwa watch discard give it to any agent
+// session, one niwa can't identify included, before they read or change
+// anything; only a usage error comes first.
 const ReasonPersonOnly = "person-only"
 
 // ReasonTargetUnusable is the reason niwa authority change gives when the
@@ -290,7 +293,7 @@ var reasons = []Reason{
 	{ReasonPastCeiling, "niwa authority change was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed."},
 	{ReasonPastChanger, "A dispatcher session asked niwa authority change to add an authority it doesn't hold, or to move its child to a level wider than its own; the detail names each, and nothing changed."},
 	{ReasonPastDispatcher, "niwa authority change was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; or niwa dispatch --pass-on or niwa authority change --add-pass-on was asked to give a pass-on right the dispatcher (or the root share) doesn't hold; the detail names the dispatcher's session, and nothing changed or launched."},
-	{ReasonPersonOnly, "A session asked to give the pass-on right, which only a person gives; nothing was written or launched."},
+	{ReasonPersonOnly, "An agent session asked for what only a person does: to give the pass-on right, or to run niwa watch --once, which a schedule runs too, or niwa watch discard, whether or not niwa can identify the session; nothing was written, launched, staged or discarded."},
 	{ReasonPersonTurnRequired, "No command gives it now. An earlier niwa mode set gave it for a switch to interactive inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse."},
 	{ReasonPersonSet, "An agent tried to release what a person asked for: to switch a session to auto off an interactive mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it."},
 
@@ -344,7 +347,7 @@ var reasons = []Reason{
 	{"not-waiting", "The staged session has no open question addressed to it, or koto can't read one."},
 	{"stop-unconfirmed", "niwa can't confirm the staged session stopped: the process listing failed, or a process still uses its instance or koto store."},
 	{"store-tampered", "The staged instance's settings changed, or its koto store holds a link, a hard-linked or non-regular file, a denied name, or a decision or answer niwa didn't record."},
-	{"staged-earlier", "An older niwa staged the session, and its settings aren't the ones this niwa requires; they are as they were staged. Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run niwa watch discard with the session's handle. If it keeps the session, the line it prints says why."},
+	{"staged-earlier", "An older niwa staged the session, and its settings aren't the ones this niwa requires; they are as they were staged. Read the draft. Move it out of the instance if you want to keep it, or delete it. Then have a person run niwa watch discard with the session's handle, from a terminal. If it keeps the session, the line it prints says why."},
 	{"copy-limit", "The koto store or the exported docs/ tree is over 4096 entries or 64 MiB."},
 	{"koto-failed", "koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read."},
 	{"already-decided", "The staged document was decided already; decide finished any step left undone and recorded no new decision."},

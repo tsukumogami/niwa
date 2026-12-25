@@ -43,8 +43,8 @@ func Terminal() bool { return terminal() }
 // Unsetting variables leaves an agent an agent, since the walk reads the
 // ancestors rather than the caller's own environment.
 //
-// niwa dispatch and niwa authority change ask Find and WhoseAct instead, whose
-// default is the person.
+// niwa dispatch, niwa authority change, niwa watch --once and niwa watch
+// discard ask Find and WhoseAct instead, whose default is the person.
 func Place(root string) attribution.Attribution {
 	if a, ok := agentVariable(root, lookupEnv); ok {
 		return a
