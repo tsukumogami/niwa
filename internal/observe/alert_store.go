@@ -125,3 +125,38 @@ func RemoveAlertState(home, sessionID string) error {
 	}
 	return nil
 }
+
+// moveAlertState files from's state under to. When both have one, earlierAlert
+// says which stands, so no alert is sent again. No state under from is no
+// error, which makes a move that was cut short safe to run again.
+func moveAlertState(home, from, to string) error {
+	src, err := alertStatePath(home, from)
+	if err != nil {
+		return err
+	}
+	dst, err := alertStatePath(home, to)
+	if err != nil {
+		return err
+	}
+	if there, err := readAlertState(home, to); err == nil {
+		moved, err := readAlertState(home, from)
+		if err != nil || !earlierAlert(moved, there) {
+			return RemoveAlertState(home, from)
+		}
+	}
+	if err := os.Rename(src, dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("moving the alert state of session %s to %s: %w", from, to, err)
+	}
+	return nil
+}
+
+// earlierAlert reports whether moved, the state kept under a session's earlier
+// id, stands over there, the one already kept under its new id. The one whose
+// first alert went out first does; when they are the same alert, there has
+// what came after it.
+func earlierAlert(moved, there AlertState) bool {
+	if there.FirstAlert.IsZero() {
+		return true
+	}
+	return !moved.FirstAlert.IsZero() && moved.FirstAlert.Before(there.FirstAlert)
+}
