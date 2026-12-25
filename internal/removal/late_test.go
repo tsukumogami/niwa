@@ -27,7 +27,9 @@ func late(t *testing.T, f fixture, p Policy, put func()) LateWork {
 func strayClone(t *testing.T, f fixture, rel string, pushed bool) {
 	t.Helper()
 	dir := filepath.Join(f.instance, filepath.FromSlash(rel))
-	gitRun(t, f.root, "clone", "-q", f.remoteURL, dir)
+	// The remote's HEAD names a branch it doesn't have, so the branch is
+	// given: without it the clone would have no commit checked out.
+	gitRun(t, f.root, "clone", "-q", "-b", "main", f.remoteURL, dir)
 	if !pushed {
 		gitRun(t, dir, "commit", "-q", "--allow-empty", "-m", "only here")
 	}

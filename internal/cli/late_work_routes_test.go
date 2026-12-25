@@ -230,6 +230,39 @@ func TestRemoval_WorkThatArrivesAfterTheJudgmentKeepsTheInstance(t *testing.T) {
 	}
 }
 
+// A change in a clone that was there keeps the instance on its own. What
+// arrived beside it is named with it, whether it came right before the flip or
+// while before_remove ran.
+func TestRemoval_WhatArrivesBesideAChangeIsNamedToo(t *testing.T) {
+	for _, route := range lateRoutes {
+		for when, during := range map[string]func(*testing.T, lateRoute, func()) func() bool{
+			"before the flip": func(t *testing.T, _ lateRoute, put func()) func() bool { return atTheFlip(t, put) },
+			"while before_remove runs": func(t *testing.T, r lateRoute, put func()) func() bool {
+				return whileTheGateRuns(t, r.root, put)
+			},
+		} {
+			t.Run(route.name+"/"+when, func(t *testing.T) {
+				r := route.make(t)
+				ran := during(t, r, func() {
+					putLate(t, filepath.Join(r.clone, "new.txt"))
+					putLate(t, filepath.Join(r.inst, "loose.txt"))
+				})
+
+				out, _, gone := r.run(t)
+				if !ran() {
+					t.Fatalf("nothing was put in\n%s", out)
+				}
+				assertLateKept(t, r, out, gone)
+				for _, want := range []string{"new.txt", "loose.txt"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("output doesn't name %s:\n%s", want, out)
+					}
+				}
+			})
+		}
+	}
+}
+
 // Work put in while before_remove runs keeps the instance on the commands
 // that judge after the command. The reap, and retire through it, judge before it.
 func TestRemovalByHand_WorkThatArrivesWhileBeforeRemoveRunsKeepsTheInstance(t *testing.T) {

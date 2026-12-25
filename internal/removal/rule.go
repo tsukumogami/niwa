@@ -513,7 +513,7 @@ func EvaluateHand(ctx context.Context, u Unit, p Policy) Verdict {
 // handChecks are the checks EvaluateHand and LookAgain run: the ones that find
 // work, a hold or an unreadable record in the instance. EvaluateHand says why
 // it leaves out liveness and the files a keep record names. LookAgain looks
-// for a new file or clone, which changes neither.
+// for a new file, clone or hold, which changes neither.
 var handChecks = map[CheckName]bool{
 	CheckHold:       true,
 	CheckRecords:    true,

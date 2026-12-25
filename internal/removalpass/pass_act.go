@@ -718,7 +718,7 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	helpers := a.unitHelpers(t.InstancePath)
 	reread, diffs, unread := a.reread(t, v, marked, helpers, records)
 	if len(diffs) > 0 {
-		return keepFor(ChangeKeep(diffs, unread))
+		return keepFor(a.changeKeepWithArrivals(diffs, unread, unit, p, v))
 	}
 
 	// The sessions' facts again: a mode or wait record set, or a person's
@@ -793,7 +793,7 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	var postFlip KeepWhy
 	restoreMarker, err := BeginRemoval(t.InstancePath, func() error {
 		if diffs, unread := a.postFlipCheck(v, reread, forms, t.InstancePath, helpers); len(diffs) > 0 {
-			postFlip = ChangeKeep(diffs, unread)
+			postFlip = a.changeKeepWithArrivals(diffs, unread, unit, p, v)
 			return errors.New(postFlip.Reason)
 		}
 		for _, w := range worktrees {
@@ -1132,6 +1132,15 @@ func (a *PassActor) reread(t PassUnit, v removal.Verdict, marked bool, helpers [
 		unread = append(unread, removal.RuleUnfinished(r.Rel))
 	}
 	return snap, diffs, unread
+}
+
+// changeKeepWithArrivals is ChangeKeep for differences in what the rule read
+// for v, together with what arrived beside it. The differences keep the unit
+// already; the second look only makes the kept line name the rest too, so a
+// person who deals with what it names doesn't meet the others a pass later.
+func (a *PassActor) changeKeepWithArrivals(diffs, unread []string, u removal.Unit, p removal.Policy, v removal.Verdict) KeepWhy {
+	late, lateUnread := removal.LookAgain(a.Ctx, u, p, v).Differences()
+	return ChangeKeep(append(slices.Clip(diffs), late...), append(slices.Clip(unread), lateUnread...))
 }
 
 // ChangeKeep is the keep for differences found during the pass: held when
