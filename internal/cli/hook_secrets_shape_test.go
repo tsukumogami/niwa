@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -149,7 +153,7 @@ func TestCleanupKeepsWhereSomebodyGaveAValue(t *testing.T) {
 	personalFile := func(m *publishedMachine) string {
 		return filepath.Join(m.personal, workspace.GlobalConfigOverrideFile)
 	}
-	const inEnvFile = "env/workspace.env, line 3"
+	const inEnvFile = "an env file: "
 	for _, c := range []struct {
 		name  string
 		set   func(*testing.T, *publishedMachine)
@@ -160,7 +164,7 @@ func TestCleanupKeepsWhereSomebodyGaveAValue(t *testing.T) {
 		{"workspace.env", inWorkspace("env/workspace.env", name+"="+value+"\n"), inEnvFile},
 		{"workspace.env, exported", inWorkspace("env/workspace.env", "export "+name+"="+value+"\n"), inEnvFile},
 		{"workspace.env, spaced", inWorkspace("env/workspace.env", name+" = "+value+"\n"), inEnvFile},
-		{"a repo's env file", inWorkspace("env/repos/niwa.env", "\ufeff"+name+"="+value+"\n"), "env/repos/niwa.env, line 1"},
+		{"a repo's env file", inWorkspace("env/repos/niwa.env", "\ufeff"+name+"="+value+"\n"), inEnvFile},
 		{"overlay", overlay("\n[claude.env.secrets]\n" + line), "the workspace overlay's workspace-overlay.toml, line 5"},
 		{"overlay, a reference in the wrong table", overlay("\n[env.secrets.optional]\n" + name + " = \"vault://team/x\"\n"), "the workspace overlay's workspace-overlay.toml, line 5"},
 		{"personal config", personal(line), "the personal config's niwa.toml, line 3"},
@@ -266,6 +270,220 @@ func TestCleanupLooksPastTheLayersAWorkspaceLeftOut(t *testing.T) {
 			}
 			if strings.Contains(all, value) {
 				t.Errorf("the value was printed:\n%s", all)
+			}
+		})
+	}
+}
+
+const givenName = "KOTO_SESSION_CLOUD_ACCESS_KEY"
+
+// checkKept runs a removal and checks that it went through, for an empty where,
+// or that it kept the session and named the key and where, never the value.
+func (m *publishedMachine) checkKept(t *testing.T, where string) {
+	t.Helper()
+	out, errOut, err := m.run(t, tgtAlpha.sessionID)
+	all := out + errOut
+	if err != nil {
+		all += err.Error()
+	}
+	if strings.Contains(all, "fake-given-value") {
+		t.Errorf("the value was printed:\n%s", all)
+	}
+	if where == "" {
+		if err != nil {
+			t.Fatalf("the session was kept:\n%s", all)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatalf("the session was removed:\n%s", all)
+	}
+	assertCleanupKeptAll(t, m.cleanupFixture, tgtAlpha)
+	assertNotStarted(t, m.names)
+	if !strings.Contains(all, where) {
+		t.Errorf("niwa doesn't say %q:\n%s", where, all)
+	}
+}
+
+// `niwa apply` registers the workspace under whatever configuration it runs
+// with, which then doesn't make that configuration the workspace's own.
+func TestCleanupUnderAnotherConfigHome(t *testing.T) {
+	m := newPublishedMachine(t)
+	probeWriteFile(t, filepath.Join(m.personal, workspace.GlobalConfigOverrideFile), "[global.env.secrets]\n"+givenName+" = \"fake-given-value\"\n")
+	if err := workspace.SaveState(m.root, &workspace.InstanceState{NoOverlay: true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := filepath.Join(m.root, config.ConfigDir)
+	path := filepath.Join(dir, config.ConfigFile)
+	loaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := removalpass.ResolveEffectiveWorkspaceName(m.root, loaded.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateRegistry(path, dir, name); err != nil {
+		t.Fatal(err)
+	}
+	m.checkKept(t, "doesn't name the source its config was fetched from")
+}
+
+// recordFile writes text to a file of an instance and records it as niwa's.
+func recordFile(t *testing.T, inst, rel, text string) string {
+	t.Helper()
+	path := filepath.Join(inst, rel)
+	probeWriteFile(t, path, text)
+	state, err := workspace.LoadState(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := workspace.HashFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.ManagedFiles = append(state.ManagedFiles, workspace.ManagedFile{Path: path, ContentHash: hash})
+	if err := workspace.SaveState(inst, state); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The configuration has no value for the key any more, and the files niwa wrote
+// in the instance decide.
+func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
+	const env = "LOG_LEVEL=info\n" + givenName + "=fake-given-value\n"
+	for _, c := range []struct {
+		name  string
+		set   func(*testing.T, *publishedMachine)
+		where string
+	}{
+		{"env file with it", func(t *testing.T, m *publishedMachine) {
+			recordFile(t, m.inst, "tools/app/.local.env", env)
+		}, givenName + " (a file niwa wrote in the instance)"},
+		{"env file without it", func(t *testing.T, m *publishedMachine) {
+			recordFile(t, m.inst, "tools/app/.local.env", "LOG_LEVEL=info\n")
+		}, ""},
+		{"file gone", func(t *testing.T, m *publishedMachine) {
+			if err := os.Remove(recordFile(t, m.inst, "tools/app/.local.env", "LOG_LEVEL=info\n")); err != nil {
+				t.Fatal(err)
+			}
+		}, "(a file niwa wrote in the instance could not be read: no such file"},
+		{"not a file any more", func(t *testing.T, m *publishedMachine) {
+			path := recordFile(t, m.inst, "tools/app/.local.env", "LOG_LEVEL=info\n")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "(a file niwa wrote in the instance could not be read: not a regular file"},
+		{"removed worktree", func(t *testing.T, m *publishedMachine) {
+			recordFile(t, m.inst, ".niwa/worktrees/app-1/.local.env", env)
+			if err := os.RemoveAll(filepath.Join(m.inst, ".niwa", "worktrees", "app-1")); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"file gone from a worktree", func(t *testing.T, m *publishedMachine) {
+			if err := os.Remove(recordFile(t, m.inst, ".niwa/worktrees/app-1/.local.env", env)); err != nil {
+				t.Fatal(err)
+			}
+		}, "(a file niwa wrote in the instance could not be read: no such file"},
+		{"documentation and a hook script", func(t *testing.T, m *publishedMachine) {
+			recordFile(t, m.inst, "CLAUDE.md", env)
+			recordFile(t, m.inst, "tools/app/.claude/hooks/stop/key.local.sh", env)
+		}, ""},
+		{"another instance's file", func(t *testing.T, m *publishedMachine) {
+			other := filepath.Join(m.root, "other-instance")
+			if err := workspace.SaveState(other, &workspace.InstanceState{InstanceName: "other-instance"}); err != nil {
+				t.Fatal(err)
+			}
+			recordFile(t, other, "tools/app/.local.env", env)
+		}, ""},
+		{"left out by this machine", func(t *testing.T, m *publishedMachine) {
+			recordFile(t, m.inst, "tools/app/.local.env", env)
+			data, err := os.ReadFile(m.machine)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probeWriteFile(t, m.machine, replaceFirst(t, string(data), `(?m)^\[env\.vars\]$`, "[env]\nunset = [\""+givenName+"\"]\n\n[env.vars]"))
+		}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newPublishedMachine(t)
+			c.set(t, m)
+			m.checkKept(t, c.where)
+		})
+	}
+}
+
+// A person on a machine that is meant to be without the keys reads one line and
+// has to know what to change: it names the key and the layer that has a source
+// for it before any advice, and gives neither the value nor the source's path.
+func TestCleanupNamesTheLayerOfAKeptKey(t *testing.T) {
+	const reference = " = \"vault://team/store-access\"\n"
+	provider := func(table string) string {
+		return "\n[" + table + ".providers.team]\nkind = \"hookfailing\"\n"
+	}
+	for _, c := range []struct {
+		name, layer string
+		// set gives the key a source and returns its file.
+		set func(*testing.T, *publishedMachine) string
+	}{
+		{"overlay, no sign-in", workspace.LayerOverlay + ": the vault sign-in is missing or expired", func(t *testing.T, m *publishedMachine) string {
+			path := filepath.Join(m.overlay, config.OverlayConfigFile)
+			probeWriteFile(t, path, "[env.secrets]\n"+givenName+reference+provider("vault"))
+			return path
+		}},
+		{"personal config, no sign-in", workspace.LayerPersonal + ": the vault sign-in is missing or expired", func(t *testing.T, m *publishedMachine) string {
+			path := filepath.Join(m.personal, workspace.GlobalConfigOverrideFile)
+			probeWriteFile(t, path, "[global.env.secrets]\n"+givenName+reference+provider("global.vault"))
+			return path
+		}},
+		{"personal config, a value", workspace.LayerPersonal + "'s niwa.toml, line 2: ", func(t *testing.T, m *publishedMachine) string {
+			path := filepath.Join(m.personal, workspace.GlobalConfigOverrideFile)
+			probeWriteFile(t, path, "[global.env.vars]\n"+givenName+" = \"fake-given-value\"\n")
+			return path
+		}},
+		{"the instance's own file", workspace.LayerInstance + ")", func(t *testing.T, m *publishedMachine) string {
+			return recordFile(t, m.inst, "tools/app/.local.env", givenName+"=fake-given-value\n")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newPublishedMachine(t)
+			// Only the vault is a stand-in: the layers are looked for as always.
+			reg := vault.NewRegistry()
+			if err := reg.Register(failingVault{err: loggedOut()}); err != nil {
+				t.Fatal(err)
+			}
+			prev := removalpass.ResolveHookSecrets
+			t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
+			removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+				req.Registry = reg
+				return workspace.ResolveHookSecrets(ctx, req)
+			}
+			path := c.set(t, m)
+			out, errOut, err := m.run(t, tgtAlpha.sessionID)
+			if err == nil {
+				t.Fatalf("the session was removed:\n%s%s", out, errOut)
+			}
+			assertCleanupKeptAll(t, m.cleanupFixture, tgtAlpha)
+			if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+				t.Errorf("the answer is %q, want %q", got, clidoc.AnswerCouldNotCheck)
+			}
+			all := out + errOut + err.Error()
+			_, line, _ := strings.Cut(all, "[session.before_remove] was not started: ")
+			line, _, _ = strings.Cut(line, "\n")
+			t.Log(line)
+			key, advice := strings.Index(line, givenName+" ("+c.layer), strings.Index(line, "Either ")
+			if key < 0 || advice < key {
+				t.Errorf("the line doesn't name the key and %q before the advice:\n%s", c.layer, all)
+			}
+			for _, not := range []string{"fake-given-value", path, filepath.Dir(path), ".local.env"} {
+				if strings.Contains(all, not) {
+					t.Errorf("%q was printed:\n%s", not, all)
+				}
 			}
 		})
 	}

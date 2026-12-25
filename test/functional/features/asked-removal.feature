@@ -218,3 +218,54 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
       | flag          | in overlay | in personal | place                                             |
       | --no-overlay  | SPARE_KEY  | OTHER_KEY   | the workspace overlay's workspace-overlay.toml    |
       | --skip-global | OTHER_KEY  | SPARE_KEY   | the personal config's niwa.toml                   |
+
+  @critical
+  Scenario: a key the configuration lost after the instance got it keeps the instance
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists
+    And a personal overlay exists with body:
+      """
+      [global.env.vars]
+      SPARE_KEY = "fake-spare"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'true'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run "niwa init --from {repo:myws} --no-overlay" from workspace root
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the file "tools/myapp/.local.env" in instance "myws" contains "SPARE_KEY=fake-spare"
+    Given a personal overlay exists with body:
+      """
+      [global.env.vars]
+      OTHER_KEY = "fake-other"
+      """
+
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is not 0
+    And the error output contains "SPARE_KEY (a file niwa wrote in the instance)"
+    And the error output does not contain "fake-spare"
+    And the instance "myws" exists
+
+    When I run "niwa create --name later" from the workspace root
+    Then the exit code is 0
+    When I run "niwa destroy myws+later" under a pty
+    Then the exit code is 0
+    And the instance "myws+later" does not exist

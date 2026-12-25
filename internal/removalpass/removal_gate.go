@@ -183,6 +183,10 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			return false, "this step's before_remove time ran out while its secrets were resolved"
 		}
 	}
+	if reason := g.secrets.givenReason(g.workspaceRoot, path); reason != "" {
+		g.lastCouldNotCheck = true
+		return false, reason
+	}
 	timeout := g.cfg.TimeoutDuration()
 	if timeout > remaining {
 		timeout = remaining

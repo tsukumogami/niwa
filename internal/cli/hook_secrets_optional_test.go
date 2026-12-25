@@ -106,7 +106,7 @@ optional_secrets = ["STORE_SECRET_KEY", "SPARE_KEY", "SPARE_TOKEN"]`)
 			t.Errorf("%s in the command's environment: %v, want %v", name, !want, want)
 		}
 	}
-	want := fmt.Sprintf("niwa: warning: before_remove: no value for optional secrets: SPARE_KEY (%s), SPARE_TOKEN (%s); the command runs without them\n",
+	want := fmt.Sprintf("niwa: warning: before_remove: no value for optional secrets: SPARE_KEY (%s), SPARE_TOKEN (%s); the command runs without them, unless a file niwa wrote in the instance gives one\n",
 		workspace.CauseSecretNoValue, workspace.CauseSecretLeftOut)
 	if out != want {
 		t.Errorf("printed\n  %s\nwant\n  %s", out, want)
@@ -147,7 +147,7 @@ func TestCleanupKeepsWhenAnOptionalSecretCouldNotBeHad(t *testing.T) {
 			}
 			for _, want := range []string{
 				"[session.before_remove] was not started: its optional_secrets list names keys whose value could not be had: ",
-				"STORE_ACCESS_KEY, STORE_SECRET_KEY (" + string(c.cause) + ")",
+				"STORE_ACCESS_KEY, STORE_SECRET_KEY (the workspace config: " + string(c.cause) + ")",
 				"store a value (`niwa apply` does once the vault gives one)",
 				"if this machine isn't meant to have a key, add it to unset under [env] in ",
 			} {
@@ -212,7 +212,7 @@ func TestRemovalGateBesideAnUnreachableVault(t *testing.T) {
 				}
 				return
 			}
-			if want := "could not be had: SPARE_KEY (" + string(workspace.CauseSecretTimedOut) + ")"; allowed || !strings.Contains(reason, want) {
+			if want := "could not be had: SPARE_KEY (the workspace config: " + string(workspace.CauseSecretTimedOut) + ")"; allowed || !strings.Contains(reason, want) {
 				t.Errorf("allowed %v, reason %q, want %q", allowed, reason, want)
 			}
 			assertNotStarted(t, names)
@@ -288,7 +288,7 @@ func TestRemovalGateChecksWhoseSourceTheRegistryHolds(t *testing.T) {
 		{name: "one repository on another host, two overlays", registered: "git.example.com/myorg/dot-niwa", fetched: "https://git.example.com/myorg/dot-niwa.git",
 			problem: "and https://git.example.com/myorg/dot-niwa.git where its config was fetched from"},
 		{name: "none registered", fetched: own, problem: differs},
-		{name: "another one, and no overlay wanted", registered: "other/dot-niwa", fetched: own,
+		{name: "another one, and no overlay wanted", registered: "other/dot-niwa", fetched: own, problem: differs,
 			setup: state(func(s *workspace.InstanceState) { s.NoOverlay = true })},
 		{name: "no record, one registered", registered: own, problem: onlyOne},
 		{name: "no record, a clone", setup: clone, problem: "is a git repository with no record"},
@@ -434,20 +434,20 @@ func TestMachineConfigLetsAnOptionalSecretBeMissing(t *testing.T) {
 // personal config that isn't there, a value may exist that niwa can't see.
 func TestRemovalGateKeepsWhenTheMachinesConfigIsUnclear(t *testing.T) {
 	for _, c := range []struct {
-		name, problem string
-		config        func(root string) string
+		name, problem, layer string
+		config               func(root string) string
 	}{
-		{"broken", "niwa's own configuration could not be read", func(root string) string {
+		{"broken", "niwa's own configuration could not be read", workspace.LayerMachine, func(root string) string {
 			return probeEntry("test-ws", root) + "\n[env]\nunset = [\"SPARE_KEY\"\n"
 		}},
-		{"contradictory", "niwa's own configuration could not be read", func(root string) string {
+		{"contradictory", "niwa's own configuration could not be read", workspace.LayerMachine, func(root string) string {
 			return probeEntry("test-ws", root) + "\n[env]\nunset = [\"SPARE_KEY\"]\n[env.vars]\nSPARE_KEY = \"x\"\n"
 		}},
-		{"workspace unknown", "has no entry for this workspace", func(string) string { return "" }},
+		{"workspace unknown", "has no entry for this workspace", workspace.LayerMachine, func(string) string { return "" }},
 		// Another workspace of the same name took the entry, so the source it
 		// gives, or gives none of, isn't this workspace's.
-		{"entry of another root", "is for another directory", func(string) string { return probeEntry("test-ws", t.TempDir()) }},
-		{"personal config gone", "the personal config registered on this machine could not be looked at", func(root string) string {
+		{"entry of another root", "is for another directory", workspace.LayerMachine, func(string) string { return probeEntry("test-ws", t.TempDir()) }},
+		{"personal config gone", "the personal config registered on this machine could not be looked at", workspace.LayerPersonal, func(root string) string {
 			return probeEntry("test-ws", root) + "\n[global_config]\nrepo = \"myorg/dot-niwa\"\n"
 		}},
 	} {
@@ -460,7 +460,7 @@ func TestRemovalGateKeepsWhenTheMachinesConfigIsUnclear(t *testing.T) {
 			appendBeforeRemoveConfig(t, root, body)
 
 			allowed, reason, out := askGate(t, root)
-			if allowed || !strings.Contains(reason, "SPARE_KEY ("+string(workspace.CauseSecretUnreadable)+")") {
+			if allowed || !strings.Contains(reason, "SPARE_KEY ("+c.layer+": "+string(workspace.CauseSecretUnreadable)+")") {
 				t.Errorf("allowed %v, reason %q", allowed, reason)
 			}
 			if strings.Count(out, "\n") != 1 || !strings.Contains(out, c.problem) {
@@ -510,7 +510,7 @@ optional_secrets = ["STORE_SECRET_KEY", "SPARE_KEY"]`, names))
 		}
 	}
 	want := fmt.Sprintf("niwa: warning: on-reap: no value for STORE_ACCESS_KEY from the workspace's secrets (%s); the command runs without them\n"+
-		"niwa: warning: on-reap: no value for optional secrets: STORE_SECRET_KEY (%s), SPARE_KEY (%s); the command runs without them\n",
+		"niwa: warning: on-reap: no value for optional secrets: STORE_SECRET_KEY (the workspace config: %s), SPARE_KEY (%s); the command runs without them\n",
 		workspace.CauseSecretLoggedOut, workspace.CauseSecretLoggedOut, workspace.CauseSecretNoValue)
 	if got := buf.String(); got != want {
 		t.Errorf("printed\n  %s\nwant\n  %s", got, want)

@@ -20,11 +20,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/source"
 )
 
-// A look reads every file on this machine that can give a secret a value, for
-// the names of optional secrets alone. It doesn't go by what niwa makes of a
-// table: a name that stands anywhere outside a comment may have a value there,
-// unless the place is one that only describes or asks for secrets (see
-// givesNothing). So a misspelled table, a table for another workspace and one
+// A look reads the workspace's configuration on this machine, every layer and
+// env file of it, for the names of optional secrets alone. Scripts aren't read,
+// nor are the files niwa writes into an instance, which GivenIn does. It doesn't
+// go by what niwa makes of a table: a name that stands anywhere outside a comment
+// may have a value there, unless the place is one that only describes or asks for
+// secrets (see givesNothing). So a misspelled table, a table for another workspace and one
 // niwa learns to read later all count, and a name can be kept for a mention
 // that gives it nothing. Nor does it go by --skip-global and --no-overlay:
 // `niwa create` follows them and leaves them out of the instance it makes, so
@@ -63,7 +64,8 @@ const (
 
 // lookForNames looks for names in the workspace config, its overlay, the
 // personal config, niwa's own config and the env files. An error is a place
-// that is there and couldn't be read, or that may be there and wasn't found.
+// that is there and couldn't be read, or that may be there and wasn't found, and
+// is marked with its layer.
 func lookForNames(req HookSecretsRequest, names []string) (l *look, err error) {
 	for try := range lookTries {
 		if try > 0 {
@@ -80,11 +82,11 @@ func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 	l := &look{files: map[string][]byte{}, dirs: map[string]os.FileInfo{}, named: map[string]string{}}
 	machine, err := config.GlobalConfigPath()
 	if err != nil {
-		return nil, err
+		return nil, InLayer(LayerMachine, err)
 	}
 	if _, err := os.Lstat(machine); !errors.Is(err, fs.ErrNotExist) {
 		if _, err := l.toml(machine, "niwa's own config.toml", names); err != nil {
-			return nil, err
+			return nil, InLayer(LayerMachine, err)
 		}
 		delete(l.files, machine)
 	}
@@ -94,7 +96,7 @@ func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 	var envFiles, foreign []string
 	if dir := cmp.Or(req.GlobalConfigDir, req.SkippedGlobalConfigDir); dir != "" {
 		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
-			tree, err := l.layer(dir, GlobalConfigOverrideFile, "the personal config", names)
+			tree, err := l.layer(dir, GlobalConfigOverrideFile, LayerPersonal, names)
 			if err != nil {
 				return nil, err
 			}
@@ -109,23 +111,23 @@ func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 	if req.WorkspaceRoot != "" {
 		overlays, err := overlayCopies(req)
 		if err != nil {
-			return nil, err
+			return nil, InLayer(LayerOverlay, err)
 		}
 		for _, overlay := range overlays {
-			tree, err := l.layer(overlay, config.OverlayConfigFile, "the workspace overlay", names)
+			tree, err := l.layer(overlay, config.OverlayConfigFile, LayerOverlay, names)
 			if err != nil {
 				return nil, err
 			}
 			envFiles = append(envFiles, listedFiles(tree)...)
 		}
 		configDir := filepath.Join(req.WorkspaceRoot, config.ConfigDir)
-		tree, err := l.layer(configDir, config.ConfigFile, "the workspace config", names)
+		tree, err := l.layer(configDir, config.ConfigFile, LayerWorkspace, names)
 		if err != nil {
 			return nil, err
 		}
 		envFiles = append(envFiles, listedFiles(tree)...)
 		if err := l.envFiles(configDir, envFiles, foreign, names); err != nil {
-			return nil, err
+			return nil, InLayer(LayerEnvFile, err)
 		}
 	}
 
@@ -149,10 +151,11 @@ func (l *look) sameDirs() bool {
 func (l *look) layer(dir, file, label string, names []string) (map[string]any, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return nil, fmt.Errorf("%s could not be read: %w", label, config.PathLast(err))
+		return nil, InLayer(label, fmt.Errorf("%s could not be read: %w", label, config.PathLast(err)))
 	}
 	l.dirs[dir] = info
-	return l.toml(filepath.Join(dir, file), label+"'s "+file, names)
+	tree, err := l.toml(filepath.Join(dir, file), label+"'s "+file, names)
+	return tree, InLayer(label, err)
 }
 
 // toml reads a config file and notes which names stand in it.
@@ -181,9 +184,9 @@ func (l *look) envFiles(configDir string, listed, foreign, names []string) error
 	for _, f := range listed {
 		path := filepath.Join(configDir, f)
 		if err := checkContainment(path, configDir); err != nil {
-			return fmt.Errorf("an env file is outside the config directory: %w", err)
+			return errors.New("an env file that a config lists is outside the config directory")
 		}
-		if err := l.envFile(path, configDir, names); err != nil {
+		if err := l.envFile(path, names); err != nil {
 			return err
 		}
 	}
@@ -192,7 +195,7 @@ func (l *look) envFiles(configDir string, listed, foreign, names []string) error
 		if checkContainment(path, configDir) != nil {
 			continue
 		}
-		if err := l.envFile(path, configDir, names); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := l.envFile(path, names); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -205,14 +208,14 @@ func (l *look) envFiles(configDir string, listed, foreign, names []string) error
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return fmt.Errorf("the workspace's env files could not be looked for: %w", config.PathLast(err))
+			return fmt.Errorf("the workspace's env files could not be looked for: %w", withoutPath(err))
 		}
 		for _, e := range entries {
 			// env/repos has its own turn, also when it's a link.
 			if path := filepath.Join(dir, e.Name()); e.IsDir() || path == repos {
 				continue
 			}
-			if err := l.envFile(filepath.Join(dir, e.Name()), configDir, names); err != nil {
+			if err := l.envFile(filepath.Join(dir, e.Name()), names); err != nil {
 				return err
 			}
 		}
@@ -220,22 +223,19 @@ func (l *look) envFiles(configDir string, listed, foreign, names []string) error
 	return nil
 }
 
-func (l *look) envFile(path, configDir string, names []string) error {
+// envFile reads one env file. What it finds or says names the kind of file only.
+func (l *look) envFile(path string, names []string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("an env file could not be read: %w", config.PathLast(err))
+		return fmt.Errorf("an env file could not be read: %w", withoutPath(err))
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return fmt.Errorf("an env file could not be read: it isn't plain text (%s)", path)
+		return errors.New("an env file could not be read: it isn't plain text")
 	}
 	l.files[path] = data
-	label := path
-	if rel, err := filepath.Rel(configDir, path); err == nil {
-		label = rel
-	}
 	for _, n := range names {
-		if line := envLine(string(data), n); line > 0 {
-			l.note(n, label, line)
+		if namedInEnv(string(data), n) {
+			l.note(n, LayerEnvFile, 0)
 		}
 	}
 	return nil
@@ -374,11 +374,11 @@ func listedFiles(v any) []string {
 	return out
 }
 
-// envLine is the number of the first line of an env file that names name and
-// may give it a value, or 0. It is looser than apply's reader, which takes
-// `export KEY=x` and `KEY = x` for other keys.
-func envLine(text, name string) int {
-	for i, line := range strings.Split(text, "\n") {
+// namedInEnv reports whether a line of an env file names name and may give it a
+// value. It is looser than apply's reader, which takes `export KEY=x` and
+// `KEY = x` for other keys.
+func namedInEnv(text, name string) bool {
+	for _, line := range strings.Split(text, "\n") {
 		for _, part := range strings.Split(line, "\r") {
 			part = strings.TrimSpace(strings.TrimPrefix(part, "\ufeff"))
 			if strings.HasPrefix(part, "#") || !hasName(part, name) {
@@ -391,10 +391,10 @@ func envLine(text, name string) int {
 			if ok && whole && strings.TrimSpace(key) == name && strings.TrimSpace(value) == "" {
 				continue
 			}
-			return i + 1
+			return true
 		}
 	}
-	return 0
+	return false
 }
 
 // tomlLine is the line to show a person for a name standsIn found: the first
@@ -433,7 +433,8 @@ var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overl
 
 // overlayCopies are the directories of the local copies of every overlay a
 // session of this workspace may have got a value from: the workspace's own, and
-// those its instances were applied with. The two can differ. `niwa create`
+// those its instances were applied with. An instance directory that is a link
+// isn't one EnumerateInstances lists. The two can differ. `niwa create`
 // doesn't hand a workspace's choice of --no-overlay on to the instance it makes,
 // so a later apply there finds the overlay by the workspace's source all the
 // same. For such a workspace a copy of that overlay is read when there is one.
@@ -470,6 +471,9 @@ func overlayCopies(req HookSecretsRequest) ([]string, error) {
 	}
 
 	instances, err := EnumerateInstances(req.WorkspaceRoot)
+	if err == nil {
+		err = unreachableInstance(req.WorkspaceRoot)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the workspace's instances could not be looked for: %w", config.PathLast(err))
 	}
@@ -494,6 +498,24 @@ func overlayCopies(req HookSecretsRequest) ([]string, error) {
 		}
 	}
 	return copies, nil
+}
+
+// unreachableInstance is the error of a directory in the workspace whose
+// instance state can't be looked for. EnumerateInstances leaves such a one out.
+func unreachableInstance(workspaceRoot string) error {
+	entries, err := os.ReadDir(workspaceRoot)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !ValidName(e.Name()) {
+			continue
+		}
+		if _, err := os.Stat(statePath(filepath.Join(workspaceRoot, e.Name()))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // overlayCopy is the directory of the local copy of the overlay at url. The

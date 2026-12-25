@@ -64,6 +64,7 @@ func withOwnVault(cfg *config.WorkspaceConfig) *config.WorkspaceConfig {
 func (h *HookSecrets) addOptional(opt *HookSecrets) {
 	maps.Copy(h.values, opt.values)
 	maps.Copy(h.causes, opt.causes)
+	h.from = opt.from
 	h.arrived = append(h.arrived, opt.arrived...)
 	h.Missing = sortedNames(append(h.Missing, opt.Missing...))
 	h.Absent = sortedNames(append(h.Absent, opt.Absent...))
@@ -90,8 +91,8 @@ func (h *HookSecrets) addOptional(opt *HookSecrets) {
 type absence struct {
 	// tables are the secrets tables resolution read, as written.
 	tables []hookSecretLayer
-	// unread is set when a layer couldn't be read or looked for.
-	unread bool
+	// unread is why a layer couldn't be read or looked for, or nil.
+	unread error
 	// named says where the last look found each name.
 	named map[string]string
 }
@@ -115,46 +116,46 @@ func newAbsence(req HookSecretsRequest, names []string, tables []hookSecretLayer
 		}
 	}
 	if err != nil {
-		return &absence{unread: true}, err
+		return &absence{unread: err}, err
 	}
 	return &absence{tables: tables, named: last.named}, nil
 }
 
-// judge returns whether name may be missing, and why it has no value. cause is
-// what resolving it found.
-func (a *absence) judge(name string, cause MissingSecretCause) (bool, MissingSecretCause) {
+// judge returns whether name may be missing, why it has no value, and the layer
+// that has its source or may have it. cause and from are what resolving it found.
+func (a *absence) judge(name string, cause MissingSecretCause, from string) (bool, MissingSecretCause, string) {
 	switch {
 	case cause != CauseSecretNoValue:
-		return false, cause
-	case a.unread:
-		return false, CauseSecretUnreadable
-	case a.written(name):
-		return false, CauseSecretEmptied
+		return false, cause, from
+	case a.unread != nil:
+		return false, CauseSecretUnreadable, layerOf(a.unread)
+	case a.written(name) != "":
+		return false, CauseSecretEmptied, a.written(name)
 	case a.named[name] != "":
-		return false, CauseSecretElsewhere + MissingSecretCause(": "+a.named[name])
+		return false, CauseSecretElsewhere, a.named[name]
 	}
-	return true, CauseSecretNoValue
+	return true, CauseSecretNoValue, ""
 }
 
-// written reports whether any secrets table gives name something other than an
-// empty value.
-func (a *absence) written(name string) bool {
+// written is the first layer with a secrets table that gives name something
+// other than an empty value, or "".
+func (a *absence) written(name string) string {
 	for _, l := range a.tables {
 		for _, t := range l.tables {
 			if ms, ok := t.Values[name]; ok && (ms.Plain != "" || !ms.Secret.IsEmpty()) {
-				return true
+				return layerOfLabel[l.label]
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // machineUnreadable is the outcome for optional names when this machine's own
 // config can't be read: it may leave any of them out, so none gets a value.
 func machineUnreadable(req HookSecretsRequest, names []string) *HookSecrets {
-	out := &HookSecrets{values: map[string]secret.Value{}, causes: map[string]MissingSecretCause{}, Missing: names}
+	out := &HookSecrets{values: map[string]secret.Value{}, causes: map[string]MissingSecretCause{}, from: map[string]string{}, Missing: names}
 	for _, n := range names {
-		out.causes[n] = CauseSecretUnreadable
+		out.causes[n], out.from[n] = CauseSecretUnreadable, LayerMachine
 	}
 	out.Problem = fmt.Sprintf("niwa's own configuration could not be read: %v", config.PathLast(config.ParseProblem("config.toml", req.MachineErr)))
 	return out

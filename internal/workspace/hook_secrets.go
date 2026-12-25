@@ -99,6 +99,9 @@ type HookSecrets struct {
 	Stale []string
 	// causes says why each name in Missing and Absent has no value.
 	causes map[string]MissingSecretCause
+	// from is the layer each optional name in Missing has, or may have, its
+	// source in, where that is known. A cause doesn't say it.
+	from map[string]string
 	// arrived holds every value a vault or the store gave, whether a name got
 	// it or not. It reaches no command; it is there for Redact and Holds.
 	arrived []secret.Value
@@ -268,8 +271,9 @@ func resolveHookNames(ctx context.Context, req HookSecretsRequest, names []strin
 		problem error
 	}
 	done := make(chan result, 1)
+	sources := make(chan map[string]string, 1)
 	go func() {
-		r, err := resolveHookSecretLayers(ctx, start.Add(hookSecretsAskTime(timeout)), req, names, optional, redactor)
+		r, err := resolveHookSecretLayers(ctx, start.Add(hookSecretsAskTime(timeout)), req, names, optional, redactor, sources)
 		done <- result{r, err}
 	}()
 
@@ -282,7 +286,12 @@ func resolveHookNames(ctx context.Context, req HookSecretsRequest, names []strin
 		// Something outside the providers' own calls took the whole bound.
 		// Its goroutine lives until it returns; nothing it returns is used.
 		problem = fmt.Errorf("resolving took longer than %s and was abandoned", timeout)
+		select {
+		case got.from = <-sources:
+		default:
+		}
 	}
+	out.from = got.from
 	if problem == nil && ctx.Err() != nil {
 		problem = fmt.Errorf("resolving took longer than %s and was abandoned", timeout)
 	}
@@ -328,6 +337,7 @@ func resolveHookNames(ctx context.Context, req HookSecretsRequest, names []strin
 type hookSecretLayersResult struct {
 	values  map[string]secret.Value
 	causes  map[string]MissingSecretCause
+	from    map[string]string
 	absent  map[string]bool
 	stale   []string
 	arrived []secret.Value
@@ -335,8 +345,10 @@ type hookSecretLayersResult struct {
 
 // resolveHookSecretLayers is ResolveHookSecrets's work. Nothing asks a
 // provider past askUntil; ctx's own end is later, and leaves time to read the
-// stored values. It returns whatever resolved, and every problem it met.
-func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSecretsRequest, names []string, optional bool, redactor *secret.Redactor) (hookSecretLayersResult, error) {
+// stored values. It returns whatever resolved, and every problem it met. Which
+// layer decides each optional name goes to sources as soon as it is known, for a
+// caller that can't wait for the rest.
+func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSecretsRequest, names []string, optional bool, redactor *secret.Redactor, sources chan<- map[string]string) (hookSecretLayersResult, error) {
 	ctx = secret.WithRedactor(ctx, redactor)
 	ctx = vault.WithRunState(ctx)
 	storeDir, _ := store.Dir()
@@ -366,11 +378,14 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 	// unreadable ends the walk: a personal config that can't be read may give
 	// any name a value that wins, so none is looked for further down.
 	unreadable := func(problem error) (hookSecretLayersResult, error) {
-		causes := map[string]MissingSecretCause{}
+		causes, from := map[string]MissingSecretCause{}, map[string]string{}
 		for _, n := range names {
 			causes[n] = CauseSecretUnreadable
+			if optional {
+				from[n] = LayerPersonal
+			}
 		}
-		return hookSecretLayersResult{causes: causes}, problem
+		return hookSecretLayersResult{causes: causes, from: from}, problem
 	}
 	if req.GlobalConfigErr != nil {
 		return unreadable(fmt.Errorf("the personal config could not be looked for: %w", req.GlobalConfigErr))
@@ -411,6 +426,34 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 		}
 	}
 
+	// The tables by precedence: every layer's [claude.env.secrets] before any
+	// layer's [env.secrets], and within each the personal config, the
+	// workspace config, then the overlay. The values below come from the
+	// merged config, the causes and stale notices from this order: a change to
+	// what the merges let win has to be made here too.
+	var claudeTables, envTables []hookSecretLayer
+	if personal != nil {
+		claude, env := personalTables(personal, req.Config.Workspace.Name)
+		claudeTables = append(claudeTables, hookSecretLayer{personalLayer, claude})
+		envTables = append(envTables, hookSecretLayer{personalLayer, env})
+	}
+	claudeTables = append(claudeTables, hookSecretLayer{baseLayer, []config.EnvVarsTable{base.Claude.Env.Secrets}})
+	envTables = append(envTables, hookSecretLayer{baseLayer, []config.EnvVarsTable{base.Env.Secrets}})
+	if overlayEnv != nil {
+		envTables = append(envTables, hookSecretLayer{overlayLayer, []config.EnvVarsTable{overlayEnv.Secrets}})
+	}
+	tables := slices.Concat(claudeTables, envTables)
+
+	from := map[string]string{}
+	if optional {
+		for _, n := range names {
+			if label, _, ok := decidingEntry(n, tables); ok {
+				from[n] = layerOfLabel[label]
+			}
+		}
+		sources <- maps.Clone(from)
+	}
+
 	// Tokens for the team and overlay providers, only when one of them has
 	// a listed vault reference to resolve.
 	if layerNeedsVault(base.Env.Secrets, base.Claude.Env.Secrets) || (overlayEnv != nil && layerNeedsVault(overlayEnv.Secrets)) {
@@ -433,24 +476,6 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 			}
 		}
 	}
-
-	// The tables by precedence: every layer's [claude.env.secrets] before any
-	// layer's [env.secrets], and within each the personal config, the
-	// workspace config, then the overlay. The values below come from the
-	// merged config, the causes and stale notices from this order: a change to
-	// what the merges let win has to be made here too.
-	var claudeTables, envTables []hookSecretLayer
-	if personal != nil {
-		claude, env := personalTables(personal, req.Config.Workspace.Name)
-		claudeTables = append(claudeTables, hookSecretLayer{personalLayer, claude})
-		envTables = append(envTables, hookSecretLayer{personalLayer, env})
-	}
-	claudeTables = append(claudeTables, hookSecretLayer{baseLayer, []config.EnvVarsTable{base.Claude.Env.Secrets}})
-	envTables = append(envTables, hookSecretLayer{baseLayer, []config.EnvVarsTable{base.Env.Secrets}})
-	if overlayEnv != nil {
-		envTables = append(envTables, hookSecretLayer{overlayLayer, []config.EnvVarsTable{overlayEnv.Secrets}})
-	}
-	tables := slices.Concat(claudeTables, envTables)
 
 	var bundles []*vault.Bundle
 	defer func() {
@@ -563,12 +588,15 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 		causes[n] = providers.cause(n, tables, failed)
 		if _, _, named := decidingEntry(n, tables); !named && overlayUnreadable {
 			causes[n] = CauseSecretUnreadable
+			if optional {
+				from[n] = LayerOverlay
+			}
 		}
 		if absences != nil {
-			absent[n], causes[n] = absences.judge(n, causes[n])
+			absent[n], causes[n], from[n] = absences.judge(n, causes[n], from[n])
 		}
 	}
-	return hookSecretLayersResult{values, causes, absent, staleNotices(notices, stale), providers.arrived()}, errors.Join(problems...)
+	return hookSecretLayersResult{values, causes, from, absent, staleNotices(notices, stale), providers.arrived()}, errors.Join(problems...)
 }
 
 // The labels the three layers' vault bundles carry in errors.

@@ -57,8 +57,9 @@ func setHookConfig(t *testing.T, req *HookSecretsRequest, body string) {
 }
 
 // assertOptional checks that A_KEY kept its value, and that OPT_KEY has none
-// for the given cause, allowed to be missing or not.
-func assertOptional(t *testing.T, h *HookSecrets, absent bool, cause MissingSecretCause) {
+// for the given cause, allowed to be missing or not. One that isn't is described
+// with the layer that has its source, or may have it.
+func assertOptional(t *testing.T, h *HookSecrets, absent bool, layer string, cause MissingSecretCause) {
 	t.Helper()
 	if got := secretEnvMap(h, []string{"A_KEY"})["A_KEY"]; got != teamValue {
 		t.Errorf("A_KEY = %q, want the workspace's value", got)
@@ -71,7 +72,10 @@ func assertOptional(t *testing.T, h *HookSecrets, absent bool, cause MissingSecr
 	if !slices.Equal(may, want) || len(mustNot) != 0 {
 		t.Fatalf("missing = %v and absent = %v, want absent %v", h.Missing, h.Absent, absent)
 	}
-	if got, want := h.Describe(want), "OPT_KEY ("+string(cause)+")"; got != want {
+	if layer != "" {
+		layer += ": "
+	}
+	if got, want := h.Describe(want), "OPT_KEY ("+layer+string(cause)+")"; got != want {
 		t.Errorf("described as\n  %s\nwant\n  %s", got, want)
 	}
 }
@@ -102,7 +106,7 @@ func TestOptionalSecretWithASourceIsNeverAbsent(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := ResolveHookSecrets(context.Background(), optionalRequest(t, projectVault{"team": teamAnswers, "opt": c.opt}, optionalRef))
-			assertOptional(t, h, false, c.cause)
+			assertOptional(t, h, false, LayerWorkspace, c.cause)
 		})
 	}
 }
@@ -118,7 +122,7 @@ func TestOptionalSecretIsNotAbsentWhenAnotherKeyStoppedTheLayer(t *testing.T) {
 	if len(h.Absent) != 0 || !slices.Equal(h.Missing, req.Optional) {
 		t.Fatalf("missing = %v and absent = %v, want both optional names missing", h.Missing, h.Absent)
 	}
-	if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+string(CauseSecretStopped)+")"; got != want {
+	if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+LayerWorkspace+": "+string(CauseSecretStopped)+")"; got != want {
 		t.Errorf("described as %q, want %q", got, want)
 	}
 }
@@ -139,7 +143,7 @@ func TestOptionalSecretIsNotAbsentWhenTimeRunsOut(t *testing.T) {
 	if len(h.Absent) != 0 || !slices.Equal(h.Missing, []string{"A_KEY", "OPT_KEY"}) {
 		t.Errorf("missing = %v and absent = %v, want both names missing", h.Missing, h.Absent)
 	}
-	if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+string(CauseSecretAbandoned)+")"; got != want {
+	if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+LayerWorkspace+": "+string(CauseSecretAbandoned)+")"; got != want {
 		t.Errorf("described as %q, want %q", got, want)
 	}
 }
@@ -161,7 +165,7 @@ func TestOptionalSecretNoLayerGivesIsAbsent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls+extra)
-			assertOptional(t, ResolveHookSecrets(context.Background(), req), true, CauseSecretNoValue)
+			assertOptional(t, ResolveHookSecrets(context.Background(), req), true, "", CauseSecretNoValue)
 		})
 	}
 }
@@ -170,7 +174,7 @@ func TestOptionalSecretNoLayerGivesIsAbsent(t *testing.T) {
 func TestOptionalSecretEmptyOverAValueIsNotAbsent(t *testing.T) {
 	req := optionalRequest(t, projectVault{"team": teamAnswers, "opt": {values: map[string]string{"o": "x"}}},
 		optionalRef+"\n[claude.env.secrets]\nOPT_KEY = \"\"\n")
-	assertOptional(t, ResolveHookSecrets(context.Background(), req), false, CauseSecretEmptied)
+	assertOptional(t, ResolveHookSecrets(context.Background(), req), false, LayerWorkspace, CauseSecretEmptied)
 }
 
 // A place that couldn't be read, or looked for, may hold a value.
@@ -179,22 +183,23 @@ func TestOptionalSecretIsNotAbsentWhenAPlaceIsUnread(t *testing.T) {
 	for name, c := range map[string]struct {
 		set     func(*testing.T, *HookSecretsRequest)
 		problem string
+		layer   string
 	}{
 		"personal config": {func(t *testing.T, req *HookSecretsRequest) {
 			req.Names = nil
 			req.GlobalConfigDir = writePersonalConfig(t, "[global.env.secrets]\nX = unquoted")
-		}, "the personal config could not be parsed"},
+		}, "the personal config could not be parsed", LayerPersonal},
 		"overlay": {func(t *testing.T, req *HookSecretsRequest) {
 			if err := SaveState(req.WorkspaceRoot, &InstanceState{OverlayURL: recordedOverlayURL}); err != nil {
 				t.Fatal(err)
 			}
 			placeOverlayClone(t, recordedOverlayURL, "[env.secrets]\nX = unquoted")
-		}, "the workspace overlay could not be read"},
+		}, "the workspace overlay could not be read", LayerOverlay},
 		"overlay clone gone": {func(t *testing.T, req *HookSecretsRequest) {
 			if err := SaveState(req.WorkspaceRoot, &InstanceState{OverlayURL: recordedOverlayURL}); err != nil {
 				t.Fatal(err)
 			}
-		}, "the workspace overlay could not be read"},
+		}, "the workspace overlay could not be read", LayerOverlay},
 		"convention overlay": {func(t *testing.T, req *HookSecretsRequest) {
 			req.ConfigSourceURL = conventionSource
 			url, ok := config.DeriveOverlayURL(conventionSource)
@@ -213,26 +218,26 @@ func TestOptionalSecretIsNotAbsentWhenAPlaceIsUnread(t *testing.T) {
 			if err := os.WriteFile(filepath.Dir(dir), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, "the workspace overlay could not be looked for"},
+		}, "the workspace overlay could not be looked for", LayerOverlay},
 		"listed env file gone": {func(t *testing.T, req *HookSecretsRequest) {
 			setHookConfig(t, req, "[env]\nfiles = [\"gone.env\"]\n"+optionalDecls)
-		}, "an env file could not be read"},
+		}, "an env file could not be read", LayerEnvFile},
 		"unseen layer": {func(_ *testing.T, req *HookSecretsRequest) {
-			req.Unseen = func() error { return errors.New("this machine doesn't know the workspace") }
-		}, "this machine doesn't know the workspace"},
+			req.Unseen = func() error { return InLayer(LayerMachine, errors.New("this machine doesn't know the workspace")) }
+		}, "this machine doesn't know the workspace", LayerMachine},
 		"machine config": {func(_ *testing.T, req *HookSecretsRequest) {
 			req.MachineErr = errors.New("config.toml is broken")
 			req.MachineEnv = &config.HostEnvLayer{Env: config.HostEnvTable{Unset: []string{"OPT_KEY"}}}
-		}, "niwa's own configuration could not be read"},
+		}, "niwa's own configuration could not be read", LayerMachine},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
 			c.set(t, &req)
 			h := ResolveHookSecrets(context.Background(), req)
 			if req.Names != nil {
-				assertOptional(t, h, false, CauseSecretUnreadable)
-			} else if !slices.Equal(h.Missing, []string{"OPT_KEY"}) || len(h.Absent) != 0 {
-				t.Errorf("missing = %v and absent = %v", h.Missing, h.Absent)
+				assertOptional(t, h, false, c.layer, CauseSecretUnreadable)
+			} else if got, want := h.Describe(h.Missing), "OPT_KEY ("+c.layer+": "+string(CauseSecretUnreadable)+")"; got != want || len(h.Absent) != 0 {
+				t.Errorf("described as %q and absent = %v, want %q", got, h.Absent, want)
 			}
 			if !strings.Contains(h.Problem, c.problem) {
 				t.Errorf("problem = %q, want it to say %q", h.Problem, c.problem)
@@ -253,7 +258,7 @@ func TestOptionalSecretWithNoOverlayClone(t *testing.T) {
 	}
 	t.Run("never fetched", func(t *testing.T) {
 		h := ResolveHookSecrets(context.Background(), request(t))
-		assertOptional(t, h, false, CauseSecretUnreadable)
+		assertOptional(t, h, false, LayerOverlay, CauseSecretUnreadable)
 		if want := "has no copy of a workspace overlay"; !strings.Contains(h.Problem, want) {
 			t.Errorf("problem = %q, want it to say %q", h.Problem, want)
 		}
@@ -263,13 +268,13 @@ func TestOptionalSecretWithNoOverlayClone(t *testing.T) {
 		if err := SaveState(req.WorkspaceRoot, &InstanceState{NoOverlay: true}); err != nil {
 			t.Fatal(err)
 		}
-		assertOptional(t, ResolveHookSecrets(context.Background(), req), true, CauseSecretNoValue)
+		assertOptional(t, ResolveHookSecrets(context.Background(), req), true, "", CauseSecretNoValue)
 	})
 	t.Run("fetched", func(t *testing.T) {
 		req := request(t)
 		url, _ := config.DeriveOverlayURL(source)
 		placeOverlayClone(t, url, "[env.vars]\nOTHER_KEY = \"x\"\n")
-		assertOptional(t, ResolveHookSecrets(context.Background(), req), true, CauseSecretNoValue)
+		assertOptional(t, ResolveHookSecrets(context.Background(), req), true, "", CauseSecretNoValue)
 	})
 }
 
@@ -336,7 +341,7 @@ func TestOptionalSecretTheMachineLeavesOut(t *testing.T) {
 	req.Registry = newRecordingRegistry(t, f)
 	req.MachineEnv = &config.HostEnvLayer{Env: unset}
 	h := ResolveHookSecrets(context.Background(), req)
-	assertOptional(t, h, true, CauseSecretLeftOut)
+	assertOptional(t, h, true, "", CauseSecretLeftOut)
 	if got := f.askedKeys(); !slices.Equal(got, []string{"a"}) {
 		t.Errorf("the vault was asked for %v, want only a", got)
 	}
@@ -359,7 +364,7 @@ func TestOptionalSecretCostsARequiredOneNothing(t *testing.T) {
 		req := optionalRequest(t, projectVault{"team": {
 			values: map[string]string{"a": teamValue}, errs: map[string]error{"o": refusedAccess()},
 		}}, sameVault)
-		assertOptional(t, ResolveHookSecrets(context.Background(), req), false, CauseSecretRefused)
+		assertOptional(t, ResolveHookSecrets(context.Background(), req), false, LayerWorkspace, CauseSecretRefused)
 	})
 	t.Run("slow", func(t *testing.T) {
 		f := &recordingFactory{values: map[string]string{"a": teamValue}, stall: map[string]bool{"o": true}, release: make(chan struct{})}
@@ -395,7 +400,7 @@ func TestOptionalSecretAlsoRequiredIsRequired(t *testing.T) {
 	req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
 	req.Names = []string{"A_KEY", "OPT_KEY"}
 	req.MachineEnv = &config.HostEnvLayer{Env: config.HostEnvTable{Unset: []string{"OPT_KEY"}}}
-	assertOptional(t, ResolveHookSecrets(context.Background(), req), false, CauseSecretNoValue)
+	assertOptional(t, ResolveHookSecrets(context.Background(), req), false, "", CauseSecretNoValue)
 }
 
 // Resolving puts tokens into the vault's configuration, so the two lists each

@@ -58,7 +58,7 @@ func useOverlay(t *testing.T, req *HookSecretsRequest, body string) string {
 // A name anywhere in a file that can give a value, other than where it is
 // described or asked for, may have one here: in a table a removal command's
 // secrets don't come from, one of another workspace, or one niwa doesn't know.
-// The words name the file and the line, never what is on it.
+// The words name the layer, and the line in a config file, never what is on it.
 func TestOptionalSecretNamedElsewhereIsNotAbsent(t *testing.T) {
 	const line = "OPT_KEY = \"" + elsewhereValue + "\"\n"
 	type set = func(*testing.T, *HookSecretsRequest)
@@ -116,25 +116,25 @@ func TestOptionalSecretNamedElsewhereIsNotAbsent(t *testing.T) {
 		"listed env file": {func(t *testing.T, req *HookSecretsRequest) {
 			setHookConfig(t, req, "[env]\nfiles = [\"shared/team.env\"]\n"+optionalDecls)
 			putText(t, configFile(req, "shared/team.env"), "OPT_KEY="+elsewhereValue+"\n")
-		}, "shared/team.env, line 1"},
+		}, LayerEnvFile},
 		"env file of another's block": {func(t *testing.T, req *HookSecretsRequest) {
 			req.GlobalConfigDir = writePersonalConfig(t, "[workspaces.another-one.env]\nfiles = [\"shared/gone.env\", \"shared/own.env\"]\n")
 			putText(t, configFile(req, "shared/own.env"), "OPT_KEY="+elsewhereValue+"\n")
-		}, "shared/own.env, line 1"},
-		"workspace env file":  {envFile("env/workspace.env", "# OPT_KEY goes here\nOPT_KEY="+elsewhereValue+"\n"), "env/workspace.env, line 2"},
-		"repo env file":       {envFile("env/repos/app.env", "OPT_KEY="+elsewhereValue+"\n"), "env/repos/app.env, line 1"},
-		"misnamed env file":   {envFile("env/workspace.env.local", "OPT_KEY="+elsewhereValue+"\n"), "env/workspace.env.local, line 1"},
-		"exported":            {envFile("env/workspace.env", "\nexport OPT_KEY="+elsewhereValue+"\n"), "env/workspace.env, line 2"},
-		"spaces around equal": {envFile("env/workspace.env", "OPT_KEY = "+elsewhereValue+"\n"), "env/workspace.env, line 1"},
-		"byte order mark":     {envFile("env/workspace.env", "\ufeffOPT_KEY="+elsewhereValue+"\n"), "env/workspace.env, line 1"},
-		"return in a line":    {envFile("env/workspace.env", "OPT_KEY=\r"+elsewhereValue+"\n"), "env/workspace.env, line 1"},
-		"old Mac line ends":   {envFile("env/workspace.env", "# text\rOPT_KEY="+elsewhereValue+"\r"), "env/workspace.env, line 1"},
+		}, LayerEnvFile},
+		"workspace env file":  {envFile("env/workspace.env", "# OPT_KEY goes here\nOPT_KEY="+elsewhereValue+"\n"), LayerEnvFile},
+		"repo env file":       {envFile("env/repos/app.env", "OPT_KEY="+elsewhereValue+"\n"), LayerEnvFile},
+		"misnamed env file":   {envFile("env/workspace.env.local", "OPT_KEY="+elsewhereValue+"\n"), LayerEnvFile},
+		"exported":            {envFile("env/workspace.env", "\nexport OPT_KEY="+elsewhereValue+"\n"), LayerEnvFile},
+		"spaces around equal": {envFile("env/workspace.env", "OPT_KEY = "+elsewhereValue+"\n"), LayerEnvFile},
+		"byte order mark":     {envFile("env/workspace.env", "\ufeffOPT_KEY="+elsewhereValue+"\n"), LayerEnvFile},
+		"return in a line":    {envFile("env/workspace.env", "OPT_KEY=\r"+elsewhereValue+"\n"), LayerEnvFile},
+		"old Mac line ends":   {envFile("env/workspace.env", "# text\rOPT_KEY="+elsewhereValue+"\r"), LayerEnvFile},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
 			c.set(t, &req)
 			h := ResolveHookSecrets(context.Background(), req)
-			assertOptional(t, h, false, CauseSecretElsewhere+": "+MissingSecretCause(c.where))
+			assertOptional(t, h, false, c.where, CauseSecretElsewhere)
 			if strings.Contains(h.Problem+h.Describe(h.Missing), elsewhereValue) {
 				t.Error("the value reached niwa's words")
 			}
@@ -190,7 +190,7 @@ secrets = ["OPT_KEY"]
 	if h.Problem != "" {
 		t.Errorf("problem = %q", h.Problem)
 	}
-	assertOptional(t, h, true, CauseSecretNoValue)
+	assertOptional(t, h, true, "", CauseSecretNoValue)
 }
 
 // A place that is there and can't be read isn't one that isn't there.
@@ -207,59 +207,60 @@ func TestOptionalSecretIsNotAbsentBesideABrokenPlace(t *testing.T) {
 	for name, c := range map[string]struct {
 		set     func(*testing.T, *HookSecretsRequest)
 		problem string
+		layer   string
 	}{
 		"workspace.env link": {func(t *testing.T, req *HookSecretsRequest) {
 			link(t, configFile(req, "env/workspace.env"))
-		}, "an env file could not be read"},
+		}, "an env file could not be read", LayerEnvFile},
 		"repo env file link": {func(t *testing.T, req *HookSecretsRequest) {
 			link(t, configFile(req, "env/repos/app.env"))
-		}, "an env file could not be read"},
+		}, "an env file could not be read", LayerEnvFile},
 		"env directory link": {func(t *testing.T, req *HookSecretsRequest) {
 			link(t, configFile(req, "env"))
-		}, "the workspace's env files could not be looked for"},
+		}, "the workspace's env files could not be looked for", LayerEnvFile},
 		"env repos link": {func(t *testing.T, req *HookSecretsRequest) {
 			link(t, configFile(req, "env/repos"))
-		}, "the workspace's env files could not be looked for"},
+		}, "the workspace's env files could not be looked for", LayerEnvFile},
 		"env file in another encoding": {func(t *testing.T, req *HookSecretsRequest) {
 			putText(t, configFile(req, "env/workspace.env"), "O\x00P\x00T\x00")
-		}, "isn't plain text"},
+		}, "isn't plain text", LayerEnvFile},
 		"no workspace.toml": {func(t *testing.T, req *HookSecretsRequest) {
 			if err := os.Remove(configFile(req, config.ConfigFile)); err != nil {
 				t.Fatal(err)
 			}
-		}, "the workspace config's workspace.toml could not be read"},
+		}, "the workspace config's workspace.toml could not be read", LayerWorkspace},
 		"no config directory": {func(t *testing.T, req *HookSecretsRequest) {
 			dir := configFile(req, "")
 			if err := os.Rename(dir, dir+".prev"); err != nil {
 				t.Fatal(err)
 			}
-		}, "the workspace config could not be read"},
+		}, "the workspace config could not be read", LayerWorkspace},
 		"personal config without its file": {func(t *testing.T, req *HookSecretsRequest) {
 			req.GlobalConfigDir = t.TempDir()
-		}, "the personal config's niwa.toml could not be read"},
+		}, "the personal config's niwa.toml could not be read", LayerPersonal},
 		"personal config's file a link": {func(t *testing.T, req *HookSecretsRequest) {
 			req.GlobalConfigDir = t.TempDir()
 			link(t, filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile))
-		}, "the personal config's niwa.toml could not be read"},
+		}, "the personal config's niwa.toml could not be read", LayerPersonal},
 		"personal config a link": {func(t *testing.T, req *HookSecretsRequest) {
 			req.GlobalConfigDir = filepath.Join(t.TempDir(), "global")
 			link(t, req.GlobalConfigDir)
-		}, "the personal config could not be read"},
+		}, "the personal config could not be read", LayerPersonal},
 		"machine config a link": {func(t *testing.T, _ *HookSecretsRequest) {
 			path, err := config.GlobalConfigPath()
 			if err != nil {
 				t.Fatal(err)
 			}
 			link(t, path)
-		}, "niwa's own config.toml could not be read"},
+		}, "niwa's own config.toml could not be read", LayerMachine},
 		"overlay of another repository": {func(t *testing.T, req *HookSecretsRequest) {
 			recordOverlayFrom(t, useOverlay(t, req, "[env.vars]\nX = \"x\"\n"), "https://git.example.com/acme/recorded-overlay.git")
-		}, "is of another repository"},
+		}, "is of another repository", LayerOverlay},
 		"overlay with no record": {func(t *testing.T, req *HookSecretsRequest) {
 			if err := os.Remove(filepath.Join(useOverlay(t, req, "[env.vars]\nX = \"x\"\n"), ProvenanceFile)); err != nil {
 				t.Fatal(err)
 			}
-		}, "has no record of where niwa fetched it from"},
+		}, "has no record of where niwa fetched it from", LayerOverlay},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
@@ -268,7 +269,7 @@ func TestOptionalSecretIsNotAbsentBesideABrokenPlace(t *testing.T) {
 			if !slices.Equal(h.Missing, []string{"OPT_KEY"}) || len(h.Absent) != 0 {
 				t.Errorf("missing = %v and absent = %v, want OPT_KEY missing", h.Missing, h.Absent)
 			}
-			if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+string(CauseSecretUnreadable)+")"; got != want {
+			if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+c.layer+": "+string(CauseSecretUnreadable)+")"; got != want {
 				t.Errorf("described as %q, want %q", got, want)
 			}
 			if !strings.Contains(h.Problem, c.problem) {
@@ -511,41 +512,52 @@ func TestOptionalSecretInALayerTheWorkspaceLeftOut(t *testing.T) {
 		source    = "https://github.com/myorg/dot-niwa.git"
 		naming    = "[env.vars]\nOPT_KEY = \"" + elsewhereValue + "\"\n"
 		unrelated = "[env.vars]\nX = \"x\"\n"
-		inOverlay = CauseSecretElsewhere + ": the workspace overlay's workspace-overlay.toml, line 2"
+		inOverlay = "the workspace overlay's workspace-overlay.toml, line 2"
 	)
 	derived, _ := config.DeriveOverlayURL(source)
 	for name, c := range map[string]struct {
 		set func(*testing.T, *HookSecretsRequest)
-		// cause is why the name is kept, "" when it may be missing.
+		// layer and cause are why the name is kept, "" when it may be missing.
+		layer   string
 		cause   MissingSecretCause
 		problem string
 	}{
 		"personal config names it": {func(t *testing.T, req *HookSecretsRequest) {
 			req.SkippedGlobalConfigDir = writePersonalConfig(t, "[global.env.secrets]\nOPT_KEY = \""+elsewhereValue+"\"\n")
-		}, CauseSecretElsewhere + ": the personal config's niwa.toml, line 2", ""},
+		}, "the personal config's niwa.toml, line 2", CauseSecretElsewhere, ""},
 		"personal config doesn't": {func(t *testing.T, req *HookSecretsRequest) {
 			req.SkippedGlobalConfigDir = writePersonalConfig(t, unrelated)
-		}, "", ""},
+		}, "", "", ""},
 		"no personal config": {func(t *testing.T, req *HookSecretsRequest) {
 			req.SkippedGlobalConfigDir = filepath.Join(t.TempDir(), "none")
-		}, "", ""},
+		}, "", "", ""},
 		"overlay copy names it": {func(t *testing.T, _ *HookSecretsRequest) {
 			placeOverlayClone(t, derived, naming)
-		}, inOverlay, ""},
+		}, inOverlay, CauseSecretElsewhere, ""},
 		"overlay copy doesn't": {func(t *testing.T, _ *HookSecretsRequest) {
 			placeOverlayClone(t, derived, unrelated)
-		}, "", ""},
-		"no overlay copy": {func(*testing.T, *HookSecretsRequest) {}, "", ""},
+		}, "", "", ""},
+		"no overlay copy": {func(*testing.T, *HookSecretsRequest) {}, "", "", ""},
 		"an instance's own overlay names it": {func(t *testing.T, req *HookSecretsRequest) {
 			placeOverlayClone(t, recordedOverlayURL, naming)
 			putInstance(t, req, recordedOverlayURL)
-		}, inOverlay, ""},
+		}, inOverlay, CauseSecretElsewhere, ""},
 		"an instance's overlay copy gone": {func(t *testing.T, req *HookSecretsRequest) {
 			putInstance(t, req, derived)
-		}, CauseSecretUnreadable, "the instance hooks-2 was applied with an overlay: the workspace overlay could not be looked for"},
+		}, LayerOverlay, CauseSecretUnreadable, "the instance hooks-2 was applied with an overlay: the workspace overlay could not be looked for"},
 		"an instance's state unreadable": {func(t *testing.T, req *HookSecretsRequest) {
 			putText(t, filepath.Join(putInstance(t, req, ""), StateDir, StateFile), "{")
-		}, CauseSecretUnreadable, "the state of the instance hooks-2 could not be read"},
+		}, LayerOverlay, CauseSecretUnreadable, "the state of the instance hooks-2 could not be read"},
+		"an instance's state out of reach": {func(t *testing.T, req *HookSecretsRequest) {
+			dir := filepath.Join(putInstance(t, req, ""), StateDir)
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+			if _, err := os.ReadDir(dir); err == nil {
+				t.Skip("this user can read any directory")
+			}
+		}, LayerOverlay, CauseSecretUnreadable, "the workspace's instances could not be looked for"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
@@ -555,7 +567,7 @@ func TestOptionalSecretInALayerTheWorkspaceLeftOut(t *testing.T) {
 			}
 			c.set(t, &req)
 			h := ResolveHookSecrets(context.Background(), req)
-			assertOptional(t, h, c.cause == "", cmp.Or(c.cause, CauseSecretNoValue))
+			assertOptional(t, h, c.cause == "", c.layer, cmp.Or(c.cause, CauseSecretNoValue))
 			if !strings.Contains(h.Problem, c.problem) {
 				t.Errorf("problem = %q, want it to say %q", h.Problem, c.problem)
 			}

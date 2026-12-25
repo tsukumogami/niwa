@@ -30,7 +30,7 @@ func hookSecretsAskTime(timeout time.Duration) time.Duration {
 // MissingSecretCause is why a listed secret has no value, in niwa's own fixed
 // words: it never holds a provider's text, a duration or a value, so the same
 // failure always reads the same and nothing can leak through it. The one thing
-// ever added is a file and a line, to CauseSecretElsewhere.
+// ever put before one is the layer of an optional secret (see Describe).
 type MissingSecretCause string
 
 const (
@@ -478,15 +478,20 @@ func (h *HookSecrets) causeOf(name string) MissingSecretCause {
 
 // Describe names each of the given secrets, none with a value, with its cause,
 // grouping the names that share one in the order they come in. It is empty for
-// no names. Only names and the fixed causes are in it.
+// no names. An optional secret's layer comes before its cause, so a reader sees
+// first what to change. Only names, the fixed causes and layers are in it, and
+// the line of a config file.
 func (h *HookSecrets) Describe(missing []string) string {
 	if h == nil || len(missing) == 0 {
 		return ""
 	}
-	var order []MissingSecretCause
-	names := map[MissingSecretCause][]string{}
+	var order []string
+	names := map[string][]string{}
 	for _, n := range missing {
-		c := h.causeOf(n)
+		c := string(h.causeOf(n))
+		if from := h.from[n]; from != "" {
+			c = from + ": " + c
+		}
 		if !slices.Contains(order, c) {
 			order = append(order, c)
 		}

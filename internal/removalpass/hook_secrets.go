@@ -60,11 +60,12 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 		}
 		now, err := config.LoadGlobalConfig()
 		if err != nil {
-			return fmt.Errorf("niwa's own configuration could not be read again: %w", config.PathLast(config.ParseProblem("config.toml", err)))
+			return workspace.InLayer(workspace.LayerMachine,
+				fmt.Errorf("niwa's own configuration could not be read again: %w", config.PathLast(config.ParseProblem("config.toml", err))))
 		}
 		src, err := locateLayers(workspaceRoot, cfg, now, personal)
 		if err == nil && src != req.ConfigSourceURL {
-			err = errors.New("the workspace's source changed while niwa looked at its configuration")
+			err = workspace.InLayer(workspace.LayerMachine, errors.New("the workspace's source changed while niwa looked at its configuration"))
 		}
 		return err
 	}
@@ -78,15 +79,17 @@ func locateLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.
 	if err == nil {
 		err = unlocatedLayers(workspaceRoot, cfg, gc, personalDir)
 	}
-	return src, err
+	return src, workspace.InLayer(workspace.LayerMachine, err)
 }
 
 // unlocatedLayers is why this machine may have a personal config or an overlay
 // for the workspace that niwa can't find from here, or nil. niwa registers a
 // workspace when it sets it up, so one the registry doesn't know was set up
 // with another configuration, as when XDG_CONFIG_HOME differs between a shell
-// and a timer. The registry goes by name, so another workspace of the same name
-// can have taken this one's entry, and its source says nothing about this one.
+// and a timer. `niwa apply` registers one too, but not with the source, which
+// sourceProblem finds. The registry goes by name, so another workspace of the
+// same name can have taken this one's entry, and its source says nothing about
+// this one.
 func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) error {
 	name, err := ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
@@ -100,11 +103,12 @@ func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *conf
 		return fmt.Errorf("the entry for this workspace's name in niwa's own configuration (%s) is for another directory", machineConfigName())
 	}
 	if err := sourceProblem(workspaceRoot, entry.SourceURL); err != nil {
-		return err
+		return workspace.InLayer(workspace.LayerWorkspace, err)
 	}
 	if gc.GlobalConfig.Repo != "" {
 		if _, err := os.Stat(personalDir); err != nil {
-			return fmt.Errorf("the personal config registered on this machine could not be looked at: %w", config.PathLast(err))
+			return workspace.InLayer(workspace.LayerPersonal,
+				fmt.Errorf("the personal config registered on this machine could not be looked at: %w", config.PathLast(err)))
 		}
 	}
 	return nil
@@ -117,6 +121,8 @@ func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *conf
 // config's own record of where it was fetched from does. niwa fetches a config
 // with that record, and before there was one did it as a git clone, so a config
 // that is neither was made here, unless something else names a source for it.
+// A workspace with no overlay is asked too: an entry without the source is one
+// `niwa apply` made, maybe under a configuration that isn't the workspace's.
 func sourceProblem(workspaceRoot, registered string) error {
 	state, err := workspace.LoadState(workspaceRoot)
 	switch {
@@ -124,14 +130,12 @@ func sourceProblem(workspaceRoot, registered string) error {
 		state = &workspace.InstanceState{}
 	case err != nil:
 		return fmt.Errorf("the workspace's state could not be read: %w", config.PathLast(err))
-	case state.NoOverlay:
-		return nil
 	}
 
 	configDir := filepath.Join(workspaceRoot, config.ConfigDir)
 	fetched, err := workspace.ReadProvenance(configDir)
 	if err == nil {
-		return sourcesDiffer(registered, fetched.SourceURL)
+		return workspace.InLayer(workspace.LayerMachine, sourcesDiffer(registered, fetched.SourceURL))
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("where the workspace config came from could not be read: %w", config.PathLast(err))
@@ -284,8 +288,12 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 		problem = "" // Said above, or about no name in the next line.
 	}
 	if without = slices.Concat(without, s.secrets.Absent); len(without) > 0 {
-		warn(fmt.Sprintf("niwa: warning: %s: no value for optional secrets: %s%s; the command runs without them",
-			what, s.secrets.Describe(without), problem))
+		unless := ""
+		if s.required {
+			unless = ", unless a file niwa wrote in the instance gives one"
+		}
+		warn(fmt.Sprintf("niwa: warning: %s: no value for optional secrets: %s%s; the command runs without them%s",
+			what, s.secrets.Describe(without), problem, unless))
 	}
 	return s.secrets
 }
@@ -316,6 +324,22 @@ func (s *stepSecrets) missingReason() string {
 			s.secrets.Describe(optional), machineConfigName()))
 	}
 	return "[session.before_remove] was not started: " + strings.Join(why, "; ")
+}
+
+// givenReason is why [session.before_remove] isn't started for path when its
+// instance may have been given an optional key that no configuration gives a
+// value now, or empty.
+func (s *stepSecrets) givenReason(workspaceRoot, path string) string {
+	names, err := s.secrets.GivenIn(workspaceRoot, path)
+	why, where := "the instance was given one", workspace.LayerInstance
+	switch {
+	case err != nil:
+		why, where = "the instance may have been given one", ScrubGateText(err.Error(), 400)
+	case len(names) == 0:
+		return ""
+	}
+	return "[session.before_remove] was not started: its optional_secrets list names keys that have no value now, and " + why + ": " +
+		strings.Join(names, ", ") + " (" + where + "). Either give the key its value again or, if the command can do without it on this machine, add it to unset under [env] in " + machineConfigName()
 }
 
 // machineConfigName is niwa's own config file on this machine, as a person
