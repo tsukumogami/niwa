@@ -336,6 +336,10 @@ func TestOnReapSaysWhatKeptItsSettingsAway(t *testing.T) {
 	if n := strings.Count(buf.String(), "the personal config could not be parsed (line 2)"); n != 1 {
 		t.Errorf("niwa says %d times what it ran into, want once:\n%s", n, buf.String())
 	}
+	if !strings.Contains(buf.String(), "STORE_BUCKET") {
+		t.Errorf("the setting isn't named:\n%s", buf.String())
+	}
+	// The line that can't be parsed holds the bucket, so quoting it would fail here.
 	assertNoSettingValue(t, buf.String())
 }
 
