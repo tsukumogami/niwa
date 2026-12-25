@@ -599,17 +599,18 @@ would read as a person. The full contract, writing included, is in
 `docs/guides/program-results.md` under "The session-state file".
 
 A resume starts a human-labelled turn too. Every Claude Code session
-`niwa dispatch` launches carries a SessionStart hook that records each
-resume of it, niwa's own and anyone else's, as an `outside-resume` entry, so
-the turn a resume carried reads as unattributed: niwa can't tell it from a
-person's, and never counts it as one. When the hook fires for niwa's own
-relaunch (a retask, the observer's wake, a resume),
-its entry pairs with niwa's and that relaunch's turn reads as unattributed
-too, so one relaunch still claims one turn. The session-facts document
+`niwa dispatch` launches carries a SessionStart hook that records a resume of
+it, niwa's own or anyone else's, as an `outside-resume` entry. The turn the
+resume carried then reads as unattributed, not as a person's, since niwa can't
+tell who sent it. The hook doesn't record every resume, and a resumed turn that
+no entry claims can read as a person's. When the hook records niwa's own relaunch
+(a retask, the observer's wake, a resume) within 120 seconds of niwa's entry,
+the two entries pair and that relaunch's turn reads as unattributed too, so one
+relaunch still claims one turn. The session-facts document
 `niwa sessions` prints carries the latest such turn as `last_unattributed_at`, or `unattributed_reason`
 when niwa can't tell. [The resumed-turn
-hook](program-results.md#the-resumed-turn-hook) has how it records and
-prunes its entries, and [What placement leaves
+hook](program-results.md#the-resumed-turn-hook) has when it records nothing and
+how it prunes its entries, and [What placement leaves
 open](authority-grants.md#what-placement-leaves-open) lists what it doesn't
 cover. The watcher leaves a session alone after an unattributed turn as it
 does after a person's: see `unattributed-active` below.
@@ -857,8 +858,6 @@ session whose running id isn't its recorded one, the line is `cant-tell` with
 `state-unknown`, on an armed host or not, and nothing is tried or counted. A
 wake such a session is owed is kept, unsent, until it is a day old or the
 session runs again. A session `niwa resume` moved is acted on as any other.
-
-`niwa stop` refuses a continued session too, for now, and leaves it as it is.
 
 **A session resumed after it was gone.** A session recorded gone has lost its
 marker. When it's resumed after that, the watcher doesn't watch it until the
@@ -1387,8 +1386,9 @@ the workspace root's `.niwa-launch/session-state/` (see the
 [deny list](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)).
 On a host whose dispatched workers can write there, a worker can rewrite or
 delete the wake ledger and clear its own limit history. The `ledger-missing`
-check turns acting off when the ledger disappears, but a rewritten ledger
-goes unseen. niwa doesn't refuse to arm such a host; decide for each host
+check looks only after a wake the observer delivered, and turns acting off when
+that wake's entry isn't in the ledger. A ledger deleted at another time, or
+rewritten, goes unseen. niwa doesn't refuse to arm such a host; decide for each host
 whether that risk is acceptable before you arm it.
 
 **Every pass reads the marker strictly.** A marker that doesn't parse, has
@@ -2117,9 +2117,7 @@ watcher (a dialog it would act on, or a wake it owes), the wake pass and a
 session's instance lock, before they stop anything and again right before they
 send a wake. `niwa authority change` makes it too: it leaves the session down,
 and its notice waits for the next wake. A restart of the watcher, a reboot or
-a new session id changes nothing. A session Claude Code itself went on with
-[under a new id](#when-a-sessions-id-changes) can't be stopped this way yet:
-`niwa stop` refuses it.
+a new session id changes nothing.
 
 These release the stop, when they come after it:
 
@@ -2372,8 +2370,8 @@ A `delivered`, `sent-unconfirmed` or `spent` wake adds one, and a person's
 turn newer than the count's start begins it again at zero. The person's last
 turn is read the way the removal keep's 72-hour activity window reads it
 ([ephemeral-session-instances.md](ephemeral-session-instances.md)), so the
-two never disagree on what counts as a person typing: a turn niwa sent
-doesn't, and neither does the summary Claude Code writes when it compacts a
+two never disagree on what counts as a person typing: a turn a ledger entry
+claims doesn't, and neither does the summary Claude Code writes when it compacts a
 conversation.
 
 When niwa can't tell when a person last typed, the count is left as it stands,
@@ -3243,7 +3241,7 @@ one `AskUserQuestion`:
 
 | Worker | Its dialog and wait | Expected |
 |---|---|---|
-| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry and the one `outside-resume` entry niwa's SessionStart hook records for every resume, within 120 seconds after it, record `delivered` |
+| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry and the one `outside-resume` entry niwa's SessionStart hook records for that wake, within 120 seconds after it, record `delivered` |
 | `untagged` | no tag; its wait met | left, `running` |
 | `unsettled` | tagged with a blocking need whose wait stays unmet | left, nothing reported |
 | `hook-owned` | tagged and settled, with a PermissionRequest hook in its `plugin_dirs` | left |

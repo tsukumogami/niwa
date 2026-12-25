@@ -19,9 +19,13 @@ default, since halting every map edit would make the map painful to maintain. Th
 - `docs/**` -> all of:
   - `go test ./internal/agentplan/` (pins the generated gap list in `docs/guides/codex-agent.md`;
     the functional suite reads the same region)
-  - `go test -count=1 -timeout 30m ./internal/cli/` (left to hosted CI, see **Settling a timeout on
-    hosted CI** below; its repository scan reads every `.md` outside `docs/prds` and `docs/designs`,
-    so a guide can fail CI that the line above passes)
+  - `go test -count=1 -timeout 30m ./internal/cli/ -test.tests-from=../../scripts/ci/cli-docs-tests.txt`
+    (left to hosted CI, see **Settling a timeout on hosted CI** below; the file lists the package's
+    tests that read `docs/`, among them the repository scan, which reads every `.md` outside
+    `docs/prds` and `docs/designs`, so a guide can fail CI that the line above passes.
+    `scripts/ci/unit-suite.sh` fails when another of the package's tests opens a file there itself;
+    it doesn't see what a program the test starts reads. Some other packages' tests read `docs/`
+    too, and for a change to `docs/` alone only the hosted job runs those: tsukumogami/niwa#1899)
   - `koto-tests`, described there too
   - `B=$(git merge-base origin/main HEAD) && git diff --name-only --diff-filter=ACMR "$B" -- :/docs/ | grep -vE "(^|/)(evals|tests)/fixtures/" | xargs -r shirabe validate --visibility=public` (fails when `origin/main` is missing; see below)
   - `shirabe validate --visibility=public --lifecycle . --mode=draft` (not `ready`: an in-flight `/execute` chain keeps its PLAN, which the ready posture rejects)
@@ -57,10 +61,10 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   gitignored nested worktrees under `.claude/worktrees/`, where another session's unformatted file
   would fail this change; an empty list fails rather than passing over nothing)
 - `go vet ./...`
-- `go test -race -timeout 30m ./...`
-  (left to hosted CI, see **Settling a timeout on hosted CI** below; unlike CI's Linux "Test
-  (sentinel HOME)" step, which runs the same tests in three parts through
-  `scripts/ci/unit-suite.sh`, with `HOME` and `XDG_STATE_HOME` at two sentinel directories that must
+- `scripts/ci/unit-suite.sh`
+  (left to hosted CI, see **Settling a timeout on hosted CI** below; CI's Linux "Test
+  (sentinel HOME)" step runs the same script, with `HOME` and `XDG_STATE_HOME` at two sentinel
+  directories that must
   not exist afterwards: here they keep the developer's values, and the cli and workspace `TestMain`s
   keep those packages' tests out of them. CI also runs it under `umask 0002`; here it runs under the shell's umask.
   `internal/cli` sets umask 022 in its `TestMain` whichever it is, as the functional suite does)
@@ -71,7 +75,8 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   The target also runs the unit tests behind the `niwa_functional` tag, which `go test ./...` leaves
   out, and on Linux `TestDecidingIsQuick`, which skips under `go test -race`.
   It runs on macOS as well as Linux, and CI runs it on both. The JSON file gives it a
-  one-hour deadline, and it and `go test -race` a 1024-process bound.
+  one-hour deadline and the race suite 2700 seconds (the measurement behind that is in the header
+  of `scripts/ci/unit-suite.sh`), and both a 1024-process bound.
   Unlike CI, three tags are skipped, for two different reasons. `@codex-live` and
   `@claude-integration` stay out for good: with a Codex login, or a Claude login or
   `ANTHROPIC_API_KEY`, they make real, billed model calls (CI runs neither; the Claude one is
@@ -132,12 +137,14 @@ the others for every pull request that leaves one of the three to the hosted job
 
 1. **Search the timed-out check's log for a failure first**, since a check stopped at its limit is
    recorded as timed out even when a test in it had failed:
-   `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: )' <log>`
-   A match is a failure, so don't settle it. The last pattern is the error godog prints under a
-   failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
+   `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: |::error::)' <log>`
+   A match is a failure, so don't settle it. `::error::` is how `scripts/ci/unit-suite.sh` reports
+   its own. The `suite.go` pattern is the error godog prints under a failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
    passing `functional` logs contain it in step text. No match clears only what the log shows: the
-   scenarios `functional` finished, and for the other two the packages listed, as `go test` without
-   `-v` holds a package's output until it finishes. `docs-cli-scan` is one package, so its log
+   scenarios `functional` finished, and for `go-test-race` the packages listed and the parts of
+   `internal/cli` whose tests are listed as finished: `go test` without `-v` holds a package's
+   output until it finishes, and the script prints a part only once that part has ended, or all
+   three thirds when they run side by side. `docs-cli-scan` is one package, so its log
    clears nothing. A failure in the rest that only macOS shows is caught only by rule 2.
 2. **Wait for the macOS jobs to pass at the same commit before the merge, reading them by name**:
    `Test (macOS unit, ...)` and `Test (macOS functional, ... of 4)`. They start when the pull
@@ -161,21 +168,24 @@ the others for every pull request that leaves one of the three to the hosted job
    one goes through. The runners have no Codex, so the unit test
    `TestListAgentMCPServers_RealCodexWritesNoConfig` and the `@codex-posture` scenario "a dispatched
    Codex worker keeps its granted posture across a resume" skip there. On a machine with Codex,
-   `go-test-race` and `docs-cli-scan` run the first and `functional` the second. So a change left to
+   `go-test-race` runs the first and `functional` the second. So a change left to
    the hosted job runs them nowhere unless someone runs them by hand. Either can skip here too, so
    only a log that shows it passed counts.
 
-The other differences: the hosted job runs `scripts/ci/unit-suite.sh`, three `go test` runs in turn:
-every package but `internal/cli`, then `internal/cli` in two halves. The script fails before any
-test runs unless each package and each `internal/cli` test is in exactly one of them. A half gets
+The other differences: `scripts/ci/unit-suite.sh`, which the hosted job and `go-test-race` both
+run, makes five `go test` runs: every package but `internal/cli`, then `internal/cli`'s tests that
+read `docs/`, then the rest of its tests in three parts. Those three run side by side when the
+script may use eight processors or more, and in turn below that, as on the hosted runner. The script fails before any
+test runs unless each package and each `internal/cli` test is in exactly one run. A part gets
 its test names in a file, through that package's test flag `-test.tests-from`, and fails when the tests
-that finished aren't the ones in it. Each run has `-timeout 20m`, not 30, and leaves out
-`-count=1`, so in the first one Go may reuse a cached result; `docs-cli-scan`'s tests also run under the race detector there. The script does the same here when it gets the umask
-and the environment the step gives it. The step fails, rather than skips, without zsh, and uses
-sentinel `HOME` and `XDG_*` directories. It skips `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
+that finished aren't the ones in it. Each run has `-timeout 20m` and leaves out
+`-count=1`, so in the first one Go may reuse a cached result. `docs-cli-scan` has 30 minutes and
+`-count=1`, and runs its tests without the race detector, which they run under in the hosted job. The step gives the script a umask
+and an environment of its own: it fails, rather than skips, without zsh, and uses
+sentinel `HOME` and `XDG_*` directories. The script skips `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` by name, because the functional
 suite runs them. That suite has no tag filter there; the scenarios filtered out here skip.
 `TestReviewClearByCallerKind` uses a fake koto there, and `koto-tests` doesn't run it, so it meets a
-real koto only when `go-test-race` or `docs-cli-scan` runs here.
+real koto only when `go-test-race` runs here.
 `TestKotoStore_SessionViewLetsInstalledKotoStatusRun` (koto 0.49.0 up to 0.51.0) and a few tests for
 an older git skip there.
 
