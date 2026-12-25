@@ -89,11 +89,11 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   CI** below)
 - `(go build -o niwa-test ./cmd/niwa && H=$(mktemp -d /tmp/niwa-shell-init.XXXXXX) && trap 'rm -rf "$H" niwa-test' EXIT && trap 'exit 1' HUP INT TERM && for shell in bash zsh; do output=$(env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u CLAUDE_CONFIG_DIR HOME="$H" ./niwa-test shell-init "$shell") && [ -n "$output" ] && echo "$output" | grep -q "niwa()" && echo "$output" | grep -q "__complete" || exit 1; done)`
   (unlike CI: the built niwa gets a temporary `HOME` and none of the caller's `XDG_CONFIG_HOME`,
-  `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR`, because every niwa command starts a missing session
-  watcher for its `HOME`, and here that would be the build under test, still running after the
-  check. The folder and `niwa-test` are removed however the check ends. The three tests of the output are
-  CI's, including their gap: `niwa()` also matches the generated completion
-  functions, so a renamed wrapper still passes this check; fix CI and this line together when
+  `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR`, because almost any niwa command can start a session
+  watcher when its `HOME` has a session marked as watched and no watcher is running. Here that
+  would be the build under test, still running after the check. The folder and `niwa-test` are
+  removed however the check ends. The three tests of the output are CI's, including their gap:
+  `niwa()` also matches the generated completion functions, so a renamed wrapper still passes this check; fix CI and this line together when
   tsukumogami/niwa#309 is fixed)
 
 ### Settling a timeout on hosted CI
