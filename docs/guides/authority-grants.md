@@ -2649,7 +2649,7 @@ is missing, can't be read or is in a later schema version are the ids the
 record's, and then they carry no source.
 
 Only `observed` means niwa saw the link for itself. `keyed` means a caller
-key bound a root caller, a different check, and reads as not observed too. A
+key identified the caller, a different check, and reads as not observed too. A
 consumer reads an absent source, and any value it doesn't know (a later niwa
 may add one), as not observed. Like the lineage record's, the sources are
 advisory: a process running as the same user can arrange an observed link,
@@ -2840,7 +2840,7 @@ Line by line:
 | `niwa authority (read again with: niwa authority check)` | the heading, always the first line; a reader finds the block by it |
 | `Principal:` | the person the dispatch acts for, as niwa recorded it: the record's `principal` name, quoted; `none recorded` when there's none |
 | `Parent:` | the session that ran the dispatch, in one of four forms (see [The `Parent:` line](#the-parent-line)) |
-| `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names |
+| `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names; `an unrecorded session` when the parent link is `unverified` |
 | `Level:` | the live level, as `check` answers it; `unknown` for a value outside `autonomous`, `supervised` and `strict` |
 | `Permission mode:` | the mode the worker was launched with; `none passed` when the launch passed none and the agent's own settings decide it; `unknown from unrecorded`, as `niwa authority check` says it, when a re-delivered block can't read the launch record |
 | `Roles:` | only when the record holds a role: the role names, in name order, joined with `, `, as in `Roles: triage, upkeep`; followed by ` (commands withheld)` once `niwa authority change` has withheld an authority, since the gate then gives the roles no commands |
@@ -2917,14 +2917,19 @@ forms:
 
 | Check answer `parent` | `Parent:` line | `Escalation target:` line |
 |-----------------------|----------------|---------------------------|
-| a `session_id` and a `session_name` | `"<session_name>" (session "<session_id>", link <session_source>)` | `"<session_name>"` |
-| a `session_id`, no `session_name` | `session "<session_id>" (link <session_source>), no address recorded` | `session "<session_id>"` |
+| a `session_id` and a `session_name` | `"<session_name>" (session "<session_id>", link <session_source>)` | `"<session_name>"`, or `an unrecorded session` when `session_source` is `unverified` |
+| a `session_id`, no `session_name` | `session "<session_id>" (link <session_source>), no address recorded` | `session "<session_id>"`, or `an unrecorded session` when `session_source` is `unverified` |
 | no `session_id`, and either a `dispatch_id` or `session_source` `stripped` | `an unrecorded session` | `an unrecorded session` |
 | no `parent` at all | `the person who ran the dispatch` | `the person who ran the dispatch` |
 
 The link source is printed only when it's one niwa defines, and as `unknown`
 otherwise. A parent with no dispatch id never carries a name, so a worker
 whose dispatching session niwa didn't itself dispatch gets the second form.
+So does one dispatched from inside another session's instance: the parent
+session is the one the caller key identifies, and the parent dispatch is that
+instance's. An `unverified` link never names a session as the escalation
+target, because niwa couldn't match that session to the dispatcher's
+instance.
 
 The third form covers two cases. One is a `stripped` link: an agent session
 at the workspace root ran the dispatch and niwa couldn't verify which, or an
@@ -2936,6 +2941,9 @@ runs from a shell inside a dispatched instance. Both render as
 dispatching session straight to the person. Only a dispatch with no parent
 at all, such as one run from a plain shell outside any instance, names the
 person who ran it.
+
+Inside an instance, a caller key that identifies a session decides which
+session the line names, whatever the session id variable says.
 
 When the line says `no address recorded` or `an unrecorded session`,
 statement 6 matches no message, so the parent's word reaches the worker only

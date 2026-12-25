@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestVersion_TestBuildSaysSo(t *testing.T) {
+func TestFunctional_VersionSaysTestBuild(t *testing.T) {
 	out := versionOutput(t)
 	if !strings.Contains(out, "  build:  test build\n") {
 		t.Fatalf("the niwa_functional build printed %q, want a \"test build\" line", out)
