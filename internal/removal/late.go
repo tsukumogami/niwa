@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/release"
 )
@@ -21,6 +22,8 @@ type LateWork struct {
 	// found names each thing that arrived, failed each read that couldn't be
 	// made.
 	found, failed []string
+	// loose are the ones of found that are paths outside every repository.
+	loose []string
 	// Released and LetGo are what the rule let go in a repository that
 	// arrived, for the removal record, as the verdict's own are.
 	Released []release.Release
@@ -33,6 +36,34 @@ type LateWork struct {
 func (l LateWork) Differences() (diffs, unread []string) {
 	diffs = dedupe(append(append([]string(nil), l.found...), l.failed...))
 	return diffs, dedupe(l.failed)
+}
+
+// lateEvidence starts the evidence of each check Checks returns, the words the
+// pass's own kept line has for a change.
+const lateEvidence = "changed during the pass: "
+
+// Checks returns the same differences as the rule's checks, for a person's
+// own command, which refuses with checks and records the ones a flag waives:
+// one for the paths outside every repository, then one for each other
+// difference. It is empty when nothing arrived.
+func (l LateWork) Checks() []Check {
+	var out []Check
+	loose := map[string]bool{}
+	if paths := dedupe(l.loose); len(paths) > 0 {
+		for _, p := range paths {
+			loose[p] = true
+		}
+		out = append(out, Check{Name: CheckOutside, Class: KeepHeld, Paths: paths, Evidence: lateEvidence + nameSome(paths)})
+	}
+	for _, d := range dedupe(l.found) {
+		if !loose[d] {
+			out = append(out, Check{Name: CheckRepository, Class: KeepHeld, Evidence: lateEvidence + d})
+		}
+	}
+	for _, d := range dedupe(l.failed) {
+		out = append(out, Check{Name: CheckOutside, Class: KeepCouldNotCheck, Evidence: lateEvidence + d})
+	}
+	return out
 }
 
 // LookAgain judges the instance u names again and returns what v, the verdict
@@ -51,7 +82,7 @@ func LookAgain(ctx context.Context, u Unit, p Policy, v Verdict) LateWork {
 	}
 	again, _ := runChecks(ctx, u, p, handChecks, known)
 	l := LateWork{Released: again.Released, LetGo: again.LetGo}
-	l.add(again.Checks, v.Checks)
+	l.add(withoutKnownJobPaths(again.Checks, u, v), v.Checks)
 	if err := ctx.Err(); err != nil {
 		l.failed = append(l.failed, "the second look at the instance didn't finish: "+err.Error())
 	}
@@ -84,6 +115,31 @@ func LookAgainByHand(ctx context.Context, u Unit, p Policy, v Verdict) LateWork 
 	return l
 }
 
+// withoutKnownJobPaths is checks without the ones that only say a unit with no
+// job directory can't resolve a "job:" path of its keep record, for the paths
+// the verdict v read in that record too. A person's own command judges the
+// sessions' job directories apart and looks again with none. A path v's record
+// didn't have still fails, so a record written since keeps the instance.
+func withoutKnownJobPaths(checks []Check, u Unit, v Verdict) []Check {
+	if u.JobDir != "" {
+		return checks
+	}
+	known := map[string]bool{}
+	for _, f := range v.Keep.Files {
+		if strings.HasPrefix(f.Path, jobPrefix) {
+			known[f.Path] = true
+		}
+	}
+	var out []Check
+	for _, c := range checks {
+		if c.Name == CheckRecords && len(c.Paths) == 1 && known[c.Paths[0]] {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 // add sorts the checks a second look kept on into what was found and what
 // failed, without what before already said.
 func (l *LateWork) add(checks, before []Check) {
@@ -107,6 +163,7 @@ func (l *LateWork) add(checks, before []Check) {
 			for _, p := range c.Paths {
 				if !listed[p] {
 					l.found = append(l.found, p)
+					l.loose = append(l.loose, p)
 				}
 			}
 		default:

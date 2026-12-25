@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -541,10 +542,12 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		}
 	}
 	var verdict removal.Verdict
+	var policy removal.Policy
 	if a.verdictOnly {
 		verdict = a.askQuestion(t, unit)
 	} else {
-		verdict = EvaluateFunc(a.Ctx, unit, a.unitPolicy(t.InstancePath))
+		policy = a.unitPolicy(t.InstancePath)
+		verdict = EvaluateFunc(a.Ctx, unit, policy)
 	}
 	verdict = a.WithJobDirs(verdict, unit, dirs)
 	if a.verdictOnly {
@@ -608,7 +611,7 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		out.trimmed = a.trimUnit(name, t.InstancePath, verdict)
 		return out
 	}
-	return a.actReap(t, unit, dirs, verdict, steps, rec, out, created, records)
+	return a.actReap(t, unit, policy, dirs, verdict, steps, rec, out, created, records)
 }
 
 // KeptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
@@ -641,7 +644,9 @@ func KeptUnitLines(name string, v removal.Verdict) []KeptUnit {
 // removed; a write that fails keeps the unit. A step after it that keeps the
 // unit takes the record back only while all it lists is surely still there
 // (RemovalRecordStays).
-func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v removal.Verdict, steps UnitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time, records removal.Records) unitTake {
+//
+// p is the policy v was judged under, for the second look at the instance.
+func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dirs UnitJobDirs, v removal.Verdict, steps UnitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time, records removal.Records) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	// keepAs keeps the unit for an acting step's refusal, with the answer
 	// the step gives: held, or could-not-check for a check that couldn't run.
@@ -772,9 +777,10 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 	// Then the last reads, at the instance's own path: the process listing
 	// and the snapshot again compared with the re-read's (the marker's
 	// lifecycle left out of the hash, since the flip changed it on
-	// purpose), each worktree's configuration, and the session store and
-	// listing. A read that finds a change restores the marker and keeps the
-	// unit with nothing removed.
+	// purpose), each worktree's configuration, the session store and
+	// listing, and last the instance judged again for a file or a repository
+	// that wasn't there when the rule read it. A read that finds a change
+	// restores the marker and keeps the unit with nothing removed.
 	lastCheck := a.LastSessionCheck
 	if marked {
 		lastCheck = func(t PassUnit) KeepWhy {
@@ -800,11 +806,20 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, dirs UnitJobDirs, v r
 			postFlip = why
 			return errors.New(why.Reason)
 		}
+		late := removal.LookAgain(a.Ctx, unit, p, v)
+		if diffs, unread := late.Differences(); len(diffs) > 0 {
+			postFlip = ChangeKeep(diffs, unread)
+			return errors.New(postFlip.Reason)
+		}
+		v.Released = append(slices.Clip(v.Released), late.Released...)
+		v.LetGo = append(slices.Clip(v.LetGo), late.LetGo...)
 		return nil
 	})
 	if err != nil {
 		if postFlip.Reason != "" {
-			return keepFor(postFlip)
+			// err's text is the reason, and the state the instance is in
+			// when its marker couldn't be put back.
+			return keepAs(postFlip.Answer, err.Error())
 		}
 		return keepAs(RefusalAnswerOf(err), err.Error())
 	}

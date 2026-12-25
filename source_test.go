@@ -362,7 +362,8 @@ var sharedParts = map[string]parts{
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays
 			RemovalSessionFrom RemovalSettingsInvalid RemovalUnattributed RemovalWait RemoveClaudeSessionFunc
 			RemoveInstanceFunc RemoveStepAnswer RepairRecordStep ReportInstanceLockKept ReportReapKept ReportSparedInstances
-			RereadLiveness ResolveEffectiveWorkspaceName ResolveHookSecrets ResumedOriginal ResumedRunningID ResumedTie Run
+			RereadLiveness ResolveEffectiveWorkspaceName ResolveHookSecrets RestoreLifecycleFunc ResumedOriginal ResumedRunningID
+			ResumedTie Run
 			RunDestroyScan RunningHereWhy RunningSessionReason RunningSessionsIn SameSessionMapping SanitizeOnReapText
 			SanitizeRemovalGateText ScrubDisagreement ScrubGateText ScrubOnReapText SelectBackstopTargets SelectReapTargets
 			SelectStoppedUnits SelectStoredMappingTargets SessionDeleted SessionIDsByInstance SessionJobDirs SessionsEnded
@@ -381,7 +382,8 @@ var sharedParts = map[string]parts{
 			AnswerGate.Decide AnswerGate.Mode AnswerGate.Needs AnswerGate.NeedsConnected AnswerGate.Owner AnswerGate.Spend
 			AskBudget.Settle CapBuffer.Write ClaudeCalls.Close ClaudeRemovalRefusal.Error ClaudeSessionRow.Running
 			DestroyWorktrees.Close DestroyWorktrees.Scan GithubForge.Api JobsRootUnlistedError.Error
-			JobsRootUnlistedError.Unwrap KeptUnit.Answer onceWriter.Write OnReapStep.Run OnReapStep.Settle overAnswer.String
+			JobsRootUnlistedError.Unwrap KeptUnit.Answer MarkerLeftError.Error MarkerLeftError.RefusalDetail
+			MarkerLeftError.Unwrap onceWriter.Write OnReapStep.Run OnReapStep.Settle overAnswer.String
 			PassActor.Close RemovalGate.Active ScrubLineWriter.Write SettingsInvalidError.Error SettingsInvalidError.Unwrap
 			TailBuffer.String TailBuffer.Write unitForge.ListPullsByHead`,
 		left: map[string]string{

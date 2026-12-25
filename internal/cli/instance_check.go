@@ -69,6 +69,29 @@ type instanceWork struct {
 	// letGo are the commits only a clone's logs hold that the rule let go,
 	// for the removal record.
 	letGo []release.LetGo
+	// judgment is the rule's verdict, for the second look (lookAgain).
+	judgment handJudgment
+}
+
+// lookAgain is the second look at the instance, the last thing destroy and
+// reset do before the first removal: what arrived since the judgment and
+// would have kept the instance then refuses for v now. With force it refuses
+// on none of it and adds it to what is waived. What a release or the rule
+// lets go in a repository that arrived is added to what the removal record
+// lists.
+func (j *instanceWork) lookAgain(ctx context.Context, v removalpass.InstanceVerb, instanceDir string, force bool) error {
+	late := j.judgment.lookAgain(ctx)
+	refusal := lateRefusal(instanceDir, late).forVerb(v, filepath.Base(instanceDir))
+	if !refusal.empty() {
+		if !force {
+			return &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
+		}
+		j.waived = append(j.waived, refusal.waived()...)
+	}
+	j.released = append(j.released, removalpass.ReleasedDocs(late.Released)...)
+	j.releasedRels = append(j.releasedRels, late.Released...)
+	j.letGo = append(j.letGo, late.LetGo...)
+	return nil
 }
 
 // judgeInstanceWork scans the instance and runs the removal rule's checks
@@ -129,7 +152,8 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceV
 			judged = removalpass.JudgedWorktreePaths(judging.Found)
 		}
 		// The rule gets its own budget: the scan's deadline may be spent.
-		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, judged, jobs)
+		j.judgment = judgeByHand(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, judged, jobs)
+		verdict := j.judgment.verdict
 		j.released, j.releasedRels = handReleased(workspace.InstanceScan{}, verdict)
 		j.letGo = verdict.LetGo
 		j.waived = newHandRefusal(filepath.Base(instanceDir), workspace.InstanceScan{}, verdict).waived()
@@ -143,7 +167,8 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceV
 		// workspace marks unique, a file outside every repository, an
 		// edit an index flag hides, a review clone's own commit. The
 		// scan's findings and the rule's keeps are one refusal.
-		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, removalpass.JudgedWorktreePaths(judging.Found), jobs)
+		j.judgment = judgeByHand(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, removalpass.JudgedWorktreePaths(judging.Found), jobs)
+		verdict := j.judgment.verdict
 
 		// A released item is let go by the scan or by the rule's
 		// repository check, each once.

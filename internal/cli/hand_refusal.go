@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -639,6 +641,41 @@ func (e *handRefusalError) RefusalRecords() []clidoc.RecordOutcome { return nil 
 // the command will pass to claude rm, which deletes it: each is judged too
 // (judgeWithJobDirs).
 func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set, judged []string, jobs []removalpass.DoomedJobDir) removal.Verdict {
+	return judgeByHand(ctx, env, workspaceRoot, instanceDir, created, releases, judged, jobs).verdict
+}
+
+// handJudgment is a hand removal's verdict with the unit and the policy it was
+// given under, for the second look right before the first removal.
+type handJudgment struct {
+	workspaceRoot string
+	unit          removal.Unit
+	policy        removal.Policy
+	verdict       removal.Verdict
+}
+
+// lookAgain reads the instance once more and returns what the verdict didn't
+// have (removal.LookAgainByHand). It runs last of what is read again after the
+// flip to removing, in an environment of its own, under the deadline the
+// verdict had. The unit names no job directory: finishing those has its own
+// check.
+func (j handJudgment) lookAgain(ctx context.Context) removal.LateWork {
+	env := removalpass.NewRemovalEnv(j.workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	p := j.policy
+	p.Env = env
+	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
+	defer cancel()
+	return removal.LookAgainByHand(ctx, j.unit, p, j.verdict)
+}
+
+// lateRefusal is the refusal for what a second look found, in the words and
+// with the next steps of the refusal the judgment itself gives.
+func lateRefusal(instanceDir string, late removal.LateWork) *handRefusal {
+	return newHandRefusal(filepath.Base(instanceDir), workspace.InstanceScan{}, removal.Verdict{Checks: late.Checks()})
+}
+
+// judgeByHand is handVerdict with what the verdict was given on.
+func judgeByHand(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set, judged []string, jobs []removalpass.DoomedJobDir) handJudgment {
 	policy := handPolicy(workspaceRoot, env)
 	policy.JudgedWorktrees = judged
 
@@ -653,7 +690,12 @@ func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceD
 
 	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
 	defer cancel()
-	return removalpass.WithStagedRemains(judgeWithJobDirs(ctx, unit, policy, jobs), instanceDir)
+	return handJudgment{
+		workspaceRoot: workspaceRoot,
+		unit:          unit,
+		policy:        policy,
+		verdict:       removalpass.WithStagedRemains(judgeWithJobDirs(ctx, unit, policy, jobs), instanceDir),
+	}
 }
 
 // handPolicy is the rule's policy for a hand removal in the workspace at

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // late judges f's instance, which must be free to go, runs put, and looks
@@ -159,6 +160,57 @@ func TestLookAgainLeavesOutWhatTheVerdictSaid(t *testing.T) {
 	diffs, unread := LookAgainByHand(context.Background(), f.unit(), p, v).Differences()
 	if want := []string{"new.txt", "tools/app/fresh.txt"}; !reflect.DeepEqual(diffs, want) || len(unread) != 0 {
 		t.Errorf("differences %q, failed reads %q; want %q alone", diffs, unread, want)
+	}
+}
+
+// A person's command judges the job directory apart and looks again without
+// one. The "job:" files of a keep record the verdict read are no difference
+// then. A record written since that names one is.
+func TestLookAgainByHandWithoutTheJobDirectory(t *testing.T) {
+	f := newFixture(t)
+	p := f.policy(t)
+	named := func(paths ...string) {
+		var files []map[string]any
+		for _, path := range paths {
+			files = append(files, map[string]any{"path": path, "sha256": strings.Repeat("0", 64), "bytes": 1})
+		}
+		writeKeep(t, f.instance, keepAt(time.Now(), map[string]any{"files": files}))
+	}
+	withDir := f.unit()
+	withDir.JobDir = filepath.Join(f.root, "jobs", "0123abcd")
+	writeFile(t, filepath.Join(withDir.JobDir, "a.txt"), "a")
+	writeFile(t, filepath.Join(withDir.JobDir, "b.txt"), "b")
+	named("job:a.txt")
+	v := EvaluateHand(context.Background(), withDir, p)
+
+	if diffs, _ := LookAgainByHand(context.Background(), f.unit(), p, v).Differences(); len(diffs) != 0 {
+		t.Errorf("differences %q with nothing new; want none", diffs)
+	}
+	named("job:a.txt", "job:b.txt")
+	diffs, unread := LookAgainByHand(context.Background(), f.unit(), p, v).Differences()
+	if len(diffs) != 1 || len(unread) != 1 || !strings.Contains(diffs[0], "job:b.txt") {
+		t.Errorf("differences %q, failed reads %q; want the newly named file alone, as a failed read", diffs, unread)
+	}
+}
+
+// Checks has every difference once: the loose paths in one check, each other
+// find in its own, and a failed read as a check that couldn't run.
+func TestLateWorkChecks(t *testing.T) {
+	if got := (LateWork{}).Checks(); len(got) != 0 {
+		t.Errorf("checks %+v for nothing; want none", got)
+	}
+	l := LateWork{
+		found:  []string{"a.txt", "late: 1 commit", "b.txt"},
+		loose:  []string{"a.txt", "b.txt"},
+		failed: []string{"shut: permission denied"},
+	}
+	want := []Check{
+		{Name: CheckOutside, Class: KeepHeld, Paths: []string{"a.txt", "b.txt"}, Evidence: "changed during the pass: a.txt, b.txt"},
+		{Name: CheckRepository, Class: KeepHeld, Evidence: "changed during the pass: late: 1 commit"},
+		{Name: CheckOutside, Class: KeepCouldNotCheck, Evidence: "changed during the pass: shut: permission denied"},
+	}
+	if got := l.Checks(); !reflect.DeepEqual(got, want) {
+		t.Errorf("checks %+v; want %+v", got, want)
 	}
 }
 
