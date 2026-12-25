@@ -99,8 +99,10 @@ func (r *Result) noteDoubt(p *projector, line []byte, e entry, ok bool) bool {
 }
 
 // isDoubt reports whether line, decoded through p as e, might have been a
-// person's turn or answer without the line settling it. A compaction's summary
-// never might: Claude Code writes it, whatever label it carries.
+// person's turn or answer without the line settling it. A user entry with no
+// label is one unless it holds a tool result or a dated answer, so a slash
+// command's is, and so is one Claude Code marked as its own. A compaction's
+// summary never might: Claude Code writes it, whatever label it carries.
 func isDoubt(p *projector, line []byte, e entry, dated bool) bool {
 	if e.Type != "user" || e.IsSidechain || e.IsCompactSummary {
 		return false

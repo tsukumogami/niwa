@@ -2504,7 +2504,8 @@ kinds hold nothing:
   first prompt comes from whatever started the session, and says nothing about
   a person being there later. niwa reads the transcript the session writes now,
   so when a session goes on in a new one, a command a person typed first there
-  is missed too;
+  is missed too. The first message with a person's label after it does count, as
+  it does after any other first prompt with no label;
 - the first command, or compaction not known to be automatic, within 30 seconds
   after a prompt niwa sent, when no turn in the transcript may be that prompt. A
   turn with a person's label in those 30 seconds always may, since niwa's

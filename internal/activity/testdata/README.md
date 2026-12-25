@@ -77,6 +77,7 @@ Not measured:
 - the `compactMetadata.trigger` of a compaction started by hand (expected to
   be `manual`);
 - a command sent through `claude -p`;
+- whether `/clear` leaves a transcript that opens with a command;
 - the entry of a skill the model runs by itself.
 
 Three members of an unlabelled command's entry say Claude Code wrote it, and
