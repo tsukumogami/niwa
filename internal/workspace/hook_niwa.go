@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -47,8 +48,8 @@ func hookNiwaSubs(instanceName string) ([]string, error) {
 
 // WriteHookNiwa makes the hook-niwa folder of the instance created at created,
 // with a link to niwaPath, and returns the link's path. Each entry is replaced
-// by a rename. The record goes last: until it's there, the folder counts for no
-// instance.
+// by a rename. The record goes last: until it's there, nothing says which instance
+// the folder is for.
 func WriteHookNiwa(workspaceRoot, instanceName, niwaPath string, created time.Time) (string, error) {
 	subs, err := hookNiwaSubs(instanceName)
 	if err != nil {
@@ -72,12 +73,16 @@ func WriteHookNiwa(workspaceRoot, instanceName, niwaPath string, created time.Ti
 }
 
 // PreparedHookNiwa returns the link the hooks of the instance at instanceRoot
-// run niwa by, when a program prepared the instance, and "" when none did. An
-// error means a folder is there and niwa can't tell whose it is. ComposeResume
-// asks it. Apply doesn't yet, so it doesn't keep the link in a prepared
-// instance's hooks.
+// run niwa by, when a program prepared the instance, and "" when none did or
+// the folder is an earlier instance's of the same name. An error means a folder
+// is there and niwa can't tell whose it is.
 func PreparedHookNiwa(instanceRoot string) (string, error) {
 	root, name := filepath.Dir(instanceRoot), filepath.Base(instanceRoot)
+	// Nearly every instance has no folder, and nothing else about the store may
+	// matter to it.
+	if _, err := os.Lstat(hookNiwaDir(root, name)); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return "", nil
+	}
 	subs, err := hookNiwaSubs(name)
 	if err != nil {
 		return "", err
@@ -88,7 +93,7 @@ func PreparedHookNiwa(instanceRoot string) (string, error) {
 	link := HookNiwaLink(root, name)
 	data, err := ReadStoreFile(filepath.Join(filepath.Dir(link), hookNiwaPreparedName), maxHookNiwaPrepared)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return "", fmt.Errorf("%s has no %s, which says which instance it's for", filepath.Dir(link), hookNiwaPreparedName)
 	}
 	if err != nil {
 		return "", err
@@ -105,6 +110,89 @@ func PreparedHookNiwa(instanceRoot string) (string, error) {
 		return "", nil
 	}
 	return link, nil
+}
+
+// hookNiwaToKeep is PreparedHookNiwa for what writes an instance's hooks again.
+// Its error stops that before anything is written, since the hooks would name
+// another niwa, and says what a person can do. then is the last step of that:
+// what to do once the folder is settled.
+func hookNiwaToKeep(instanceRoot, then string) (string, error) {
+	link, err := PreparedHookNiwa(instanceRoot)
+	if err != nil {
+		root, name := filepath.Dir(instanceRoot), filepath.Base(instanceRoot)
+		// The start with NiwaPath refuses such a folder too.
+		first := ""
+		if errors.Is(err, ErrLaunchStoreRefused) {
+			first = "put right what's wrong with the folder first (remove it when it's a link), then "
+		}
+		return "", fmt.Errorf("niwa can't tell whether %s, which leads the hooks of an instance a program prepared to their niwa, is this instance's: %w. No hook was written. "+
+			"If a file in %s names this instance, a program holds a session here whose hooks need that folder: don't move it, %shave the program start the session again with NiwaPath set, which writes it again. "+
+			"If none does, move the folder aside. Then %s",
+			hookNiwaDir(root, name), err, filepath.Join(LaunchDir(root), "holders"), first, then)
+	}
+	return link, nil
+}
+
+// runAgain is hookNiwaToKeep's last step for a command that stops there.
+const runAgain = "run the command again"
+
+// worktreeHookNiwa is hookNiwaToKeep for the worktree at worktreePath. By then
+// the worktree is there, so its error, a *WorktreeHooksError, also says how it
+// stands: a session can be started in it, and niwa's gate is one of the hooks
+// it may lack.
+func worktreeHookNiwa(instanceRoot, worktreePath string) (string, error) {
+	link, err := hookNiwaToKeep(instanceRoot, "run niwa apply in "+instanceRoot+", which gives the worktree its hooks")
+	if err == nil {
+		return link, nil
+	}
+	stands := "has none of niwa's hooks, its gate included, so nothing of niwa's guards a session started there. Start none until this is settled"
+	if hasContextHook(worktreePath, HookNiwaLink(filepath.Dir(instanceRoot), filepath.Base(instanceRoot))) {
+		stands = "keeps the hooks it had"
+	}
+	_, gone := hookNiwaToKeep(instanceRoot, "make the worktree again")
+	if gone == nil {
+		gone = err
+	}
+	return "", &WorktreeHooksError{Gone: gone, stands: fmt.Errorf("the worktree %s %s: %w", worktreePath, stands, err)}
+}
+
+// WorktreeHooksError is why niwa wrote no hooks in a worktree. Its text says how
+// the worktree stands, so whoever removes the worktree gives Gone instead.
+type WorktreeHooksError struct {
+	Gone   error
+	stands error
+}
+
+func (e *WorktreeHooksError) Error() string { return e.stands.Error() }
+func (e *WorktreeHooksError) Unwrap() error { return e.stands }
+
+// hasContextHook reports whether the settings of the folder dir have the start
+// hook that runs niwa by link. Any other settings file, one the repository
+// commits among them, says nothing about niwa's hooks.
+func hasContextHook(dir, link string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.local.json"))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return false
+	}
+	want := guardedNiwaContextCommand(link)
+	for _, entry := range doc.Hooks["SessionStart"] {
+		for _, h := range entry.Hooks {
+			if h.Command == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // RemoveHookNiwa removes the folder WriteHookNiwa made for an instance whose

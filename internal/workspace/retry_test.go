@@ -404,6 +404,51 @@ func TestRetryRepo_ClearsOnlyItsOwnFilesBetweenAttempts(t *testing.T) {
 	}
 }
 
+// A repository a prepared instance gets by a retry has the instance's niwa in
+// its hooks, and a folder niwa can't tell stops the retry.
+func TestRetryRepo_KeepsThePreparedNiwa(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha", "beta"}, nil)
+	instanceRoot := keptRetryInstance(t, h, "beta")
+	state, err := LoadState(instanceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := WriteHookNiwa(filepath.Dir(instanceRoot), filepath.Base(instanceRoot), "/opt/niwa", state.Created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(filepath.Dir(link), hookNiwaPreparedName)
+	kept, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	var cloned []string
+	cloneRetriedInto(h, &cloned)
+	if _, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{}); err == nil || !strings.Contains(err.Error(), filepath.Dir(link)) || len(cloned) != 0 {
+		t.Errorf("a retry beside an unknown folder = %v, having cloned %q", err, cloned)
+	}
+	if err := os.WriteFile(record, kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.applier.RetryRepo(context.Background(), h.cfg, h.niwaDir, instanceRoot, "beta", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	found, err := filepath.Glob(filepath.Join(instanceRoot, "*", "beta", ".claude", "settings.local.json"))
+	if err != nil || len(found) != 1 {
+		t.Fatalf("beta's settings are %q, %v", found, err)
+	}
+	data, err := os.ReadFile(found[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := contextHooks(t, string(data), link); n != 1 {
+		t.Errorf("beta's settings have the start hook %d times:\n%s", n, data)
+	}
+}
+
 // A retry stops before any clone when the repository's directory holds
 // anything, or when the configuration doesn't name the repository: nothing is
 // cloned, nothing in the directory is touched and the state file is as it was.

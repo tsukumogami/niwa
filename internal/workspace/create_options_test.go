@@ -2,12 +2,14 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -86,13 +88,80 @@ func TestCreateWith_NiwaPathAndPendingMarker(t *testing.T) {
 		if !strings.Contains(prepared, link) || strings.Contains(prepared, self) || strings.Contains(prepared, niwa+"'") {
 			t.Errorf("%s names something other than the link:\n%s", rel, prepared)
 		}
-		if strings.Count(prepared, link) != strings.Count(plain, self) || strings.Count(plain, self) < 2 {
-			t.Errorf("%s names the link %d times and a plain instance's its niwa %d times", rel, strings.Count(prepared, link), strings.Count(plain, self))
+		if strings.Count(plain, self) < 2 {
+			t.Errorf("a plain instance's %s names its niwa %d times:\n%s", rel, strings.Count(plain, self), plain)
 		}
-		if strings.ReplaceAll(strings.ReplaceAll(prepared, link, self), "/prepared/", "/plain/") != plain {
-			t.Errorf("%s differs in more than the niwa path:\n%s\n%s", rel, prepared, plain)
+		prepared = strings.ReplaceAll(strings.ReplaceAll(prepared, link, self), "/prepared/", "/plain/")
+		if rel == ".claude/settings.json" {
+			if prepared != plain {
+				t.Errorf("%s differs in more than the niwa path:\n%s\n%s", rel, prepared, plain)
+			}
+			continue
+		}
+		// A clone has the start hook as well, and an instance nobody prepared
+		// has it at its root alone.
+		if n := contextHooks(t, plain, self); n != 0 {
+			t.Errorf("a plain instance's clone has the start hook %d times", n)
+		}
+		if n := contextHooks(t, prepared, self); n != 1 {
+			t.Errorf("a prepared instance's clone has the start hook %d times, want once:\n%s", n, prepared)
+		}
+		if got, want := withoutContextHook(t, prepared, self), withoutContextHook(t, plain, self); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s differs in more than the niwa path and the start hook:\n%v\n%v", rel, got, want)
 		}
 	}
+}
+
+// startEntries is a settings document's SessionStart entries, and the document.
+func startEntries(t *testing.T, doc string) (map[string]any, []any) {
+	t.Helper()
+	var settings map[string]any
+	if err := json.Unmarshal([]byte(doc), &settings); err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	entries, _ := hooks["SessionStart"].([]any)
+	return settings, entries
+}
+
+func isContextHook(t *testing.T, entry any, niwa string) bool {
+	t.Helper()
+	want := map[string]any{
+		"matcher": EveryStartMatcher,
+		"hooks": []any{map[string]any{
+			"type": "command", "command": guardedNiwaContextCommand(niwa), "timeout": float64(rootContextTimeoutSeconds),
+		}},
+	}
+	return reflect.DeepEqual(entry, want)
+}
+
+// contextHooks counts the start hook's entries, falling back to niwa.
+func contextHooks(t *testing.T, doc, niwa string) (n int) {
+	t.Helper()
+	_, entries := startEntries(t, doc)
+	for _, e := range entries {
+		if isContextHook(t, e, niwa) {
+			n++
+		}
+	}
+	return n
+}
+
+func withoutContextHook(t *testing.T, doc, niwa string) map[string]any {
+	t.Helper()
+	settings, entries := startEntries(t, doc)
+	var rest []any
+	for _, e := range entries {
+		if !isContextHook(t, e, niwa) {
+			rest = append(rest, e)
+		}
+	}
+	if hooks, ok := settings["hooks"].(map[string]any); ok {
+		if hooks["SessionStart"] = rest; rest == nil {
+			delete(hooks, "SessionStart")
+		}
+	}
+	return settings
 }
 
 // The link's folder counts only for the instance it was made for.
@@ -117,6 +186,46 @@ func TestPreparedHookNiwa_LaterInstanceOfTheSameName(t *testing.T) {
 	}
 	if _, err := WriteHookNiwa(root, "../elsewhere", "/opt/niwa", created); err == nil {
 		t.Error("WriteHookNiwa took a name that leads out of its folder")
+	}
+}
+
+// An instance no program prepared isn't stopped by what else is wrong with the
+// launch store.
+func TestPreparedHookNiwa_NoFolder(t *testing.T) {
+	for name, make := range map[string]func(root string) error{
+		"no store":     func(string) error { return nil },
+		"a file":       func(root string) error { return os.WriteFile(LaunchDir(root), nil, 0o600) },
+		"a broken one": func(root string) error { return os.Symlink(filepath.Join(root, "nowhere"), LaunchDir(root)) },
+		"another instance's folder": func(root string) error {
+			_, err := WriteHookNiwa(root, "ws+b", "/opt/niwa", time.Now())
+			return err
+		},
+	} {
+		root := t.TempDir()
+		if err := make(root); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := hookNiwaToKeep(filepath.Join(root, "ws+a"), runAgain); err != nil || got != "" {
+			t.Errorf("%s: %q, %v; want none", name, got, err)
+		}
+	}
+}
+
+// A repository may commit its own .claude folder, so having one doesn't say that
+// a worktree has niwa's hooks.
+func TestWorktreeHookNiwa_ACommittedFolderHasNoHooks(t *testing.T) {
+	root, worktree := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(LaunchDir(root), HookNiwaDirName, "ws+a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(worktree, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, ".claude", "settings.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worktreeHookNiwa(filepath.Join(root, "ws+a"), worktree); err == nil || !strings.Contains(err.Error(), worktree+" has none of niwa's hooks") {
+		t.Errorf("worktreeHookNiwa = %v, want it to say the worktree has no hooks", err)
 	}
 }
 

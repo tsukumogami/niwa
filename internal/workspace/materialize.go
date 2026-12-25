@@ -74,7 +74,9 @@ type DiscoveredEnv struct {
 // configuration into a repository directory.
 type MaterializeContext struct {
 	// NiwaPath is the niwa the written hooks and NIWA_BIN name. Empty means
-	// the running executable (niwaPath).
+	// the running executable (niwaPath). It's set for an instance a program
+	// prepared and for no other, and there every clone's and worktree's
+	// settings carry the session-start context hook too.
 	NiwaPath string
 
 	Config         *config.WorkspaceConfig
@@ -438,12 +440,12 @@ const (
 	worktreeGuardMatcher        = "EnterWorktree|Bash"
 	worktreeGuardTimeoutSeconds = 5
 
-	// rootContextCommandSuffix, rootContextMatcher and rootContextTimeoutSeconds
+	// rootContextCommandSuffix, EveryStartMatcher and rootContextTimeoutSeconds
 	// describe the instance root's SessionStart context hook. The matcher
 	// names every SessionStart source that starts or restarts a session's
 	// context.
 	rootContextCommandSuffix  = "instance context"
-	rootContextMatcher        = "startup|resume|clear|compact"
+	EveryStartMatcher         = "startup|resume|clear|compact"
 	rootContextTimeoutSeconds = 10
 
 	// denyEnterWorktree / denyExitWorktree are the Claude Code tool names denied
@@ -547,6 +549,21 @@ func guardedNiwaContextCommand(niwaPath string) string {
 		`case "$out" in "{"*) printf '%s\n' "$out";; esac`
 }
 
+// ContextHook is the SessionStart entry of the session-context hook, which falls
+// back to niwaPath. A session a program holds isn't started where it's missing.
+func ContextHook(niwaPath string) map[string]any {
+	return map[string]any{
+		"matcher": EveryStartMatcher,
+		"hooks": []map[string]any{
+			{
+				"type":    "command",
+				"command": guardedNiwaContextCommand(niwaPath),
+				"timeout": rootContextTimeoutSeconds,
+			},
+		},
+	}
+}
+
 // shellSingleQuote wraps s in single quotes for safe interpolation into a shell
 // command. An embedded single quote is escaped the standard way: close the
 // quoted run, emit a backslash-escaped quote, reopen the run.
@@ -605,8 +622,11 @@ type BuildSettingsConfig struct {
 
 	// RootContextNiwaPath, when non-empty, adds the `niwa instance context`
 	// SessionStart entry, which states the instance's layout at session start
-	// and after compaction. Only the instance root's document sets it; the
-	// value is the absolute niwa path the PATH-first command falls back to.
+	// and after compaction. The instance root's document sets it, and in an
+	// instance a program prepared so does each clone's and worktree's: a held
+	// session can continue there, and the hook's mark is what shows that it
+	// started with its hooks. The value is the absolute niwa path the
+	// PATH-first command falls back to.
 	RootContextNiwaPath string
 
 	// NiwaBin, when non-empty, is written into the env block as NIWA_BIN: the
@@ -1070,16 +1090,7 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 		if !ok {
 			pascalEvent = snakeToPascal("session_start")
 		}
-		entry := map[string]any{
-			"matcher": rootContextMatcher,
-			"hooks": []map[string]any{
-				{
-					"type":    "command",
-					"command": guardedNiwaContextCommand(cfg.RootContextNiwaPath),
-					"timeout": rootContextTimeoutSeconds,
-				},
-			},
-		}
+		entry := ContextHook(cfg.RootContextNiwaPath)
 		if existing, ok := hooksDoc[pascalEvent].([]map[string]any); ok {
 			hooksDoc[pascalEvent] = append(existing, entry)
 		} else {
@@ -1638,12 +1649,13 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 	// the permissions.deny fallback. The default work-summary hooks are likewise
 	// enough on their own (though in practice a shirabe adopter also carries a
 	// non-empty plugin list, so this rarely decides the outcome), and so is an
-	// approval list. Under leave_user_config the plugins and marketplaces
-	// write nothing, so they don't count.
+	// approval list, and an instance a program prepared (ctx.NiwaPath). Under
+	// leave_user_config the plugins and marketplaces write nothing, so they
+	// don't count.
 	declaresPlugins := !leave && (len(plugins) > 0 || len(marketplaces) > 0)
 	if len(settings) == 0 && len(hooks) == 0 && len(resolvedEnv) == 0 &&
 		!declaresPlugins && ctx.WorktreeDelegation == nil &&
-		len(workSummaryHooks) == 0 && !prBodyHook && len(approvedMCP) == 0 {
+		len(workSummaryHooks) == 0 && !prBodyHook && len(approvedMCP) == 0 && ctx.NiwaPath == "" {
 		return nil, nil
 	}
 
@@ -1665,6 +1677,8 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 		ApprovedMCPServers: approvedMCP,
 		LeaveUserConfig:    leave,
 		Context:            ctx.Context,
+
+		RootContextNiwaPath: ctx.NiwaPath,
 	})
 	if err != nil {
 		return nil, err

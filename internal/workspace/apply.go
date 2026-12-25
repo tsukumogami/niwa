@@ -1052,6 +1052,12 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, configDir, instanceRoot string) error {
 	now := time.Now()
 
+	// The niwa a prepared instance's hooks run stays the one they were given.
+	hookNiwa, err := hookNiwaToKeep(instanceRoot, runAgain)
+	if err != nil {
+		return err
+	}
+
 	// Snapshot path (PRD R10-R13, R28). When the config dir holds a
 	// provenance marker, refresh via the drift-check + tarball pipeline
 	// (GitHub) or shallow-clone fallback (everything else). When it
@@ -1110,6 +1116,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		noWorktreeDelegation: existingState.NoWorktreeDelegation,
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     wsDisclosedNotices,
+		niwaPath:             hookNiwa,
 		reviewEnv:            a.ReviewInstance || existingState.isReviewInstance(),
 	})
 	if err != nil {

@@ -337,6 +337,12 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 		return fmt.Errorf("%w (rollback incomplete: %v)", base, err)
 	}
 
+	// A cause that says how the worktree stands would describe one that's gone.
+	var hooks *workspace.WorktreeHooksError
+	if errors.As(cause, &hooks) {
+		base = fmt.Errorf("niwa: error: installing content into worktree %s: %w", sessionID, hooks.Gone)
+	}
+
 	// DestroySession reports a branch it declined to delete through
 	// BranchWarning rather than an error, so carry it: otherwise the message
 	// below asserts a clean rollback while a session branch survives.
