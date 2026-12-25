@@ -7,8 +7,10 @@
 //
 // PrepareInstance, RegisterSession and ComposeLaunch, called in that order,
 // create an instance, tie the program's session to it and say how to start
-// that session. The three are a trial for throwaway sessions, with the limits
-// docs/guides/library.md lists.
+// that session. ConfirmHooks says whether niwa's hooks ran in the process the
+// program started, ComposeResume how to start the session again, and EndHold
+// lets its instance go. The six are a trial for throwaway sessions, with the
+// limits docs/guides/library.md lists.
 //
 // The calls use what the commands use: niwa's registry and records under the
 // account's home directory, and the environment variables the commands read.

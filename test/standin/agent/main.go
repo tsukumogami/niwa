@@ -9,8 +9,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,21 +92,38 @@ func newSession(beside string) (string, error) {
 
 func claude(args []string, beside, dir string) error {
 	jobs := filepath.Join(os.Getenv("HOME"), ".claude", "jobs")
-	// A session its caller holds: its first message comes on standard input,
-	// and it starts a conversation.
+	// A session its caller holds: its start hooks run, its first message comes on
+	// standard input, and it starts a conversation. The caller can end it before
+	// that, so its process is written down.
 	if i := slices.Index(args, "--session-id"); i >= 0 && i+1 < len(args) {
+		if err := appendLine(filepath.Join(beside, "held"), os.Getpid()); err != nil {
+			return err
+		}
+		conversations := claudeconfig.ProjectDir(filepath.Join(os.Getenv("HOME"), ".claude"), dir)
+		conversation := filepath.Join(conversations, args[i+1]+".jsonl")
+		if err := os.MkdirAll(conversations, 0o700); err != nil {
+			return err
+		}
+		// With the file early beside the program, the conversation's file is there
+		// before any message is, holding what that file holds.
+		early, err := os.ReadFile(filepath.Join(beside, "early"))
+		if err == nil {
+			err = os.WriteFile(conversation, early, 0o600)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := startHooks(args, beside, dir, args[i+1], "startup"); err != nil {
+			return err
+		}
 		message, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(beside, "first-message"), message, 0o600); err != nil {
+		if err := firstMessage(beside, message); err != nil {
 			return err
 		}
-		conversations := claudeconfig.ProjectDir(filepath.Join(os.Getenv("HOME"), ".claude"), dir)
-		if err := os.MkdirAll(conversations, 0o700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(conversations, args[i+1]+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+		if err := os.WriteFile(conversation, []byte("{}\n"), 0o600); err != nil {
 			return err
 		}
 		fmt.Println("started " + args[i+1])
@@ -116,11 +135,17 @@ func claude(args []string, beside, dir string) error {
 		if _, err := os.Stat(conversation); err != nil {
 			return err
 		}
+		if err := appendLine(filepath.Join(beside, "held"), os.Getpid()); err != nil {
+			return err
+		}
+		if err := startHooks(args, beside, dir, args[i+1], "resume"); err != nil {
+			return err
+		}
 		message, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(beside, "first-message"), message, 0o600); err != nil {
+		if err := firstMessage(beside, message); err != nil {
 			return err
 		}
 		fmt.Println("resumed " + args[i+1])
@@ -180,6 +205,15 @@ func claude(args []string, beside, dir string) error {
 		return fmt.Errorf("unsupported arguments %q", args)
 	}
 	return nil
+}
+
+// firstMessage keeps the first message of a start in the file first-message, and
+// every start's in messages.
+func firstMessage(beside string, message []byte) error {
+	if err := appendLine(filepath.Join(beside, "messages"), string(message)); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(beside, "first-message"), message, 0o600)
 }
 
 func codex(args []string, beside, dir string) error {

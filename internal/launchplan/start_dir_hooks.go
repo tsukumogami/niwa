@@ -63,7 +63,7 @@ func CheckStartDirHooks(instancePath, dir string) error {
 			continue
 		}
 		if !read {
-			entries, err = preToolUseEntries(dir)
+			entries, err = hookEntries(dir, "PreToolUse")
 			if errors.Is(err, errLocalSettings) {
 				return fmt.Errorf("%w; %s", err, startDirHooksRemedy(cfg, instancePath, dir, repo))
 			}
@@ -82,6 +82,37 @@ func CheckStartDirHooks(instancePath, dir string) error {
 		return fmt.Errorf("%s; %s", problem, startDirHooksRemedy(cfg, instancePath, dir, repo))
 	}
 	return nil
+}
+
+// CheckStartHook reports what keeps dir, a directory in the instance at
+// instancePath, from having the start hook niwa writes into a prepared
+// instance, which falls back to link, with what to do about it. Nil means it's
+// there. A library call asks this of the instance's root too.
+func CheckStartHook(cfg *config.WorkspaceConfig, instancePath, dir, link string) error {
+	repo := startDirRepos(instancePath, dir)[0]
+	remedy := func() string {
+		if workspace.CanonicalPath(dir) == workspace.CanonicalPath(instancePath) {
+			return "install it with: cd " + shellword.Quote(instancePath) + " && niwa apply"
+		}
+		return startDirHooksRemedy(cfg, instancePath, dir, repo)
+	}
+	entries, err := hookEntries(dir, ResumedHookEvent)
+	if errors.Is(err, errLocalSettings) {
+		return fmt.Errorf("%w; %s", err, remedy())
+	}
+	if err != nil {
+		return err
+	}
+	want, err := json.Marshal(workspace.ContextHook(link))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if have, err := json.Marshal(e); err == nil && bytes.Equal(have, want) {
+			return nil
+		}
+	}
+	return fmt.Errorf("its settings don't have niwa's start hook; %s", remedy())
 }
 
 // startDirRepos names the repos whose hooks dir needs: the one its place in
@@ -145,7 +176,7 @@ func installedHooks(instancePath, repo string) []workspace.DeclaredHook {
 	if clone == "" {
 		return nil
 	}
-	entries, err := preToolUseEntries(clone)
+	entries, err := hookEntries(clone, "PreToolUse")
 	if err != nil {
 		return nil
 	}
@@ -184,12 +215,12 @@ func installedHooks(instancePath, repo string) []workspace.DeclaredHook {
 // repo's own.
 var errLocalSettings = errors.New("its settings can't be read")
 
-// preToolUseEntries reads the PreToolUse entries of dir's two Claude Code
+// hookEntries reads the entries for an event of dir's two Claude Code
 // settings files. A file that isn't there has none; one that can't be read,
 // or that turns hooks off, is an error. The documents are read into maps,
 // since encoding/json matches a struct's keys in any letter case and Claude
 // Code doesn't.
-func preToolUseEntries(dir string) ([]any, error) {
+func hookEntries(dir, event string) ([]any, error) {
 	var entries []any
 	for _, name := range []string{"settings.json", "settings.local.json"} {
 		unreadable := errors.New("its settings can't be read")
@@ -212,7 +243,7 @@ func preToolUseEntries(dir string) ([]any, error) {
 			return nil, fmt.Errorf("%s turns hooks off (disableAllHooks), which niwa never writes; take that key out", path)
 		}
 		hooks, _ := doc["hooks"].(map[string]any)
-		list, _ := hooks["PreToolUse"].([]any)
+		list, _ := hooks[event].([]any)
 		entries = append(entries, list...)
 	}
 	return entries, nil

@@ -928,7 +928,7 @@ func TestResumeRecordModelShapes(t *testing.T) {
 	} {
 		rec := f.record()
 		rec.Model = model
-		err := launchplan.CheckRecord(rec, spec, []string{resumeTestPassName}, launchplan.Profile{}, ownBinaryName())
+		err := launchplan.CheckRecord(rec, spec, []string{resumeTestPassName}, launchplan.Profile{}, ownBinaryName(), "")
 		if (err == nil) != ok {
 			t.Errorf("model %q: err = %v, want accepted = %v", model, err, ok)
 		}

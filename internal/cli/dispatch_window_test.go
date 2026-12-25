@@ -415,7 +415,7 @@ func checkWindowRecord(t *testing.T, decl string, rec workspace.LaunchRecord) er
 	if err != nil {
 		return err
 	}
-	return launchplan.CheckRecord(rec, claudeLaunchSpec(), nil, profile, ownBinaryName())
+	return launchplan.CheckRecord(rec, claudeLaunchSpec(), nil, profile, ownBinaryName(), "")
 }
 
 // TestRecordedWindowChecks: a recorded window passes when it is a decimal

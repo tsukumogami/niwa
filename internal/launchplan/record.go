@@ -98,9 +98,11 @@ func RecordProfile(rec workspace.LaunchRecord, wsConfig *config.WorkspaceConfig,
 // record's dispatch profile as it resolves now (the zero profile when the
 // record names none). self is the running niwa's own base name, which a
 // recorded hook may fall back to besides "niwa"; a program passes "", since
-// its own name is no niwa's. An error it returns is a *RecordFieldError naming
-// the field that failed.
-func CheckRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile Profile, self string) error {
+// its own name is no niwa's. link is the instance's link to its niwa for a
+// session a program holds, "" for every other: only with it may the record
+// hold HeldHook, for that link. An error it returns is a *RecordFieldError
+// naming the field that failed.
+func CheckRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile Profile, self, link string) error {
 	if profile.Name != rec.DispatchProfile {
 		return recordFieldError("dispatch profile", fmt.Errorf("internal: the resolved dispatch profile %q is not the recorded %q", profile.Name, rec.DispatchProfile))
 	}
@@ -142,7 +144,7 @@ func CheckRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthro
 		return recordFieldError("environment", err)
 	}
 	if rec.Settings != "" {
-		if err := checkRecordedSettings(rec.Settings, allowed, profile, rec.DispatchMode, launchPath, self); err != nil {
+		if err := checkRecordedSettings(rec.Settings, allowed, profile, rec.DispatchMode, launchPath, self, link); err != nil {
 			return recordFieldError("settings document", fmt.Errorf("settings: %w", err))
 		}
 	} else if profile.Name != "" {
@@ -371,15 +373,15 @@ func CheckRecordedEnv(env map[string]string, allowed func(string) bool, profile 
 // key ("accept"), the MCP approval list (names matching
 // authority.MCPServerNamePattern), the env object (checked like the record's own
 // environment) and the hooks key holding only the resumed hook
-// (CheckRecordedHooks). Any other key, another hook or a permission rule,
-// refuses it.
+// (CheckRecordedHooks) or, when link isn't "", HeldHook for it. Any other key,
+// another hook or a permission rule, refuses it.
 //
 // A dispatch profile's keys are admitted only as profile resolves now, and
 // every one of them must be there: the permissions key as a lone deny list of
 // names in the tool-name grammar equal to the profile's drop_tools, and each
 // other key equal to the profile's value. With the zero profile none of them
 // is admitted.
-func checkRecordedSettings(doc string, allowed func(string) bool, profile Profile, mode, launchPath, self string) error {
+func checkRecordedSettings(doc string, allowed func(string) bool, profile Profile, mode, launchPath, self, link string) error {
 	dec := json.NewDecoder(strings.NewReader(doc))
 	var keys map[string]json.RawMessage
 	if err := dec.Decode(&keys); err != nil {
@@ -434,6 +436,9 @@ func checkRecordedSettings(doc string, allowed func(string) bool, profile Profil
 				return err
 			}
 		case HooksKey:
+			if link != "" && sameHooks(raw, HeldHook(link)) {
+				continue
+			}
 			if err := CheckRecordedHooks(raw, self); err != nil {
 				return err
 			}
@@ -558,19 +563,32 @@ func CheckRecordedHooks(raw json.RawMessage, self string) error {
 		path.Clean(niwaPath) != niwaPath || !niwaBinaryName(path.Base(niwaPath), self) {
 		return bad
 	}
-	if !SameJSON(raw, map[string]any{ResumedHookEvent: ResumedHook(niwaPath)}) {
+	if !sameHooks(raw, ResumedHook(niwaPath)) {
 		return bad
 	}
 	return nil
 }
 
-// CheckLinkedHooks refuses a launch record whose settings document's hooks fall
-// back to another niwa than link, the one the instance's hooks run.
+// sameHooks reports whether a settings document's hooks value is one
+// SessionStart entry list alone, entries.
+func sameHooks(raw json.RawMessage, entries []any) bool {
+	return SameJSON(raw, map[string]any{ResumedHookEvent: entries})
+}
+
+// ErrResumeOnlyHook is CheckLinkedHooks's answer to a record of a session a
+// program holds whose hook runs only on a resume, as an earlier niwa wrote it.
+var ErrResumeOnlyHook = errors.New("the session's start hook runs only on a resume")
+
+// CheckLinkedHooks refuses a launch record whose settings document's hooks are
+// anything but HeldHook for link, the instance's link to its niwa.
 func CheckLinkedHooks(rec workspace.LaunchRecord, link string) error {
 	var doc struct {
 		Hooks json.RawMessage `json:"hooks"`
 	}
-	if err := json.Unmarshal([]byte(rec.Settings), &doc); err != nil || !SameJSON(doc.Hooks, map[string]any{ResumedHookEvent: ResumedHook(link)}) {
+	if err := json.Unmarshal([]byte(rec.Settings), &doc); err != nil || !sameHooks(doc.Hooks, HeldHook(link)) {
+		if err == nil && sameHooks(doc.Hooks, ResumedHook(link)) {
+			return recordFieldError("settings document", ErrResumeOnlyHook)
+		}
 		return recordFieldError("settings document", fmt.Errorf("key %q doesn't hold this instance's hook alone", HooksKey))
 	}
 	return nil

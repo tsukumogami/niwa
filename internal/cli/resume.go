@@ -344,7 +344,7 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 	if err != nil {
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "dispatch profile", err)
 	}
-	if err := launchplan.CheckRecord(rec, spec, passthrough, profile, ownBinaryName()); err != nil {
+	if err := launchplan.CheckRecord(rec, spec, passthrough, profile, ownBinaryName(), heldHookLink(root, rec)); err != nil {
 		// Every failure launchplan.CheckRecord returns today names its field;
 		// contents covers one that doesn't, so the refusal still names no
 		// recorded value.

@@ -24,6 +24,17 @@ type request struct {
 	Task      string // apart from Request, whose encoding leaves it out
 	SessionID string
 	Holder    niwa.Holder
+	session
+}
+
+// session is what the program's own part in a start needs.
+type session struct {
+	// Over is what the session's process prints once its start is over. A hook
+	// that hasn't run by then won't, so the wait for them ends there. Empty: it
+	// lasts as long as niwa lets it.
+	Over string
+	// Add is variables for the process beside the launch's.
+	Add []string
 }
 
 // resumeRequest is what -resume reads from standard input. Nothing in it comes
@@ -36,6 +47,10 @@ type resumeRequest struct {
 	LeaveOut   []string
 	NotStarted bool
 	Task       string
+	// Unsent is a task this program knows it never sent, for a session niwa says
+	// has a conversation. niwa isn't told: the program sends it itself.
+	Unsent string
+	session
 }
 
 // started is what -launch prints, and -resume the last two fields of. No
@@ -75,7 +90,7 @@ func launch(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	said, err := run(l)
+	said, err := run(ctx, l, l.FirstMessage, r.session)
 	if err != nil {
 		return err
 	}
@@ -89,7 +104,8 @@ func resume(in io.Reader, out io.Writer) error {
 	if err := json.NewDecoder(in).Decode(&r); err != nil {
 		return err
 	}
-	l, err := niwa.ComposeResume(context.Background(), niwa.ResumeOptions{
+	ctx := context.Background()
+	l, err := niwa.ComposeResume(ctx, niwa.ResumeOptions{
 		InstancePath: r.Instance,
 		SessionID:    r.SessionID,
 		NiwaPath:     r.Niwa,
@@ -101,11 +117,20 @@ func resume(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	said, err := run(l)
+	said, err := run(ctx, l, l.FirstMessage+r.Unsent, r.session)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(started{Launch: l, Output: said})
+}
+
+// endHold gives up the session the request on in names.
+func endHold(in io.Reader) error {
+	var opts niwa.EndHoldOptions
+	if err := json.NewDecoder(in).Decode(&opts); err != nil {
+		return err
+	}
+	return niwa.EndHold(context.Background(), opts)
 }
 
 // environ is this program's variables without the named ones.
@@ -116,21 +141,59 @@ func environ(leaveOut []string) []string {
 	})
 }
 
-// run starts the session's process, sends the first message and returns what
-// the process printed.
-func run(l *niwa.Launch) (string, error) {
+// run starts the session's process, sends message once niwa's hooks have run in
+// it, and returns what the process printed. That order is here and nowhere else.
+func run(ctx context.Context, l *niwa.Launch, message string, s session) (string, error) {
 	// Env has to be set: with none, the session would get this program's own
 	// variables, the ones left out above included.
 	cmd := exec.Cmd{
-		Path:  l.Program,
-		Args:  append([]string{l.Program}, l.Args...),
-		Dir:   l.Dir,
-		Env:   l.Env,
-		Stdin: strings.NewReader(l.FirstMessage),
+		Path: l.Program,
+		Args: append([]string{l.Program}, l.Args...),
+		Dir:  l.Dir,
+		Env:  append(slices.Clone(l.Env), s.Add...),
 	}
-	said, err := cmd.CombinedOutput()
+	in, err := cmd.StdinPipe()
 	if err != nil {
-		return "", fmt.Errorf("the session's process: %w: %s", err, said)
+		return "", err
 	}
-	return string(said), nil
+	ctx, over := context.WithCancel(ctx)
+	defer over()
+	said := &output{over: over, at: s.Over}
+	cmd.Stdout, cmd.Stderr = said, said
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	if err := niwa.ConfirmHooks(ctx, l); err != nil {
+		// Without its hooks nothing guards the session, so it gets no message.
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return "", err
+	}
+	_, sent := io.WriteString(in, message)
+	if err := in.Close(); sent == nil {
+		sent = err
+	}
+	if err := cmd.Wait(); err != nil {
+		return "", fmt.Errorf("the session's process: %w: %s", err, said.text.String())
+	}
+	if sent != nil {
+		return "", fmt.Errorf("sending the first message: %w", sent)
+	}
+	return said.text.String(), nil
+}
+
+// output is what a process printed. It calls over once at is in it. exec writes
+// to it from one goroutine, which Wait ends.
+type output struct {
+	text strings.Builder
+	at   string
+	over func()
+}
+
+func (o *output) Write(p []byte) (int, error) {
+	o.text.Write(p)
+	if o.at != "" && strings.Contains(o.text.String(), o.at) {
+		o.over()
+	}
+	return len(p), nil
 }

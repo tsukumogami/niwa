@@ -226,6 +226,7 @@ func TestComposeResumeRefuses(t *testing.T) {
 		{"a launch record of another instance", "invalid-record", record("<dispatch>.json", `"instance_name": "`, `"instance_name": "x`)},
 		{"a launch record with a mode niwa can't order", "invalid-record", record("<dispatch>.json", `"permission_mode": "bypassPermissions"`, `"permission_mode": "yolo"`)},
 		{"a launch record whose hook runs another niwa", "invalid-record", record("<dispatch>.json", "/hook-niwa/", "/hook-other/")},
+		{"a launch record of an earlier niwa", "invalid-record", record("<dispatch>.json", "startup|resume|clear|compact", "resume")},
 		{"a session record of another dispatch", "invalid-record", record("<mapping>", "<dispatch>", other)},
 		{"a session record that's gone", "invalid-record", func(t *testing.T, w *launchFixture, _ *niwa.Launch, _ *niwa.ResumeOptions) {
 			must(t, os.Remove(filepath.Join(w.root, ".niwa", "sessions", heldSession+".json")))
@@ -288,6 +289,9 @@ func TestComposeResumeRefuses(t *testing.T) {
 			if strings.HasSuffix(c.name, "configuration that doesn't parse") && !strings.Contains(err.Error(), "toml: line 2: expected") {
 				t.Errorf("the message lacks the cause: %v", err)
 			}
+			if earlier := "start hook runs only on a resume"; strings.Contains(err.Error(), earlier) != (c.name == "a launch record of an earlier niwa") {
+				t.Errorf("the message of the record of an earlier niwa, and no other, says %q: %v", earlier, err)
+			}
 			if len(paths) > 0 {
 				t.Errorf("the refusal changed %q", paths)
 			}
@@ -348,18 +352,16 @@ func TestComposeResumeAfterAWrongAnswer(t *testing.T) {
 
 // A conversation Claude Code moved to a folder of the instance goes on there.
 func TestComposeResumeFollowsTheConversation(t *testing.T) {
-	for _, folder := range []string{"all/app", ".niwa/worktrees/app-1234abcd"} {
+	for _, folder := range []string{"a clone", "a worktree"} {
 		t.Run(folder, func(t *testing.T) {
 			w := launchHere(t, recordedKind{name: "skips"})
 			l := w.start(t)
-			in := filepath.Join(l.Dir, folder)
-			if !isThere(in) {
-				if add := run(t, filepath.Join(l.Dir, "all", "app"), w.env, "/usr/bin/git", "worktree", "add", "--quiet", in); add.exit != 0 {
-					t.Fatalf("adding the worktree exits %d: %s", add.exit, add.stderr)
-				}
+			in := filepath.Join(l.Dir, "all", "app")
+			if folder == "a worktree" {
+				in = w.worktree(t, l.Dir)
 			}
 			w.converse(t, in)
-			w.write(t, "home/.claude.json", fmt.Sprintf(`{"projects": {%q: {"hasTrustDialogAccepted": true}}}`, in), 0o600)
+			w.trust(t, in)
 			again, err := niwa.ComposeResume(t.Context(), w.again(l))
 			must(t, err)
 			if again.Dir != in || again.Settings != l.Settings {

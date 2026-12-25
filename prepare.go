@@ -326,7 +326,7 @@ func launchPermissionMode(requested string, gc *config.GlobalConfig, posture str
 // the session it started could have a looser mode than the agent has. It reads
 // the names of variables and never a value.
 func refuseInsideAgent() error {
-	const wayOut = "during the trial a session is prepared or resumed only outside an agent's session"
+	const wayOut = "during the trial a session is prepared, let go or resumed only outside an agent's session"
 	if name := callerplace.OwnAgentVariable(); name != "" {
 		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s is set); %s", name, wayOut)
 	}
@@ -415,7 +415,7 @@ func (p *prepared) settle(req LaunchRequest, model, sessionName, attributeSlug s
 	// niwa's own values alone. The caller's are in the launch's Env.
 	settings := map[string]any{
 		"hooks": map[string]any{
-			launchplan.ResumedHookEvent: launchplan.ResumedHook(workspace.HookNiwaLink(p.root, p.name)),
+			launchplan.ResumedHookEvent: launchplan.HeldHook(workspace.HookNiwaLink(p.root, p.name)),
 		},
 	}
 	launchplan.ApplyEnv(spec, settings, nil, p.shape)

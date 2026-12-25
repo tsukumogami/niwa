@@ -367,7 +367,8 @@ var sharedParts = map[string]parts{
 			MCPApprovalList.MarshalJSON ProgramModeError.Error UnusableError.Error UnusableError.Problem
 			UnusableError.RefusalReason UnusableError.Unwrap CheckEnvironmentDirs CheckLinkedHooks CheckRecord
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
-			CheckStartDirTrust FindTranscript NoConversation ProgramResumeMode ReadRegularFile RecordedEnv
+			CheckStartDirTrust CheckStartHook ErrResumeOnlyHook FindTranscript HeldHook NoConversation
+			ProgramResumeMode ReadRegularFile RecordedEnv
 			RecordedPluginDirs RecordModelRe RecordProfile ResolveProfile ResumeEnv ResumeEnvShaped SameJSON
 			StartDirTrustRemedy StricterPermissionMode ValidRecordModel DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error
 			RecordFieldError.Unwrap`,
@@ -390,9 +391,10 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CheckSessionID CreateLineageEntry HolderPath LineageEntry ListHolders Lock NewDispatchID ReadHolder Register
-			RegisteredLaunch RemovePending ResumableLaunch StrictRecord WriteAuthorityRecord WriteLaunchRecord WriteLaunchSettings
-			WritePending WritePrepared WriteSessionMapping HolderRecord.Finished`,
+			CheckSessionID CheckStarts CreateLineageEntry EndHold HolderPath LineageEntry ListHolders Lock MissingMarks
+			NewDispatchID NewStartID ReadHolder Register RegisteredLaunch RemoveOldMarks RemovePending ResumableLaunch
+			StrictRecord ValidStartID WriteAuthorityRecord WriteLaunchRecord WriteLaunchSettings WritePending WritePrepared
+			WriteSessionMapping HolderRecord.Finished HolderRecord.Released`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",
 			"RemovePending":        "removeDispatchMarker",
@@ -401,6 +403,7 @@ var sharedParts = map[string]parts{
 			"WritePending":         "writeDispatchMarker",
 		},
 		left: map[string]string{
+			"MarkStart":    "internal/cli's markStart calls it, with the start and the workspace its hook runs in",
 			"NewCallerKey": "internal/cli keeps a variable of the name that its tests replace, and it holds this one",
 		},
 	},

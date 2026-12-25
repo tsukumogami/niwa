@@ -1131,7 +1131,7 @@ func TestTheGuideListsEveryReason(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\|").FindAllStringSubmatch(others, -1) {
 		named[m[1]] = true
 	}
-	for short, call := range map[string]string{"prepare": "PrepareInstance", "register": "RegisterSession", "compose": "ComposeLaunch", "resume": "ComposeResume"} {
+	for short, call := range map[string]string{"prepare": "PrepareInstance", "register": "RegisterSession", "compose": "ComposeLaunch", "resume": "ComposeResume", "confirm": "ConfirmHooks", "end hold": "EndHold"} {
 		words := slices.DeleteFunc(documentedReasons(t, call), func(w string) bool { return clidoc.LibraryReasonWord(w) != w })
 		slices.Sort(words)
 		slices.Sort(listed[short])
@@ -1154,8 +1154,9 @@ func TestTheGuideListsEveryReason(t *testing.T) {
 }
 
 // designedReasons reads the design's table of reasons: the words each built
-// call has a cross for, sorted. A design that is done moves to a folder of its
-// own under docs/designs.
+// call has a cross for, and those of ConfirmHooks and EndHold from the sentences
+// under the table, sorted. A design that is done moves to a folder of its own under
+// docs/designs.
 func designedReasons(t *testing.T) map[string][]string {
 	t.Helper()
 	const name = "DESIGN-niwa-composed-launch.md"
@@ -1180,6 +1181,16 @@ func designedReasons(t *testing.T) map[string][]string {
 				words[call] = append(words[call], w[1])
 			}
 		}
+	}
+	_, confirm, _ := strings.Cut(section, "\n`ConfirmHooks` has two: ")
+	confirm, _, _ = strings.Cut(confirm, "\n")
+	for _, w := range regexp.MustCompile("`([a-z-]+)`").FindAllStringSubmatch(confirm, -1) {
+		words["confirm"] = append(words["confirm"], w[1])
+	}
+	_, end, _ := strings.Cut(section, "\n`EndHold` has these: ")
+	end, _, _ = strings.Cut(end, ".\n")
+	for _, w := range regexp.MustCompile("`([a-z-]+)`").FindAllStringSubmatch(end, -1) {
+		words["end hold"] = append(words["end hold"], w[1])
 	}
 	for _, w := range words {
 		slices.Sort(w)

@@ -114,7 +114,7 @@ func composeResume(ctx context.Context, opts ResumeOptions) (*Launch, error) {
 	}
 
 	s := start{
-		instance: r.path, dir: r.dir, program: program, shell: opts.Shell,
+		root: r.root, instance: r.path, dir: r.dir, program: program, shell: opts.Shell,
 		env: r.env, rec: r.rec, modeFrom: r.modeFrom, session: append(slices.Clone(spec.ResumeLaunchArgs), opts.SessionID),
 	}
 	if opts.NotStarted {
@@ -138,6 +138,7 @@ func composeResume(ctx context.Context, opts ResumeOptions) (*Launch, error) {
 			return nil, err
 		}
 	}
+	launchreg.RemoveOldMarks(r.root, now())
 	return l, nil
 }
 
@@ -227,7 +228,7 @@ func settleResume(opts ResumeOptions, env []string, spec agentplan.LaunchSpec) (
 	if err := r.settleNiwa(opts.NiwaPath); err != nil {
 		return nil, err
 	}
-	if err := r.settleDir(opts); err != nil {
+	if err := r.settleDir(opts, cfg); err != nil {
 		return nil, err
 	}
 
@@ -268,13 +269,16 @@ func checkResumedRecord(root, path string, rec workspace.LaunchRecord, cfg *conf
 	if err != nil {
 		return "", bad(field(err, "dispatch profile"))
 	}
-	if err := launchplan.CheckRecord(rec, spec, cfg.Session.DispatchEnv.Passthrough, profile, ""); err != nil {
+	link := workspace.HookNiwaLink(root, filepath.Base(path))
+	if err := launchplan.CheckRecord(rec, spec, cfg.Session.DispatchEnv.Passthrough, profile, "", link); err != nil {
 		return "", bad(field(err, "contents"))
 	}
 	if err := launchplan.CheckRecordedSessionStateDir(rec); err != nil {
 		return "", bad("session-state directory")
 	}
-	if err := launchplan.CheckLinkedHooks(rec, workspace.HookNiwaLink(root, filepath.Base(path))); err != nil {
+	if err := launchplan.CheckLinkedHooks(rec, link); errors.Is(err, launchplan.ErrResumeOnlyHook) {
+		return "", enginebase.Refuse("invalid-record", "the session's launch record was written by an earlier niwa, whose start hook runs only on a resume: niwa can't confirm such a session's starts, so it can't be started again; prepare a new instance for its work")
+	} else if err != nil {
 		return "", bad(field(err, "contents"))
 	}
 	if e := rec.Environment; e != nil {
@@ -304,7 +308,11 @@ func checkResumedRecord(root, path string, rec workspace.LaunchRecord, cfg *conf
 // settleNiwa decides whether the link the hooks run niwa by has to change.
 func (r *resume) settleNiwa(niwaPath string) error {
 	link, err := workspace.PreparedHookNiwa(r.path)
-	if err != nil {
+	switch {
+	case err == nil:
+	case niwaPath == "" && !errors.Is(err, workspace.ErrLaunchStoreRefused):
+		return fmt.Errorf("reading which niwa the session's hooks run: %w; name one in NiwaPath to have it written again", err)
+	case niwaPath == "" || errors.Is(err, workspace.ErrLaunchStoreRefused):
 		return fmt.Errorf("reading which niwa the session's hooks run: %w", err)
 	}
 	if niwaPath == "" {
@@ -330,20 +338,27 @@ func (r *resume) settleNiwa(niwaPath string) error {
 }
 
 // settleDir finds the folder to start in: the instance for a session that never
-// started, else the one its conversation is in.
-func (r *resume) settleDir(opts ResumeOptions) error {
+// started, else the one its conversation is in. Either has to have the hook
+// whose mark ConfirmHooks waits for.
+func (r *resume) settleDir(opts ResumeOptions, cfg *config.WorkspaceConfig) error {
 	home := enginebase.HomeDir()
 	// Claude Code reads a relative folder from wherever it starts.
 	if home == "" || claudeconfig.IgnoredRelative(os.Getenv) {
 		return enginebase.Refuse("state-unknown", "the folder Claude Code keeps its data in can't be told, so niwa can't look for the session's conversation")
 	}
 	if opts.NotStarted {
-		return launchplan.NoConversation(home, r.path, opts.SessionID)
+		if err := launchplan.NoConversation(home, r.path, opts.SessionID); err != nil {
+			return err
+		}
+	} else {
+		found, err := launchplan.FindTranscript("resume", home, r.path, opts.SessionID, "")
+		if err != nil {
+			return err
+		}
+		r.dir = found.Dir
 	}
-	found, err := launchplan.FindTranscript("resume", home, r.path, opts.SessionID, "")
-	if err != nil {
-		return err
+	if err := launchplan.CheckStartHook(cfg, r.path, r.dir, workspace.HookNiwaLink(r.root, filepath.Base(r.path))); err != nil {
+		return enginebase.Refuse("hooks-missing", "session %s starts in %s, and niwa couldn't confirm that its hooks ran there: %v", opts.SessionID, r.dir, err)
 	}
-	r.dir = found.Dir
 	return nil
 }

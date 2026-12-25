@@ -31,6 +31,9 @@ const (
 	// ReasonSessionStarted: a program said its session never started, and the
 	// session has a conversation.
 	ReasonSessionStarted = "session-started"
+	// ReasonHooksNotConfirmed: a start hook of niwa's left no mark in the start a
+	// program asked about.
+	ReasonHooksNotConfirmed = "hooks-not-confirmed"
 )
 
 var libraryReasons = []string{
@@ -51,6 +54,7 @@ var libraryReasons = []string{
 	ReasonLockOtherInstance,
 	ReasonLockReleased,
 	ReasonSessionStarted,
+	ReasonHooksNotConfirmed,
 }
 
 // LibraryReasons returns the words only the library gives.

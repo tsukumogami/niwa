@@ -133,6 +133,7 @@ func (r Registration) LogValue() slog.Value { return slog.StringValue(r.String()
 
 // String leaves out Env and FirstMessage.
 func (l Launch) String() string {
+	l.made = nil
 	l.Env = hiddenVariables(l.Env)
 	l.FirstMessage = hiddenText(l.FirstMessage)
 	return fmt.Sprintf("%+v", plainLaunch(l))

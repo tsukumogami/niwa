@@ -2,8 +2,6 @@ package niwa
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,6 +18,9 @@ import (
 // Launch is how to start a session: run Program in Dir with Args and Env, then
 // send FirstMessage when it isn't empty. It holds the person's variables and
 // the task, so printing it, encoding it as JSON or logging it leaves both out.
+//
+// It's for one start. Compose again for the next one: ConfirmHooks can't tell
+// two processes started from the same Launch apart.
 //
 // Pass Env to the process. With none, Go starts it with the calling program's
 // own variables, credentials included.
@@ -52,11 +53,11 @@ type Launch struct {
 	// StartID is new at each compose and also in Env.
 	StartID  string
 	Warnings []string
+
+	made *composed
 }
 
 const (
-	// startIDEnv holds Launch.StartID. It's in no file.
-	startIDEnv = "NIWA_START_ID"
 	// simpleEnv turns Claude Code's hooks off, and niwa's with them.
 	simpleEnv = "CLAUDE_CODE_SIMPLE"
 	// claudeShellEnv is the shell Claude Code prefers over SHELL.
@@ -94,14 +95,20 @@ func composeLaunch(reg *Registration) (*Launch, error) {
 		return nil, fmt.Errorf("niwa has no launch description for Claude Code")
 	}
 	env, _ := launchplan.ShapeEnv(p.env, p.shape)
-	return start{
-		instance: p.path, dir: p.path, program: p.program, shell: p.shell,
+	l, err := start{
+		root: p.root, instance: p.path, dir: p.path, program: p.program, shell: p.shell,
 		env: env, rec: rec, modeFrom: p.modeFrom, session: []string{sessionIDFlag, reg.SessionID}, message: p.task,
 	}.compose(spec)
+	if err != nil {
+		return nil, err
+	}
+	launchreg.RemoveOldMarks(p.root, now())
+	return l, nil
 }
 
 // start is what a launch is composed from, a first one or a later one.
 type start struct {
+	root           string
 	instance, dir  string
 	program, shell string
 	env            []string // the caller's variables with niwa's in place
@@ -113,9 +120,13 @@ type start struct {
 
 // compose writes the settings file, last, and returns the launch.
 func (s start) compose(spec agentplan.LaunchSpec) (*Launch, error) {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return nil, fmt.Errorf("making the start's id: %w", err)
+	// A start whose marks can't be trusted could never be confirmed.
+	if err := launchreg.CheckStarts(s.root); err != nil {
+		return nil, err
+	}
+	startID, err := launchreg.NewStartID()
+	if err != nil {
+		return nil, err
 	}
 	l := &Launch{
 		Dir:                s.dir,
@@ -125,7 +136,8 @@ func (s start) compose(spec agentplan.LaunchSpec) (*Launch, error) {
 		PermissionModeFrom: s.modeFrom,
 		Model:              s.rec.Model,
 		DispatchID:         s.rec.DispatchID,
-		StartID:            hex.EncodeToString(id[:]),
+		StartID:            startID,
+		made:               &composed{root: s.root, dir: s.dir, sessionID: s.rec.SessionID, startID: startID},
 	}
 	if s.rec.Environment != nil {
 		l.PluginDirs = slices.Clone(s.rec.Environment.PluginDirs)
@@ -138,7 +150,6 @@ func (s start) compose(spec agentplan.LaunchSpec) (*Launch, error) {
 	if l.Env, dropped = launchEnv(s.env, s.shell, l.StartID); dropped {
 		l.Warnings = append(l.Warnings, simpleEnv+" is left out of the launch's variables: it turns off Claude Code's hooks, niwa's with them")
 	}
-	var err error
 	if l.Settings, err = launchreg.WriteLaunchSettings(s.instance, s.rec.Settings); err != nil {
 		return nil, err
 	}
@@ -168,7 +179,7 @@ func launchEnv(shaped []string, personShell, startID string) (env []string, simp
 	shell := false
 	for _, kv := range shaped {
 		switch name, _, _ := strings.Cut(kv, "="); name {
-		case "SHELL", startIDEnv, workspace.NiwaBinEnv:
+		case "SHELL", launchreg.StartIDEnv, workspace.NiwaBinEnv:
 		case simpleEnv:
 			simple = true
 		case claudeShellEnv:
@@ -181,5 +192,5 @@ func launchEnv(shaped []string, personShell, startID string) (env []string, simp
 	if shell {
 		env = append(env, claudeShellEnv+"="+personShell)
 	}
-	return append(env, startIDEnv+"="+startID), simple
+	return append(env, launchreg.StartIDEnv+"="+startID), simple
 }

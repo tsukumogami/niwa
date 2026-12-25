@@ -40,7 +40,7 @@ type Registration struct {
 }
 
 // RegisterSession ties the program's session to the instance and holds it: from
-// then on no removal takes the instance until a person ends the hold.
+// then on no removal takes the instance until EndHold or a person ends the hold.
 //
 // Registering the same session for the same instance and holder again returns
 // the same registration. After an error the same instance can be registered
@@ -58,12 +58,6 @@ func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterO
 		return nil, newError(enginebase.Refuse("instance-gone", "the instance isn't one PrepareInstance returned in this process"))
 	}
 	p := inst.made
-	// Claude Code reads a relative folder from wherever it starts, so niwa
-	// can't tell which conversations it has.
-	claudeDir := ""
-	if !claudeconfig.IgnoredRelative(os.Getenv) {
-		claudeDir = claudeconfig.Dir(enginebase.HomeDir(), os.Getenv)
-	}
 	held, err := launchreg.Register(launchreg.Held{
 		Root:       p.root,
 		Instance:   p.path,
@@ -75,10 +69,19 @@ func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterO
 		PreparedAt: p.at,
 		MCPServers: p.mcpServers,
 		Launch:     p.launch,
-		ClaudeDir:  claudeDir,
+		ClaudeDir:  claudeDir(),
 	})
 	if err != nil {
 		return nil, newError(err)
 	}
 	return &Registration{DispatchID: held.DispatchID, SessionID: held.SessionID, InstancePath: held.Instance, made: p}, nil
+}
+
+// claudeDir is the folder Claude Code keeps its data in, "" when it can't be
+// told: Claude Code reads a relative one from wherever it starts.
+func claudeDir() string {
+	if claudeconfig.IgnoredRelative(os.Getenv) {
+		return ""
+	}
+	return claudeconfig.Dir(enginebase.HomeDir(), os.Getenv)
 }
