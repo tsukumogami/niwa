@@ -208,7 +208,8 @@ leaves a folder the next niwa command's pass takes after the wait. One that dies
 between registering's first write and its second leaves the same and a small holder
 record. One that dies after the second and before the last leaves a held folder. It's
 freed when the program registers the same session id again, which it can do after a
-restart with a new instance; otherwise a person deletes `.niwa/dispatch-retain`. After
+restart with a new instance; otherwise a person deletes `.niwa/dispatch-retain`, since
+`EndHold` needs a finished registration. After
 the last, the session is registered, and `ComposeResume` returns its launch.
 
 All of the trial's code stays in the later steps, apart from the rule that every
@@ -280,7 +281,7 @@ sweep runs with `niwa reap` and by itself with the commands above.
 
 **The trial's build has the same sweep, but passes over a held instance.** So this limit
 covers only sessions whose instance has no hold: a registered one is safe from the trial's
-own sweep until a person ends the hold. Any other session that works in a worktree niwa's
+own sweep until the program or a person ends the hold. Any other session that works in a worktree niwa's
 worktree hook made can lose it while it's unchanged, even while the session runs. That
 takes two things: the worktree's record is a day old, and the session, when it has no
 Claude Code job entry, has written nothing to its transcript for a day. The session then
@@ -295,8 +296,8 @@ run no removal pass and no worktree sweep.
 
 1. End the session, make sure its process is gone (`niwa retire` may not notice one that
    isn't), and save any work in its folder.
-2. Delete `.niwa/launch-settings.json` in the folder, then `.niwa/dispatch-retain`. From
-   here any pass may remove the folder.
+2. Delete `.niwa/launch-settings.json` in the folder, then `.niwa/dispatch-retain` if it's
+   there: `EndHold` removes it. Once both are gone any pass may remove the folder.
 3. From a terminal, run `niwa retire <instance>`. It removes the folder and the session
    mapping, and says `removed it`. If it refuses or prints `kept by`, stop, fix what it
    names and run it again: the next step is only for a folder that's gone. Don't delete the mapping by hand first: niwa finds the folder by it.
