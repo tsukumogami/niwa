@@ -134,6 +134,10 @@ var commandSigns = [][]byte{[]byte("<command-"), []byte(subtypeCompactBoundary),
 // system entries and the user entries isDoubt found to have no label and no
 // tool result, and only those that hold a sign are decoded again: most system
 // entries record something else.
+//
+// A boundary goes by its trigger alone. Claude Code writes every one itself, so
+// the members that mark a command as its own don't say who asked for the
+// compaction.
 func commandOn(line []byte, e entry) int {
 	if e.IsSidechain || !slices.ContainsFunc(commandSigns, func(sign []byte) bool { return bytes.Contains(line, sign) }) {
 		return noCommand

@@ -54,9 +54,9 @@ and the form varies by version and by command. These forms come from issue
 
 | Form | Seen for | Claude Code |
 |------|----------|-------------|
-| a `user` entry with no origin label, its text starting `<command-name>`, with `rowSource: local` (absent on 2.1.311 and earlier) | `/model`, `/login` | `/model` on 2.1.357 |
+| a `user` entry with no origin label, its text starting `<command-name>`, with `rowSource: local` (absent on 2.1.311 and earlier) | `/model`, `/login` | `/model` on 2.1.357; `/login` not recorded |
 | the same, with no `rowSource` | `/compact` | 2.1.250 and 2.1.283 only |
-| a `system` entry, `subtype: local_command`, `isMeta: false`, the text in its top-level `content` | `/remote-control`, `/model` | `/model` on 2.1.346 |
+| a `system` entry, `subtype: local_command`, `isMeta: false`, the text in its top-level `content` | `/remote-control`, `/model` | `/model` on 2.1.346; `/remote-control` not recorded |
 | a `user` entry with `origin.kind: human`, its text starting `<command-message>` | a skill's command | not recorded |
 | a `system` entry, `subtype: compact_boundary`, `compactMetadata.trigger: auto` | a compaction Claude Code started | not recorded |
 

@@ -2384,23 +2384,30 @@ prompt also holds a session like this: it can't be woken until a full quiet
 period after that prompt.
 
 <a id="typed-commands"></a>
-**A slash command.** A command a person types, such as `/model`, leaves an
-entry with no label that says who sent it, and so does a compaction they ask
+**A slash command.** A command a person types, such as `/model`, usually leaves
+an entry with no label that says who sent it, and so does a compaction they ask
 for. niwa can't tell either from one a script sent, so it takes both as entries
 that may be a person's: the wake waits until 15 minutes after the entry's time,
 [removal keeps the session](ephemeral-session-instances.md) for 72 hours from
-it, and the wake count is left as it stands. Five kinds hold nothing:
+it, and the wake count is left as it stands. A command whose entry has a
+person's label, as a skill's can, counts as any other turn of theirs. Five
+kinds hold nothing:
 
-- a compaction Claude Code started by itself (`trigger` is `auto`);
-- an entry Claude Code marks as written by itself;
+- a compaction Claude Code started by itself. Only its `trigger` counts: `auto`
+  holds nothing, and anything else, or none, may be a person's;
+- a command whose entry Claude Code marks as written by itself;
 - a command that another program's label says it sent;
 - a command that opened the transcript. It never counts, since a session's
   first prompt comes from whatever started the session, and says nothing about
-  a person being there later;
+  a person being there later. niwa reads the transcript the session writes now,
+  so when a session goes on in a new one, a command a person typed first there
+  is missed too;
 - the first command within 30 seconds after a prompt niwa sent, when no turn in
   the transcript is that prompt. niwa takes it for its own prompt, so it misses
   a person who typed a command in those 30 seconds when niwa's prompt never
-  arrived.
+  arrived. In a [long transcript](#long-transcripts) where niwa finds no
+  person's turn, such a command holds the wake all the same, as every prompt of
+  niwa's does there.
 
 There are two limits. A skill the model runs by itself may leave an entry like a
 typed command's, and then it holds a wake for up to 15 minutes, and removal for
@@ -2416,7 +2423,9 @@ the session down; until then the decision is `cant-tell`. niwa's own last
 prompt holds here too, so a long session is left alone for 30 minutes after
 niwa last woke it. That wait only delays the decision: the next pass decides
 again. A typed command counts here too, so the watcher can leave a long session
-alone for up to 30 minutes after one. On a transcript niwa reads whole it isn't
+alone for up to 30 minutes after one. This rule is the only place where the
+watcher looks at such a command. When niwa read the transcript whole, or found a
+person's turn or answer in the part it read, a command typed after that isn't
 counted, so a session can be decided as one nobody is in while someone has only
 typed commands.
 
