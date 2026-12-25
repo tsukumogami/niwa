@@ -1861,9 +1861,9 @@ command that can't answer, the wake stays owed and the pass writes its line,
 on every pass as for a dialog. The stop ended the dialog, so this request,
 from the pass and from the act that finishes the wake, names the dialog's
 `kind` with `call_id` `""`, and `first_seen` is normally
-`0001-01-01T00:00:00Z`. After a restart that lost the outcome of the act that
-stopped the session, it can be the time the dialog was first seen instead.
-The wake is still dropped a day after the stop, so a
+`0001-01-01T00:00:00Z`. When an act's outcome was lost, to a restart or to a
+kept state that couldn't be written, it can be the time the dialog was first
+seen instead. The wake is still dropped a day after the stop, so a
 command that gives a later `since` at every ask never has the session woken,
 and neither is one that turns auto in that day's last 10 minutes.
 
