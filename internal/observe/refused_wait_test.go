@@ -3,8 +3,11 @@ package observe
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -444,5 +447,73 @@ func TestTheWaitMovesWithTheSessionsID(t *testing.T) {
 				t.Fatalf("refused_at under the new id = %v, want %v", got, at)
 			}
 		})
+	}
+}
+
+// TestAnOlderReaderTakesAStateWithARefusal reads a state that holds both
+// refusal times the way a niwa from before them does, by the fields it knows,
+// and reads back what that niwa writes: the times are gone, so the next pass
+// tries again, and nothing else has changed.
+func TestAnOlderReaderTakesAStateWithARefusal(t *testing.T) {
+	type olderWake struct {
+		StoppedAt time.Time `json:"stopped_at"`
+		TurnID    string    `json:"turn_id"`
+		Class     Class     `json:"class,omitempty"`
+	}
+	type olderState struct {
+		Schema      string      `json:"schema"`
+		Class       Class       `json:"class,omitempty"`
+		FirstSeen   time.Time   `json:"first_seen,omitzero"`
+		LastDialog  time.Time   `json:"last_dialog,omitzero"`
+		Attempts    int         `json:"attempts"`
+		LastAttempt time.Time   `json:"last_attempt,omitzero"`
+		Wakes       []time.Time `json:"wakes,omitempty"`
+		InFlight    time.Time   `json:"in_flight,omitzero"`
+		PendingWake *olderWake  `json:"pending_wake,omitempty"`
+		Updated     time.Time   `json:"updated"`
+		CallID      string      `json:"call_id,omitempty"`
+	}
+	home := testHome(t, sessA)
+	at := armAt
+	want := UnstickState{
+		Schema: UnstickSchema, Class: ClassPermissionPrompt, CallID: "toolu_1",
+		FirstSeen: at.Add(-time.Hour), LastDialog: at, Attempts: 1, LastAttempt: at.Add(-2 * time.Hour),
+		Wakes:       []time.Time{at.Add(-2 * time.Hour)},
+		PendingWake: &PendingWake{StoppedAt: at.Add(-time.Hour), TurnID: "turn-1", Class: ClassPermissionPrompt},
+		Updated:     at,
+	}
+	kept, pw := want, *want.PendingWake
+	kept.RefusedAt, pw.RefusedAt = at, at
+	kept.PendingWake = &pw
+	if err := WriteUnstickState(home, sessA, kept); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(UnstickDir(home), sessA+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), `"refused_at"`); n != 2 {
+		t.Fatalf("the state holds %d refusal times, want 2:\n%s", n, data)
+	}
+	var older olderState
+	if err := json.Unmarshal(data, &older); err != nil {
+		t.Fatalf("an older reader can't read the state: %v", err)
+	}
+	if older.Schema != "niwa.observe.unstick/v1" {
+		t.Fatalf("schema = %q, which an older reader refuses", older.Schema)
+	}
+	if data, err = json.Marshal(older); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadUnstickState(home, sessA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after an older niwa wrote it the state is\n%+v\nwant\n%+v", got, want)
 	}
 }

@@ -76,8 +76,8 @@ const (
 	// WhyNoAuthority is an act niwa's authority check refused: the session
 	// isn't its instance's dispatched session with a usable record, or its
 	// level leaves its decisions to a dispatcher or a person. It is
-	// cant-tell: authority can change in place, so the next pass decides
-	// again.
+	// cant-tell: authority can change in place, so the act is tried again, no
+	// sooner than RefusedWait later.
 	WhyNoAuthority DecisionReason = "no-authority"
 	// WhyCaseChanged refuses an act whose re-check read the session's needs
 	// again and found the dialog's case is no longer the one the pass that
@@ -393,7 +393,7 @@ type decisionWordRow struct {
 // when a Decision constant is missing here.
 var decisionWords = []decisionWordRow{
 	{DecisionLeave, "the session is left as it is for the reason the line names"},
-	{DecisionCantTell, "the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass"},
+	{DecisionCantTell, "the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass, but as a rule tries an act that was refused before it stopped or woke anything again no sooner than 10 minutes later"},
 	{DecisionAct, "the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered`"},
 	{DecisionWouldAct, "the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, and with a cause word it would have brought a stopped or stalled session back, neither of which it does yet on any host"},
 }
