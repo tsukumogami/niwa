@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -66,10 +67,33 @@ func unseenLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.
 	if !sameDir(entry.Root, workspaceRoot) {
 		return fmt.Errorf("the entry for this workspace's name in niwa's own configuration (%s) is for another directory", machineConfigName())
 	}
+	if err := sourceMatches(workspaceRoot, entry.SourceURL); err != nil {
+		return err
+	}
 	if gc.GlobalConfig.Repo != "" && personalDir != "" {
 		if _, err := os.Stat(personalDir); err != nil {
 			return fmt.Errorf("the personal config registered on this machine could not be looked at: %w", config.PathLast(err))
 		}
+	}
+	return nil
+}
+
+// sourceMatches is nil when the source the registry holds for the workspace
+// leads to the overlay its config's own record of where it was fetched from
+// leads to. `niwa apply` takes an entry over from another workspace of the same
+// name with the source it had, so the directory alone doesn't settle it. A
+// config that wasn't fetched has no such record.
+func sourceMatches(workspaceRoot, registered string) error {
+	fetched, err := workspace.ReadProvenance(filepath.Join(workspaceRoot, config.ConfigDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("where the workspace config came from could not be read: %w", config.PathLast(err))
+	}
+	want, _ := config.DeriveOverlayURL(fetched.SourceURL)
+	if got, _ := config.DeriveOverlayURL(registered); got != want {
+		return fmt.Errorf("the entry for this workspace in niwa's own configuration (%s) names another source than the one its config was fetched from", machineConfigName())
 	}
 	return nil
 }

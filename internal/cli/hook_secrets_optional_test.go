@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -219,6 +220,60 @@ func TestRemovalGateNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 		}
 	}
 	assertNotStarted(t, names)
+}
+
+// niwa apply takes over an entry another workspace of the same name wrote, with
+// that one's source. The config's own record of where it came from shows it.
+func TestRemovalGateKeepsWhenTheRegisteredSourceIsAnothers(t *testing.T) {
+	const own = "https://github.com/myorg/dot-niwa.git"
+	overlay, _ := config.DeriveOverlayURL(own)
+	for name, c := range map[string]struct {
+		registered string
+		allowed    bool
+	}{
+		"no source":            {"", false},
+		"another source":       {"https://github.com/other/dot-niwa.git", false},
+		"its own":              {own, true},
+		"its own, other words": {"myorg/dot-niwa", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := optionalWorkspace(t, "")
+			probeRegistry(t, strings.TrimSuffix(probeEntry("test-ws", root), "\n")+fmt.Sprintf("source_url = %q\n", c.registered))
+			// Its overlay is here and doesn't name the key, and so is the other's.
+			for _, u := range []string{overlay, "other/dot-niwa-overlay"} {
+				dir, err := config.OverlayDir(u)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), []byte("[env.vars]\nOTHER_KEY = \"x\"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := workspace.WriteProvenance(filepath.Join(root, config.ConfigDir), workspace.Provenance{
+				SourceURL: own, Owner: "myorg", Repo: "dot-niwa", ResolvedCommit: "abc",
+				FetchedAt: time.Now(), FetchMechanism: workspace.FetchMechanismGitClone,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			appendConfigText(t, root, absentDecls)
+			body, names := namesGate(t, `optional_secrets = ["SPARE_KEY"]`)
+			appendBeforeRemoveConfig(t, root, body)
+
+			allowed, reason, out := askGate(t, root)
+			if allowed != c.allowed {
+				t.Fatalf("allowed %v, want %v: %s\n%s", allowed, c.allowed, reason, out)
+			}
+			if !c.allowed {
+				if want := "names another source"; !strings.Contains(out, want) {
+					t.Errorf("printed %q, want it to say %q", out, want)
+				}
+				assertNotStarted(t, names)
+			}
+		})
+	}
 }
 
 // A name on secrets keeps the path as before, whatever the machine's config

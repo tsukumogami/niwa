@@ -3037,7 +3037,8 @@ Anything niwa can't be sure of is the second kind. That includes:
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one, so
   its absence usually means the command runs with another `XDG_CONFIG_HOME` than
   the shell the workspace was set up in. An entry of the same name for another
-  directory counts as none.
+  directory, or with another source than the workspace config was fetched from,
+  counts as none.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.
