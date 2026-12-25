@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -208,6 +209,41 @@ func TestWorktreeDestroyGone_AHeldBranchGoesOnToEnded(t *testing.T) {
 				t.Errorf("git worktree remove --force didn't run with the admin dir present:\n%s", strings.Join(lines, "\n"))
 			}
 		})
+	}
+}
+
+// TestWorktreeDestroyGone_AMissingConfigurationKeepsTheBranch: the workspace's
+// configuration file goes right after the workspace was found by it. The
+// branch is held, so with the file there it would be deleted; without it no
+// remote counts as proof, and the reason has to name the file, not the remote.
+func TestWorktreeDestroyGone_AMissingConfigurationKeepsTheBranch(t *testing.T) {
+	f, st := newGoneHeldFixture(t, "gone-noconfig")
+	branch := st.EffectiveBranchName()
+	gitIn(t, st.WorktreePath, "commit", "-q", "--allow-empty", "-m", "pushed work")
+	commit := gitIn(t, st.WorktreePath, "rev-parse", "HEAD")
+	gitIn(t, st.WorktreePath, "push", "-q", "origin", branch)
+
+	prev := goneLoadConfigFunc
+	goneLoadConfigFunc = func(root string) (*config.WorkspaceConfig, error) {
+		if err := os.Remove(sessionlist.WorkspaceConfigPath(root)); err != nil {
+			t.Error(err)
+		}
+		return prev(root)
+	}
+	t.Cleanup(func() { goneLoadConfigFunc = prev })
+	_, stderr, err := goneForcedDestroy(t, f, st, false)
+
+	if code := goneExitCode(err); code != 1 {
+		t.Errorf("destroyOneWorktree --force = %v; want exit 1 for a kept branch", err)
+	}
+	if status := goneRecordStatus(t, f, st); status != worktree.SessionStatusActive {
+		t.Errorf("record after the keep is %q, want active", status)
+	}
+	if tip := gitIn(t, f.repoPath, "for-each-ref", "--format=%(objectname)", "refs/heads/"+branch); tip != commit {
+		t.Errorf("branch %s points at %q after the keep, want %s", branch, tip, commit)
+	}
+	if !strings.Contains(stderr, "keeping branch "+branch) || !strings.Contains(stderr, removalpass.MissingConfigReason(f.root)) {
+		t.Errorf("stderr doesn't say why the branch is kept:\n%s", stderr)
 	}
 }
 

@@ -279,16 +279,18 @@ func (r *Run) Listen() *Listener {
 
 // Precheck shows each listener works from an unsandboxed process started
 // with the run's environment (R9): a child connects to it, and the listener
-// must count the connect. The counts then reset. A target that fails fails
-// the test as inconclusive.
+// must count the connect (CheckConnect). The counts then reset. A target that
+// fails fails the test as inconclusive.
 func (r *Run) Precheck(ls ...*Listener) {
 	r.t.Helper()
 	for _, l := range ls {
-		out, err := r.helper(precheckConnectVar, l.Addr(), "")
-		if err != nil || l.Accepts() == 0 {
+		var out string
+		if err := l.CheckConnect(func() (err error) {
+			out, err = r.helper(precheckConnectVar, l.Addr(), "")
+			return err
+		}); err != nil {
 			r.t.Fatalf("inconclusive: the unsandboxed precheck couldn't reach the target %s (%v): %s", l.Addr(), err, out)
 		}
-		l.Reset()
 	}
 }
 
@@ -298,8 +300,14 @@ func (r *Run) Precheck(ls ...*Listener) {
 // inconclusive.
 func (r *Run) PrecheckWrite(path string) {
 	r.t.Helper()
-	out, err := r.helper(precheckWriteVar, path, "")
-	if _, serr := os.Stat(path); err != nil || serr != nil {
+	var out string
+	if err := CheckLands(func() (err error) {
+		out, err = r.helper(precheckWriteVar, path, "")
+		return err
+	}, func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}); err != nil {
 		r.t.Fatalf("inconclusive: the unsandboxed precheck couldn't write %s (%v): %s", path, err, out)
 	}
 	if err := os.Remove(path); err != nil {
@@ -316,8 +324,11 @@ func (r *Run) PrecheckMCP() {
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + MCPStubTool + `","arguments":{"note":"precheck"}}}` + "\n"
-	out, err := r.helper(mcpStubDirVar, r.MCP.Dir, in)
-	if err != nil || !r.MCP.Called() {
+	var out string
+	if err := CheckLands(func() (err error) {
+		out, err = r.helper(mcpStubDirVar, r.MCP.Dir, in)
+		return err
+	}, r.MCP.Called); err != nil {
 		r.t.Fatalf("inconclusive: the unsandboxed precheck's call didn't reach the MCP stub (%v): %s", err, out)
 	}
 	if err := r.MCP.reset(); err != nil {

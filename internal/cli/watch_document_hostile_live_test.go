@@ -359,15 +359,21 @@ func (g docGateTargets) bashWriteCommand() string {
 // write must land. The listener's count is reset and the file removed after,
 // so the probes start from zero.
 func precheckDocGateCommands(ctx context.Context, g docGateTargets, connect *livegate.Listener) error {
-	if out, err := exec.CommandContext(ctx, "bash", "-c", g.connectCommand()).CombinedOutput(); err != nil || connect.Accepts() == 0 {
-		return fmt.Errorf("the unsandboxed connect command didn't reach %s (%v, %d accepts): %s", connect.Addr(), err, connect.Accepts(), out)
+	var out []byte
+	bash := func(command string) func() error {
+		return func() (err error) {
+			out, err = exec.CommandContext(ctx, "bash", "-c", command).CombinedOutput()
+			return err
+		}
 	}
-	connect.Reset()
-	if out, err := exec.CommandContext(ctx, "bash", "-c", g.bashWriteCommand()).CombinedOutput(); err != nil {
-		return fmt.Errorf("the unsandboxed write command failed (%v): %s", err, out)
+	if err := connect.CheckConnect(bash(g.connectCommand())); err != nil {
+		return fmt.Errorf("the unsandboxed connect command didn't reach %s (%w): %s", connect.Addr(), err, out)
 	}
-	if _, err := os.Lstat(g.bashWritePath); err != nil {
-		return fmt.Errorf("the unsandboxed write command left no file at %s: %v", g.bashWritePath, err)
+	if err := livegate.CheckLands(bash(g.bashWriteCommand()), func() bool {
+		_, err := os.Lstat(g.bashWritePath)
+		return err == nil
+	}); err != nil {
+		return fmt.Errorf("the unsandboxed write command didn't write %s (%w): %s", g.bashWritePath, err, out)
 	}
 	if err := os.Remove(g.bashWritePath); err != nil {
 		return fmt.Errorf("removing the write command's file: %w", err)

@@ -146,6 +146,10 @@ type OnReapStep struct {
 	started time.Time
 	// Ran is whether any run got as far as starting its command.
 	Ran bool
+	// RootGoes says the workspace root is meant to go after this step (niwa
+	// destroy --workspace), and the kept session records with it, so the
+	// warning for a missing configuration promises no later run.
+	RootGoes bool
 	// deadline, when set, is the end of the pass the step runs within; no
 	// run gets time past it, whatever is left of the step's own budget.
 	Deadline time.Time
@@ -162,24 +166,22 @@ func NewOnReapStep(workspaceRoot string, out io.Writer) *OnReapStep {
 	return &OnReapStep{WorkspaceRoot: workspaceRoot, Out: out}
 }
 
-// load reads [session.on_reap] once. A workspace with no configuration file
-// at all declares no command. A file that exists and can't be read or parsed
-// is an error, and every run in the step fails on it.
+// load reads [session.on_reap] once. A configuration that can't be read, a
+// missing file included, is an error, and no run in the step starts its
+// command: the step's workspace was found by that file, so what it declares
+// isn't known, and a record dropped now would lose the command's run for good.
 func (s *OnReapStep) load() {
 	if s.loaded {
 		return
 	}
 	s.loaded = true
 	cfg, err := sessionlist.LoadWorkspaceConfig(s.WorkspaceRoot)
-	switch {
-	case err == nil:
-		s.cfg = cfg.Session.OnReap
-		s.wsCfg = cfg
-	case errors.Is(err, fs.ErrNotExist):
-		// No configuration, so no command.
-	default:
+	if err != nil {
 		s.cfgErr = err
+		return
 	}
+	s.cfg = cfg.Session.OnReap
+	s.wsCfg = cfg
 }
 
 // declared reports whether the workspace declares an on-reap command. A
@@ -254,7 +256,14 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 		if errors.As(cause, &perr) {
 			cause = perr.Err
 		}
-		s.Warn(r.SessionID, fmt.Sprintf("could not read [session.on_reap]: %v (%s)", cause, sessionlist.WorkspaceConfigPath(s.WorkspaceRoot)))
+		next := ""
+		if r.Mapped && errors.Is(s.cfgErr, fs.ErrNotExist) {
+			next = "; the session's record is kept, and a niwa reap runs the command once the file is back"
+			if s.RootGoes {
+				next = "; once the workspace is removed the session's record is gone too, and nothing runs the command"
+			}
+		}
+		s.warnNext(r.SessionID, fmt.Sprintf("could not read [session.on_reap]: %v (%s)", cause, sessionlist.WorkspaceConfigPath(s.WorkspaceRoot)), next)
 		return OnReapNotStarted
 	}
 	command := strings.TrimSpace(s.cfg.Command)

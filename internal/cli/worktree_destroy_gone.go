@@ -48,6 +48,10 @@ func (e *goneKeepRefusal) Unwrap() error { return e.err }
 // RefusalReason is the word emitRefusalIfJSON puts in the document.
 func (e *goneKeepRefusal) RefusalReason() string { return e.word }
 
+// goneLoadConfigFunc loads the workspace configuration for judgeGoneWorktree.
+// A variable so a test can take the file away after the workspace was found.
+var goneLoadConfigFunc = sessionlist.LoadWorkspaceConfig
+
 // judgeGoneWorktree runs before a forced `niwa worktree destroy` of one
 // session, on the --by-path route too. It acts only when the destroy is
 // forced, the session record reads Active, its fields pass
@@ -119,12 +123,13 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	if class.WorkspaceRoot == "" {
 		return goneJudgement{}, keep("the workspace root can't be found for this instance")
 	}
-	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(class.WorkspaceRoot)
-	if cfgErr != nil && !errors.Is(cfgErr, fs.ErrNotExist) {
-		return goneJudgement{}, keep("the workspace configuration can't be read: " + cfgErr.Error())
+	// A missing file keeps too: the workspace root was just found by it.
+	cfg, cfgErr := goneLoadConfigFunc(class.WorkspaceRoot)
+	if errors.Is(cfgErr, fs.ErrNotExist) {
+		return goneJudgement{}, keep(removalpass.MissingConfigReason(class.WorkspaceRoot))
 	}
 	if cfgErr != nil {
-		cfg = nil
+		return goneJudgement{}, keep("the workspace configuration can't be read: " + cfgErr.Error())
 	}
 
 	env := removalpass.NewRemovalEnv(class.WorkspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))

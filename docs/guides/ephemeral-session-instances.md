@@ -2826,11 +2826,11 @@ review whose session is gone. **Where it doesn't:** `niwa reset`, `niwa destroy
 a failed dispatch's rollback. None of those removes a session niwa knows by id.
 
 **Configuration.** niwa reads `[session.on_reap]` from
-`.niwa/workspace.toml` when it removes a session. A workspace with no
-configuration file at all declares no command: nothing runs and the mapping is
-dropped as before. A file that exists but can't be read or parsed runs no
-command for any session that step removes, with the warning line; the
-mappings are kept with their counts as they were until the file is fixed.
+`.niwa/workspace.toml` when it removes a session. A file that is missing, or
+that can't be read or parsed, runs no command for any session that step
+removes, with the warning line; the mappings are kept with their counts as they
+were. Once the file is back, the next reap runs the command for each mapping it
+kept.
 
 ## The pre-removal command
 
@@ -2914,8 +2914,8 @@ session, or when it can't tell what the configuration gives (see "Settings for
 the removal commands" below).
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
-timeout, a command that can't start, or a configuration file that can't be read
-keeps the path for this removal. The instance and its mapping are left exactly
+timeout, a command that can't start, or a configuration file that is missing or
+can't be read keeps the path for this removal. The instance and its mapping are left exactly
 as they were, including the on-reap failure count, so the next reap asks again.
 niwa prints one line on the step's standard error:
 
@@ -2940,6 +2940,27 @@ or something other than niwa killed it, because the shell carries on and exits
 0. (niwa's own timeout kills the shell with the check, so that still keeps.)
 Let the check's own status be the answer: make it the last thing the command
 runs, or start it with `exec`.
+
+**A missing configuration file.** When `.niwa/workspace.toml` is missing as the
+command is looked up, niwa can't tell what it declared, so it keeps:
+
+```
+niwa: kept <instance>: could not check: could not read [session.before_remove]: <root>/.niwa/workspace.toml is missing; run niwa list from inside the workspace, which puts back a copy an interrupted refresh left aside, then run the command again, or restore the file
+```
+
+An interrupted refresh leaves the whole directory in `.niwa.prev`, and
+`niwa list`, run inside the workspace or one of its instances, puts it back. If
+the file is gone for good, niwa doesn't find the workspace until you restore it.
+The smallest file that works is
+
+```toml
+[workspace]
+name = "my-workspace"
+```
+
+It declares no command, so nothing is asked before a removal from then on. Put
+your own `[session.before_remove]` back first if something may still need an
+instance.
 
 **Bounds.** Each run gets its timeout, and on timeout the whole process group is
 killed. One step's runs are sequential and share a 30-second budget: each run's
