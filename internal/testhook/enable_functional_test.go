@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Run with go test -tags niwa_functional ./internal/testhook/.
+// Run with make test-tagged.
 
 // enableForTest turns the hooks on for one test. Those tests aren't parallel:
 // the switch is the process's.

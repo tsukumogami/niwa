@@ -41,18 +41,22 @@ const (
 	// VerdictNone is no new outcome record within ProofWait: a pass already
 	// held the lock, or the proof pass is still running.
 	VerdictNone Verdict = "none"
+	// VerdictSkipped is an install told not to run the proof pass.
+	VerdictSkipped Verdict = "skipped"
 )
 
 // InstallResult is how an install's proof came out.
 type InstallResult struct {
 	Verdict Verdict
-	// Status is the proof pass's outcome record; nil for VerdictNone.
+	// Status is the proof pass's outcome record; nil for VerdictNone and
+	// VerdictSkipped.
 	Status *watch.PassStatus
 }
 
 // Installer runs the install sequence for one driver: note the time, Load,
 // Prove, wait for an outcome record that started at or after the noted time,
-// then Arm, or roll back with Unload and the record files. The caller has
+// then Arm, or roll back with Unload and the record files. SkipProof leaves
+// out Prove and the wait. The caller has
 // already written the install record (the cron proof pass reads it) and,
 // for a driver with a log, created the log.
 type Installer struct {
@@ -63,6 +67,10 @@ type Installer struct {
 	ReadStatus func() (*watch.PassStatus, error)
 	// Wait overrides ProofWait when positive.
 	Wait time.Duration
+	// SkipProof arms without Prove and without a wait, for a proof pass the
+	// caller knows would be refused. It isn't for launchd, where Load starts
+	// the proof pass.
+	SkipProof bool
 }
 
 // ProofFailedError is a proof whose outcome ReadStatus gave as failed: a
@@ -97,10 +105,13 @@ func (in Installer) Install(ctx context.Context, spec Spec) (InstallResult, erro
 	if err := in.Driver.Load(ctx, spec); err != nil {
 		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("loading the %s unit: %w", in.Driver.Name(), err))
 	}
-	if err := in.Driver.Prove(ctx, spec); err != nil {
-		return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("starting the %s: %w", spec.firstRun(), err))
+	res := InstallResult{Verdict: VerdictSkipped}
+	if !in.SkipProof {
+		if err := in.Driver.Prove(ctx, spec); err != nil {
+			return InstallResult{}, in.rollback(ctx, spec, fmt.Errorf("starting the %s: %w", spec.firstRun(), err))
+		}
+		res = in.waitForVerdict(clock, since)
 	}
-	res := in.waitForVerdict(clock, since)
 	if res.Verdict == VerdictFailed {
 		return res, in.rollback(ctx, spec, &ProofFailedError{Status: res.Status, run: spec.firstRun()})
 	}

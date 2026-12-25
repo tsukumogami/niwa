@@ -142,9 +142,10 @@ const (
 // These release: a person's turn no ledger entry claims, a person's answer to
 // a permission prompt, and a turn claimed by a Deliberate entry itself newer
 // than since. These don't: a turn labelled as somebody else's (a self-wake,
-// another session's message, a task notification, the harness), and a turn
-// claimed by any other entry, one written before since included, whose turn
-// may land after it. Everything else dated after since leaves it in doubt: an
+// another session's message, a task notification, the harness), an answer to a
+// permission prompt that isn't a person's (personAnswered), and a turn claimed
+// by any other entry, one written before since included, whose turn may land
+// after it. Everything else dated after since leaves it in doubt: an
 // ambiguous or unattributed turn, the transcript's opening turn, a turn or
 // answer dated more than FutureSlack after now, and every Doubt. So does a
 // read that doesn't reach back to since.

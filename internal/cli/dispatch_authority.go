@@ -57,7 +57,7 @@ const (
 	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
 	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
 	dispatchMCPServerUsage   = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
-	dispatchPassOnFlagUsage  = "give this dispatch the right to grant a named authority (merge-pr, close-issue, cut-release) to the sessions it dispatches, without holding it itself; repeatable, and a comma list splits. Only a person at a terminal gives it, inside the grant ceiling and what the dispatcher holds, or nothing launches"
+	dispatchPassOnFlagUsage  = "give this dispatch the right to grant a named authority (merge-pr, close-issue, cut-release) to the sessions it dispatches, without holding it itself; repeatable, and a comma list splits. Only a person gives it, inside the grant ceiling and what the dispatcher holds, or nothing launches"
 	dispatchParentFromHelp   = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
 )
 
@@ -92,6 +92,8 @@ var writeAuthorityRecordFunc = workspace.WriteAuthorityRecord
 // links, the principal, and the purpose, which (2e) resolves beside the
 // principal from the same parent entry.
 type dispatchAuthority struct {
+	// act is whose act the dispatch is (callerplace.WhoseAct).
+	act     attribution.Attribution
 	request authority.Request
 	// passOn is the pass-on right --pass-on asked for, in R3 order, empty
 	// without the flag. Dispatch adds it to the child's record through
@@ -128,13 +130,9 @@ type dispatchAuthority struct {
 	// reasons is the reason seam's answer for the resolved grant, one per
 	// authority (grantReasons). stampDispatchRecord writes it into the record.
 	reasons map[authority.Authority]authority.GrantReason
-	// callerAgent is true when atRoot holds the caller as an agent session
-	// for any reason but a missing terminal alone: an agent variable, a
-	// caller key, an agent ancestor, or ancestors that can't be read, which
-	// fails closed even for a person at a terminal. A caller whose only mark
-	// is a missing terminal is left out, since niwa can't tell it from a
-	// scheduled job or an app. warnUnlinkedWorker reads it, since its
-	// warning speaks to an agent session.
+	// callerAgent is true when the dispatch is held as an agent session's.
+	// warnUnlinkedWorker reads it, since its warning speaks to an agent
+	// session.
 	callerAgent bool
 }
 
@@ -257,20 +255,19 @@ func parsePassOn(values []string) ([]authority.Authority, error) {
 	return out, nil
 }
 
-// passOnCaller refuses a --pass-on dispatch whose caller isn't a person at a
-// terminal: a dispatched session its caller key identifies with
-// person-only, and any other caller (unplaced, or an agent niwa can't
-// identify) with caller-unplaced, the words niwa authority change gives for
-// the same callers.
+// passOnCaller refuses a --pass-on dispatch that isn't a person's act: a
+// dispatched session niwa identifies with person-only, and an agent session
+// it can't identify with caller-unplaced, the words niwa authority change
+// gives for the same callers.
 func passOnCaller(a attribution.Attribution) error {
 	switch {
 	case a.Kind == attribution.Person:
 		return nil
 	case a.Identified():
-		const detail = "a session asked to give the pass-on right, which only a person at a terminal gives; nothing was created or launched"
+		const detail = "a session asked to give the pass-on right, which only a person gives; nothing was created or launched"
 		return &dispatchRefusal{err: refuse("%s: %s", clidoc.ReasonPersonOnly, detail), reason: clidoc.ReasonPersonOnly, detail: detail}
 	}
-	const detail = "only a person at a terminal gives the pass-on right, and niwa can place this caller neither as a person nor as a dispatched session its caller key identifies; nothing was created or launched"
+	const detail = "an agent session asked to give the pass-on right, which only a person gives, and niwa can't match that session to one it dispatched in this workspace; nothing was created or launched"
 	return &dispatchRefusal{err: refuse("%s: %s", clidoc.ReasonCallerUnplaced, detail), reason: clidoc.ReasonCallerUnplaced, detail: detail}
 }
 
@@ -467,8 +464,9 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// Only a person gives the pass-on right: the caller is placed before any
 	// bound is read, so a session asking is refused with person-only
 	// whatever else its request holds.
+	act := callerplace.WhoseAct(dispatchCaller(workspaceRoot))
 	if len(passOn) > 0 {
-		if err := passOnCaller(dispatchPlace(workspaceRoot)); err != nil {
+		if err := passOnCaller(placedAct(workspaceRoot, act)); err != nil {
 			return nil, err
 		}
 	}
@@ -484,6 +482,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		return nil, err
 	}
 	auth := &dispatchAuthority{
+		act:       act,
 		passOn:    passOn,
 		request:   req,
 		policy:    policy,
@@ -498,8 +497,12 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// The child may hold no named authority its dispatcher doesn't and run at
 	// no wider level, refused here with the rest of (2e), before anything
 	// exists. With no --level it takes the dispatcher's when that is narrower.
-	caller = caller.atRoot(workspaceRoot).attended(warn, "dispatch", workspaceRoot, dispatchUnattendedRoute)
-	auth.callerAgent = caller.RootAgent && !caller.Unattended
+	if act.IsPerson() {
+		caller = caller.asPerson()
+	} else {
+		caller = caller.asAgent(workspaceRoot, act)
+	}
+	auth.callerAgent = caller.RootAgent
 	auth.cap = callerCap(authcheck.GrantResolver{Root: workspaceRoot, Policy: policy}, caller, parent, cwdInstance, cwdInInstance)
 	if auth.resolved, err = authority.CapByDispatcher(resolved, req, auth.cap); err != nil {
 		return nil, authorityRefusal{err}
@@ -521,14 +524,22 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	auth.reasons = grantReasons(policy, req, auth.resolved.Grant)
 	// A caller whose session isn't verified holds none, and its parent
 	// session is recorded as stripped rather than as the session it named:
-	// that name is what couldn't be trusted.
+	// that name is what couldn't be trusted. A caller key is checked, so
+	// inside an instance the session it identifies is the parent whatever
+	// the variable says. The links and the principal's trust follow from
+	// that; what the dispatch may hold was settled above.
 	callerID, callerStripped := caller.ID(), caller.Stripped()
-	if !cwdInInstance && caller.RootAgent {
+	keyed := caller.keyBoundSession(authcheck.GrantResolver{Root: workspaceRoot, Policy: policy})
+	keyedInInstance := cwdInInstance && keyed != ""
+	if keyedInInstance {
+		callerID, callerStripped = keyed, false
+	} else if !cwdInInstance && caller.RootAgent {
 		callerID, callerStripped = caller.KeySession, false
 	}
-	unverified := !callerStripped && auth.cap != nil && auth.cap.Stripped != ""
-	if caller.Unattended {
-		fmt.Fprintf(warn, "niwa dispatch: warning: the dispatch holds no authority, and its parent session is recorded as stripped: %s\n", caller.RootReason)
+	holdsNone := auth.cap != nil && auth.cap.Stripped != ""
+	unverified := !callerStripped && !keyedInInstance && holdsNone
+	if keyedInInstance && holdsNone {
+		fmt.Fprintf(warn, "niwa dispatch: warning: the dispatch holds no named authority, and its parent session is recorded as the one the caller key identifies: %s\n", auth.cap.Stripped)
 	} else if callerStripped {
 		fmt.Fprintf(warn, "niwa dispatch: warning: %s is set but no calling session resolves, so the parent session is recorded as stripped and the dispatch holds no named authority\n", caller.Marker)
 	} else if unverified {
@@ -538,11 +549,8 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	declared, _ := gc.Principal()
 	in := gatherLineageInputs(workspaceRoot, callerID, cwdInstance, cwdInInstance, auth.parentID, parentSrc, declared)
 	in.CallerStripped = callerStripped || unverified
-	// Only an actual caller key match binds a root caller: atRoot set
-	// KeySession from the one mapping whose recorded hash the key matched,
-	// and callerCap found that session's dispatch. The session variable
-	// never sets this.
-	in.CallerKeyMatched = !cwdInInstance && caller.RootAgent && caller.KeySession != "" && !in.CallerStripped
+	// Only an actual caller key match sets this, never the session variable.
+	in.CallerKeyMatched = keyed != "" && !in.CallerStripped
 	auth.parentSession, auth.parentDispatch, auth.principal = lineage.Resolve(in)
 	var overridden bool
 	auth.purpose, overridden = lineage.ResolvePurpose(dispatchPurpose, in.ParentEntry, auth.parentDispatch)
@@ -735,9 +743,8 @@ func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *au
 // holds none when no key identifies one, so neither a variable nor a record
 // the caller wrote or aimed elsewhere chooses its cap. A plain terminal,
 // which sets no agent variable and has no agent above it, is the operator's
-// own dispatch and keeps the session variable's cap or none. A caller with
-// no terminal and nothing else to mark it holds none here and inside every
-// instance, unless attended found the machine config lists dispatch.
+// own dispatch and keeps the session variable's cap or none, and so is any
+// other caller with no agent detected, with a terminal or without (asPerson).
 //
 // Inside an instance the instance's record caps the dispatch, and a stripped
 // caller holds none: it runs in an agent session that can't be identified.
@@ -749,6 +756,10 @@ func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *au
 // capped by the narrower of the instance's record and its own dispatch, and
 // an agent session nothing identifies, in an instance no dispatch made,
 // holds none, as it would at the workspace root.
+//
+// A dispatch passes a caller asPerson or asAgent has settled. Only a test
+// passes one that neither has, and atRoot reads it, which holds a caller it
+// can't tell to none.
 func callerCap(grants authcheck.GrantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if !cwdInInstance || caller.Stripped() {
 		return callerCapAt(grants, caller, parent, cwdInstance, cwdInInstance)
@@ -791,7 +802,7 @@ func callerCap(grants authcheck.GrantResolver, caller callerSession, parent *aut
 		reason = "this runs in an agent session with no caller key, and no session record verifies it as dispatched into this instance; " + callerWayOut
 	}
 	none := holdsNone(reason)
-	if anchored == nil && !placed.Unattended {
+	if anchored == nil {
 		// In an instance no dispatch made, the session a person bound at
 		// its root holds the machine config's roles for it, and hands out
 		// only those; it still grants no authority.
@@ -923,10 +934,38 @@ func callerCapAt(grants authcheck.GrantResolver, caller callerSession, parent *a
 	return dispatcherCap(grants, caller.Var, parent, cwdInstance, cwdInInstance)
 }
 
-// dispatchUnattendedRoute is how a dispatch from a caller with no terminal
-// gets what a person's holds.
-const dispatchUnattendedRoute = "to let such a dispatch hold what a person's does, the machine's owner adds \"dispatch\" to " +
-	config.UnattendedPersonKey + " in the account's ~/.config/niwa/config.toml, or runs niwa dispatch from a terminal"
+// asPerson is c as the caller of a dispatch that is the person's act: no
+// agent session is behind it, so no session's dispatch caps it.
+func (c callerSession) asPerson() callerSession {
+	c.rooted = true
+	return c
+}
+
+// asAgent is c as the caller of a dispatch niwa detected an agent session
+// behind. With none of Claude Code's variables and no caller key set, act names
+// the ancestor that is an agent, or Codex's variable, and the share rests on
+// that same read, as the launch record does. Codex's variable counts the same
+// beside the session variable, and the reason then names Codex's, the one that
+// makes the caller an agent's. Otherwise atRoot finds which session it is. A
+// caller with only the session variable set, at a terminal with no agent above
+// it, isn't held as an agent session: that session's dispatch caps it when one
+// made it.
+func (c callerSession) asAgent(root string, act attribution.Attribution) callerSession {
+	if c.Marker == "" && c.Key == "" && (c.Var == "" || os.Getenv(codexThreadEnv) != "") {
+		c.rooted, c.RootAgent, c.RootReason = true, true, agentAboveReason(act.Evidence)
+		if c.Var != "" || act.Evidence == callerplace.EvidenceCodexThread {
+			c.RootReason = fmt.Sprintf("this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", callerplace.EvidenceCodexThread, callerWayOut)
+		}
+		return c
+	}
+	return c.atRoot(root)
+}
+
+// agentAboveReason is why a caller with an agent among its ancestors, and no
+// agent variable or caller key of its own, holds none.
+func agentAboveReason(detail string) string {
+	return fmt.Sprintf("no agent variable is set, but this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", detail, callerWayOut)
+}
 
 // attended settles a caller whose only mark is that it has no controlling
 // terminal (Unattended). When the account's machine config lists command, the
@@ -946,11 +985,12 @@ func (c callerSession) attended(stderr io.Writer, command, target, route string)
 	return c
 }
 
-// atRoot identifies the caller of a dispatch, at the workspace root or inside
-// an instance. It decides whether the caller is held as an agent session
-// (RootAgent): an agent variable or a caller key is set, or, with neither, an
-// ancestor process is an agent, its ancestors can't be read, or it has no
-// controlling terminal. The last is what an agent's child looks like once it
+// atRoot identifies the caller of niwa watch decide, whose check watch review
+// open and edit share, and of a dispatch niwa detected an agent session behind,
+// at the workspace root or inside an instance. It decides whether the caller is
+// held as an agent session (RootAgent): an agent variable or a caller key is
+// set, or, with neither, an ancestor process is an agent, its ancestors can't be
+// read, or it has no controlling terminal. The last is what an agent's child looks like once it
 // has left the agent's process tree and cleared its environment, and what
 // cron looks like too, so it fails closed. Such a caller is the session
 // whose dispatch-written mapping records its caller key's hash
@@ -1008,7 +1048,7 @@ func (c callerSession) atRoot(root string) callerSession {
 			c.RootReason = reason + "; " + callerWayOut
 		}
 	case anc.Verdict == callerplace.AncestryAgent:
-		c.RootReason = fmt.Sprintf("no agent variable is set, but this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", anc.Detail, callerWayOut)
+		c.RootReason = agentAboveReason(anc.Detail)
 	default:
 		c.RootReason = fmt.Sprintf("niwa can't read this process's ancestors to tell an agent session from a terminal (%s), so it counts this as an agent session, and no caller key is set; %s", anc.Detail, callerWayOut)
 	}
@@ -1113,6 +1153,18 @@ func instanceCap(grants authcheck.GrantResolver, parent *authority.Record, cwdIn
 		return &authority.DispatcherCap{DispatchID: m.DispatchID, Missing: true}
 	}
 	return nil
+}
+
+// keyBoundSession is the session the caller's key identifies, at the
+// workspace root and inside any instance: atRoot matched the key to the one
+// mapping that records its hash, and that session has a dispatch-written
+// mapping under its own id, the one sessionCap reads its cap from. "" when no
+// key identifies one. atRoot must have run.
+func (c callerSession) keyBoundSession(grants authcheck.GrantResolver) string {
+	if !c.RootAgent || c.KeySession == "" || sessionCap(grants, c.KeySession) == nil {
+		return ""
+	}
+	return c.KeySession
 }
 
 // sessionCap is the cap of the dispatch the session id variable's

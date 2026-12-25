@@ -43,9 +43,6 @@ type dispatcherMode struct {
 	// unknown is why niwa has no mode for it, "" when it has one. It then
 	// counts as default (modecap.Dispatcher).
 	unknown string
-	// wayOut replaces the usual advice when set, unless there is another
-	// dispatcher, whose limit it wouldn't lift.
-	wayOut string
 }
 
 // describe names the dispatcher and its mode for a message.
@@ -94,22 +91,16 @@ func (c *modeCap) permits(mode string) bool {
 // A session can't widen its own mode, so each way out is a person's.
 func (c *modeCap) why(wanted string) string {
 	var modes []string
-	unknown, wayOut := false, ""
+	unknown := false
 	for _, d := range c.dispatchers {
 		modes = append(modes, d.describe())
 		unknown = unknown || d.unknown != ""
-		if d.wayOut != "" && len(c.dispatchers) == 1 {
-			wayOut = d.wayOut
-		}
 	}
 	terminal := "run this dispatch from a terminal outside any agent session, at the workspace root"
 	if wanted != "" {
 		terminal += ", with --permission-mode " + wanted
 	}
-	switch {
-	case wayOut != "":
-		return fmt.Sprintf("%s. A session can't change this for itself; %s", strings.Join(modes, "; "), wayOut)
-	case unknown:
+	if unknown {
 		return fmt.Sprintf("%s. A session can't change this for itself; a person has to: %s, or dispatch the calling session's work again so that its mode is recorded (only a Claude Code session has one)",
 			strings.Join(modes, "; "), terminal)
 	}
@@ -215,11 +206,6 @@ func dispatcherModes(grants authcheck.GrantResolver, caller callerSession, cap *
 		if anchored == nil || cap.DispatchID != anchored.DispatchID {
 			c.dispatchers = append(c.dispatchers, launchedMode(grants.Root, cap.DispatchID))
 		}
-	case caller.Unattended:
-		c.dispatchers = append(c.dispatchers, dispatcherMode{
-			unknown: "it has no controlling terminal, so niwa can't tell a scheduled job or an app from a process an agent session detached",
-			wayOut:  dispatchUnattendedRoute,
-		})
 	default:
 		origin := placeUnkeyedCaller(grants.Root, caller)
 		c.unplaced = origin.unplaced

@@ -184,7 +184,7 @@ func TestRetire_AnAgentOutsideTheSubtreeIsRefused(t *testing.T) {
 // so the cleanup puts back whatever was there.
 func withoutAgentVariables(t *testing.T) {
 	t.Helper()
-	names := []string{config.CallerKeyEnv}
+	names := []string{config.CallerKeyEnv, callerplace.CodexThreadEnv}
 	for _, ag := range agent.All() {
 		spec, ok := agentplan.For(ag).LaunchSpec()
 		if !ok {

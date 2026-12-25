@@ -40,15 +40,15 @@ const (
 	// and the link has no id. Resolve gives it whenever Inputs.CallerStripped
 	// is set, ahead of every other row, and dispatch sets that in two cases:
 	// no calling session resolves (the session variable is unset or
-	// malformed and no session record stands in for it), or the caller's
+	// malformed, and neither a session record nor a caller key names the
+	// session instead), or the caller's
 	// session isn't verified. At the workspace root the second is any agent
 	// session no caller key identifies, such as a person's own interactive
 	// chat, an imported session or one dispatched before niwa minted caller
 	// keys, and a session whose key matches a mapping that isn't
 	// dispatch-written under its own id. That holds even when the session
-	// variable is set and names a session. A caller with no controlling
-	// terminal and no other mark is the second case too, at the root or in an
-	// instance: it may be a process an agent session left behind.
+	// variable is set and names a session. An older niwa recorded a caller with
+	// no controlling terminal this way too.
 	SourceStripped = linksource.Stripped
 	// SourceKeyed is a link niwa came by through a caller key match (see
 	// linksource.Keyed). Like every source but observed it reads as not
@@ -91,7 +91,16 @@ const (
 type Link struct {
 	ID              string `json:"id"`
 	Source          string `json:"source"`
-	MappedSessionID string `json:"mapped_session_id,omitempty"` // parent session only, when unverified
+	MappedSessionID string `json:"mapped_session_id,omitempty"` // parent session only, when it isn't the session its dispatcher's instance maps to: unverified, or keyed inside an instance
+}
+
+// ContradictsInstance reports whether a parent session link names another
+// session than the one the dispatcher's instance maps to, so a parent
+// dispatch read from that instance isn't the linked session's. An unverified
+// link always does. A keyed one does when it carries the mapped session,
+// which only a dispatch from inside an instance records.
+func (l Link) ContradictsInstance() bool {
+	return l.Source == SourceUnverified || l.MappedSessionID != ""
 }
 
 // Principal is the person a dispatched session acts for.

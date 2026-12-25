@@ -63,9 +63,18 @@ func refPersonAnswered(e entry) bool {
 	return strings.HasPrefix(d.Source, "user_")
 }
 
-// wantSame fails when p reads line another way than refTurnOf does.
+// wantSame fails when p reads line another way than the decoder does: another
+// entry, an error on one side only, or another turn than refTurnOf's. The turn
+// alone would hide a lost label, since many entries give the same one.
 func wantSame(t *testing.T, p *projector, line []byte) {
 	t.Helper()
+	var wantEntry entry
+	trimmed := bytes.TrimSpace(line)
+	wantErr := json.Unmarshal(trimmed, &wantEntry)
+	gotEntry, err := p.decode(trimmed)
+	if gotEntry != wantEntry || (err != nil) != (wantErr != nil) {
+		t.Errorf("line %.300q\n got entry %+v, error %v\nwant entry %+v, error %v", line, gotEntry, err, wantEntry, wantErr)
+	}
 	want, wantKind := refTurnOf(line, false)
 	got, kind := turnOf(p, line, false)
 	if kind != wantKind || !sameTurn(got, want) {
@@ -105,6 +114,8 @@ func projectLines() []string {
 		`{"type":"user","entrypoint":"sdk-ts","permissionDecision":{"source":"user_temporary","grantScope":"once","reasonType":null},"timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"type":"user","turnOrigin":"","promptSource":"","timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"turnOrigin":"human","timestamp":"2026-12-07T11:00:00Z"}`,
+		// Two prompts with no usable time: the same turn, one with an error.
+		`{"type":"user","turnOrigin":"human"}`, `{"type":"user","turnOrigin":"human","timestamp":5}`,
 		// Labels below the top level count for nothing.
 		`{"type":"assistant","message":` + labels + `}}`,
 		`{"type":"assistant","message":"{\"type\":\"user\",\"turnOrigin\":\"human\"}"}`,
@@ -123,7 +134,9 @@ func projectLines() []string {
 		`{"type":"assistant","turn\u004frigin":7}`,
 		`{"type":"user","permission\u0044ecision":{"\u0073ource":"user\u005freject"},"timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"type":"assistant","m":"\ud800 \udc00\ud800 \ud83d\ude00 \/\b\f\n\r\t"}`,
-		`{"type":"assistant","m":"\u12g4"}`, `{"type":"assistant","m":"\u12"}`, `{"type":"assistant","m":"\x"}`, `{"type":"assistant","m":"\`,
+		// A \u escape with one bad digit, in each of the four places.
+		`{"type":"assistant","m":"\ug234"}`, `{"type":"assistant","m":"\u1g34"}`, `{"type":"assistant","m":"\u12g4"}`, `{"type":"assistant","m":"\u123g"}`,
+		`{"type":"assistant","m":"\u12"}`, `{"type":"assistant","m":"\x"}`, `{"type":"assistant","m":"\`,
 		// Repeated names: the last value stands, and objects merge.
 		`{"type":"user","turnOrigin":"human","timestamp":"2026-12-07T11:00:00Z","type":"assistant"}`,
 		`{"type":"assistant","turnOrigin":"human","timestamp":"2026-12-07T11:00:00Z","type":"user"}`,
@@ -277,18 +290,33 @@ func randomLine(r *rand.Rand) []byte {
 	return line
 }
 
+// minFastLines is how many of the 100,000 generated lines the projector has to
+// vouch for. It vouched for 74,767 when this was set, and for 74,472 to 75,195
+// over seeds 1 to 200, so chance alone doesn't get near the floor. A change to
+// randomLine can move the share.
+const minFastLines = 70_000
+
 func TestProjectorMatchesDecoderOnGeneratedLines(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	var p projector
 	kinds := map[int]int{}
+	fast := 0
 	for range 100_000 {
 		line := randomLine(r)
 		_, kind := refTurnOf(line, false)
 		kinds[kind]++
+		if p.project(bytes.TrimSpace(line)) {
+			fast++
+		}
 		wantSame(t, &p, line)
 		if t.Failed() {
 			return
 		}
+	}
+	// A line the projector refuses is decoded in full and can't differ, so
+	// the comparison means something only while most lines aren't refused.
+	if fast < minFastLines {
+		t.Errorf("the projector vouched for %d of 100000 generated lines, want at least %d", fast, minFastLines)
 	}
 	for _, k := range []int{lineOther, lineTurn, lineAnswer} {
 		if kinds[k] < 100 {

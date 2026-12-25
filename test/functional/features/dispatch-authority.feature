@@ -126,28 +126,21 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     And the dispatch instance's authority record holds '"applied_by": "dispatch"'
     And the dispatch instance's authority record holds '"source": "workspace"'
 
-  # With no terminal, no agent variable and no caller key, niwa can't tell a
-  # scheduled job from a process an agent session detached. The dispatch runs
-  # and holds nothing; asking for a role by name is refused. The machine
-  # setting that lets such a caller through is read from the account's own
-  # home, which the sandbox's HOME isn't, so a unit test covers it.
+  # A scheduled job or an app has no terminal and no agent session behind it.
+  # Its dispatch is the person's, so the worker holds what it would from a
+  # terminal, with no machine setting.
   @critical
-  Scenario: a dispatch from a caller with no terminal runs and holds no authority
+  Scenario: a dispatch from a program with no terminal is the person's
     Given a config repo "ws" exists with authority fixture "root-share"
     When I run niwa init from config repo "ws"
     Then the exit code is 0
     Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-    When I run "niwa dispatch hello-task --detach --role closer" from the workspace root with no controlling terminal
-    Then the exit code is not 0
-    And the error output contains "no controlling terminal"
-    And the error output contains "[global] unattended_person_commands"
-    When I run "niwa dispatch hello-task --detach" from the workspace root with no controlling terminal
+    When I run "niwa dispatch hello-task --detach --role closer --grant close-issue --level supervised --pass-on close-issue" from the workspace root with no controlling terminal
     Then the exit code is 0
-    And the error output contains "the dispatch holds no authority"
-    And the error output contains "[global] unattended_person_commands"
-    And the dispatch instance's authority record holds '"level": "strict"'
-    And the dispatch instance's authority record holds '"parent_session_source": "stripped"'
-    And the worker's resource attributes hold "niwa.authority.level=strict,niwa.authority.grant=none"
+    And the dispatch instance's authority record holds '"level": "supervised"'
+    And the dispatch instance's authority record holds '"parent_session_source": "none"'
+    And the dispatch instance's authority record holds '"pass_on"'
+    And the worker's resource attributes hold "niwa.authority.level=supervised,niwa.authority.grant=close-issue"
 
   Scenario Outline: a dispatch refused at authority resolution leaves nothing behind
     Given a config repo "ws" exists with authority fixture "<fixture>"
