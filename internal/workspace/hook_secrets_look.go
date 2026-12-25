@@ -1,0 +1,495 @@
+package workspace
+
+import (
+	"bytes"
+	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/source"
+)
+
+// A look reads every file on this machine that can give a secret a value, for
+// the names of optional secrets alone. It doesn't go by what niwa makes of a
+// table: a name that stands anywhere outside a comment may have a value there,
+// unless the place is one that only describes or asks for secrets (see
+// givesNothing). So a misspelled table, a table for another workspace and one
+// niwa learns to read later all count, and a name can be kept for a mention
+// that gives it nothing.
+//
+// Two looks, one before the layers are resolved and one after, show whether
+// anything changed in between. What counts as a change is the text of a file
+// the answer rests on, and such a file that came or went. Nothing niwa writes
+// beside those files counts. Neither does a fresh copy of a layer with the same
+// text, which a dispatch or create puts in place for a source that isn't on
+// GitHub, nor a rewrite of niwa's own config.toml, which `niwa create` adds its
+// workspaces to: the last look has read it whole. Within one look a layer's
+// directory has to stay the same one, or the look may have read half of each.
+type look struct {
+	// files is the text of every file a change of which counts, by path, and
+	// dirs the directory of each layer as the look found it.
+	files map[string][]byte
+	dirs  map[string]os.FileInfo
+	// named says where each name stands, for those found.
+	named map[string]string
+}
+
+var errChangedWhileLooking = errors.New("the configuration changed while niwa looked at it, as `niwa apply` changes it")
+
+// same reports whether both looks read the same text in the same files.
+func (l *look) same(o *look) bool {
+	return maps.EqualFunc(l.files, o.files, bytes.Equal)
+}
+
+// A look that meets a layer being swapped is made again. The swap is two
+// renames, so a short wait is enough.
+const (
+	lookTries = 3
+	lookPause = 20 * time.Millisecond
+)
+
+// lookForNames looks for names in the workspace config, its overlay, the
+// personal config, niwa's own config and the env files. An error is a place
+// that is there and couldn't be read, or that may be there and wasn't found.
+func lookForNames(req HookSecretsRequest, names []string) (l *look, err error) {
+	for try := range lookTries {
+		if try > 0 {
+			time.Sleep(lookPause)
+		}
+		if l, err = lookOnce(req, names); err == nil {
+			return l, nil
+		}
+	}
+	return nil, err
+}
+
+func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
+	l := &look{files: map[string][]byte{}, dirs: map[string]os.FileInfo{}, named: map[string]string{}}
+	machine, err := config.GlobalConfigPath()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(machine); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := l.toml(machine, "niwa's own config.toml", names); err != nil {
+			return nil, err
+		}
+		delete(l.files, machine)
+	}
+
+	// Every layer's env files are looked for in the workspace's config
+	// directory, as apply does.
+	var envFiles, foreign []string
+	if dir := req.GlobalConfigDir; dir != "" {
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			tree, err := l.layer(dir, GlobalConfigOverrideFile, "the personal config", names)
+			if err != nil {
+				return nil, err
+			}
+			blocks, _ := tree["workspaces"].(map[string]any)
+			own := blocks[req.Config.Workspace.Name]
+			delete(blocks, req.Config.Workspace.Name)
+			delete(tree, "workspaces")
+			envFiles = append(listedFiles(tree), listedFiles(own)...)
+			foreign = listedFiles(blocks)
+		}
+	}
+	if req.WorkspaceRoot != "" {
+		overlay, err := overlayCopy(req)
+		if err != nil {
+			return nil, err
+		}
+		if overlay != "" {
+			tree, err := l.layer(overlay, config.OverlayConfigFile, "the workspace overlay", names)
+			if err != nil {
+				return nil, err
+			}
+			envFiles = append(envFiles, listedFiles(tree)...)
+		}
+		configDir := filepath.Join(req.WorkspaceRoot, config.ConfigDir)
+		tree, err := l.layer(configDir, config.ConfigFile, "the workspace config", names)
+		if err != nil {
+			return nil, err
+		}
+		envFiles = append(envFiles, listedFiles(tree)...)
+		if err := l.envFiles(configDir, envFiles, foreign, names); err != nil {
+			return nil, err
+		}
+	}
+
+	if !l.sameDirs() {
+		return nil, errChangedWhileLooking
+	}
+	return l, nil
+}
+
+// sameDirs reports whether each layer's directory is still the one l read.
+func (l *look) sameDirs() bool {
+	for dir, was := range l.dirs {
+		if now, err := os.Stat(dir); err != nil || !os.SameFile(was, now) {
+			return false
+		}
+	}
+	return true
+}
+
+// layer reads the config file of the layer in dir, which is there.
+func (l *look) layer(dir, file, label string, names []string) (map[string]any, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s could not be read: %w", label, config.PathLast(err))
+	}
+	l.dirs[dir] = info
+	return l.toml(filepath.Join(dir, file), label+"'s "+file, names)
+}
+
+// toml reads a config file and notes which names stand in it.
+func (l *look) toml(path, label string, names []string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s could not be read: %w", label, config.PathLast(err))
+	}
+	l.files[path] = data
+	tree := map[string]any{}
+	if _, err := toml.Decode(string(data), &tree); err != nil {
+		return nil, config.ParseProblem(label, err)
+	}
+	for _, n := range names {
+		if standsIn(tree, nil, n) {
+			l.note(n, label, tomlLine(string(data), n))
+		}
+	}
+	return tree, nil
+}
+
+// envFiles reads the listed env files, those apply finds by itself and any
+// other file beside them. One that is listed has to be there, unless only
+// another workspace's block of the personal config lists it.
+func (l *look) envFiles(configDir string, listed, foreign, names []string) error {
+	for _, f := range listed {
+		path := filepath.Join(configDir, f)
+		if err := checkContainment(path, configDir); err != nil {
+			return fmt.Errorf("an env file is outside the config directory: %w", err)
+		}
+		if err := l.envFile(path, configDir, names); err != nil {
+			return err
+		}
+	}
+	for _, f := range foreign {
+		path := filepath.Join(configDir, f)
+		if checkContainment(path, configDir) != nil {
+			continue
+		}
+		if err := l.envFile(path, configDir, names); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	repos := filepath.Join(configDir, "env", "repos")
+	for _, dir := range []string{filepath.Dir(repos), repos} {
+		// Lstat, so that a link to nothing is a place that can't be read and
+		// not one that isn't there.
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("the workspace's env files could not be looked for: %w", config.PathLast(err))
+		}
+		for _, e := range entries {
+			// env/repos has its own turn, also when it's a link.
+			if path := filepath.Join(dir, e.Name()); e.IsDir() || path == repos {
+				continue
+			}
+			if err := l.envFile(filepath.Join(dir, e.Name()), configDir, names); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (l *look) envFile(path, configDir string, names []string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("an env file could not be read: %w", config.PathLast(err))
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("an env file could not be read: it isn't plain text (%s)", path)
+	}
+	l.files[path] = data
+	label := path
+	if rel, err := filepath.Rel(configDir, path); err == nil {
+		label = rel
+	}
+	for _, n := range names {
+		if line := envLine(string(data), n); line > 0 {
+			l.note(n, label, line)
+		}
+	}
+	return nil
+}
+
+// note records the first place name was found at. line is 0 when it isn't
+// known.
+func (l *look) note(name, label string, line int) {
+	if l.named[name] != "" {
+		return
+	}
+	if line > 0 {
+		label = fmt.Sprintf("%s, line %d", label, line)
+	}
+	l.named[name] = label
+}
+
+// standsIn reports whether name stands in v, a decoded config or a part of it
+// at path, somewhere that may give it a value.
+func standsIn(v any, path []string, name string) bool {
+	switch v := v.(type) {
+	case string:
+		return hasName(v, name)
+	case []any:
+		return slices.ContainsFunc(v, func(e any) bool { return standsIn(e, path, name) })
+	case []map[string]any:
+		return slices.ContainsFunc(v, func(e map[string]any) bool { return standsIn(e, path, name) })
+	case map[string]any:
+		for k, e := range v {
+			p := append(slices.Clip(path), k)
+			if givesNothing(p, e) {
+				continue
+			}
+			if (hasName(k, name) && e != "") || standsIn(e, p, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// givesNothing reports whether the entry v at path is one of the few that name
+// a secret and can't give it a value. Everything it doesn't list may.
+func givesNothing(path []string, v any) bool {
+	text, isText := v.(string)
+	n := len(path)
+	// A description: NAME in a requirement table of [env.secrets] or
+	// [env.vars], wherever that [env] is.
+	if n >= 4 && path[n-4] == "env" && isDescriptionTable(path[n-3], path[n-2]) {
+		return isText && describes(text)
+	}
+	// The list of keys [claude.env] passes on, once [env] gives them a value.
+	if n >= 3 && path[n-3] == "claude" && path[n-2] == "env" && path[n-1] == "promote" {
+		_, isList := v.([]any)
+		return isList
+	}
+	// The lists of secrets a removal or answers command asks for, and the
+	// command, which gets them.
+	if n < 3 || path[0] != "session" {
+		return false
+	}
+	takesSecrets := n == 3 && (path[1] == "on_reap" || path[1] == "before_remove") || n == 4 && path[1] == "answers"
+	if !takesSecrets {
+		return false
+	}
+	_, isList := v.([]any)
+	switch path[n-1] {
+	case "secrets", "optional_secrets":
+		return isList
+	case "command":
+		return isText
+	}
+	return false
+}
+
+// isDescriptionTable reports whether kind.level is a table that describes keys
+// and gives them no value.
+func isDescriptionTable(kind, level string) bool {
+	return (kind == "secrets" || kind == "vars") && slices.Contains([]string{"required", "recommended", "optional"}, level)
+}
+
+// describes reports whether text in a description table reads as a
+// description. A vault reference or a single word there may be a value someone
+// put into the wrong table.
+func describes(text string) bool {
+	return text == "" || (strings.ContainsAny(strings.TrimSpace(text), " \t\n") && !strings.Contains(text, "vault://"))
+}
+
+// hasName reports whether name stands in text as a whole word.
+func hasName(text, name string) bool {
+	if name == "" {
+		return false
+	}
+	word := func(b byte) bool {
+		return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
+	}
+	for from := 0; ; {
+		i := strings.Index(text[from:], name)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(name)
+		if (start == 0 || !word(text[start-1])) && (end == len(text) || !word(text[end])) {
+			return true
+		}
+		from = start + 1
+	}
+}
+
+// listedFiles are the entries of every files list in a decoded config.
+func listedFiles(v any) []string {
+	var out []string
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			out = append(out, listedFiles(e)...)
+		}
+	case []map[string]any:
+		for _, e := range v {
+			out = append(out, listedFiles(e)...)
+		}
+	case map[string]any:
+		for k, e := range v {
+			list, ok := e.([]any)
+			if !ok || !strings.EqualFold(k, "files") {
+				out = append(out, listedFiles(e)...)
+				continue
+			}
+			for _, f := range list {
+				if s, ok := f.(string); ok {
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// envLine is the number of the first line of an env file that names name and
+// may give it a value, or 0. It is looser than apply's reader, which takes
+// `export KEY=x` and `KEY = x` for other keys.
+func envLine(text, name string) int {
+	for i, line := range strings.Split(text, "\n") {
+		for _, part := range strings.Split(line, "\r") {
+			part = strings.TrimSpace(strings.TrimPrefix(part, "\ufeff"))
+			if strings.HasPrefix(part, "#") || !hasName(part, name) {
+				continue
+			}
+			key, value, ok := strings.Cut(strings.TrimPrefix(part, "export "), "=")
+			if ok && strings.TrimSpace(key) == name && strings.TrimSpace(value) == "" {
+				continue
+			}
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// tomlLine is the line to show a person for a name standsIn found: the first
+// that doesn't look like one of givesNothing's, or else the first that has the
+// name. The finding doesn't depend on it.
+func tomlLine(text, name string) int {
+	first, table, inText := 0, "", false
+	for i, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		quotes := strings.Count(line, `"""`) + strings.Count(line, "'''")
+		was := inText
+		inText = was != (quotes%2 == 1)
+		if !was && strings.HasPrefix(trimmed, "[") {
+			table = strings.Trim(trimmed, "[] ")
+		}
+		if strings.HasPrefix(trimmed, "#") || !hasName(line, name) {
+			continue
+		}
+		first = cmp.Or(first, i+1)
+		key, value, _ := strings.Cut(trimmed, "=")
+		parts := strings.Split(table, ".")
+		if n := len(parts); was || slices.Contains([]string{"secrets", "optional_secrets", "command", "promote"}, strings.TrimSpace(key)) ||
+			(n >= 2 && isDescriptionTable(parts[n-2], parts[n-1]) && describes(strings.Trim(value, " \"'"))) {
+			continue
+		}
+		return i + 1
+	}
+	return first
+}
+
+// errNoOverlayCopy says what an overlay is too: a workspace without one meets
+// this line first. It has to fit the length a problem is printed at.
+var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overlay, a second config repository beside the workspace config's that may name keys too. " +
+	"If there is one, `niwa apply` fetches it. If there is none, `niwa init --no-overlay` says so when the workspace is set up, " +
+	"and unset under [env] in niwa's own config.toml does for single keys")
+
+// overlayCopy is the directory of the workspace overlay's local copy, or ""
+// for a workspace that can have no overlay: one that chose to have none, or
+// whose source, or lack of one, leads to none. The shared lookup passes over an
+// overlay that has no copy, as apply passes over one it couldn't fetch. A
+// failed fetch leaves nothing behind that tells an overlay that doesn't exist
+// from one this machine didn't reach, so here that is an error. So is a copy of
+// another repository, since repositories of two hosts can share a directory.
+func overlayCopy(req HookSecretsRequest) (string, error) {
+	state, err := LoadState(req.WorkspaceRoot)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		state = &InstanceState{}
+	case err != nil:
+		return "", fmt.Errorf("the workspace's state could not be read: %w", config.PathLast(err))
+	case state.NoOverlay:
+		return "", nil
+	}
+	want := state.OverlayURL
+	if want == "" {
+		derived, ok := config.DeriveOverlayURL(req.ConfigSourceURL)
+		if !ok {
+			return "", nil
+		}
+		want = derived
+	}
+	dir, err := config.OverlayDir(want)
+	if err == nil {
+		_, err = os.Lstat(dir)
+	}
+	if errors.Is(err, fs.ErrNotExist) && state.OverlayURL == "" {
+		return "", errNoOverlayCopy
+	}
+	if err != nil {
+		return "", fmt.Errorf("the workspace overlay could not be looked for: %w", config.PathLast(err))
+	}
+	fetched, err := ReadProvenance(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", errors.New("the copy of the workspace overlay has no record of where niwa fetched it from. `niwa apply` writes one when it can fetch the overlay again")
+	}
+	if err != nil {
+		return "", fmt.Errorf("where the workspace overlay came from could not be read: %w", config.PathLast(err))
+	}
+	if repo := RepositoryOf(want); repo == "" || RepositoryOf(fetched.SourceURL) != repo {
+		return "", errors.New("the copy of the workspace overlay on this machine is of another repository")
+	}
+	return dir, nil
+}
+
+// RepositoryOf is the repository a source names, the same for every way to
+// write it, or "" when it can't be read. Hosts and a forge's names don't
+// distinguish case; a local path does.
+func RepositoryOf(src string) string {
+	src = strings.TrimSpace(src)
+	first, _, _ := strings.Cut(src, "/")
+	if strings.Contains(src, "://") || first == "" || strings.Contains(first, ":") {
+		id := mirror.RemoteIdentity(src)
+		if strings.HasPrefix(id, "/") {
+			return id
+		}
+		return strings.ToLower(id)
+	}
+	parsed, err := source.Parse(src)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(cmp.Or(parsed.Host, source.DefaultHost) + "/" + parsed.Owner + "/" + strings.TrimSuffix(parsed.Repo, ".git"))
+}

@@ -124,3 +124,40 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     And the error output contains "no value for optional secrets: SPARE_KEY"
     And the error output contains "the command runs without them"
     And the instance "myws" does not exist
+
+  # A dispatch reads, and for a source like this one fetches again, the files a
+  # name may stand in, and writes its instance and its session beside them. None
+  # of that is a change of the configuration.
+  @critical
+  Scenario: dispatches going on meanwhile keep no instance for an optional secret
+    Given a clean niwa environment
+    And a local git server is set up
+    And an overlay repo "myws-overlay" exists with body:
+      """
+      [env.vars]
+      OTHER_KEY = "x"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'test -z "${SPARE_KEY+set}"'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run niwa init from config repo "myws" with overlay "myws-overlay"
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    And I run "niwa create myws" from workspace root
+    And I run "niwa create myws" from workspace root
+    And I run "niwa create myws" from workspace root
+    Then the instance "myws-4" exists
+    Given a fake claude for dispatch that mints a new session per launch
+    When I destroy the instances "myws myws-2 myws-3 myws-4" while 3 copies of "niwa dispatch work --detach" run at once
+    Then every command that ran at once exited 0
+    And every destroy exited 0 without a value for "SPARE_KEY"
+    And the instance "myws-4" does not exist

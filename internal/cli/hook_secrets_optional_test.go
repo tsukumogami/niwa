@@ -41,7 +41,12 @@ func optionalWorkspace(t *testing.T, machine string) string {
 // recordFetchedFrom leaves the record niwa init --from does of its source.
 func recordFetchedFrom(t *testing.T, root, source string) {
 	t.Helper()
-	if err := workspace.WriteProvenance(filepath.Join(root, config.ConfigDir), workspace.Provenance{
+	recordSource(t, filepath.Join(root, config.ConfigDir), source)
+}
+
+func recordSource(t *testing.T, dir, source string) {
+	t.Helper()
+	if err := workspace.WriteProvenance(dir, workspace.Provenance{
 		SourceURL: source, Owner: "myorg", Repo: "dot-niwa", ResolvedCommit: "abc",
 		FetchedAt: time.Now(), FetchMechanism: workspace.FetchMechanismGitClone,
 	}); err != nil {
@@ -303,6 +308,7 @@ func TestRemovalGateChecksWhoseSourceTheRegistryHolds(t *testing.T) {
 					t.Fatal(err)
 				}
 				probeWriteFile(t, filepath.Join(dir, "workspace-overlay.toml"), "[env.vars]\nOTHER_KEY = \"x\"\n")
+				recordSource(t, dir, u)
 			}
 			if c.fetched != "" {
 				recordFetchedFrom(t, root, c.fetched)

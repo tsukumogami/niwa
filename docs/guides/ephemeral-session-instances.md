@@ -3089,8 +3089,9 @@ optional_secrets = ["MY_TOOL_BACKUP_KEY"]
 
 A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
 
-- **This machine gives the key none.** niwa read every place a value could come
-  from and none has one, or the machine's own config leaves the key out (below).
+- **This machine gives the key none.** niwa read every file a value could stand
+  in and the key's name isn't in any of them, other than where it is described or
+  asked for, or the machine's own config leaves the key out (below).
   The command runs, and the variable isn't set, even when niwa's own environment
   has one of that name. One line per step names the keys and why:
 
@@ -3105,15 +3106,23 @@ A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
 
 Anything niwa can't be sure of is the second kind. That includes:
 
-- a layer, an env file or niwa's own `config.toml` that couldn't be read;
+- a layer, an env file or niwa's own `config.toml` that couldn't be read. A link
+  to nothing counts, and so does a personal config that is registered but has no
+  `niwa.toml`;
+- a workspace overlay whose copy here is of another repository, or has no record
+  of where it came from;
 - a workspace overlay this machine has no copy of. `niwa apply` looks for one
   beside the workspace config and passes over one it can't fetch, so a missing
   copy doesn't show there is none. Run `niwa apply` to fetch it if there is
   one. If there is none, set the workspace up with `niwa init --no-overlay`, or
   list the key under `[env] unset` as below;
 - an empty entry that decides over a layer with a value;
-- a value set only where a removal command's secrets don't come from: a `vars`
-  table, a per-repo or instance table, an env file, or the host-local tables;
+- the key's name anywhere else in those files, even where niwa itself reads no
+  value: a `vars` table, a per-repo or instance table, a personal block for
+  another workspace, a misspelled table, an env file, or the host-local tables.
+  The reason names the file and the line, never what stands there;
+- a configuration that changed while niwa looked at it, as `niwa apply` changes
+  it. The next removal asks again;
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one, so
   its absence usually means the command runs with another `XDG_CONFIG_HOME` than
   the shell the workspace was set up in. An entry of the same name for another
@@ -3127,6 +3136,23 @@ Anything niwa can't be sure of is the second kind. That includes:
   passes only when it was made on this machine: it is no git repository, and
   neither `config.toml` nor the workspace's state names a source or an overlay. A
   workspace set up with `--no-overlay` skips this check.
+
+Some places name a key and give it no value, so they don't count: a comment, an
+empty entry, a description in a `required`, `recommended` or `optional` table,
+the `promote` list of `[claude.env]`, and the `secrets`, `optional_secrets` and
+`command` of the removal and `[session.answers]` tables. A description has to
+read like one: a single word or a `vault://` reference there may be a value in
+the wrong table, and counts.
+
+niwa reads the files before it asks a vault and again after, and a change is
+another text in one of them, or one that came or went. What `niwa dispatch`,
+`niwa create` and `niwa reap` write beside them isn't a change, and neither is a
+fresh copy of the config with the same text. The files are the workspace's
+`workspace.toml`, the overlay's `workspace-overlay.toml`, the personal
+`niwa.toml`, the env files those list, and every file in `.niwa/env` and
+`.niwa/env/repos`. niwa's own `config.toml` is read each time too, but `niwa
+create` writes to it, so only what it says at the end counts. A file that a
+`[files]` table copies into the repos isn't read.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.

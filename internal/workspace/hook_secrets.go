@@ -51,10 +51,11 @@ type HookSecretsRequest struct {
 	// GlobalConfigErr is why GlobalConfigDir couldn't be found. Set, it counts
 	// as a personal config that can't be read.
 	GlobalConfigErr error
-	// Unseen is why a layer may exist that this request can't point at, such
-	// as a workspace this machine's registry doesn't know. An optional name no
-	// layer names isn't missing then, only not found.
-	Unseen error
+	// Unseen, when set, says why a layer may exist that this request can't
+	// point at, such as a workspace this machine's registry doesn't know, or
+	// returns nil. It is asked last. An optional name no layer names isn't
+	// Absent when it gives a reason but Missing.
+	Unseen func() error
 	// MachineEnv is the host-local env layer of niwa's own config.toml. Only
 	// optional names go by it: [env] unset leaves one out. nil means none.
 	MachineEnv *config.HostEnvLayer
@@ -187,8 +188,10 @@ func (h *HookSecrets) Redact(text string) string {
 // Before anything is resolved, each layer is cut down to the listed names, so
 // no provider is asked for any other key (what a provider fetches to answer,
 // such as a whole Infisical folder, is its own) and a layer with none of them
-// builds no provider at all. Only the personal secrets tables are read, never
-// its [env.vars] or env files. Nothing is written: the store of last-resolved values
+// builds no provider at all. Of the personal config, only the secrets tables
+// give a value, never its [env.vars] or env files. For optional names those and
+// niwa's own config are read too, for the names alone (see look): one that
+// stands there, or a file that can't be read, keeps the name in Missing. Nothing is written: the store of last-resolved values
 // is read, never flushed.
 //
 // Resolution runs under one time bound. Providers run with no terminal (the
@@ -197,7 +200,7 @@ func (h *HookSecrets) Redact(text string) string {
 // (hookSecretsAskTime): a provider still silent then, behind a keyring dialog
 // or an expired sign-in it is slow to report, counts as timed out, and the
 // reserve is for reading the stored values in its place. This never fails:
-// whatever went wrong is in Missing, DescribeMissing and Problem, and the
+// whatever went wrong is in Missing, Absent and Problem, and the
 // caller decides whether its command runs with what did resolve.
 //
 // The optional names are resolved on their own, at the same time and under the
@@ -340,6 +343,11 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 	// failed is what stopped a whole layer, by its label.
 	failed := map[string]MissingSecretCause{}
 	overlayUnreadable := false
+	var firstLook *look
+	var firstLookErr error
+	if optional {
+		firstLook, firstLookErr = lookForNames(req, names)
+	}
 
 	want := make(map[string]bool, len(names))
 	for _, n := range names {
@@ -349,7 +357,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 
 	// The personal config, parsed first: its anonymous provider is also the
 	// credential-sync source the other layers' tokens come from.
-	var personal, wholePersonal *config.GlobalConfigOverride
+	var personal *config.GlobalConfigOverride
 	// unreadable ends the walk: a personal config that can't be read may give
 	// any name a value that wins, so none is looked for further down.
 	unreadable := func(problem error) (hookSecretLayersResult, error) {
@@ -372,7 +380,6 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 				// a value; report only where it is.
 				return unreadable(personalParseProblem(perr))
 			}
-			wholePersonal = parsed
 			personal = pruneGlobalOverride(parsed, req.Config.Workspace.Name, want)
 		case !errors.Is(err, os.ErrNotExist):
 			return unreadable(fmt.Errorf("the personal config could not be read: %w", config.PathLast(err)))
@@ -383,7 +390,6 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 
 	var overlayEnv *config.EnvConfig
 	var overlayVault *config.VaultRegistry
-	var overlay *config.WorkspaceOverlay
 	if req.WorkspaceRoot != "" {
 		ov, err := ResolveAuthorityOverlay(req.WorkspaceRoot, req.ConfigSourceURL)
 		if err != nil {
@@ -392,7 +398,6 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 			overlayUnreadable = true
 			problems = append(problems, fmt.Errorf("the workspace overlay could not be read: %w", config.PathLast(config.ParseProblem(overlayLayer, err))))
 		} else if ov != nil {
-			overlay = ov
 			env := pruneEnv(ov.Env, want)
 			if hasValues(env.Secrets) {
 				overlayEnv = &env
@@ -530,10 +535,10 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 	causes := map[string]MissingSecretCause{}
 	stale := map[vault.Identity]bool{}
 	absent := map[string]bool{}
-	var missing *absence
+	var absences *absence
 	if optional {
 		var err error
-		missing, err = newAbsence(absence{req: req, tables: tables, personal: wholePersonal, overlay: overlay, unread: overlayUnreadable})
+		absences, err = newAbsence(req, names, tables, firstLook, firstLookErr)
 		if err != nil {
 			problems = append(problems, err)
 		}
@@ -554,8 +559,8 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 		if _, _, named := decidingEntry(n, tables); !named && overlayUnreadable {
 			causes[n] = CauseSecretUnreadable
 		}
-		if missing != nil {
-			absent[n], causes[n] = missing.judge(n, causes[n])
+		if absences != nil {
+			absent[n], causes[n] = absences.judge(n, causes[n])
 		}
 	}
 	return hookSecretLayersResult{values, causes, absent, staleNotices(notices, stale), providers.arrived()}, errors.Join(problems...)

@@ -1,7 +1,6 @@
 package removalpass
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/mirror"
-	"github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -45,20 +43,44 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	}
 	req.MachineEnv = gc.HostEnv()
 	req.MachineErr = req.MachineEnv.Validate()
-	req.ConfigSourceURL, req.Unseen = RegisteredConfigSourceURL(workspaceRoot, cfg, gc)
-	if req.Unseen == nil {
-		req.Unseen = unseenLayers(workspaceRoot, cfg, gc, req.GlobalConfigDir)
+	var unseen error
+	req.ConfigSourceURL, unseen = locateLayers(workspaceRoot, cfg, gc, req.GlobalConfigDir)
+	// Asked once more when everything is read, since an apply can replace the
+	// config, and with it the source its overlay is found by, at any time.
+	req.Unseen = func() error {
+		if unseen != nil {
+			return unseen
+		}
+		now, err := config.LoadGlobalConfig()
+		if err != nil {
+			return fmt.Errorf("niwa's own configuration could not be read again: %w", config.PathLast(config.ParseProblem("config.toml", err)))
+		}
+		src, err := locateLayers(workspaceRoot, cfg, now, req.GlobalConfigDir)
+		if err == nil && src != req.ConfigSourceURL {
+			err = errors.New("the workspace's source changed while niwa looked at its configuration")
+		}
+		return err
 	}
 	return req
 }
 
-// unseenLayers is why this machine may have a personal config or an overlay
+// locateLayers is the workspace's registered config source, and why there may be
+// a layer that niwa can't find from here (unlocatedLayers), or nil.
+func locateLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) (string, error) {
+	src, err := RegisteredConfigSourceURL(workspaceRoot, cfg, gc)
+	if err == nil {
+		err = unlocatedLayers(workspaceRoot, cfg, gc, personalDir)
+	}
+	return src, err
+}
+
+// unlocatedLayers is why this machine may have a personal config or an overlay
 // for the workspace that niwa can't find from here, or nil. niwa registers a
 // workspace when it sets it up, so one the registry doesn't know was set up
 // with another configuration, as when XDG_CONFIG_HOME differs between a shell
 // and a timer. The registry goes by name, so another workspace of the same name
 // can have taken this one's entry, and its source says nothing about this one.
-func unseenLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) error {
+func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) error {
 	name, err := ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return err
@@ -127,8 +149,8 @@ const unsetWayOut = "unset under [env] in niwa's own config.toml leaves out sing
 // one overlay. niwa derives another overlay, or none, from some spellings, and
 // then either may be the one that names a key.
 func sourcesDiffer(registered, fetched string) error {
-	repo := repositoryOf(fetched)
-	if repo == "" || repositoryOf(registered) != repo {
+	repo := workspace.RepositoryOf(fetched)
+	if repo == "" || workspace.RepositoryOf(registered) != repo {
 		return fmt.Errorf("the entry for this workspace in niwa's own configuration (%s) doesn't name the source its config was fetched from. %s", machineConfigName(), unsetWayOut)
 	}
 	a, _ := config.DeriveOverlayURL(registered)
@@ -138,26 +160,6 @@ func sourcesDiffer(registered, fetched string) error {
 			mirror.PlainURL(registered), mirror.PlainURL(fetched), unsetWayOut)
 	}
 	return nil
-}
-
-// repositoryOf is the repository a source names, the same for every way to
-// write it, or "" when it can't be read. Hosts and a forge's names don't
-// distinguish case; a local path does.
-func repositoryOf(src string) string {
-	src = strings.TrimSpace(src)
-	first, _, _ := strings.Cut(src, "/")
-	if strings.Contains(src, "://") || first == "" || strings.Contains(first, ":") {
-		id := mirror.RemoteIdentity(src)
-		if strings.HasPrefix(id, "/") {
-			return id
-		}
-		return strings.ToLower(id)
-	}
-	parsed, err := source.Parse(src)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(cmp.Or(parsed.Host, source.DefaultHost) + "/" + parsed.Owner + "/" + strings.TrimSuffix(parsed.Repo, ".git"))
 }
 
 // sameDir reports whether both paths are one directory. Paths it can't look at

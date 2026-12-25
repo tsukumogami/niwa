@@ -29,7 +29,8 @@ func hookSecretsAskTime(timeout time.Duration) time.Duration {
 
 // MissingSecretCause is why a listed secret has no value, in niwa's own fixed
 // words: it never holds a provider's text, a duration or a value, so the same
-// failure always reads the same and nothing can leak through it.
+// failure always reads the same and nothing can leak through it. The one thing
+// ever added is a file and a line, to CauseSecretElsewhere.
 type MissingSecretCause string
 
 const (
@@ -62,9 +63,10 @@ const (
 	// CauseSecretEmptied: the entry that decides an optional secret is empty,
 	// and another layer has something for it.
 	CauseSecretEmptied MissingSecretCause = "the configuration entry that decides it is empty, and another layer has one that isn't"
-	// CauseSecretElsewhere: an optional secret has a value where apply finds it
-	// and a removal command's secrets don't come from.
-	CauseSecretElsewhere MissingSecretCause = "its value is set where removal commands don't look, such as a vars table, a per-repo table or an env file"
+	// CauseSecretElsewhere: an optional secret's name stands in a file that can
+	// give it a value, where a removal command's secrets don't come from. The
+	// file and line follow it, never what the line says.
+	CauseSecretElsewhere MissingSecretCause = "its name stands where a value may be set that removal commands don't get"
 	// CauseSecretUnusable: the value holds a NUL byte, which no process
 	// environment can carry.
 	CauseSecretUnusable MissingSecretCause = "the value can't be put in an environment"
@@ -452,16 +454,8 @@ func (h *hookProviders) stopped(layer string) MissingSecretCause {
 	return CauseSecretOther
 }
 
-// MissingCauses is why the missing secrets have no value, for text that has
-// already named them: the one cause they share, or DescribeMissing's list.
-func (h *HookSecrets) MissingCauses() string {
-	if h == nil {
-		return ""
-	}
-	return h.CausesOf(h.Missing)
-}
-
-// CausesOf is MissingCauses for the given names, each without a value.
+// CausesOf is why the given names, each without a value, have none, for text
+// that has already named them: the one cause they share, or Describe's list.
 func (h *HookSecrets) CausesOf(names []string) string {
 	if h == nil || len(names) == 0 {
 		return ""
@@ -482,17 +476,9 @@ func (h *HookSecrets) causeOf(name string) MissingSecretCause {
 	return CauseSecretOther
 }
 
-// DescribeMissing names each missing secret with its cause, grouping the names
-// that share one, in the order Missing lists them. It is empty when nothing is
-// missing. Only names and the fixed causes are in it.
-func (h *HookSecrets) DescribeMissing() string {
-	if h == nil {
-		return ""
-	}
-	return h.Describe(h.Missing)
-}
-
-// Describe is DescribeMissing for the given names, each without a value.
+// Describe names each of the given secrets, none with a value, with its cause,
+// grouping the names that share one in the order they come in. It is empty for
+// no names. Only names and the fixed causes are in it.
 func (h *HookSecrets) Describe(missing []string) string {
 	if h == nil || len(missing) == 0 {
 		return ""
