@@ -2,6 +2,11 @@ package removal
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/release"
@@ -93,6 +98,12 @@ func (l LateWork) Checks() []Check {
 // read and a context that ends are failed reads, so a caller that acts on
 // Differences keeps the instance. It reads and never writes.
 func LookAgain(ctx context.Context, u Unit, p Policy, v Verdict) LateWork {
+	return lookAgain(ctx, u, p, v, func(again Verdict) []Check { return again.Checks })
+}
+
+// lookAgain is LookAgain on the checks that count returns of the second
+// verdict.
+func lookAgain(ctx context.Context, u Unit, p Policy, v Verdict, count func(again Verdict) []Check) LateWork {
 	// What the leftover check remembers between passes is for the verdict.
 	p.LeftoverMemory = nil
 	known := v.Repos
@@ -101,7 +112,7 @@ func LookAgain(ctx context.Context, u Unit, p Policy, v Verdict) LateWork {
 	}
 	again, _ := runChecks(ctx, u, p, handChecks, known)
 	l := LateWork{Released: again.Released, LetGo: again.LetGo}
-	l.add(withoutKnownJobPaths(again.Checks, u, v), v.Checks)
+	l.add(count(again), v.Checks)
 	if err := ctx.Err(); err != nil {
 		l.failed = append(l.failed, lateFind{check: CheckOutside, text: "the second look at the instance didn't finish: " + err.Error()})
 	}
@@ -110,10 +121,14 @@ func LookAgain(ctx context.Context, u Unit, p Policy, v Verdict) LateWork {
 
 // LookAgainByHand is LookAgain and the comparison of the repositories v read
 // with what they hold now, for a removal that takes no snapshots: a person's
-// own command. A repository v couldn't read is left out. It kept the
-// instance then, so a command that goes on has waived it.
+// own command. u is the unit v was given on, its job directory included: a
+// linked worktree there of a clone in the instance, or the other way round,
+// is only judged right when both are read. What is new in the job directory
+// alone is left out (besideTheJobDir). A repository v couldn't read is left
+// out too. It kept the instance then, so a command that goes on has waived
+// it.
 func LookAgainByHand(ctx context.Context, u Unit, p Policy, v Verdict) LateWork {
-	l := LookAgain(ctx, u, p, v)
+	l := lookAgain(ctx, u, p, v, func(again Verdict) []Check { return besideTheJobDir(again, u, v) })
 	read := Verdict{}
 	for _, r := range v.Repos {
 		if r.read && r.inInstance {
@@ -134,27 +149,35 @@ func LookAgainByHand(ctx context.Context, u Unit, p Policy, v Verdict) LateWork 
 	return l
 }
 
-// withoutKnownJobPaths is checks without the ones that only say a unit with no
-// job directory can't resolve a "job:" path of its keep record, for the paths
-// the verdict v read in that record too. A person's own command judges the
-// sessions' job directories apart and looks again with none. A path v's record
-// didn't have still fails, so a record written since keeps the instance.
-func withoutKnownJobPaths(checks []Check, u Unit, v Verdict) []Check {
-	if u.JobDir != "" {
-		return checks
+// besideTheJobDir is the checks of again, a second look by hand, without the
+// ones that are only about the job directory: the look is for what arrived in
+// the instance. What the keep record names there is the exception. A file the
+// record names that the verdict v's record didn't is a check of its own, so a
+// record written since keeps the instance.
+func besideTheJobDir(again Verdict, u Unit, v Verdict) []Check {
+	// A file in the instance can be called "job:x" too, and stays in.
+	inJobDir := func(p string) bool {
+		if !strings.HasPrefix(p, jobPrefix) {
+			return false
+		}
+		_, err := os.Lstat(filepath.Join(u.InstancePath, p))
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	var out []Check
+	for _, c := range again.Checks {
+		if len(c.Paths) == 0 || slices.ContainsFunc(c.Paths, func(p string) bool { return !inJobDir(p) }) {
+			out = append(out, c)
+		}
 	}
 	known := map[string]bool{}
 	for _, f := range v.Keep.Files {
-		if strings.HasPrefix(f.Path, jobPrefix) {
-			known[f.Path] = true
-		}
+		known[f.Path] = true
 	}
-	var out []Check
-	for _, c := range checks {
-		if c.Name == CheckRecords && len(c.Paths) == 1 && known[c.Paths[0]] {
-			continue
+	for _, f := range again.Keep.Files {
+		if strings.HasPrefix(f.Path, jobPrefix) && !known[f.Path] {
+			out = append(out, Check{Name: CheckRecords, Class: KeepHeld, Paths: []string{f.Path},
+				Evidence: "the keep record now names " + f.Path})
 		}
-		out = append(out, c)
 	}
 	return out
 }

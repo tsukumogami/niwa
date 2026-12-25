@@ -490,3 +490,36 @@ func TestCleanup_DiscardRefusesLateWorkOnce(t *testing.T) {
 		}
 	}
 }
+
+// A linked worktree and its clone can lie on both sides, one in the instance
+// and one in the session's job directory. The verdict reads both, and so does
+// the last look, so cleanup --discard-unpushed doesn't take the worktree for
+// one that just arrived and refuse on every run.
+func TestCleanup_DiscardWithAWorktreeAcrossTheJobDirectory(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// cloneInJobDir puts the clone there and its worktree in the instance.
+		cloneInJobDir bool
+	}{
+		{"the worktree in the job directory", false},
+		{"the clone in the job directory", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			dir := leftJobDir(t, f, tgtAlpha.sessionID)
+			cloneIn, worktreeIn := filepath.Join(f.inst, "public"), dir
+			if c.cloneInJobDir {
+				cloneIn, worktreeIn = dir, f.inst
+			}
+			clone := jobDirRepo(t, f.root, cloneIn)
+			passGit(t, clone, "worktree", "add", "-q", "-b", "side", filepath.Join(worktreeIn, "side"))
+
+			if _, errOut, err := f.run(t, "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID); err != nil {
+				t.Fatalf("cleanup --discard-unpushed: %v\n%s", err, errOut)
+			}
+			assertNothingAt(t, f.inst, "the instance")
+			assertNothingAt(t, dir, "the job directory")
+		})
+	}
+}

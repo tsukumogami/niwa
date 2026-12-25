@@ -27,8 +27,8 @@ func late(t *testing.T, f fixture, p Policy, put func()) LateWork {
 func strayClone(t *testing.T, f fixture, rel string, pushed bool) {
 	t.Helper()
 	dir := filepath.Join(f.instance, filepath.FromSlash(rel))
-	// The remote's HEAD names a branch it doesn't have, so the branch is
-	// given: without it the clone would have no commit checked out.
+	// The branch is given, since the remote's HEAD names git's default branch.
+	// Where that isn't main, a plain clone would check out no commit.
 	gitRun(t, f.root, "clone", "-q", "-b", "main", f.remoteURL, dir)
 	if !pushed {
 		gitRun(t, dir, "commit", "-q", "--allow-empty", "-m", "only here")
@@ -188,12 +188,14 @@ func TestLookAgainNamesAFileTheEvidenceOnlyCounts(t *testing.T) {
 	}
 }
 
-// A person's command judges the job directory apart and looks again without
-// one. The "job:" files of a keep record the verdict read are no difference
-// then. A record written since that names one is.
-func TestLookAgainByHandWithoutTheJobDirectory(t *testing.T) {
+// A person's command looks again for what arrived in the instance, so what is
+// new in the job directory alone is no difference, and neither is a "job:"
+// file of the keep record the verdict read. One that only a later record names
+// is, and so is a file in the instance whose name starts with "job:".
+func TestLookAgainByHandLeavesOutTheJobDirectory(t *testing.T) {
 	f := newFixture(t)
 	p := f.policy(t)
+	p.JobScratchUnique = true
 	named := func(paths ...string) {
 		var files []map[string]any
 		for _, path := range paths {
@@ -201,20 +203,34 @@ func TestLookAgainByHandWithoutTheJobDirectory(t *testing.T) {
 		}
 		writeKeep(t, f.instance, keepAt(time.Now(), map[string]any{"files": files}))
 	}
-	withDir := f.unit()
-	withDir.JobDir = filepath.Join(f.root, "jobs", "0123abcd")
-	writeFile(t, filepath.Join(withDir.JobDir, "a.txt"), "a")
-	writeFile(t, filepath.Join(withDir.JobDir, "b.txt"), "b")
-	named("job:a.txt")
-	v := EvaluateHand(context.Background(), withDir, p)
+	u := f.unit()
+	u.JobDir = filepath.Join(f.root, "jobs", "0123abcd")
+	writeFile(t, filepath.Join(u.JobDir, "a.txt"), "a")
+	writeFile(t, filepath.Join(u.JobDir, "b.txt"), "b")
+	named("job:a.txt", "job:gone.txt")
+	v := EvaluateHand(context.Background(), u, p)
+	look := func() []string {
+		diffs, _ := LookAgainByHand(context.Background(), u, p, v).Differences()
+		return diffs
+	}
 
-	if diffs, _ := LookAgainByHand(context.Background(), f.unit(), p, v).Differences(); len(diffs) != 0 {
+	if diffs := look(); len(diffs) != 0 {
 		t.Errorf("differences %q with nothing new; want none", diffs)
 	}
-	named("job:a.txt", "job:b.txt")
-	diffs, unread := LookAgainByHand(context.Background(), f.unit(), p, v).Differences()
-	if len(diffs) != 1 || len(unread) != 1 || !strings.Contains(diffs[0], "job:b.txt") {
-		t.Errorf("differences %q, failed reads %q; want the newly named file alone, as a failed read", diffs, unread)
+	writeFile(t, filepath.Join(u.JobDir, "new.txt"), "new")
+	if diffs := look(); len(diffs) != 0 {
+		t.Errorf("differences %q for a new file in the job directory; want none", diffs)
+	}
+	writeFile(t, filepath.Join(f.instance, "job:mine.txt"), "mine")
+	if diffs := look(); !reflect.DeepEqual(diffs, []string{"job:mine.txt"}) {
+		t.Errorf("differences %q; want the instance's own file job:mine.txt alone", diffs)
+	}
+	if err := os.Remove(filepath.Join(f.instance, "job:mine.txt")); err != nil {
+		t.Fatal(err)
+	}
+	named("job:a.txt", "job:gone.txt", "job:b.txt")
+	if diffs := look(); len(diffs) != 1 || !strings.Contains(diffs[0], "job:b.txt") {
+		t.Errorf("differences %q; want the newly named file alone", diffs)
 	}
 }
 

@@ -56,11 +56,11 @@ import (
 //  7. the check after the flip, at the instance's own path: the process
 //     listing and the snapshot again, compared with the re-read's (the
 //     marker's lifecycle left out of its hash), each worktree's
-//     repository configuration read again (Env.RecheckConfig), and the last
-//     full read before the first removal, which starts no git: the session
+//     repository configuration read again (Env.RecheckConfig), the session
 //     store read again and a fresh claude agents listing. A mapped session
 //     the listing now holds, or a listing or store that can't be read, keeps
-//     the unit;
+//     the unit. Last, the second look for what arrived since the rule judged
+//     the unit (removal.LookAgain);
 //  8. the removal record of released items;
 //  9. each worktree removed in place by the no-follow walk alone, with no
 //     git call: the tree with its .git file last, then the admin
@@ -1031,8 +1031,9 @@ func (a *PassActor) checkWorktrees(t PassUnit, v removal.Verdict, snap removal.S
 	return worktrees, KeepWhy{}
 }
 
-// lastSessionCheck is the last full read before the pass's first removal:
-// the session store read again and a fresh claude agents listing. It keeps
+// LastSessionCheck is the pass's last read of the sessions before its first
+// removal: the session store read again and a fresh claude agents listing.
+// The second look at the instance comes after it. It keeps
 // the unit when Claude Code now lists one of its mapped Claude sessions, when
 // the store or the listing can't be read, or when a damaged record may name
 // it. It starts no git. A unit with no mapped Claude session asks for no
@@ -1136,8 +1137,8 @@ func (a *PassActor) reread(t PassUnit, v removal.Verdict, marked bool, helpers [
 
 // changeKeepWithArrivals is ChangeKeep for differences in what the rule read
 // for v, together with what arrived beside it. The differences keep the unit
-// already; the second look only makes the kept line name the rest too, so a
-// person who deals with what it names doesn't meet the others a pass later.
+// already; the second look only adds the rest to the kept line, which names the
+// first few and counts the others.
 func (a *PassActor) changeKeepWithArrivals(diffs, unread []string, u removal.Unit, p removal.Policy, v removal.Verdict) KeepWhy {
 	late, lateUnread := removal.LookAgain(a.Ctx, u, p, v).Differences()
 	return ChangeKeep(append(slices.Clip(diffs), late...), append(slices.Clip(unread), lateUnread...))

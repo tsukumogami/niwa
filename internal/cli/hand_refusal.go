@@ -656,8 +656,8 @@ type handJudgment struct {
 // lookAgain reads the instance once more and returns what the verdict didn't
 // have (removal.LookAgainByHand). It runs last of what is read again after the
 // flip to removing, in an environment of its own, under the deadline the
-// verdict had. The unit names no job directory: finishing those has its own
-// check.
+// verdict had. The unit is the verdict's, its job directory included, but what
+// is new in that directory alone is left out.
 func (j handJudgment) lookAgain(ctx context.Context) removal.LateWork {
 	env := removalpass.NewRemovalEnv(j.workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
@@ -687,6 +687,7 @@ func judgeByHand(ctx context.Context, env *removal.Env, workspaceRoot, instanceD
 	// A review instance's pull-request clone is judged against the heads
 	// niwa watch recorded for it; a record that can't be read keeps.
 	unit.ReviewHeads, unit.ReviewHeadsErr = removalpass.LoadReviewHeads(workspaceRoot, instanceDir)
+	unit = withJobDir(unit, jobs)
 
 	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
 	defer cancel()

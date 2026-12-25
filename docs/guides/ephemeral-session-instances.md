@@ -1953,7 +1953,7 @@ the instance for whatever they didn't find the first time:
 
 The kept line or the refusal names it, for example `changed during the pass:
 loose.txt`. A look that can't finish keeps the instance as "could not check".
-Either way the marker goes back to ready, and the next removal judges the
+Either way the marker goes back to what it was, and the next removal judges the
 instance from the start. What niwa writes in the instance itself never counts.
 A file the before_remove command leaves there does.
 
@@ -1962,10 +1962,13 @@ cleanup`, `niwa destroy` of one instance and an unforced `niwa reset` all do
 this. Two flags change what a find does:
 
 - `niwa destroy --force` still removes the instance, and lists and records what
-  arrived with the rest of what it waives.
+  arrived, or couldn't be read, with the rest of what it waives.
 - `niwa cleanup --discard-unpushed` refuses once and names only what arrived,
   since nobody had seen it when the flag was given. Run again, the same command
   deletes that too.
+
+In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
+what is new in a session's job directory.
 
 `niwa destroy --workspace`, the removal of a single worktree and the review
 instances `niwa watch` removes itself don't take this look. Neither does
