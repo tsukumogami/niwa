@@ -153,8 +153,9 @@ func TestTheOldIDAfterARekeyThatLeftTheLaunchRecord(t *testing.T) {
 		}
 	}
 	var refusal *workerRefusal
-	if _, err := resolveRetaskTarget(f.root, resumeTestSessionID); !errors.As(err, &refusal) || refusal.State != retaskInvalidRecord {
-		t.Errorf("retask on the old id: %v, want invalid-record", err)
+	if _, err := resolveRetaskTarget(f.root, resumeTestSessionID); !errors.As(err, &refusal) || refusal.State != retaskInvalidRecord ||
+		!strings.Contains(refusal.Detail, "session mapping") {
+		t.Errorf("retask on the old id: %v, want invalid-record for want of a session mapping", err)
 	}
 
 	probeRegistry(t, probeEntry("ws", f.root))
@@ -165,6 +166,9 @@ func TestTheOldIDAfterARekeyThatLeftTheLaunchRecord(t *testing.T) {
 	}
 	if doc := decodeRefusal(t, []byte(out)); doc.Reason != retaskUnknownTarget {
 		t.Errorf("mode set on the old id: %q, want unknown-target", doc.Reason)
+	}
+	if out, err := runModeCommand(t, "interactive", "--session", lifecycleNewID, "--workspace", f.root, "--json"); err != nil {
+		t.Errorf("mode set on the new id: %v\n%s", err, out)
 	}
 }
 

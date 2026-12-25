@@ -1417,7 +1417,7 @@ rule's checks. A unit's `checks` list them in the order the preview gathers
 them, which is not the order it runs the stages in: the rule's checks first,
 in the rule's own order (`liveness` first), then `gate`, `session`, the `scan`
 and `forge` items (each repository's, before the linked worktrees'), and for an
-instance another command holds the lock of, a lone `lock` check. The preview
+instance another command or program holds the lock of, a lone `lock` check. The preview
 adds liveness, which destroy doesn't read, so a unit the rule reads as having a
 live session or an unreadable one is held by `liveness` where an unforced
 destroy has no such check. An instance no session is mapped to, or one a
