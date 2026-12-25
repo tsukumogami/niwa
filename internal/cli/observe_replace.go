@@ -185,10 +185,11 @@ const watcherUnknownLine = "niwa: the session watcher's niwa version can't be to
 
 // replaceOldWatcher replaces the running watcher pid when it is older than
 // this niwa and nothing above forbids it. The outcome's note is the one line
-// to print, "" for none, and started whether it started a new watcher. The
-// error is a new watcher that couldn't be started once the old one was
-// stopped, which leaves none running; anything that leaves the old one running
-// is a line.
+// to print, "" for none, and started whether it started a new watcher. A
+// replacement not made on account of the folders is in refusedLine instead,
+// for sayFolders. The error is a new watcher that couldn't be started once the
+// old one was stopped, which leaves none running; anything that leaves the old
+// one running is a line.
 func replaceOldWatcher(home string, pid int, now time.Time) (watcherOutcome, error) {
 	installedV := installedNiwaVersion()
 	installed, ok := parseRelease(installedV)

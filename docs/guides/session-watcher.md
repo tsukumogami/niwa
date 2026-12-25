@@ -461,9 +461,10 @@ owner only. `alert set` also keeps the certificate and proxy settings it
 finds in its own environment, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
 `HTTPS_PROXY` and `NO_PROXY` (either case), because the watcher runs with a
 fixed environment that carries none of them. Run `alert set` again after
-any of those change. Setting a route starts a watcher if none is running;
-a running one picks the new route up at its next send and is never
-restarted.
+any of those change. Setting a route starts a watcher if none is running,
+unless its folders aren't settled, which `alert set` says ([Which folders it
+works in](#which-folders-it-works-in)); a running one picks the new route up at
+its next send and is never restarted.
 
 ### What gets sent
 
