@@ -3467,9 +3467,10 @@ they stand.
   has its records in the old one, and a removal command asks the new one.
 - niwa asks for a session what the configuration gives sessions, whether or not that
   one got it. A Codex session, for one, gets nothing from `[claude.env]`, and a
-  review `niwa watch` starts gets only the model's credentials. Such a session may
-  have its records in the default store, so a `before_remove` command should look
-  there too, as `koto session needed` does, whichever store its settings name.
+  review `niwa watch` starts gets only the model's credentials. Such a session's
+  records may be on this machine only. A `before_remove` command that looks in the
+  store its settings name also has to look at what is recorded on the machine
+  itself.
 - A workspace set up with `--skip-global` doesn't read the personal config here,
   although a later `niwa apply` in an instance does
   ([#1915](https://github.com/tsukumogami/niwa/issues/1915)). Settings only that
