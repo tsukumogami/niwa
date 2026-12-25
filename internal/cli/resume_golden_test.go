@@ -56,6 +56,7 @@ var resumeRefusalWords = []string{
 	retaskStateUnknown,
 	retaskPolicyTightened,
 	retaskAgentUnsupported,
+	retaskCopyKept,
 }
 
 // resumeGoldenCase is one recorded run. Every case starts from the fixture's
@@ -265,6 +266,16 @@ func resumeGoldenCases() []resumeGoldenCase {
 				if err := os.WriteFile(filepath.Join(f.root, workspace.StateDir, "sessions"), []byte("x"), 0o644); err != nil {
 					t.Fatal(err)
 				}
+			},
+		},
+		{
+			// Claude Code ran the session under a new id its state can't
+			// move to, and the job holds work found nowhere else.
+			name: "copy-kept", word: retaskCopyKept, present: true,
+			before: func(t *testing.T, f *resumeFixture) {
+				_, jobDir := makeUnfinishable(t, f)
+				place, _ := untrackedCopyWork().prepare(t, f.root, jobDir)
+				beforeStopOf(t, lifecycleNewID[:8], place)
 			},
 		},
 		{

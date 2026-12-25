@@ -18,7 +18,7 @@ func reportKeptUnit(w io.Writer, k removalpass.KeptUnit) {
 	if k.Reason != "" {
 		fmt.Fprintf(w, "niwa: kept %s: %s\n",
 			removal.ScrubEvidence(k.Name, 80),
-			removal.ScrubEvidence(k.Reason, 400))
+			removal.ScrubEvidence(k.Reason, removalpass.GateReasonMax))
 		return
 	}
 	fmt.Fprintf(w, "niwa: kept %s: %s\n",
