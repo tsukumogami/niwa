@@ -393,9 +393,11 @@ func TestDispatch_MCPApproval_UnreadableStateWarns(t *testing.T) {
 // continuation launches nothing: its wake carries the session id and the
 // prompt and no option at all.
 func TestWatchLaunches_CarryNoMCPApproval(t *testing.T) {
+	inst := t.TempDir()
 	for _, sandbox := range []bool{false, true} {
-		req := watchReviewLaunch("/tmp/inst", "slug", "review this", "", sandbox, testReadPlaces("/tmp/inst"), launchEnvShape{})
-		for _, el := range req.Passthrough {
+		places := testPlaces(inst, sandbox)
+		req := testReviewLaunch(inst, "slug", "review this", "", sandbox, places, launchEnvShape{})
+		for _, el := range append(req.Passthrough, string(settingsText(t, places.Settings))) {
 			if strings.Contains(el, config.EnabledMcpjsonServersKey) || strings.Contains(el, "enableAllProjectMcpServers") {
 				t.Fatalf("review launch (sandbox %v) carries an MCP approval: %v", sandbox, req.Passthrough)
 			}

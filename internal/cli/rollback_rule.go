@@ -235,9 +235,12 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 // instance's state records once the removal rule has kept the instance the
 // watch would have destroyed. The destroy would have withdrawn them; a kept
 // review instance holds the PR's content and must not stay trusted while it
-// waits for a later reap. The warnings pass removal.ScrubEvidence on their
-// way to stderr, as a destroy's do (realDestroyInstance).
+// waits for a later reap. The settings file its session was launched with goes
+// too (removeLaunchSettings), since no session will start there again. The
+// warnings pass removal.ScrubEvidence on their way to stderr, as a destroy's
+// do (realDestroyInstance).
 func withdrawKeptReviewTrust(instancePath string) {
+	removeLaunchSettings(instancePath)
 	w := removalpass.NewScrubLineWriter(os.Stderr, 400)
 	defer w.Flush()
 	workspace.WithdrawClaudeTrust(instancePath,

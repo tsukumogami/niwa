@@ -536,6 +536,12 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// review and document records alike.
 	requested := review.requested()
 	pruneStagedRecords(ctx, out, root, client, requested, review.polledByIdentity())
+	if home, err := reviewHomeDir(); err == nil {
+		if err := watch.SweepLaunchSettings(home, root, timeNow()); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: couldn't remove settings files of sessions whose instances are gone: %s\n",
+				strings.ReplaceAll(removal.ScrubEvidence(err.Error(), 4000), "\n", "; "))
+		}
+	}
 	// A refused launch's record goes once its PR is no longer requested. A
 	// failed review poll answers nothing about that (requested is nil), so the
 	// records stay until a pass that polled.
@@ -1579,6 +1585,8 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 			reapDiscardedReview(onReap, root, rec)
 		}
 	case watch.DecisionAccepted:
+		// Its session is over, however long the instance stays.
+		removeLaunchSettings(rec.InstancePath)
 		if _, err := os.Lstat(rec.InstancePath); err == nil || !errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its draft was accepted; the instance %s stays until you remove it with niwa destroy\n",
 				label, h, rec.InstancePath)
@@ -1617,6 +1625,7 @@ func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRec
 	}
 	if rec.InstancePath != "" {
 		if err := destroyInstanceFunc(rec.InstancePath); err != nil {
+			removeLaunchSettings(rec.InstancePath)
 			// A destroy that failed with the instance still there keeps the
 			// record, so the next pass tries again rather than forgetting it.
 			if _, lerr := os.Lstat(rec.InstancePath); !errors.Is(lerr, fs.ErrNotExist) {
@@ -1838,6 +1847,9 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 			// A destroy that fails is left as it is for a review: the record
 			// still goes. A document session's stays while its instance does.
 			err := destroyInstanceFunc(rec.InstancePath)
+			if err != nil {
+				removeLaunchSettings(rec.InstancePath)
+			}
 			if err != nil && rec.IsDocument() {
 				if _, statErr := os.Lstat(rec.InstancePath); !errors.Is(statErr, fs.ErrNotExist) {
 					return keepDocument("its instance couldn't be removed: " + removal.ScrubEvidence(err.Error(), 400))
@@ -1997,7 +2009,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		isSetup := errors.As(retErr, &setup)
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
 		if !keptByRule(stderr, root, u) {
-			_ = destroyInstanceFunc(instancePath)
+			if destroyInstanceFunc(instancePath) != nil {
+				removeLaunchSettings(instancePath)
+			}
 			return
 		}
 		withdrawKeptReviewTrust(instancePath)
@@ -2054,15 +2068,15 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 
 	// Apply the review-session settings: always the post-guard rule, plus the OS
 	// no-egress sandbox stanza when plan.sandbox, with the permission mode and the
-	// tool list in both. First, as a backstop
-	// to the allowlist the instance was provisioned on, every settings env entry
-	// off that allowlist anywhere in the instance is removed: the session loads
-	// the root's into its environment and can read the rest. The session
-	// launches from the developer's real environment and Claude daemon, less
-	// every secret-named variable but the model credentials (watchLaunchEnv).
-	// The agent only ever drafts and waits.
+	// tool list in both. First every env value goes out of the instance's
+	// settings files; the model credentials among them reach the session
+	// through the settings file it is launched with, outside the instance. The
+	// session launches from the developer's real environment and Claude daemon,
+	// less every secret-named variable but the model credentials
+	// (watchLaunchEnv). The agent only ever drafts and waits.
 	prName := fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number)
-	if err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName); err != nil {
+	creds, err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName)
+	if err != nil {
 		return err
 	}
 	places, err := newSessionPlaces(ctx, root, instancePath, plan.sandbox, nil, "")
@@ -2101,7 +2115,11 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// nil once Claude Code backgrounds the worker.
 	// One the host's setup stopped (no claude, a launcher that crashed) is
 	// a setup failure, never a refusal (see launchSetupError).
-	if err := launchContainedSession(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, places, watchLaunchEnv(root, reapKey))); err != nil {
+	req, err := watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, places, creds, watchLaunchEnv(root, reapKey))
+	if err != nil {
+		return err
+	}
+	if err := launchContainedSession(ctx, req, places); err != nil {
 		var setup *launchSetupError
 		if errors.As(err, &setup) {
 			return &launchSetupFailedError{err: err}
@@ -2196,20 +2214,36 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	return provRes.Path, nil
 }
 
-// withholdContainedSecrets removes, as a backstop to the allowlist the
-// instance was provisioned on, every settings env entry off that allowlist
-// anywhere in a contained instance (the session loads the root's into its
-// environment and can read the rest), and reports by name what it removed and
-// what the launch will withhold from the caller's environment. label names the
-// session's subject in the report.
-func withholdContainedSecrets(stderr io.Writer, instancePath, label string) error {
-	settingsWithheld, err := watch.WithholdReviewSecrets(instancePath)
+// withholdContainedSecrets empties the settings files of a contained instance
+// of every env value (watch.WithholdReviewSecrets), and reports by name what
+// the session goes without: what was off the allowlist the instance was
+// provisioned on, and what the launch will withhold from the caller's
+// environment. label names the session's subject in the report. It returns the
+// model credentials the instance root's file held, which the launch's own
+// settings file carries instead.
+func withholdContainedSecrets(stderr io.Writer, instancePath, label string) (map[string]any, error) {
+	settingsWithheld, creds, err := watch.WithholdReviewSecrets(instancePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reportWithheldEnv(stderr, label, "variable(s) off the review allowlist", "the instance settings", settingsWithheld)
 	reportWithheldEnv(stderr, label, "secret-named variable(s)", "your environment", withheldEnvNames(os.Environ()))
-	return nil
+	return creds, nil
+}
+
+// removeLaunchSettings removes the settings file the session of an instance
+// was launched with, once no session will start there again. The destroy does
+// it for an instance it removes; this is for one that stays. A file that can't
+// be removed is warned about, with its path, and nothing stops for it.
+func removeLaunchSettings(instancePath string) {
+	home, err := reviewHomeDir()
+	if err == nil {
+		err = hostdir.RemoveWatchSettings(home, filepath.Dir(instancePath), filepath.Base(instancePath))
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "niwa watch: warning: couldn't remove the settings file of a session that ended: %s\n",
+			removal.ScrubEvidence(err.Error(), 1000))
+	}
 }
 
 // watchReviewLaunch builds the launch request for a fresh review session
@@ -2227,23 +2261,30 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) erro
 // model is the already-resolved --model value (see resolveDispatchModel), or
 // "" for none. Claude Code saves it with the job, so a continuation's wake
 // keeps it.
-func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, env launchEnvShape) launchRequest {
+//
+// creds are the model credentials the session's settings file carries
+// (withholdContainedSecrets). An error means that file couldn't be written.
+func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
 	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, watch.ReviewPermissionMode)
 	if sandbox {
 		// Belt-and-suspenders: reduce MCP server loading so the egress-deny hook
 		// is not the only thing standing between an MCP tool and the network.
 		passthrough = append(passthrough, "--strict-mcp-config")
 	}
-	return watchLaunchRequest(instancePath, prompt, passthrough, watch.ReviewLaunchSettings(instancePath, sandbox, nil, places), env)
+	return watchLaunchRequest(instancePath, prompt, passthrough, nil, places, creds, env)
 }
 
 // launchContainedSession is the one way niwa watch launches a review or a
 // document session. It refuses a request whose options don't set
 // watch.ReviewPermissionMode, so a session never starts in a mode niwa didn't
-// name: buildDispatchPassthrough drops an option the agent has no flag for.
-func launchContainedSession(ctx context.Context, req launchRequest) error {
+// name: buildDispatchPassthrough drops an option the agent has no flag for. It
+// refuses one whose settings file changed since it was written too.
+func launchContainedSession(ctx context.Context, req launchRequest, places *watch.ReadPlaces) error {
 	if err := watch.CheckSessionPermissionMode(req.Passthrough); err != nil {
 		return fmt.Errorf("niwa can't set the session's permission mode, so it wasn't started: %w", err)
+	}
+	if err := places.CheckLaunchFile(); err != nil {
+		return err
 	}
 	return dispatchLaunch(ctx, req)
 }
@@ -2254,11 +2295,11 @@ func launchContainedSession(ctx context.Context, req launchRequest) error {
 // a document launch carries a plugin directory. A review is woken later with
 // the options this launch saved, and its saved-options check refuses a
 // plugin directory, while a document session is never continued.
-func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, store watch.KotoStore, places *watch.ReadPlaces, env launchEnvShape) launchRequest {
+func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, store watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
 	passthrough := buildDispatchPassthrough(spec.Flags, slug, model, watch.ReviewPermissionMode)
 	passthrough = append(passthrough, "--strict-mcp-config", spec.Flags.PluginDir, pluginDir)
-	return watchLaunchRequest(instancePath, prompt, passthrough, watch.ReviewLaunchSettings(instancePath, true, &store, places), env)
+	return watchLaunchRequest(instancePath, prompt, passthrough, &store, places, creds, env)
 }
 
 // watchLaunchEnv is the environment shaping a review launch gets: the
@@ -2285,23 +2326,28 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
-// applyLaunchEnv, the path `niwa dispatch` uses, and the settings document it
-// produces is the only one the launch carries. launch is watch.ReviewLaunchSettings'
-// sandbox block, nil without the sandbox; Claude Code saves the document with
-// the session, and a continuation's saved-options check requires the block on
-// every wake.
-func watchLaunchRequest(instancePath, prompt string, passthrough []string, launch map[string]any, env launchEnvShape) launchRequest {
+// applyLaunchEnv, the path `niwa dispatch` uses. The settings it produces, with
+// creds and what watch.ReviewLaunchSettings gives, go into the file places
+// names, and the launch carries that file's path, so no value is on a command
+// line. Claude Code saves the path with the session, and a continuation's
+// saved-options check holds the file to what was written here.
+func watchLaunchRequest(instancePath, prompt string, passthrough []string, store *watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
-	settings := map[string]any{}
-	workerEnv := applyLaunchEnv(spec, settings, os.Environ(), env)
-	// The env object the saved-options check requires beside the sandbox key
-	// is always there: a review launch carries its reap key in it.
-	for k, v := range launch {
-		settings[k] = v
+	shaped := map[string]any{}
+	workerEnv := applyLaunchEnv(spec, shaped, os.Environ(), env)
+	values := map[string]any{}
+	maps.Copy(values, creds)
+	if set, ok := shaped["env"].(launchEnv); ok {
+		for k, v := range set.values {
+			values[k] = v
+		}
 	}
-	if doc, ok := renderLaunchSettings(settings); ok {
-		passthrough = append(passthrough, spec.Flags.Settings, doc)
+	doc := watch.ReviewLaunchSettings(instancePath, store, places)
+	doc["env"] = values
+	if err := places.WriteLaunchSettings(doc); err != nil {
+		return launchRequest{}, err
 	}
+	passthrough = append(passthrough, spec.Flags.Settings, places.Settings)
 	return launchRequest{
 		Spec: spec,
 		// This agent's runner backgrounds its own session, so the process
@@ -2312,7 +2358,7 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, launc
 		Body:        prompt,
 		Passthrough: passthrough,
 		Env:         workerEnv,
-	}
+	}, nil
 }
 
 // reviewWritePosture returns a human-readable suffix naming how a sandboxed

@@ -180,7 +180,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	seedReviewInstanceTrust(io.Discard, f.inst, sandbox)
 	// One list for the settings, the launch and the record, made once the
 	// instance's own files are there.
-	places := testReadPlaces(f.inst)
+	places := testPlaces(f.inst, sandbox)
 	setup.Record.ReadPlaces = places
 	if err := watch.ApplyReviewSettings(f.inst, sandbox, places); err != nil {
 		t.Fatalf("staging the review settings: %v", err)
@@ -194,7 +194,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	}
 
 	if setup.Session.Respawn == nil {
-		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, places, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
+		setup.Session.Respawn = testReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, places, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
 	}
 	// The launch options digest a stage records of the saved options, so a
 	// pass finds nothing to backfill and a record the pass leaves alone

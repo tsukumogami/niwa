@@ -82,14 +82,27 @@ const testRecordDigest = `{"v":1,"f":{}}`
 
 // testRespawn is the saved options of an unsandboxed review stage: what
 // watchReviewLaunch passes, minus the sandbox's --strict-mcp-config.
-var testRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--settings", `{"env":{"NIWA_REAP_KEY":"k"}}`}
+// withSettingsFile puts the instance's settings file in place of the last
+// value.
+var testRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--settings", plainSettings}
 
 // testSandboxedRespawn is what a sandboxed review stage saves: its settings
-// document carries the sandbox beside env. newSetup writes the document,
-// which names the instance, in place of the last value.
+// file carries the sandbox beside env.
 var testSandboxedRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--strict-mcp-config", "--settings", sandboxedSettings}
 
-const sandboxedSettings = "the sandboxed settings of the instance"
+const (
+	plainSettings     = "the settings file of the instance"
+	sandboxedSettings = "the sandboxed settings file of the instance"
+)
+
+// withSettingsFile writes the settings file a stage at inst would and returns
+// respawn with its path, and the read list the stage would record.
+func withSettingsFile(inst string, respawn []any) ([]any, *watch.ReadPlaces) {
+	sandbox := respawn[len(respawn)-1] == sandboxedSettings
+	places := testPlaces(inst, sandbox)
+	testReviewLaunch(inst, "s", "p", "", sandbox, places, launchEnvShape{ReapKey: "k"})
+	return append(slices.Clone(respawn[:len(respawn)-1]), places.Settings), places
+}
 
 // idleJob is the job state of a detached-idle review session with saved
 // options respawn.
@@ -106,17 +119,12 @@ func TestRecordContinuable(t *testing.T) {
 		if _, ok := extra["respawnFlags"]; !ok {
 			extra["respawnFlags"] = testRespawn
 		}
-		if opts, _ := extra["respawnFlags"].([]any); len(opts) > 0 && opts[len(opts)-1] == sandboxedSettings {
-			doc := watch.ReviewLaunchSettings(inst, true, nil, testReadPlaces(inst))
-			doc["env"] = map[string]string{"NIWA_REAP_KEY": "k"}
-			b, err := json.Marshal(doc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			extra["respawnFlags"] = append(slices.Clone(opts[:len(opts)-1]), string(b))
+		places := testReadPlaces(inst)
+		if opts, _ := extra["respawnFlags"].([]any); len(opts) > 0 {
+			extra["respawnFlags"], places = withSettingsFile(inst, opts)
 		}
 		writeJobStateFile(t, jobsDir, "aaaaaaaa", testConvID, inst, extra)
-		rec = watch.StagedRecord{SessionID: testConvID, ShortID: "aaaaaaaa", InstancePath: inst, SettingsDigest: testRecordDigest, ReadPlaces: testReadPlaces(inst)}
+		rec = watch.StagedRecord{SessionID: testConvID, ShortID: "aaaaaaaa", InstancePath: inst, SettingsDigest: testRecordDigest, ReadPlaces: places}
 		return jobsDir, rec
 	}
 
@@ -253,14 +261,16 @@ func TestLiveStagedSessions_ContinuableAmbiguity(t *testing.T) {
 
 	inst1 := t.TempDir()
 	inst2 := t.TempDir()
-	writeJobStateFile(t, realJobs, "11111111", "11111111-aaaa-bbbb-cccc-dddddddddddd", inst1, idleJob(testRespawn))
-	writeJobStateFile(t, realJobs, "22222222", "22222222-aaaa-bbbb-cccc-dddddddddddd", inst2, idleJob(testRespawn))
+	opts1, _ := withSettingsFile(inst1, testRespawn)
+	opts2, _ := withSettingsFile(inst2, testRespawn)
+	writeJobStateFile(t, realJobs, "11111111", "11111111-aaaa-bbbb-cccc-dddddddddddd", inst1, idleJob(opts1))
+	writeJobStateFile(t, realJobs, "22222222", "22222222-aaaa-bbbb-cccc-dddddddddddd", inst2, idleJob(opts2))
 
 	mustSave := func(handle, sid, short, inst string) {
 		rec := watch.StagedRecord{
 			Handle: handle, Owner: "acme", Repo: "api", Number: 42,
 			SessionID: sid, ShortID: short, InstancePath: inst,
-			SettingsDigest: testRecordDigest, ReadPlaces: testReadPlaces(inst),
+			SettingsDigest: testRecordDigest, ReadPlaces: testPlaces(inst, false),
 		}
 		if err := watch.SaveStagedRecord(root, rec); err != nil {
 			t.Fatal(err)
@@ -272,7 +282,7 @@ func TestLiveStagedSessions_ContinuableAmbiguity(t *testing.T) {
 	id := watch.HandledIdentity("acme", "api", 42)
 	// A record alone is continuable, so the refusal below is the ambiguity's
 	// and not a gate's.
-	if !recordContinuable(realJobs, watch.StagedRecord{SessionID: "11111111-aaaa-bbbb-cccc-dddddddddddd", ShortID: "11111111", InstancePath: inst1, SettingsDigest: testRecordDigest, ReadPlaces: testReadPlaces(inst1)}, time.Now(), false, nil) {
+	if !recordContinuable(realJobs, watch.StagedRecord{SessionID: "11111111-aaaa-bbbb-cccc-dddddddddddd", ShortID: "11111111", InstancePath: inst1, SettingsDigest: testRecordDigest, ReadPlaces: testPlaces(inst1, false)}, time.Now(), false, nil) {
 		t.Fatal("precondition: each record must be continuable on its own")
 	}
 	live, continuable, err := liveStagedSessions(t.Context(), root, false)

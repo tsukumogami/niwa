@@ -207,6 +207,9 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The settings file the session would be launched with, as every test that
+	// builds its launch again writes it.
+	testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", store, testDocumentPlaces(f.inst, store), launchEnvShape{ReapKey: "k"})
 	f.rec = watch.StagedRecord{
 		Handle: decideTestHandle, Owner: "acme", Repo: "app", InstancePath: f.inst,
 		SettingsDigest: digest, Kind: watch.RecordKindDocument, Path: "docs/briefs/BRIEF-alpha.md",

@@ -66,16 +66,20 @@ func putManaged(t *testing.T, inst, rel, content string) string {
 }
 
 // A settings file niwa wrote in a repository keeps NIWA_BIN and nothing else
-// in its env, the model credential included, and stays niwa's own. The
-// instance root's keeps the model credential, which the session runs on.
+// in its env, the model credential included, and stays niwa's own. So does the
+// instance root's, and the model credential it held is handed back for the
+// settings file the session is launched with.
 func TestWithholdReviewSecrets_NiwasOwnFile(t *testing.T) {
 	inst, _ := repoSettingsInstance(t)
 	path := putManaged(t, inst, repoSettingsRel, repoSettingsDoc)
-	putAt(t, filepath.Join(inst, ".claude", "settings.json"), `{"env":{"ANTHROPIC_API_KEY":"value-model-1"}}`)
+	putAt(t, filepath.Join(inst, ".claude", "settings.json"), `{"env":{"ANTHROPIC_API_KEY":"value-model-root"}}`)
 
-	removed, err := WithholdReviewSecrets(inst)
+	removed, creds, err := WithholdReviewSecrets(inst)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(creds) != 1 || creds["ANTHROPIC_API_KEY"] != "value-model-root" {
+		t.Errorf("the credentials handed back are %d entries, want the root's one alone", len(creds))
 	}
 	// The session keeps the model credential, so it isn't reported.
 	if strings.Join(removed, ",") != "DEPLOY_KEY" {
@@ -92,8 +96,8 @@ func TestWithholdReviewSecrets_NiwasOwnFile(t *testing.T) {
 			t.Errorf("the repository's file lost %s: %s", kept, got)
 		}
 	}
-	if hits := filesHolding(t, inst, "value-"); strings.Join(hits, ",") != ".claude/settings.json" {
-		t.Errorf("a value is in %v, want the root's settings file alone", hits)
+	if hits := filesHolding(t, inst, "value-"); len(hits) > 0 {
+		t.Errorf("a value is in %v, want no file of the instance", hits)
 	}
 	if ok, err := workspace.HoldsManagedBytes(inst, path, []byte(got)); err != nil || !ok {
 		t.Errorf("the rewritten file isn't niwa's own any more (%v)", err)
@@ -117,7 +121,7 @@ func TestWithholdReviewSecrets_CommittedFileAndClone(t *testing.T) {
 			commitAll(t, clone, ".claude/settings.json", content)
 			putAt(t, filepath.Join(clone, "sub", ".claude", "settings.json"), content)
 
-			removed, err := WithholdReviewSecrets(inst)
+			removed, _, err := WithholdReviewSecrets(inst)
 			if err != nil || len(removed) != 0 {
 				t.Fatalf("WithholdReviewSecrets = %v, %v", removed, err)
 			}
@@ -148,7 +152,7 @@ func TestWithholdReviewSecrets_RunsNothingFromTheClone(t *testing.T) {
 	for _, key := range []string{"core.fsmonitor", "core.pager", "core.sshCommand", "filter.odd.clean", "filter.odd.smudge", "filter.odd.process", "diff.odd.textconv", "diff.external"} {
 		gitIn(t, repo, false, "config", key, script)
 	}
-	if _, err := WithholdReviewSecrets(inst); err != nil {
+	if _, _, err := WithholdReviewSecrets(inst); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(ran); err == nil {
@@ -241,7 +245,7 @@ func TestWithholdReviewSecrets_Refuses(t *testing.T) {
 			if path != "" {
 				before = fileText(t, path)
 			}
-			_, err := WithholdReviewSecrets(inst)
+			_, _, err := WithholdReviewSecrets(inst)
 			if err == nil {
 				t.Fatal("the stage went on")
 			}
@@ -292,7 +296,7 @@ func TestWithholdReviewSecrets_LinkInsideTheInstance(t *testing.T) {
 			real := filepath.Join(repo, ".agents", "settings.local.json")
 
 			path := putManaged(t, inst, repoSettingsRel, repoSettingsDoc)
-			if removed, err := WithholdReviewSecrets(inst); err != nil || strings.Join(removed, ",") != "DEPLOY_KEY" {
+			if removed, _, err := WithholdReviewSecrets(inst); err != nil || strings.Join(removed, ",") != "DEPLOY_KEY" {
 				t.Fatalf("niwa's own file: removed %v, err %v", removed, err)
 			}
 			if got := fileText(t, real); strings.Contains(got, "value-") || !strings.Contains(got, "/usr/bin/niwa") {
@@ -304,7 +308,7 @@ func TestWithholdReviewSecrets_LinkInsideTheInstance(t *testing.T) {
 
 			putAt(t, real, repoSettingsDoc+"\n")
 			for what, run := range map[string]func() error{
-				"the stage": func() error { _, err := WithholdReviewSecrets(inst); return err },
+				"the stage": func() error { _, _, err := WithholdReviewSecrets(inst); return err },
 				"the check": func() error { return CheckReviewSecrets(inst) },
 			} {
 				err := run()
@@ -314,7 +318,7 @@ func TestWithholdReviewSecrets_LinkInsideTheInstance(t *testing.T) {
 			}
 
 			commitAll(t, repo, ".agents/settings.local.json", repoSettingsDoc)
-			if removed, err := WithholdReviewSecrets(inst); err != nil || len(removed) != 0 {
+			if removed, _, err := WithholdReviewSecrets(inst); err != nil || len(removed) != 0 {
 				t.Errorf("a committed file: removed %v, err %v", removed, err)
 			}
 			if got := fileText(t, real); got != repoSettingsDoc {
@@ -357,7 +361,7 @@ func TestReviewSettingsLinkNiwaCantJudge(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			inst, repo := repoSettingsInstance(t)
 			c.put(t, inst, repo)
-			if _, err := WithholdReviewSecrets(inst); err == nil || !strings.Contains(err.Error(), c.want) {
+			if _, _, err := WithholdReviewSecrets(inst); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("the stage: err = %v, want a refusal naming %s", err, c.want)
 			}
 			if err := CheckReviewSecrets(inst); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -401,7 +405,7 @@ func TestReviewSettingsNamesInAnyCase(t *testing.T) {
 			inst, repo := repoSettingsInstance(t)
 			want := put(t, repo)
 			for what, run := range map[string]func() error{
-				"the stage": func() error { _, err := WithholdReviewSecrets(inst); return err },
+				"the stage": func() error { _, _, err := WithholdReviewSecrets(inst); return err },
 				"the check": func() error { return CheckReviewSecrets(inst) },
 			} {
 				if err := run(); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "DEPLOY_KEY") {
@@ -418,7 +422,7 @@ func TestReviewSettingsEmptyFile(t *testing.T) {
 	inst, _ := repoSettingsInstance(t)
 	path := filepath.Join(inst, ".claude", "settings.local.json")
 	putAt(t, path, "")
-	if _, err := WithholdReviewSecrets(inst); err != nil {
+	if _, _, err := WithholdReviewSecrets(inst); err != nil {
 		t.Errorf("the stage: %v", err)
 	}
 	if err := CheckReviewSecrets(inst); err != nil {
@@ -430,21 +434,22 @@ func TestReviewSettingsEmptyFile(t *testing.T) {
 	}
 }
 
-// A wake refuses when the model credential is back in a repository's file,
-// as niwa apply writes it, and passes over the root's.
+// A wake refuses when the model credential is back in a settings file, the
+// instance root's or a repository's, and says what the person can do.
 func TestCheckReviewSecrets_ModelCredentialBack(t *testing.T) {
 	inst, _ := repoSettingsInstance(t)
-	putAt(t, filepath.Join(inst, ".claude", "settings.json"), `{"env":{"ANTHROPIC_API_KEY":"value-model-1"}}`)
-	if err := CheckReviewSecrets(inst); err != nil {
-		t.Fatalf("the root's model credential is refused: %v", err)
-	}
-	putManaged(t, inst, repoSettingsRel, `{"env":{"ANTHROPIC_API_KEY":"value-model-1"}}`)
-	err := CheckReviewSecrets(inst)
-	if err == nil || !strings.Contains(err.Error(), repoSettingsRel) || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
-		t.Fatalf("err = %v, want a refusal naming the file and the entry", err)
-	}
-	if strings.Contains(err.Error(), "value-") {
-		t.Errorf("the refusal gives a value: %v", err)
+	for _, rel := range []string{".claude/settings.json", repoSettingsRel} {
+		path := putManaged(t, inst, rel, `{"env":{"ANTHROPIC_API_KEY":"value-model-1"}}`)
+		err := CheckReviewSecrets(inst)
+		if err == nil || strings.Contains(err.Error(), "value-") {
+			t.Fatalf("%s: err = %v, want a refusal without the value", rel, err)
+		}
+		for _, want := range []string{rel, "ANTHROPIC_API_KEY", "Take them out", "discard the session"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal lacks %q: %v", rel, want, err)
+			}
+		}
+		putAt(t, path, `{}`)
 	}
 	putAt(t, filepath.Join(inst, repoSettingsRel), `{"env":["value-odd-3"]}`)
 	if err := CheckReviewSecrets(inst); err == nil || strings.Contains(err.Error(), "value-") {

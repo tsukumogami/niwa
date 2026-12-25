@@ -18,13 +18,12 @@ func (oneRepoClient) ListRepos(context.Context, string) ([]github.Repo, error) {
 	return []github.Repo{{Name: "app", SSHURL: "git@github.com:testorg/app.git"}}, nil
 }
 
-// TestStagedInstanceHoldsTheCredentialOnce provisions a whole instance with
-// every agent on and a credential declared for the root and under [session.env], takes it
-// through the stage and looks for the value in every file. Only the instance
-// root's settings file may hold it: the session loads that one and can't read
-// it. The test names no other file, so it also catches one niwa starts
-// writing later.
-func TestStagedInstanceHoldsTheCredentialOnce(t *testing.T) {
+// TestStagedInstanceHoldsNoCredential provisions a whole instance with every
+// agent on and a credential declared for the root and under [session.env],
+// takes it through the stage and looks for the value in every file. None may
+// hold it: the session gets it from a file outside the instance. The test
+// names no file, so it also catches one niwa starts writing later.
+func TestStagedInstanceHoldsNoCredential(t *testing.T) {
 	const value = "made-up-credential-5c1e"
 	root := resolvedTempDir(t)
 	// A create writes under the home directory too, so it gets its own.
@@ -78,14 +77,23 @@ ANTHROPIC_AUTH_TOKEN = "`+value+`"
 	if !slices.Contains(filesHolding(t, inst, value), "default/app/.claude/settings.local.json") {
 		t.Fatal("provisioning no longer writes the value into the repository's settings file, so this test shows nothing")
 	}
-	if _, err := WithholdReviewSecrets(inst); err != nil {
+	_, creds, err := WithholdReviewSecrets(inst)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(creds) == 0 {
+		t.Error("the stage has no credential to launch the session with")
+	}
+	for name, v := range creds {
+		if v != value {
+			t.Errorf("the stage hands back another value for %s", name)
+		}
 	}
 	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
-	if hits := filesHolding(t, inst, value); strings.Join(hits, ",") != ".claude/settings.json" {
-		t.Errorf("after the stage the value is in %v, want .claude/settings.json alone", hits)
+	if hits := filesHolding(t, inst, value); len(hits) > 0 {
+		t.Errorf("after the stage the value is in %v, want no file of the instance", hits)
 	}
 
 	// niwa apply writes the repository's settings file again, which the wake

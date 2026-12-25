@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
 // ReadPlaces is the one list of what a review or document session may read.
@@ -25,15 +26,18 @@ type ReadPlaces struct {
 	// Allow are the folders and files the session may read, with everything
 	// under them.
 	Allow []string `json:"allow"`
-	// Refuse are files inside an allowed place it may not read: the settings
-	// file at the instance root, which can hold the model credential. No other
-	// settings file keeps one (WithholdReviewSecrets).
+	// Refuse are files it may not read whatever place is open: the settings
+	// file at the instance root, and the one it is launched with (Settings).
 	Refuse []string `json:"refuse"`
 	// Closed are the folders the sandbox closes to Bash before it opens
 	// Allow again. Empty without the sandbox.
 	Closed []string `json:"closed,omitempty"`
 	// KotoHome is the developer's koto home when a document session was staged.
 	KotoHome string `json:"koto_home,omitempty"`
+	// Settings is the file the session's launch passes with --settings, and
+	// SettingsSum the SHA-256 of what niwa wrote there (WriteLaunchSettings).
+	Settings    string `json:"settings"`
+	SettingsSum string `json:"settings_sum"`
 }
 
 // ReadPlacesInput is what NewReadPlaces builds the list from.
@@ -177,7 +181,8 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 			p.Closed = append(p.Closed, in.Store.KotoHome, in.Store.StoresRoot)
 		}
 	}
-	p.Refuse = spellings(rootSettingsPath(in.Instance))
+	p.Settings = hostdir.WatchSettingsPath(in.Home, in.WorkspaceRoot, filepath.Base(in.Instance))
+	p.Refuse = append(spellings(rootSettingsPath(in.Instance)), spellings(p.Settings)...)
 	return p, nil
 }
 
@@ -302,9 +307,10 @@ func (p *ReadPlaces) OtherKotoHome(store KotoStore) string {
 }
 
 // usable reports whether the list can hold a session to its places. One made
-// without the sandbox closes nothing, so it can't serve a sandboxed session.
+// without the sandbox closes nothing, so it can't serve a sandboxed session,
+// and one that names no settings file wasn't made by NewReadPlaces.
 func (p *ReadPlaces) usable(sandbox bool) bool {
-	return p != nil && (!sandbox || len(p.Closed) > 0)
+	return p != nil && p.Settings != "" && (!sandbox || len(p.Closed) > 0)
 }
 
 // sameJSON reports whether two values encode to the same document.

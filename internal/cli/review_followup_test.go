@@ -579,7 +579,7 @@ func TestStagedLaunchOptionsDigest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := stagedLaunchOptionsDigest(watchCharSessionID, f.inst, sandbox, testReadPlaces(f.inst)); got != want {
+		if got := stagedLaunchOptionsDigest(watchCharSessionID, f.inst, sandbox, testPlaces(f.inst, sandbox)); got != want {
 			t.Errorf("sandbox=%v: staged digest = %q, want %q", sandbox, got, want)
 		}
 		if got := stagedLaunchOptionsDigest("", f.inst, sandbox, testReadPlaces(f.inst)); got != "" {
@@ -589,7 +589,7 @@ func TestStagedLaunchOptionsDigest(t *testing.T) {
 	f := newFollowupFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
 		s.Session.Respawn = []string{"--permission-mode", "bypassPermissions"}
 	})
-	if got := stagedLaunchOptionsDigest(watchCharSessionID, f.inst, false, testReadPlaces(f.inst)); got != "" {
+	if got := stagedLaunchOptionsDigest(watchCharSessionID, f.inst, false, testPlaces(f.inst, false)); got != "" {
 		t.Errorf("options that fail the review's check recorded digest %q", got)
 	}
 }

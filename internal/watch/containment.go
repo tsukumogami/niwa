@@ -594,10 +594,10 @@ func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore,
 		return fmt.Errorf("apply review settings: %w", err)
 	}
 
-	// The session loads this file's env from the instance root, so it keeps
-	// nothing off the review allowlist (WithholdReviewSecrets removed the rest
-	// at stage; this keeps a re-apply from writing one back).
-	removeSettingsEnv(settings, withheldSettingsEnvNames(settings))
+	// The file's env keeps NIWA_BIN alone (WithholdReviewSecrets removed the
+	// rest at stage; this keeps a re-apply from writing one back).
+	names, _ := settingsEnvNames(settings)
+	removeSettingsEnv(settings, names)
 
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
@@ -681,15 +681,6 @@ func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore,
 	return verifyContainedSettings(merged, instancePath, sandbox, store, places)
 }
 
-// reviewSettingsEnvKept reports whether a settings env entry named name may
-// stay in a review instance: one on config.ReviewInstanceEnvAllowlist, or
-// NIWA_BIN, the path of the niwa that wrote the document, which niwa's own
-// hooks fall back to when PATH has no niwa. NIWA_BIN is niwa's, never a
-// workspace value: apply replaces whatever an env table declares for it.
-func reviewSettingsEnvKept(name string) bool {
-	return config.ReviewInstanceEnvAllowed(name) || name == workspace.NiwaBinEnv
-}
-
 // removeSettingsEnv removes the named entries of settings' env object, and an
 // env they leave empty. With no names the document is left as it is.
 func removeSettingsEnv(settings map[string]any, names []string) {
@@ -703,20 +694,6 @@ func removeSettingsEnv(settings map[string]any, names []string) {
 	if len(env) == 0 {
 		delete(settings, "env")
 	}
-}
-
-// withheldSettingsEnvNames lists, sorted, the entries of settings' env object
-// that reviewSettingsEnvKept doesn't keep, without changing anything.
-func withheldSettingsEnvNames(settings map[string]any) []string {
-	env, _ := settings["env"].(map[string]any)
-	var names []string
-	for name := range env {
-		if !reviewSettingsEnvKept(name) {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 // reviewSettingsFileNames are the Claude Code settings files whose env object
@@ -796,16 +773,14 @@ func reviewSettingsFiles(instancePath string) ([]string, error) {
 }
 
 // rootSettingsPath is the settings file at the instance root, the one a
-// contained session loads. The session itself can't read it (see ReadPlaces),
-// so it alone may hold the model credential.
+// contained session loads.
 func rootSettingsPath(instancePath string) string {
 	return filepath.Join(instancePath, ".claude", "settings.json")
 }
 
 // readContainedSettings reads one settings file of a contained instance and
-// names the env entries that may not stay in it. In the instance root's own
-// those are the ones off the review allowlist (withheldSettingsEnvNames). In
-// every other file, which the session can read, it is each entry but NIWA_BIN.
+// names the env entries that may not stay in it: each one but NIWA_BIN, the
+// path of the niwa that wrote the file, which niwa's hooks fall back to.
 // A file committed in its repository is the repository's content: it has none,
 // and nothing of it is parsed. Neither has a file of no bytes, which Claude
 // Code's sandbox can keep in place while a command runs. An error names the
@@ -815,15 +790,11 @@ func readContainedSettings(instancePath, path string) (data []byte, settings map
 	if data, err = os.ReadFile(path); err != nil {
 		return nil, nil, nil, fmt.Errorf("reading %s: %w", rel, err)
 	}
-	root := path == rootSettingsPath(instancePath)
-	if !root && (len(data) == 0 || committedAsIs(instancePath, path, data)) {
+	if path != rootSettingsPath(instancePath) && (len(data) == 0 || committedAsIs(instancePath, path, data)) {
 		return data, nil, nil, nil
 	}
 	if json.Unmarshal(data, &settings) != nil {
 		return nil, nil, nil, fmt.Errorf("%s doesn't parse as settings", rel)
-	}
-	if root {
-		return data, settings, withheldSettingsEnvNames(settings), nil
 	}
 	names, ok := settingsEnvNames(settings)
 	if !ok {
@@ -876,9 +847,8 @@ func committedAsIs(instancePath, path string, data []byte) bool {
 // WithholdReviewSecrets removes the env entries that may not stay
 // (readContainedSettings) from each settings file in the review instance
 // (reviewSettingsFiles). The instance is provisioned on the review allowlist
-// already (config.ReviewInstanceEnvAllowlist), so for the instance root's
-// file, which the session loads into its environment, this is the backstop.
-// The other files a session can read, and none keeps the model credential.
+// already (config.ReviewInstanceEnvAllowlist), so what is left to remove is
+// the model credential and, as a backstop, anything that got past the list.
 //
 // It runs at stage, before ApplyReviewSettings. In a repository it changes only
 // a file that holds niwa's own bytes; another one with such an entry is an
@@ -886,55 +856,64 @@ func committedAsIs(instancePath, path string, data []byte) bool {
 // permissions and, when its bytes were niwa's own, its managed-file record
 // moves to the new hash (workspace.RecordManagedFile), so the removal rule doesn't
 // keep the instance on a file only niwa changed. It returns the removed names
-// the session goes without, sorted and once each, never a value. A settings
+// the session goes without, sorted and once each, never a value, and the model
+// credentials the instance root's file held, by name, for the settings file
+// the session is launched with. A settings
 // file that can't be read, parsed or written is an error: the stage fails
 // rather than launch a session that might load or read what it couldn't check.
-func WithholdReviewSecrets(instancePath string) ([]string, error) {
+func WithholdReviewSecrets(instancePath string) ([]string, map[string]any, error) {
 	files, err := reviewSettingsFiles(instancePath)
 	if err != nil {
-		return nil, fmt.Errorf("withholding review secrets: listing settings files: %w", err)
+		return nil, nil, fmt.Errorf("withholding review secrets: listing settings files: %w", err)
 	}
 	var all []string
+	creds := map[string]any{}
 	for _, path := range files {
 		prior, settings, removed, err := readContainedSettings(instancePath, path)
 		if err != nil {
-			return nil, fmt.Errorf("withholding review secrets: %w", err)
+			return nil, nil, fmt.Errorf("withholding review secrets: %w", err)
 		}
 		if len(removed) == 0 {
 			continue
 		}
-		if path != rootSettingsPath(instancePath) {
+		root := path == rootSettingsPath(instancePath)
+		if !root {
 			own, err := workspace.HoldsManagedBytes(instancePath, path, prior)
 			if err != nil {
-				return nil, fmt.Errorf("withholding review secrets: finding out who wrote %s: %w", instanceRel(instancePath, path), err)
+				return nil, nil, fmt.Errorf("withholding review secrets: finding out who wrote %s: %w", instanceRel(instancePath, path), err)
 			}
 			if !own {
-				return nil, fmt.Errorf("%s has env entries the session could read (%s), and niwa didn't write the file as it is, so it won't change it. Take them out of that file, or out of the setup script that writes it, then stage again", instanceRel(instancePath, path), strings.Join(removed, ", "))
+				return nil, nil, fmt.Errorf("%s has env entries the session could read (%s), and niwa didn't write the file as it is, so it won't change it. Take them out of that file, or out of the setup script that writes it, then stage again", instanceRel(instancePath, path), strings.Join(removed, ", "))
+			}
+		}
+		for _, n := range removed {
+			switch {
+			case !config.ReviewInstanceEnvAllowed(n):
+				if !slices.Contains(all, n) {
+					all = append(all, n)
+				}
+			case root:
+				creds[n] = settings["env"].(map[string]any)[n]
 			}
 		}
 		removeSettingsEnv(settings, removed)
 		info, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("withholding review secrets: %w", err)
+			return nil, nil, fmt.Errorf("withholding review secrets: %w", err)
 		}
 		out, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
-			return nil, fmt.Errorf("withholding review secrets: encoding %s: %w", path, err)
+			return nil, nil, fmt.Errorf("withholding review secrets: encoding %s: %w", path, err)
 		}
 		if err := os.WriteFile(path, out, info.Mode().Perm()); err != nil {
-			return nil, fmt.Errorf("withholding review secrets: writing %s: %w", path, err)
+			return nil, nil, fmt.Errorf("withholding review secrets: writing %s: %w", path, err)
 		}
 		if err := workspace.RecordManagedFile(instancePath, path, prior, true, out); err != nil {
-			return nil, fmt.Errorf("withholding review secrets: recording %s: %w", path, err)
-		}
-		for _, n := range removed {
-			if !reviewSettingsEnvKept(n) && !slices.Contains(all, n) {
-				all = append(all, n)
-			}
+			return nil, nil, fmt.Errorf("withholding review secrets: recording %s: %w", path, err)
 		}
 	}
 	sort.Strings(all)
-	return all, nil
+	return all, creds, nil
 }
 
 // CheckReviewSecrets refuses a review instance in which any settings file
@@ -959,7 +938,7 @@ func CheckReviewSecrets(instancePath string) error {
 		}
 	}
 	if len(found) > 0 {
-		return fmt.Errorf("settings env entries the review session may not have or read: %s", strings.Join(found, "; "))
+		return fmt.Errorf("settings env entries the review session may not have or read: %s. Take them out of those files; if that isn't enough, discard the session and let niwa watch stage it again", strings.Join(found, "; "))
 	}
 	return nil
 }
@@ -1132,8 +1111,8 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 	if mode, _ := perms["defaultMode"].(string); mode != ReviewPermissionMode {
 		return fmt.Errorf("review settings check: permissions.defaultMode must be %q, got %q", ReviewPermissionMode, mode)
 	}
-	if names := withheldSettingsEnvNames(merged); len(names) > 0 {
-		return fmt.Errorf("review settings check: the settings env holds variables off the review allowlist: %s", strings.Join(names, ", "))
+	if names, _ := settingsEnvNames(merged); len(names) > 0 {
+		return fmt.Errorf("review settings check: the settings env holds variables it may not hold: %s", strings.Join(names, ", "))
 	}
 	if sandbox {
 		sb, ok := merged["sandbox"].(map[string]any)
@@ -1641,12 +1620,11 @@ func (e *SavedOptionsError) Error() string {
 // stage didn't put there must not ride along.
 //
 // It accepts the harmless names (harmlessSavedOptions), --strict-mcp-config
-// with no value (required when sandbox is true), and one --settings whose
-// value is a JSON object holding an "env" object and, with the sandbox, exactly
-// ReviewLaunchSettings' block for the instance and its recorded read places. A
-// sandboxed review must carry that --settings: without it a wake would lose
-// the launch's read lists. Reviews staged before the block existed are refused
-// here and stay deferred until dismissed. Both "--x v" and
+// with no value (required when sandbox is true), and one --settings, always
+// there, naming the settings file niwa wrote for the review, unchanged since
+// (checkSettingsOption). A settings document in the option itself is refused,
+// so reviews staged before the file existed stay deferred until dismissed.
+// Both "--x v" and
 // "--x=v" are parsed. The options must also set ReviewPermissionMode exactly
 // once (CheckSessionPermissionMode), so saved options
 // that don't are refused. Everything else is refused: --mcp-config, --setting-sources, --add-dir, --plugin-dir, any
@@ -1701,7 +1679,7 @@ func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, p
 			return &SavedOptionsError{Flag: name, Why: "was saved with a value that starts with a dash"}
 		}
 		if name == "--settings" {
-			if why := checkSavedSettingsDoc(value, sandbox, instancePath, nil, places); why != "" {
+			if why := checkSettingsOption(value, instancePath, nil, places); why != "" {
 				return &SavedOptionsError{Flag: name, Why: why}
 			}
 		}
@@ -1709,56 +1687,68 @@ func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, p
 	if sandbox && !sawStrict {
 		return &SavedOptionsError{Flag: "--strict-mcp-config", Why: "is missing, and a sandboxed review needs it to keep MCP servers from loading"}
 	}
-	if sandbox && !sawSettings {
-		return &SavedOptionsError{Flag: "--settings", Why: "is missing, and a sandboxed review needs it to carry the sandbox block"}
+	if !sawSettings {
+		return &SavedOptionsError{Flag: "--settings", Why: "is missing, and a review needs it to name the settings file niwa wrote for it"}
 	}
 	return CheckSessionPermissionMode(opts)
 }
 
-// checkSavedSettingsDoc returns why a saved --settings value is refused, or
-// "" when it is a JSON object holding an "env" object and, beside it, nothing
-// but the sandbox block the session was staged with (ReviewLaunchSettings).
-// The block must be there when required is true; it only narrows, so one is
-// accepted without. The reason never quotes the document. Decoding into a map
-// keeps key matching exact (a struct would match "ENV" or "Env" too).
-func checkSavedSettingsDoc(value string, required bool, instancePath string, store *KotoStore, places *ReadPlaces) string {
+// checkSettingsOption returns why a saved --settings value is refused, or ""
+// when it is the path of the file niwa wrote for the session and the file
+// still holds those bytes: an "env" object and beside it exactly what
+// ReviewLaunchSettings gives. The reason never quotes the value or what the
+// file holds. Decoding into a map keeps key matching exact (a struct would
+// match "ENV" or "Env" too).
+func checkSettingsOption(value, instancePath string, store *KotoStore, places *ReadPlaces) string {
+	if value != places.Settings {
+		return "its value isn't the path of the settings file niwa wrote for the session"
+	}
+	data, err := places.readLaunchSettings()
+	if err != nil {
+		return err.Error()
+	}
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(value), &doc); err != nil || doc == nil {
-		return "its value isn't a JSON object"
+	if json.Unmarshal(data, &doc) != nil {
+		return "its file isn't a JSON object"
 	}
 	if _, ok := doc["env"].(map[string]any); !ok {
-		return "its value must hold env, a JSON object"
+		return "its file must hold env, a JSON object"
 	}
-	block, has := doc["sandbox"]
-	want := ReviewLaunchSettings(instancePath, len(places.Closed) > 0, store, places)
-	if required && !has || has && !sameJSON(block, want["sandbox"]) {
-		return "its sandbox key isn't the one niwa launches the session with"
-	}
-	delete(doc, "sandbox")
-	if len(doc) != 1 {
-		return "its value must hold env and the sandbox key niwa passes and nothing else"
+	delete(doc, "env")
+	if !sameJSON(doc, ReviewLaunchSettings(instancePath, store, places)) {
+		return "its file doesn't hold the settings this niwa launches the session with"
 	}
 	return ""
 }
 
-// ReviewLaunchSettings returns the keys a session's --settings document
-// carries beyond env: with the sandbox, its whole block
-// (ReadPlaces.sandboxStanza) with network.strictAllowlist set to true, so
+// agentsMDPlugin is the id of Claude Code's built-in plugin that decides which
+// instruction files a session loads. Claude Code 2.1.285 gave it another id
+// and still reads this one, so it covers every version niwa accepts.
+const agentsMDPlugin = "agents-md@builtin"
+
+// ReviewLaunchSettings returns the keys a session's settings file carries
+// beyond env. pluginConfigs keeps Claude Code to CLAUDE.md files, so it loads
+// no AGENTS.md; Claude Code reads that key from a --settings file and ignores
+// it in the instance's own. With the sandbox there is its whole block too
+// (ReadPlaces.sandboxStanza), with network.strictAllowlist set to true, so
 // Claude Code refuses a request to a host off the allowlist instead of asking
-// about it (a background session has nobody to answer). It returns nil without
-// the sandbox. store is a document session's, nil for a review.
-func ReviewLaunchSettings(instancePath string, sandbox bool, store *KotoStore, places *ReadPlaces) map[string]any {
-	if !sandbox || places == nil {
-		return nil
+// about it (a background session has nobody to answer). store is a document
+// session's, nil for a review.
+func ReviewLaunchSettings(instancePath string, store *KotoStore, places *ReadPlaces) map[string]any {
+	out := map[string]any{"pluginConfigs": map[string]any{
+		agentsMDPlugin: map[string]any{"options": map[string]any{"instructionFiles": "claude-md"}},
+	}}
+	if places != nil && len(places.Closed) > 0 {
+		stanza := places.sandboxStanza(instancePath, store)
+		stanza["network"].(map[string]any)["strictAllowlist"] = true
+		out["sandbox"] = stanza
 	}
-	stanza := places.sandboxStanza(instancePath, store)
-	stanza["network"].(map[string]any)["strictAllowlist"] = true
-	return map[string]any{"sandbox": stanza}
+	return out
 }
 
-// CheckLaunchSettings checks the --settings document in a sandboxed session's
+// CheckLaunchSettings checks the --settings option in a sandboxed session's
 // options, as a launch passes them or a job saved them: there once, and
-// exactly the one ReviewLaunchSettings gives beside env.
+// naming the file niwa wrote, unchanged (checkSettingsOption).
 func CheckLaunchSettings(opts []string, instancePath string, store *KotoStore, places *ReadPlaces) error {
 	if !places.usable(true) {
 		return errNoReadPlaces
@@ -1774,12 +1764,12 @@ func CheckLaunchSettings(opts []string, instancePath string, store *KotoStore, p
 			i++
 			value = opts[i]
 		}
-		if why := checkSavedSettingsDoc(value, true, instancePath, store, places); why != "" {
+		if why := checkSettingsOption(value, instancePath, store, places); why != "" {
 			return &SavedOptionsError{Flag: "--settings", Why: why}
 		}
 	}
 	if seen != 1 {
-		return &SavedOptionsError{Flag: "--settings", Why: "must be there exactly once to carry the sandbox block"}
+		return &SavedOptionsError{Flag: "--settings", Why: "must be there exactly once to name the settings file niwa wrote"}
 	}
 	return nil
 }

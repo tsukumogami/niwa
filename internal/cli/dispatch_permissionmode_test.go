@@ -532,7 +532,7 @@ func TestWatchLaunches_CarryOnlyTheReviewMode(t *testing.T) {
 	requireRecordedPosture(t, instancePath, "bypass")
 
 	for _, sandbox := range []bool{false, true} {
-		fresh := watchReviewLaunch(instancePath, "watch-o-r-1", "review", "", sandbox, testReadPlaces(instancePath), launchEnvShape{})
+		fresh := testReviewLaunch(instancePath, "watch-o-r-1", "review", "", sandbox, testPlaces(instancePath, sandbox), launchEnvShape{})
 		if fresh.InstanceDir != instancePath {
 			t.Fatalf("fresh review: InstanceDir = %q, want %q", fresh.InstanceDir, instancePath)
 		}

@@ -290,8 +290,17 @@ func TestStageDocument_ProvisionsOnReviewAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n := range settings.Env {
-		if !slices.Contains(config.ReviewInstanceEnvAllowlist, n) {
-			t.Errorf("the document instance's settings env keeps %s, off the review allowlist", n)
+		t.Errorf("the document instance's settings env keeps %s", n)
+	}
+	if hits := instanceFilesHolding(t, fakes.provisioned.path, watchSecretFake); len(hits) > 0 {
+		t.Errorf("a credential is in files of the document instance: %v", hits)
+	}
+	if v := settingsEnv(t, fakes.launches[0].Passthrough)["ANTHROPIC_API_KEY"]; v != watchSecretFake {
+		t.Error("the document launch's settings file lacks the model credential")
+	}
+	for _, arg := range fakes.launches[0].Passthrough {
+		if strings.Contains(arg, watchSecretFake) {
+			t.Error("the model credential is on the document launch's command line")
 		}
 	}
 }

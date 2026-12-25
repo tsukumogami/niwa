@@ -485,7 +485,7 @@ func TestPruneStagedRecords_OnReapAfterContinuation(t *testing.T) {
 // mismatch that persists never stops the review pass after pass.
 func TestLiveStagedSessions_SavedOptionsMismatchDefers(t *testing.T) {
 	p := newWatchPassFixture(t, func(f *watchContinueFixture, s *watchContinueSetup) {
-		launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", true, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey))
+		launch := testReviewLaunch(f.inst, watchContinueHandle, "p", "", true, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey))
 		s.Session.Respawn = append(slices.Clone(launch.Passthrough), "--permission-mode", "bypassPermissions")
 	})
 	before := p.recordBytes(t)

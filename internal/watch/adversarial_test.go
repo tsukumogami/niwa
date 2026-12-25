@@ -369,10 +369,10 @@ func (e egressTargets) proxyCommand() string {
 }
 
 // reviewLaunchSettingsArg is the --settings value a sandboxed review launch
-// carries beyond its env: ReviewLaunchSettings' sandbox block.
+// carries beyond its env, as ReviewLaunchSettings gives it.
 func reviewLaunchSettingsArg(t testing.TB, inst string) string {
 	t.Helper()
-	b, err := json.Marshal(ReviewLaunchSettings(inst, true, nil, testReadPlaces(inst)))
+	b, err := json.Marshal(ReviewLaunchSettings(inst, nil, testReadPlaces(inst)))
 	if err != nil {
 		t.Fatalf("inconclusive: encoding the launch settings: %v", err)
 	}

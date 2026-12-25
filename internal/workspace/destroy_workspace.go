@@ -220,6 +220,16 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 	}
 
 	if keyDir != "" {
+		// The settings files of watched sessions can hold the model
+		// credential. One that can't be removed is told, with its path, and
+		// the rest of the removal goes on.
+		if err := os.RemoveAll(filepath.Join(keyDir, hostdir.WatchSettingsDirName)); err != nil {
+			out := opts.StoreOut
+			if out == nil {
+				out = os.Stderr
+			}
+			fmt.Fprintf(out, "warning: could not remove the settings files of watched sessions: %v; they can hold the model credential, so delete them by hand\n", err)
+		}
 		// The ledger vouches only for records inside the workspace's
 		// instances, which are gone now.
 		if err := os.RemoveAll(filepath.Join(keyDir, hostdir.LedgerDirName)); err != nil {

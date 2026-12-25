@@ -667,6 +667,9 @@ func TestReviewSettingsDigest(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, true},
+		{"cc_writes_empty_dir_deeper", func(t *testing.T, inst, _ string) {
+			mkdirs(t, filepath.Join(inst, ".claude", "skills", ".cc-writes"))
+		}, true},
 		{"cc_writes_file", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/.cc-writes", "x") }, true},
 		{"cc_writes_link", func(t *testing.T, inst, outside string) {
 			if err := os.Symlink(outside, filepath.Join(inst, ".claude", ".cc-writes")); err != nil {
@@ -696,6 +699,18 @@ func TestReviewSettingsDigest(t *testing.T) {
 			}
 		})
 	}
+
+	// A repository around the instance is digested file by file, so a change
+	// inside it shows, not only that it is there.
+	t.Run("git_dir_file_edited", func(t *testing.T) {
+		inst, _ := newDigestInstance(t)
+		putFile(t, inst, ".git/config", "[core]")
+		before := mustDigest(t, inst)
+		putFile(t, inst, ".git/config", "[core]\n\tpager = x")
+		if mustDigest(t, inst) == before {
+			t.Error("an edit inside .git did not change the digest")
+		}
+	})
 
 	t.Run("no_content_in_digest", func(t *testing.T) {
 		inst, _ := newDigestInstance(t)
@@ -949,11 +964,12 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 	// The secret-looking marker stands in for an environment value: no
 	// refusal may print it.
 	const secret = "s3cr3t-marker"
-	doc := `{"env":{"NIWA_REAP_KEY":"` + secret + `"}}`
-	// sdoc is what a sandboxed review launch saves: env plus the
-	// sandbox block.
 	inst := t.TempDir()
-	sdoc := testLaunchDoc(inst, `{"NIWA_REAP_KEY":"`+secret+`"}`)
+	// Every --settings document below is written to the review's settings
+	// file, and the option names the file (putLaunchOption). doc is what a
+	// review without the sandbox is launched with, sdoc a sandboxed one.
+	doc := testLaunchText(inst, `{"NIWA_REAP_KEY":"`+secret+`"}`, nil, testPlainPlaces(inst))
+	sdoc := testLaunchText(inst, `{"NIWA_REAP_KEY":"`+secret+`"}`, nil, testReadPlaces(inst))
 	// edited is sdoc with one change to its sandbox block.
 	edited := func(edit func(block, network, files map[string]any)) string {
 		var d map[string]any
@@ -979,9 +995,7 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"sandboxed_stage", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", sdoc}, true, "", false},
 		{"unsandboxed_stage", []string{"--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
 		{"unsandboxed_with_strict", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, false, "", false},
-		{"unsandboxed_with_stanza", []string{"--name", "watch_acme_widget_7", "--settings", sdoc}, false, "", false},
 		{"joined_values", []string{"--name=watch_acme_widget_7", "--strict-mcp-config", "--settings=" + sdoc}, true, "", false},
-		{"no_settings_doc", []string{"--name", "watch_acme_widget_7"}, false, "", false},
 		{"model", []string{"--model", "claude-opus-4-7", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", sdoc}, true, "", false},
 		{"model_joined", []string{"--model=opus", "--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
 		// The shape Claude Code saves for a background job launched with
@@ -995,6 +1009,9 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		// its one shape.
 		{"sandboxed_env_only", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "--settings", true},
 		{"sandboxed_no_settings", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config"}, true, "--settings", true},
+		{"unsandboxed_no_settings", []string{"--name", "watch_acme_widget_7"}, false, "--settings", true},
+		{"unsandboxed_with_stanza", []string{"--name", "watch_acme_widget_7", "--settings", sdoc}, false, "--settings", true},
+		{"no_plugin_config", []string{"--settings", `{"env":{}}`}, false, "--settings", true},
 		{"stanza_of_an_earlier_release", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true}}}`}, true, "--settings", true},
 		{"stanza_false", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["strictAllowlist"] = false })}, true, "--settings", true},
 		{"stanza_string_true", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["strictAllowlist"] = "true" })}, true, "--settings", true},
@@ -1042,7 +1059,11 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 				// miss it are in TestSavedOptionsRequireTheMode.
 				opts = append(slices.Clone(opts), "--permission-mode", "dontAsk")
 			}
-			err := CheckReviewSavedOptions(opts, inst, tc.sandbox, testReadPlaces(inst))
+			places := testPlainPlaces(inst)
+			if tc.sandbox {
+				places = testReadPlaces(inst)
+			}
+			err := CheckReviewSavedOptions(putLaunchOption(t, places, opts), inst, tc.sandbox, places)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("refused: %v", err)

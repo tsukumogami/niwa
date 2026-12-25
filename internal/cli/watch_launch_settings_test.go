@@ -1,0 +1,269 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/watch"
+)
+
+// The settings file a watched session is launched with can hold the model
+// credential and lies outside the instance, so it has to go once no session
+// starts in the instance again, whatever became of the instance itself.
+
+// launchSettingsOf is the settings file of the instance at inst.
+func launchSettingsOf(t *testing.T, inst string) string {
+	t.Helper()
+	home, err := reviewHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hostdir.WatchSettingsPath(home, filepath.Dir(inst), filepath.Base(inst))
+}
+
+var errDestroyStuck = errors.New("device busy")
+
+// failDestroy makes every destroy fail with its instance still there.
+func failDestroy(t *testing.T) {
+	t.Helper()
+	prev := destroyInstanceFunc
+	destroyInstanceFunc = func(string) error { return errDestroyStuck }
+	t.Cleanup(func() { destroyInstanceFunc = prev })
+}
+
+func TestLaunchSettingsGoWithAnInstanceThatStays(t *testing.T) {
+	// refusedStage stages a review or a document whose launch is refused after
+	// the file was written, and returns its instance.
+	refusedStage := func(t *testing.T, stage func() error) string {
+		var inst string
+		dispatchLaunch = func(_ context.Context, req launchRequest) error { // installWatchCharFakes restores the original
+			inst = req.InstanceDir
+			if pathGone(launchSettingsOf(t, inst)) {
+				t.Error("no settings file at the launch")
+			}
+			return errors.New("launch boom")
+		}
+		if err := stage(); err == nil {
+			t.Fatal("the stage went on past a refused launch")
+		}
+		if inst == "" {
+			t.Fatal("nothing was launched")
+		}
+		return inst
+	}
+	for name, run := range map[string]func(t *testing.T) string{
+		"a review's rollback": func(t *testing.T) string {
+			root, home := setupWatchCharEnv(t)
+			installWatchCharFakes(t)
+			stubWatchTrust(t, home, false)
+			failDestroy(t)
+			client := newPullHeadServer(t)
+			cmd, _, _ := newWatchCharCmd()
+			return refusedStage(t, func() error {
+				return stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{sandbox: true})
+			})
+		},
+		"a document's rollback": func(t *testing.T) string {
+			root, home := setupWatchCharEnv(t)
+			installWatchCharFakes(t)
+			stubWatchTrust(t, home, false)
+			stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+			setReviewCallerEnv(t)
+			provisionWithDocPlugin(t)
+			failDestroy(t)
+			s, _ := newTestDocumentSource(t, root, true)
+			return refusedStage(t, func() error {
+				_, err := stageOneDocument(t, s)
+				return err
+			})
+		},
+		"an instance the removal rule keeps": func(t *testing.T) string {
+			root, home := setupWatchCharEnv(t)
+			installWatchCharFakes(t)
+			stubWatchTrust(t, home, false)
+			destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
+			rec := stagedReviewInstance(t, root, "the review agent's draft\n")
+			writeTestFile(t, launchSettingsOf(t, rec.InstancePath), `{}`)
+			var out bytes.Buffer
+			if discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
+				t.Errorf("the discard went ahead:\n%s", out.String())
+			}
+			return rec.InstancePath
+		},
+		"a pass's discard": func(t *testing.T) string {
+			f := newDocDraftEnv(t)
+			f.dropSession(t)
+			writeTestFile(t, launchSettingsOf(t, f.rec.InstancePath), `{}`)
+			failDestroy(t)
+			f.docs.mustRun(t)
+			return f.rec.InstancePath
+		},
+		"niwa watch discard": func(t *testing.T) string {
+			_, rec, _ := judgeFirstReview(t)
+			writeTestFile(t, launchSettingsOf(t, rec.InstancePath), `{}`)
+			failDestroy(t)
+			if out, err := runDiscard(t, "github", true, ""); err == nil {
+				t.Errorf("discard exited 0 after a failed destroy:\n%s", out)
+			}
+			return rec.InstancePath
+		},
+		"a draft decided discard": func(t *testing.T) string {
+			f := setupDecide(t)
+			stubDestroyAll(t)
+			failDestroy(t)
+			writeTestFile(t, launchSettingsOf(t, f.inst), `{}`)
+			if _, _, err := runDecide(t, false, decideTestHandle, "discard"); err != nil {
+				t.Fatal(err)
+			}
+			f.prunePass(t, false)
+			return f.inst
+		},
+		"a draft decided accept": func(t *testing.T) string {
+			f := setupDecide(t)
+			stubDestroyAll(t)
+			writeTestFile(t, launchSettingsOf(t, f.inst), `{}`)
+			if _, _, err := runDecide(t, false, decideTestHandle, "accept"); err != nil {
+				t.Fatal(err)
+			}
+			f.prunePass(t, false)
+			return f.inst
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst := run(t)
+			if pathGone(inst) {
+				t.Fatalf("the instance %s is gone, so this shows nothing", inst)
+			}
+			if path := launchSettingsOf(t, inst); !pathGone(path) {
+				t.Errorf("%s is still there", path)
+			}
+		})
+	}
+}
+
+// A file that can't be removed is told with its path and what to do, and stops
+// nothing.
+func TestLaunchSettingsThatStayAreTold(t *testing.T) {
+	setupWatchCharEnv(t)
+	inst := filepath.Join(canonicalTempDir(t), "ws+review")
+	path := launchSettingsOf(t, inst)
+	writeTestFile(t, filepath.Join(path, "in the way"), "")
+	said := captureOSStderr(t, func() { removeLaunchSettings(inst) })
+	for _, want := range []string{"warning", path, "by hand"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the warning lacks %q: %s", want, said)
+		}
+	}
+	mustRemoveAll(t, path)
+	if said := captureOSStderr(t, func() { removeLaunchSettings(inst) }); said != "" {
+		t.Errorf("a file that isn't there was told: %s", said)
+	}
+}
+
+func mustRemoveAll(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A pass removes the file of an instance that is gone and keeps the others.
+func TestPassSweepsLaunchSettings(t *testing.T) {
+	root, _ := setupRefusedLaunchPass(t)
+	stays := filepath.Join(root, "test-ws+staging")
+	if err := os.MkdirAll(stays, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gone := launchSettingsOf(t, filepath.Join(root, "test-ws+gone"))
+	writeTestFile(t, gone, `{}`)
+	writeTestFile(t, launchSettingsOf(t, stays), `{}`)
+	_, _, _ = runRefusedLaunchPass(t)
+	if !pathGone(gone) {
+		t.Error("the file of an instance that is gone stayed")
+	}
+	if pathGone(launchSettingsOf(t, stays)) {
+		t.Error("the file of an instance that is there was removed")
+	}
+}
+
+// A stage starts no session in an instance whose root holds a link the session
+// would load through.
+func TestStageRefusesALinkAtTheRoot(t *testing.T) {
+	setup := func(t *testing.T) (string, *watchCharFakes) {
+		root, home := setupWatchCharEnv(t)
+		fakes := installWatchCharFakes(t)
+		stubWatchTrust(t, home, false)
+		stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+		setReviewCallerEnv(t)
+		provisionWithDocPlugin(t)
+		prev := provisionInstanceFunc
+		t.Cleanup(func() { provisionInstanceFunc = prev })
+		provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
+			res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
+			if err == nil {
+				err = os.Symlink(filepath.Join(home, "elsewhere.md"), filepath.Join(res.Path, "AGENTS.md"))
+			}
+			return res, err
+		}
+		return root, fakes
+	}
+	refused := func(t *testing.T, fakes *watchCharFakes, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "AGENTS.md at the instance's root is a link") || len(fakes.launches) != 0 {
+			t.Errorf("err = %v with %d launches, want a refusal naming the link and none", err, len(fakes.launches))
+		}
+	}
+	t.Run("review", func(t *testing.T) {
+		root, fakes := setup(t)
+		cmd, _, _ := newWatchCharCmd()
+		refused(t, fakes, stageReview(cmd, root, root, "", newPullHeadServer(t), watchCharPR, reviewPlan{sandbox: true}))
+	})
+	t.Run("document", func(t *testing.T) {
+		root, fakes := setup(t)
+		s, _ := newTestDocumentSource(t, root, true)
+		_, err := stageOneDocument(t, s)
+		refused(t, fakes, err)
+	})
+}
+
+// The settings file is written before the record is saved, so the record holds
+// its hash and an open or a wake can hold the file to it.
+func TestStagedRecordHoldsTheSettingsHash(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	fakes := installWatchCharFakes(t)
+	stubWatchTrust(t, home, false)
+	stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+	setReviewCallerEnv(t)
+	provisionWithDocPlugin(t)
+	s, _ := newTestDocumentSource(t, root, true)
+	if _, err := stageOneDocument(t, s); err != nil {
+		t.Fatal(err)
+	}
+	cmd, _, _ := newWatchCharCmd()
+	if err := stageReview(cmd, root, root, "", newPullHeadServer(t), watchCharPR, reviewPlan{sandbox: true}); err != nil {
+		t.Fatal(err)
+	}
+	handles, err := watch.ListStagedHandles(root)
+	if err != nil || len(handles) != 2 || len(fakes.launches) != 2 {
+		t.Fatalf("%d records and %d launches (err %v), want two of each", len(handles), len(fakes.launches), err)
+	}
+	for _, h := range handles {
+		rec, err := watch.LoadStagedRecord(root, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.ReadPlaces.Settings != launchSettingsOf(t, rec.InstancePath) {
+			t.Errorf("%s: the record names %q", h, rec.ReadPlaces.Settings)
+		}
+		if err := rec.ReadPlaces.CheckLaunchFile(); err != nil {
+			t.Errorf("%s: %v", h, err)
+		}
+	}
+}

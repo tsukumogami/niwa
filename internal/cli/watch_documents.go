@@ -422,7 +422,9 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 				entry.State = watch.DocObserved
 				entry.Commit, entry.Handle = "", ""
 			} else {
-				_ = destroyInstanceFunc(instancePath)
+				if destroyInstanceFunc(instancePath) != nil {
+					removeLaunchSettings(instancePath)
+				}
 				removed = true
 			}
 		}
@@ -472,7 +474,8 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	}
 	storeCreated = true
 	seedReviewInstanceTrust(stderr, instancePath, true)
-	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
+	creds, err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path)
+	if err != nil {
 		return err
 	}
 	places, err := newSessionPlaces(ctx, s.root, instancePath, true, &store, pluginDir)
@@ -493,6 +496,18 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	reapKey, err := newDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the document session's reap key: %w", err)
+	}
+
+	// A review launch, with the session's koto store as its KOTO_HOME and the
+	// staged-session marker naming the session decide answers as. It is built
+	// before the record is saved, since that writes the settings file whose
+	// hash the record keeps.
+	env := watchLaunchEnv(s.root, reapKey)
+	env.StagedSession = stagedSession
+	env.KotoHome = store.Live
+	req, err := watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, store, places, creds, env)
+	if err != nil {
+		return err
 	}
 
 	rec := watch.StagedRecord{
@@ -518,11 +533,6 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	}
 	recordSaved = true
 
-	// A review launch, with the session's koto store as its KOTO_HOME and the
-	// staged-session marker naming the session decide answers as.
-	env := watchLaunchEnv(s.root, reapKey)
-	env.StagedSession = stagedSession
-	env.KotoHome = store.Live
 	// A refused launch fails the stage like any refusal after provisioning:
 	// the rollback removes the instance, puts the entry back to pending and
 	// records the failure at the accepted commit, so a launch refused on
@@ -532,7 +542,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	// acceptance stages it again. A launch the host's setup stopped
 	// (launchSetupError, wrapped here) is rolled back the same way but never
 	// recorded, so nothing backs it off.
-	if err := launchContainedSession(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, store, places, env)); err != nil {
+	if err := launchContainedSession(ctx, req, places); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
 	success = true

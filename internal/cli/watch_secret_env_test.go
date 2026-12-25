@@ -104,7 +104,8 @@ func setReviewCallerEnv(t *testing.T) {
 // the rest of the plain environment) still do.
 func TestWatchReviewWithholdsSecretNamedEnv(t *testing.T) {
 	setReviewCallerEnv(t)
-	req := watchLaunchRequest(t.TempDir(), "review it", nil, nil, watchLaunchEnv(t.TempDir(), "watch-reap-key"))
+	inst := t.TempDir()
+	req := testReviewLaunch(inst, "s", "review it", "", false, testPlaces(inst, false), watchLaunchEnv(t.TempDir(), "watch-reap-key"))
 
 	var procNames []string
 	for _, kv := range req.Env {
@@ -203,8 +204,19 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	if hits := instanceFilesHolding(t, fakes.provisioned.path, oddValue); len(hits) > 0 {
 		t.Errorf("an oddly named variable reaches files in the review instance: %s", strings.Join(hits, ", "))
 	}
-	if hits := instanceFilesHolding(t, fakes.provisioned.path, watchSecretFake); len(hits) != 1 || hits[0] != ".claude/settings.json" {
-		t.Errorf("files holding a withheld value = %v, want only the root settings (the kept ANTHROPIC_API_KEY)", hits)
+	if hits := instanceFilesHolding(t, fakes.provisioned.path, watchSecretFake); len(hits) > 0 {
+		t.Errorf("files of the instance holding a value from its settings = %v, want none", hits)
+	}
+	// The model credential reaches the session through the settings file the
+	// launch names, and no value is on the command line.
+	for _, arg := range append(slices.Clone(launch.Passthrough), launch.Body) {
+		if strings.Contains(arg, watchSecretFake) || strings.Contains(arg, oddValue) || strings.Contains(arg, config.ReapKeyEnv) {
+			t.Errorf("a settings value is on the launch's command line")
+		}
+	}
+	launchEnv := settingsEnv(t, launch.Passthrough)
+	if launchEnv["ANTHROPIC_API_KEY"] != watchSecretFake || launchEnv["DEPLOY_SECRET"] != nil || launchEnv["ZEBRA_WIDGET"] != nil {
+		t.Errorf("the launch's settings file lacks the model credential or holds more than it")
 	}
 	var procNames []string
 	for _, kv := range launch.Env {
@@ -230,15 +242,8 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		t.Fatal(err)
 	}
-	var settingsNames []string
 	for n := range settings.Env {
-		settingsNames = append(settingsNames, n)
-	}
-	if got := withheldNamesIn(settingsNames); len(got) > 0 {
-		t.Errorf("a secret-named variable reaches the review session through the instance settings: %s", strings.Join(got, ", "))
-	}
-	if _, ok := settings.Env["ANTHROPIC_API_KEY"]; !ok {
-		t.Errorf("the instance settings lost ANTHROPIC_API_KEY")
+		t.Errorf("the instance settings keep %s", n)
 	}
 
 	out := stderr.String()

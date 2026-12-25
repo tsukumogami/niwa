@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
@@ -296,6 +297,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	}
 	if err := reviewhead.Remove(enginebase.HomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the review-head record a removed instance %s left couldn't be removed: %v\n", instanceName, err)
+	}
+	if err := hostdir.RemoveWatchSettings(enginebase.HomeDir(), workspaceRoot, instanceName); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the session settings file a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
 
 	// Wire the plugin auto-installer so the rank-2 overlay notice

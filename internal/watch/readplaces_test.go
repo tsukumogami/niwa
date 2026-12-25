@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
 // stubReadRoot makes a made-up top of the file system, with folders for the
@@ -309,7 +311,11 @@ func TestNewReadPlacesReview(t *testing.T) {
 	p := h.places(t)
 	sameSet(t, "Allow", p.Allow, append(h.always(), filepath.Join(h.top, "usr")))
 	sameSet(t, "Closed", p.Closed, append(under(h.top, "home", "disk"), h.home, h.root))
-	sameSet(t, "Refuse", p.Refuse, []string{filepath.Join(h.inst, ".claude", "settings.json")})
+	settings := hostdir.WatchSettingsPath(h.home, h.root, "ws+review")
+	if p.Settings != settings {
+		t.Errorf("Settings = %q, want %q", p.Settings, settings)
+	}
+	sameSet(t, "Refuse", p.Refuse, []string{filepath.Join(h.inst, ".claude", "settings.json"), settings})
 	if p.KotoHome != "" {
 		t.Errorf("a review's list names the koto home %q", p.KotoHome)
 	}
@@ -419,7 +425,8 @@ func TestNewReadPlacesRefusesTheInstance(t *testing.T) {
 }
 
 // The instance root's settings file is refused, by the instance's own path and
-// by the one it resolves to. No other settings file is: the stage leaves
+// by the one it resolves to, and so is the file the session is launched with.
+// No other settings file is: the stage leaves
 // nothing in them to keep from the session.
 func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 	h := newReadPlacesHost(t)
@@ -434,7 +441,7 @@ func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 	if err := os.Symlink(h.inst, link); err != nil {
 		t.Fatal(err)
 	}
-	sameSet(t, "Refuse", h.places(t).Refuse, []string{filepath.Join(h.inst, ".claude/settings.json")})
+	sameSet(t, "Refuse", h.places(t).Refuse, []string{filepath.Join(h.inst, ".claude/settings.json"), h.places(t).Settings})
 	h.in.Instance = link
 	p := h.places(t)
 	if !slices.Contains(p.Allow, link) || !slices.Contains(p.Allow, h.inst) {
@@ -522,14 +529,16 @@ func TestSandboxBlockMustBeTheStagedOne(t *testing.T) {
 		"review": {
 			func() error { return ApplyReviewSettings(inst, true, review) },
 			func(s map[string]any) error { return VerifyReviewSettings(s, inst, true, review) },
-			func(s string) error { return CheckReviewSavedOptions(opts(s), inst, true, review) },
-			ReviewLaunchSettings(inst, true, nil, review),
+			func(s string) error {
+				return CheckReviewSavedOptions(opts(putLaunchText(t, review, s)), inst, true, review)
+			},
+			ReviewLaunchSettings(inst, nil, review),
 		},
 		"document": {
 			func() error { return ApplyDocumentSettings(inst, store, doc, "flow") },
 			func(s map[string]any) error { return VerifyDocumentSettings(s, inst, store, doc) },
-			func(s string) error { return CheckLaunchSettings(opts(s), inst, &store, doc) },
-			ReviewLaunchSettings(inst, true, &store, doc),
+			func(s string) error { return CheckLaunchSettings(opts(putLaunchText(t, doc, s)), inst, &store, doc) },
+			ReviewLaunchSettings(inst, &store, doc),
 		},
 	}
 	for name, k := range kinds {
@@ -595,7 +604,7 @@ func TestCheckLaunchSettings(t *testing.T) {
 	inst := t.TempDir()
 	store := testKotoStore(t)
 	places := testDocumentPlaces(inst, store)
-	d := ReviewLaunchSettings(inst, true, &store, places)
+	d := ReviewLaunchSettings(inst, &store, places)
 	d["env"] = map[string]any{"K": "s3cr3t-marker"}
 	encode := func(d map[string]any) string {
 		b, err := json.Marshal(d)
@@ -624,7 +633,7 @@ func TestCheckLaunchSettings(t *testing.T) {
 		"not json":     {[]string{"--settings", "s3cr3t-marker"}, false},
 		"a second one": {[]string{"--settings", good, `--settings={"env":{}}`}, false},
 	} {
-		err := CheckLaunchSettings(tc.opts, inst, &store, places)
+		err := CheckLaunchSettings(putLaunchOption(t, places, tc.opts), inst, &store, places)
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v, want accepted %v", name, err, tc.ok)
 		}
@@ -633,10 +642,14 @@ func TestCheckLaunchSettings(t *testing.T) {
 		}
 	}
 	// A review's block isn't a document session's.
-	review := ReviewLaunchSettings(inst, true, nil, places)
+	review := ReviewLaunchSettings(inst, nil, places)
 	review["env"] = map[string]any{}
-	if err := CheckLaunchSettings([]string{"--settings", encode(review)}, inst, &store, places); err == nil {
+	if err := CheckLaunchSettings(putLaunchOption(t, places, []string{"--settings", encode(review)}), inst, &store, places); err == nil {
 		t.Error("a launch without the store's write lists passed")
+	}
+	// A document in the option itself is refused, however right it is.
+	if err := CheckLaunchSettings([]string{"--settings", good}, inst, &store, places); err == nil || strings.Contains(err.Error(), "s3cr3t-marker") {
+		t.Errorf("a settings document on the command line: err = %v, want a refusal without its values", err)
 	}
 }
 
@@ -650,8 +663,8 @@ func TestNoListNoSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := readSettings(t, inst)
-	opts := []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", testLaunchDoc(inst, `{}`)}
-	open := &ReadPlaces{Allow: good.Allow, Refuse: good.Refuse}
+	opts := putLaunchOption(t, good, []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", testLaunchText(inst, `{}`, nil, good)})
+	open := &ReadPlaces{Allow: good.Allow, Refuse: good.Refuse, Settings: good.Settings, SettingsSum: good.SettingsSum}
 	for name, check := range map[string]func(*ReadPlaces) error{
 		"apply":           func(p *ReadPlaces) error { return ApplyReviewSettings(t.TempDir(), true, p) },
 		"re-apply":        func(p *ReadPlaces) error { return ReapplyReviewSettings(t.TempDir(), true, p, "") },

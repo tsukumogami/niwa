@@ -810,6 +810,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		draft := discardedDraft(rec)
 		testhook.RemovalBeforeDelete(rec.InstancePath)
 		if err := destroyInstanceFunc(rec.InstancePath); err != nil {
+			removeLaunchSettings(rec.InstancePath)
 			// An instance that is already gone is what the destroy was for,
 			// whatever the destroy says about it.
 			if _, statErr := os.Lstat(rec.InstancePath); !errors.Is(statErr, fs.ErrNotExist) {

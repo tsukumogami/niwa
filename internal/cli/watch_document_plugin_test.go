@@ -520,12 +520,12 @@ func TestSessionWritableArea(t *testing.T) {
 // plugin directory rides the document launch alone: a review's launch is
 // woken later with its saved options, and that check refuses one.
 func TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir(t *testing.T) {
-	env := launchEnvShape{ReapKey: "k"}
-	review := watchReviewLaunch("/i", "s", "p", "", true, testReadPlaces("/i"), env)
+	env, inst := launchEnvShape{ReapKey: "k"}, t.TempDir()
+	review := testReviewLaunch(inst, "s", "p", "", true, testReadPlaces(inst), env)
 	if dirs := pluginDirValues(review.Passthrough); len(dirs) != 0 {
 		t.Errorf("review launch carries --plugin-dir %q", dirs)
 	}
-	doc := watchDocumentLaunch("/i", "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/"+docPluginName, watch.KotoStore{}, testReadPlaces("/i"), env)
+	doc := testDocumentLaunch(inst, "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/"+docPluginName, watch.KotoStore{}, testReadPlaces(inst), env)
 	if dirs := pluginDirValues(doc.Passthrough); len(dirs) != 1 || dirs[0] != "/i/.niwa/marketplaces/wf/plugins/"+docPluginName {
 		t.Errorf("document launch --plugin-dir = %q", dirs)
 	}

@@ -68,7 +68,7 @@ func TestWatchReviewLaunchModel(t *testing.T) {
 func TestWatchContinueKeepsReviewModel(t *testing.T) {
 	const model = "claude-opus-4-7"
 	p := newWatchPassFixture(t, func(f *watchContinueFixture, s *watchContinueSetup) {
-		launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", model, true, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey))
+		launch := testReviewLaunch(f.inst, watchContinueHandle, "p", model, true, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey))
 		if got := passthroughFlagValues(launch.Passthrough, "--model"); len(got) != 1 || got[0] != model {
 			t.Fatalf("review launch --model values = %q, want [%q]", got, model)
 		}
