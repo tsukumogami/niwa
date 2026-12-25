@@ -18,7 +18,8 @@ func classifyLoud(t *testing.T, cmd string) Result {
 	return Classify(cmd, testOpts())
 }
 
-// writtenPaths lists the paths r's writes name, each once and absolute.
+// writtenPaths lists the paths r's writes name, each once and absolute
+// where the folder is known.
 func writtenPaths(r Result) string {
 	seen := map[string]bool{}
 	var paths []string
@@ -61,12 +62,16 @@ func TestPrintedRedirectOnlySubstitution(t *testing.T) {
 			"zsh -c '" + line + "'",
 			"sh -c '" + line + "'",
 			"eval '" + line + "'",
-			"f() { " + line + "; }; f",
 			fmt.Sprintf(`echo "$(echo "$(> %s)")" > %s`, p[0], p[1]),
 			fmt.Sprintf(`echo "$(echo "$(> %s)" > %s)" | cat`, p[0], p[1]),
 		} {
 			rows = append(rows, row{cmd, strings.Join(both, " ")})
 		}
+		// A function runs in its caller's folder, so its body's relative
+		// paths have none.
+		inBody := []string{p[0], p[1]}
+		sort.Strings(inBody)
+		rows = append(rows, row{"f() { " + line + "; }; f", strings.Join(inBody, " ")})
 	}
 	for _, r := range rows {
 		t.Run(r.cmd, func(t *testing.T) {
