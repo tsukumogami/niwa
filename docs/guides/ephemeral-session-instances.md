@@ -3008,20 +3008,21 @@ anything else is done to them, so a command that prints its credential, or
 fails with it in an error, doesn't get it into niwa's output.
 
 **Once per step, bounded.** niwa resolves the list the first time a step runs
-the command and reuses the values for the step's other runs, so a reap of many
-sessions asks each provider once for each list. `niwa reap --verdict-only`
-resolves again for each instance it judges, within that instance's own time.
-niwa reads no terminal while it resolves, and the vault tools it drives run with
-none, so they can't prompt there. A dialog outside niwa's control, such as an
-operating system keyring asking to unlock, can still appear; nothing waits on it
-past the bound below. It may take at most half of the time the step has left,
-and never more than 5 seconds; that time comes out of the step's budget, not out
-of the command's own `timeout`. The providers get four fifths of it (4 of the 5
-seconds), and the rest is for reading the stored values. They are all asked at
-once, so a slow vault takes no time from another. The exception is a personal
-vault that holds the other vaults' machine credentials: it is asked first, and
-its time comes out of theirs. A provider that hasn't answered by then counts as
-timed out, however long its own limits are.
+the command and reuses the values for the step's other runs, so a step that
+judges many sessions asks each provider once for each list. `niwa reap
+--verdict-only` resolves again for each instance it judges, within that
+instance's own time. niwa reads no terminal while it resolves, and the vault
+tools it drives run with none, so they can't prompt there. A dialog outside
+niwa's control, such as an operating system keyring asking to unlock, can still
+appear; nothing waits on it past the bound below. It may take at most half of
+the time the step has left, and never more than 5 seconds; that time comes out
+of the step's budget, not out of the command's own `timeout`. The providers get
+four fifths of it (4 of the 5 seconds), and the rest is for reading the stored
+values. They are all asked at once, so a slow vault takes no time from another.
+The exception is a personal vault that holds the other vaults' machine
+credentials: it is asked first, and its time comes out of theirs. A provider
+that hasn't answered by then counts as timed out, however long its own limits
+are.
 
 **A name with no value.** The two commands differ here, because one runs before
 the removal and the other after it.
@@ -3113,13 +3114,14 @@ Anything niwa can't be sure of is the second kind. That includes:
 - a workspace overlay whose copy here is of another repository, or has no record
   of where it came from. The same goes for an overlay one of the workspace's
   instances was applied with, and for one whose copy is gone;
-- a workspace overlay this machine has no copy of. When niwa applies an instance,
-  it looks for one beside the workspace config and passes over one it has never
-  been able to fetch, so a missing copy doesn't show there is none. If there is
-  one, run `niwa apply` in an instance to fetch it; at the workspace root that
-  takes `--cascade`. If there is none, list the key under `[env] unset` as below.
-  `niwa init --no-overlay` says so for every key, but only when a workspace is
-  made: `niwa init` refuses one that is already there;
+- a workspace overlay this machine has no copy of. When niwa applies an
+  instance, it looks for one beside the workspace config and passes over one it
+  has never been able to fetch, so a missing copy doesn't show there is none. If
+  there is one, run `niwa apply` at an instance's root to fetch it. An apply in
+  a worktree doesn't fetch it, and one at the root of a workspace with instances
+  below needs `--cascade`. If there is none, list the key under `[env] unset`
+  as below. `niwa init --no-overlay` says so for every key, but only when a
+  workspace is made: `niwa init` refuses one that is already there;
 - an empty entry that decides over another one with a value;
 - the key's name anywhere else in those files, even where niwa itself reads no
   value: a `vars` table, a per-repo or instance table, a personal block for
@@ -3164,14 +3166,16 @@ undone before the second reading goes unseen. The files are the workspace's
 `niwa.toml`, the env files those list, and every file in `.niwa/env` and
 `.niwa/env/repos`. niwa's own `config.toml` is read each time too, but `niwa
 init` and `niwa apply` write to it for any workspace, so only what it says at
-the end counts, apart from its `[env] unset`, which niwa reads first.
+the end counts, apart from its `[env] unset`, which niwa reads first, and a
+changed source for the workspace, which keeps the path.
 
-niwa doesn't look in the source of a file that a `[files]`, `[instance.files]` or
-`[root.files]` table copies. A copy in the instance counts, as described below; one
-at the workspace root doesn't. niwa doesn't look either in the
-hook scripts under `.niwa/hooks`, in a repo's setup scripts, or in the state of an
-instance whose directory is a symbolic link. When a hook script exports a key for
-the session, list that key under `secrets`, not `optional_secrets`.
+niwa doesn't look in the source of a file that a `[files]`, `[instance.files]`
+or `[root.files]` table copies. A copy in the instance counts, as described
+below, but not one that `[root.files]` puts at the workspace root. niwa doesn't
+look either in the hook scripts under `.niwa/hooks`, in a repo's setup scripts,
+or in the state of an instance whose directory is a symbolic link. When a hook
+script exports a key for the session, list that key under `secrets`, not
+`optional_secrets`.
 
 For an optional key niwa also looks where the workspace was told not to. `niwa
 create` follows `--skip-global` and `--no-overlay`, but a later `niwa apply` in
@@ -3184,22 +3188,24 @@ value.
 A configuration can also lose a key after an instance got it. So before niwa
 runs `before_remove` without an optional key, it looks for the key in the files
 it has on record for that instance: the env files and settings of its clones and
-worktrees, the files the tables above copied there, and what setup scripts left
-outside the repos when the instance was made, but not Markdown files or the hook
-scripts under `.claude/hooks`. A new worktree's files aren't recorded until an
-apply of the instance refreshes that worktree, so in every worktree niwa also
-looks for `.local.env`, `.claude/settings.local.json`, `.codex/config.toml` and
-each file name it has on record for a clone. A value there keeps the path. So
-does a recorded file that is gone or can't be read, since it may have held one.
-Files of a worktree that was removed don't count, and neither do those missing
-from an instance whose removal had begun. Other instances' files aren't looked
-at. If `niwa apply` has since rewritten the instance's files without the key, no
-value is left there, and niwa can't know that there was one. A value that is
-still there can also go unseen, for example:
+worktrees, the files the tables above copied there, and most files setup scripts
+left outside the repos when the instance was made, while they are unchanged, but
+not Markdown files or the hook scripts under `.claude/hooks`. A new worktree's
+files aren't recorded until an apply of the instance refreshes that worktree, so
+in every worktree niwa also looks for `.local.env`,
+`.claude/settings.local.json`, `.codex/config.toml` and each file name it has on
+record for a clone. A value there keeps the path. So does a recorded file that
+is gone or can't be read, since it may have held one. Files of a worktree that
+was removed don't count, and neither do those missing from an instance whose
+removal had begun. Other instances' files aren't looked at. If `niwa apply` has
+since rewritten the instance's files without the key, no value is left there,
+and niwa can't know that there was one. A value that is still there can also go
+unseen, for example:
 
 - a file in a worktree no apply has refreshed yet, under an `env_output` or
   `[files]` name that no clone has on record any more, or when the workspace is
-  now reached by another path than at that apply, such as through a link;
+  now reached by another path than at the instance's last apply, such as through
+  a link;
 - a file that `niwa apply` wrote for the first time, outside a worktree, in a run
   that failed before it recorded its files. The next apply that succeeds records
   them;
@@ -3233,11 +3239,11 @@ the next removal. It changes nothing for a name on `secrets`, and `[claude.env]
 unset` doesn't count. The same line is the host-local override of the [vault
 guide](vault-integration.md), so when an instance is next applied, it also takes
 the key out of the env files niwa writes there and out of what `[claude.env]
-promote` passes on. It doesn't take away a value from another table, such as
-`[claude.env.vars]`, `[claude.env.secrets]` or `[session.env.vars]`, or one the
-shell sets. A session can then have the key while the removal command runs
-without it, so list a key here only when the command can do without it on this
-machine.
+promote` passes on, except in a worktree that apply skips. It doesn't take away
+a value from another table, such as `[claude.env.vars]`, `[claude.env.secrets]`
+or `[session.env.vars]`, or one the shell sets. A session can then have the key
+while the removal command runs without it, so list a key here only when the
+command can do without it on this machine.
 
 For an optional key whose value couldn't be had, the reason of a kept path names
 the key and then the kind of layer that has a source for it or that niwa
@@ -3245,12 +3251,13 @@ couldn't be sure of: the workspace config, the workspace overlay, the personal
 config, niwa's own config or an env file. It has no layer when one of the files
 changed while niwa looked, or when time ran out before it had read them. Then
 come why there is no value and the ways out. When the instance was given the
-key, the reason says that first, then names the key and what niwa found: a file
-in the instance, or why it couldn't look. On a machine that is meant to be
-without the key, the way out is the `unset` line, not the sign-in:
+key, or may have been, the reason says that first, then names the key and what
+niwa found: a file in the instance, or why it couldn't look. On a machine that
+is meant to be without the key, the way out is the `unset` line, not the
+sign-in:
 
 ```
-niwa: kept <instance>: could not check: [session.before_remove] was not started: its optional_secrets list names keys whose value could not be had: MY_TOOL_BACKUP_KEY (the workspace config: the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`). Either store a value (`niwa apply` in an instance does once the vault gives one) or, if this machine isn't meant to have a key, add it to unset under [env] in ~/.config/niwa/config.toml
+niwa: kept <instance>: could not check: [session.before_remove] was not started: its optional_secrets list names keys whose value could not be had: MY_TOOL_BACKUP_KEY (the workspace config: the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`). Either store a value (`niwa apply` at an instance's root does once the vault gives one) or, if this machine isn't meant to have a key, add it to unset under [env] in ~/.config/niwa/config.toml
 ```
 
 The two lists are resolved side by side within the same bound, so a slow

@@ -14,8 +14,8 @@ import (
 )
 
 // GivenIn looks for the optional names niwa found no value for in the files it has
-// on record for one instance, the one that holds path: those it wrote, and those
-// setup scripts left outside the repositories when it was made. A layer can lose a
+// on record for one instance, the one that holds path: those it wrote, and what
+// RecordProvisionedFiles recorded of setup scripts. A layer can lose a
 // key after an instance got it, and that instance's session may have used it. The
 // result is the names that have a value there. Those this machine's config leaves
 // out aren't looked for, whatever a file says.

@@ -60,7 +60,7 @@ const (
 	// CauseSecretNoOverlayCopy: the workspace may have an overlay, and this machine
 	// has no copy of it (see errNoOverlayCopy). The reason of a kept path has to
 	// say so itself: the warning that explains it is cut when it gets long.
-	CauseSecretNoOverlayCopy MissingSecretCause = "this machine has no copy of one; if there is one, `niwa apply` in an instance fetches it"
+	CauseSecretNoOverlayCopy MissingSecretCause = "this machine has no copy of one; if there is one, `niwa apply` at an instance's root fetches it"
 	// CauseSecretLeftOut: niwa's own config on this machine lists an optional
 	// secret in [env] unset.
 	CauseSecretLeftOut MissingSecretCause = "this machine's own config leaves it out"

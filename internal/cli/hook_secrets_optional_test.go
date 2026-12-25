@@ -148,7 +148,7 @@ func TestCleanupKeepsWhenAnOptionalSecretCouldNotBeHad(t *testing.T) {
 			for _, want := range []string{
 				"[session.before_remove] was not started: its optional_secrets list names keys whose value could not be had: ",
 				"STORE_ACCESS_KEY, STORE_SECRET_KEY (the workspace config: " + string(c.cause) + ")",
-				"store a value (`niwa apply` in an instance does once the vault gives one)",
+				"store a value (`niwa apply` at an instance's root does once the vault gives one)",
 				"if this machine isn't meant to have a key, add it to unset under [env] in ",
 			} {
 				if !strings.Contains(doc.Detail, want) {
@@ -234,7 +234,7 @@ func TestRemovalGateNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 	if allowed || !strings.Contains(reason, "SPARE_KEY") || !strings.Contains(reason, "add it to unset under [env]") {
 		t.Errorf("allowed %v, reason %q", allowed, reason)
 	}
-	for _, want := range []string{"no copy of a workspace overlay", "`niwa apply` in an instance fetches it", "`niwa init --no-overlay`", "unset under [env] in niwa's own config.toml does for single keys"} {
+	for _, want := range []string{"no copy of a workspace overlay", "`niwa apply` at an instance's root fetches it", "`niwa init --no-overlay`", "unset under [env] in niwa's own config.toml does for single keys"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printed %q, want it to say %q", out, want)
 		}

@@ -466,9 +466,9 @@ func TestCleanupLooksInAWorktreeNothingRecorded(t *testing.T) {
 }
 
 // Where the overlay was never fetched, the line that says why the session was kept
-// says that this machine has no copy, that an apply in an instance fetches it, and
-// that unset does without. The warning above it explains more, and is cut when
-// another problem stands beside it, so it isn't what a person has to rely on.
+// says that this machine has no copy, that an apply at an instance's root fetches
+// it, and that unset does without. The warning above it explains more, and is cut
+// when another problem stands beside it, so it isn't what a person has to rely on.
 func TestCleanupNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -495,7 +495,7 @@ func TestCleanupNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 			t.Logf("%s%s%s", out, errOut, err)
 			assertCleanupKeptAll(t, m.cleanupFixture, tgtAlpha)
 			for _, want := range []string{
-				"(" + workspace.LayerOverlay + ": this machine has no copy of one; if there is one, `niwa apply` in an instance fetches it)",
+				"(" + workspace.LayerOverlay + ": this machine has no copy of one; if there is one, `niwa apply` at an instance's root fetches it)",
 				"add it to unset under [env] in ", "config.toml",
 			} {
 				if !strings.Contains(err.Error(), want) {

@@ -428,7 +428,7 @@ func tomlLine(text, name string) int {
 // errNoOverlayCopy says what an overlay is too: a workspace without one meets
 // this line first. It has to fit the length a problem is printed at.
 var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overlay, a second config repository beside the workspace config's that may name keys too. " +
-	"If there is one, `niwa apply` in an instance fetches it. If there is none, `niwa init --no-overlay` says so when the workspace is set up, " +
+	"If there is one, `niwa apply` at an instance's root fetches it. If there is none, `niwa init --no-overlay` says so when the workspace is set up, " +
 	"and unset under [env] in niwa's own config.toml does for single keys")
 
 // overlayCopies are the directories of the local copies of every overlay a
@@ -531,7 +531,7 @@ func overlayCopy(url string) (string, error) {
 	}
 	fetched, err := ReadProvenance(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", errors.New("the copy of the workspace overlay has no record of where niwa fetched it from. `niwa apply` in an instance writes one when it can fetch the overlay again")
+		return "", errors.New("the copy of the workspace overlay has no record of where niwa fetched it from. `niwa apply` at an instance's root writes one when it can fetch the overlay again")
 	}
 	if err != nil {
 		return "", fmt.Errorf("where the workspace overlay came from could not be read: %w", config.PathLast(config.ParseProblem(filepath.Join(dir, ProvenanceFile), err)))
