@@ -99,6 +99,7 @@ func ledgerActor(a observe.Actor) *workspace.LedgerActor {
 var retaskWakeSent = map[string]bool{
 	retaskCopyStarted:     true,
 	retaskCopyLeft:        true,
+	retaskCopyKept:        true,
 	retaskWakeUnconfirmed: true,
 	retaskWokeWithDrift:   true,
 }

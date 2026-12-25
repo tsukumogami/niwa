@@ -1,0 +1,155 @@
+package callerplace
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/config"
+)
+
+// Whose act a launch or a grant change is.
+//
+// niwa dispatch and niwa authority change take their caller as the person's
+// unless niwa detects an agent session behind it, and then as that session's.
+// What niwa can't tell counts as the person's: grants guard against mistakes,
+// and a scheduled job or an app is as much the person's as a command they
+// typed. Place answers a stricter question for the other commands, which act
+// for a person only when niwa could check everything, and keeps its answers.
+
+// Found is what niwa found out about its caller, for WhoseAct to judge.
+type Found struct {
+	// Agent is the agent session detected behind the caller, the zero value
+	// when none was. It names the session when a caller key identified it.
+	Agent attribution.Attribution
+	// Terminal says the process has a controlling terminal.
+	Terminal bool
+	// Asker is the name of the program that asked, "" when niwa couldn't read
+	// one. Find gives the process that started this one, which is right for a
+	// niwa command; a program that calls Find itself is the asker, and sets
+	// its own name.
+	Asker string
+	// Unread is what kept niwa from reading every process above the caller,
+	// "" when it read them all.
+	Unread string
+}
+
+// CodexThreadEnv names the thread a Codex session gives the commands it runs.
+const CodexThreadEnv = "CODEX_THREAD_ID"
+
+// EvidenceCodexThread is the evidence of an agent only CodexThreadEnv shows.
+const EvidenceCodexThread = CodexThreadEnv + evidenceOwnVariableIsSet
+
+// Find gathers what WhoseAct judges, for the workspace at root. An agent is
+// detected by a caller key or an agent variable in the caller's own
+// environment, or by an ancestor process. A variable that is set but empty
+// counts as not set. Codex's thread variable is read last, so that a codex
+// process above the caller is the one named.
+func Find(root string) Found {
+	f := Found{Terminal: Terminal(), Asker: asker()}
+	set := func(name string) (string, bool) {
+		v, _ := lookupEnv(name)
+		return v, v != ""
+	}
+	if a, ok := agentVariable(root, set); ok {
+		f.Agent = a
+		return f
+	}
+	switch anc := readWholeAncestry(); anc.Verdict {
+	case AncestryAgent:
+		f.Agent = attribution.Attribution{Kind: attribution.Agent, Evidence: anc.Detail}
+	case AncestryUnknown:
+		f.Unread = anc.Detail
+	}
+	if _, ok := set(CodexThreadEnv); ok && f.Agent.Kind != attribution.Agent {
+		f.Agent = attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceCodexThread}
+	}
+	return f
+}
+
+// WhoseAct says whose act the launch or the grant change is: the agent
+// session's when one was detected, identified or not, and otherwise a
+// person's. A person's evidence says when there was no terminal, which
+// program asked, and what niwa couldn't read. With a terminal and everything
+// read it is EvidenceTerminalNoAgent, as Place's is.
+func WhoseAct(f Found) attribution.Attribution {
+	if f.Agent.Kind == attribution.Agent {
+		return f.Agent
+	}
+	if f.Terminal && f.Unread == "" {
+		return attribution.Attribution{Kind: attribution.Person, Evidence: EvidenceTerminalNoAgent}
+	}
+	evidence := EvidenceNoTerminal
+	if f.Terminal {
+		evidence = "controlling terminal"
+	}
+	evidence += ", no agent detected; asked by "
+	if name := printable(f.Asker, maxAskerBytes); name != "" {
+		evidence += name
+	} else {
+		evidence += "a program niwa couldn't name"
+	}
+	if f.Unread != "" {
+		evidence += "; " + f.Unread
+	}
+	return attribution.Attribution{Kind: attribution.Person, Evidence: printable(evidence, attribution.MaxEvidenceBytes)}
+}
+
+// agentVariable is the agent session the caller's own environment marks:
+// the one its caller key identifies, or an unidentified one when the key
+// matches none or only an agent's variable is set. get says whether a
+// variable counts as set.
+func agentVariable(root string, get func(string) (string, bool)) (attribution.Attribution, bool) {
+	if key, ok := get(config.CallerKeyEnv); ok {
+		if id, _ := KeySession(root, key); id != "" {
+			return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: EvidenceCallerKey}, true
+		}
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}, true
+	}
+	sig := processSignals()
+	names := make([]string, 0, len(sig.envNames))
+	for n := range sig.envNames {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if _, ok := get(n); ok {
+			return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}, true
+		}
+	}
+	return attribution.Attribution{}, false
+}
+
+// maxAskerBytes bounds the program's name in a person's evidence.
+const maxAskerBytes = 64
+
+// asker is the name of the process that started niwa: its executable's,
+// else its command name. A variable so tests can name one.
+var asker = func() string {
+	info, err := ReadProc(os.Getppid())
+	if err != nil {
+		return ""
+	}
+	if exe := strings.TrimSuffix(info.Exe, " (deleted)"); exe != "" {
+		return filepath.Base(exe)
+	}
+	return info.Comm
+}
+
+// printable is s without the characters a record can't hold, cut to max
+// bytes.
+func printable(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if r == unicode.ReplacementChar || !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, s)
+	if len(s) > max {
+		s = strings.ToValidUTF8(s[:max], "")
+	}
+	return s
+}

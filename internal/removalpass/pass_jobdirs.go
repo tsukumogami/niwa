@@ -29,6 +29,8 @@ type UnitJobDirs struct {
 	// ownBefore is what own keeps for when judged without the instance,
 	// read before the rule judged the unit. A link to the instance keeps
 	// there and not in the rule, so recheckJobDirs looks only for what is new.
+	// TakeUnit fills it for an unmarked unit's left directory too, where own
+	// stays empty and only the finisher reads it.
 	ownBefore []removal.Check
 	// alone is every other mapped session's, each judged without the
 	// instance.

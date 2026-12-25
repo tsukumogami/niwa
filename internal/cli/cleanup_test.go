@@ -630,8 +630,9 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 		{"a job record that can't be read", func(t *testing.T, f *cleanupFixture) {
 			f.job(t, tgtAlpha.sessionID, "{not json")
 		}, retaskStateUnknown},
-		{"an unlisted session whose job record is still there", func(t *testing.T, f *cleanupFixture) {
+		{"an unlisted session whose job record names another", func(t *testing.T, f *cleanupFixture) {
 			f.rows = nil
+			f.job(t, tgtAlpha.sessionID, stopJob(tgtBeta.sessionID, stopJobStopped))
 		}, retaskStateUnknown},
 		{"a listing that fails", func(t *testing.T, f *cleanupFixture) {
 			f.listErr = errors.New("unparseable row")

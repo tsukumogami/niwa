@@ -53,9 +53,6 @@ func TestGateParallelHomeVariable(t *testing.T) {
 // TestGateParallelManyInputs.
 func TestGateParallelManyInputsWithHomeGlobs(t *testing.T) {
 	gateTestEnv(t)
-	prev := gateWatchdog
-	gateWatchdog = time.Minute
-	t.Cleanup(func() { gateWatchdog = prev })
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	dir := filepath.Join(os.Getenv("HOME"), "cache")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

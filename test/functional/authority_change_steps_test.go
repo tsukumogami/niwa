@@ -21,6 +21,8 @@ import (
 func registerAuthorityChangeSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run the change "([^"]*)" at a terminal$`, iRunTheChangeAtATerminal)
 	ctx.Step(`^I run the change "([^"]*)" at a terminal under an agent process with its variables removed$`, iRunTheChangeUnderAnAgentProcess)
+	ctx.Step(`^I run the change "([^"]*)" with no controlling terminal$`, iRunTheChangeWithNoControllingTerminal)
+	ctx.Step(`^the worker's authority record holds (\d+) changes by a person with no terminal$`, theRecordHoldsChangesWithNoTerminal)
 	ctx.Step(`^the worker's last prompt contains "([^"]*)"$`, theWorkersLastPromptContains)
 	ctx.Step(`^the worker's authority record holds one change by a person adding "([^"]*)"$`, theRecordHoldsOneChangeByAPerson)
 	ctx.Step(`^the worker's authority record has noticed equal to its history length$`, theRecordHasNoticedEqualToItsHistory)
@@ -54,6 +56,14 @@ func iRunTheChangeAtATerminal(ctx context.Context, command string) (context.Cont
 		return ctx, err
 	}
 	return runAtATerminalTypingTheCode(ctx, command, "", nil)
+}
+
+func iRunTheChangeWithNoControllingTerminal(ctx context.Context, command string) (context.Context, error) {
+	command, err := changeCommand(ctx, command)
+	if err != nil {
+		return ctx, err
+	}
+	return iRunWithNoControllingTerminal(ctx, command)
 }
 
 func iRunTheChangeUnderAnAgentProcess(ctx context.Context, command string) (context.Context, error) {
@@ -98,8 +108,9 @@ type recordChange struct {
 		By struct {
 			Kind string `json:"kind"`
 		} `json:"by"`
-		Via   string   `json:"via"`
-		Added []string `json:"added"`
+		Via      string   `json:"via"`
+		Evidence string   `json:"evidence"`
+		Added    []string `json:"added"`
 	} `json:"history"`
 	Dropped int `json:"dropped"`
 	Noticed int `json:"noticed"`
@@ -116,6 +127,30 @@ func readRecordChange(data []byte) (*recordChange, error) {
 		return nil, fmt.Errorf("the record holds no change member:\n%s", data)
 	}
 	return doc.Change, nil
+}
+
+func theRecordHoldsChangesWithNoTerminal(ctx context.Context, want int) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	shown, err := runNiwaArgs(s, "authority", "show", "--json", "-C", rs.instancePath)
+	if err != nil {
+		return err
+	}
+	c, err := readRecordChange([]byte(shown))
+	if err != nil {
+		return err
+	}
+	if len(c.History) != want {
+		return fmt.Errorf("the record holds %d history entries, want %d:\n%s", len(c.History), want, shown)
+	}
+	for _, e := range c.History {
+		if e.By.Kind != "person" || e.Via != "no-terminal" || !strings.Contains(e.Evidence, "no controlling terminal, no agent detected; asked by ") {
+			return fmt.Errorf("a history entry isn't a person's with no terminal:\n%s", shown)
+		}
+	}
+	return nil
 }
 
 func theRecordHoldsOneChangeByAPerson(ctx context.Context, added string) error {

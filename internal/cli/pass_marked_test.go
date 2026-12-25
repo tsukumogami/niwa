@@ -212,7 +212,7 @@ func TestPassMarked_RunsOneClaudeRmWithNoForceFlag(t *testing.T) {
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, filepath.Join(bin, "claude"), fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexit 0\n", log))
+	writeTestFile(t, filepath.Join(bin, "claude"), fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\n/bin/rm -r '%s'\n", log, filepath.Join(f.jobsDir, passSessionID[:8])))
 	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
