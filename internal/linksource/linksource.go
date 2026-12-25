@@ -22,8 +22,9 @@ const (
 	// held the key whose hash a dispatch-written session mapping records,
 	// and that mapping named the session (and, at the workspace root, its
 	// dispatch). Inside an instance only a session link is keyed, and only
-	// when the instance maps to another session. It is a different check from Observed, which compares a
-	// claimed session id and directory with niwa's records.
+	// when the instance maps to another session. It is a different check
+	// from Observed, which compares a claimed session id and directory with
+	// niwa's records.
 	Keyed = "keyed"
 	// Unverified: the claimed session didn't match the mapping niwa holds
 	// for the dispatcher's instance.

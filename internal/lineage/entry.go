@@ -40,7 +40,8 @@ const (
 	// and the link has no id. Resolve gives it whenever Inputs.CallerStripped
 	// is set, ahead of every other row, and dispatch sets that in two cases:
 	// no calling session resolves (the session variable is unset or
-	// malformed and no session record stands in for it), or the caller's
+	// malformed, and neither a session record nor a caller key names the
+	// session instead), or the caller's
 	// session isn't verified. At the workspace root the second is any agent
 	// session no caller key identifies, such as a person's own interactive
 	// chat, an imported session or one dispatched before niwa minted caller

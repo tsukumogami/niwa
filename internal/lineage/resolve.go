@@ -10,7 +10,7 @@ import (
 // principal. Resolve applies the source rules to it and does no I/O, so
 // every row of the rules is a table test.
 type Inputs struct {
-	SessionVar          string // the calling session: the launch spec's variable, else the id its session record names
+	SessionVar          string // the calling session: the one its caller key identifies, else the launch spec's variable, else the id its session record names
 	CallerStripped      bool   // the caller ran in an agent session niwa couldn't verify: no calling session resolved, or (at the root) no caller key identifies it; see SourceStripped
 	ParentFromSet       bool
 	CwdInInstance       bool

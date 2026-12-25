@@ -2917,7 +2917,7 @@ forms:
 
 | Check answer `parent` | `Parent:` line | `Escalation target:` line |
 |-----------------------|----------------|---------------------------|
-| a `session_id` and a `session_name` | `"<session_name>" (session "<session_id>", link <session_source>)` | `"<session_name>"` |
+| a `session_id` and a `session_name` | `"<session_name>" (session "<session_id>", link <session_source>)` | `"<session_name>"`, or `an unrecorded session` when `session_source` is `unverified` |
 | a `session_id`, no `session_name` | `session "<session_id>" (link <session_source>), no address recorded` | `session "<session_id>"`, or `an unrecorded session` when `session_source` is `unverified` |
 | no `session_id`, and either a `dispatch_id` or `session_source` `stripped` | `an unrecorded session` | `an unrecorded session` |
 | no `parent` at all | `the person who ran the dispatch` | `the person who ran the dispatch` |
