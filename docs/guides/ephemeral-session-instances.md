@@ -3112,7 +3112,9 @@ to its store of last-resolved values on this path. Every line of the
 command's output niwa prints, the stderr line a warning quotes and the reason
 `before_remove` reports have each resolved value replaced with `***` before
 anything else is done to them, so a command that prints its credential, or
-fails with it in an error, doesn't get it into niwa's output.
+fails with it in an error, doesn't get it into niwa's output. That holds for the
+whole value and for what a shell makes of it unquoted; a command that prints a
+part of it, or changes it in another way, prints it openly.
 
 **Once per step, bounded.** niwa resolves the list the first time a step runs
 the command and reuses the values for the step's other runs, so a step that
@@ -3391,8 +3393,9 @@ value. So move a key from `secrets` to `optional_secrets` only once every machin
 that removes instances has a version that knows the list.
 
 **Limits.** The values are workspace secrets handed to a command the workspace
-configuration installs, with that command's trust. niwa keeps them out of its
-own output and files; what the command does with them is the command's
+configuration installs, with that command's trust. niwa puts them in none
+of its own messages and files, and replaces them in the command's output as
+described above; what the command does with them is the command's
 business, so a command that writes its environment to a file or sends it
 somewhere has leaked it. List only the secrets the command needs.
 
@@ -3451,9 +3454,11 @@ the command isn't started, even when niwa's own environment has the settings. An
 unreadable workspace overlay matters only for a name it could still decide. A
 `.niwa` directory that goes away while niwa looks counts as unreadable, and
 nothing else stands in for the choices recorded in it, such as which overlay the
-workspace uses. The same goes for a `workspace.toml` that gives these settings
-differently than when the command loaded it, as after a `niwa apply` beside it: old
-and new ones together could name a third store. The next run goes by the new ones.
+workspace uses. The same goes for a `workspace.toml` that says something else
+about these settings than when the command loaded it, as after a `niwa apply` beside
+it: old and new ones together could name a third store. That includes its env files
+when a setting is promoted, its vaults when one is a reference, and the workspace's
+name. The next run goes by the new ones.
 
 **A command that isn't started.** For `before_remove` the path is kept as "could
 not check":
@@ -3468,6 +3473,9 @@ and the next reap tries again. Where no record is left, after `niwa destroy
 --workspace` or for a review that was discarded, nothing does. This differs from a
 missing secret, without which `on_reap` still runs: without its settings it would
 work on another store.
+
+If a layer can't be read, repair the one the message names. If the configuration
+only changed while niwa looked, run the command again.
 
 If a machine can't get a value for one of these settings, `before_remove` refuses
 every removal there until the value is available or, on a machine that isn't meant

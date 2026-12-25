@@ -190,6 +190,11 @@ type HookSecrets struct {
 	// names niwa can't tell for, and a name in neither has none. Redact covers
 	// its values too.
 	Settings *HookSecrets
+	// UnsetHelps says, in Settings, that Missing would be empty with its names
+	// under unset in [claude.env] of this machine's config. It isn't so when a
+	// layer niwa needs for every name couldn't be read, or when niwa ran out of
+	// time.
+	UnsetHelps bool
 	// causes says why each name in Missing and Absent has no value.
 	causes map[string]MissingSecretCause
 	// from is the layer each optional name in Missing has, or may have, its

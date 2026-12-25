@@ -256,20 +256,39 @@ func TestOnReapTakesItsSettingsFromOneSide(t *testing.T) {
 
 // PATH and HOME are niwa's own to set. Listed, and given by the configuration,
 // they neither reach the command from there nor keep it from starting.
-func TestBeforeRemoveKeepsItsOwnPathAndHome(t *testing.T) {
-	root := optionalWorkspace(t, "")
-	unsetStore(t)
-	appendConfigText(t, root, sharedStoreDecls+"PATH = \"/made-up/bin\"\nHOME = \"/made-up/home\"\n")
-	log := filepath.Join(t.TempDir(), "sees")
-	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q\nenv = %s",
-		fmt.Sprintf(`echo "$STORE_BACKEND|$HOME|$PATH" > '%s'`, log), quotedList([]string{"PATH", "HOME", "STORE_BACKEND"})))
-	if allowed, reason, _ := askGate(t, root); !allowed {
-		t.Fatalf("the command didn't run: %s", reason)
+func TestRemovalCommandsKeepTheirOwnPathAndHome(t *testing.T) {
+	prepare := func(t *testing.T) (root, body, log string) {
+		root = optionalWorkspace(t, "")
+		unsetStore(t)
+		appendConfigText(t, root, sharedStoreDecls+"PATH = \"/made-up/bin\"\nHOME = \"/made-up/home\"\n")
+		log = filepath.Join(t.TempDir(), "sees")
+		return root, fmt.Sprintf("command = %q\nenv = %s",
+			fmt.Sprintf(`echo "$STORE_BACKEND|$HOME|$PATH" > '%s'`, log), quotedList([]string{"PATH", "HOME", "STORE_BACKEND"})), log
 	}
-	got := strings.TrimSpace(readCleanupLog(t, log))
-	if !strings.HasPrefix(got, "shared-kind|"+os.Getenv("HOME")+"|") || strings.Contains(got, "/made-up/") {
-		t.Errorf("the command sees %q, want the store's kind with niwa's own HOME and PATH", got)
+	check := func(t *testing.T, log string) {
+		t.Helper()
+		got := strings.TrimSpace(readCleanupLog(t, log))
+		if !strings.HasPrefix(got, "shared-kind|"+os.Getenv("HOME")+"|") || strings.Contains(got, "/made-up/") {
+			t.Errorf("the command sees %q, want the store's kind with niwa's own HOME and PATH", got)
+		}
 	}
+	t.Run("before_remove", func(t *testing.T) {
+		root, body, log := prepare(t)
+		appendBeforeRemoveConfig(t, root, body)
+		if allowed, reason, _ := askGate(t, root); !allowed {
+			t.Fatalf("the command didn't run: %s", reason)
+		}
+		check(t, log)
+	})
+	t.Run("on_reap", func(t *testing.T) {
+		root, body, log := prepare(t)
+		appendOnReapConfig(t, root, body)
+		var buf bytes.Buffer
+		if got := removalpass.NewOnReapStep(root, &buf).Run(removedFrom(root, true)); got != removalpass.OnReapSucceeded {
+			t.Fatalf("outcome = %v, want %v\n%s", got, removalpass.OnReapSucceeded, buf.String())
+		}
+		check(t, log)
+	})
 }
 
 // An on-reap command its settings keep from starting hasn't failed: the record
@@ -416,7 +435,7 @@ func TestRemovalCommandsDoNotMixOldAndNewSettings(t *testing.T) {
 			}
 			writeTestFile(t, file, strings.Replace(string(data), kind, "STORE_BACKEND = \"callers-kind\"", 1))
 			writeTestFile(t, filepath.Join(filepath.Dir(file), "store.env"), "STORE_BUCKET=callers-bucket\n")
-		}, "could not be had"},
+		}, string(workspace.CauseSecretChanged)},
 		{"gone", func(t *testing.T, file string) {
 			if err := os.Remove(file); err != nil {
 				t.Fatal(err)
@@ -584,8 +603,9 @@ func TestCleanupKeepsWhenASettingCannotBeHad(t *testing.T) {
 				if want := "whose value could not be had: " + c.why; !strings.Contains(doc.Detail, want) {
 					t.Errorf("the reason lacks %q:\n%s", want, doc.Detail)
 				}
-				if want := "to unset under [claude.env] in "; !strings.Contains(doc.Detail, want) {
-					t.Errorf("the reason doesn't say how a machine does without them:\n%s", doc.Detail)
+				// With a personal config niwa can't read, clearing them changes nothing.
+				if says := strings.Contains(doc.Detail, "to unset under [claude.env] in "); says != (c.warned == "") {
+					t.Errorf("says how a machine does without them: %v\n%s", says, doc.Detail)
 				}
 				if !strings.Contains(errOut, c.warned) {
 					t.Errorf("no line says %q:\n%s", c.warned, errOut)
@@ -680,7 +700,7 @@ func TestRemovalGateOfAWorkspaceThatWentAwayAfterTheLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	allowed, reason := gate.Check(filepath.Join(root, "test-ws-1"), nil)
-	if want := workspace.LayerWorkspace + ": " + string(workspace.CauseSecretUnreadable); allowed || !strings.Contains(reason, want) {
+	if want := "workspace.toml is missing"; allowed || !strings.Contains(reason, want) {
 		t.Errorf("allowed = %v, reason lacks %q:\n%s", allowed, want, reason)
 	}
 	assertNotStarted(t, log)

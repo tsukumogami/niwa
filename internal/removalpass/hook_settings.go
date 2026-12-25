@@ -52,8 +52,11 @@ func chooseSettings(names []string, given *workspace.HookSecrets) (fromConfig bo
 		return false, ""
 	}
 	if len(given.Missing) > 0 {
-		return false, "its env list names settings whose value could not be had: " + given.Describe(given.Missing) +
-			". If this machine isn't meant to have them, add all the settings on that list that belong together to unset under [claude.env] in " + machineConfigName()
+		problem = "its env list names settings whose value could not be had: " + given.Describe(given.Missing)
+		if given.UnsetHelps {
+			problem += ". If this machine isn't meant to have them, add all the settings on that list that belong together to unset under [claude.env] in " + machineConfigName()
+		}
+		return false, problem
 	}
 	configured := given.Given()
 	if len(configured) == 0 {

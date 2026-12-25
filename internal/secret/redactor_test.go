@@ -161,6 +161,18 @@ func TestRedactorScrubsAValueAsAShellPassesIt(t *testing.T) {
 	}
 }
 
+// A carriage return at the end doesn't keep the rest from being replaced, once a
+// reader of single lines has dropped it.
+func TestRedactorScrubsAValueWithoutItsCarriageReturn(t *testing.T) {
+	r := secret.NewRedactor()
+	r.Register([]byte("made-up  place\r\n"))
+	for _, printed := range []string{"made-up  place", "made-up place", "made-up place\r"} {
+		if got := r.Scrub("at '" + printed + "'"); strings.Contains(got, "made-up") {
+			t.Errorf("printed as %q reads %q", printed, got)
+		}
+	}
+}
+
 // A form that is too short to be told from ordinary text isn't registered.
 func TestRedactorSkipsAShortForm(t *testing.T) {
 	r := secret.NewRedactor()

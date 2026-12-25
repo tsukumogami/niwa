@@ -268,6 +268,12 @@ func TestHookSettingsNiwaCannotTell(t *testing.T) {
 			if got := h.Settings.Given(); !slices.Equal(got, c.given) {
 				t.Errorf("given are %q, want %q", got, c.given)
 			}
+			// What niwa says about unset has to be true.
+			cleared := req
+			cleared.MachineEnv = &config.HostEnvLayer{Claude: config.HostEnvTable{Unset: []string{"KIND", "BUCKET"}}}
+			if helps := len(ResolveHookSecrets(context.Background(), cleared).Settings.Missing) == 0; h.Settings.UnsetHelps != helps {
+				t.Errorf("UnsetHelps = %v, and with the names cleared it is %v", h.Settings.UnsetHelps, helps)
+			}
 			if !strings.Contains(h.Settings.Problem, c.problem) {
 				t.Errorf("the problem lacks %q: %q", c.problem, h.Settings.Problem)
 			}
@@ -498,15 +504,37 @@ func TestRecordedChoicesOfAWorkspaceWithoutState(t *testing.T) {
 // would be the old one's. A change to anything else doesn't matter.
 func TestHookSettingsOfAConfigThatChanged(t *testing.T) {
 	const body = "[env]\nfiles = [\"store.env\"]\n[env.vars]\nOTHER = \"%s\"\n[claude.env]\npromote = [\"BUCKET\"]\n[claude.env.vars]\nKIND = \"%s\"\n"
+	const plain = "[claude.env.vars]\nKIND = \"" + settingText + "\"\n"
+	const spare = "[vault.providers.spare]\nkind = \"hookproject\"\nproject = \"spare\"\n"
+	reference := settingVaultDecl + plain + "BUCKET = \"vault://team/bucket\"\n"
+	promotes := "[global.claude.env]\npromote = [\"BUCKET\"]\n"
+	kind := map[string]string{"KIND": settingText}
 	for _, c := range []struct {
-		name, now string
-		want      map[string]string
+		name, was, now, personal string
+		want                     map[string]string
 	}{
-		{"a setting", fmt.Sprintf(body, "x", settingOther), nil},
-		{"another name", fmt.Sprintf(body, "y", settingText), map[string]string{"KIND": settingText, "BUCKET": settingOther}},
+		{"a setting", fmt.Sprintf(body, "x", settingText), fmt.Sprintf(body, "x", settingOther), "", nil},
+		{"another name", fmt.Sprintf(body, "x", settingText), fmt.Sprintf(body, "y", settingText), "",
+			map[string]string{"KIND": settingText, "BUCKET": settingOther}},
+		{"a setting that is new", plain, plain + "BUCKET = \"" + settingOther + "\"\n", "", nil},
+		{"a first promote of a setting", plain, plain + "[claude.env]\npromote = [\"BUCKET\"]\n", "", nil},
+		{"a setting for instances", plain, plain + "[instance.claude.env.vars]\nKIND = \"" + settingOther + "\"\n", "", nil},
+		{"the env files of a promoted name", plain + "[claude.env]\npromote = [\"BUCKET\"]\n",
+			plain + "[claude.env]\npromote = [\"BUCKET\"]\n[env]\nfiles = [\"store.env\"]\n", "", nil},
+		{"the env files of a name the personal config promotes", plain, plain + "[env]\nfiles = [\"store.env\"]\n", promotes, nil},
+		{"the vault of a reference", reference, strings.Replace(reference, "project = \"team\"", "project = \"mine\"", 1), "", nil},
+		{"the vaults beside a reference", reference, spare + reference, "", nil},
+		{"a first promote of another name", plain, plain + "[claude.env]\npromote = [\"OTHER\"]\n", "", kind},
+		{"a first table for instances", plain, plain + "[instance.claude]\nenabled = true\n", "", kind},
+		{"another name for instances", plain, plain + "[instance.claude.env.vars]\nOTHER = \"x\"\n", "", kind},
+		{"env files with nothing promoted", plain, plain + "[env]\nfiles = [\"store.env\"]\n", "", kind},
+		{"a vault nothing refers to", plain, spare + plain, "", kind},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			req := settingsRequest(t, nil, fmt.Sprintf(body, "x", settingText))
+			req := settingsRequest(t, settingsVault(), c.was)
+			if c.personal != "" {
+				req.GlobalConfigDir = writePersonalConfig(t, c.personal)
+			}
 			loaded := req.Config
 			setHookConfig(t, &req, c.now)
 			req.Config = loaded
@@ -515,8 +543,12 @@ func TestHookSettingsOfAConfigThatChanged(t *testing.T) {
 			if got := givenSettings(h); !maps.Equal(got, c.want) {
 				t.Errorf("given %v, want %v", got, c.want)
 			}
-			if can := len(h.Settings.Missing) == 0; can != (c.want != nil) {
-				t.Errorf("can't tell for %q", h.Settings.Missing)
+			why := "BUCKET, KIND (" + LayerWorkspace + ": " + string(CauseSecretChanged) + ")"
+			if c.want != nil {
+				why = ""
+			}
+			if got := h.Settings.Describe(h.Settings.Missing); got != why || h.Settings.UnsetHelps != (why == "") {
+				t.Errorf("can't tell for %q, want %q; UnsetHelps = %v", got, why, h.Settings.UnsetHelps)
 			}
 		})
 	}

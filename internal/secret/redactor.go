@@ -65,13 +65,18 @@ func (r *Redactor) Register(fragment []byte) {
 
 // PrintedForms is value and the forms a shell gives it when a command
 // uses it unquoted: without the white space around it, and with one
-// space for each run of it. The forms that equal another are left out,
-// and so is an empty one. A command that prints a part of a value, or
-// changes it in another way, gets past any list like this.
+// space for each run of it. White space a shell keeps, such as a carriage
+// return, is taken off the ends too, since what reads the output line by
+// line may drop it. The forms that equal another are left out, and so is
+// an empty one. A command that prints a part of a value, or changes it in
+// another way, gets past any list like this.
 func PrintedForms(value string) []string {
 	var forms []string
-	split := strings.FieldsFunc(value, func(c rune) bool { return c == ' ' || c == '\t' || c == '\n' })
-	for _, form := range []string{value, strings.TrimSpace(value), strings.Join(split, " ")} {
+	oneSpace := func(s string) string {
+		return strings.Join(strings.FieldsFunc(s, func(c rune) bool { return c == ' ' || c == '\t' || c == '\n' }), " ")
+	}
+	trimmed := strings.TrimSpace(value)
+	for _, form := range []string{value, trimmed, oneSpace(value), oneSpace(trimmed)} {
 		if form != "" && !slices.Contains(forms, form) {
 			forms = append(forms, form)
 		}

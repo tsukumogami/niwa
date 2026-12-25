@@ -80,12 +80,19 @@ func resolveHookSettings(ctx context.Context, req HookSecretsRequest, names []st
 		return out
 	}
 	if got.err != nil {
-		for _, n := range names {
-			miss(n, CauseSecretUnreadable, layerOf(got.err))
+		cause := CauseSecretUnreadable
+		if errors.Is(got.err, errChangedWhileLooking) {
+			cause = CauseSecretChanged
 		}
+		for _, n := range names {
+			miss(n, cause, layerOf(got.err))
+		}
+		// Env files are read for the promoted names alone, and unset ones aren't.
+		out.UnsetHelps = layerOf(got.err) == LayerEnvFile
 		out.Problem = got.err.Error()
 		return out
 	}
+	out.UnsetHelps = true
 	for n, v := range got.text {
 		// Kept whether or not Env can pass it, so Redact knows it.
 		out.values[n] = secret.New([]byte(v), secret.Origin{Key: n})
@@ -178,6 +185,7 @@ func decideHookSettings(req HookSecretsRequest, names []string) (settingsDecisio
 		want[n] = true
 	}
 	unchanged := func() bool { return true }
+	now := req.Config
 	if req.WorkspaceRoot != "" {
 		// An env file that isn't there reads as none, so the directory has to
 		// be there, and the same one, until the last file is read.
@@ -187,15 +195,14 @@ func decideHookSettings(req HookSecretsRequest, names []string) (settingsDecisio
 			return d, InLayer(LayerWorkspace, errChangedWhileLooking)
 		}
 		unchanged = func() bool {
-			now, err := os.Stat(dir)
-			return err == nil && os.SameFile(was, now)
+			is, err := os.Stat(dir)
+			return err == nil && os.SameFile(was, is)
 		}
-		// The config was loaded before, and the env files are read only now. With
-		// an apply in between, the old kind of store would go with a new place.
-		now, err := config.Load(filepath.Join(dir, config.ConfigFile))
-		if err != nil || !sameSettings(req.Config, now.Config, want) {
+		loaded, err := config.Load(filepath.Join(dir, config.ConfigFile))
+		if err != nil {
 			return d, InLayer(LayerWorkspace, errChangedWhileLooking)
 		}
+		now = loaded.Config
 	}
 	layers, err := readHookLayers(req)
 	if err != nil {
@@ -230,6 +237,12 @@ func decideHookSettings(req HookSecretsRequest, names []string) (settingsDecisio
 	effective := MergeInstanceOverrides(merged)
 	mctx := &MaterializeContext{Config: merged, Effective: effective, DiscoveredEnv: &DiscoveredEnv{}, Stderr: io.Discard}
 	promoted := effective.Claude.Env.Promote
+	// req.Config was loaded before, and the env files are read only now. With an
+	// apply in between, the old kind of store would go with a new place. A name
+	// promoted, or a reference, in now alone is a difference by itself.
+	if !sameSettings(req.Config, now, want, len(promoted) > 0, len(marks.refs) > 0) {
+		return d, InLayer(LayerWorkspace, errChangedWhileLooking)
+	}
 	if req.WorkspaceRoot != "" {
 		mctx.ConfigDir = filepath.Join(req.WorkspaceRoot, config.ConfigDir)
 		if len(promoted) > 0 && len(effective.Env.Files) == 0 {
@@ -356,14 +369,32 @@ func (m *settingMarks) workspace(cfg *config.WorkspaceConfig) *config.WorkspaceC
 	return cut
 }
 
-// sameSettings reports whether a and b say the same about the wanted names, the
-// vaults their references go to included. What else differs doesn't count.
-func sameSettings(a, b *config.WorkspaceConfig, want map[string]bool) bool {
+// sameSettings reports whether a and b say the same about the wanted names. The
+// lists of env files count when a wanted name is promoted, in any layer, and the
+// vaults when one has a reference. Of those the whole list or table counts, and
+// so does the workspace's name, which picks a part of the personal config: where
+// it isn't clear that a difference concerns no wanted name, it is one.
+func sameSettings(a, b *config.WorkspaceConfig, want map[string]bool, files, vaults bool) bool {
 	cut := settingMarks{want: want, keep: true}
 	x, y := cut.workspace(a), cut.workspace(b)
-	return x.Workspace.Name == y.Workspace.Name && reflect.DeepEqual(x.Vault, y.Vault) &&
-		reflect.DeepEqual(x.Env, y.Env) && reflect.DeepEqual(x.Claude.Env, y.Claude.Env) &&
-		reflect.DeepEqual(x.Instance.Env, y.Instance.Env) && reflect.DeepEqual(x.Instance.Claude, y.Instance.Claude)
+	table := func(x, y config.EnvVarsTable) bool {
+		return maps.EqualFunc(x.Values, y.Values, func(v, w config.MaybeSecret) bool { return reflect.DeepEqual(v, w) })
+	}
+	env := func(x, y config.EnvConfig) bool {
+		return (!files || slices.Equal(x.Files, y.Files)) && table(x.Vars, y.Vars) && table(x.Secrets, y.Secrets)
+	}
+	claude := func(x, y config.ClaudeEnvConfig) bool {
+		return slices.Equal(x.Promote, y.Promote) && table(x.Vars, y.Vars)
+	}
+	instance := func(c *config.WorkspaceConfig) config.ClaudeEnvConfig {
+		if c.Instance.Claude == nil {
+			return config.ClaudeEnvConfig{}
+		}
+		return c.Instance.Claude.Env
+	}
+	return x.Workspace.Name == y.Workspace.Name && (!vaults || reflect.DeepEqual(x.Vault, y.Vault)) &&
+		env(x.Env, y.Env) && claude(x.Claude.Env, y.Claude.Env) &&
+		env(x.Instance.Env, y.Instance.Env) && claude(instance(x), instance(y))
 }
 
 func (m *settingMarks) env(layer string, e config.EnvConfig) config.EnvConfig {
