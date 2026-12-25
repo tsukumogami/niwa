@@ -87,8 +87,12 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   passed. See **Settling a timeout on hosted CI** below.)
 - `koto-tests`: the four tests that need koto, which skip in CI (see **Settling a timeout on hosted
   CI** below)
-- `go build -o niwa-test ./cmd/niwa && for shell in bash zsh; do output=$(./niwa-test shell-init "$shell") && [ -n "$output" ] && echo "$output" | grep -q "niwa()" && echo "$output" | grep -q "__complete" || exit 1; done && rm niwa-test`
-  (copied as CI has it, including its gap: `niwa()` also matches the generated completion
+- `(go build -o niwa-test ./cmd/niwa && H=$(mktemp -d /tmp/niwa-shell-init.XXXXXX) && trap 'rm -rf "$H" niwa-test' EXIT && trap 'exit 1' HUP INT TERM && for shell in bash zsh; do output=$(env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u CLAUDE_CONFIG_DIR HOME="$H" ./niwa-test shell-init "$shell") && [ -n "$output" ] && echo "$output" | grep -q "niwa()" && echo "$output" | grep -q "__complete" || exit 1; done)`
+  (unlike CI: the built niwa gets a temporary `HOME` and none of the caller's `XDG_CONFIG_HOME`,
+  `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR`, because every niwa command starts a missing session
+  watcher for its `HOME`, and here that would be the build under test, still running after the
+  check. The folder and `niwa-test` are removed however the check ends. The three tests of the output are
+  CI's, including their gap: `niwa()` also matches the generated completion
   functions, so a renamed wrapper still passes this check; fix CI and this line together when
   tsukumogami/niwa#309 is fixed)
 
@@ -138,6 +142,9 @@ the others for every pull request that leaves one of the three to the hosted job
 1. **Search the timed-out check's log for a failure first**, since a check stopped at its limit is
    recorded as timed out even when a test in it had failed:
    `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: |::error::)' <log>`
+   The log is `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/<run>/<commit>/attempts/<n>/<i>-<check>.log`:
+   `<run>` is the run's koto session, `<n>` the attempt (the highest is the newest), `<i>` the
+   check's place in the list, as in `4-functional.log`. Only a run's ten newest commits are kept.
    A match is a failure, so don't settle it. `::error::` is how `scripts/ci/unit-suite.sh` reports
    its own. The `suite.go` pattern is the error godog prints under a failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
    passing `functional` logs contain it in step text. No match clears only what the log shows: the
@@ -170,7 +177,16 @@ the others for every pull request that leaves one of the three to the hosted job
    Codex worker keeps its granted posture across a resume" skip there. On a machine with Codex,
    `go-test-race` runs the first and `functional` the second. So a change left to
    the hosted job runs them nowhere unless someone runs them by hand. Either can skip here too, so
-   only a log that shows it passed counts.
+   only a log that shows it passed, with no `skipped:` line for it, counts:
+   - The scenario needs two lines, `--- PASS: TestFeatures/a_dispatched_Codex_worker_...` and, from
+     the list the suite prints at its end, `exempt: features/codex-agent.feature: "a dispatched Codex
+     worker keeps its granted posture across a resume": ran: ...`. The first alone shows nothing:
+     godog prints `--- PASS` for a skipped scenario too. The second then has `skipped:` where `ran:`
+     would be, and it starts with `exempt:`, so a search for lines that start with `skipped:` misses it.
+   - The unit test's result isn't in the log of `go-test-race` or the hosted job, which name neither
+     a passing test nor a skipped one as such. Run it by name,
+     `go test -count=1 -v -run '^TestListAgentMCPServers_RealCodexWritesNoConfig$' ./internal/cli/`,
+     and look for `--- PASS:`; a skipped one has `--- SKIP:`.
 
 The other differences: `scripts/ci/unit-suite.sh`, which the hosted job and `go-test-race` both
 run, makes five `go test` runs: every package but `internal/cli`, then `internal/cli`'s tests that
@@ -190,7 +206,9 @@ real koto only when `go-test-race` runs here.
 an older git skip there.
 
 `internal/verificationmap` fails when the job, its trigger, the steps that run these suites or the
-scripts that decide what the unit step runs change, when the macOS functional job no longer runs
+scripts that decide what the unit step runs change, when another job of the workflow could show up
+as `Test (ubuntu-latest)` too, when the workflow gets a top-level key it doesn't have today
+(`defaults`, in any spelling), when the macOS functional job no longer runs
 `make test-functional`, when the workflow's path filter could leave out
 a path that selects one of the three, when `koto-tests` isn't selected beside them, and when a test named above as skipping there no longer
 exists. It also runs three of the Makefile's targets with a stand-in `go`: `test-functional`
