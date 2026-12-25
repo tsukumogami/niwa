@@ -782,7 +782,7 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`request-invalid`** | x | | | x | another field, named in the message |
 | `session-id-invalid` | | x | | x | not a lowercase UUID |
 | `holder-name-invalid` | | x | | | `Program` or `CopyID` |
-| **`instance-gone`** | | x | x | x | the folder isn't there, or isn't the one prepared |
+| **`instance-gone`** | | x | x | x | the folder isn't there, isn't the one prepared, or a removal of it was begun and not finished |
 | **`session-id-in-use`** | | x | | | registered to another instance or holder, or another session or conversation has it |
 | **`instance-in-use`** | | x | | | another session is registered there |
 | `concurrency` | | x | | | another registration, or a removal, is at work on the instance |
