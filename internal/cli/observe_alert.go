@@ -106,9 +106,11 @@ the URL or the token.`,
 		if r.Token == "" {
 			fmt.Fprintln(cmd.ErrOrStderr(), "niwa: the route has no access token: anyone who learns the topic URL can read its alerts")
 		}
-		if _, err := ensureWatcher(home); err != nil {
+		watcher, err := ensureWatcher(home)
+		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "%s%v\n", observerNotStartedLine, err)
 		}
+		sayFolders(cmd.ErrOrStderr(), home, watcher, foldersEachTime)
 		return nil
 	},
 }

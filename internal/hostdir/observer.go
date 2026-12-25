@@ -20,6 +20,8 @@ const (
 	spawnedName     = "spawned"
 	unreadableName  = "listing-unreadable"
 	versionName     = "watcher-version"
+	foldersName     = "watcher-folders"
+	foldersToldName = "watcher-folders-told-"
 	alertDirName    = "alert"
 
 	// AlertRouteName is the alert route's file in the watched directory. It
@@ -90,6 +92,21 @@ func ObserverListingUnreadablePath(home string) string {
 // from another niwa can tell whether the watcher is older than itself.
 func ObserverVersionPath(home string) string {
 	return filepath.Join(ObserverDir(home), versionName)
+}
+
+// ObserverFoldersPath is the record of the folders this account's watcher
+// works in, ~/.niwa/observer/watcher-folders. Only a person's command writes
+// it.
+func ObserverFoldersPath(home string) string {
+	return filepath.Join(ObserverDir(home), foldersName)
+}
+
+// ObserverFoldersToldPath is there once some command has printed notice, one
+// of the lines about the watcher's folders, for this account,
+// ~/.niwa/observer/watcher-folders-told-<notice>, so a command that has
+// nothing to do with the watcher prints it only once.
+func ObserverFoldersToldPath(home, notice string) string {
+	return filepath.Join(ObserverDir(home), foldersToldName+notice)
 }
 
 // ObserverLockPath is the watcher's lifetime lock, ~/.niwa/locks/o-observer.lock.

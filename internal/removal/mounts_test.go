@@ -2,26 +2,25 @@ package removal
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/mounts"
 )
 
-const rootMount = "22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw\n"
+const rootMount = "/\n"
 
-// useMountInfo makes content the list of mounts for this test.
+// useMountInfo makes the lines of content the mount points for this test.
 func useMountInfo(t *testing.T, content string) {
 	t.Helper()
-	old := mountInfoPath
-	t.Cleanup(func() { mountInfoPath = old })
-	mountInfoPath = filepath.Join(t.TempDir(), "mountinfo")
-	writeFile(t, mountInfoPath, content)
+	points := strings.FieldsFunc(content, func(r rune) bool { return r == '\n' })
+	t.Cleanup(mounts.SetListForTest(func() ([]string, error) { return points, nil }))
 }
 
-func mountLine(point string) string {
-	return "99 22 8:2 /elsewhere " + strings.ReplaceAll(point, " ", `\040`) + " rw,relatime shared:1 - ext4 /dev/sda2 rw\n"
-}
+func mountLine(point string) string { return point + "\n" }
 
 func TestRemoveJobDirStopsAtAMountPoint(t *testing.T) {
 	for _, at := range []string{"", "scratch", "tmp/with space"} {
@@ -60,19 +59,10 @@ func TestRemoveJobDirIgnoresMountsElsewhere(t *testing.T) {
 }
 
 func TestRemoveJobDirKeepsWhenMountsCantBeRead(t *testing.T) {
-	for name, content := range map[string]string{
-		"empty":         "",
-		"cut line":      rootMount + "99 22 8:2",
-		"no path":       rootMount + "99 22 8:2 / nowhere rw - ext4 x rw\n",
-		"broken escape": rootMount + `99 22 8:2 / /a\04 rw - ext4 x rw` + "\n",
-		"missing file":  "",
-	} {
+	for name, unreadable := range map[string]error{"empty": nil, "missing": fs.ErrNotExist} {
 		t.Run(name, func(t *testing.T) {
 			f := newVetFixture(t)
-			useMountInfo(t, content)
-			if name == "missing file" {
-				mountInfoPath += "-missing"
-			}
+			t.Cleanup(mounts.SetListForTest(func() ([]string, error) { return nil, unreadable }))
 			began, err := f.removeJobDir(context.Background(), passJudge)
 			if err == nil || VetClass(err) != KeepCouldNotCheck || !strings.Contains(err.Error(), "is mounted in it is unknown") || began {
 				t.Fatalf("began %v, %v; want a keep that couldn't check and nothing removed", began, err)

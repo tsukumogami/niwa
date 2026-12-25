@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/mounts"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/stagedremove"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -14,7 +15,7 @@ import (
 // The order every removal route follows, so a removal that stops can be
 // finished by running it again:
 //
-//  1. the keep judgment, and the hooks that can refuse;
+//  1. the keep judgment, the hooks that can refuse and the look for a mount;
 //  2. the flip: the marker's lifecycle becomes removing (BeginRemoval), and
 //     the facts the judgment read are read again;
 //  3. the removal record, then the agent entry's claude rm and the linked
@@ -37,6 +38,29 @@ var AtFlipFunc = func(dir string) {}
 
 // MarkRemovingFunc writes the flip. A variable so a test can make it fail.
 var MarkRemovingFunc = workspace.MarkRemoving
+
+// MountRefusal is nil when nothing is mounted in the instance at dir.
+// Otherwise it is the refusal to remove it, which names the mount point or says
+// that the mounts couldn't be read. No flag waives it: the files under a mount
+// point may belong to another place. A mount made after the look isn't seen.
+func MountRefusal(dir string) error {
+	err := mounts.Under(dir)
+	if err == nil {
+		return nil
+	}
+	return WithAnswer(fmt.Errorf("nothing was removed: instance %s was kept: %s",
+		removal.ScrubEvidence(filepath.Base(dir), 80), removal.ScrubEvidence(err.Error(), GateReasonMax)), DirectoryAnswer(err))
+}
+
+// DirectoryAnswer is the answer of a directory's removal that failed with err:
+// held for a mount in it, and could-not-check for anything else.
+func DirectoryAnswer(err error) string {
+	var mounted *mounts.MountedError
+	if errors.As(err, &mounted) {
+		return clidoc.AnswerHeld
+	}
+	return clidoc.AnswerCouldNotCheck
+}
 
 // RestoreLifecycleFunc undoes the flip. A variable so a test can make it fail.
 var RestoreLifecycleFunc = workspace.RestoreLifecycle
@@ -77,8 +101,15 @@ func (e *MarkerLeftError) RefusalDetail() string {
 // worktree marks that were only pending. A marker that already read removing
 // (a retry) is restored to removing, which changes nothing.
 //
+// A mount in the instance refuses before the flip (MountRefusal), forced or
+// not. It can't wait for the directory's own removal: a forced destroy goes on
+// past a worktree its walk won't remove, and by then others are gone.
+//
 // rejudge may be nil.
 func BeginRemoval(dir string, rejudge func() error) (restore func(), err error) {
+	if err := MountRefusal(dir); err != nil {
+		return nil, err
+	}
 	AtFlipFunc(dir)
 	prev, err := MarkRemovingFunc(dir)
 	if err != nil {
@@ -111,7 +142,9 @@ func BeginRemoval(dir string, rejudge func() error) (restore func(), err error) 
 // and moved by that attempt), and every linked worktree an earlier attempt
 // began removing is finished, while one it only marked is cleared and goes
 // through the normal verdict. A prelude that fails stops the route before any
-// judgment as a check that couldn't run; the next run starts it again.
+// judgment as a check that couldn't run; the next run starts it again. A mount
+// in a half-removed instance stops it before anything but those temp files is
+// deleted, and its answer is held. Every error carries its answer.
 //
 // A directory with no readable marker has no staging to speak of and is left
 // to the route's own handling.
@@ -120,6 +153,9 @@ func RemovalPrelude(dir string) error {
 	state, err := workspace.LoadState(dir)
 	if err != nil || state.EffectiveLifecycle() != workspace.LifecycleRemoving {
 		return nil
+	}
+	if err := MountRefusal(dir); err != nil {
+		return err
 	}
 	name := removal.ScrubEvidence(filepath.Base(dir), 80)
 	if err := stagedremove.RemoveStagingDir(dir); err != nil {

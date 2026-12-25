@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,24 +88,51 @@ func NewRemovalGate(workspaceRoot, step string, out io.Writer) *RemovalGate {
 	return &RemovalGate{workspaceRoot: workspaceRoot, step: step, Budget: DefaultRemovalGateBudget, out: out}
 }
 
-// load reads [session.before_remove] once. A workspace with no configuration
-// file declares no command. A file that exists and can't be read or parsed is
-// an error, and every ask in the pass keeps its path on it.
+// load reads [session.before_remove] once. A configuration that can't be read
+// is an error, and every ask in the pass keeps its path on it. A missing file
+// is one too: whatever can go on to remove something needs that file, so the
+// file went since (a refresh moves it aside for a moment) or the command found
+// its instance without it (niwa reset with no name), and either way what the
+// workspace declares isn't known.
 func (g *RemovalGate) load() {
 	if g.Loaded {
 		return
 	}
 	g.Loaded = true
 	cfg, err := sessionlist.LoadWorkspaceConfig(g.workspaceRoot)
-	switch {
-	case err == nil:
-		g.cfg = cfg.Session.BeforeRemove
-		g.wsCfg = cfg
-	case errors.Is(err, fs.ErrNotExist):
-		// No configuration, so no command.
-	default:
+	if err != nil {
 		g.CfgErr = err
+		return
 	}
+	g.cfg = cfg.Session.BeforeRemove
+	g.wsCfg = cfg
+}
+
+// cfgErrReason says why the declaration couldn't be read. The root is empty
+// when niwa destroy runs inside an instance whose workspace has no
+// configuration file: destroy finds the instance by its own marker and no
+// workspace above it. Nothing was declared that niwa could read, so it keeps.
+func (g *RemovalGate) cfgErrReason() string {
+	const table = "could not read [session.before_remove]"
+	path := ScrubGateText(sessionlist.WorkspaceConfigPath(g.workspaceRoot), 400)
+	switch {
+	case !errors.Is(g.CfgErr, fs.ErrNotExist):
+		return fmt.Sprintf("%s from %s: %s", table, path, ScrubGateText(g.CfgErr.Error(), 400))
+	case g.workspaceRoot == "":
+		return fmt.Sprintf("%s: no workspace root was found; restore its %s", table, path)
+	default:
+		return table + ": " + MissingConfigReason(g.workspaceRoot)
+	}
+}
+
+// MissingConfigReason says that root's configuration file is missing and what
+// to do: niwa list puts back the copy an interrupted refresh left aside, and
+// a file that is gone for good has to be restored. It names niwa list because
+// not every command that prints this looks for that copy: niwa reset with no
+// name finds its instance by the instance's own marker and never does.
+func MissingConfigReason(root string) string {
+	return ScrubGateText(sessionlist.WorkspaceConfigPath(root), 400) +
+		" is missing; run niwa list from inside the workspace, which puts back a copy an interrupted refresh left aside, then run the command again, or restore the file"
 }
 
 // active reports whether asking can do anything but allow: a command is
@@ -135,8 +163,7 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 	}
 	if g.CfgErr != nil {
 		g.lastCouldNotCheck = true
-		return false, fmt.Sprintf("could not read [session.before_remove] from %s: %s",
-			ScrubGateText(sessionlist.WorkspaceConfigPath(g.workspaceRoot), 400), ScrubGateText(g.CfgErr.Error(), 400))
+		return false, g.cfgErrReason()
 	}
 
 	// Before the time checks: a secret found missing earlier in the pass is
@@ -163,11 +190,11 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			remaining = left
 		}
 	}
-	if len(g.cfg.Secrets) > 0 && !g.secrets.done {
+	if len(g.cfg.Secrets)+len(g.cfg.OptionalSecrets) > 0 && !g.secrets.done {
 		// Resolving happens once per pass and comes out of the gate's budget,
 		// never out of the command's own timeout.
 		g.secrets.required = true
-		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
+		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, g.cfg.OptionalSecrets, remaining, "before_remove", func(line string) {
 			fmt.Fprintln(g.out, line)
 		})
 		if reason := g.missingSecrets(); reason != "" {
@@ -182,6 +209,10 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			return false, "this step's before_remove time ran out while its secrets were resolved"
 		}
 	}
+	if reason := g.secrets.givenReason(g.workspaceRoot, path); reason != "" {
+		g.lastCouldNotCheck = true
+		return false, reason
+	}
 	timeout := g.cfg.TimeoutDuration()
 	if timeout > remaining {
 		timeout = remaining
@@ -192,7 +223,9 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 // missingSecrets is why the command can't be asked once its secrets were
 // resolved and some have no value, or empty. A command that lists a secret
 // can't answer without it: started anyway, it would fail and its failure would
-// read as a refusal. So it isn't started, and the gate couldn't check.
+// read as a refusal. Without an optional one that has a value niwa couldn't
+// get, it could allow a removal on half of what it should look at. So it isn't
+// started, and the gate couldn't check.
 func (g *RemovalGate) missingSecrets() string {
 	reason := g.secrets.missingReason()
 	if reason != "" {
@@ -230,7 +263,7 @@ func (g *RemovalGate) exec(command string, timeout time.Duration, path string, s
 		Caller:  callerOf(g.ctx),
 		Dir:     g.workspaceRoot,
 		Command: command,
-		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot)), g.secrets.secrets, g.cfg.Secrets),
+		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot)), g.secrets.secrets, slices.Concat(g.cfg.Secrets, g.cfg.OptionalSecrets)),
 		Timeout: timeout,
 		Stdout:  output,
 		Stderr:  output,

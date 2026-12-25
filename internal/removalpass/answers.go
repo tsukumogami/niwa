@@ -135,6 +135,10 @@ type AnswerGate struct {
 	// skipped are the sessions whose asks the budget couldn't fit, in the
 	// order they were skipped.
 	Skipped []string
+	// missingIsErr reads a missing configuration file as one that can't be
+	// read, for a gate whose answers decide a removal: the workspace was
+	// found by that file, so what it configures isn't known.
+	missingIsErr bool
 	// ctx is as RemovalGate's.
 	ctx context.Context
 }
@@ -210,9 +214,10 @@ func (g *AnswerGate) registeredLocked(root string) (bool, error) {
 }
 
 // load reads root's [session.answers] once. A root the registry doesn't
-// hold, or a workspace with no configuration file, configures no command; a
-// registry that can't be read reads as a configuration that can't be read,
-// so nothing acts on a session whose workspace can't be told.
+// hold configures no command. A registry that can't be read reads as a
+// configuration that can't be read, so nothing acts on a session whose
+// workspace can't be told. A missing configuration file reads as one that
+// can't be read too under missingIsErr, and as no command otherwise.
 func (g *AnswerGate) Load(root string) answersLoad {
 	g.loadMu.Lock()
 	defer g.loadMu.Unlock()
@@ -230,7 +235,9 @@ func (g *AnswerGate) Load(root string) answersLoad {
 	switch {
 	case err == nil:
 		l.Cfg, l.Ws = cfg.Session.Answers, cfg
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist) && !g.missingIsErr:
+		// No command. The watcher and the wake pass remove nothing, and they
+		// take the root from a session's record, which can outlive the file.
 	default:
 		l.Err = err
 	}
@@ -738,7 +745,7 @@ func (g *AnswerGate) answerSecrets(root, question string, c config.SessionAnswer
 	}
 	if !s.done {
 		start := AnswerNow()
-		s.get(callerOf(g.ctx), root, g.Load(root).Ws, c.Secrets, g.Remaining(), "answers "+question, g.Warn)
+		s.get(callerOf(g.ctx), root, g.Load(root).Ws, c.Secrets, nil, g.Remaining(), "answers "+question, g.Warn)
 		g.Spend(AnswerNow().Sub(start))
 	}
 	return s.secrets

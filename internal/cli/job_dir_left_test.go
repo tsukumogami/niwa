@@ -392,9 +392,10 @@ func TestCleanupOfAnEntryThatIsGoneNeverFollowsALink(t *testing.T) {
 	}
 }
 
-// A removal that breaks off half-way keeps the instance and the record, and
-// the next one finishes.
-func TestCleanupThatBreaksOffIsFinishedByTheNext(t *testing.T) {
+// A removal that breaks off half-way because something new turned up keeps the
+// instance and the record. So does the next one, which finds the new file in a
+// clone that is already taken apart, until a person lets the file go.
+func TestCleanupThatMeetsSomethingNewKeepsItUntilLetGo(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	dir := leftJobDir(t, f, tgtAlpha.sessionID)
@@ -424,11 +425,25 @@ func TestCleanupThatBreaksOffIsFinishedByTheNext(t *testing.T) {
 	}
 	assertUnitKept(t, f, tgtAlpha)
 
-	if _, _, err := f.run(t, tgtAlpha.sessionID); err != nil {
-		t.Fatalf("the second cleanup: %v", err)
+	late := filepath.Join(dir, "tmp", "app", "zz-late")
+	const note = "niwa-removal-stopped"
+	if text, err := os.ReadFile(filepath.Join(dir, note)); err != nil || !strings.Contains(string(text), "tmp/app/zz-late") {
+		t.Errorf("the note doesn't say where the removal stopped: %q, %v", text, err)
 	}
-	assertNothingAt(t, dir, "the second cleanup succeeded")
-	assertNothingAt(t, f.inst, "the second cleanup succeeded")
+	_, _, err = f.run(t, tgtAlpha.sessionID)
+	if err == nil || !strings.Contains(err.Error(), "an earlier removal stopped") || !strings.Contains(err.Error(), note) || !strings.Contains(err.Error(), "job:tmp/app/") {
+		t.Fatalf("the second cleanup: %v; want a refusal that names what is left and the note", err)
+	}
+	if text, err := os.ReadFile(late); err != nil || string(text) != "late\n" {
+		t.Fatalf("the new file didn't outlive the second cleanup: %q, %v", text, err)
+	}
+	assertUnitKept(t, f, tgtAlpha)
+
+	if _, _, err := f.run(t, "--discard-unpushed", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("the cleanup that lets it go: %v", err)
+	}
+	assertNothingAt(t, dir, "cleanup --discard-unpushed succeeded")
+	assertNothingAt(t, f.inst, "cleanup --discard-unpushed succeeded")
 }
 
 // With the entry gone only the short id leads to the directory. Anything that

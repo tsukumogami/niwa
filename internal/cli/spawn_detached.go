@@ -139,12 +139,20 @@ func buildObserverCmd(exe, home string, environ []string) (*exec.Cmd, func(), er
 // started. It doesn't wait for it: the watcher outlives this process by
 // design. When another watcher already holds the host's lock, the new one
 // exits at once by itself.
+//
+// The watcher gets the account's folders, looked up here as well as by the
+// callers that decide whether to start one, so that no path to a watcher can
+// hand it this process's own.
 func startObserver(home string) error {
 	exe, err := observerExecutable()
 	if err != nil {
 		return fmt.Errorf("finding the niwa binary: %w", err)
 	}
-	cmd, closeFiles, err := buildObserverCmd(exe, home, os.Environ())
+	folders, err := readAccountFolders(home)
+	if err != nil {
+		return err
+	}
+	cmd, closeFiles, err := buildObserverCmd(exe, home, watcherEnviron(os.Environ(), folders.set, observerTempDir()))
 	if err != nil {
 		return err
 	}
@@ -162,8 +170,9 @@ const observerNotStartedLine = "niwa: the session watcher didn't start: "
 
 // watchDispatchedSession hands a dispatched session to the host's session
 // watcher: it writes the session's marker and starts a watcher unless one is
-// already running. Every failure is reported as one line on stderr and
-// nothing else, since the dispatch it follows has already succeeded.
+// already running. Every failure, and a watcher left unstarted on account of
+// the folders, is reported as one line on stderr and nothing else, since the
+// dispatch it follows has already succeeded.
 //
 // Only a session of the agent whose listing the watcher reads is handed
 // over: the one claudeLaunchSpec describes. That listing never shows another
@@ -175,24 +184,25 @@ func watchDispatchedSession(stderr io.Writer, home string, launched agentplan.La
 	if launched.Binary == "" || launched.Binary != claudeLaunchSpec().Binary {
 		return
 	}
-	if err := handToObserver(home, m); err != nil {
+	out, err := handToObserver(home, m)
+	if err != nil {
 		reason := strings.Join(strings.Fields(err.Error()), " ")
 		fmt.Fprintln(stderr, observerNotStartedLine+reason)
 	}
+	sayFolders(stderr, home, out, foldersEachTime)
 }
 
-func handToObserver(home string, m observe.Marker) error {
+func handToObserver(home string, m observe.Marker) (watcherOutcome, error) {
 	if home == "" {
-		return errors.New("can't find your home directory")
+		return watcherOutcome{}, errors.New("can't find your home directory")
 	}
 	if err := hostdir.EnsureObserverTree(home); err != nil {
-		return err
+		return watcherOutcome{}, err
 	}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
-		return err
+		return watcherOutcome{}, err
 	}
-	_, err := ensureWatcher(home)
-	return err
+	return ensureWatcher(home)
 }
 
 // observerRestartedLine is the one line any other command prints when it
@@ -210,17 +220,20 @@ const observerRestartFailedLine = "niwa: the session watcher isn't running and c
 // with nothing watched pays one directory read. It prints one line, on
 // stderr, for each thing it did or found: a watcher started or replaced, a
 // start or replacement that failed, a running watcher whose session listing
-// hasn't been readable for several passes.
-func restartWatcher(stderr io.Writer, home string) {
-	if err := checkWatcher(stderr, home); err != nil {
+// hasn't been readable for several passes. A line about the folders goes by
+// voice.
+func restartWatcher(stderr io.Writer, home string, voice foldersVoice) {
+	out, err := checkWatcher(stderr, home)
+	if err != nil {
 		fmt.Fprintln(stderr, observerRestartFailedLine+oneLineErr(err))
 	}
+	sayFolders(stderr, home, out, voice)
 }
 
-// checkWatcher is restartWatcher's check, with a failure returned instead of
-// printed: niwa observe ensure is that check as a command, and says with its
-// exit status whether it went through.
-func checkWatcher(stderr io.Writer, home string) error {
+// checkWatcher is restartWatcher's check, with a failure and the line about
+// the folders returned instead of printed: niwa observe ensure is that check
+// as a command, and says with its exit status whether it went through.
+func checkWatcher(stderr io.Writer, home string) (watcherOutcome, error) {
 	out, err := ensureWatcher(home)
 	if err == nil && out.started && out.note == "" {
 		fmt.Fprintln(stderr, observerRestartedLine)
@@ -230,24 +243,35 @@ func checkWatcher(stderr io.Writer, home string) error {
 			fmt.Fprintln(stderr, l)
 		}
 	}
-	return err
+	return out, err
 }
 
 // watcherOutcome is what ensureWatcher did and found. started says it started
-// a watcher; note is the replacement's line when it found an older watcher
-// running ("" otherwise); unreadable is the line for a running watcher whose
-// listing hasn't read for several passes.
+// a watcher; running, that it left one running; note is the replacement's
+// line when it found an older watcher running ("" otherwise); unreadable is
+// the line for a running watcher whose listing hasn't read for several passes.
+//
+// The rest is about the folders (observe_folders.go), which sayFolders
+// prints. refusedLine is the line for a start or a replacement not made on
+// their account, and refusedCaller says the command's own folders were why.
+// defaulted says a watcher was replaced by one on the defaults because
+// nothing is recorded.
 type watcherOutcome struct {
-	started    bool
-	note       string
-	unreadable string
+	started       bool
+	running       bool
+	note          string
+	unreadable    string
+	refusedLine   string
+	refusedCaller bool
+	defaulted     bool
 }
 
 // ensureWatcher starts a watcher when observe.CheckWatcher says one is
 // missing: a marker, and no watcher holding the lifetime lock (or one that has
 // said it is exiting), and no start in the last observe.SpawnedFresh. When a
 // watcher is running, it replaces it if it is from an older niwa, unless a
-// start in the last observe.SpawnedFresh may already be replacing it.
+// start in the last observe.SpawnedFresh may already be replacing it. It does
+// neither while the account's folders can't be told (foldersForStart).
 // Dispatch and every other command go through this same check. Two commands
 // checking at once may both start one; the watchers' own exclusive lock keeps
 // one of them and the other exits.
@@ -261,17 +285,21 @@ func ensureWatcher(home string) (watcherOutcome, error) {
 		var out watcherOutcome
 		if !c.SpawnedRecently {
 			var err error
-			if out.note, out.started, err = replaceOldWatcher(home, c.PID, now); err != nil {
+			if out, err = replaceOldWatcher(home, c.PID, now); err != nil {
 				return watcherOutcome{}, err
 			}
 		}
 		if !out.started {
+			out.running = true
 			out.unreadable = unreadableNote(home, c.PID)
 		}
 		return out, nil
 	}
 	if !c.Need {
 		return watcherOutcome{}, nil
+	}
+	if _, refused := foldersForStart(home); refused != nil {
+		return watcherOutcome{refusedLine: watcherNotStartedFoldersLine + refused.why, refusedCaller: refused.caller}, nil
 	}
 	if err := observe.StartWatcher(home, now, spawnObserver); err != nil {
 		return watcherOutcome{}, err

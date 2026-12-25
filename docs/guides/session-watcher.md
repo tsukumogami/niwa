@@ -123,6 +123,8 @@ naming both versions and why, when:
 - the watcher is acting on a session (some session's unstick state holds an
   `in_flight`, or one can't be read): a later command replaces it once the act
   is done;
+- the folders a new one would get aren't settled ([Which folders it works
+  in](#which-folders-it-works-in));
 - the old watcher couldn't be stopped or the new one started.
 
 A watcher acts only on an armed host, and its wakes are among those acts:
@@ -167,6 +169,74 @@ standard input on `/dev/null`, whichever command started it, so it never
 holds a workspace or an instance open, and `niwa reap` removes the same
 units with it running as without it.
 
+### Which folders it works in
+
+The watcher serves your whole account and any niwa command may start it, so it
+never takes `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `TMPDIR`
+from the command that does. A program that runs niwa under temporary folders
+with your own `HOME` can't leave your watcher working in them. The exception is
+`niwa observe run`, the watcher itself, which niwa starts for you: typed by
+hand, it keeps the folders of the shell it runs in.
+
+A watcher that starts gets, in this order:
+
+1. the folders recorded in `~/.niwa/observer/watcher-folders`, which only a
+   person's `niwa observe folders set`, `niwa observe at-login on` or `off`
+   writes;
+2. with no record, the folders the login item was installed with, read from
+   the item niwa wrote; a folder set in a systemd drop-in for it isn't seen;
+3. with neither, the defaults: `~/.claude`, `~/.config` and `~/.local/state`.
+
+It has no `TMPDIR`, except on macOS, where it gets the system's own temporary
+folder for the user. The rest of its environment, `PATH` among it, still comes
+from the command that starts it.
+
+```
+niwa observe folders        # the folders the next watcher gets
+niwa observe folders set    # record this shell's folders
+niwa observe folders clear  # remove the record
+```
+
+If all three of your folders are the defaults, you have nothing to do. After
+an upgrade the first command that replaces the watcher says once that no
+folders are recorded and the defaults are used. It says so to everybody
+without a record or a login item, since niwa can't tell which folders the old
+watcher had.
+
+**If you keep any of the three somewhere else, run `niwa observe folders set`
+once, in a shell that has them.** Until you do, and with no login item, a niwa
+command run with those folders starts no watcher, so dispatched sessions
+aren't watched, and it leaves an older watcher running. Only `niwa observe
+folders clear`, which chooses the defaults, starts or replaces one there. A
+command run with none of the three set, from cron for example, still starts or
+replaces the watcher, on the defaults. `niwa dispatch` and the `niwa observe`
+commands say each time that a watcher wasn't started or replaced. A dispatch of another
+agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
+other command says so once for the account, and once that a new watcher is on
+the defaults; the marks that it did are the
+`~/.niwa/observer/watcher-folders-told-*` files. A command that runs unattended
+can be the one that says it, and then you won't see it: `niwa observe folders`
+shows at any time which folders the next watcher gets.
+
+A variable that spells out a default counts as unset. `set` checks each other
+folder as `at-login on` does: it has to be there and be writable by nobody
+else. `set` and `clear` replace a running watcher, whose folders can't change
+while it runs. They leave it running, exit 1 and say why when it is from
+another niwa that isn't older, when its process or its version can't be told,
+when it can't be stopped, when it is acting on a session, or when an upgrade
+would leave it too. The record is
+changed all the same, and the next watcher goes by it. Running the same command
+again replaces the watcher once nothing stands in the way; `clear` does so with
+nothing recorded too. Both refuse a caller in an agent session.
+
+A recorded folder that is gone, or a record or login item that can't be read,
+is never answered with the defaults. No watcher is started, an older one isn't
+replaced, and the niwa commands that would have done either print one line that
+names the fault and `niwa observe folders set`. Only commands about the watcher
+itself fail for it: `niwa observe folders` and `folders clear` when the folders
+that are left can't be used, `niwa observe ensure` when that leaves no watcher
+running, and `niwa observe at-login on` over a record it can't read.
+
 ### Starting at login
 
 A restart of the host ends the watcher, and it comes back with the next niwa
@@ -184,9 +254,11 @@ niwa observe at-login off     # remove it
 The item runs `niwa observe ensure`, which is the check every other niwa
 command makes and nothing else: with no marker, or with a current watcher
 running, it does nothing. It exits 1 when the watcher couldn't be checked or
-started, and also when it stopped an older watcher and couldn't start the new
-one. An older watcher it leaves running gets a line and exit 0. A start in
-the 60 seconds before it is left alone, as for any command.
+started, when it stopped an older watcher and couldn't start the new one, and
+when none is running and it starts none on account of the folders ([Which
+folders it works in](#which-folders-it-works-in)). An older watcher it leaves
+running gets a line and exit 0. A start in the 60 seconds before it is left
+alone, as for any command.
 
 **It arms nothing.** A watcher started at login acts only on a host a person
 armed, like any other (see [Turning acting on and
@@ -209,13 +281,17 @@ log out for the last time, and the next login starts it again.
 
 `on` finds niwa on your `PATH` and keeps `PATH`, `CLAUDE_CONFIG_DIR`,
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
-entry others can write, which it names. When a vault's client, such as
+entry others can write, which it names. The folders among them are recorded as
+every watcher's, not only the item's. When they aren't the ones that applied
+before, a running watcher is replaced; one that can't be gets a line, and `on`
+still exits 0. When a vault's client, such as
 `infisical`, is only in an entry left out, a watcher the item starts can't find
 it, and the secrets an answers command lists from that vault have no value:
 stored values don't stand in for a missing client. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
-removes everything it wrote and exits 1. An item installed earlier is removed
+removes everything it wrote, puts back the folders that applied before, or
+says that it couldn't read them, and exits 1. An item installed earlier is removed
 before the new one goes in, so when the new one fails there is none. When `on`
 refuses before that, as when niwa isn't on your `PATH`, the earlier one stays.
 
@@ -232,7 +308,10 @@ it first saves the one it read to `~/.niwa/observer/at-login-crontab.bak`,
 replacing the last copy.
 
 `off` removes the item from every scheduler it finds one on, with the record
-and the log. A watcher that is running keeps running. The item and a watch
+and the log. A watcher that is running keeps running, and the recorded folders
+stay (`niwa observe folders clear` removes them). Folders that only an item from
+before there was a record had are recorded first, or `off` says that it can't
+read them. The item and a watch
 schedule don't touch each other: removing one, or destroying the workspace a
 schedule belongs to, leaves the other, and `niwa watch schedule status` lists
 watch schedules only.
@@ -397,9 +476,10 @@ owner only. `alert set` also keeps the certificate and proxy settings it
 finds in its own environment, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
 `HTTPS_PROXY` and `NO_PROXY` (either case), because the watcher runs with a
 fixed environment that carries none of them. Run `alert set` again after
-any of those change. Setting a route starts a watcher if none is running;
-a running one picks the new route up at its next send and is never
-restarted.
+any of those change. Setting a route starts a watcher if none is running,
+unless its folders aren't settled, which `alert set` says ([Which folders it
+works in](#which-folders-it-works-in)); a running one picks the new route up at
+its next send and is never restarted.
 
 ### What gets sent
 
@@ -937,7 +1017,7 @@ The decision words:
 | Decision | Meaning |
 |----------|---------|
 | `leave` | the session is left as it is for the reason the line names |
-| `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass |
+| `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass, and as a rule waits at least 10 minutes before it retries an act that was refused before it stopped or woke anything |
 | `act` | the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered` |
 | `would-act` | the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, and with a cause word it would have brought a stopped or stalled session back, neither of which it does yet on any host |
 <!-- decision-table:end -->
@@ -982,7 +1062,7 @@ own state word instead of a word listed here.
 | `blocking-need` | `leave` | the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking` |
 | `attempts-used` | `leave` | the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally |
 | `daily-limit` | `leave` | the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to |
-| `host-limit` | `leave` | the host began 12 acts in the last hour, across every session |
+| `host-limit` | `leave` | the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed` |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
@@ -993,7 +1073,7 @@ own state word instead of a word listed here.
 | `release-unknown` | `cant-tell` | somebody stopped the session with `niwa stop`, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger couldn't be read or doesn't reach back to the stop; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `stop-note-unreadable` | `cant-tell` | the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
-| `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and decides again on the next pass, since authority can change in place |
+| `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act, before its stop or before its wake: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and tries again no sooner than 10 minutes later, since authority can change in place. An act refused after its own stop leaves the session owed a wake, which the next pass decides about |
 | `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
 | `transcript-undecided` | `cant-tell` | the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt |
 | `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` (without `final_say`) answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason. Under `final_say` a `mode` command's `interactive` reads `interactive`, since its answer is the session's mode. Only `mode` is asked about a stopped or stalled session |
@@ -1001,7 +1081,7 @@ own state word instead of a word listed here.
 | `answer-timeout` | `cant-tell` | a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); the session is left as it is, and a skipped ask goes first on the next pass |
 | `answer-undecided` | `cant-tell` | a workspace answering command answered `undecided`; the session is left as it is |
 | `answer-unreadable` | `cant-tell` | a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, a `leave` with no reason, or, from a `mode` command with `final_say`, an `auto` with no valid `since` |
-| `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake and the next pass decides again |
+| `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again. An act that only finishes a wake the session was already owed is tried again no sooner than 10 minutes later instead |
 | `case-changed` | `cant-tell` | an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
 | `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
@@ -1052,8 +1132,10 @@ session it decides for has a file named for its id (schema
 `niwa.observe.unstick/v1`): the dialog it stands on and `first_seen`, the
 time of the first pass that saw it there, `last_dialog`, the time of the
 latest pass that saw it on any dialog, with the attempt count, the latest
-attempt's time, the times of its delivered wakes in the last 24 hours and
-the start of an act still in flight. The dialog's wait is measured from
+attempt's time, the times of its delivered wakes in the last 24 hours,
+the start of an act still in flight and `refused_at`, the time an act on the
+dialog was refused before it stopped or woke anything (a pending wake has its
+own). The dialog's wait is measured from
 `first_seen` against the pass's clock, so an observer stopped and started
 again measures from the time written before the restart. A pass that finds
 the session on no dialog drops the dialog and its time, and the next dialog
@@ -1209,7 +1291,8 @@ The decision is the first of these that applies:
    than 30 minutes old (`retry-wait`).
 8. The observer sent it 6 wakes in the last 24 hours (`daily-limit`), or the
    host began 12 acts in the last hour (`host-limit`). Both count the acts on
-   dialogs.
+   dialogs, and leave out one refused before it stopped or woke anything
+   (with two exceptions, below).
 9. A person was active in it within the last 30 minutes (`person-active`), or
    a turn that may be a person's came within them (`unattributed-active`).
 10. It isn't due yet (`before-reset`, `backing-off`, `too-soon`, `no-work`), or
@@ -1375,7 +1458,8 @@ for them. A check that can't answer (a mapping or policy that can't be read)
 refuses with `authority-unreadable`. The line doesn't say which of these a
 `no-authority` was; `niwa authority check --session <id> --point
 observe-unstick` run in the session's instance gives the answer the act
-read. An act refused
+read. After a person changes a session's authority, it can take up to 10
+minutes until the observer tries the session again (below). An act refused
 just before the wake has already stopped the session, which is owed a wake
 like any other stop without one (below): each later try asks the check
 again, and the pending wake is dropped as `wake-stale` once it is a day old.
@@ -1406,14 +1490,31 @@ writes the act's decision line:
   was sent but couldn't be confirmed (`copy-started`, `copy-left`,
   `copy-kept`, `wake-unconfirmed`, `woke-with-drift`) counts against the daily limit and
   is never sent again. `open-elsewhere`, a session another program has open,
-  is not one of those: no wake was sent.
+  is not one of those: no wake was sent. An act that was refused before it
+  stopped or woke anything doesn't count toward the host's 12 acts an hour,
+  and the observer tries the same dialog again no sooner than 10 minutes
+  later, once the table still says `act`. Until then, as long as the table
+  says so, it writes no further line for it and doesn't ask the workspace's
+  `leave_standing` command about it. The wait belongs to that dialog: another
+  dialog in the same session doesn't wait for it. The observer tells two
+  permission prompts apart by their call. For a sandbox request, or a question dialog in a workspace
+  with no answer command, it doesn't read the call, so one that follows
+  another with no pass in between shares its wait. Three words differ. After
+  `mode-changed` or `case-changed` the next pass reads the mode and the case
+  again and decides from them, with no wait, and the act does count, so the
+  hourly limit bounds a session whose case keeps changing. `disarmed` starts
+  no wait either, since it is about the host. An act whose stop failed or
+  couldn't be confirmed counts, and so does one whose outcome was lost in a
+  restart.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
   finishes it with no second stop, once the decision table allows it again,
   and only while the session is still stopped on that same turn with its
-  job entry. A session that went on, finished, is gone, or whose wake is a
-  day old has its pending wake dropped with a `cant-tell` line, reason
-  `wake-stale`, and is left for a person. A session somebody stopped with
+  job entry. A try refused with no wake sent, for `mode-changed` too, waits
+  the same 10 minutes before the next one, writes no line meanwhile, and
+  doesn't count toward the host's 12 acts an hour. A session that went on,
+  finished, is gone, or whose wake is a day old has its pending wake dropped
+  with a `cant-tell` line, reason `wake-stale`, and is left for a person. A session somebody stopped with
   `niwa stop` in the meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
@@ -1600,8 +1701,12 @@ its question takes, and give a `reason` with `leave`.
 
 **When a command doesn't answer.** Every way a command can fail says niwa
 can't tell: the session is left as it is, no attempt is counted, its kept
-state doesn't move, and the next pass decides again. None lets the act go
-on:
+state doesn't move, and the next pass decides again. An act asks again
+twice, before it stops the session and before it wakes it. When a command
+fails there before the act stopped or woke anything, the act is tried again no
+sooner than 10 minutes later instead, and so is one that only finishes an owed
+wake. When one fails after the act's own stop, the session is owed its wake,
+and the next pass decides about that. None lets the act go on:
 
 - `answer-failed` (`cant-tell`): a non-zero exit or a command that couldn't
   start. The detail is the last line of its stderr, or its exit status.
