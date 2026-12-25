@@ -226,10 +226,11 @@ type Config struct {
 	// before the table's own mode row, and returns its answer (ModeAnswer). The
 	// pass calls it once per session it decides about on a dialog, unless
 	// another owner holds the dialog, and once per session it owes a wake,
-	// with the kind of the dialog the stop ended and no call or first-seen
-	// time. A configured answer is the session's mode, and one that couldn't
-	// be given is a can't tell. Package cli supplies it. Nil, or an answer
-	// that isn't Configured, leaves niwa's own mode as it is.
+	// with the kind of the dialog the stop ended, no call, and no first-seen
+	// time unless a restart lost the stopping act's outcome and the state
+	// still holds the dialog's. A configured answer is the session's mode, and
+	// one that couldn't be given is a can't tell. Package cli supplies it.
+	// Nil, or an answer that isn't Configured, leaves niwa's own mode as it is.
 	Mode func(m Marker, d Dialog, now time.Time) ModeAnswer
 	// BringBackMode asks the same command about a stopped or stalled session,
 	// which stands on no dialog. With finalSay set it asks only a command that
