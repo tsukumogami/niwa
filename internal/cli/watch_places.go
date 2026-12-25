@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"time"
@@ -46,4 +48,36 @@ func goBuildDirs(ctx context.Context) []string {
 		return nil
 	}
 	return []string{env.GOROOT, env.GOMODCACHE, env.GOCACHE}
+}
+
+// errStagedEarlier is the refusal, in every command, of a session whose record
+// holds no list of read places: nothing can hold it to one.
+var errStagedEarlier = errors.New("an older niwa staged this session, and its settings aren't the ones this niwa requires")
+
+// stagedEarlierText is errStagedEarlier with what to do about rec.
+func stagedEarlierText(rec watch.StagedRecord) string {
+	return errStagedEarlier.Error() + ". " + stagedEarlierAdvice(rec)
+}
+
+func stagedEarlierAdvice(rec watch.StagedRecord) string {
+	if rec.IsDocument() {
+		return discardDocumentAdvice(rec)
+	}
+	return discardDocumentAdvice(rec) + ". Once it's gone, " + freshReviewAfterDiscard
+}
+
+// sayStagedEarlier prints, once per review, that an older niwa staged rec, and
+// returns the record with that noted. When the note can't be written the next
+// pass prints the line again. The caller holds the instance's lock.
+func sayStagedEarlier(out io.Writer, root string, rec watch.StagedRecord) watch.StagedRecord {
+	if rec.ReadPlaces != nil || rec.StagedEarlierSaid {
+		return rec
+	}
+	fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", stagedLabel(rec), rec.Handle, stagedEarlierText(rec))
+	said := rec
+	said.StagedEarlierSaid = true
+	if err := saveStagedRecordFunc(root, said); err != nil {
+		return rec
+	}
+	return said
 }

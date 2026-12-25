@@ -146,6 +146,9 @@ var watchOpenContainedFunc = checkOpenContained
 // The errors of the settings checks can quote a value, so the refusal names
 // the file instead.
 func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watch.KotoStore) error {
+	if rec.ReadPlaces == nil {
+		return errStagedEarlier
+	}
 	merged, err := readReviewSettings(rec.InstancePath)
 	if err != nil {
 		return fmt.Errorf("its .claude/settings.json %w", errCannotRead)
@@ -257,6 +260,8 @@ func localSettingsAdded(rec watch.StagedRecord) bool {
 func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string {
 	again := "niwa watch open " + rec.Handle
 	switch {
+	case errors.Is(err, errStagedEarlier):
+		return stagedEarlierAdvice(rec)
 	case errors.Is(err, errCannotRead):
 		return fmt.Sprintf("Run %s again first. If it still can't be read: %s", again, discard)
 	case errors.Is(err, errLocalSettingsAdded):

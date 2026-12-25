@@ -359,6 +359,9 @@ func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) err
 		cur.DispatchedSHA != wc.rec.DispatchedSHA || cur.InstancePath != wc.rec.InstancePath {
 		return watchDefer(watchDeferRecordChanged, "the staged record changed since this pass read it")
 	}
+	if cur.ReadPlaces == nil {
+		return watchDefer(watchDeferReviewSettings, "%s", stagedEarlierText(cur))
+	}
 
 	// The two-way liveness cross-check, read fresh under the lock.
 	jobsDir := defaultJobsDir()

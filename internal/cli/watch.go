@@ -1399,6 +1399,8 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		return
 	}
 
+	rec = sayStagedEarlier(out, root, rec)
+
 	// A stale review whose session is still live is kept, record and
 	// instance, until its job entry is gone. The removal rule would keep the
 	// instance anyway, since its first keeping check is liveness; deleting
@@ -1493,6 +1495,10 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		// on and what clears it.
 		if storeOK && !store.HasSeed() {
 			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, store.UnseededStoreReason())
+			return
+		}
+		if rec.ReadPlaces == nil {
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, stagedEarlierText(rec))
 			return
 		}
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its session is waiting on its acceptance question\n", label, h)
@@ -1690,7 +1696,7 @@ func keptDocumentAdvice(rec watch.StagedRecord) string {
 // so the draft comes first.
 func discardDocumentAdvice(rec watch.StagedRecord) string {
 	return fmt.Sprintf("Read the draft in %s. Move it out of the instance if you want to keep it, or delete it. "+
-		"Then run niwa watch discard %s. If it keeps the session, the line it prints says why", rec.InstancePath, rec.Handle)
+		"Then run niwa watch discard %s in a terminal of your own. If it keeps the session, the line it prints says why", rec.InstancePath, rec.Handle)
 }
 
 // freshReviewAfterDiscard is what follows dismissReviewHint where a line

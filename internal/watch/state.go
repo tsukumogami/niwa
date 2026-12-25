@@ -370,6 +370,10 @@ type StagedRecord struct {
 	// its launch were written from. Nil in a record written before the field
 	// existed; open, decide and a wake refuse such a session.
 	ReadPlaces *ReadPlaces `json:"read_places,omitempty"`
+	// StagedEarlierSaid is set on a review without ReadPlaces once a pass has
+	// said what to do about it, so the line comes once. It changes nothing
+	// else: the review stays staged and listed until it is discarded.
+	StagedEarlierSaid bool `json:"staged_earlier_said,omitempty"`
 	// LaunchOptionsDigest is LaunchOptionsDigest of the options Claude Code
 	// saved for the review's session, read right after the stage captured its
 	// ids. A follow-up through niwa retask refuses when the options saved at

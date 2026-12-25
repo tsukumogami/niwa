@@ -1085,7 +1085,7 @@ func (d *decideRun) tamperCheck() error {
 		watch.RenameGuardPath(merged, d.rec.GuardPath)
 	}
 	if err := watch.VerifyDocumentSettings(merged, inst, d.store, d.rec.ReadPlaces); err != nil {
-		return refuseDecide(decideStagedEarlier, "an older niwa staged this session, and its settings aren't the ones this niwa requires. %s", discardDocumentAdvice(d.rec))
+		return refuseDecide(decideStagedEarlier, "%s", stagedEarlierText(d.rec))
 	}
 	if staged := d.rec.ReadPlaces.OtherKotoHome(d.store); staged != "" {
 		return refuseDecide(decideFailed, "%s", otherKotoHomeAdvice(staged, d.store.KotoHome, "decide"))
