@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -32,9 +34,9 @@ import (
 // hash of the file's real bytes. Equal normalized bytes and hashes of the real
 // bytes mean the digest is the one the earlier code took for the same inputs.
 // Run with -update-session-roles-base to rewrite the files; that is only right
-// when a change from main alters every launch on its own (as the wake watcher
-// variables did), and the rewritten files should then differ only by that
-// change.
+// when a change that isn't about session roles alters every launch (as the wake
+// watcher variables and a review's read list did), and the rewritten files
+// should then differ only by that change.
 
 var updateSessionRolesBase = flag.Bool("update-session-roles-base", false, "rewrite testdata/session_roles_base from the launches the base fixture tests run")
 
@@ -62,6 +64,10 @@ func normalizeBase(t *testing.T, s, root, home string) string {
 		t.Fatal(err)
 	}
 	s = strings.ReplaceAll(s, root, profileFixtureRoot)
+	// The read list names Claude Code's folders for the instance, whose names
+	// hold the instance's path and the user's id.
+	s = strings.ReplaceAll(s, claudeconfig.EncodeProjectDir(root), "<workspace-slug>")
+	s = strings.ReplaceAll(s, fmt.Sprintf("/claude-%d/", os.Getuid()), "/claude-<uid>/")
 	if home != "" {
 		s = strings.ReplaceAll(s, home, profileFixtureHome)
 	}
@@ -112,7 +118,7 @@ func checkBaseFixture(t *testing.T, name string, got baseFixture) {
 // reviewDigestEntries reads the staged record's settings digest and returns
 // its entries with each hashed file's normalized bytes, failing the test when
 // a recorded hash isn't the hash of the file's bytes on disk.
-func reviewDigestEntries(t *testing.T, root string, rec watch.StagedRecord) []baseFixtureFile {
+func reviewDigestEntries(t *testing.T, root, home string, rec watch.StagedRecord) []baseFixtureFile {
 	t.Helper()
 	var manifest struct {
 		V int               `json:"v"`
@@ -134,7 +140,7 @@ func reviewDigestEntries(t *testing.T, root string, rec watch.StagedRecord) []ba
 			if hex.EncodeToString(real[:]) != sum {
 				t.Fatalf("the digest's hash of %s isn't the hash of its bytes on disk", rel)
 			}
-			e.Content = normalizeBase(t, string(data), root, "")
+			e.Content = normalizeBase(t, string(data), root, home)
 		} else if kind != "d" {
 			// A link or another kind: its whole entry is the fixture.
 			e.Kind = entry
@@ -150,6 +156,7 @@ func reviewDigestEntries(t *testing.T, root string, rec watch.StagedRecord) []ba
 // before review session roles launched it with.
 func TestSessionRolesBase_ReviewLaunchMatchesBase(t *testing.T) {
 	root, home := setupWatchCharEnv(t)
+	t.Setenv("CLAUDE_CODE_TMPDIR", filepath.Join(home, "tmp"))
 	fakes := installWatchCharFakes(t)
 	stubWatchTrust(t, home, false)
 	client := newPullHeadServer(t)
@@ -178,7 +185,7 @@ func TestSessionRolesBase_ReviewLaunchMatchesBase(t *testing.T) {
 	checkBaseFixture(t, "review", baseFixture{
 		Argv:           argv,
 		PermissionMode: argvPermissionMode(argv),
-		DigestEntries:  reviewDigestEntries(t, root, rec),
+		DigestEntries:  reviewDigestEntries(t, root, home, rec),
 	})
 }
 

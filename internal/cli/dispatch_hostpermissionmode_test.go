@@ -411,7 +411,13 @@ func TestWatch_IgnoresHostPermissionMode(t *testing.T) {
 		}
 		inst := fakes.provisioned.path
 		fresh := watchReviewLaunch(inst, "watch_acme_widget_7", "review", "", true, testReadPlaces(inst), launchEnvShape{})
-		return homeAsPlaceholder(fakes.launches[0].Passthrough, home), homeAsPlaceholder(fresh.Passthrough, home)
+		// The sandboxed launch names its instance, which lies in a folder of
+		// its own for each stage.
+		freshArgv := slices.Clone(fresh.Passthrough)
+		for i, el := range freshArgv {
+			freshArgv[i] = normalizeBase(t, el, root, home)
+		}
+		return homeAsPlaceholder(fakes.launches[0].Passthrough, home), freshArgv
 	}
 
 	baseStaged, baseFresh := stage(t, "")

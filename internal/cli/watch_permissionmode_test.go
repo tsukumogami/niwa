@@ -199,7 +199,7 @@ func TestDocument_OtherKotoHomeNamesTheOneToSet(t *testing.T) {
 		prev := readSavedOptionsFunc
 		t.Cleanup(func() { readSavedOptionsFunc = prev })
 		readSavedOptionsFunc = func(string, string) ([]string, error) {
-			return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{}).Passthrough, nil
+			return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
 		}
 		t.Setenv("KOTO_HOME", t.TempDir())
 		_, attached, err := f.openDocument(t)
@@ -433,15 +433,21 @@ func TestCheckOpenContained_Document(t *testing.T) {
 	t.Cleanup(func() { readSavedOptionsFunc = prev })
 	check := func() error { return checkOpenContained(context.Background(), rec, &f.store) }
 
-	opts = []string{"--permission-mode", watch.ReviewPermissionMode}
+	staged := watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, rec.ReadPlaces, launchEnvShape{ReapKey: "k"}).Passthrough
+	opts = staged
 	if err := check(); err != nil {
 		t.Errorf("a document session staged by this niwa was refused: %v", err)
 	}
-	opts = nil
+	opts = withoutMode(staged)
 	if err := check(); err == nil || !strings.Contains(err.Error(), "--permission-mode") {
 		t.Errorf("saved options without the mode: %v, want a refusal naming the flag", err)
 	}
+	// The mode alone was enough before the launch carried the sandbox.
 	opts = []string{"--permission-mode", watch.ReviewPermissionMode}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "--settings") {
+		t.Errorf("saved options without the launch settings: %v, want a refusal naming the flag", err)
+	}
+	opts = staged
 	writeTestFile(t, filepath.Join(f.inst, ".claude", "settings.json"), `{}`)
 	if err := check(); err == nil || !strings.Contains(err.Error(), "settings.json") {
 		t.Errorf("settings without the mode and tool list: %v, want a refusal naming the file", err)
