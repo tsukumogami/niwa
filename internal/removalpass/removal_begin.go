@@ -110,7 +110,8 @@ func BeginRemoval(dir string, rejudge func() error) (restore func(), err error) 
 // began removing is finished, while one it only marked is cleared and goes
 // through the normal verdict. A prelude that fails stops the route before any
 // judgment as a check that couldn't run; the next run starts it again. A mount
-// in the instance stops it before it deletes anything.
+// in the instance stops it before it deletes anything, and its answer is held.
+// Every error carries its answer.
 //
 // A directory with no readable marker has no staging to speak of and is left
 // to the route's own handling.

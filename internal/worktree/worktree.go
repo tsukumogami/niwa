@@ -548,6 +548,11 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 			return state, dirtyErr
 		}
 		if dirty {
+			// Files in a folder mounted there read as uncommitted ones, and
+			// --force doesn't let go of a mount.
+			if err := refuseMounted(worktreePath); err != nil {
+				return state, err
+			}
 			return state, fmt.Errorf(
 				"%w: worktree %s has uncommitted changes; commit or stash them, "+
 					"or pass --force to destroy and discard them",
@@ -882,8 +887,8 @@ func refuseMounted(dirs ...string) error {
 }
 
 // RemoveWorktree runs the discarded `git worktree remove --force`. It returns
-// an error, with nothing removed, only when no git invoker is set or for a
-// mount (refuseMounted).
+// an error, with nothing removed, only when no git invoker is set or when
+// refuseMounted does.
 func (r DiscardingGitWorktreeRemover) RemoveWorktree(instance, workTree, adminDir string) error {
 	if r.Git == nil {
 		return errors.New("git invoker not configured")

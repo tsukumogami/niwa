@@ -57,9 +57,10 @@ const removingGitName = "git.niwa-removing"
 // directory's HEAD, in one go that doesn't ask ctx, and only then the rest, so
 // no run finds half a repository.
 //
-// A removal that has begun and then meets something new leaves a file named
-// stoppedName at the top of the directory. With its repository already taken
-// apart, the new file would look like any other scratch to the next run.
+// A removal that has begun and then stops, for whatever reason, with something
+// new in the directory leaves a file named stoppedName at the top of it. With
+// its repository already taken apart, the new file would look like any other
+// scratch to the next run.
 func RemoveJobDir(ctx context.Context, jobsRoot, home, id string, judge func(dir string) error) (began bool, err error) {
 	if judge == nil {
 		return false, errors.New("no judgment of the job directory was given")
@@ -115,33 +116,76 @@ func RemoveJobDir(ctx context.Context, jobsRoot, home, id string, judge func(dir
 		return w.began, changed(".")
 	}
 	if err := unix.Unlinkat(parent, name, unix.AT_REMOVEDIR); err != nil {
-		return w.began, w.noteStop(fd, tree, changed("."))
+		return w.began, w.noteStop(fd, tree, w.stop(".", err))
 	}
 	return true, nil
 }
 
 // stoppedName is the file a removal leaves at the top of a job directory when
-// something new stopped it part way. While it counts (stoppedHere), the rule
+// it stopped part way and something new was there. While it counts (stoppedHere), the rule
 // takes every file there for unique.
 const stoppedName = "niwa-removal-stopped"
 
-// noteStop leaves stoppedName in the job directory open at fd when err is a
-// removal that has begun and met something that is there: a new file, or one
-// that changed. It returns err, saying so when the file couldn't be written.
-// Any other stop leaves nothing new behind, and the next run just finishes it.
+// noteStop leaves stoppedName in the job directory open at fd when a removal
+// that has begun stopped with err and something new is there: a file that
+// wasn't, or one that changed. That needn't be what stopped it: a removal that
+// ran out of time may not have reached it. The error it returns then says that
+// something changed, and says so when the file couldn't be written. A stop that
+// leaves nothing new returns err, and the next run just finishes it.
 func (w *jobDirWalk) noteStop(fd int, tree *jobNode, err error) error {
+	if !w.began {
+		return err
+	}
+	at := ""
 	var stop *WalkStop
-	if !w.began || !errors.As(err, &stop) || !stop.Changed {
-		return err
-	}
 	var st unix.Stat_t
-	if unix.Fstatat(fd, stop.Path, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
+	if errors.As(err, &stop) && stop.Changed && unix.Fstatat(fd, stop.Path, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+		at = stop.Path
+	} else if at = w.newcomer(fd, ".", tree); at == "" {
 		return err
 	}
-	if noteErr := w.writeStopped(fd, tree, stop.Path); noteErr != nil {
+	if !WalkChanged(err) {
+		err = fmt.Errorf("%w; %w", err, changed(at))
+	}
+	if noteErr := w.writeStopped(fd, tree, at); noteErr != nil {
 		return fmt.Errorf("%w; niwa couldn't note that in the directory, so the next run may not know about it: %v", err, noteErr)
 	}
 	return err
+}
+
+// newcomer is the path of one entry below the directory open at fd that isn't
+// what the first read saw, or "" when there is none. An entry that is gone
+// isn't one, and a directory that can't be read is: nobody knows what is in it.
+// It doesn't ask ctx, which may be what stopped the removal, and reads no more
+// than the first read did.
+func (w *jobDirWalk) newcomer(fd int, rel string, n *jobNode) string {
+	names, err := readDirNames(fd)
+	if err != nil {
+		return rel
+	}
+	for _, name := range names {
+		child, at := n.children[name], path.Join(rel, name)
+		var st unix.Stat_t
+		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
+			continue
+		}
+		if child == nil || !unchanged(fd, name, child) {
+			return at
+		}
+		if !child.isDir() {
+			continue
+		}
+		cfd, err := w.open(fd, name, at, child)
+		if err != nil {
+			return at
+		}
+		at = w.newcomer(cfd, at, child)
+		unix.Close(cfd)
+		if at != "" {
+			return at
+		}
+	}
+	return ""
 }
 
 // writeStopped writes stoppedName, which names at, where the removal stopped,

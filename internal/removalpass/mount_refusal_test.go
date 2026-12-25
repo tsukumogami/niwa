@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/mounts"
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 func TestMountRefusalNamesTheWholeMountPoint(t *testing.T) {
@@ -41,6 +42,23 @@ func TestMountRefusalNamesTheWholeMountPoint(t *testing.T) {
 	unread = errors.New("no such list")
 	if err := MountRefusal(inst); err == nil || !strings.Contains(err.Error(), "no such list") || RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck {
 		t.Errorf("got %v, answer %q; want could-not-check", err, RefusalAnswerOf(err))
+	}
+}
+
+// Running the same command again is only worth saying when it gets further.
+func TestJobDirKeptErrorOffersAnotherRunOnlyWhenItHelps(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{&removal.WalkStop{Path: "tmp/a", Reason: "couldn't be removed: tmp/a"}, true},
+		{&removal.WalkStop{Path: "tmp/a", Reason: "changed: tmp/a", Changed: true}, false},
+	} {
+		kept := (&JobDirFinisher{}).vetKept(ClaudeSessionRow{ID: "0a1b2c3d"}, "/jobs/0a1b2c3d", tc.err)
+		kept.Began = true
+		if got := strings.Contains(kept.Error(), "running the same command again"); got != tc.want || !strings.Contains(kept.Error(), "part of it is removed") {
+			t.Errorf("%v; want another run offered: %v", kept, tc.want)
+		}
 	}
 }
 

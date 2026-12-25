@@ -165,8 +165,15 @@ func TestOnlyTestsReplaceTheList(t *testing.T) {
 	root := filepath.Join("..", "..")
 	own := filepath.Join(root, "internal", "mounts", "mounts.go")
 	seen := 0
-	for _, top := range []string{"cmd", "internal", "test"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
+	tops, err := filepath.Glob(filepath.Join(root, "*.go"))
+	if err != nil || len(tops) == 0 {
+		t.Fatalf("no Go files at the top of the repository: %v", err)
+	}
+	for _, top := range []string{"cmd", "compat", "internal", "test"} {
+		tops = append(tops, filepath.Join(root, top))
+	}
+	for _, top := range tops {
+		err := filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
 				return err
 			}

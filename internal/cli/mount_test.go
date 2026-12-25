@@ -123,9 +123,10 @@ func TestDestroyWorkspaceStopsAtAMount(t *testing.T) {
 					state.set(t)
 					chdirTo(t, root)
 					quietDestroyCmd()
-					setDestroyFlags(t, false, true, "testws")
-
-					state.assertRefused(t, runDestroy(destroyCmd, nil))
+					for _, force := range []bool{false, true} {
+						setDestroyFlags(t, force, true, "testws")
+						state.assertRefused(t, runDestroy(destroyCmd, nil))
+					}
 					assertPath(t, filepath.Join(wt, "README"), true)
 					assertPath(t, filepath.Join(clone, "README"), true)
 					assertPath(t, filepath.Join(root, ".niwa", "workspace.toml"), true)
@@ -257,6 +258,46 @@ func TestPassKeepsAStoppedUnitWithAMount(t *testing.T) {
 			state.set(t)
 			f.kept(t, f.run(t), state.want)
 			assertPath(t, filepath.Join(f.clone, ".git"), true)
+		})
+	}
+}
+
+// An instance whose removal stopped half-way is looked at before the rest of it
+// goes, and the answer is the mount's here too.
+func TestPassKeepsAHalfRemovedUnitWithAMount(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
+	if _, err := workspace.MarkRemoving(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range mountStates(f.clone) {
+		t.Run(state.name, func(t *testing.T) {
+			state.set(t)
+			res := f.run(t)
+			f.kept(t, res, state.want)
+			if len(res.Kept) != 1 || res.Kept[0].Answer() != state.answer {
+				t.Errorf("kept %+v; want one unit, %s", res.Kept, state.answer)
+			}
+			assertPath(t, filepath.Join(f.clone, ".git"), true)
+		})
+	}
+}
+
+func TestCleanupOfAHalfRemovedInstanceStopsAtAMount(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	inst := filepath.Join(f.root, tgtAlpha.instanceName)
+	if _, err := workspace.MarkRemoving(inst); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(inst, ".niwa", "removing", "abc-app", "README")
+	writeTestFile(t, staged, "x")
+	for _, state := range mountStates(filepath.Dir(staged)) {
+		t.Run(state.name, func(t *testing.T) {
+			state.set(t)
+			_, _, err := f.run(t, tgtAlpha.sessionID)
+			state.assertRefused(t, err)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			assertPath(t, staged, true)
 		})
 	}
 }

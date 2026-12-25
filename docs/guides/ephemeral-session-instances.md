@@ -1804,12 +1804,12 @@ a pass runs out of time, they stay too, the message names the directory and the
 reason, and the next run goes on with what is left. A reap settles a stored
 session record with such a directory after those without one.
 
-A removal that stops part way because something new turned up, a file that wasn't
-there or one that changed, is the exception. By then the clone the file is in may
-be taken apart, so nothing shows any more whether it is work. niwa leaves a file
-named `niwa-removal-stopped` at the top of the job directory, which says where it
-stopped. While that file is there every later run keeps the directory, and its
-message names what is left. Copy out what you need, then run `niwa cleanup
+A removal that stops part way, for whatever reason, and finds something new in the
+directory, a file that wasn't there or one that changed, is the exception. By then
+the clone the file is in may be taken apart, so nothing shows any more whether it
+is work. niwa leaves a file named `niwa-removal-stopped` at the top of the job
+directory, which names a new entry. While that file is there every later run keeps
+the directory, and its message names what is left. Copy out what you need, then run `niwa cleanup
 --discard-unpushed`. The hold also ends when `state.json` in the directory is
 newer than the file, which means that the session was taken up again: the
 directory is then judged like any other. When niwa can't write the file, the
@@ -1837,9 +1837,10 @@ Its limits:
   each entry once more right before it deletes it. Something written between that
   last comparison and the delete, or into a file that is already open without
   changing its size and time, isn't seen.
-- Where a removal broke off inside a clone for another reason than something new,
-  such as a pass that ran out of time, the rest of the clone is judged as ordinary
-  files, and the next run removes it. With `job_scratch = "unique"` they keep the
+- Where a removal broke off inside a clone and found nothing new, such as a pass
+  that ran out of time, the rest of the clone is judged as ordinary files, and the
+  next run removes it. A file written after that goes with it, and so does one
+  written before niwa itself was killed, since niwa looks only as it stops. With `job_scratch = "unique"` they keep the
   directory, and it goes with `niwa cleanup --discard-unpushed`.
 - Three commands ask Claude Code to remove a session and don't finish a
   directory it leaves: `niwa watch discard`, for a review's session, and `niwa

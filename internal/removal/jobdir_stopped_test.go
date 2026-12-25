@@ -118,6 +118,31 @@ func TestRemoveJobDirSaysWhenItCantNoteItsStop(t *testing.T) {
 	assertThere(t, filepath.Join(f.clone, "late"))
 }
 
+// A removal that runs out of time may not have reached the new file yet, and the
+// next run would take it for scratch all the same.
+func TestRemoveJobDirNotesANewFileItRanOutOfTimeFor(t *testing.T) {
+	f := newJobClone(t)
+	late := filepath.Join(f.jobDir, "tmp", "late")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	restore := SetBeforeOpenHook(func(p string) {
+		if _, err := os.Lstat(filepath.Join(f.clone, ".git")); err != nil && p == f.clone && ctx.Err() == nil {
+			writeFile(t, late, "late\n")
+			cancel()
+		}
+	})
+	began, err := f.removeJobDir(ctx, f.judge(t))
+	restore()
+	if !began || !errors.Is(err, context.Canceled) || !WalkChanged(err) || !strings.Contains(err.Error(), "tmp/late") {
+		t.Fatalf("began %v, %v; want a removal that ran out of time and names the new file", began, err)
+	}
+	began, err = f.removeJobDir(context.Background(), f.judge(t))
+	if began || err == nil || !strings.Contains(err.Error(), "an earlier removal stopped") {
+		t.Fatalf("the second run: began %v, %v; want it held for the earlier stop", began, err)
+	}
+	assertThere(t, late)
+}
+
 // A folder that disappears leaves nothing new behind, so the next run finishes.
 func TestRemoveJobDirLeavesNoNoteForAFolderThatWentAway(t *testing.T) {
 	f := newJobClone(t)

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/mounts"
 )
 
 func TestScaffoldWorktreeNiwa_CreatesLayout(t *testing.T) {
@@ -506,6 +508,27 @@ func TestDestroySession_DirtyGuard(t *testing.T) {
 		}
 		if _, statErr := os.Stat(worktreePath); statErr != nil {
 			t.Errorf("worktree was torn down despite refusal: %v", statErr)
+		}
+	})
+
+	// Files in a folder mounted there read as uncommitted ones. The refusal
+	// names the mount and doesn't offer --force, which wouldn't help.
+	t.Run("a_mount_is_named_before_the_files_in_it", func(t *testing.T) {
+		root, sid, worktreePath := setup(t)
+		theirs := filepath.Join(worktreePath, "disk", "theirs")
+		if err := os.MkdirAll(filepath.Dir(theirs), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(theirs, []byte("theirs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(mounts.SetListForTest(func() ([]string, error) { return []string{"/", filepath.Dir(theirs)}, nil }))
+		_, err := DestroySession(context.Background(), root, sid, false /* force */, StdGitInvoker{}, DiscardingGitWorktreeRemover{Git: StdGitInvoker{}})
+		if err == nil || !strings.Contains(err.Error(), "/disk first: it is a mount point") || strings.Contains(err.Error(), "--force") {
+			t.Fatalf("got %v; want the mount point named and no --force", err)
+		}
+		if _, err := os.Stat(theirs); err != nil {
+			t.Error(err)
 		}
 	})
 
