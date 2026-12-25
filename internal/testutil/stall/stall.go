@@ -19,7 +19,8 @@ const attempts = 5
 
 // InTime runs attempt, which returns how long the measured step took, and
 // fails the test when that is over limit. An attempt is repeated when the
-// machine's longest stall accounts for the whole overrun.
+// machine's longest stall accounts for the whole overrun, so it has to be able
+// to run again, as Retry says.
 func InTime(t testing.TB, limit time.Duration, attempt func() time.Duration) {
 	t.Helper()
 	Retry(t, func() (string, time.Duration) {
@@ -34,7 +35,12 @@ func InTime(t testing.TB, limit time.Duration, attempt func() time.Duration) {
 // Retry runs attempt until it returns no problem. With a problem it returns
 // the shortest stall that could have caused it: when the machine stalled for
 // at least that long the attempt is repeated, at most 5 times in all, and
-// otherwise the test fails at once.
+// otherwise the test fails at once. A problem no stall can cause needs 0, and
+// is never repeated.
+//
+// An attempt starts from the same state each time: it resets or makes anew
+// whatever an earlier one changed. What it leaves behind for the test to read
+// is the last attempt's.
 //
 // An attempt that calls t.Error or t.Fatal fails the test whatever the clock
 // says, which is right for anything a stall can't cause.
@@ -52,7 +58,7 @@ func retry(t testing.TB, clock func() func() time.Duration, attempt func() (stri
 			return
 		}
 		failed = append(failed, fmt.Sprintf("%s (longest stall of the machine %s)", problem, stalled))
-		if stalled < needs {
+		if needs <= 0 || stalled < needs {
 			break
 		}
 	}
